@@ -121,8 +121,14 @@ boundary, or a supported arbitrary guest configuration.
 `GuestOciPreparation` takes the layout, output base, destination, local
 `mkfs.ext4` executable, `InputLimits`, `OciLimits`, `MaterializeLimits` and a
 guest-execution deadline. Each limits type provides `Default`.
-`InputLimits` defaults to 16 GiB copied bytes and 1024 SHA-256 blobs. Copying
-rejects symlinks, non-regular input files and non-lowercase SHA-256 blob names;
+`InputLimits` defaults to 16 GiB copied bytes and 1024 SHA-256 blobs. Staging
+is a private temporary directory in the destination's parent, or inside the
+cache directory for cached preparation. Before copying, the available space
+must cover twice the estimated layout file sizes (the staged copy and its copy
+in the sparse input disk), plus 64 MiB for filesystem overhead. Layouts that
+cannot be estimated or exceed the byte limit are validated during copying.
+This estimate is not a reservation; concurrent changes can still exhaust space.
+Copying rejects symlinks, non-regular input files and non-lowercase SHA-256 blob names;
 guest materialization uses the supplied `OciLimits` and `MaterializeLimits` and
 the supported formats described above. For example, with an existing controlled
 guest configuration and trusted empty output base:

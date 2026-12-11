@@ -1,8 +1,53 @@
 use super::*;
 
 #[test]
+fn input_staging_is_local_and_cleaned_up() {
+    let parent = tempfile::tempdir().unwrap();
+    let mut input = InputDirectory::new(parent.path()).unwrap();
+    assert_eq!(input.path().parent(), Some(parent.path()));
+    assert!(
+        input
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".nestlet-")
+    );
+    let path = input.path().to_owned();
+    input.close().unwrap();
+    assert!(!path.exists());
+    assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn insufficient_space_is_reported_before_copying() {
+    let required = 2 * 1024 + 64 * 1024 * 1024;
+    let failure = check_input_space(required - 1, 1024).unwrap_err();
+    assert!(failure.to_string().contains("insufficient"));
+    assert!(failure.to_string().contains("available"));
+    check_input_space(required, 1024).unwrap();
+}
+
+#[test]
+fn tiny_layout_does_not_require_the_default_limit_in_free_space() {
+    let layout = tempfile::tempdir().unwrap();
+    fs::create_dir_all(layout.path().join("blobs/sha256")).unwrap();
+    fs::write(layout.path().join("oci-layout"), b"small").unwrap();
+    fs::write(layout.path().join("index.json"), b"index").unwrap();
+    fs::write(
+        layout.path().join("blobs/sha256").join("a".repeat(64)),
+        b"blob",
+    )
+    .unwrap();
+    let bytes = input_size(layout.path(), InputLimits::default()).unwrap();
+    assert_eq!(bytes, 14);
+    check_input_space(64 * 1024 * 1024 + 28, bytes).unwrap();
+}
+
+#[test]
 fn cleanup_preserves_owned_directory_after_identity_mismatch_and_retries() {
-    let input = InputDirectory::new().unwrap();
+    let parent = tempfile::tempdir().unwrap();
+    let input = InputDirectory::new(parent.path()).unwrap();
     let original = input.path().to_owned();
     let moved = original.with_extension("moved");
     fs::write(original.join("owned"), b"owned").unwrap();
