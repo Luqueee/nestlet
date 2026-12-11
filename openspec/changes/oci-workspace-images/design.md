@@ -42,6 +42,10 @@ The [OCI tool comparison](evidence/tool-evaluation.md) and [guest attachment spi
 
 The guest spike mounted a separate ext4 disk and ran an explicit process there with numeric identity, working directory and environment. It did not use the Nestlet agent or protocol, verify DNS resolution or demonstrate safe device exposure, shared caching or production teardown. These results do not establish a security boundary or other host-platform support.
 
+A [follow-up investigation](evidence/materialization-limits.md) tested benign numeric boundaries using instrumented `tar` and `flate2` streams. It did not demonstrate OCI materialization or the full limits policy. Existing OCI-oriented Rust libraries and umoci require further evaluation; none has been selected. In particular, a separate prevalidation pass must use the exact same input and parsing semantics as extraction, rather than assuming a mutable path is stable.
+
+A [real-agent attachment experiment](evidence/real-agent-attachment.md) ran an executable by its mounted path through the existing v1 agent, observed separate binary stdout and stderr, stopped a process and cleaned up the runtime-owned VM resources. The guest root and uid remained unchanged; the extra disk was supplied by a test wrapper and was not owned by the runtime. DNS and disk teardown remain untested.
+
 Tasks 1.1 and 1.2 remain open: the complete limits and link-handling evaluation and the integration and teardown evidence are not established. No materializer, cache representation, protocol change or trust boundary is approved by these experiments.
 
 ## Risks / Trade-offs
