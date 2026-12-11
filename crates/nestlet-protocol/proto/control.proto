@@ -1,0 +1,35 @@
+syntax = "proto3";
+package nestlet.control.v1;
+
+service Control {
+  rpc Negotiate(NegotiateRequest) returns (NegotiateResponse);
+  rpc Start(StartRequest) returns (stream ProcessEvent);
+  rpc Stop(StopRequest) returns (StopResponse);
+}
+message NegotiateRequest { uint32 version = 1; }
+message NegotiateResponse { uint32 version = 1; }
+message Env { string key = 1; string value = 2; }
+message StartRequest {
+  repeated string argv = 1;
+  string cwd = 2;
+  repeated Env env = 3;
+  bool ignore_output = 4;
+}
+message Started { uint64 id = 1; }
+message Exited {
+  oneof outcome {
+    int32 code = 1;
+    int32 signal = 2;
+  }
+}
+message ProcessEvent {
+  oneof event {
+    Started started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    Exited exited = 4;
+    string output_failure = 5;
+  }
+}
+message StopRequest { uint64 id = 1; }
+message StopResponse { bool confirmed = 1; }

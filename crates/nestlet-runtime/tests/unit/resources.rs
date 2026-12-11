@@ -1,0 +1,254 @@
+use super::Resources;
+use std::fs;
+use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+static NEXT_TEST: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(script: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "nestlet-test-{}-{}",
+            std::process::id(),
+            NEXT_TEST.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("base.qcow2"), b"unchanged base").unwrap();
+        super::test_support::write_executable(
+            &path.join("qemu-img"),
+            &format!("#!/bin/sh\n{script}\n"),
+        );
+        Self(path)
+    }
+
+    fn prepare(&self) -> Result<Resources, super::PreparationError> {
+        Resources::prepare(
+            &self.0.join("qemu-img"),
+            &self.0.join("base.qcow2"),
+            Duration::from_secs(5),
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn instances_own_distinct_overlays_and_listeners() {
+    let fixture = Fixture::new(
+        "[ \"$1 $2 $3 $4 $5 $6\" = 'create -f qcow2 -F qcow2 -b' ] || exit 1\n[ -f \"$7\" ] || exit 2\nprintf overlay > \"$8\"",
+    );
+    let mut first = fixture.prepare().unwrap();
+    let mut second = fixture.prepare().unwrap();
+    assert_ne!(first.directory(), second.directory());
+    assert_ne!(first.overlay_path(), second.overlay_path());
+    assert_ne!(first.socket_path(), second.socket_path());
+    assert_eq!(
+        fs::metadata(first.directory()).unwrap().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(fs::read(first.overlay_path()).unwrap(), b"overlay");
+    let _connection = UnixStream::connect(first.socket_path()).unwrap();
+    let first_directory = first.directory().to_owned();
+    first.cleanup().unwrap();
+    first.cleanup().unwrap();
+    assert!(!first_directory.exists());
+    assert!(second.overlay_path().exists());
+    UnixStream::connect(second.socket_path()).unwrap();
+    assert_eq!(
+        fs::read(fixture.0.join("base.qcow2")).unwrap(),
+        b"unchanged base"
+    );
+    second.cleanup().unwrap();
+}
+
+#[test]
+fn failed_overlay_removes_partial_resources_and_preserves_cause() {
+    let fixture = Fixture::new(
+        "printf '%s' \"$8\" > \"$(dirname \"$7\")/overlay-path\"\nprintf partial > \"$8\"\necho deliberate-failure >&2\nexit 23",
+    );
+    let error = fixture.prepare().unwrap_err().to_string();
+    let overlay = PathBuf::from(fs::read_to_string(fixture.0.join("overlay-path")).unwrap());
+    assert!(error.contains("create overlay"));
+    assert!(error.contains("deliberate-failure"));
+    assert!(!overlay.parent().unwrap().exists());
+    assert_eq!(
+        fs::read(fixture.0.join("base.qcow2")).unwrap(),
+        b"unchanged base"
+    );
+}
+
+#[test]
+fn preparation_reports_original_and_cleanup_failures() {
+    let fixture = Fixture::new(
+        "dir=$(dirname \"$8\")\nprintf '%s' \"$dir\" > \"$(dirname \"$7\")/instance-path\"\nmv \"$dir\" \"$dir.saved\"\nmkdir \"$dir\"\nprintf foreign > \"$dir/foreign\"\necho deliberate-failure >&2\nexit 23",
+    );
+    let mut error = fixture.prepare().unwrap_err();
+    let directory = PathBuf::from(fs::read_to_string(fixture.0.join("instance-path")).unwrap());
+    assert!(error.to_string().contains("deliberate-failure"));
+    assert!(error.to_string().contains("cleanup failed"));
+    assert!(error.to_string().contains(directory.to_str().unwrap()));
+    assert_eq!(fs::read(directory.join("foreign")).unwrap(), b"foreign");
+    let start = Instant::now();
+    loop {
+        match error.retry_cleanup() {
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(2) =>
+            {
+                std::thread::yield_now()
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Other => break,
+            result => panic!("replacement retry unexpectedly returned {result:?}"),
+        }
+    }
+    assert_eq!(fs::read(directory.join("foreign")).unwrap(), b"foreign");
+    fs::remove_dir_all(&directory).unwrap();
+    fs::rename(format!("{}.saved", directory.display()), &directory).unwrap();
+    let start = Instant::now();
+    loop {
+        match error.retry_cleanup() {
+            Ok(()) => break,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(2) =>
+            {
+                std::thread::yield_now()
+            }
+            Err(error) => panic!("cleanup retry failed: {error}"),
+        }
+    }
+    assert!(!directory.exists());
+}
+
+#[test]
+fn cleanup_rejects_replaced_missing_and_symlink_paths_until_restored() {
+    let fixture = Fixture::new("printf overlay > \"$8\"");
+    let mut resources = fixture.prepare().unwrap();
+    let directory = resources.directory().to_owned();
+    let saved = directory.with_extension("saved");
+    fs::rename(&directory, &saved).unwrap();
+
+    assert_eq!(
+        resources.cleanup().unwrap_err().kind(),
+        std::io::ErrorKind::NotFound
+    );
+    fs::create_dir(&directory).unwrap();
+    fs::write(directory.join("foreign"), b"foreign").unwrap();
+    assert!(resources.cleanup().is_err());
+    assert_eq!(fs::read(directory.join("foreign")).unwrap(), b"foreign");
+
+    fs::remove_dir_all(&directory).unwrap();
+    let target = fixture.0.join("target");
+    fs::create_dir(&target).unwrap();
+    fs::write(target.join("foreign"), b"foreign").unwrap();
+    symlink(&target, &directory).unwrap();
+    assert!(resources.cleanup().is_err());
+    assert_eq!(fs::read(target.join("foreign")).unwrap(), b"foreign");
+    fs::remove_file(&directory).unwrap();
+
+    fs::rename(&saved, &directory).unwrap();
+    resources.cleanup().unwrap();
+    assert!(!directory.exists());
+    assert_eq!(fs::read(target.join("foreign")).unwrap(), b"foreign");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn failed_directory_handle_open_retains_unverified_resources() {
+    const CHILD: &str = "NESTLET_TEST_EXHAUST_DIRECTORY_FDS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("ulimit -n 64 && exec \"$1\" --exact tests::failed_directory_handle_open_retains_unverified_resources")
+            .arg("nestlet-test")
+            .arg(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "child failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+
+    let fixture = Fixture::new("exit 0");
+    let mut descriptors = Vec::new();
+    loop {
+        match fs::File::open("/dev/null") {
+            Ok(file) => descriptors.push(file),
+            Err(error) => {
+                assert_eq!(error.raw_os_error(), Some(24));
+                break;
+            }
+        }
+    }
+    let result = fixture.prepare();
+    drop(descriptors);
+    let mut error = result.unwrap_err();
+    let message = error.to_string();
+    assert!(message.contains("open instance directory"), "{message}");
+    let source = std::error::Error::source(&error)
+        .unwrap()
+        .downcast_ref::<std::io::Error>()
+        .unwrap();
+    assert_eq!(source.raw_os_error(), Some(24));
+    assert!(message.contains("cleanup failed"), "{message}");
+    let path = message
+        .strip_prefix("open instance directory (")
+        .unwrap()
+        .split_once("):")
+        .unwrap()
+        .0;
+    let directory = PathBuf::from(path);
+    assert!(directory.is_dir());
+    assert!(error.retry_cleanup().is_err());
+    assert!(directory.is_dir());
+    fs::remove_dir(&directory).unwrap();
+}
+
+#[test]
+fn excessive_diagnostics_are_drained_and_bounded() {
+    let fixture = Fixture::new(
+        "printf 'diagnostic-start ' >&2\nn=0\nwhile [ \"$n\" -lt 6000 ]; do printf '0123456789012345678901234567890123456789\\n' >&2; n=$((n + 1)); done\nexit 23",
+    );
+    let error = fixture.prepare().unwrap_err().to_string();
+    assert!(error.contains("diagnostic-start"));
+    assert!(error.contains("exit status: 23"));
+    assert!(error.len() < 8500);
+}
+
+#[test]
+fn timeout_reaps_owned_helper_before_cleanup_without_pipe_deadlock() {
+    let fixture = Fixture::new(
+        "printf '%s' \"$8\" > \"$(dirname \"$7\")/overlay-path\"\nprintf '%s' \"$$\" > \"$(dirname \"$7\")/pid\"\nprintf partial > \"$8\"\nwhile :; do printf 'large diagnostic output 012345678901234567890123456789\\n' >&2; done",
+    );
+    let started = Instant::now();
+    let error = Resources::prepare(
+        &fixture.0.join("qemu-img"),
+        &fixture.0.join("base.qcow2"),
+        Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(error.to_string().contains("deadline"), "{error}");
+    let overlay = PathBuf::from(fs::read_to_string(fixture.0.join("overlay-path")).unwrap());
+    let pid = fs::read_to_string(fixture.0.join("pid")).unwrap();
+    assert!(!PathBuf::from(format!("/proc/{pid}")).exists());
+    assert!(!overlay.parent().unwrap().exists());
+    assert_eq!(
+        fs::read(fixture.0.join("base.qcow2")).unwrap(),
+        b"unchanged base"
+    );
+}

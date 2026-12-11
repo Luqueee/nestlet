@@ -1,0 +1,16 @@
+[package]
+name = "nestlet-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+nestlet-protocol = { path = "../nestlet-protocol", version = "=0.1.0" }
+tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macros"] }
+tonic = "=0.12.3"
+hyper-util = { version = "=0.1.22", features = ["tokio"] }
+tower = { version = "=0.5.3", features = ["util"] }
+
+[dev-dependencies]
+tokio = { version = "=1.54.1", features = ["macros"] }
+tokio-stream = "=0.1.19"

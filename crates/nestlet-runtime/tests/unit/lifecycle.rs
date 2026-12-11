@@ -1,0 +1,347 @@
+use super::{NetworkConfig, TcpForward, Workspace, WorkspaceConfig};
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+static NEXT: AtomicU64 = AtomicU64::new(0);
+
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new(mode: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "nestlet-lifecycle-test-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join("base"), b"base").unwrap();
+        super::test_support::write_executable(
+            &dir.join("img"),
+            "#!/bin/sh\nprintf overlay > \"$8\"\n",
+        );
+        let executable = std::env::current_exe().unwrap();
+        let script = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do\n if [ \"$1\" = '-chardev' ]; then shift; socket=${{1#*path=}}; fi\n if [ \"$1\" = '-netdev' ]; then shift; host=${{1#*hostfwd=tcp:}}; host=${{host%%-*}}; fi\n shift\ndone\nexport NESTLET_CHILD_MODE='{mode}' NESTLET_CHILD_SOCKET=\"$socket\" NESTLET_CHILD_FORWARD=\"$host\" NESTLET_FORWARD_DIR='{}'\nexec '{}' --exact lifecycle_tests::controlled_child --nocapture\n",
+            dir.join("args").display(),
+            dir.display(),
+            executable.display()
+        );
+        super::test_support::write_executable(&dir.join("qemu"), &script);
+        Self(dir)
+    }
+    fn config(&self) -> WorkspaceConfig {
+        WorkspaceConfig {
+            qemu: self.0.join("qemu"),
+            qemu_img: self.0.join("img"),
+            kernel: self.0.join("kernel"),
+            initramfs: self.0.join("initramfs"),
+            base_image: self.0.join("base"),
+            network: None,
+            proxy: None,
+            startup_timeout: Duration::from_secs(2),
+            shutdown_timeout: Duration::from_secs(2),
+        }
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn controlled_child() {
+    let Ok(mode) = std::env::var("NESTLET_CHILD_MODE") else {
+        return;
+    };
+    if mode == "exit" {
+        let mut stderr = std::io::stderr().lock();
+        stderr.write_all(b"controlled QEMU failure\n").unwrap();
+        for _ in 0..64 {
+            stderr.write_all(&[b'x'; 4096]).unwrap();
+        }
+        std::process::exit(23);
+    }
+    if mode == "network_failure" {
+        let mut stdout = std::io::stdout().lock();
+        stdout
+            .write_all(b"guest secret must not escape\nNESTLET_NESTLET_NETWORK_")
+            .unwrap();
+        stdout.flush().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        stdout.write_all(b"SETUP_FAILED!").unwrap();
+        stdout.flush().unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+    let listener = if mode == "forward" {
+        let path = PathBuf::from(std::env::var("NESTLET_FORWARD_DIR").unwrap())
+            .join(std::env::var("NESTLET_CHILD_FORWARD").unwrap());
+        Some(UnixListener::bind(path).unwrap())
+    } else {
+        None
+    };
+    let mut socket = UnixStream::connect(std::env::var("NESTLET_CHILD_SOCKET").unwrap()).unwrap();
+    if mode == "invalid_cleanup" {
+        let directory = PathBuf::from(std::env::var("NESTLET_CHILD_SOCKET").unwrap())
+            .parent()
+            .unwrap()
+            .to_owned();
+        fs::rename(&directory, directory.with_extension("moved")).unwrap();
+        fs::write(&directory, b"blocker").unwrap();
+        socket.write_all(b"INVALID\n").unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+    match mode.as_str() {
+        "ready" | "forward" => socket.write_all(b"NESTLET_READY_V1\n").unwrap(),
+        "invalid" => socket.write_all(b"INVALID\n").unwrap(),
+        "disconnect" => {
+            drop(socket);
+            loop {
+                std::thread::park();
+            }
+        }
+        "timeout" => (),
+        _ => panic!("unknown mode"),
+    }
+    if let Some(listener) = listener {
+        for mut connection in listener.incoming().flatten() {
+            connection.write_all(b"owned").unwrap();
+        }
+    }
+    loop {
+        std::thread::park();
+    }
+}
+
+#[test]
+fn networking_is_opt_in_and_rules_reach_qemu() {
+    let fixture = Fixture::new("ready");
+    let mut offline = Workspace::start(fixture.config()).unwrap();
+    let args = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(args.contains("-net\nnone\n"));
+    assert!(!args.contains("-netdev\n"));
+    assert!(offline.forwarded_endpoints().is_empty());
+    offline.stop().unwrap();
+
+    let mut config = fixture.config();
+    config.network = Some(NetworkConfig {
+        forwards: vec![TcpForward {
+            host: "127.0.0.2:31234".parse().unwrap(),
+            guest: "10.0.2.15:8080".parse().unwrap(),
+        }],
+    });
+    let mut online = Workspace::start(config).unwrap();
+    let args = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(args.contains("-netdev\nuser,id=net0,hostfwd=tcp:127.0.0.2:31234-10.0.2.15:8080\n"));
+    assert!(args.contains("-device\nvirtio-net-pci,netdev=net0\n"));
+    assert_eq!(
+        online.forwarded_endpoints(),
+        &["127.0.0.2:31234".parse().unwrap()]
+    );
+    online.stop().unwrap();
+}
+
+#[test]
+fn detected_guest_network_failure_is_reported_without_console_output() {
+    let fixture = Fixture::new("network_failure");
+    let mut config = fixture.config();
+    config.network = Some(NetworkConfig::default());
+    let error = Workspace::start(config).unwrap_err();
+    assert!(
+        error.cause.contains("guest network setup failed"),
+        "{error}"
+    );
+    assert!(!error.to_string().contains("guest secret"));
+    assert!(error.cleanup.is_none());
+    assert!(error.pending.is_none());
+}
+
+#[test]
+fn forward_listeners_belong_to_independent_instances() {
+    let fixture = Fixture::new("forward");
+    let first_addr = "127.0.0.1:31231".parse().unwrap();
+    let second_addr = "127.0.0.1:31232".parse().unwrap();
+    let first_path = fixture.0.join("127.0.0.1:31231");
+    let second_path = fixture.0.join("127.0.0.1:31232");
+    let config = |host| {
+        let mut config = fixture.config();
+        config.network = Some(NetworkConfig {
+            forwards: vec![TcpForward {
+                host,
+                guest: "10.0.2.15:8080".parse().unwrap(),
+            }],
+        });
+        config
+    };
+    let mut first = Workspace::start(config(first_addr)).unwrap();
+    let mut second = Workspace::start(config(second_addr)).unwrap();
+    assert_eq!(first.forwarded_endpoints(), &[first_addr]);
+    assert_eq!(second.forwarded_endpoints(), &[second_addr]);
+    let probe = |path: &std::path::Path| {
+        let mut stream = UnixStream::connect(path).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(1)))
+            .unwrap();
+        let mut result = [0; 5];
+        stream.read_exact(&mut result).unwrap();
+        assert_eq!(&result, b"owned");
+    };
+    probe(&first_path);
+    probe(&second_path);
+    first.stop().unwrap();
+    assert!(UnixStream::connect(&first_path).is_err());
+    probe(&second_path);
+    second.stop().unwrap();
+    assert!(UnixStream::connect(&second_path).is_err());
+}
+
+#[test]
+fn network_start_failure_reports_rule_and_owned_cleanup() {
+    let fixture = Fixture::new("exit");
+    let mut config = fixture.config();
+    config.network = Some(NetworkConfig {
+        forwards: vec![TcpForward {
+            host: "127.0.0.1:31235".parse().unwrap(),
+            guest: "10.0.2.15:8080".parse().unwrap(),
+        }],
+    });
+    let error = Workspace::start(config).unwrap_err();
+    assert!(error.cause.contains("127.0.0.1:31235"));
+    assert!(error.cause.contains("controlled QEMU failure"));
+    assert!(error.cleanup.is_none());
+    assert!(error.pending.is_none());
+}
+
+#[test]
+fn invalid_forwards_fail_before_preparation() {
+    let fixture = Fixture::new("ready");
+    for (host, guest) in [
+        ("0.0.0.0:1234", "10.0.2.15:80"),
+        ("192.0.2.1:1234", "10.0.2.15:80"),
+        ("127.0.0.1:0", "10.0.2.15:80"),
+        ("127.0.0.1:1234", "10.0.2.15:0"),
+    ] {
+        let mut config = fixture.config();
+        config.qemu_img = fixture.0.join("missing");
+        config.network = Some(NetworkConfig {
+            forwards: vec![TcpForward {
+                host: host.parse().unwrap(),
+                guest: guest.parse().unwrap(),
+            }],
+        });
+        let error = Workspace::start(config).unwrap_err();
+        assert!(error.cause.contains("invalid TCP forward"), "{error}");
+        assert!(error.cause.contains(host), "{error}");
+        assert!(error.preparation.is_none());
+        assert!(error.pending.is_none());
+    }
+}
+
+#[test]
+fn ready_stop_is_idempotent_and_instances_are_independent() {
+    let fixture = Fixture::new("ready");
+    let mut first = Workspace::start(fixture.config()).unwrap();
+    let mut second = Workspace::start(fixture.config()).unwrap();
+    let first_dir = first.directory().to_owned();
+    let second_dir = second.directory().to_owned();
+    assert_ne!(first_dir, second_dir);
+    assert!(first.is_running().unwrap());
+    first.stop().unwrap();
+    first.stop().unwrap();
+    assert!(!first.is_running().unwrap());
+    assert!(!first_dir.exists());
+    assert!(second_dir.join("overlay.qcow2").exists());
+    assert!(second.is_running().unwrap());
+    second.stop().unwrap();
+    assert!(!second_dir.exists());
+    assert_eq!(fs::read(fixture.0.join("base")).unwrap(), b"base");
+}
+
+#[test]
+fn readiness_failures_are_distinct() {
+    for (mode, expected) in [
+        ("invalid", "invalid readiness"),
+        ("disconnect", "disconnected"),
+        ("exit", "exited before readiness"),
+        ("timeout", "deadline"),
+    ] {
+        let fixture = Fixture::new(mode);
+        let mut config = fixture.config();
+        config.startup_timeout = Duration::from_millis(300);
+        let error = Workspace::start(config).unwrap_err();
+        if mode == "exit" {
+            assert!(error.to_string().contains("controlled QEMU failure"));
+            assert!(error.to_string().len() < 8500);
+        }
+        assert!(error.to_string().contains(expected), "{mode}: {error}");
+        assert!(error.cleanup.is_none(), "{mode}: {error}");
+        assert!(error.pending.is_none());
+    }
+}
+
+#[test]
+fn launch_failure_cleans_prepared_resources() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.qemu = fixture.0.join("missing");
+    let error = Workspace::start(config).unwrap_err();
+    assert!(error.to_string().contains("launch"));
+    assert!(error.cleanup.is_none());
+}
+
+#[test]
+fn cleanup_failure_is_reported_and_can_be_retried() {
+    let fixture = Fixture::new("ready");
+    let mut workspace = Workspace::start(fixture.config()).unwrap();
+    let directory = workspace.directory().to_owned();
+    let moved = directory.with_extension("moved");
+    fs::rename(&directory, &moved).unwrap();
+    fs::write(&directory, b"blocker").unwrap();
+    let error = workspace.stop().unwrap_err().to_string();
+    assert!(error.contains("remove"));
+    assert!(error.contains(directory.to_str().unwrap()));
+    fs::remove_file(&directory).unwrap();
+    fs::rename(&moved, &directory).unwrap();
+    workspace.stop().unwrap();
+    assert!(!directory.exists());
+}
+
+#[test]
+fn failed_start_preserves_readiness_and_cleanup_failures() {
+    let fixture = Fixture::new("invalid_cleanup");
+    let mut error = Workspace::start(fixture.config()).unwrap_err();
+    assert!(error.cause.contains("invalid readiness"));
+    assert!(error.cleanup.as_ref().unwrap().contains("remove"));
+    let mut pending = error.pending.take().unwrap();
+    let directory = pending.directory().to_owned();
+    fs::remove_file(&directory).unwrap();
+    fs::rename(directory.with_extension("moved"), &directory).unwrap();
+    pending.stop().unwrap();
+    assert!(!directory.exists());
+}
+
+#[test]
+fn serialized_concurrent_stop_is_idempotent() {
+    let fixture = Fixture::new("ready");
+    let workspace = std::sync::Arc::new(std::sync::Mutex::new(
+        Workspace::start(fixture.config()).unwrap(),
+    ));
+    let directory = workspace.lock().unwrap().directory().to_owned();
+    let threads: Vec<_> = (0..2)
+        .map(|_| {
+            let workspace = workspace.clone();
+            std::thread::spawn(move || workspace.lock().unwrap().stop().unwrap())
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert!(!directory.exists());
+}

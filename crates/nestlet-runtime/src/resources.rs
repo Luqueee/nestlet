@@ -1,0 +1,335 @@
+use std::error::Error;
+use std::fmt;
+use std::fs::{self, DirBuilder, File};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
+
+use crate::qemu::image::{ImageError, create_overlay};
+
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
+
+/// An error preparing an instance, including any failure to remove its resources.
+#[derive(Debug)]
+pub struct PreparationError {
+    stage: &'static str,
+    path: PathBuf,
+    source: io::Error,
+    cleanup: Option<io::Error>,
+    unverified: bool,
+    pending: Option<Box<(Child, OwnedDirectory)>>,
+    removal: Option<(OwnedDirectory, Option<Receiver<io::Result<()>>>)>,
+}
+
+impl PreparationError {
+    /// Retry incomplete cleanup without blocking on the image helper or filesystem.
+    /// Returns `WouldBlock` while the owned child or removal worker is still running.
+    pub fn retry_cleanup(&mut self) -> io::Result<()> {
+        if self.unverified {
+            return Err(io::Error::other(format!(
+                "directory ownership could not be confirmed; resources retained at {}",
+                self.path.display()
+            )));
+        }
+        if let Some((child, directory)) = self.pending.as_deref_mut() {
+            if child.try_wait()?.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "image helper is still running",
+                ));
+            }
+            self.removal = Some((directory.clone(), None));
+            self.pending = None;
+        }
+        if let Some((directory, worker)) = &mut self.removal {
+            if worker.is_none() {
+                *worker = Some(remove_in_background(directory.clone()));
+            }
+            match worker.as_ref().unwrap().try_recv() {
+                Ok(Ok(())) => self.removal = None,
+                Ok(Err(error)) => {
+                    *worker = None;
+                    return Err(error);
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "resource removal is still running",
+                    ));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    return Err(io::Error::other("resource removal worker disconnected"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct OwnedDirectory {
+    path: PathBuf,
+    handle: Arc<File>,
+}
+
+impl OwnedDirectory {
+    fn remove(&self) -> io::Result<()> {
+        let remove = || {
+            let unconfirmed = |error: io::Error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("directory ownership could not be confirmed: {error}"),
+                )
+            };
+            let original = self.handle.metadata().map_err(unconfirmed)?;
+            let current = fs::symlink_metadata(&self.path).map_err(unconfirmed)?;
+            if !current.is_dir()
+                || original.dev() != current.dev()
+                || original.ino() != current.ino()
+            {
+                return Err(io::Error::other(
+                    "directory ownership could not be confirmed",
+                ));
+            }
+            // Exclusive use is required: identity verification and removal are not atomic.
+            fs::remove_dir_all(&self.path)
+        };
+        remove().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("remove {}: {error}", self.path.display()),
+            )
+        })
+    }
+}
+
+fn remove_in_background(directory: OwnedDirectory) -> Receiver<io::Result<()>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let _ = sender.send(directory.remove());
+    });
+    receiver
+}
+
+impl fmt::Display for PreparationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} ({}): {}",
+            self.stage,
+            self.path.display(),
+            self.source
+        )?;
+        if let Some(cleanup) = &self.cleanup {
+            write!(f, "; cleanup failed: {cleanup}")?;
+        }
+        if let Some((_, directory)) = self.pending.as_deref() {
+            write!(
+                f,
+                "; child termination unconfirmed; resources retained at {}",
+                directory.path.display()
+            )?;
+        }
+        if let Some((directory, _)) = &self.removal {
+            write!(f, "; cleanup incomplete at {}", directory.path.display())?;
+        }
+        Ok(())
+    }
+}
+
+impl Error for PreparationError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Resources owned by one instance. This is an unstable workspace-internal API.
+///
+/// The caller must stop and reap any child using these resources before cleanup
+/// or dropping this value. Drop is best effort; use `cleanup` to observe errors.
+#[derive(Debug)]
+pub struct Resources {
+    directory: OwnedDirectory,
+    listener: Option<UnixListener>,
+    cleaned: bool,
+}
+
+impl Resources {
+    /// Create a private directory, a listening control socket, and a qcow2 overlay.
+    /// `base` must be qcow2; `qemu_img` is the caller-selected executable.
+    /// The timeout bounds image creation; termination confirmation gets one extra second.
+    pub fn prepare(
+        qemu_img: &Path,
+        base: &Path,
+        timeout: Duration,
+    ) -> Result<Self, PreparationError> {
+        let base = fs::canonicalize(base).map_err(|source| PreparationError {
+            stage: "resolve base image",
+            path: base.to_owned(),
+            source,
+            cleanup: None,
+            unverified: false,
+            pending: None,
+            removal: None,
+        })?;
+        let root = fs::canonicalize(std::env::temp_dir()).map_err(|source| PreparationError {
+            stage: "resolve temporary directory",
+            path: std::env::temp_dir(),
+            source,
+            cleanup: None,
+            unverified: false,
+            pending: None,
+            removal: None,
+        })?;
+        let directory = loop {
+            let id = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
+            let path = root.join(format!("nestlet-{}-{id}", std::process::id()));
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(source) => {
+                    return Err(PreparationError {
+                        stage: "create instance directory",
+                        path,
+                        source,
+                        cleanup: None,
+                        unverified: false,
+                        pending: None,
+                        removal: None,
+                    });
+                }
+            }
+        };
+        let handle = File::open(&directory).map_err(|source| PreparationError {
+            stage: "open instance directory",
+            path: directory.clone(),
+            source,
+            cleanup: Some(io::Error::other(
+                "directory ownership could not be confirmed; resources retained",
+            )),
+            unverified: true,
+            pending: None,
+            removal: None,
+        })?;
+        let mut resources = Self {
+            directory: OwnedDirectory {
+                path: directory,
+                handle: Arc::new(handle),
+            },
+            listener: None,
+            cleaned: false,
+        };
+        match resources.prepare_files(qemu_img, &base, timeout) {
+            Ok(()) => Ok(resources),
+            Err((stage, path, source, child, mut cleanup)) => {
+                resources.listener.take();
+                resources.cleaned = true;
+                let directory = resources.directory.clone();
+                let mut removal = None;
+                let pending = if let Some(child) = child {
+                    Some(Box::new((child, directory)))
+                } else {
+                    let receiver = remove_in_background(directory.clone());
+                    match receiver.recv_timeout(timeout) {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            cleanup = Some(match cleanup {
+                                Some(first) => io::Error::other(format!("{first}; {error}")),
+                                None => error,
+                            });
+                            removal = Some((directory, None));
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            let error = io::Error::new(
+                                io::ErrorKind::TimedOut,
+                                format!("remove {} timed out", directory.path.display()),
+                            );
+                            cleanup = Some(match cleanup {
+                                Some(first) => io::Error::other(format!("{first}; {error}")),
+                                None => error,
+                            });
+                            removal = Some((directory, Some(receiver)));
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {
+                            cleanup = Some(io::Error::other(format!(
+                                "removal worker disconnected for {}",
+                                directory.path.display()
+                            )));
+                            removal = Some((directory, Some(receiver)));
+                        }
+                    }
+                    None
+                };
+                Err(PreparationError {
+                    stage,
+                    path,
+                    source,
+                    cleanup,
+                    unverified: false,
+                    pending,
+                    removal,
+                })
+            }
+        }
+    }
+
+    fn prepare_files(
+        &mut self,
+        qemu_img: &Path,
+        base: &Path,
+        timeout: Duration,
+    ) -> Result<(), ImageError> {
+        let socket = self.socket_path();
+        self.listener = Some(
+            UnixListener::bind(&socket)
+                .map_err(|error| ("bind control socket", socket, error, None, None))?,
+        );
+        create_overlay(qemu_img, base, self.overlay_path(), timeout)
+    }
+
+    /// The private directory owned by this instance.
+    pub fn directory(&self) -> &Path {
+        &self.directory.path
+    }
+    /// The instance's writable qcow2 image.
+    pub fn overlay_path(&self) -> PathBuf {
+        self.directory.path.join("overlay.qcow2")
+    }
+    /// The instance's Unix control socket path.
+    pub fn socket_path(&self) -> PathBuf {
+        self.directory.path.join("control.sock")
+    }
+    /// The bound control listener, available until cleanup is attempted.
+    pub fn listener(&self) -> Option<&UnixListener> {
+        self.listener.as_ref()
+    }
+    pub(crate) fn retain_directory(&mut self) {
+        self.listener.take();
+        self.cleaned = true;
+    }
+    /// Remove owned files after the caller has stopped and reaped its child.
+    /// A failed cleanup may be retried; success is idempotent.
+    pub fn cleanup(&mut self) -> io::Result<()> {
+        if !self.cleaned {
+            self.listener.take();
+            self.directory.remove()?;
+            self.cleaned = true;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Resources {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            let _ = self.cleanup();
+        }
+    }
+}

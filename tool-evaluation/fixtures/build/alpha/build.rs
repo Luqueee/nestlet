@@ -1,0 +1,1 @@
+fn main() { beta::value(); }

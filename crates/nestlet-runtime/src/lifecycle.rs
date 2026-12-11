@@ -1,0 +1,400 @@
+use std::fmt;
+use std::io;
+use std::net::SocketAddrV4;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::Child;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::qemu::diagnostics::Diagnostics;
+use crate::qemu::{launch, readiness};
+use crate::{PreparationError, Resources};
+
+/// An explicit host-loopback TCP listener and its guest destination.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TcpForward {
+    /// Nonzero port on an IPv4 loopback address.
+    pub host: SocketAddrV4,
+    /// Guest IPv4 address and nonzero TCP port.
+    pub guest: SocketAddrV4,
+}
+
+/// Opt-in QEMU user-mode networking.
+#[derive(Clone, Debug, Default)]
+pub struct NetworkConfig {
+    /// Fixed TCP forwards owned by this workspace's QEMU process.
+    pub forwards: Vec<TcpForward>,
+}
+
+/// Caller-provided guest-visible proxy settings. Values may contain credentials.
+#[derive(Clone, Default)]
+pub struct ProxyConfig {
+    /// Guest-reachable endpoint offered to HTTP clients.
+    pub http: Option<String>,
+    /// Guest-reachable endpoint offered to HTTPS clients.
+    pub https: Option<String>,
+    /// Bypass list interpreted by the guest application.
+    pub no_proxy: Option<String>,
+}
+
+impl fmt::Debug for ProxyConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProxyConfig").finish_non_exhaustive()
+    }
+}
+
+/// Explicit local inputs for an unstable internal workspace lifecycle.
+#[derive(Debug)]
+pub struct WorkspaceConfig {
+    /// QEMU system executable.
+    pub qemu: PathBuf,
+    /// QEMU image utility executable.
+    pub qemu_img: PathBuf,
+    /// Linux kernel image.
+    pub kernel: PathBuf,
+    /// Controlled guest initramfs.
+    pub initramfs: PathBuf,
+    /// Read-only qcow2 backing image.
+    pub base_image: PathBuf,
+    /// None leaves the guest disconnected; Some attaches a user-mode network.
+    pub network: Option<NetworkConfig>,
+    /// Proxy settings offered only to processes that opt in.
+    pub proxy: Option<ProxyConfig>,
+    /// Deadline for each preparation and readiness stage.
+    pub startup_timeout: Duration,
+    /// Deadline for process termination and each cleanup attempt.
+    pub shutdown_timeout: Duration,
+}
+
+/// A failed start, including any cleanup failure and retained owned state.
+#[derive(Debug)]
+pub struct StartError {
+    /// The stage and original failure.
+    pub cause: String,
+    /// Failure to terminate or clean up after the original failure.
+    pub cleanup: Option<String>,
+    /// Retained instance for retrying cleanup when it did not complete.
+    pub pending: Option<Box<Workspace>>,
+    /// Preparation error, including any retained image helper.
+    pub preparation: Option<Box<PreparationError>>,
+}
+
+impl fmt::Display for StartError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.cause)?;
+        if let Some(cleanup) = &self.cleanup {
+            write!(f, "; cleanup failed: {cleanup}")?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for StartError {}
+
+/// Owns one QEMU child and its private resources; not a stable public API.
+#[derive(Debug)]
+pub struct Workspace {
+    child: Option<Child>,
+    diagnostics: Option<Diagnostics>,
+    network_diagnostics: Option<Diagnostics>,
+    control: Option<UnixStream>,
+    guest_control: Option<crate::control::GuestControl>,
+    resources: Option<Resources>,
+    cleanup: Option<Receiver<(Resources, io::Result<()>)>>,
+    directory: PathBuf,
+    timeout: Duration,
+    cleaned: bool,
+    endpoints: Vec<SocketAddrV4>,
+    proxy: Option<ProxyConfig>,
+}
+
+impl Workspace {
+    /// Prepare resources, launch QEMU and wait for the guest readiness service.
+    ///
+    /// Success requires the exact `NESTLET_READY_V1\n` message while the owned
+    /// child is alive. It does not imply that applications or networking are ready.
+    /// `startup_timeout` applies separately to image creation and readiness;
+    /// image-helper termination may take an additional second. Failed preparation
+    /// may also wait up to `startup_timeout` for its cleanup. Failed launch or
+    /// readiness invokes [`Self::stop`] with its own per-stage shutdown deadlines,
+    /// so the total start duration is not bounded by a single timeout.
+    ///
+    /// On failure, [`StartError::cause`] retains the original error and
+    /// [`StartError::cleanup`] reports any additional lifecycle cleanup failure.
+    /// If [`StartError::pending`] is present, call [`Self::stop`] on that workspace
+    /// to retry; if [`StartError::preparation`] is present, use
+    /// [`PreparationError::retry_cleanup`] to retry pending preparation cleanup.
+    /// Dropping either error or workspace is not a guarantee of cleanup.
+    pub fn start(config: WorkspaceConfig) -> Result<Self, StartError> {
+        if let Some(network) = &config.network {
+            for forward in &network.forwards {
+                if !forward.host.ip().is_loopback()
+                    || forward.host.port() == 0
+                    || forward.guest.port() == 0
+                {
+                    return Err(StartError {
+                        cause: format!(
+                            "invalid TCP forward {} -> {}: host must be IPv4 loopback and both ports must be nonzero",
+                            forward.host, forward.guest
+                        ),
+                        cleanup: None,
+                        pending: None,
+                        preparation: None,
+                    });
+                }
+            }
+        }
+        let resources =
+            Resources::prepare(&config.qemu_img, &config.base_image, config.startup_timeout)
+                .map_err(|error| StartError {
+                    cause: format!("preparation: {error}"),
+                    cleanup: None,
+                    pending: None,
+                    preparation: Some(Box::new(error)),
+                })?;
+        let directory = resources.directory().to_owned();
+        let mut workspace = Self {
+            child: None,
+            control: None,
+            guest_control: None,
+            diagnostics: None,
+            network_diagnostics: None,
+            resources: Some(resources),
+            cleanup: None,
+            directory,
+            timeout: config.shutdown_timeout,
+            cleaned: false,
+            endpoints: Vec::new(),
+            proxy: config.proxy.clone(),
+        };
+        let (child, diagnostics, network_diagnostics) =
+            match launch::launch(&config, workspace.resources.as_ref().unwrap()) {
+                Ok(child) => child,
+                Err(error) => {
+                    return Err(
+                        workspace.failed(format!("launch {}: {error}", config.qemu.display()))
+                    );
+                }
+            };
+        workspace.child = Some(child);
+        workspace.diagnostics = Some(diagnostics);
+        workspace.network_diagnostics = network_diagnostics;
+        let result = readiness::wait(
+            workspace.resources.as_ref().unwrap().listener().unwrap(),
+            workspace.child.as_mut().unwrap(),
+            config.startup_timeout,
+            workspace.network_diagnostics.as_ref(),
+        );
+        match result {
+            Ok(control) => workspace.control = Some(control),
+            Err(error) => {
+                let context = config.network.as_ref().map_or_else(String::new, |network| {
+                    format!("; QEMU network forwards: {:?}", network.forwards)
+                });
+                return Err(workspace.failed(format!("readiness: {error}{context}")));
+            }
+        }
+        if let Some(network) = config.network {
+            workspace.endpoints = network.forwards.into_iter().map(|rule| rule.host).collect();
+        }
+        Ok(workspace)
+    }
+
+    fn failed(mut self, mut cause: String) -> StartError {
+        let cleanup = self.stop();
+        if let Some(diagnostics) = &self.diagnostics {
+            let text = diagnostics.text(self.child.is_none());
+            if !text.is_empty() {
+                cause.push_str(&format!("; QEMU stderr: {text}"));
+            }
+        }
+        match cleanup {
+            Ok(()) => StartError {
+                cause,
+                cleanup: None,
+                pending: None,
+                preparation: None,
+            },
+            Err(error) => StartError {
+                cause,
+                cleanup: Some(error.to_string()),
+                pending: Some(Box::new(self)),
+                preparation: None,
+            },
+        }
+    }
+
+    /// Switch the ready channel to versioned guest control within one deadline.
+    ///
+    /// The transition is attempted only once; repeated calls return an error,
+    /// regardless of whether the channel is still connected. Reconnection is
+    /// not supported. This call blocks for at most `timeout` waiting for
+    /// negotiation and uses an owned worker, including when invoked from an
+    /// asynchronous runtime. On timeout
+    /// it requests cancellation; `stop` waits for worker shutdown separately.
+    /// Success does not itself start an application or imply its readiness.
+    pub fn enable_control(&mut self, timeout: Duration) -> io::Result<()> {
+        if self.guest_control.is_some() {
+            return Err(io::Error::other("control transition already attempted"));
+        }
+        let stream = self
+            .control
+            .take()
+            .ok_or_else(|| io::Error::other("control channel unavailable"))?;
+        let mut worker = crate::control::GuestControl::spawn(stream)?;
+        let result = worker.wait_ready(timeout);
+        self.guest_control = Some(worker);
+        result
+    }
+
+    /// Start an execution after control negotiation, without invoking a shell.
+    ///
+    /// `timeout` bounds acknowledgement, not the execution. On timeout the
+    /// pending start RPC is cancelled and its outcome remains uncertain.
+    /// Output sinks are installed before the request is sent. At most 32
+    /// executions may be observed at once; a blocked callback retains its slot.
+    pub fn spawn(
+        &self,
+        request: crate::process::ProcessRequest,
+        logs: crate::process::LogMode,
+        timeout: Duration,
+    ) -> io::Result<crate::process::Process> {
+        let control = self
+            .guest_control
+            .as_ref()
+            .ok_or_else(|| io::Error::other("guest control is not enabled"))?;
+        crate::process::start_with_proxy(control, request, self.proxy.as_ref(), logs, timeout)
+    }
+
+    /// Configured listeners established by QEMU at startup, in rule order.
+    ///
+    /// They are not an application readiness check and cease to be usable when
+    /// QEMU stops; they do not track a child that subsequently exits.
+    pub fn forwarded_endpoints(&self) -> &[SocketAddrV4] {
+        &self.endpoints
+    }
+
+    /// Return the owned instance directory path for inspection or diagnostics.
+    ///
+    /// The path remains available after cleanup, but the directory no longer
+    /// exists after a successful [`Self::stop`]. It may remain after a failure.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
+    /// Observe whether the owned child is running, reaping it if it has exited.
+    ///
+    /// Returns `false` after the child exits or after successful stop; this does
+    /// not itself remove instance resources. Returns an I/O error if checking or
+    /// reaping the child fails.
+    pub fn is_running(&mut self) -> io::Result<bool> {
+        match self.child.as_mut() {
+            Some(child) => Ok(child.try_wait()?.is_none()),
+            None => Ok(false),
+        }
+    }
+
+    /// Forcibly terminate and reap the owned child, then remove owned resources.
+    ///
+    /// `shutdown_timeout` separately bounds control-worker shutdown, the wait
+    /// for process termination and each wait for resource removal; it is not
+    /// one combined deadline. A timed-out worker shutdown can be retried.
+    /// If termination is not confirmed, resources are retained. A timed-out
+    /// removal may still be running; a subsequent call waits for that same
+    /// attempt. Returns an I/O error when termination, reaping or cleanup fails.
+    /// Retry after an incomplete cleanup; repeated calls after confirmed cleanup
+    /// succeed without acting on another process or instance.
+    ///
+    /// Dropping the workspace attempts cleanup only on a best-effort basis and
+    /// cannot report success or guarantee removal. Use this method explicitly
+    /// when the cleanup outcome matters.
+    pub fn stop(&mut self) -> io::Result<()> {
+        if self.cleaned {
+            return Ok(());
+        }
+        if let Some(worker) = self.guest_control.as_mut() {
+            let result = worker.stop(self.timeout);
+            if worker.is_finished() {
+                self.guest_control = None;
+            }
+            result?;
+        }
+        if let Some(child) = self.child.as_mut() {
+            if child.try_wait()?.is_none() {
+                if let Err(error) = child.kill()
+                    && child.try_wait()?.is_none()
+                {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("terminate QEMU in {}: {error}", self.directory.display()),
+                    ));
+                }
+                let started = Instant::now();
+                loop {
+                    if child.try_wait()?.is_some() {
+                        break;
+                    }
+                    if started.elapsed() >= self.timeout {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            format!("reap QEMU in {} timed out", self.directory.display()),
+                        ));
+                    }
+                    thread::sleep(
+                        Duration::from_millis(5)
+                            .min(self.timeout.saturating_sub(started.elapsed())),
+                    );
+                }
+            }
+            self.child = None;
+            self.control.take();
+        }
+        if self.cleanup.is_none() {
+            let mut resources = self.resources.take().expect("resources or cleanup worker");
+            let (sender, receiver) = mpsc::channel();
+            thread::spawn(move || {
+                let result = resources.cleanup();
+                let _ = sender.send((resources, result));
+            });
+            self.cleanup = Some(receiver);
+        }
+        match self.cleanup.as_ref().unwrap().recv_timeout(self.timeout) {
+            Ok((resources, result)) => {
+                self.cleanup = None;
+                self.resources = Some(resources);
+                result?;
+                self.cleaned = true;
+                Ok(())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "cleanup {} timed out; removal still in progress",
+                    self.directory.display()
+                ),
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(format!(
+                "cleanup worker for {} disconnected",
+                self.directory.display()
+            ))),
+        }
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            let _ = self.stop();
+            if !self.cleaned
+                && let Some(mut resources) = self.resources.take()
+            {
+                resources.retain_directory();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/lifecycle_internals.rs"]
+mod tests;

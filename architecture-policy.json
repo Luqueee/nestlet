@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "packages": [
+    { "name": "workspace-inventory", "classification": "repository-tool", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-runtime", "classification": "runtime", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-protocol", "classification": "protocol", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-agent", "classification": "guest-agent", "owner": "Nestlet maintainers" }
+  ],
+  "allow": [
+    { "from": "nestlet-runtime", "to": "nestlet-protocol", "kind": "normal", "target": null },
+    { "from": "nestlet-agent", "to": "nestlet-protocol", "kind": "normal", "target": null }
+  ],
+  "exceptions": []
+}

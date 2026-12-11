@@ -1,0 +1,92 @@
+# Guest Processes
+
+## Purpose
+
+Define how a caller starts, observes and stops owned guest processes for commands and long-lived services while preserving output and reporting uncertain outcomes truthfully.
+
+## ADDED Requirements
+
+### Requirement: Explicit guest process start
+The workspace SHALL accept an executable and argument vector, working directory and environment for a guest process. It SHALL not implicitly interpret the command through a shell. It SHALL report a start failure when the requested process cannot be started, and SHALL NOT represent guest control readiness as application readiness.
+
+#### Scenario: Command starts with explicit context
+- **WHEN** the caller starts an executable with arguments, working directory and environment in a ready workspace
+- **THEN** the process receives the requested context and the caller can observe its output and termination
+
+#### Scenario: Executable or working directory is unavailable
+- **WHEN** the executable cannot be started or the requested working directory is unavailable
+- **THEN** start reports an actionable failure rather than a successful process handle
+
+### Requirement: Concurrent owned processes
+A workspace SHALL support multiple independently observable guest processes. Events and stop requests SHALL be associated with the process that owns them, and stopping one SHALL NOT terminate another independently started process.
+
+#### Scenario: Two concurrent commands
+- **WHEN** two commands execute in one workspace and one is stopped
+- **THEN** its output and termination are associated with that command and the other command remains independently observable
+
+### Requirement: Process log delivery
+A process started in streaming mode SHALL forward its stdout and stderr to the corresponding host output streams by default. The caller SHALL be able to explicitly ignore logs or provide separate byte callbacks for stdout and stderr. The requested log handling SHALL be established before the process starts so its first output is not missed. Explicitly ignored logs are not observed and SHALL be handled without unbounded buffering.
+ 
+#### Scenario: Default output
+- **WHEN** a caller starts a service without choosing a log mode
+- **THEN** stdout is forwarded to host stdout and stderr to host stderr
+ 
+#### Scenario: Explicitly ignored logs
+- **WHEN** a caller chooses to ignore a service's logs
+- **THEN** neither stream is forwarded or delivered to callbacks, and output does not accumulate without bound
+ 
+#### Scenario: Output immediately after start
+- **WHEN** a service writes to stdout or stderr immediately after starting with callbacks configured
+- **THEN** the matching callback receives the output from the beginning of that stream
+ 
+### Requirement: Binary output and bounded streaming
+The system SHALL preserve stdout and stderr bytes in order within each stream while observation remains active. It SHALL apply bounded buffering and explicit backpressure or report an output failure; it SHALL NOT silently drop or corrupt output. A slow or abandoned output consumer SHALL NOT cause unbounded host or guest memory use. Separate stdout and stderr streams SHALL NOT imply a total ordering between them.
+
+#### Scenario: Arbitrary binary output
+- **WHEN** a process writes invalid UTF-8 bytes or a multibyte character split across chunks
+- **THEN** the caller receives the original bytes in order for the appropriate stream
+
+#### Scenario: Slow consumer
+- **WHEN** a process produces output faster than its caller consumes it
+- **THEN** buffering remains bounded and the process is backpressured or an explicit output failure is reported
+
+#### Scenario: Output exceeds a collection limit
+- **WHEN** a convenience operation collecting output reaches its documented bound
+- **THEN** it reports the limit rather than silently presenting truncated output as complete
+
+### Requirement: Truthful process completion
+The system SHALL distinguish failure to start, normal exit with its status, termination by signal, output failure and loss of the control channel. It SHALL NOT report complete output or a confirmed exit when those outcomes cannot be established. Completion SHALL be bounded even when another process retains an output pipe.
+
+#### Scenario: Process exits after output
+- **WHEN** a process terminates and its output streams finish successfully
+- **THEN** the caller receives its termination result after the output observed for that process
+
+#### Scenario: Output pipe remains open
+- **WHEN** the main process exits but an inherited output pipe does not close within the documented bound
+- **THEN** the caller receives an explicit incomplete-output outcome rather than waiting indefinitely or reporting complete output
+
+#### Scenario: Guest or channel disappears
+- **WHEN** the guest exits or its control channel fails while a process outcome is pending
+- **THEN** affected operations fail with an uncertain outcome and do not invent an exit status
+
+### Requirement: Controlled process termination
+The caller SHALL be able to request bounded termination of an owned process and observe whether termination is confirmed. The operation SHALL NOT signal unrelated host processes or other independently started guest processes. Any scope limitations for descendant processes SHALL be documented and an unconfirmed termination SHALL NOT be reported as success.
+
+#### Scenario: Stop a long-lived process
+- **WHEN** the caller stops an owned running process and its termination is confirmed
+- **THEN** the stop operation succeeds and the process reports its termination
+
+#### Scenario: Termination cannot be confirmed
+- **WHEN** the control channel is lost or the termination deadline expires before termination is confirmed
+- **THEN** the stop operation reports an uncertain outcome rather than success
+
+### Requirement: Explicit verification scope
+The implementation SHALL provide deterministic process and protocol tests and an opt-in real-guest test. Documentation SHALL state the exercised host, guest, transport, prerequisites and limitations, and SHALL NOT claim application readiness, an isolation boundary or untested platform support.
+
+#### Scenario: Controlled real guest
+- **WHEN** the real-guest verification is invoked with all required prerequisites
+- **THEN** it exercises command execution, streamed output and termination against the owned VM and reports actual failures
+
+#### Scenario: Missing prerequisite
+- **WHEN** a required fixture, executable or host facility is unavailable
+- **THEN** the real-guest verification reports the missing prerequisite rather than claiming success

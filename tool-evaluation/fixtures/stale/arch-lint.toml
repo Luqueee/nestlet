@@ -1,0 +1,15 @@
+[[scopes]]
+name = "alpha"
+paths = ["alpha/src/**"]
+[[scopes]]
+name = "beta"
+paths = ["beta/src/**"]
+[[restrict-use]]
+name = "no-beta-from-alpha"
+scope = "alpha"
+deny = ["beta::**", "beta"]
+message = "alpha must not use beta"
+
+[[scopes]]
+name = "ghost"
+paths = ["ghost/src/**"]

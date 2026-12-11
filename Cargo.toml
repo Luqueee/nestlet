@@ -1,0 +1,3 @@
+[workspace]
+members = ["tools/workspace-inventory", "crates/nestlet-runtime", "crates/nestlet-protocol", "crates/nestlet-agent"]
+resolver = "3"
