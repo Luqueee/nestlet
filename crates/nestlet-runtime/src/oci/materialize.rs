@@ -527,14 +527,29 @@ pub fn materialize_oci_layout(
             .map_err(|e| io_error("publish destination", e))?;
         Ok(verified)
     })();
-    let cleanup = stage.close();
+    settle(result, stage.close(), dest)
+}
+
+/// Combine the materialization result with the staging cleanup result.
+fn settle(
+    result: Result<VerifiedOci, OciError>,
+    cleanup: io::Result<()>,
+    destination: &Path,
+) -> Result<VerifiedOci, OciError> {
     match (result, cleanup) {
         (Ok(v), Ok(())) => Ok(v),
         (Err(e), Ok(())) => Err(e),
-        (Ok(_), Err(e)) => Err(io_error("staging cleanup after publication", e)),
+        (Ok(_), Err(source)) => Err(OciError::PublishedCleanup {
+            destination: destination.to_path_buf(),
+            source,
+        }),
         (Err(e), Err(cleanup)) => Err(io_error(
             "materialization and cleanup",
             io::Error::other(format!("{e}; cleanup: {cleanup}")),
         )),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/oci_materialize.rs"]
+mod tests;
