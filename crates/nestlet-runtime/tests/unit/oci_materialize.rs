@@ -1,5 +1,21 @@
 use super::*;
 
+#[test]
+fn staging_with_restrictive_modes_is_still_removed() {
+    let parent = tempfile::tempdir().unwrap();
+    let stage = tempfile::Builder::new().tempdir_in(parent.path()).unwrap();
+    let path = stage.path().to_path_buf();
+    let nested = path.join("root/a/b");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("file"), b"x").unwrap();
+    for dir in [&nested, &path.join("root/a"), &path.join("root")] {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+    }
+    fs::set_permissions(&nested, fs::Permissions::from_mode(0o000)).unwrap();
+    remove_stage(stage).unwrap();
+    assert!(!path.exists());
+}
+
 fn verified() -> VerifiedOci {
     VerifiedOci {
         manifest_digest: "sha256:x".into(),

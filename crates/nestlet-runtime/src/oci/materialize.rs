@@ -527,7 +527,28 @@ pub fn materialize_oci_layout(
             .map_err(|e| io_error("publish destination", e))?;
         Ok(verified)
     })();
-    settle(result, stage.close(), dest)
+    settle(result, remove_stage(stage), dest)
+}
+
+/// Remove the staging directory, first making directories owner-accessible if a
+/// failed run left restrictive modes that block removal.
+fn remove_stage(stage: tempfile::TempDir) -> io::Result<()> {
+    let path = stage.path().to_path_buf();
+    stage.close().or_else(|_| {
+        make_removable(&path)?;
+        fs::remove_dir_all(&path)
+    })
+}
+
+fn make_removable(dir: &Path) -> io::Result<()> {
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            make_removable(&entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// Combine the materialization result with the staging cleanup result.
