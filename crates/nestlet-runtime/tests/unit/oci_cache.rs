@@ -1,8 +1,66 @@
 use super::*;
 use std::sync::{Arc, Barrier};
 
+/// A stand-in guest file beside `base`, created on first use.
+fn guest(base: &Path) -> PathBuf {
+    let path = base.with_extension("guest");
+    if !path.exists() {
+        fs::write(&path, b"guest").unwrap();
+    }
+    path
+}
+
 fn entry(root: &Path, base: &Path, digest: &str, limits: crate::MaterializeLimits) -> CacheEntry {
-    CacheEntry::new(root, digest, base, limits).unwrap()
+    CacheEntry::new(root, digest, base, limits, &[&guest(base)]).unwrap()
+}
+
+#[test]
+fn key_follows_guest_input_content_not_its_path() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let limits = crate::MaterializeLimits::default();
+    let key = |inputs: &[&Path]| {
+        CacheEntry::new(temp.path(), "manifest", &base, limits, inputs)
+            .unwrap()
+            .key
+    };
+    let (kernel, initramfs) = (temp.path().join("kernel"), temp.path().join("initramfs"));
+    fs::write(&kernel, b"kernel-1").unwrap();
+    fs::write(&initramfs, b"helper-1").unwrap();
+    let original = key(&[&kernel, &initramfs]);
+    assert_eq!(original, key(&[&kernel, &initramfs]));
+    // The same bytes at another path give the same key.
+    let copy = temp.path().join("kernel-copy");
+    fs::copy(&kernel, &copy).unwrap();
+    assert_eq!(original, key(&[&copy, &initramfs]));
+    // A changed helper, a changed kernel, a swap, or a missing input all differ.
+    fs::write(&initramfs, b"helper-2").unwrap();
+    let changed_helper = key(&[&kernel, &initramfs]);
+    assert_ne!(original, changed_helper);
+    fs::write(&kernel, b"kernel-2").unwrap();
+    assert_ne!(changed_helper, key(&[&kernel, &initramfs]));
+    assert_ne!(key(&[&kernel, &initramfs]), key(&[&initramfs, &kernel]));
+    assert_ne!(original, key(&[&kernel]));
+}
+
+#[test]
+fn guest_inputs_must_be_regular_files() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let real = temp.path().join("real");
+    fs::write(&real, b"x").unwrap();
+    let link = temp.path().join("link");
+    symlink(&real, &link).unwrap();
+    let limits = crate::MaterializeLimits::default();
+    for input in [link.as_path(), &temp.path().join("missing"), temp.path()] {
+        assert!(
+            CacheEntry::new(temp.path(), "manifest", &base, limits, &[input]).is_err(),
+            "{input:?}"
+        );
+    }
 }
 
 fn staged(cache: &CacheEntry, data: &[u8]) -> tempfile::TempDir {

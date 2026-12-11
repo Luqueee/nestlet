@@ -243,7 +243,7 @@ fn prepare(
         Err(e) => return Err(discard_input(e, input)),
     };
     let cache = if cached {
-        let entry = match cache_entry(&request, &staging) {
+        let entry = match cache_entry(&config, &request, &staging) {
             Ok(entry) => entry,
             Err(e) => return Err(discard_input(e, input)),
         };
@@ -426,6 +426,7 @@ fn prepare(
 }
 
 fn cache_entry(
+    config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,
     staging: &Path,
 ) -> Result<cache::CacheEntry, String> {
@@ -447,6 +448,9 @@ fn cache_entry(
         &image.manifest_digest,
         request.output_base,
         request.materialize_limits,
+        // `mkfs.ext4` is left out: it only stages the input files, and a hit must
+        // not need preparation tools.
+        &[&config.kernel, &config.initramfs, &config.base_image],
     )
     .map_err(|e| format!("compute cache key: {e}"))
 }
