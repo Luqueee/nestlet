@@ -52,20 +52,36 @@ fn verify_directory(fd: impl std::os::fd::AsFd, a: Attributes) -> Result<(), Oci
     }
     Ok(())
 }
+const MAX_DEPTH: u64 = 256;
+
+fn check_depth(path: &Path) -> Result<(), OciError> {
+    if path.components().count() > MAX_DEPTH as usize {
+        return Err(OciError::Limit {
+            context: "materialized path depth".into(),
+            limit: MAX_DEPTH,
+        });
+    }
+    Ok(())
+}
+
 fn open_dir(root: &File, path: &Path) -> rustix::io::Result<File> {
-    let path = if path.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        path
-    };
-    fs::openat2(
+    let mut dir = File::from(fs::openat2(
         root,
-        path,
+        ".",
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         Mode::empty(),
         ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    )
-    .map(File::from)
+    )?);
+    for component in path.components() {
+        dir = File::from(fs::openat2(
+            &dir,
+            component.as_os_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )?);
+    }
+    Ok(dir)
 }
 fn remove_at(parent: &File, name: &OsStr) -> rustix::io::Result<()> {
     let stat = match fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -167,6 +183,7 @@ impl Sink {
                 }
             }
         }
+        check_depth(&out)?;
         Ok(out)
     }
     fn destination(&self, p: &Path) -> Result<PathBuf, OciError> {
@@ -175,13 +192,14 @@ impl Sink {
         }
         let mut parent = self.resolve(Path::new(""), p.parent().unwrap())?;
         parent.push(p.file_name().unwrap());
+        check_depth(&parent)?;
         Ok(parent)
     }
     fn parents(&self, p: &Path) -> Result<(), OciError> {
-        let mut current = PathBuf::new();
+        let mut dir =
+            open_dir(&self.root, Path::new("")).map_err(|e| io_error("open parent", e))?;
         if let Some(parent) = p.parent() {
             for c in parent.components() {
-                let dir = open_dir(&self.root, &current).map_err(|e| io_error("open parent", e))?;
                 let name = c.as_os_str();
                 match fs::mkdirat(&dir, name, Mode::from_bits_truncate(0o755)) {
                     Ok(()) => {
@@ -198,7 +216,7 @@ impl Sink {
                     Err(e) if e == rustix::io::Errno::EXIST => (),
                     Err(e) => return Err(io_error("create parent", e)),
                 }
-                current.push(name);
+                dir = open_dir(&dir, Path::new(name)).map_err(|e| io_error("open parent", e))?;
             }
         }
         Ok(())

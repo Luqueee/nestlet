@@ -354,6 +354,97 @@ fn gnu_layer(records: &[(tar::EntryType, &str, &[u8])]) -> Vec<u8> {
 }
 
 #[test]
+fn maximum_depth_paths_and_whiteouts_are_applied() {
+    let dir = "d/".repeat(255);
+    let path = format!("{dir}file");
+    let whiteout = format!("{dir}.wh.file");
+    let kept = format!("{dir}kept");
+    let nul = |s: &str| [s.as_bytes(), b"\0"].concat();
+    let lower = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&path)),
+        (tar::EntryType::Regular, "placeholder", b"content"),
+        (tar::EntryType::GNULongName, "long", &nul(&kept)),
+        (tar::EntryType::Regular, "placeholder", b"kept"),
+    ]);
+    let upper = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&whiteout)),
+        (tar::EntryType::Regular, "placeholder", b""),
+    ]);
+    let f = materialization_fixture(vec![lower, upper], true);
+    let output = f.path.join("output");
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    assert!(!output.join(path).exists());
+    assert_eq!(fs::read(output.join(kept)).unwrap(), b"kept");
+}
+
+#[test]
+fn long_paths_within_depth_limit_are_materialized() {
+    use rustix::fs::{Mode, OFlags, openat};
+
+    let component = "d".repeat(17);
+    let dir = format!("{component}/").repeat(255);
+    let path = format!("{dir}file");
+    let whiteout = format!("{dir}.wh.file");
+    let kept = format!("{dir}kept");
+    let nul = |s: &str| [s.as_bytes(), b"\0"].concat();
+    let lower = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&path)),
+        (tar::EntryType::Regular, "placeholder", b"content"),
+        (tar::EntryType::GNULongName, "long", &nul(&kept)),
+        (tar::EntryType::Regular, "placeholder", b"kept"),
+    ]);
+    let upper = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&whiteout)),
+        (tar::EntryType::Regular, "placeholder", b""),
+    ]);
+    let f = materialization_fixture(vec![lower, upper], true);
+    let output = f.path.join("output");
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    let mut parent = fs::File::open(output).unwrap();
+    for _ in 0..255 {
+        parent = openat(
+            &parent,
+            component.as_str(),
+            OFlags::RDONLY | OFlags::DIRECTORY,
+            Mode::empty(),
+        )
+        .unwrap()
+        .into();
+    }
+    assert!(matches!(
+        openat(&parent, "file", OFlags::RDONLY, Mode::empty()),
+        Err(rustix::io::Errno::NOENT)
+    ));
+    let kept: fs::File = openat(&parent, "kept", OFlags::RDONLY, Mode::empty())
+        .unwrap()
+        .into();
+    let mut content = String::new();
+    std::io::Read::read_to_string(&mut &kept, &mut content).unwrap();
+    assert_eq!(content, "kept");
+}
+
+#[test]
+fn deep_layer_paths_report_a_depth_limit() {
+    let path = format!("{}file", "dir/".repeat(256));
+    let whiteout = format!("{}.wh.file", "dir/".repeat(256));
+    let nul = |s: &str| [s.as_bytes(), b"\0"].concat();
+    let lower = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&path)),
+        (tar::EntryType::Regular, "placeholder", b"content"),
+    ]);
+    let upper = gnu_layer(&[
+        (tar::EntryType::GNULongName, "long", &nul(&whiteout)),
+        (tar::EntryType::Regular, "placeholder", b""),
+    ]);
+    let f = materialization_fixture(vec![lower, upper], true);
+    let output = f.path.join("output");
+    assert!(matches!(
+        materialize(&f, &output, MaterializeLimits::default()),
+        Err(OciError::Limit { ref context, limit: 256 }) if context.contains("depth")
+    ));
+}
+
+#[test]
 fn gnu_long_names_links_whiteouts_and_budgets() {
     use std::os::unix::fs::MetadataExt;
     let name = format!("{}/file", "a".repeat(110));
