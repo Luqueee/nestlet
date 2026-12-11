@@ -65,9 +65,20 @@ cmp "$WORK"/a/target/x86_64-unknown-linux-gnu/release/build/nestlet-protocol-*/o
 for file in bzImage base.qcow2 initramfs.cpio.gz SHA256SUMS; do cmp "$WORK/a/fixture/$file" "$WORK/b/fixture/$file"; done
 ```
 
-The fixture script verifies the pinned agent, kernel and disk hashes, refuses an existing output directory, compiles `init.c` and `process.c`, and writes `SHA256SUMS`. The checksums identify these artifacts; they are not signatures. Agent SHA-256 is `aa708bc1f4b1c09ac2fe709f96527db4b0318a1e6c94f84027a658d4e35b1713`, generated bindings SHA-256 is `aaa041cfbb8f655bd97ca554ba35602c075fb4f239de7b02e98c4fcc0498fb74`, and `/process` SHA-256 from the alternative cpio build below is `b64e326aaa5a6839da2867213c7d909e516da06da38807f2cc84f6f7e5f3b892`. These are output checks, not substitutes for pinned build inputs.
+The fixture script verifies the pinned agent, kernel and disk hashes, refuses an existing output directory, compiles `init.c` and `process.c`, and writes `SHA256SUMS`. These output hashes identify artifacts; they are not signatures.
 
-On Linux 7.3.8-1-cachyos x86-64, the corrected fixture was built offline using the fixed builder image, the pinned agent above, and host GNU cpio 2.15 binary SHA-256 `ebee6933f4573e88848186138ea0d2ffe563bdbdb3f7991d871724185b817f05` mounted as `/usr/local/bin/cpio`. Its initramfs SHA-256 is `7c4234cf45d17f39120301bb2aa642ab1a5505b3ade6d6fdf97193970d4f7252`. This alternative cpio binary is not the pinned Ubuntu package in the recipe above; the full recipe has not been rerun for this revision. With QEMU 11.1.4 and Rust 1.99.1, `real_qemu_guest_control` and `real_qemu_guest_process_execution` passed on the corrected fixture. Other hosts and guest CPUs remain unverified.
+| Artifact | SHA-256 |
+| --- | --- |
+| `nestlet-agent` | `cb4816cf19034c0d9433ac01d24191fb0de771b5d1ece690f54fade2c8871cf5` |
+| `nestlet.control.v1.rs` | `aaa041cfbb8f655bd97ca554ba35602c075fb4f239de7b02e98c4fcc0498fb74` |
+| `root/process` | `f26238b3bf145110896e59195cc16f2601650decab0e1038eb16c69049462ad2` |
+| `initramfs.cpio.gz` | `e7d5379087731d517e278ac8b73f3cb3a317a6b4785a95794b4dda19743b844d` |
+
+The `workspace-linux` probe checks loopback, the four device nodes and restricted procfs inside the workspace. The `mountpoint-prepare` and `mountpoint-check` commands run outside it to exercise invalid image entries.
+
+### Historical builds (not current hashes)
+
+The previous fixture used agent SHA-256 `aa708bc1f4b1c09ac2fe709f96527db4b0318a1e6c94f84027a658d4e35b1713` and host GNU cpio 2.15 SHA-256 `ebee6933f4573e88848186138ea0d2ffe563bdbdb3f7991d871724185b817f05`. Its initramfs SHA-256 was `7c4234cf45d17f39120301bb2aa642ab1a5505b3ade6d6fdf97193970d4f7252`.
 
 Historically, two builds of the prior network-capable fixture using the alternative cpio produced identical files, with initramfs SHA-256 `3637bc5d4c640ded643d44c1229a2b7ab75aeda9208d37366331b2269c515aae` and `/init` SHA-256 `2a968eb71b1211af100a382d8cd8010951436eb4a4d447781eb67a48e28da329`. An earlier fixture with initramfs SHA-256 `a2d237bb9eb22444ca8bfca54b3d5d3c93d6b70c74a1de58b1045da79fa693a7` passed the two disconnected guest tests.
 

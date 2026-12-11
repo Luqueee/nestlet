@@ -3,6 +3,80 @@ use super::*;
 pub(super) static SIGNALS: AtomicU64 = AtomicU64::new(0);
 
 #[tokio::test]
+async fn timed_out_spawn_keeps_ownership_until_child_is_returned() {
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let task = tokio::task::spawn_blocking(move || {
+        blocked.recv().unwrap();
+        Command::new("/bin/true").spawn()
+    });
+    let (ack, result) = oneshot::channel();
+    let cleanup = tokio::spawn(finish_workspace_spawn(
+        task,
+        tokio::time::Instant::now() + Duration::from_millis(20),
+        ack,
+    ));
+    let error = result.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert!(error.message().contains("uncertain"));
+    assert!(!cleanup.is_finished());
+    release.send(()).unwrap();
+    assert!(cleanup.await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn timed_out_workspace_spawn_reaps_the_late_owned_child() {
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let (pid_tx, pid_rx) = std::sync::mpsc::channel();
+    let task = tokio::task::spawn_blocking(move || {
+        blocked.recv().unwrap();
+        let child = Command::new("/bin/true").spawn()?;
+        pid_tx.send(child.id()).unwrap();
+        Ok(child)
+    });
+    let (ack, result) = oneshot::channel();
+    let cleanup = tokio::spawn(finish_workspace_spawn(
+        task,
+        tokio::time::Instant::now() + Duration::from_millis(20),
+        ack,
+    ));
+    let error = result.await.unwrap().unwrap_err();
+    assert_eq!(error.code(), tonic::Code::Unavailable);
+    assert!(error.message().contains("uncertain"));
+    release.send(()).unwrap();
+    assert!(cleanup.await.unwrap().is_none());
+    let pid = pid_rx.recv().unwrap();
+    assert!(observed(pid).is_err_and(|e| e.raw_os_error() == Some(libc::ECHILD)));
+}
+
+#[tokio::test]
+async fn uncertain_cleanup_does_not_wait_unbounded_and_retains_child() {
+    let mut child = Command::new("/bin/cat")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.take().unwrap();
+    let pid = child.id();
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        terminate_uncertain(child, Duration::from_millis(20)),
+    )
+    .await
+    .unwrap();
+    assert!(!observed(pid).unwrap());
+    drop(stdin);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if observed(pid).is_err_and(|e| e.raw_os_error() == Some(libc::ECHILD)) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("background wait did not reap child");
+}
+
+#[tokio::test]
 async fn abandoned_full_queue_releases_capacity_and_ends_without_false_exit() {
     let processes = Arc::new(Processes::default());
     let mut held = Vec::new();
@@ -346,4 +420,40 @@ async fn normal_children_produce_correlated_binary_output_and_exit() {
         Event::Exited(exit) => assert_eq!(exit.outcome, Some(v1::exited::Outcome::Code(0))),
         other => panic!("unexpected {other:?}"),
     }
+}
+
+#[test]
+fn group_membership_ignores_the_leader_and_finds_descendants() {
+    use std::os::unix::process::CommandExt;
+    let mut alone = Command::new("/bin/sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pid = alone.id();
+    assert!(!group_has_other_members(pid));
+    alone.kill().unwrap();
+    // The killed leader stays unreaped as a zombie and must not count.
+    while observed(pid).is_ok_and(|exited| !exited) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!group_has_other_members(pid));
+    alone.wait().unwrap();
+
+    let mut parent = Command::new("/bin/sh")
+        .args(["-c", "sleep 30 & wait"])
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let pid = parent.id();
+    let started = std::time::Instant::now();
+    while !group_has_other_members(pid) {
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "no descendant found"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(unsafe { libc::kill(-(pid as i32), libc::SIGKILL) }, 0);
+    parent.wait().unwrap();
 }

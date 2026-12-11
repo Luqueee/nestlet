@@ -1,0 +1,546 @@
+# Nestlet runtime reference
+
+[Project overview](../../README.md) · [Development checks](../development/README.md)
+
+Run commands from the repository root. Examples use internal Rust APIs. A boot guest runs the agent; an optional workspace disk supplies the filesystem for your command.
+
+[Boot and control](#boot-and-control) · [OCI filesystems](#local-oci-filesystem-materialization) · [Workspace commands](#explicit-execution-in-a-prepared-workspace) · [Networking](#guest-networking) · [Processes and logs](#boot-guest-processes-and-logs)
+
+## Boot and control
+
+For the initial VM smoke, follow the [QEMU lifecycle instructions](../../README.md#qemu-lifecycle-smoke). The readiness fixture only boots and stops; use the control fixture for commands.
+
+The smoke is ignored by ordinary workspace tests. Explicitly invoking it without the fixture variable, required files or checksums, `qemu-system-x86_64`, `qemu-img`, `sha256sum`, or accessible `/dev/kvm` fails rather than reporting a pass. It uses KVM and `-cpu host`; the host CPU must support the instructions used by the fixture's statically linked `/init`. Abrupt controller death and cross-process recovery are not covered.
+
+On Linux 7.3.8-1-cachyos x86-64 with QEMU and qemu-img 11.1.4 and Rust 1.99.1, the smoke passed using the fixture identified by the checksums in its instructions. Other hosts, operating systems, accelerators and guest binaries remain unverified.
+
+The [versioned control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) boots the guest agent and provides a controlled executable for process tests. Its optional control smoke is `NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/fixture rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu real_qemu_guest_control --locked -- --ignored --nocapture`; replace the test name with `real_qemu_guest_process_execution` to exercise process execution. 
+
+A successful transition is control readiness only; a transition is attempted once and subsequent calls return an error, not a connection-health result. The runtime owns its control worker and Tokio runtime; callers need not provide one. The synchronous transition can also be called from async code, but blocks that caller until completion or its deadline.
+
+## Local OCI filesystem materialization
+
+The unstable `nestlet-runtime` API can verify a local Linux/amd64 OCI layout
+and materialize its filesystem into a new directory without contacting a
+registry or running the image's `ENTRYPOINT` or `CMD`:
+
+```rust
+use nestlet_runtime::{MaterializeLimits, OciLimits, materialize_oci_layout};
+
+fn prepare() -> Result<(), Box<dyn std::error::Error>> {
+    let limits = MaterializeLimits {
+        expanded_bytes: 8 * 1024 * 1024 * 1024,
+        ..MaterializeLimits::default()
+    };
+    let image = materialize_oci_layout(
+        "/private/input-layout",
+        "/private/preparation/image",
+        OciLimits::default(),
+        limits,
+    )?;
+    println!("Verified manifest: {}", image.manifest_digest);
+    Ok(())
+}
+```
+
+If an index descriptor omits `platform`, Nestlet checks the manifest and
+configuration sizes and digests before using the configuration's platform.
+Candidate metadata counts against the same aggregate budget, even for
+discarded candidates. Exactly one compatible Linux/amd64 image must remain.
+
+The parent of the destination must be private and exclusively controlled
+throughout preparation. The destination must not exist. Layer sizes and
+digests are checked on the streams being materialized, including the
+uncompressed `diff_id`. A temporary staging directory is cleaned on failure;
+if cleanup fails after successful publication, the destination can already
+exist even though the call reports an error.
+
+`MaterializeLimits` controls aggregate compressed and expanded bytes, bytes per
+file and raw tar entries; `OciLimits` separately controls OCI metadata and blob
+budgets. Defaults are documented on the types. The implementation accepts
+uncompressed, gzip or zstd layers with regular files, directories, contained
+links and OCI whiteouts. Absolute symlink targets refer to the guest root
+and are stored as relative paths from the resolved parent, so `readlink`
+may return different text. Directories retain sticky and setgid bits, including
+group inheritance for new files. Regular files and hard links lose setuid and
+setgid bits but retain ordinary permissions. For example, an executable with
+mode `4755` becomes `0755`. Programs requiring a set-id transition may not work.
+Zstd supports concatenated and skippable
+frames; invalid trailing bytes and truncated frames are rejected. The zstd
+decoding window limit defaults to 8 MiB and can be set with
+`MaterializeLimits::zstd_window_log_max` as log2(bytes), from 10 to 30 (or 31
+on 64-bit hosts). Larger windows can increase memory use. GNU long-name and
+long-link records and local PAX `path`/`linkpath` are supported. Each metadata
+record is limited to 64 KiB by default (including GNU terminating NULs),
+configurable with `tar_metadata_bytes`; parsing can retain up to twice this
+limit in record buffers and values. Other PAX attributes, including size,
+ownership and xattrs, global PAX, mixed GNU/PAX metadata, sparse records,
+absolute member names or hardlink sources, special files, other tar extensions,
+setuid directories and sticky bits on non-directories are rejected.
+Hard links must reference an existing regular file with matching
+ownership and normalized mode. Consequently, it does not yet accept every valid OCI image.
+
+The direct `materialize_oci_layout` API runs in the caller's process, requires
+Linux `openat2`, and needs sufficient privileges to preserve image ownership.
+Do not use it on untrusted archives on the host.
+
+### Guest OCI preparation
+
+`prepare_guest_oci` copies a local OCI layout into a private, bounded ext4
+input disk and starts a separately controlled guest with that disk read-only
+and a private overlay of the caller's trusted ext4 output base. The guest
+runs `/nestlet-oci-prepare` through the existing explicit process control.
+It verifies the bytes it actually consumes, applies the layers to `/rootfs`
+on the output filesystem, and writes `/nestlet-oci-metadata.json` and
+`/nestlet-oci-metadata.size` alongside it before unmounting both disks. The
+size file contains the exact serialized JSON size in decimal and is used to
+bound its later read. That internal, version-1 JSON object has
+`version`, `manifest_digest` (the selected `sha256:…` descriptor) and
+`config` (the verified OCI configuration JSON). It preserves configuration,
+including Env, WorkingDir and User, but does not apply or execute it. The
+metadata serialization is limited to six times `OciLimits::config_bytes`
+plus 256 bytes; a write or sync failure prevents publication. This internal
+format is not a stable API. Disks prepared before the size file was added
+must be prepared again before workspace execution. The host stops and reaps
+the VM before publishing the standalone qcow2 output. The layout is never
+executed on the host, no registry is contacted, and OCI ENTRYPOINT and CMD
+are not run.
+
+The guest must be Linux/amd64, support virtio block, ext4 and `openat2`, run
+the version-1 Nestlet control agent with permission to mount filesystems and
+preserve numeric ownership, and contain a statically linked
+`/nestlet-oci-prepare` built from the same source revision. It uses `/dev/vdb`
+for output and `/dev/vdc` for input; those device names and the two
+`/nestlet-oci-*` mountpoints must be available. The output base must be an
+empty, trusted qcow2 ext4 image and its backing chain must remain unchanged
+and accessible until preparation ends. The destination must not exist, must
+be on the instance temporary directory's filesystem, and its parent must be
+exclusively controlled. This is not a cache, a process root, a security
+boundary, or a supported arbitrary guest configuration.
+
+`GuestOciPreparation` takes the layout, output base, destination, local
+`mkfs.ext4` executable, `InputLimits`, `OciLimits`, `MaterializeLimits` and a
+guest-execution deadline. Each limits type provides `Default`.
+`InputLimits` defaults to 16 GiB copied bytes and 1024 SHA-256 blobs. Copying
+rejects symlinks, non-regular input files and non-lowercase SHA-256 blob names;
+guest materialization uses the supplied `OciLimits` and `MaterializeLimits` and
+the supported formats described above. For example, with an existing controlled
+guest configuration and trusted empty output base:
+
+```rust
+use std::{path::Path, time::Duration};
+use nestlet_runtime::{
+    GuestOciPreparation, InputLimits, MaterializeLimits, OciLimits,
+    WorkspaceConfig, prepare_guest_oci,
+};
+
+fn prepare(config: WorkspaceConfig) -> Result<(), Box<dyn std::error::Error>> {
+    prepare_guest_oci(config, GuestOciPreparation {
+        layout: Path::new("/private/layout"),
+        output_base: Path::new("/private/empty-ext4.qcow2"),
+        destination: Path::new("/private/output.qcow2"),
+        mkfs_ext4: Path::new("/usr/bin/mkfs.ext4"),
+        input_limits: InputLimits::default(),
+        oci_limits: OciLimits::default(),
+        materialize_limits: MaterializeLimits { file_bytes: 64 * 1024 * 1024, ..MaterializeLimits::default() },
+        execution_timeout: Duration::from_secs(60),
+    })?;
+    Ok(())
+}
+```
+
+No host preverification is used as a substitute for guest verification.
+Temporary space includes both the bounded copy and an ext4 disk sized from the
+copied bytes and blob limit. As with the
+workspace export, an error after publication can leave the destination in
+place. `GuestOciError` retains an unconfirmed VM or filesystem-builder child;
+call `retry_cleanup` until it succeeds. Input cleanup checks the original
+directory identity before removal; that check and removal are not atomic, so
+the input directory must remain exclusively controlled. Dropping an error
+with retained input preserves that directory rather than attempting removal.
+
+#### Reuse a prepared disk
+
+For repeated runs, call `prepare_cached_guest_oci` instead of `prepare_guest_oci`.
+Set `destination` to an **existing private cache directory**, not a file. Keep
+it separate from the layout and on the same filesystem as the runtime temporary
+directory. Use a trusted standalone blank qcow2 disk with no backing chain.
+Keep the disk, cache and their parent directories under exclusive control.
+
+```rust
+use std::path::Path;
+use nestlet_runtime::{
+    GuestOciPreparation, Workspace, WorkspaceConfig, prepare_cached_guest_oci,
+};
+
+fn start<'a>(
+    preparation: WorkspaceConfig,
+    execution: WorkspaceConfig,
+    request: GuestOciPreparation<'a>,
+    cache: &'a Path,
+) -> Result<Workspace, Box<dyn std::error::Error>> {
+    let base = prepare_cached_guest_oci(
+        preparation,
+        GuestOciPreparation { destination: cache, ..request },
+    )?;
+    Ok(Workspace::start_with_workspace_disk(execution, &base)?)
+}
+```
+
+The returned workspace still needs `enable_control`. To launch multiple
+instances of an already verified image, reuse the returned base path with
+`start_with_workspace_disk`. Stopping one instance removes its overlay, not
+the shared base. There is no automatic eviction. Remove entries manually
+only when no preparation or instance can be using them.
+
+- **Every lookup** copies the layout into private staging under `InputLimits`,
+  verifies the selected manifest, configuration and layers under `OciLimits`,
+  and hashes the blank disk. A hit also verifies the cached disk. It avoids
+  building the input filesystem, booting a preparation VM and extracting layers.
+  It does not skip input validation.
+- **Disk integrity** is sealed with Linux fs-verity when the cache's file
+  system supports it (for example btrfs, or ext4 with the `verity` feature).
+  A hit then reads the kernel's verified digest instead of rehashing the disk,
+  and the kernel rejects modified blocks on every later read. Otherwise the
+  cache records a SHA-256 over the whole disk and rehashes it on every hit.
+  The record names which method applies; an unknown record or a lost seal is
+  an invalid entry.
+- **Identity** includes the selected manifest digest, Linux/amd64, the disk,
+  metadata and permission format versions, the blank disk hash and all
+  extraction limits. Changing `MaterializeLimits` creates a different key;
+  a tighter limit cannot silently reuse a more permissive result.
+- **Concurrent misses** may duplicate preparation. One complete entry wins
+  atomic publication. Other callers verify the winner and discard their
+  own staged files. An incomplete, writable or corrupted entry fails lookup
+  without repair or replacement. The checksum detects accidental corruption,
+  not a writer able to replace both the disk and its checksum.
+
+#### Build and verify the preparation helper
+
+Build the helper in the pinned, offline control-fixture build environment using
+the same Rust toolchain, locked dependencies and protoc described in the
+[control fixture instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md):
+
+```sh
+RUSTFLAGS='-C target-feature=+crt-static' rustup run 1.99.1 cargo build \
+  --locked --offline --release --target x86_64-unknown-linux-gnu \
+  -p nestlet-runtime --bin nestlet-oci-prepare
+```
+
+The ignored smoke builds the documented local two-layer OCI fixture, appends
+the supplied helper to a private copy of the control initramfs, and checks
+whiteout, preserved output and metadata, the absence of the ENTRYPOINT/CMD
+sentinel, and rejection of metadata-write failure, configured limits and a
+corrupted layer without publication. It needs the control
+fixture prerequisites plus the OCI fixture's GCC/static libc, GNU tar and jq,
+and `mkfs.ext4` and `debugfs`:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
+NESTLET_OCI_HELPER=/absolute/path/to/nestlet-oci-prepare \
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
+  real_qemu_guest_oci_preparation --locked --offline -- --ignored --nocapture
+```
+
+On Linux 7.3.8-1-cachyos x86-64, this smoke passed with the control fixture at
+`/tmp/nestlet-reviewfix.VwUaZlie/a` and a locally built static helper. This
+result does not establish isolation, platform support, or complete OCI image
+support; the fixture path is temporary.
+
+As a separate building block, `Workspace::start_with_workspace_disk(config,
+&workspace_base)` attaches a second virtio disk backed by a private writable
+qcow2 overlay. The caller supplies a trusted existing qcow2 filesystem image
+and must keep its base and backing chain unchanged and accessible until the
+workspace stops. Nestlet does not validate that chain, which may reference
+external files. Workspace stop removes only its owned overlay after stopping
+QEMU; the supplied base is not removed. As with the existing lifecycle,
+cleanup can fail or remain unconfirmed. This attachment is not a security
+boundary.
+
+### Explicit execution in a prepared workspace
+
+After attaching a disk produced by `prepare_guest_oci`, enable guest control
+and call `Workspace::spawn_workspace` with a `WorkspaceProcessRequest`.
+Execution is explicit: neither preparing nor starting the workspace executes
+the image's ENTRYPOINT or CMD.
+
+```rust
+use std::{io, time::Duration};
+use nestlet_runtime::{LogMode, ProcessOutcome, Workspace, WorkspaceProcessRequest};
+
+fn run(workspace: &Workspace) -> io::Result<ProcessOutcome> {
+    let process = workspace.spawn_workspace(
+        WorkspaceProcessRequest {
+            argv: vec!["/workload".into(), "argument".into()],
+            cwd: None,
+            env: vec![("MODE".into(), "test".into())],
+            user: None,
+            use_proxy: false,
+        },
+        LogMode::Ignore,
+        Duration::from_secs(10),
+    )?;
+    Ok(process.wait())
+}
+```
+
+The caller first invokes `workspace.enable_control(...)`. `argv` is required;
+no shell is implied. Image Env, WorkingDir and User provide defaults, and
+`env`, `cwd` and `user` override them. User accepts a numeric UID or a name,
+optionally followed by a numeric or named group. Names and supplementary
+groups are resolved from the image's `/etc/passwd` and `/etc/group`, each
+limited to 1 MiB. An explicit group does not add supplementary groups.
+With `use_proxy`, image proxy variables take precedence over automatically
+injected proxy defaults; explicit environment overrides take precedence over
+both, with proxy names compared case-insensitively.
+
+#### Linux environment and DNS
+
+Both preparation and execution mount the workspace disk with `nosuid,nodev`;
+these flags are not properties of an exported disk mounted elsewhere.
+The controlled agent mounts the workspace ext4 disk from `/dev/vdb` and
+executes in its `/rootfs`. This requires guest Linux with `openat2`, the
+proc connector (`CONFIG_CONNECTOR` and `CONFIG_PROC_EVENTS`), appropriate
+initial namespaces and privileges to subscribe, mount, chroot and set the
+requested UID and groups. Confirmation is for the workload's `exec`, not
+service availability. Nestlet runs one explicit command per request: it does
+not interpret the image's service definition, supervise or restart processes,
+or probe ports. A caller that runs a server decides how to establish
+availability, for example by waiting for a log line and then making a real
+request through a forward. Lost events, observation errors and timeouts leave
+the outcome uncertain; an uncertain cleanup is not proof of termination.
+The agent brings up guest loopback even without an external NIC. Each workspace
+command gets a private mount namespace, a read-only `/dev` containing only
+`null`, `zero`, `random` and `urandom`, and read-only `/proc` with
+`nosuid,nodev,noexec,hidepid=2,subset=pid`. Global entries such as `/proc/sys`
+are absent. This is not a PID namespace: other guest processes may be visible
+to the same user or a privileged command. The controlled guest needs `/sys`
+for temporary staging, procfs with these options, tmpfs, and permission to
+configure loopback, create namespaces and create device nodes.
+Missing mountpoint directories are created on the private overlay; symlinks
+and non-directories prevent startup. Mounts hide any underlying entries until
+the namespace disappears and are not exported with the disk. Empty mountpoint
+directories may remain. Boot-guest commands do not receive these mounts.
+
+For a workspace disk with networking enabled, `enable_control` prepares DNS
+once, before allowing any Nestlet processes: if `/etc/resolv.conf` is absent,
+it creates a fallback pointing to QEMU's `10.0.2.3` forwarder. Existing files
+and symlinks, including dangling symlinks, are left unchanged; a contained
+`/etc` symlink is supported. A preparation failure prevents control and
+process spawning. A workload that deletes the file does not cause it to be
+regenerated. Without networking no fallback is created. This requires a
+trusted, controlled guest with no other actor moving the rootfs or its
+ancestors during initialization; it is not protection against arbitrary guest
+processes. Networking and application readiness require separate checks.
+The size sidecar and disk base are trusted inputs, not an isolation boundary.
+
+#### Workspace integration tests
+
+The controlled workspace filesystem shares the guest's opt-in network. A
+separate offline smoke starts a process in a directly constructed ext4 rootfs,
+checks host-to-guest forwarding and guest-to-host access, then verifies listener
+cleanup. It also checks disabled networking and a forwarding collision. A
+controlled DNS server inside the guest verifies that a libc process resolves
+using the image's existing `resolv.conf`. This test does not exercise OCI
+preparation. It needs the current control fixture, QEMU/KVM, `qemu-img`, static
+GCC, `mkfs.ext4` and `sha256sum`:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
+  real_qemu_workspace_network_offline --locked --offline -- --ignored --nocapture
+```
+
+The test reserves an ephemeral host port and releases it before QEMU binds it;
+another process can take that port in between.
+
+A separate isolated smoke checks workspace DNS initialization and libc
+`getaddrinfo` through QEMU's forwarder using a test-owned DNS server. Build
+the network helper as described in the control fixture instructions, then run:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/current-control-fixture \
+NESTLET_NETWORK_HELPER=/absolute/path/to/network-helper \
+  bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh real_qemu_workspace_default_dns
+```
+
+It requires the namespace and KVM prerequisites described there, plus static
+GCC, `mkfs.ext4`, `debugfs`, cpio and gzip. It also checks the generated
+resolver survives workspace disk export after the controlled guest syncs and
+unmounts it. This verifies only the controlled offline setup, not general DNS
+behavior.
+
+The focused, opt-in execution test uses a control fixture built with the
+current agent and containing `root/process`, plus QEMU/KVM, `mkfs.ext4`,
+`debugfs` and `qemu-img`:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
+  real_qemu_workspace_exec --locked --offline -- --ignored --nocapture
+```
+
+#### Disk attachment and export
+
+The opt-in attachment test uses the checksum-verified control fixture and
+creates its own temporary ext4 and qcow2 base plus a modified copy of its
+initramfs; it never alters the fixture. It requires accessible KVM, QEMU,
+qemu-img, GCC with static libc, bash, cpio, gzip, mkfs.ext4, debugfs and
+sha256sum. The test boots two guests, mounts `/dev/vdb` with an explicit probe,
+checks private writes, exports one disk, removes access to its base and reads
+the exported content, and verifies cleanup and base hashes:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/fixture \
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
+  real_qemu_workspace_disk --locked --offline -- --ignored --nocapture
+```
+
+`Workspace::finish_workspace_disk` first stops and reaps QEMU, then uses
+`qemu-img convert` to publish a standalone qcow2 with no backing file and
+cleans owned resources. The guest must flush and unmount first. Its destination
+must not exist and must be on the same filesystem as the instance directory;
+its parent must be exclusively controlled by the caller. If publication
+succeeds but cleanup fails, the destination exists: retry `stop`, not export.
+
+This tests a controlled fixture and host only, not OCI preparation or a
+security boundary.
+
+## Guest networking
+
+Networking is opt-in in the unstable Rust runtime API. Set `WorkspaceConfig::network`
+to `None` for the default disconnected guest, or to `Some(NetworkConfig { forwards })`
+to attach QEMU user-mode networking and a virtio NIC. `forwards` may be empty.
+Each `TcpForward { host, guest }` uses `std::net::SocketAddrV4`: `host` must
+be an IPv4 loopback address, and both ports must be nonzero. `guest` is the
+guest's configured IPv4 address and TCP service port. Rules are fixed before
+startup; the runtime does not allocate host ports.
+
+```rust
+use nestlet_runtime::{NetworkConfig, TcpForward};
+
+let network = NetworkConfig {
+    forwards: vec![TcpForward {
+        host: "127.0.0.1:18080".parse().unwrap(),
+        guest: "10.0.2.15:8080".parse().unwrap(),
+    }],
+};
+// Assign Some(network) to WorkspaceConfig::network before Workspace::start.
+```
+
+Validation happens before instance resources are created. QEMU binds the
+requested listener itself; no temporary reservation is used. A collision or
+other QEMU setup failure fails startup, includes the configured rules and QEMU
+diagnostics, and uses the ordinary owned-child cleanup and retry reporting.
+After successful guest readiness, `workspace.forwarded_endpoints()` returns
+the configured host listeners in rule order. This records successful startup,
+not live listener health after QEMU exits, nor guest network or application
+readiness. Callers must check their own service separately. `stop()` terminates
+the owned QEMU and releases its listeners; an unconfirmed cleanup is an error.
+
+The guest must configure the NIC, address, route and resolver itself. The
+controlled network fixture uses `10.0.2.15/24`, gateway `10.0.2.2` and resolver
+`10.0.2.3`; other images need their own configuration. User-mode networking
+provides connectivity, not a firewall or enforced proxy, and the guest-visible
+host may expose host services. IPv6 forwarding, wildcard host binds, automatic
+port allocation, Docker and other host platforms are not established here.
+
+The controlled fixture reports detected network setup failures using a fixed
+serial marker. During startup the runtime discards other serial data and
+recognizes that marker, but this cooperative signal is not network readiness:
+other guests may not emit it, and an absent `eth0` in the fixture remains
+indistinguishable from an intentionally disconnected guest.
+
+The ignored real-QEMU networking tests require the control fixture augmented
+with `/network-client`, accessible KVM and QEMU, and available host forwarding
+ports 38191–38192. The [fixture instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md#local-real-guest-network-tests)
+give the offline construction recipe, prerequisites, checksums and commands.
+The tests own their local servers, collision listener and QEMU children. The
+forwarding test checks an absent service, an HTTP guest API, a collision, two
+VMs and cleanup. The other test checks controlled DNS, direct and proxied HTTP
+and HTTPS, including CA and hostname verification and a negative hostname case.
+A TLS `bad certificate` message from the server is expected in that negative
+case; the test must still report success.
+
+On Linux 7.3.8-1-cachyos x86-64 with QEMU 11.1.4 and Rust 1.99.1, these
+tests and the separate default-resolver test passed with the fixture and hashes
+recorded in those instructions. The latter uses private user, network and mount
+namespaces, a private loopback DNS server and a private resolver configuration;
+it verifies the guest default resolver and QEMU DNS forwarding in that isolated
+setup only, without changing host DNS or firewall settings. The Go client
+demonstrates cooperative proxy behavior for that client, not arbitrary clients,
+compulsory proxying, Docker, general security or other platforms.
+
+### Cooperative proxy settings
+
+Set `WorkspaceConfig::proxy` to `Some(ProxyConfig { http, https, no_proxy })`,
+where each field is `Option<String>`, and set `ProcessRequest::use_proxy` to
+`true` for each process that should receive them. For example, a proxy bound
+on a guest-reachable host interface may be configured as
+`http: Some("http://10.0.2.2:3128".into())`; guest `127.0.0.1` refers to
+the guest, not the host. Configure host binding and access separately.
+
+For each configured field the runtime adds both conventional uppercase and
+lowercase names (`HTTP_PROXY`/`http_proxy`, `HTTPS_PROXY`/`https_proxy`,
+`NO_PROXY`/`no_proxy`) unless the explicit process environment contains any
+ASCII case variant of that name. In that case it adds neither variant: explicit
+entries, including mixed-case names, empty values and duplicates, remain
+unchanged and in order. Duplicate exact keys are passed through to the guest;
+the agent's environment builder uses the last occurrence. Different-case keys
+remain distinct, and applications decide which spelling to honor. Other
+environment entries are unchanged. Without opt-in or workspace settings nothing
+is injected; host proxy variables are never copied.
+
+Settings are cooperative: applications may ignore them, and they do not
+control DNS or arbitrary TCP/UDP traffic. They do not configure a Docker daemon,
+registry access, containers or builds; those need separate configuration.
+Proxy URLs may contain credentials: configuration and process-request Debug
+output hide environment values. When a nonempty proxy environment value is sent
+to the agent (including an explicit value), start, stream and stop errors retain
+their type and status code but suppress remote diagnostic text, which could
+contain partial or encoded credentials. Without such a value, diagnostics are
+unchanged. Guest application output and callback errors are not redacted; do
+not print credentials there.
+
+## Boot guest processes and logs
+
+The following uses the unstable internal Rust interface, not a stable SDK. Given a workspace already started with `Workspace::start` and the process-capable control fixture, it starts that fixture's `/process hold`, requests its termination and observes the result. The caller still owns the workspace and must explicitly call `workspace.stop()` to report VM cleanup; dropping it is best effort. This function can be placed in a Rust target that depends on `nestlet-runtime` and type-checked without booting a VM.
+
+```rust
+use std::{io, time::Duration};
+use nestlet_runtime::{LogMode, ProcessOutcome, ProcessRequest, Workspace};
+
+fn run(workspace: &mut Workspace) -> io::Result<ProcessOutcome> {
+    workspace.enable_control(Duration::from_secs(10))?;
+    let process = workspace.spawn(
+        ProcessRequest {
+            argv: vec!["/process".into(), "hold".into()],
+            cwd: "/".into(),
+            env: vec![],
+            use_proxy: false,
+        },
+        LogMode::Inherit,
+        Duration::from_secs(10),
+    )?;
+    if !process.stop(Duration::from_secs(10))? {
+        return Err(io::Error::other("guest termination not confirmed"));
+    }
+    Ok(process.wait())
+}
+```
+
+`argv` contains the executable and arguments; there is no implicit shell. `cwd` is a nonempty guest directory; the agent clears the inherited environment and supplies only `env`. Guest stdin is null. A successful `spawn` acknowledges a start, not application readiness; invalid executable or directory is rejected. Its timeout bounds the start acknowledgement, not execution: a timeout or transport failure can leave the start outcome uncertain. Control negotiation is also bounded and cannot be retried on the same workspace.
+
+`LogMode::Inherit` (also its default) forwards bytes to the corresponding host stdout and stderr. `Ignore` discards both in the guest. `Callbacks { stdout, stderr }` takes two separately configured `Box<dyn FnMut(&[u8]) -> io::Result<()> + Send>` sinks, installed before start. They receive arbitrary bytes in stream order, including non-UTF-8; there is no total ordering between streams. Sink errors or panics produce `OutputFailure` and request best-effort termination. There is no built-in output collector: a callback that collects bytes must impose its own limit and return an error rather than silently truncate.
+
+The guest permits at most 32 registered executions and 32 open process streams, and the host at most 32 simultaneous observations. Guest output frames are at most 8192 bytes and the per-execution event queue has 16 entries plus a reserved terminal event; a full queue causes an output failure and a stop request rather than unbounded buffering. The terminal event follows queued output even if the reader resumes after the execution slot is released, provided the control channel remains connected. An unread stream retains one of the 32 stream slots until it is closed or drained, so new starts can be rejected when all stream slots are occupied. Transport and OS buffers also exist. A slow or blocked callback can delay `wait`, retain an observation slot and prevent that observer from making progress; it is not forcibly interrupted. After the leader exits, a pipe still held open is allowed one second to drain, then output is reported incomplete.
+
+`Process::wait` consumes the handle and has no timeout: `Exited(ExitStatus::Code(n))` or `Exited(ExitStatus::Signal(n))` confirms the reported exit and completed output delivery, while `OutputFailure` and `Uncertain` do not. In particular, loss of the control stream does not invent an exit status. Dropping an un-waited handle abandons observation and requests a best-effort stop with a five-second RPC deadline; it does not confirm termination. An output failure similarly does not confirm that the process stopped.
+
+`Process::stop(timeout)` is synchronous and requests termination only of that execution. `Ok(true)` confirms that the guest reaped its group leader and group signalling reported no errors; `Ok(false)`, timeout, concurrent stop or transport error does not establish termination. The guest starts each execution in a separate guest process group and sends SIGTERM. It sends SIGKILL after one second only while another live process remains in the group, so a leader that exits on SIGTERM does not delay `stop`. The leader stays unreaped until after the final signal. This does not prove that every descendant has disappeared: descendants can leave the group or remain in uninterruptible sleep. Calling `stop` does not replace `wait` for the output and exit outcome.
+
+## Lifecycle limits
+
+The runtime does not manage containers, recover instances after a controller crash, or provide a stable SDK. Shutdown forcibly terminates the owned guest; its writable overlay is disposable. A cleanup timeout reports incomplete cleanup and retains state for a retry rather than claiming success.
+
+Instance directories require exclusive use: external processes must not rename, replace or modify them during their lifecycle. Cleanup checks the directory's identity before removal and reports a mismatch instead of deleting a previously substituted directory. That check and removal are not atomic; it does not prevent a concurrent external substitution after the check.

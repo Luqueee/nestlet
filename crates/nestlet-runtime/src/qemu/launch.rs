@@ -24,6 +24,7 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
 pub(crate) fn launch(
     config: &WorkspaceConfig,
     resources: &Resources,
+    input_disk: Option<&Path>,
 ) -> io::Result<(Child, Diagnostics, Option<Diagnostics>)> {
     let (reader, writer) = UnixStream::pair()?;
     let diagnostics = Diagnostics::start(reader)?;
@@ -63,7 +64,7 @@ pub(crate) fn launch(
         Some((diagnostics, writer)) => (Some(diagnostics), Stdio::from(OwnedFd::from(writer))),
         None => (None, Stdio::null()),
     };
-    let child = command
+    command
         .arg("-kernel")
         .arg(&config.kernel)
         .arg("-initrd")
@@ -74,7 +75,20 @@ pub(crate) fn launch(
             "file=",
             &resources.overlay_path(),
             ",if=virtio,format=qcow2",
-        ))
+        ));
+    if let Some(overlay) = resources.workspace_overlay() {
+        command
+            .arg("-drive")
+            .arg(path_option("file=", overlay, ",if=virtio,format=qcow2"));
+    }
+    if let Some(input) = input_disk {
+        command.arg("-drive").arg(path_option(
+            "file=",
+            input,
+            ",if=virtio,format=raw,readonly=on",
+        ));
+    }
+    let child = command
         .args(["-device", "virtio-serial-pci"])
         .arg("-chardev")
         .arg(path_option(

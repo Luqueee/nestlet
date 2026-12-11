@@ -8,7 +8,9 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+mod exec_observer;
 mod process;
+mod workspace;
 
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
@@ -138,6 +140,118 @@ impl Control for ControlService {
     }
 }
 
+#[derive(Default)]
+struct WorkspaceControlService {
+    processes: Arc<process::Processes>,
+}
+
+struct WorkspaceStream(process::ProcessStream);
+
+impl tokio_stream::Stream for WorkspaceStream {
+    type Item = Result<nestlet_protocol::v2::ProcessEvent, Status>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match Pin::new(&mut self.0).poll_next(cx) {
+            Poll::Ready(Some(Ok(event))) => {
+                use nestlet_protocol::{v1, v2};
+                let event = event.event.map(|event| match event {
+                    v1::process_event::Event::Started(v) => {
+                        v2::process_event::Event::Started(v2::Started { id: v.id })
+                    }
+                    v1::process_event::Event::Stdout(v) => v2::process_event::Event::Stdout(v),
+                    v1::process_event::Event::Stderr(v) => v2::process_event::Event::Stderr(v),
+                    v1::process_event::Event::OutputFailure(v) => {
+                        v2::process_event::Event::OutputFailure(v)
+                    }
+                    v1::process_event::Event::Exited(v) => {
+                        v2::process_event::Event::Exited(v2::Exited {
+                            outcome: v.outcome.map(|outcome| match outcome {
+                                v1::exited::Outcome::Code(v) => v2::exited::Outcome::Code(v),
+                                v1::exited::Outcome::Signal(v) => v2::exited::Outcome::Signal(v),
+                            }),
+                        })
+                    }
+                });
+                Poll::Ready(Some(Ok(v2::ProcessEvent { event })))
+            }
+            Poll::Ready(Some(Err(error))) => Poll::Ready(Some(Err(error))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+#[tonic::async_trait]
+impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
+    type StartStream = Pin<
+        Box<
+            dyn tokio_stream::Stream<Item = Result<nestlet_protocol::v2::ProcessEvent, Status>>
+                + Send,
+        >,
+    >;
+
+    async fn negotiate(
+        &self,
+        request: Request<nestlet_protocol::v2::NegotiateRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
+        if request.into_inner().version != 2 {
+            return Err(Status::failed_precondition(
+                "unsupported workspace control version",
+            ));
+        }
+        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
+            version: 2,
+            proxy_env: true,
+            initialize_dns: true,
+        }))
+    }
+
+    async fn initialize_dns(
+        &self,
+        request: Request<nestlet_protocol::v2::InitializeDnsRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
+        let resolver = workspace::dns_resolver(&request.into_inner())
+            .map_err(|_| Status::invalid_argument("invalid IPv4 resolver"))?;
+        tokio::task::spawn_blocking(move || workspace::initialize_dns(resolver))
+            .await
+            .map_err(|e| Status::internal(format!("DNS initialization task: {e}")))?
+            .map_err(|e| Status::failed_precondition(format!("DNS initialization: {e}")))?;
+        Ok(Response::new(
+            nestlet_protocol::v2::InitializeDnsResponse {},
+        ))
+    }
+
+    async fn start(
+        &self,
+        request: Request<nestlet_protocol::v2::StartRequest>,
+    ) -> Result<Response<Self::StartStream>, Status> {
+        let context = tokio::task::spawn_blocking(move || workspace::prepare(request.into_inner()))
+            .await
+            .map_err(|e| Status::internal(format!("workspace preparation task: {e}")))?
+            .map_err(|e| Status::invalid_argument(format!("workspace context: {e}")))?;
+        let stream = self
+            .processes
+            .start_workspace(context)
+            .await
+            .map_err(|e| *e)?;
+        Ok(Response::new(Box::pin(WorkspaceStream(stream))))
+    }
+
+    async fn stop(
+        &self,
+        request: Request<nestlet_protocol::v2::StopRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
+        let result = self
+            .processes
+            .stop(request.into_inner().id)
+            .await
+            .map_err(|e| *e)?;
+        Ok(Response::new(nestlet_protocol::v2::StopResponse {
+            confirmed: result.confirmed,
+        }))
+    }
+}
+
 fn find_port() -> io::Result<Option<PathBuf>> {
     let ports = match fs::read_dir("/sys/class/virtio-ports") {
         Ok(ports) => ports,
@@ -184,8 +298,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let incoming = tokio_stream::once(Ok::<_, io::Error>(port)).chain(tokio_stream::pending());
+    let processes = Arc::new(process::Processes::default());
     Server::builder()
-        .add_service(ControlServer::new(ControlService::default()))
+        .add_service(ControlServer::new(ControlService {
+            processes: processes.clone(),
+        }))
+        .add_service(nestlet_protocol::v2::control_server::ControlServer::new(
+            WorkspaceControlService { processes },
+        ))
         .serve_with_incoming(incoming)
         .await?;
     Ok(())

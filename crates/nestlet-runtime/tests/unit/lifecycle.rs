@@ -121,6 +121,107 @@ fn controlled_child() {
 }
 
 #[test]
+fn workspace_disk_is_private_attached_and_cleaned() {
+    let fixture = Fixture::new("ready");
+    let base = fixture.0.join("workspace-base");
+    fs::write(&base, b"workspace base").unwrap();
+    let mut first = Workspace::start_with_workspace_disk(fixture.config(), &base).unwrap();
+    let first_dir = first.directory().to_owned();
+    let first_overlay = first_dir.join("workspace.qcow2");
+    let args = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(args.contains(&format!(
+        "file={},if=virtio,format=qcow2",
+        first_overlay.display()
+    )));
+    assert!(first_dir.join("overlay.qcow2").exists());
+
+    let mut second = Workspace::start_with_workspace_disk(fixture.config(), &base).unwrap();
+    let second_overlay = second.directory().join("workspace.qcow2");
+    assert_ne!(first_overlay, second_overlay);
+    fs::write(&first_overlay, b"first").unwrap();
+    assert_eq!(fs::read(&second_overlay).unwrap(), b"overlay");
+    first.stop().unwrap();
+    assert!(!first_dir.exists());
+    assert!(second_overlay.exists());
+    assert_eq!(fs::read(&base).unwrap(), b"workspace base");
+    second.stop().unwrap();
+}
+
+#[test]
+fn workspace_disk_export_retries_and_never_replaces_destination() {
+    let fixture = Fixture::new("ready");
+    let base = fixture.0.join("workspace-base");
+    let destination = fixture.0.join("result");
+    fs::write(&base, b"base").unwrap();
+    fs::write(&destination, b"foreign").unwrap();
+    super::test_support::write_executable(
+        &fixture.0.join("img"),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = convert ]; then\n if [ ! -f '{}' ]; then printf partial > \"$7\"; echo failed >&2; exit 1; fi\n printf converted > \"$7\"\nelse printf overlay > \"$8\"; fi\n",
+            fixture.0.join("permit").display()
+        ),
+    );
+    let mut workspace = Workspace::start_with_workspace_disk(fixture.config(), &base).unwrap();
+    let directory = workspace.directory().to_owned();
+    assert!(
+        workspace
+            .finish_workspace_disk(&destination)
+            .unwrap_err()
+            .to_string()
+            .contains("failed")
+    );
+    assert!(directory.exists());
+    assert!(!workspace.is_running().unwrap());
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+    fs::write(fixture.0.join("permit"), b"yes").unwrap();
+    assert_eq!(
+        workspace
+            .finish_workspace_disk(&destination)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+    fs::remove_file(&destination).unwrap();
+    workspace.finish_workspace_disk(&destination).unwrap();
+    assert_eq!(fs::read(&destination).unwrap(), b"converted");
+    assert!(!directory.exists());
+    assert_eq!(fs::read(&base).unwrap(), b"base");
+}
+
+#[test]
+fn workspace_disk_export_timeout_retains_resources_for_retry() {
+    let fixture = Fixture::new("ready");
+    let base = fixture.0.join("workspace-base");
+    let destination = fixture.0.join("result");
+    fs::write(&base, b"base").unwrap();
+    super::test_support::write_executable(
+        &fixture.0.join("img"),
+        "#!/bin/sh\nif [ \"$1\" = convert ]; then exec sleep 10; fi\nprintf overlay > \"$8\"\n",
+    );
+    let mut config = fixture.config();
+    config.shutdown_timeout = Duration::from_millis(100);
+    let mut workspace = Workspace::start_with_workspace_disk(config, &base).unwrap();
+    let directory = workspace.directory().to_owned();
+    assert_eq!(
+        workspace
+            .finish_workspace_disk(&destination)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::TimedOut
+    );
+    assert!(directory.exists());
+    assert!(!destination.exists());
+    super::test_support::write_executable(
+        &fixture.0.join("img"),
+        "#!/bin/sh\nprintf converted > \"$7\"\n",
+    );
+    workspace.finish_workspace_disk(&destination).unwrap();
+    assert_eq!(fs::read(destination).unwrap(), b"converted");
+    assert!(!directory.exists());
+}
+
+#[test]
 fn networking_is_opt_in_and_rules_reach_qemu() {
     let fixture = Fixture::new("ready");
     let mut offline = Workspace::start(fixture.config()).unwrap();

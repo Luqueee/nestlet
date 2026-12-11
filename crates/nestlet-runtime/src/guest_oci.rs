@@ -1,0 +1,470 @@
+use std::{
+    fmt,
+    fs::{self, File},
+    io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use crate::{
+    ExitStatus, InputLimits, LogMode, MaterializeLimits, OciLimits, ProcessOutcome, ProcessRequest,
+    StartError, Workspace, WorkspaceConfig,
+};
+
+mod cache;
+
+/// Inputs to the offline guest preparation operation.
+pub struct GuestOciPreparation<'a> {
+    /// Local OCI layout copied into the private guest input disk; never modified.
+    pub layout: &'a Path,
+    /// Trusted qcow2 image containing an empty ext4 filesystem.
+    pub output_base: &'a Path,
+    /// New qcow2 file for [`prepare_guest_oci`], or an existing private cache
+    /// directory for [`prepare_cached_guest_oci`]. Both must be on the same
+    /// filesystem as the runtime's temporary directory.
+    pub destination: &'a Path,
+    /// Trusted local `mkfs.ext4` executable used to construct the input disk.
+    pub mkfs_ext4: &'a Path,
+    /// Host-side byte and blob-count limits for copying the layout.
+    pub input_limits: InputLimits,
+    /// Guest OCI metadata and blob verification budgets; use `OciLimits::default()` for defaults.
+    pub oci_limits: OciLimits,
+    /// Guest extraction budgets; use `MaterializeLimits::default()` for defaults.
+    pub materialize_limits: MaterializeLimits,
+    /// Deadline for the guest helper, independent of startup and shutdown deadlines.
+    pub execution_timeout: Duration,
+}
+
+/// Preparation failed, possibly after publication or with resources retained.
+///
+/// Call [`Self::retry_cleanup`] when resources remain. Dropping the error with
+/// an input directory retained leaves that directory on disk rather than
+/// removing a disk that a child might still use. The destination can exist
+/// after an export or cleanup error and is never removed by cleanup.
+#[derive(Debug)]
+pub struct GuestOciError {
+    /// The original failure; the destination may exist after an export error.
+    pub cause: String,
+    /// Additional cleanup or child-termination failure, when observed.
+    pub cleanup: Option<String>,
+    /// Failed VM startup and its independently retryable preparation state.
+    pub start: Option<Box<StartError>>,
+    /// Preparation VM retained because its termination or cleanup was unconfirmed.
+    pub workspace: Option<Box<Workspace>>,
+    child: Option<Box<Child>>,
+    input: Option<Box<InputDirectory>>,
+}
+
+impl fmt::Display for GuestOciError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.cause)?;
+        if let Some(cleanup) = &self.cleanup {
+            write!(f, "; cleanup: {cleanup}")?;
+        }
+        if let Some(input) = &self.input {
+            write!(f, "; input resources: {}", input.path().display())?;
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for GuestOciError {}
+
+#[derive(Debug)]
+struct InputDirectory {
+    dir: Option<tempfile::TempDir>,
+    handle: File,
+}
+
+impl InputDirectory {
+    fn new() -> io::Result<Self> {
+        let dir = tempfile::Builder::new()
+            .prefix("nestlet-oci-input-")
+            .tempdir()?;
+        let handle = File::open(dir.path())?;
+        Ok(Self {
+            dir: Some(dir),
+            handle,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        self.dir
+            .as_ref()
+            .expect("input directory already removed")
+            .path()
+    }
+
+    fn close(&mut self) -> io::Result<()> {
+        let original = self.handle.metadata()?;
+        let current = fs::symlink_metadata(self.path())?;
+        if !current.is_dir() || original.dev() != current.dev() || original.ino() != current.ino() {
+            return Err(io::Error::other(
+                "input directory identity changed; refusing cleanup",
+            ));
+        }
+        fs::remove_dir_all(self.path())?;
+        let _ = self
+            .dir
+            .take()
+            .expect("input directory already removed")
+            .keep();
+        Ok(())
+    }
+
+    fn retain(&mut self) {
+        if let Some(dir) = self.dir.take() {
+            let _ = dir.keep();
+        }
+    }
+}
+
+impl GuestOciError {
+    /// Retry cleanup after an unconfirmed VM or filesystem-builder termination.
+    ///
+    /// The input directory is checked against its original identity before
+    /// removal; exclusive access remains necessary because the check and removal
+    /// are not atomic. A failed removal retains the directory for another retry.
+    /// This does not remove a destination already published.
+    pub fn retry_cleanup(&mut self) -> io::Result<()> {
+        if let Some(child) = self.child.as_mut() {
+            if child.try_wait()?.is_none() {
+                return Err(io::Error::other(
+                    "filesystem builder termination is unconfirmed",
+                ));
+            }
+            self.child = None;
+        }
+        if let Some(start) = self.start.as_mut() {
+            if let Some(workspace) = start.pending.as_mut() {
+                workspace.stop()?;
+                start.pending = None;
+            }
+            if let Some(preparation) = start.preparation.as_mut() {
+                preparation.retry_cleanup()?;
+            }
+        }
+        if let Some(workspace) = self.workspace.as_mut() {
+            workspace.stop()?;
+            self.workspace = None;
+        }
+        if let Some(input) = self.input.as_mut() {
+            input.close()?;
+            self.input = None;
+        }
+        self.cleanup = None;
+        Ok(())
+    }
+}
+impl Drop for GuestOciError {
+    fn drop(&mut self) {
+        if let Some(input) = self.input.as_mut() {
+            input.retain();
+        }
+    }
+}
+
+fn error(cause: impl ToString, input: Option<InputDirectory>) -> GuestOciError {
+    GuestOciError {
+        cause: cause.to_string(),
+        cleanup: None,
+        start: None,
+        workspace: None,
+        child: None,
+        input: input.map(Box::new),
+    }
+}
+
+fn discard_input(cause: impl ToString, mut input: InputDirectory) -> GuestOciError {
+    match input.close() {
+        Ok(()) => error(cause, None),
+        Err(cleanup) => {
+            let mut failure = error(cause, Some(input));
+            failure.cleanup = Some(cleanup.to_string());
+            failure
+        }
+    }
+}
+
+/// Copy a local OCI layout to a private ext4 input disk, materialize it inside
+/// the controlled guest, and publish its separately backed output disk.
+///
+/// The trusted guest must contain `/nestlet-oci-prepare`, built from this
+/// revision, and support ext4 and virtio disks. It never executes image commands.
+/// The output base must remain unchanged until the VM stops. The destination
+/// must not exist and its parent must be exclusively controlled by the caller.
+///
+/// The request's OCI and extraction limits are transmitted to and checked in
+/// the guest; the host copy has separate byte and blob limits. Filesystem-builder,
+/// guest startup and execution use separate deadlines. Copying is byte-bounded,
+/// not time-bounded. A failure may retain resources or follow publication;
+/// inspect the error and retry cleanup when needed.
+pub fn prepare_guest_oci(
+    config: WorkspaceConfig,
+    request: GuestOciPreparation<'_>,
+) -> Result<(), GuestOciError> {
+    prepare(config, request, false).map(|_| ())
+}
+
+/// Return a verified, shared qcow2 base for [`Workspace::start_with_workspace_disk`].
+///
+/// Set [`GuestOciPreparation::destination`] to an existing, trusted private
+/// directory, separate from the layout. Use a standalone, immutable blank
+/// ext4 qcow2 as `output_base`. The caller must prevent external writes,
+/// moves and removal of cache entries, including while any instance uses one.
+/// Checksums detect corruption, not malicious writers. No automatic eviction.
+///
+/// Each call snapshots the input under its copy budgets and verifies the
+/// selected manifest, configuration and layers. A hit checks the disk without
+/// running mkfs or booting a preparation VM. Different extraction budgets
+/// require a separate entry. A miss follows [`prepare_guest_oci`] and publishes
+/// atomically. Concurrent preparations may duplicate work but never replace a
+/// winner. An invalid existing entry returns an error without repairing it.
+/// See [`GuestOciError::retry_cleanup`] for incomplete cleanup.
+pub fn prepare_cached_guest_oci(
+    config: WorkspaceConfig,
+    request: GuestOciPreparation<'_>,
+) -> Result<PathBuf, GuestOciError> {
+    prepare(config, request, true)
+}
+
+fn prepare(
+    config: WorkspaceConfig,
+    request: GuestOciPreparation<'_>,
+    cached: bool,
+) -> Result<PathBuf, GuestOciError> {
+    let input = InputDirectory::new().map_err(|e| error(e, None))?;
+    let staging = input.path().join("layout");
+    let bytes = match crate::oci::input::stage(request.layout, &staging, request.input_limits) {
+        Ok(bytes) => bytes,
+        Err(e) => return Err(discard_input(e, input)),
+    };
+    let cache = if cached {
+        let entry = match cache_entry(&request, &staging) {
+            Ok(entry) => entry,
+            Err(e) => return Err(discard_input(e, input)),
+        };
+        match entry.lookup() {
+            Ok(Some(disk)) => return finish_input(input, disk),
+            Ok(None) => Some(entry),
+            Err(e) => return Err(discard_input(format!("validate cached disk: {e}"), input)),
+        }
+    } else {
+        None
+    };
+    let size = (request.input_limits.blobs as u64)
+        .checked_mul(16384)
+        .and_then(|n| bytes.checked_mul(2).and_then(|bytes| n.checked_add(bytes)))
+        .and_then(|n| n.checked_add(64 * 1024 * 1024));
+    let size = match size {
+        Some(size) => size,
+        None => return Err(discard_input("input disk size overflow", input)),
+    };
+    let disk = input.path().join("input.raw");
+    if let Err(e) = File::create(&disk).and_then(|f| f.set_len(size)) {
+        return Err(discard_input(e, input));
+    }
+    let timeout = config.startup_timeout;
+    let mut child = match Command::new(request.mkfs_ext4)
+        .args(["-q", "-F", "-d"])
+        .arg(&staging)
+        .arg(&disk)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(e) => return Err(discard_input(format!("start mkfs.ext4: {e}"), input)),
+    };
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(status)) => {
+                return Err(discard_input(format!("mkfs.ext4 exited: {status}"), input));
+            }
+            Ok(None) if started.elapsed() < timeout => thread::sleep(Duration::from_millis(10)),
+            result => {
+                let cause = match result {
+                    Err(e) => format!("wait for mkfs.ext4: {e}"),
+                    _ => "mkfs.ext4 timed out".into(),
+                };
+                let kill = child.kill().err();
+                let deadline = Instant::now();
+                while deadline.elapsed() < Duration::from_secs(1) {
+                    if matches!(child.try_wait(), Ok(Some(_))) {
+                        return Err(discard_input(cause, input));
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                let mut failure = error(cause, Some(input));
+                failure.cleanup = Some(format!(
+                    "mkfs.ext4 termination unconfirmed{}",
+                    kill.map_or_else(String::new, |e| format!(": {e}"))
+                ));
+                failure.child = Some(Box::new(child));
+                return Err(failure);
+            }
+        }
+    }
+    let mut workspace = match Workspace::start_inner(config, Some(request.output_base), Some(&disk))
+    {
+        Ok(workspace) => workspace,
+        Err(start) => {
+            let cause = format!("start preparation VM: {start}");
+            let mut failure = if start.pending.is_some() {
+                error(cause, Some(input))
+            } else {
+                discard_input(cause, input)
+            };
+            failure.start = Some(Box::new(start));
+            return Err(failure);
+        }
+    };
+    let result = (|| -> Result<PathBuf, String> {
+        workspace
+            .enable_control(timeout)
+            .map_err(|e| format!("enable guest control: {e}"))?;
+        let diagnostics = Arc::new(Mutex::new(Vec::new()));
+        let sink = diagnostics.clone();
+        let process = workspace
+            .spawn(
+                ProcessRequest {
+                    argv: vec![
+                        "/nestlet-oci-prepare".into(),
+                        serde_json::to_string(&(request.oci_limits, request.materialize_limits))
+                            .map_err(|e| format!("encode guest limits: {e}"))?,
+                    ],
+                    cwd: "/".into(),
+                    env: vec![],
+                    use_proxy: false,
+                },
+                LogMode::Callbacks {
+                    stdout: Box::new(|_| Ok(())),
+                    stderr: Box::new(move |bytes| {
+                        let mut output = sink
+                            .lock()
+                            .map_err(|_| io::Error::other("diagnostic lock poisoned"))?;
+                        if output.len() + bytes.len() > 8192 {
+                            return Err(io::Error::other("guest diagnostic limit exceeded"));
+                        }
+                        output.extend_from_slice(bytes);
+                        Ok(())
+                    }),
+                },
+                timeout,
+            )
+            .map_err(|e| format!("start guest materializer: {e}"))?;
+        let (sender, receiver) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let _ = sender.send(process.wait());
+        });
+        let outcome = receiver
+            .recv_timeout(request.execution_timeout)
+            .map_err(|e| format!("guest materializer outcome: {e}"))?;
+        if outcome != ProcessOutcome::Exited(ExitStatus::Code(0)) {
+            let text = diagnostics
+                .lock()
+                .map(|d| String::from_utf8_lossy(&d).into_owned())
+                .unwrap_or_default();
+            return Err(format!("guest materializer {outcome:?}: {text}"));
+        }
+        if let Some(entry) = cache {
+            let staged = entry
+                .stage()
+                .map_err(|e| format!("stage cache entry: {e}"))?;
+            let result = workspace
+                .finish_workspace_disk(&staged.path().join("disk.qcow2"))
+                .map_err(|e| format!("export cached disk: {e}"))
+                .and_then(|()| {
+                    entry
+                        .publish(staged.path())
+                        .map_err(|e| format!("publish cached disk: {e}"))
+                });
+            match staged.close() {
+                Ok(()) => result,
+                Err(e) if e.kind() == io::ErrorKind::NotFound && result.is_ok() => result,
+                Err(e) => Err(format!(
+                    "{}; remove cache staging: {e}",
+                    result
+                        .err()
+                        .unwrap_or_else(|| "cache already published".into())
+                )),
+            }
+        } else {
+            workspace
+                .finish_workspace_disk(request.destination)
+                .map_err(|e| format!("export workspace disk: {e}"))?;
+            Ok(request.destination.to_owned())
+        }
+    })();
+    match result {
+        Ok(path) => finish_input(input, path),
+        Err(cause) => {
+            let mut failure = error(cause, Some(input));
+            match workspace.stop() {
+                Ok(()) => {
+                    if let Some(input) = failure.input.as_mut() {
+                        match input.close() {
+                            Ok(()) => failure.input = None,
+                            Err(e) => failure.cleanup = Some(e.to_string()),
+                        }
+                    }
+                }
+                Err(e) => {
+                    failure.cleanup = Some(e.to_string());
+                    failure.workspace = Some(Box::new(workspace));
+                }
+            }
+            Err(failure)
+        }
+    }
+}
+
+fn cache_entry(
+    request: &GuestOciPreparation<'_>,
+    staging: &Path,
+) -> Result<cache::CacheEntry, String> {
+    let layout = request
+        .layout
+        .canonicalize()
+        .map_err(|e| format!("resolve layout: {e}"))?;
+    let root = request
+        .destination
+        .canonicalize()
+        .map_err(|e| format!("resolve cache: {e}"))?;
+    if root.starts_with(&layout) {
+        return Err("cache directory must be outside the OCI layout".into());
+    }
+    let image = crate::verify_oci_layout(staging, request.oci_limits)
+        .map_err(|e| format!("verify cache input: {e}"))?;
+    cache::CacheEntry::new(
+        request.destination,
+        &image.manifest_digest,
+        request.output_base,
+        request.materialize_limits,
+    )
+    .map_err(|e| format!("compute cache key: {e}"))
+}
+
+fn finish_input(mut input: InputDirectory, path: PathBuf) -> Result<PathBuf, GuestOciError> {
+    match input.close() {
+        Ok(()) => Ok(path),
+        Err(cleanup) => {
+            let mut failure = error(
+                "remove input resources; output may already exist",
+                Some(input),
+            );
+            failure.cleanup = Some(cleanup.to_string());
+            Err(failure)
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/guest_oci.rs"]
+mod tests;

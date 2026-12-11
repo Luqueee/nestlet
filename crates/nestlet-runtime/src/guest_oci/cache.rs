@@ -1,0 +1,212 @@
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+};
+
+use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, openat, renameat_with};
+use sha2::{Digest, Sha256};
+
+mod verity;
+
+pub(super) struct CacheEntry {
+    root: PathBuf,
+    key: String,
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn regular(file: &File, readonly: bool) -> io::Result<()> {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || (readonly && metadata.permissions().mode() & 0o7777 != 0o444) {
+        return Err(invalid("cache file is not a read-only regular file"));
+    }
+    Ok(())
+}
+
+fn open_file(dir: &File, name: &str) -> io::Result<File> {
+    Ok(openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?
+    .into())
+}
+
+/// Hash every byte of the disk, bound to the cache key.
+fn checksum(key: &str, mut disk: &File) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(key.as_bytes());
+    io::copy(&mut disk, &mut hash)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// Bind the kernel-verified fs-verity digest to the cache key.
+fn bind(key: &str, digest: &[u8]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(key.as_bytes());
+    hash.update(digest);
+    format!("{:x}", hash.finalize())
+}
+
+/// Seal the disk when the file system can verify it and return its record.
+///
+/// Sealing needs a writable mode, so call this before making the file read-only.
+fn record(key: &str, disk: &File) -> io::Result<String> {
+    if verity::enable(disk)? {
+        let digest = verity::measure(disk)?.ok_or_else(|| invalid("sealed disk has no digest"))?;
+        Ok(format!("verity-v1:{}", bind(key, &digest)))
+    } else {
+        Ok(format!("sha256-v1:{}", checksum(key, disk)?))
+    }
+}
+
+/// Check the disk against its stored record: the kernel digest for a sealed
+/// disk, a full hash otherwise.
+fn verify(key: &str, disk: &File, stored: &str) -> io::Result<()> {
+    let matches = match stored.split_once(':') {
+        Some(("verity-v1", hex)) => {
+            let digest = verity::measure(disk)?
+                .ok_or_else(|| invalid("cached disk lost its fs-verity seal"))?;
+            hex == bind(key, &digest)
+        }
+        Some(("sha256-v1", hex)) => hex == checksum(key, disk)?,
+        _ => return Err(invalid("unknown cache record")),
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(invalid("cache checksum mismatch"))
+    }
+}
+
+impl CacheEntry {
+    pub(super) fn new(
+        root: &Path,
+        manifest_digest: &str,
+        output_base: &Path,
+        limits: crate::MaterializeLimits,
+    ) -> io::Result<Self> {
+        let _root = open(
+            root,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let root = fs::canonicalize(root)?;
+        let base: File = open(
+            output_base,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?
+        .into();
+        regular(&base, false)?;
+        let mut base_hash = Sha256::new();
+        io::copy(&mut &base, &mut base_hash)?;
+        let mut hash = Sha256::new();
+        hash.update(b"nestlet-oci-cache\0linux/amd64\0modes-v2\0qcow2\0ext4\0metadata-size-v1\0");
+        hash.update((manifest_digest.len() as u64).to_be_bytes());
+        hash.update(manifest_digest.as_bytes());
+        hash.update(serde_json::to_vec(&limits).map_err(io::Error::other)?);
+        hash.update(base_hash.finalize());
+        Ok(Self {
+            root,
+            key: format!("{:x}", hash.finalize()),
+        })
+    }
+
+    pub(super) fn stage(&self) -> io::Result<tempfile::TempDir> {
+        tempfile::Builder::new()
+            .prefix(".nestlet-stage-")
+            .tempdir_in(&self.root)
+    }
+
+    pub(super) fn lookup(&self) -> io::Result<Option<PathBuf>> {
+        let path = self.root.join(&self.key);
+        let dir: File = match open(
+            &path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        ) {
+            Ok(fd) => fd.into(),
+            Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
+            return Err(invalid("cache directory is not read-only"));
+        }
+        let disk = open_file(&dir, "disk.qcow2")?;
+        regular(&disk, true)?;
+        let mut record = open_file(&dir, "checksum")?;
+        regular(&record, true)?;
+        let mut stored = String::new();
+        Read::take(&mut record, 128).read_to_string(&mut stored)?;
+        verify(&self.key, &disk, &stored)?;
+        Ok(Some(path.join("disk.qcow2")))
+    }
+
+    pub(super) fn publish(&self, staged: &Path) -> io::Result<PathBuf> {
+        let dir: File = open(
+            staged,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?
+        .into();
+        let original_mode = dir.metadata()?.permissions().mode() & 0o7777;
+        let disk = open_file(&dir, "disk.qcow2")?;
+        regular(&disk, false)?;
+        let digest = record(&self.key, &disk)?;
+        disk.set_permissions(fs::Permissions::from_mode(0o444))?;
+        regular(&disk, true)?;
+        let mut record: File = openat(
+            &dir,
+            "checksum",
+            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )?
+        .into();
+        record.write_all(digest.as_bytes())?;
+        record.set_permissions(fs::Permissions::from_mode(0o444))?;
+        regular(&record, true)?;
+        drop(record);
+        dir.set_permissions(fs::Permissions::from_mode(0o555))?;
+        let result = (|| {
+            if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
+                return Err(invalid("cache directory is not read-only"));
+            }
+            renameat_with(
+                CWD,
+                staged,
+                CWD,
+                self.root.join(&self.key),
+                RenameFlags::NOREPLACE,
+            )
+            .map_err(io::Error::from)
+        })();
+        match result {
+            Ok(()) => Ok(self.root.join(&self.key).join("disk.qcow2")),
+            Err(error) => {
+                if let Err(restore) = dir.set_permissions(fs::Permissions::from_mode(original_mode))
+                {
+                    return Err(io::Error::new(
+                        error.kind(),
+                        format!("{error}; restoring staged directory permissions: {restore}"),
+                    ));
+                }
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    self.lookup()?
+                        .ok_or_else(|| invalid("winning cache entry disappeared"))
+                } else {
+                    Err(error)
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/unit/oci_cache.rs"]
+mod tests;

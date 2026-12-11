@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::pin::Pin;
 use std::process::{Command, Stdio};
@@ -12,10 +13,12 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use nestlet_protocol::v1::{self, process_event::Event};
-use tokio::io::unix::AsyncFd;
+use tokio::io::{AsyncReadExt, AsyncWriteExt, unix::AsyncFd};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio_stream::{Stream, wrappers::ReceiverStream};
 use tonic::Status;
+
+mod environment;
 
 const MAX_PROCESSES: usize = 32;
 const QUEUE: usize = 16;
@@ -118,6 +121,46 @@ fn event(event: Event) -> v1::ProcessEvent {
     v1::ProcessEvent { event: Some(event) }
 }
 
+async fn await_spawn(
+    task: &mut tokio::task::JoinHandle<io::Result<std::process::Child>>,
+    deadline: tokio::time::Instant,
+) -> Result<
+    Result<io::Result<std::process::Child>, tokio::task::JoinError>,
+    tokio::time::error::Elapsed,
+> {
+    tokio::time::timeout_at(deadline, task).await
+}
+
+async fn finish_workspace_spawn(
+    mut task: tokio::task::JoinHandle<io::Result<std::process::Child>>,
+    deadline: tokio::time::Instant,
+    ack: oneshot::Sender<Result<ProcessStream, Box<Status>>>,
+) -> Option<(
+    Result<io::Result<std::process::Child>, tokio::task::JoinError>,
+    oneshot::Sender<Result<ProcessStream, Box<Status>>>,
+)> {
+    match await_spawn(&mut task, deadline).await {
+        Ok(result) => Some((result, ack)),
+        Err(_) => {
+            let _ = ack.send(Err(Status::unavailable(
+                "workspace start uncertain: spawn timed out",
+            )
+            .into()));
+            if let Ok(Ok(child)) = task.await {
+                terminate_uncertain(child, GRACE).await;
+            }
+            None
+        }
+    }
+}
+
+async fn terminate_uncertain(mut child: std::process::Child, timeout: Duration) {
+    let _ = signal_group(child.id(), libc::SIGKILL);
+    let mut reap = tokio::task::spawn_blocking(move || child.wait());
+    // On timeout the blocking task retains the unreaped child until wait completes.
+    let _ = tokio::time::timeout(timeout, &mut reap).await;
+}
+
 fn observed(pid: u32) -> io::Result<bool> {
     let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
     let result = unsafe {
@@ -133,6 +176,46 @@ fn observed(pid: u32) -> io::Result<bool> {
     } else {
         Ok(unsafe { info.si_pid() } != 0)
     }
+}
+
+/// Whether a live process other than the group leader belongs to its group.
+///
+/// The unreaped leader is excluded because it keeps counting as a group member
+/// after it exits. Once no other member exists, none can appear, so a pending
+/// kill grace has nothing left to clean up. Any read failure is treated as
+/// "members remain" so the grace period is kept.
+fn group_has_other_members(leader: u32) -> bool {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return true;
+    };
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if pid == leader {
+            continue;
+        }
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue; // The process exited while scanning.
+        };
+        // Fields after the last ')' are: state, ppid, pgrp.
+        let Some(rest) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
+            return true;
+        };
+        let mut fields = rest.split_whitespace();
+        let (state, _ppid, pgrp) = (fields.next(), fields.next(), fields.next());
+        match (state, pgrp.and_then(|p| p.parse::<u32>().ok())) {
+            (Some("Z" | "X"), _) => {}
+            (Some(_), Some(group)) if group == leader => return true,
+            (Some(_), Some(_)) => {}
+            _ => return true,
+        }
+    }
+    false
 }
 
 // The leader remains unreaped until after the final signal, reserving its group ID.
@@ -165,6 +248,22 @@ impl Processes {
         self: &Arc<Self>,
         request: v1::StartRequest,
     ) -> Result<ProcessStream, Box<Status>> {
+        self.start_inner(request, None).await
+    }
+
+    pub(crate) async fn start_workspace(
+        self: &Arc<Self>,
+        context: crate::workspace::WorkspaceContext,
+    ) -> Result<ProcessStream, Box<Status>> {
+        let request = context.request.clone();
+        self.start_inner(request, Some(context)).await
+    }
+
+    async fn start_inner(
+        self: &Arc<Self>,
+        request: v1::StartRequest,
+        context: Option<crate::workspace::WorkspaceContext>,
+    ) -> Result<ProcessStream, Box<Status>> {
         if request.argv.is_empty() || request.argv[0].is_empty() || request.cwd.is_empty() {
             return Err(Status::invalid_argument("argv and cwd are required").into());
         }
@@ -196,10 +295,12 @@ impl Processes {
             let mut command = Command::new(&request.argv[0]);
             command
                 .args(&request.argv[1..])
-                .current_dir(&request.cwd)
                 .env_clear()
                 .process_group(0)
                 .stdin(Stdio::null());
+            if context.is_none() {
+                command.current_dir(&request.cwd);
+            }
             for entry in request.env {
                 command.env(entry.key, entry.value);
             }
@@ -208,31 +309,207 @@ impl Processes {
             } else {
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
             }
-            let spawned = tokio::task::spawn_blocking(move || {
+            let mut observer = None;
+            let mut gate = None;
+            if let Some(context) = context {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                let setup = async {
+                    let observer = crate::exec_observer::ExecObserver::subscribe(deadline).await?;
+                    let (parent, child) = UnixStream::pair()?;
+                    parent.set_nonblocking(true)?;
+                    let parent = tokio::net::UnixStream::from_std(parent)?;
+                    let cwd = std::ffi::CString::new(request.cwd.as_bytes()).map_err(|_| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "cwd contains NUL")
+                    })?;
+                    let root = context.root;
+                    let uid = context.uid;
+                    let gid = context.gid;
+                    let groups = context.groups;
+                    unsafe {
+                        command.pre_exec(move || {
+                            let fd = child.as_raw_fd();
+                            let pid = libc::getpid().to_ne_bytes();
+                            let mut written = 0;
+                            while written < pid.len() {
+                                let n = libc::write(
+                                    fd,
+                                    pid.as_ptr().add(written).cast(),
+                                    pid.len() - written,
+                                );
+                                if n < 0 {
+                                    let error = io::Error::last_os_error();
+                                    if error.raw_os_error() == Some(libc::EINTR) {
+                                        continue;
+                                    }
+                                    return Err(error);
+                                }
+                                if n == 0 {
+                                    return Err(io::Error::from_raw_os_error(libc::EPIPE));
+                                }
+                                written += n as usize;
+                            }
+                            let mut release = 0u8;
+                            loop {
+                                let n = libc::read(fd, (&mut release as *mut u8).cast(), 1);
+                                if n < 0 {
+                                    let error = io::Error::last_os_error();
+                                    if error.raw_os_error() == Some(libc::EINTR) {
+                                        continue;
+                                    }
+                                    return Err(error);
+                                }
+                                if n != 1 || release != 1 {
+                                    return Err(io::Error::from_raw_os_error(libc::EPIPE));
+                                }
+                                break;
+                            }
+                            environment::mount_workspace(root.as_c_str())?;
+                            if libc::chroot(c".".as_ptr()) != 0
+                                || libc::chdir(cwd.as_ptr()) != 0
+                                || libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                                || libc::setgid(gid) != 0
+                                || libc::setuid(uid) != 0
+                            {
+                                return Err(io::Error::last_os_error());
+                            }
+                            Ok(())
+                        });
+                    }
+                    Ok::<_, io::Error>((observer, parent, deadline))
+                }
+                .await;
+                match setup {
+                    Ok(value) => {
+                        observer = Some(value.0);
+                        gate = Some((value.1, value.2));
+                    }
+                    Err(error) => {
+                        if let Ok(mut running) = processes.running.lock() {
+                            running.remove(&id);
+                        }
+                        let _ = ack.send(Err(Status::unavailable(format!(
+                            "workspace observation unavailable: {error}"
+                        ))
+                        .into()));
+                        return;
+                    }
+                }
+            }
+            let mut spawned_task = tokio::task::spawn_blocking(move || {
                 #[cfg(test)]
                 if let Some((entered, release)) = spawn_gate {
                     let _ = entered.send(());
                     let _ = release.recv();
                 }
                 command.spawn()
-            })
-            .await;
+            });
+            let mut correlation = None;
+            if let Some((mut gate, deadline)) = gate {
+                let mut bytes = [0u8; 4];
+                let handshake = tokio::time::timeout_at(deadline, async {
+                    gate.read_exact(&mut bytes).await?;
+                    let pid = u32::from_ne_bytes(bytes);
+                    let barrier = crate::exec_observer::ExecObserver::barrier()?;
+                    gate.write_all(&[1]).await?;
+                    Ok::<_, io::Error>((pid, barrier))
+                })
+                .await;
+                match handshake {
+                    Ok(Ok(value)) => correlation = Some((value.0, value.1, deadline)),
+                    result => {
+                        drop(gate);
+                        match await_spawn(&mut spawned_task, deadline).await {
+                            Ok(Ok(Err(error))) => {
+                                let _ = ack.send(Err(Status::invalid_argument(format!(
+                                    "start failed: {error}"
+                                ))
+                                .into()));
+                            }
+                            Ok(Ok(Ok(child))) => {
+                                let _ = ack.send(Err(Status::unavailable(format!(
+                                    "workspace start uncertain: gate {result:?}"
+                                ))
+                                .into()));
+                                terminate_uncertain(child, GRACE).await;
+                            }
+                            Ok(Err(error)) => {
+                                let _ = ack.send(Err(Status::unavailable(format!(
+                                    "workspace start uncertain: task {error}"
+                                ))
+                                .into()));
+                            }
+                            Err(_) => {
+                                let _ = ack.send(Err(Status::unavailable(format!(
+                                    "workspace start uncertain: gate {result:?}"
+                                ))
+                                .into()));
+                                if let Ok(Ok(child)) = spawned_task.await {
+                                    terminate_uncertain(child, GRACE).await;
+                                }
+                            }
+                        }
+                        if let Ok(mut running) = processes.running.lock() {
+                            running.remove(&id);
+                        }
+                        return;
+                    }
+                }
+            }
+            let (spawned, ack) = if let Some((_, _, deadline)) = correlation {
+                match finish_workspace_spawn(spawned_task, deadline, ack).await {
+                    Some(result) => result,
+                    None => {
+                        if let Ok(mut running) = processes.running.lock() {
+                            running.remove(&id);
+                        }
+                        return;
+                    }
+                }
+            } else {
+                (spawned_task.await, ack)
+            };
             let mut child = match spawned {
                 Ok(Ok(child)) => child,
                 result => {
-                    let message = match result {
-                        Ok(Err(error)) => format!("start failed: {error}"),
-                        Err(error) => format!("start task failed: {error}"),
+                    let status = match result {
+                        Ok(Err(error)) => {
+                            Status::invalid_argument(format!("start failed: {error}"))
+                        }
+                        Err(error) => {
+                            Status::unavailable(format!("start task outcome uncertain: {error}"))
+                        }
                         Ok(Ok(_)) => unreachable!(),
                     };
                     if let Ok(mut running) = processes.running.lock() {
                         running.remove(&id);
                     }
-                    let _ = ack.send(Err(Status::invalid_argument(message).into()));
+                    let _ = ack.send(Err(status.into()));
                     return;
                 }
             };
             let pid = child.id();
+            if let Some((expected, barrier, deadline)) = correlation {
+                let result = if pid == expected {
+                    observer
+                        .as_ref()
+                        .unwrap()
+                        .observe(pid, barrier, deadline)
+                        .await
+                } else {
+                    Err(io::Error::other("workload PID changed"))
+                };
+                if !matches!(result, Ok(true)) {
+                    let _ = ack.send(Err(Status::unavailable(format!(
+                        "workload exec uncertain: {result:?}"
+                    ))
+                    .into()));
+                    terminate_uncertain(child, GRACE).await;
+                    if let Ok(mut running) = processes.running.lock() {
+                        running.remove(&id);
+                    }
+                    return;
+                }
+            }
             let stdout = child.stdout.take().map(pipe).transpose();
             let stderr = child.stderr.take().map(pipe).transpose();
             let (stdout, stderr) = match (stdout, stderr) {
@@ -341,6 +618,9 @@ impl Processes {
                             break;
                         }
                     }
+                }
+                if exited && killing.is_some() && !group_has_other_members(pid) {
+                    killing = None;
                 }
                 if killing.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                     if let Err(e) = signal_group(pid, libc::SIGKILL) {

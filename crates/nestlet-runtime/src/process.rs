@@ -11,6 +11,20 @@ use tonic::transport::Channel;
 
 use crate::control::GuestControl;
 
+/// Explicit execution inside the attached workspace filesystem.
+pub struct WorkspaceProcessRequest {
+    /// Executable and arguments; no image command is applied.
+    pub argv: Vec<String>,
+    /// Override the image working directory, if present.
+    pub cwd: Option<String>,
+    /// Environment overrides applied after image defaults.
+    pub env: Vec<(String, String)>,
+    /// Override the image user, if present.
+    pub user: Option<String>,
+    /// Inject workspace proxy settings unless explicitly supplied.
+    pub use_proxy: bool,
+}
+
 /// Explicit process context. No shell is invoked by the runtime.
 pub struct ProcessRequest {
     /// Executable followed by its arguments; must not be empty.
@@ -234,11 +248,47 @@ fn start(
 
 pub(crate) fn start_with_proxy(
     control: &GuestControl,
-    mut request: ProcessRequest,
+    request: ProcessRequest,
     proxy: Option<&crate::ProxyConfig>,
     logs: LogMode,
     timeout: Duration,
 ) -> io::Result<Process> {
+    start_inner(control, request, None, proxy, logs, timeout)
+}
+
+pub(crate) fn start_workspace_with_proxy(
+    control: &GuestControl,
+    request: WorkspaceProcessRequest,
+    proxy: Option<&crate::ProxyConfig>,
+    logs: LogMode,
+    timeout: Duration,
+) -> io::Result<Process> {
+    let cwd = request.cwd.clone();
+    let user = request.user;
+    start_inner(
+        control,
+        ProcessRequest {
+            argv: request.argv,
+            cwd: cwd.clone().unwrap_or_default(),
+            env: request.env,
+            use_proxy: request.use_proxy,
+        },
+        Some((cwd, user)),
+        proxy,
+        logs,
+        timeout,
+    )
+}
+
+fn start_inner(
+    control: &GuestControl,
+    mut request: ProcessRequest,
+    workspace: Option<(Option<String>, Option<String>)>,
+    proxy: Option<&crate::ProxyConfig>,
+    logs: LogMode,
+    timeout: Duration,
+) -> io::Result<Process> {
+    let mut proxy_env = Vec::new();
     if let Some(proxy) = proxy.filter(|_| request.use_proxy) {
         for (upper, lower, value) in [
             ("HTTP_PROXY", "http_proxy", &proxy.http),
@@ -251,12 +301,22 @@ pub(crate) fn start_with_proxy(
                     .iter()
                     .any(|(key, _)| key.eq_ignore_ascii_case(upper))
             {
-                request.env.push((upper.into(), value.clone()));
-                request.env.push((lower.into(), value.clone()));
+                if workspace.is_some() {
+                    proxy_env.push((upper.to_owned(), value.clone()));
+                    proxy_env.push((lower.to_owned(), value.clone()));
+                } else {
+                    request.env.push((upper.into(), value.clone()));
+                    request.env.push((lower.into(), value.clone()));
+                }
             }
         }
     }
-    let protect_diagnostics = request.env.iter().any(|(key, value)| {
+    let needs_proxy_semantics = request.env.iter().chain(&proxy_env).any(|(key, _)| {
+        ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
+            .iter()
+            .any(|name| key.eq_ignore_ascii_case(name))
+    });
+    let protect_diagnostics = request.env.iter().chain(&proxy_env).any(|(key, value)| {
         !value.is_empty()
             && ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
                 .iter()
@@ -314,15 +374,85 @@ pub(crate) fn start_with_proxy(
                         tonic::Status::unknown(format!("control not ready: {error}"))
                     })?;
                     let response: tonic::Response<tonic::codec::Streaming<v1::ProcessEvent>> =
-                        client
-                            .server_streaming(
-                                tonic::Request::new(request),
-                                tonic::codegen::http::uri::PathAndQuery::from_static(
-                                    "/nestlet.control.v1.Control/Start",
-                                ),
-                                tonic::codec::ProstCodec::default(),
-                            )
-                            .await?;
+                        if let Some((cwd, user)) = workspace {
+                            let negotiation: tonic::Response<
+                                nestlet_protocol::v2::NegotiateResponse,
+                            > = client
+                                .unary(
+                                    tonic::Request::new(nestlet_protocol::v2::NegotiateRequest {
+                                        version: 2,
+                                    }),
+                                    tonic::codegen::http::uri::PathAndQuery::from_static(
+                                        "/nestlet.control.v2.Control/Negotiate",
+                                    ),
+                                    tonic::codec::ProstCodec::default(),
+                                )
+                                .await
+                                .map_err(|error| {
+                                    if matches!(
+                                        error.code(),
+                                        tonic::Code::Unimplemented | tonic::Code::NotFound
+                                    ) {
+                                        tonic::Status::failed_precondition(
+                                            "guest does not support workspace execution",
+                                        )
+                                    } else {
+                                        error
+                                    }
+                                })?;
+                            let negotiation = negotiation.into_inner();
+                            if negotiation.version != 2 {
+                                return Err(tonic::Status::failed_precondition(
+                                    "workspace control version mismatch",
+                                ));
+                            }
+                            if needs_proxy_semantics && !negotiation.proxy_env {
+                                return Err(tonic::Status::failed_precondition(
+                                    "guest does not support workspace proxy defaults",
+                                ));
+                            }
+                            client.ready().await.map_err(|error| {
+                                tonic::Status::unknown(format!("control not ready: {error}"))
+                            })?;
+                            let workspace = nestlet_protocol::v2::StartRequest {
+                                root: nestlet_protocol::v2::ProcessRoot::Workspace as i32,
+                                argv: request.argv,
+                                cwd,
+                                env: request
+                                    .env
+                                    .into_iter()
+                                    .map(|v| nestlet_protocol::v2::Env {
+                                        key: v.key,
+                                        value: v.value,
+                                    })
+                                    .collect(),
+                                user,
+                                ignore_output: request.ignore_output,
+                                proxy_env: proxy_env
+                                    .into_iter()
+                                    .map(|(key, value)| nestlet_protocol::v2::Env { key, value })
+                                    .collect(),
+                            };
+                            client
+                                .server_streaming(
+                                    tonic::Request::new(workspace),
+                                    tonic::codegen::http::uri::PathAndQuery::from_static(
+                                        "/nestlet.control.v2.Control/Start",
+                                    ),
+                                    tonic::codec::ProstCodec::default(),
+                                )
+                                .await?
+                        } else {
+                            client
+                                .server_streaming(
+                                    tonic::Request::new(request),
+                                    tonic::codegen::http::uri::PathAndQuery::from_static(
+                                        "/nestlet.control.v1.Control/Start",
+                                    ),
+                                    tonic::codec::ProstCodec::default(),
+                                )
+                                .await?
+                        };
                     let mut stream = response.into_inner();
                     let first = stream.message().await?;
                     Ok::<_, tonic::Status>((stream, first))
@@ -354,9 +484,9 @@ pub(crate) fn start_with_proxy(
                 }
                 Err(error) => {
                     let description = match error.code() {
-                        tonic::Code::InvalidArgument | tonic::Code::ResourceExhausted => {
-                            "start rejected"
-                        }
+                        tonic::Code::InvalidArgument
+                        | tonic::Code::ResourceExhausted
+                        | tonic::Code::FailedPrecondition => "start rejected",
                         _ => "start outcome uncertain",
                     };
                     let detail = diagnostic_status(error, protect_diagnostics);

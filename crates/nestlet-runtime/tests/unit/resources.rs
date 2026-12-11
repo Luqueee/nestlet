@@ -71,6 +71,25 @@ fn instances_own_distinct_overlays_and_listeners() {
 }
 
 #[test]
+fn failed_workspace_overlay_removes_both_partial_images() {
+    let fixture = Fixture::new(
+        "case \"$8\" in */workspace.qcow2) printf '%s' \"$8\" > \"$(dirname \"$7\")/workspace-path\"; printf partial > \"$8\"; echo workspace-failure >&2; exit 23;; esac\nprintf overlay > \"$8\"",
+    );
+    let base = fixture.0.join("base.qcow2");
+    let error = Resources::prepare_with_workspace(
+        &fixture.0.join("qemu-img"),
+        &base,
+        Some(&base),
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    let overlay = PathBuf::from(fs::read_to_string(fixture.0.join("workspace-path")).unwrap());
+    assert!(error.to_string().contains("workspace-failure"));
+    assert!(!overlay.parent().unwrap().exists());
+    assert_eq!(fs::read(base).unwrap(), b"unchanged base");
+}
+
+#[test]
 fn failed_overlay_removes_partial_resources_and_preserves_cause() {
     let fixture = Fixture::new(
         "printf '%s' \"$8\" > \"$(dirname \"$7\")/overlay-path\"\nprintf partial > \"$8\"\necho deliberate-failure >&2\nexit 23",

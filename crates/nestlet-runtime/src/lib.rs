@@ -1,15 +1,27 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
 mod control;
+mod guest_oci;
 mod lifecycle;
+mod oci;
 mod process;
 mod qemu;
 mod resources;
 
+pub use guest_oci::{
+    GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
+};
 pub use lifecycle::{
     NetworkConfig, ProxyConfig, StartError, TcpForward, Workspace, WorkspaceConfig,
 };
-pub use process::{ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest};
+pub use oci::{
+    InputLimits, MaterializeLimits, OciError, OciLimits, VerifiedOci, materialize_oci_layout,
+    verify_oci_layout,
+};
+pub use process::{
+    ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
+    WorkspaceProcessRequest,
+};
 pub use resources::{PreparationError, Resources};
 
 #[cfg(test)]

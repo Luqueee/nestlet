@@ -69,6 +69,96 @@ async fn transition_succeeds_and_rejects_mismatched_version() {
     }
 }
 
+struct DnsControl(u8);
+
+#[tonic::async_trait]
+impl nestlet_protocol::v2::control_server::Control for DnsControl {
+    type StartStream =
+        tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+
+    async fn negotiate(
+        &self,
+        _: Request<nestlet_protocol::v2::NegotiateRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
+        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
+            version: 2,
+            proxy_env: true,
+            initialize_dns: self.0 != 0,
+        }))
+    }
+
+    async fn initialize_dns(
+        &self,
+        request: Request<nestlet_protocol::v2::InitializeDnsRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
+        assert_eq!(request.into_inner().resolver, "10.0.2.3");
+        match self.0 {
+            1 => Err(Status::failed_precondition("cannot initialize")),
+            2 => std::future::pending().await,
+            3 => Ok(Response::new(
+                nestlet_protocol::v2::InitializeDnsResponse {},
+            )),
+            _ => panic!("old agent must not receive initialization"),
+        }
+    }
+
+    async fn start(
+        &self,
+        _: Request<nestlet_protocol::v2::StartRequest>,
+    ) -> Result<Response<Self::StartStream>, Status> {
+        panic!("no process should start")
+    }
+
+    async fn stop(
+        &self,
+        _: Request<nestlet_protocol::v2::StopRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
+        panic!("no process should stop")
+    }
+}
+
+#[test]
+fn dns_initialization_gates_control_and_worker_shutdown() {
+    for mode in 0..=3 {
+        let (host, guest) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                guest.set_nonblocking(true).unwrap();
+                let mut stream = tokio::net::UnixStream::from_std(guest).unwrap();
+                let mut transition = [0; TRANSITION.len()];
+                stream.read_exact(&mut transition).await.unwrap();
+                let incoming =
+                    tokio_stream::once(Ok::<_, io::Error>(stream)).chain(tokio_stream::pending());
+                tokio::select! {
+                    _ = Server::builder()
+                        .add_service(ControlServer::new(TestControl(VERSION)))
+                        .add_service(nestlet_protocol::v2::control_server::ControlServer::new(
+                            DnsControl(mode),
+                        ))
+                        .serve_with_incoming(incoming) => {},
+                    _ = stopped => {},
+                }
+            });
+        });
+        let mut control = super::GuestControl::spawn(host, true).unwrap();
+        let result = control.wait_ready(Duration::from_millis(250));
+        assert_eq!(result.is_ok(), mode == 3);
+        if mode == 2 {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        }
+        assert_eq!(control.connection.is_some(), mode == 3);
+        control.stop(Duration::from_secs(2)).unwrap();
+        drop(control);
+        let _ = stop.send(());
+        server.join().unwrap();
+    }
+}
+
 #[tokio::test]
 async fn readiness_only_guest_times_out_and_disconnect_fails() {
     let (host, _guest) = std::os::unix::net::UnixStream::pair().unwrap();

@@ -10,7 +10,7 @@ out=$(realpath -m "$3")
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 printf '%s  %s\n' 08450c2a4dfd0fb752ad917b56d0c49b9a7f5b3ee92a614e5d3b824009cc4cba "$base/bzImage" | sha256sum -c -
 printf '%s  %s\n' a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c "$base/base.qcow2" | sha256sum -c -
-printf '%s  %s\n' aa708bc1f4b1c09ac2fe709f96527db4b0318a1e6c94f84027a658d4e35b1713 "$agent" | sha256sum -c -
+printf '%s  %s\n' cb4816cf19034c0d9433ac01d24191fb0de771b5d1ece690f54fade2c8871cf5 "$agent" | sha256sum -c -
 mkdir -- "$out"
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1765756800
 mkdir -p "$out/root/dev" "$out/root/sys" "$out/root/etc"

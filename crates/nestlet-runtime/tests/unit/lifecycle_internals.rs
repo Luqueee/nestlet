@@ -38,11 +38,14 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         network_diagnostics: None,
         resources: None,
         cleanup: Some(receiver),
+        conversion: None,
+        qemu_img: PathBuf::from("/bin/true"),
         directory: directory.clone(),
         timeout: Duration::from_millis(20),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        initialize_dns: false,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -76,11 +79,14 @@ fn stop_retries_after_replaced_directory_is_restored() {
         network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
+        conversion: None,
+        qemu_img: PathBuf::from("/bin/true"),
         directory: directory.clone(),
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        initialize_dns: false,
     };
 
     assert!(workspace.stop().is_err());
@@ -167,11 +173,14 @@ fn transition_in_caller_context() {
         network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
+        conversion: None,
+        qemu_img: PathBuf::from("/bin/true"),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        initialize_dns: false,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
@@ -210,17 +219,49 @@ fn control_deadline_consumes_readiness_only_channel() {
         network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
+        conversion: None,
+        qemu_img: PathBuf::from("/bin/true"),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        initialize_dns: false,
     };
     let error = workspace
         .enable_control(Duration::from_millis(100))
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert!(workspace.enable_control(Duration::from_secs(1)).is_err());
+    assert!(
+        workspace
+            .spawn(
+                crate::ProcessRequest {
+                    argv: vec!["true".into()],
+                    cwd: "/".into(),
+                    env: vec![],
+                    use_proxy: false
+                },
+                crate::LogMode::Ignore,
+                Duration::from_secs(1),
+            )
+            .is_err()
+    );
+    assert!(
+        workspace
+            .spawn_workspace(
+                crate::WorkspaceProcessRequest {
+                    argv: vec!["true".into()],
+                    cwd: None,
+                    env: vec![],
+                    user: None,
+                    use_proxy: false
+                },
+                crate::LogMode::Ignore,
+                Duration::from_secs(1),
+            )
+            .is_err()
+    );
     workspace.stop().unwrap();
 }
 
