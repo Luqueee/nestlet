@@ -36,6 +36,14 @@ Define and test explicit compressed, decompressed, entry-count and individual-fi
 
 Build or provide a local OCI layout with two layers: a lower file removed by an upper whiteout, preserved lower content, a runnable guest workload and OCI command metadata that would make accidental automatic execution observable. Document deterministic recipe, tool versions, source/provenance and hashes, including locally supplied source artifacts by path; likewise document controlled guest snapshot and agent provenance and path. Do not require a remote origin or claim reproducibility from a hash alone. The real opt-in run uses owned local endpoints and bounded timeouts: boot two guests sharing the verified cache, explicitly start a process with env/cwd/user, observe binary-safe stdout/stderr and outcome, exercise a guest API through forwarding and guest outbound access, modify one workspace and establish isolation, stop each, and confirm listener and instance cleanup with cache and inputs retained. No test count is evidence of behavior.
 
+## Initial investigation (Linux x86-64)
+
+The [OCI tool comparison](evidence/tool-evaluation.md) and [guest attachment spike](evidence/guest-spike.md) record the commands, local inputs, results and limitations. The evaluation found that umoci materialized the tested layers and runc executed an explicit process in a separate local rootless bundle; neither result verifies Nestlet integration or the requirements for untrusted input. Skopeo's local copy and umoci's unpack have different responsibilities. Platform selection, resource limits, cleanup and security remain Nestlet decisions rather than established helper guarantees.
+
+The guest spike mounted a separate ext4 disk and ran an explicit process there with numeric identity, working directory and environment. It did not use the Nestlet agent or protocol, verify DNS resolution or demonstrate safe device exposure, shared caching or production teardown. These results do not establish a security boundary or other host-platform support.
+
+Tasks 1.1 and 1.2 remain open: the complete limits and link-handling evaluation and the integration and teardown evidence are not established. No materializer, cache representation, protocol change or trust boundary is approved by these experiments.
+
 ## Risks / Trade-offs
 
 - Untrusted layer extraction and guest execution introduce unresolved host and guest attack surfaces; validation tests are not a security review or a VM isolation guarantee.
