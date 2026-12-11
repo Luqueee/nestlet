@@ -73,7 +73,10 @@ on 64-bit hosts). Larger windows can increase memory use. GNU long-name and
 long-link records and local PAX `path`/`linkpath` are supported. Each metadata
 record is limited to 64 KiB by default (including GNU terminating NULs),
 configurable with `tar_metadata_bytes`; parsing can retain up to twice this
-limit in record buffers and values. Other PAX attributes, including size,
+limit in record buffers and values. The memory kept for entry paths and link
+targets across all layers is bounded by `path_bytes` (default 256 MiB,
+counting a fixed 128 bytes per entry); exceeding it fails with a limit error
+and publishes nothing. Other PAX attributes, including size,
 ownership and xattrs, global PAX, mixed GNU/PAX metadata, sparse records,
 absolute member names or hardlink sources, special files, other tar extensions,
 setuid directories and sticky bits on non-directories are rejected.
