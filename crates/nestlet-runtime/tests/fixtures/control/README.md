@@ -69,10 +69,10 @@ The fixture script verifies the pinned agent, kernel and disk hashes, refuses an
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `nestlet-agent` | `cb4816cf19034c0d9433ac01d24191fb0de771b5d1ece690f54fade2c8871cf5` |
+| `nestlet-agent` | `95d3cdaf108463f9b6a3dab6beed99a258be1ea2b2ae629f7ef79facba4a9acb` |
 | `nestlet.control.v1.rs` | `aaa041cfbb8f655bd97ca554ba35602c075fb4f239de7b02e98c4fcc0498fb74` |
 | `root/process` | `f26238b3bf145110896e59195cc16f2601650decab0e1038eb16c69049462ad2` |
-| `initramfs.cpio.gz` | `e7d5379087731d517e278ac8b73f3cb3a317a6b4785a95794b4dda19743b844d` |
+| `initramfs.cpio.gz` | `13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238` |
 
 The `workspace-linux` probe checks loopback, the four device nodes and restricted procfs inside the workspace. The `mountpoint-prepare` and `mountpoint-check` commands run outside it to exercise invalid image entries.
 

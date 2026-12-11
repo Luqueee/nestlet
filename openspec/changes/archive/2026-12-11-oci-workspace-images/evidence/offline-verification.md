@@ -11,13 +11,13 @@ about service readiness or evidence of registry support.
 | Input | Provenance |
 | --- | --- |
 | OCI fixture | `tests/fixtures/oci` built in the pinned builder image (see its README); two runs produced identical `SHA256SUMS`, `index.json` `e0648c2b87111f0826ed4ddcc458fbd4de51013db62c0ccb56af2a80c851a2d3` |
-| Controlled guest and agent | Built twice with the pinned recipe in `tests/fixtures/control/README.md`; agent `cb4816cf19034c0d9433ac01d24191fb0de771b5d1ece690f54fade2c8871cf5`, initramfs `e7d5379087731d517e278ac8b73f3cb3a317a6b4785a95794b4dda19743b844d` |
+| Controlled guest and agent | Built twice with the pinned recipe in `tests/fixtures/control/README.md`; agent `95d3cdaf108463f9b6a3dab6beed99a258be1ea2b2ae629f7ef79facba4a9acb`, initramfs `13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238` |
 | Preparation helper | `nestlet-oci-prepare`, static release build from this tree |
 
-The results below used a host-built agent and helper from this tree, not the
-pinned binaries. The same four real tests also passed earlier in this change
-with the pinned agent and initramfs, before the OCI test gained the context,
-network and sentinel checks.
+The four real-QEMU tests below were run with the pinned agent and initramfs
+(two identical builds, hashes above) and the OCI fixture built in the pinned
+builder (`index.json` hash above). Only `nestlet-oci-prepare` was a host-built
+static release binary from this tree.
 
 ## Commands and results
 
