@@ -221,7 +221,31 @@ impl Sink {
         self.forget(&p, true);
         Ok(())
     }
+    /// Remove a lower symlink that this layer replaces with a directory.
+    ///
+    /// Whiteouts and opaque markers run before the layer's own entries. Without
+    /// this, `lib/.wh..wh..opq` would follow a lower `lib -> usr/lib` and empty
+    /// the link's target instead of the directory that replaces the link.
+    fn replace_linked_directory(&mut self, p: &Path) -> Result<(), OciError> {
+        let p = self.destination(p)?;
+        if !self.links.contains_key(&p) {
+            return Ok(());
+        }
+        match open_dir(&self.root, p.parent().unwrap()) {
+            Ok(parent) => remove_at(&parent, p.file_name().unwrap())
+                .map_err(|e| io_error("replace linked directory", e))?,
+            Err(e) if absent(e) => (),
+            Err(e) => return Err(io_error("replace linked directory", e)),
+        }
+        self.forget(&p, true);
+        Ok(())
+    }
     pub fn apply(&mut self, actions: Vec<Action>) -> Result<(), OciError> {
+        for action in &actions {
+            if let Action::Dir(p, _) = action {
+                self.replace_linked_directory(p)?;
+            }
+        }
         for action in &actions {
             match action {
                 Action::Delete(p) => self.delete(p)?,

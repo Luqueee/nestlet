@@ -159,6 +159,8 @@ impl CacheEntry {
         let disk = open_file(&dir, "disk.qcow2")?;
         regular(&disk, false)?;
         let digest = record(&self.key, &disk)?;
+        // Make the contents durable before the entry becomes visible under its final name.
+        disk.sync_all()?;
         disk.set_permissions(fs::Permissions::from_mode(0o444))?;
         regular(&disk, true)?;
         let mut record: File = openat(
@@ -169,11 +171,13 @@ impl CacheEntry {
         )?
         .into();
         record.write_all(digest.as_bytes())?;
+        record.sync_all()?;
         record.set_permissions(fs::Permissions::from_mode(0o444))?;
         regular(&record, true)?;
         drop(record);
         dir.set_permissions(fs::Permissions::from_mode(0o555))?;
         let result = (|| {
+            dir.sync_all()?;
             if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
                 return Err(invalid("cache directory is not read-only"));
             }
@@ -187,7 +191,10 @@ impl CacheEntry {
             .map_err(io::Error::from)
         })();
         match result {
-            Ok(()) => Ok(self.root.join(&self.key).join("disk.qcow2")),
+            Ok(()) => {
+                File::open(&self.root)?.sync_all()?;
+                Ok(self.root.join(&self.key).join("disk.qcow2"))
+            }
             Err(error) => {
                 if let Err(restore) = dir.set_permissions(fs::Permissions::from_mode(original_mode))
                 {

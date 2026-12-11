@@ -375,10 +375,19 @@ fn metadata(
     let blobs = dir(&dir(&root, "blobs")?, "sha256")?;
     let mut total = 0;
     let mut selected = None;
+    let mut seen: Vec<&Descriptor> = Vec::new();
     for d in &index.manifests {
         if d.platform.as_ref().is_some_and(|p| !supported(p)) {
             continue;
         }
+        // Several index entries (for example tags) may name one manifest.
+        if seen
+            .iter()
+            .any(|s| s.digest == d.digest && s.size == d.size)
+        {
+            continue;
+        }
+        seen.push(d);
         descriptor(d, "manifest descriptor", &[MANIFEST])?;
         let manifest_bytes = blob(
             &blobs,

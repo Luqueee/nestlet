@@ -91,6 +91,19 @@ impl Fixture {
     }
 }
 
+/// Descriptor of a second, different linux/amd64 manifest sharing the fixture's config and layers.
+fn distinct_manifest(f: &Fixture) -> Value {
+    let mut manifest = f.manifest.clone();
+    manifest["annotations"] = json!({"variant": "2"});
+    let mut descriptor = descriptor(
+        &f.path,
+        "application/vnd.oci.image.manifest.v1+json",
+        &serde_json::to_vec(&manifest).unwrap(),
+    );
+    descriptor["platform"] = json!({"os": "linux", "architecture": "amd64"});
+    descriptor
+}
+
 #[test]
 fn verifies_layout_and_rejects_bad_inputs() {
     let mut f = Fixture::new();
@@ -127,8 +140,8 @@ fn verifies_layout_and_rejects_bad_inputs() {
     f.config["architecture"] = json!("amd64");
     f.publish();
     let mut index = f.read_index();
-    let duplicate = index["manifests"][0].clone();
-    index["manifests"].as_array_mut().unwrap().push(duplicate);
+    let distinct = distinct_manifest(&f);
+    index["manifests"].as_array_mut().unwrap().push(distinct);
     f.index(index);
     assert!(matches!(f.verify(), Err(OciError::Ambiguous)));
     let mut index = f.read_index();
@@ -249,12 +262,13 @@ fn selects_verified_implicit_platform_and_counts_discarded_candidates() {
 fn implicit_platform_still_requires_unique_match_and_verified_configuration() {
     let mut f = Fixture::new();
     let mut index = f.read_index();
-    let explicit = index["manifests"][0].clone();
+    let explicit = distinct_manifest(&f);
+    let mut inferred = explicit.clone();
+    inferred.as_object_mut().unwrap().remove("platform");
     index["manifests"][0]
         .as_object_mut()
         .unwrap()
         .remove("platform");
-    let inferred = index["manifests"][0].clone();
     for other in [explicit, inferred] {
         let mut duplicate = index.clone();
         duplicate["manifests"].as_array_mut().unwrap().push(other);
@@ -1411,4 +1425,81 @@ fn documented_default_limits_are_stable() {
         ),
         (16 * GIB, 32 * GIB, 4 * GIB, 64 * 1024, 23, 1_000_000)
     );
+}
+
+#[test]
+fn layer_directory_replacing_a_symlink_is_not_cleared_through_the_old_link() {
+    let regular = tar::EntryType::Regular;
+    let sym = tar::EntryType::Symlink;
+    let lower = link_layer(&[
+        ("usr/lib/libc.so", regular, "", b"libc"),
+        ("usr/lib/libm.so", regular, "", b"libm"),
+        ("lib", sym, "usr/lib", b""),
+    ]);
+    let upper = layer(&[
+        ("lib", b"", tar::EntryType::Directory),
+        ("lib/.wh..wh..opq", b"", regular),
+        ("lib/.wh.libm.so", b"", regular),
+        ("lib/x", b"x", regular),
+    ]);
+    let f = materialization_fixture(vec![lower, upper], false);
+    let output = f.path.join("output");
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    // The replaced symlink's old target keeps its contents.
+    assert_eq!(fs::read(output.join("usr/lib/libc.so")).unwrap(), b"libc");
+    assert_eq!(fs::read(output.join("usr/lib/libm.so")).unwrap(), b"libm");
+    // `lib` is now a real directory holding only this layer's entries.
+    assert!(fs::symlink_metadata(output.join("lib")).unwrap().is_dir());
+    let mut names: Vec<_> = fs::read_dir(output.join("lib"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["x"]);
+}
+
+#[test]
+fn whiteout_under_an_unreplaced_symlink_still_follows_it() {
+    let regular = tar::EntryType::Regular;
+    let sym = tar::EntryType::Symlink;
+    let lower = link_layer(&[
+        ("usr/lib/old", regular, "", b"old"),
+        ("usr/lib/keep", regular, "", b"keep"),
+        ("lib", sym, "usr/lib", b""),
+    ]);
+    let upper = layer(&[("lib/.wh.old", b"", regular)]);
+    let f = materialization_fixture(vec![lower, upper], false);
+    let output = f.path.join("output");
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    assert!(!output.join("usr/lib/old").exists());
+    assert_eq!(fs::read(output.join("usr/lib/keep")).unwrap(), b"keep");
+    assert_eq!(
+        fs::read_link(output.join("lib")).unwrap(),
+        Path::new("usr/lib")
+    );
+}
+
+#[test]
+fn duplicate_index_entries_for_one_manifest_are_one_candidate() {
+    let f = materialization_fixture(
+        vec![layer(&[("selected", b"ok", tar::EntryType::Regular)])],
+        false,
+    );
+    let mut index = f.read_index();
+    let mut tagged = index["manifests"][0].clone();
+    tagged["annotations"] = json!({"org.opencontainers.image.ref.name": "latest"});
+    index["manifests"].as_array_mut().unwrap().push(tagged);
+    f.index(index);
+    let output = f.path.join("output");
+    let result = materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    assert_eq!(result.layer_count, 1);
+    assert_eq!(fs::read(output.join("selected")).unwrap(), b"ok");
+    // Two different compatible manifests are still ambiguous.
+    let mut index = f.read_index();
+    index["manifests"]
+        .as_array_mut()
+        .unwrap()
+        .push(distinct_manifest(&f));
+    f.index(index);
+    assert!(matches!(f.verify(), Err(OciError::Ambiguous)));
 }
