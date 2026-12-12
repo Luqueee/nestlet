@@ -8,6 +8,8 @@ mod harness;
 mod images;
 #[path = "conformance/lifecycle.rs"]
 mod lifecycle;
+#[path = "conformance/macos.rs"]
+mod macos;
 #[path = "conformance/network.rs"]
 mod network;
 #[path = "conformance/qemu_specific.rs"]
@@ -108,4 +110,14 @@ guest_cases! {
 #[ignore = "requires a real backend, the network/OCI fixtures, and isolated namespaces"]
 fn guest_conformance() {
     run_cases(&Harness::selected(), GUEST_CASES);
+}
+
+#[test]
+#[ignore = "requires QEMU, KVM, about 8 GB of free memory and NESTLET_MACOS_BUNDLE"]
+fn macos_conformance() {
+    let Some(bundle) = macos::bundle() else {
+        println!("skipped: NESTLET_MACOS_BUNDLE is not set");
+        return;
+    };
+    macos::cases(&bundle);
 }

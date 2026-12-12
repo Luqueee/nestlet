@@ -19,7 +19,7 @@
 
 - [x] 3.1 Define the manifest (`manifest.json`, versioned) and a verifier with hash and size checks and the compatibility key.
 - [x] 3.2 Unit tests: corrupted file, truncated and missing file, symlink, path escape, shared path, unknown field, QEMU version mismatch, memory state without golden overlay (`crates/nestlet-runtime/src/macos_bundle.rs`; not yet run on a real lab bundle).
-- [ ] 3.3 Document and script the end-of-build boot check (picker lists macOS, guest answers) that gates writing the manifest.
+- [x] 3.3 Document and script the end-of-build boot check (picker lists macOS, guest answers) that gates writing the manifest: `docs/macos/boot-check.py`. Lab: exit 0 in 28 s on the lab bundle (picker 3.3 s, agent 24.5 s after Enter); exit 1 in 31 s on an empty disk. Not verified: other themes, resolutions, QEMU versions, or a bootable disk without the agent.
 
 ## 4. macOS QEMU backend
 
@@ -42,7 +42,7 @@
 
 ## 7. Conformance and evidence
 
-- [ ] 7.1 Add macOS cases to the conformance suite, gated by an explicit bundle path variable and skipped otherwise.
+- [x] 7.1 macOS case in the conformance suite (`tests/conformance/macos.rs`, test `macos_conformance`, ignored, skipped without `NESTLET_MACOS_BUNDLE`): command as root, clock within 3 s, a second workspace does not see the first one's write, stop removes the directory, bundle files unchanged. Passed once on the lab bundle (6.7 s for two restores).
 - [x] 7.2 Run on the lab host and write the measured table with its conditions into the docs (`docs/macos/README.md`).
 - [x] 7.3 Run `openspec validate --all --strict`, `cargo fmt --check`, `cargo clippy`, and the existing Linux tests; report failures and what was not run.
 
