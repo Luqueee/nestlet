@@ -14,8 +14,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) async fn run(
     channel: Channel,
     input: mpsc::Receiver<RunInput>,
+    guest_statistics: bool,
 ) -> Result<Streaming<ProcessEvent>, Box<Status>> {
-    tokio::time::timeout(HANDSHAKE_TIMEOUT, connect(channel, input))
+    tokio::time::timeout(HANDSHAKE_TIMEOUT, connect(channel, input, guest_statistics))
         .await
         .map_err(|_| Status::deadline_exceeded("guest foreground handshake timed out"))?
 }
@@ -23,6 +24,7 @@ pub(crate) async fn run(
 async fn connect(
     channel: Channel,
     input: mpsc::Receiver<RunInput>,
+    guest_statistics: bool,
 ) -> Result<Streaming<ProcessEvent>, Box<Status>> {
     let mut client = Grpc::new(channel);
     client.ready().await.map_err(unavailable)?;
@@ -39,6 +41,12 @@ async fn connect(
         return Err(
             Status::failed_precondition("guest does not support foreground execution").into(),
         );
+    }
+    if guest_statistics && !capabilities.guest_statistics {
+        return Err(Status::failed_precondition(
+            "guest does not support foreground guest statistics",
+        )
+        .into());
     }
     client.ready().await.map_err(unavailable)?;
     client

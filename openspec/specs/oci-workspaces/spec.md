@@ -54,15 +54,15 @@ The materializer SHALL preserve directory sticky and setgid bits and reject setu
 - **THEN** their resulting modes are `0755` without changing ordinary permissions or ownership
 
 ### Requirement: Minimal guest Linux environment
-The agent SHALL enable guest loopback independently of external networking. Workspace processes SHALL have private mounts for a minimal `/dev` and a read-only, nosuid, nodev, noexec procfs restricted to process entries with hidepid=2. The agent SHALL reject unsafe mountpoints and setup failures before executing the workload.
+The agent SHALL enable guest loopback independently of external networking. Workspace processes SHALL have private mounts for a minimal `/dev` and read-only, nosuid, nodev, noexec procfs with hidepid=2. Procfs SHALL show only process entries by default. The agent SHALL reject unsafe mountpoints and setup failures before execution.
 
 #### Scenario: Offline services
 - **WHEN** a process starts without external networking
 - **THEN** it can communicate on loopback and use `/dev/null`, `/dev/zero`, `/dev/random` and `/dev/urandom` without access to the guest disk devices via that directory
 
 #### Scenario: Restricted process view
-- **WHEN** a workspace process reads `/proc/self`
-- **THEN** its process information is available but global entries such as `/proc/sys` are absent
+- **WHEN** a default workspace process reads `/proc/self`
+- **THEN** its process information is available but global entries such as `/proc/stat` and `/proc/sys` are absent
 
 #### Scenario: Mount lifecycle
 - **WHEN** a workspace process exits and no descendants retain its mounts
@@ -71,6 +71,17 @@ The agent SHALL enable guest loopback independently of external networking. Work
 #### Scenario: Invalid mountpoint
 - **WHEN** an image provides a symlink or non-directory at `/dev` or `/proc`
 - **THEN** setup fails without following the entry or starting the workload
+
+### Requirement: Isolated foreground guest statistics
+An explicit trusted-host opt-in MAY add guest-wide statistics to the foreground procfs only within a separate PID namespace. It SHALL preserve the required mount protections, hide the guest control agent, and prevent remounting or writing to procfs.
+
+#### Scenario: Guest monitoring tools
+- **WHEN** the trusted local host opts in for a compatible foreground workspace and the image has `htop` or `top` installed
+- **THEN** the tool starts and reads guest CPU and memory statistics, while processes outside the workspace PID namespace remain invisible
+
+#### Scenario: Guest procfs cannot be made writable
+- **WHEN** a process in the opted-in view attempts to remount procfs or write guest kernel controls
+- **THEN** the attempts fail and the boot guest control plane remains inaccessible through that view
 
 ### Requirement: Consumer-configurable processing limits
 The system SHALL provide documented default processing limits and allow consumers to configure them programmatically. The default values are not yet decided. Limits SHALL be enforced for each preparation request, including when a filesystem quota also applies.

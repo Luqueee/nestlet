@@ -33,6 +33,8 @@ pub(crate) struct Config {
     max_active: usize,
     pub(crate) default_image: Option<String>,
     pub(crate) default_shell: Option<Vec<String>>,
+    #[serde(default)]
+    foreground_guest_statistics: bool,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +152,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         ttl,
         config.max_records,
         config.max_active,
+        config.foreground_guest_statistics,
     );
     let server = tonic::transport::Server::builder()
         .add_service(

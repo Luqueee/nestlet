@@ -23,7 +23,7 @@ fn directory(parent: libc::c_int, name: &CStr) -> io::Result<OwnedFd> {
 }
 
 // Called after fork: only syscalls and stack-allocated values are permitted here.
-pub(super) fn mount_workspace(root: &CStr) -> io::Result<()> {
+pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
     unsafe {
         if libc::unshare(libc::CLONE_NEWNS) != 0
             || libc::mount(
@@ -92,7 +92,13 @@ pub(super) fn mount_workspace(root: &CStr) -> io::Result<()> {
                 c".".as_ptr(),
                 c"proc".as_ptr(),
                 libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-                c"hidepid=2,subset=pid".as_ptr().cast(),
+                if statistics {
+                    c"hidepid=2"
+                } else {
+                    c"hidepid=2,subset=pid"
+                }
+                .as_ptr()
+                .cast(),
             ) != 0
             || libc::fchdir(root_fd.as_raw_fd()) != 0
         {
@@ -100,4 +106,61 @@ pub(super) fn mount_workspace(root: &CStr) -> io::Result<()> {
         }
         Ok(())
     }
+}
+
+// File ownership/access, process ownership/signals and binding ports below 1024.
+const STATISTICS_CAPS: u32 =
+    (1 << 0) | (1 << 1) | (1 << 3) | (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 10);
+
+// Called before dropping uid, while CAP_SETPCAP is still available.
+pub(super) fn restrict_bounding() -> io::Result<()> {
+    for cap in 0..64 {
+        if u64::from(STATISTICS_CAPS) & (1u64 << cap) == 0
+            && unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) } != 0
+        {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(libc::EINVAL) {
+                break;
+            }
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn restrict_effective(uid: u32) -> io::Result<()> {
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: i32,
+    }
+    #[repr(C)]
+    struct Data {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    let mut header = Header {
+        version: 0x20080522,
+        pid: 0,
+    };
+    let caps = if uid == 0 { STATISTICS_CAPS } else { 0 };
+    let data = [
+        Data {
+            effective: caps,
+            permitted: caps,
+            inheritable: 0,
+        },
+        Data {
+            effective: 0,
+            permitted: 0,
+            inheritable: 0,
+        },
+    ];
+    if unsafe { libc::syscall(libc::SYS_capset, &mut header, data.as_ptr()) } != 0
+        || unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }

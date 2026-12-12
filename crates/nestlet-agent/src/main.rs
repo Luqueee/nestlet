@@ -206,6 +206,7 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
             proxy_env: true,
             initialize_dns: true,
             foreground: true,
+            guest_statistics: true,
         }))
     }
 
@@ -273,7 +274,13 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
             .map_err(|_| Status::invalid_argument("invalid workspace context"))?;
         let stream = self
             .processes
-            .run_workspace(context, start.stdin, start.terminal, input)
+            .run_workspace(
+                context,
+                start.stdin,
+                start.terminal,
+                start.guest_statistics,
+                input,
+            )
             .await
             .map_err(|e| *e)?;
         Ok(Response::new(Box::pin(WorkspaceStream(stream))))

@@ -111,6 +111,7 @@ async fn attach(
     resize: &mut tokio::signal::unix::Signal,
 ) -> AttachResult {
     let stdin = start.stdin;
+    let network = start.network;
     let id = start.workspace_id.clone();
     let (request, request_rx) = mpsc::channel(QUEUE);
     request
@@ -191,11 +192,18 @@ async fn attach(
             }
             event = stream.message(), if pending_output.is_none() => {
                 use wire::attach_event::Event;
-                match event.map_err(|_| (error("attachment lost"), false))?.and_then(|event| event.event) {
-                    Some(Event::Started(reference)) if !started && reference.workspace_id == id => started = true,
-                    Some(Event::Stdout(data)) if started => pending_output = Some((false, data)),
-                    Some(Event::Stderr(data)) if started => pending_output = Some((true, data)),
-                    Some(Event::Exit(exit)) if started => break exit,
+                match event.map_err(|_| (error(if network && !started {
+                    "network-enabled workspace failed to start"
+                } else {
+                    "attachment lost"
+                }), false))? {
+                    Some(wire::AttachEvent { event: Some(Event::Started(reference)), network_enabled }) if !started && reference.workspace_id == id => {
+                        check_network_ack(network, network_enabled).map_err(|err| (err, false))?;
+                        started = true;
+                    }
+                    Some(wire::AttachEvent { event: Some(Event::Stdout(data)), .. }) if started => pending_output = Some((false, data)),
+                    Some(wire::AttachEvent { event: Some(Event::Stderr(data)), .. }) if started => pending_output = Some((true, data)),
+                    Some(wire::AttachEvent { event: Some(Event::Exit(exit)), .. }) if started => break exit,
                     _ => return Err((error("invalid attachment response"), false)),
                 }
             }
@@ -212,6 +220,15 @@ async fn attach(
         .map_err(|_| (error("cannot write standard error"), false))?
         .map_err(|_| (error("cannot write standard error"), false))?;
     exit_code(exit).ok_or_else(|| (error("invalid guest exit status"), false))
+}
+
+fn check_network_ack(requested: bool, enabled: bool) -> Result<(), Error> {
+    if requested && !enabled {
+        return Err(error(
+            "host did not acknowledge networking; update the host and retry",
+        ));
+    }
+    Ok(())
 }
 
 fn exit_code(exit: wire::ExitStatus) -> Option<u8> {
@@ -250,6 +267,18 @@ fn output(stderr: bool) -> (mpsc::Sender<Vec<u8>>, oneshot::Receiver<io::Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn networking_requires_host_acknowledgement() {
+        assert!(check_network_ack(false, false).is_ok());
+        assert!(check_network_ack(true, true).is_ok());
+        assert!(
+            check_network_ack(true, false)
+                .unwrap_err()
+                .to_string()
+                .contains("update the host")
+        );
+    }
 
     #[test]
     fn guest_exit_status_is_preserved() {

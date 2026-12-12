@@ -15,6 +15,7 @@ message NegotiateResponse {
   bool initialize_dns = 3;
   // Older guests omit this field and do not implement Run.
   bool foreground = 4;
+  bool guest_statistics = 5;
 }
 message InitializeDnsRequest { string resolver = 1; }
 message InitializeDnsResponse {}
@@ -41,6 +42,7 @@ message RunStart {
   bool stdin = 2;
   // Presence enables a PTY. Both dimensions must be in 1..65535.
   TerminalSize terminal = 3;
+  bool guest_statistics = 4;
 }
 message RunInput {
   oneof input {

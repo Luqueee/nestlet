@@ -79,3 +79,35 @@ The host SHALL support foreground command execution with streaming output and op
 #### Scenario: Attachment connection is lost
 - **WHEN** a foreground client disconnects before guest completion is confirmed
 - **THEN** the host initiates cleanup under its lease contract and does not report a fabricated exit code
+
+### Requirement: Explicit network mode for foreground attachment
+
+The host SHALL accept an additive network opt-in on Attach and acknowledge it only after successful network-enabled workspace startup. It SHALL use the existing guest-networking capability without adding forwarding listeners. Attach requests omitting the opt-in SHALL remain disconnected. Network setup failure SHALL be reported and shall trigger owned cleanup.
+
+#### Scenario: An existing attachment caller omits the option
+- **WHEN** an existing client sends a valid Attach start without the network opt-in
+- **THEN** the host starts a disconnected workspace without changing existing wire behavior
+
+#### Scenario: An attached workspace requests a network
+- **WHEN** an authorized client opts in and guest network setup succeeds
+- **THEN** the workspace uses user-mode networking and the host acknowledges the mode without publishing any TCP endpoint
+
+#### Scenario: Network setup is unavailable
+- **WHEN** the opted-in guest cannot complete required network initialization
+- **THEN** the host reports startup failure and attempts cleanup without claiming network readiness
+
+### Requirement: Host-controlled system statistics for foreground sessions
+
+A shared local host SHALL allow its operator to opt in to an isolated guest system-statistics view for foreground attachments. This setting SHALL default off, SHALL NOT be settable by guest argv or environment, and SHALL NOT affect unary workspaces or networking. If the setting is enabled and the guest cannot provide the requested view, the host SHALL report startup failure and release the owned workspace instead of silently falling back.
+
+#### Scenario: Opted-in Debian installation
+- **WHEN** a local operator enables the setting and attaches to a compatible guest
+- **THEN** the foreground process receives the isolated guest system-statistics view
+
+#### Scenario: Default or unary workspace
+- **WHEN** the setting is omitted, or the workspace is not created by a foreground attachment
+- **THEN** the current restricted process-only procfs remains in effect
+
+#### Scenario: Incompatible guest
+- **WHEN** the operator enables the view and the guest cannot provide it
+- **THEN** the foreground command does not start and the host attempts cleanup

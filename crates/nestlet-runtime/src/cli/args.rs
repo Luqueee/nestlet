@@ -9,6 +9,7 @@ pub(super) enum Command {
         argv: Vec<String>,
         stdin: bool,
         tty: bool,
+        network: bool,
     },
 }
 
@@ -36,16 +37,16 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Comm
     }
     let mut stdin = false;
     let mut tty = false;
-    let mut options = false;
+    let mut network = false;
     let mut separator = false;
     let mut image = None;
     for arg in args.by_ref() {
         let arg = arg.into_string().map_err(|_| invalid())?;
         if !separator && arg == "--" {
-            options = true;
             separator = true;
+        } else if !separator && arg == "--network" {
+            network = true;
         } else if !separator && arg.starts_with('-') {
-            options = true;
             if arg.len() < 2 || !arg[1..].bytes().all(|c| c == b'i' || c == b't') {
                 return Err(invalid());
             }
@@ -59,7 +60,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Comm
     let argv = args
         .map(|arg| arg.into_string().map_err(|_| invalid()))
         .collect::<io::Result<Vec<_>>>()?;
-    if image.is_none() && options {
+    if image.is_none() && (stdin || tty || separator) {
         return Err(invalid());
     }
     Ok(Command::Run {
@@ -67,13 +68,14 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Comm
         argv,
         stdin,
         tty,
+        network,
     })
 }
 
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet run [-i|-t|-it] IMAGE [COMMAND [ARG...]] | nestlet ps | nestlet list | nestlet help",
+        "usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | nestlet run [--network] | nestlet ps | nestlet list | nestlet help",
     )
 }
 
@@ -91,7 +93,8 @@ mod tests {
                 image: Some("image".into()),
                 argv: vec!["-p".into(), "--".into(), "x".into()],
                 stdin: true,
-                tty: true
+                tty: true,
+                network: false
             }
         );
         assert_eq!(
@@ -100,12 +103,55 @@ mod tests {
                 image: Some("-image".into()),
                 argv: vec![],
                 stdin: false,
-                tty: false
+                tty: false,
+                network: false
+            }
+        );
+        assert_eq!(
+            parse_str(&["run", "-it", "--network", "debian", "/bin/sh"]).unwrap(),
+            Command::Run {
+                image: Some("debian".into()),
+                argv: vec!["/bin/sh".into()],
+                stdin: true,
+                tty: true,
+                network: true,
+            }
+        );
+        assert_eq!(
+            parse_str(&["run", "--network"]).unwrap(),
+            Command::Run {
+                image: None,
+                argv: vec![],
+                stdin: false,
+                tty: false,
+                network: true,
+            }
+        );
+        assert_eq!(
+            parse_str(&["run", "image", "--network", "--"]).unwrap(),
+            Command::Run {
+                image: Some("image".into()),
+                argv: vec!["--network".into(), "--".into()],
+                stdin: false,
+                tty: false,
+                network: false,
+            }
+        );
+        assert_eq!(
+            parse_str(&["run", "--", "--network"]).unwrap(),
+            Command::Run {
+                image: Some("--network".into()),
+                argv: vec![],
+                stdin: false,
+                tty: false,
+                network: false,
             }
         );
         for args in [
             &["run", "-d"][..],
             &["run", "-i"],
+            &["run", "-i", "--network"],
+            &["run", "--network", "--"],
             &["run", "--"],
             &["ps", "extra"],
         ] {
@@ -117,7 +163,8 @@ mod tests {
                 image: None,
                 argv: vec![],
                 stdin: false,
-                tty: false
+                tty: false,
+                network: false
             }
         );
     }

@@ -92,7 +92,8 @@ impl nestlet_protocol::v2::control_server::Control for DnsControl {
             version: 2,
             proxy_env: true,
             initialize_dns: self.0 != 0,
-            foreground: false,
+            foreground: self.0 == 4,
+            guest_statistics: false,
         }))
     }
 
@@ -104,7 +105,7 @@ impl nestlet_protocol::v2::control_server::Control for DnsControl {
         match self.0 {
             1 => Err(Status::failed_precondition("cannot initialize")),
             2 => std::future::pending().await,
-            3 => Ok(Response::new(
+            3 | 4 => Ok(Response::new(
                 nestlet_protocol::v2::InitializeDnsResponse {},
             )),
             _ => panic!("old agent must not receive initialization"),
@@ -128,7 +129,7 @@ impl nestlet_protocol::v2::control_server::Control for DnsControl {
 
 #[test]
 fn dns_initialization_gates_control_and_worker_shutdown() {
-    for mode in 0..=3 {
+    for mode in 0..=4 {
         let (host, guest) = std::os::unix::net::UnixStream::pair().unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let server = std::thread::spawn(move || {
@@ -156,17 +157,23 @@ fn dns_initialization_gates_control_and_worker_shutdown() {
         });
         let mut control = super::GuestControl::spawn(host, true).unwrap();
         let result = control.wait_ready(Duration::from_millis(250));
-        assert_eq!(result.is_ok(), mode == 3);
+        assert_eq!(result.is_ok(), mode >= 3);
         if mode == 2 {
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         }
-        assert_eq!(control.connection.is_some(), mode == 3);
+        assert_eq!(control.connection.is_some(), mode >= 3);
         if let Some((channel, handle)) = &control.connection {
             let (_input, receiver) = tokio::sync::mpsc::channel(1);
             let error = handle
-                .block_on(crate::foreground::run(channel.clone(), receiver))
+                .block_on(crate::foreground::run(channel.clone(), receiver, mode == 4))
                 .expect_err("old guest accepted foreground execution");
             assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+            if mode == 4 {
+                assert_eq!(
+                    error.message(),
+                    "guest does not support foreground guest statistics"
+                );
+            }
         }
         control.stop(Duration::from_secs(2)).unwrap();
         drop(control);

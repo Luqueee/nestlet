@@ -21,6 +21,7 @@ impl Driver for RuntimeDriver {
         &self,
         layout: &Path,
         control: &Control,
+        network: bool,
     ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
         if control.cancelled() {
             return Err(complete(None, None, None));
@@ -36,7 +37,9 @@ impl Driver for RuntimeDriver {
             .start_with(
                 &image,
                 StartOptions {
-                    network: None,
+                    network: network.then(|| NetworkConfig {
+                        forwards: Vec::new(),
+                    }),
                     proxy: None,
                 },
             )

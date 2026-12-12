@@ -71,7 +71,12 @@ impl Drop for Launcher {
     }
 }
 
-fn launch(root: &Path, agent: Option<&Path>, shell: Option<&Path>) -> Launcher {
+fn launch(
+    root: &Path,
+    agent: Option<&Path>,
+    shell: Option<&Path>,
+    guest_statistics: bool,
+) -> Launcher {
     let fixture = PathBuf::from(
         env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("pinned control fixture required"),
     );
@@ -137,6 +142,7 @@ exec mkfs.ext4 "$@"
     let mut settings = json!({
         "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
         "lease_ms": 3000, "max_records": 3, "max_active": 2,
+        "foreground_guest_statistics": guest_statistics,
         "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
             "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
             "cache_dir": cache, "mkfs_ext4": mkfs }
@@ -306,7 +312,7 @@ async fn real_qemu_host_grpc() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let launcher = launch(root.path(), None, None);
+    let launcher = launch(root.path(), None, None, false);
     let channel = timeout(
         Duration::from_secs(5),
         channel(root.path().join("host.sock")),

@@ -39,6 +39,8 @@ message AttachStart {
   bool stdin = 5;
   // Presence enables a PTY. Both dimensions must be in 1..65535.
   TerminalSize terminal = 6;
+  // Opt in to the guest's user-mode network without any host forwards.
+  bool network = 7;
 }
 
 message AttachInput {
@@ -57,6 +59,8 @@ message AttachEvent {
     bytes stderr = 3;
     ExitStatus exit = 4;
   }
+  // Set on started only when the requested network was enabled.
+  bool network_enabled = 5;
 }
 
 message ListRequest {}
