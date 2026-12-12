@@ -13,12 +13,31 @@ The backend SHALL declare `macos/x86_64` only when it can launch a macOS machine
 - **WHEN** a macOS bundle is requested on a backend that declares only Linux platforms
 - **THEN** the request fails before a disk, socket or process is created
 
-### Requirement: Bundle integrity is verified before launch
-A macOS image bundle SHALL carry a manifest listing every file with a SHA-256 and size and the machine parameters it was built with. The runtime SHALL verify those values and reject a missing, extra-claimed or mismatched file before launching.
+### Requirement: Bundle integrity is checked at open and verified in full on demand
+A macOS image bundle SHALL carry a manifest listing every file with a SHA-256 and size and the machine parameters it was built with. Opening a bundle for launch SHALL check the manifest, paths, file types and sizes. A full hash verification SHALL be an explicit operation run when a bundle is installed, not on every launch, because reading the files in full takes tens of seconds.
 
-#### Scenario: Corrupted disk
-- **WHEN** a bundle disk differs from its manifest hash
-- **THEN** launch fails and no guest runs
+#### Scenario: Unsafe manifest
+- **WHEN** a manifest has unknown fields, an unsupported version, a malformed digest, two entries sharing a path, or a path that is empty, absolute, contains `.` or `..`, or names the manifest
+- **THEN** opening the bundle fails
+
+#### Scenario: Not a regular file
+- **WHEN** a named file is missing or is a symbolic link
+- **THEN** opening the bundle fails naming the file
+
+#### Scenario: Truncated disk
+- **WHEN** a bundle file is shorter than its manifest size
+- **THEN** opening the bundle fails naming the file and no guest runs
+
+#### Scenario: Corrupted disk of the right size
+- **WHEN** a bundle file has the manifest size but different content
+- **THEN** opening succeeds and the full verification fails naming the file
+
+### Requirement: A memory state is bound to its disk layer
+A manifest that names a memory state SHALL also name the golden overlay holding the disk writes made before the state was saved, and workspaces SHALL layer over it.
+
+#### Scenario: Memory state without its disk layer
+- **WHEN** a manifest names a memory state but no golden overlay
+- **THEN** opening the bundle fails
 
 ### Requirement: Restore fails closed
 Launching from a memory state SHALL require that the disk content, firmware variables, CPU model, memory size, vCPU count, machine definition and QEMU build match the manifest. If any differs, or the state file is missing or unreadable, the launch SHALL fail with the mismatching item named. It SHALL NOT start a cold boot instead.

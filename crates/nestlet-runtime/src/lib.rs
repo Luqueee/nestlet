@@ -7,6 +7,7 @@ mod guest_oci;
 mod host;
 mod host_grpc;
 mod lifecycle;
+pub mod macos_bundle;
 mod process;
 mod readiness;
 mod resources;

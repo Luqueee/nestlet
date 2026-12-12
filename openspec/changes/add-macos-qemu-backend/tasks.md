@@ -17,8 +17,8 @@
 
 ## 3. Bundle
 
-- [ ] 3.1 Define the manifest (`manifest.json`, versioned) and a verifier with hash and size checks and the compatibility key.
-- [ ] 3.2 Unit tests: corrupted file, missing file, QEMU version mismatch, extra file.
+- [x] 3.1 Define the manifest (`manifest.json`, versioned) and a verifier with hash and size checks and the compatibility key.
+- [x] 3.2 Unit tests: corrupted file, truncated and missing file, symlink, path escape, shared path, unknown field, QEMU version mismatch, memory state without golden overlay (`crates/nestlet-runtime/src/macos_bundle.rs`; not yet run on a real lab bundle).
 - [ ] 3.3 Document and script the end-of-build boot check (picker lists macOS, guest answers) that gates writing the manifest.
 
 ## 4. macOS QEMU backend
