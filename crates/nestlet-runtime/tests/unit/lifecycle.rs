@@ -236,6 +236,115 @@ fn workspace_disk_export_timeout_retains_resources_for_retry() {
 }
 
 #[test]
+fn qemu_launch_preserves_guest_devices_and_boot_order() {
+    let fixture = Fixture::new("ready");
+    let base = fixture.0.join("workspace-base");
+    let input = fixture.0.join("input,with-comma");
+    fs::write(&base, b"workspace base").unwrap();
+    fs::write(&input, b"input").unwrap();
+    for (network, workspace_disk, input_disk) in [
+        (None, false, false),
+        (Some("user,id=net0"), false, false),
+        (
+            Some("user,id=net0,hostfwd=tcp:127.0.0.2:31234-10.0.2.15:8080"),
+            false,
+            false,
+        ),
+        (None, true, false),
+        (None, true, true),
+    ] {
+        let mut config = fixture.config();
+        config.network = network.map(|netdev| NetworkConfig {
+            forwards: if netdev.contains("hostfwd") {
+                vec![TcpForward {
+                    host: "127.0.0.2:31234".parse().unwrap(),
+                    guest: "10.0.2.15:8080".parse().unwrap(),
+                }]
+            } else {
+                vec![]
+            },
+        });
+        let mut workspace = Workspace::start_inner(
+            config,
+            workspace_disk.then_some(base.as_path()),
+            input_disk.then_some(input.as_path()),
+        )
+        .unwrap();
+        let directory = workspace.directory();
+        let kernel = fixture.0.join("kernel");
+        let initramfs = fixture.0.join("initramfs");
+        let drive = |name| {
+            format!(
+                "file={},if=virtio,format=qcow2",
+                directory.join(name).display()
+            )
+        };
+        let root = drive("overlay.qcow2");
+        let data = drive("workspace.qcow2");
+        let input = format!(
+            "file={},if=virtio,format=raw,readonly=on",
+            input.display().to_string().replace(',', ",,")
+        );
+        let socket = format!(
+            "socket,id=control,path={}",
+            directory.join("control.sock").display()
+        );
+        let mut expected = vec![
+            "-enable-kvm",
+            "-cpu",
+            "host",
+            "-m",
+            "256",
+            "-smp",
+            "1",
+            "-nodefaults",
+            "-no-reboot",
+            "-display",
+            "none",
+        ];
+        if let Some(netdev) = network {
+            expected.extend([
+                "-netdev",
+                netdev,
+                "-device",
+                "virtio-net-pci,netdev=net0",
+                "-serial",
+                "stdio",
+            ]);
+        } else {
+            expected.extend(["-net", "none"]);
+        }
+        expected.extend([
+            "-kernel",
+            kernel.to_str().unwrap(),
+            "-initrd",
+            initramfs.to_str().unwrap(),
+            "-append",
+            "console=ttyS0 panic=-1",
+            "-drive",
+            &root,
+        ]);
+        if workspace_disk {
+            expected.extend(["-drive", &data]);
+        }
+        if input_disk {
+            expected.extend(["-drive", &input]);
+        }
+        expected.extend([
+            "-device",
+            "virtio-serial-pci",
+            "-chardev",
+            &socket,
+            "-device",
+            "virtserialport,chardev=control,name=nestlet.control",
+        ]);
+        let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+        assert_eq!(argv.lines().collect::<Vec<_>>(), expected);
+        workspace.stop().unwrap();
+    }
+}
+
+#[test]
 fn networking_is_opt_in_and_rules_reach_qemu() {
     let fixture = Fixture::new("ready");
     let mut offline = Workspace::start(fixture.config()).unwrap();
