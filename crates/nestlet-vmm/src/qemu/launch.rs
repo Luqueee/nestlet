@@ -9,7 +9,7 @@ use std::process::{Command, Stdio};
 use super::{Diagnostics, QemuMachine};
 use crate::{DirectBoot, DiskFormat, MachineSpec};
 
-fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
+pub(super) fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
     for &byte in path.as_os_str().as_bytes() {
         bytes.push(byte);
@@ -19,6 +19,16 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     }
     bytes.extend_from_slice(suffix.as_bytes());
     OsString::from_vec(bytes)
+}
+
+/// `-netdev user` argument with the instance's fixed TCP forwards.
+pub(super) fn user_netdev(network: &crate::NetworkConfig) -> String {
+    use std::fmt::Write;
+    let mut netdev = String::from("user,id=net0");
+    for forward in &network.forwards {
+        write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
+    }
+    netdev
 }
 
 fn command(
@@ -35,14 +45,9 @@ fn command(
         .arg(spec.resources.cpus.to_string())
         .args(["-nodefaults", "-no-reboot", "-display", "none"]);
     if let Some(network) = spec.network {
-        use std::fmt::Write;
-        let mut netdev = String::from("user,id=net0");
-        for forward in &network.forwards {
-            write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
-        }
         command.args([
             "-netdev",
-            &netdev,
+            &user_netdev(network),
             "-device",
             "virtio-net-pci,netdev=net0",
             "-serial",

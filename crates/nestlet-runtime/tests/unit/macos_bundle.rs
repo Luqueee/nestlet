@@ -23,6 +23,7 @@ fn manifest(dir: &Path) -> Manifest {
         qemu_version: "QEMU emulator version 11.1.4".into(),
         machine: "q35".into(),
         cpu_model: "Skylake-Client".into(),
+        smc_osk: "test-osk".into(),
         memory_mib: 6144,
         vcpus: 4,
         base_disk: write(dir, "base.raw", b"base"),

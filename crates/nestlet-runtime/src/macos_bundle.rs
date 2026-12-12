@@ -24,6 +24,8 @@ pub struct Manifest {
     pub qemu_version: String,
     pub machine: String,
     pub cpu_model: String,
+    /// SMC `osk` device property macOS checks at boot; kept in the bundle, not in this repository.
+    pub smc_osk: String,
     pub memory_mib: u32,
     pub vcpus: u32,
     /// Raw base disk, never written by a workspace.
@@ -154,6 +156,14 @@ impl Bundle {
                 "unsupported version {}",
                 manifest.version
             )));
+        }
+        if manifest.smc_osk.is_empty()
+            || manifest.machine.is_empty()
+            || manifest.cpu_model.is_empty()
+        {
+            return Err(BundleError::Manifest(
+                "machine, cpu_model and smc_osk must not be empty".into(),
+            ));
         }
         if manifest.memory_mib == 0 || manifest.vcpus == 0 {
             return Err(BundleError::Manifest(

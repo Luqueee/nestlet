@@ -23,10 +23,11 @@
 
 ## 4. macOS QEMU backend
 
-- [ ] 4.1 Build the command line (q35, `isa-applesmc`, OVMF pflash, OpenCore, SATA disks, user networking, `isa-serial`) from the machine spec; no hard-coded lab paths.
-- [ ] 4.2 Implement cold boot launch, then restore launch over QMP (`mapped-ram`, `multifd`, `direct-io`), then clock correction.
-- [ ] 4.3 Check `/dev/kvm` and `kvm.ignore_msrs` before launch with actionable errors.
-- [ ] 4.4 Process ownership, termination and cleanup equal to the Linux backend.
+- [x] 4.1 Build the command line (q35, `isa-applesmc`, OVMF pflash, OpenCore, SATA disks, user networking, `isa-serial`) from the machine spec; no hard-coded lab paths.
+- [x] 4.2 Implement cold boot launch (command line only, unit-tested) and restore launch over QMP (`mapped-ram`, `multifd`, `direct-io`). Verified with real lab states through the backend: `b1` restores and reports running (about 3.3 to 4.6 s to `launch` returning); the `b2` idle state answered a framed ping with a sequence number never sent before (first reply 2.7 to 3.5 s after launch, 4 runs). Not verified: an unattended cold boot (the lab's OpenCore picker needs Enter on the macOS entry; the bundle build must set the default entry and a timeout).
+- [ ] 4.5 Clock correction after restore: needs a guest command in the control protocol, so it moves to 5.2 and 6.
+- [x] 4.3 Check `/dev/kvm` and `kvm.ignore_msrs` before launch with actionable errors.
+- [x] 4.4 Process ownership, termination and cleanup equal to the Linux backend.
 
 ## 5. Darwin agent
 

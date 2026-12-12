@@ -139,6 +139,12 @@ pub struct DirectBoot<'a> {
 }
 
 pub struct UefiBoot<'a> {
+    /// Machine type (for example `q35`); a saved memory state is only valid with the same one.
+    pub machine: &'a str,
+    /// CPU model string, likewise fixed by the saved state.
+    pub cpu_model: &'a str,
+    /// Value of the SMC `osk` property the guest requires; supplied by the bundle.
+    pub smc_osk: &'a str,
     /// Read-only firmware code.
     pub firmware_code: &'a Path,
     /// Per-machine writable firmware variables.
