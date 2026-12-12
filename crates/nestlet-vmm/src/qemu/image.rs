@@ -10,7 +10,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const REAP_TIMEOUT: Duration = Duration::from_secs(1);
 const DIAGNOSTIC_LIMIT: usize = 8192;
 
-use crate::ImageError;
+use crate::{DiskFormat, ImageError};
 
 fn failure(stage: &'static str, path: PathBuf, source: io::Error) -> ImageError {
     ImageError {
@@ -38,6 +38,7 @@ fn read_diagnostics(stream: &mut UnixStream, output: &mut Vec<u8>) -> io::Result
 pub(crate) fn create_overlay(
     qemu_img: &Path,
     base: &Path,
+    base_format: DiskFormat,
     overlay: PathBuf,
     timeout: Duration,
 ) -> Result<(), ImageError> {
@@ -47,7 +48,10 @@ pub(crate) fn create_overlay(
         .arg("-f")
         .arg("qcow2")
         .arg("-F")
-        .arg("qcow2")
+        .arg(match base_format {
+            DiskFormat::Qcow2 => "qcow2",
+            DiskFormat::Raw => "raw",
+        })
         .arg("-b")
         .arg(base)
         .arg(&overlay)

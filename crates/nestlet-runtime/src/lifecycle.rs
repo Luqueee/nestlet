@@ -12,8 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Backend, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources, MachineSpec,
-    NetworkConfig, Platform, PreparationError, Resources, readiness,
+    Backend, Boot, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources,
+    MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
 };
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
@@ -260,11 +260,11 @@ impl Workspace {
         let spec = MachineSpec {
             platform: config.platform,
             resources: config.resources,
-            boot: DirectBoot {
+            boot: Boot::Direct(DirectBoot {
                 kernel: &config.kernel,
                 initramfs: &config.initramfs,
                 cmdline: "console=ttyS0 panic=-1",
-            },
+            }),
             disks: &disks,
             network: config.network.as_ref(),
         };

@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{Diagnostics, QemuMachine};
-use crate::{DiskFormat, MachineSpec};
+use crate::{DirectBoot, DiskFormat, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
@@ -21,7 +21,12 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     OsString::from_vec(bytes)
 }
 
-fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command {
+fn command(
+    executable: &Path,
+    spec: &MachineSpec<'_>,
+    boot: &DirectBoot<'_>,
+    socket: &Path,
+) -> Command {
     let mut command = Command::new(executable);
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
@@ -48,10 +53,10 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command 
     }
     command
         .arg("-kernel")
-        .arg(spec.boot.kernel)
+        .arg(boot.kernel)
         .arg("-initrd")
-        .arg(spec.boot.initramfs)
-        .args(["-append", spec.boot.cmdline]);
+        .arg(boot.initramfs)
+        .args(["-append", boot.cmdline]);
     for disk in spec.disks {
         let suffix = match (disk.format, disk.read_only) {
             (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
@@ -77,6 +82,7 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command 
 pub(super) fn launch(
     executable: &Path,
     spec: &MachineSpec<'_>,
+    boot: &DirectBoot<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
     let (reader, writer) = UnixStream::pair()?;
@@ -90,7 +96,7 @@ pub(super) fn launch(
     } else {
         (None, Stdio::null())
     };
-    let child = command(executable, spec, socket)
+    let child = command(executable, spec, boot, socket)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::from(OwnedFd::from(writer)))

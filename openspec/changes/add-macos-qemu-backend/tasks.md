@@ -1,0 +1,50 @@
+# Tasks
+
+## 1. Verify the unmeasured assumptions first (lab, no repository code)
+
+- [x] 1.1 Boot macOS from a qcow2 overlay over the compacted raw base (`backing_fmt=raw`): 3 of 3 boots list macOS, Enter to SSH 18.7-19.3 s, `qemu-img check` clean (lab notes `NOTES-task1.md`).
+- [x] 1.2 Save and restore a memory state on that base: 5 restores, 4.9-5.6 s to running under host load, 3.3-3.9 s in a quiet-host A/B (3 runs); first SSH reply only, not a serial reply (serial reply is task 1.4).
+- [x] 1.3 Re-measure host to guest serial throughput with a framed minimal agent: chosen 1,024 B frames, window 1 (1 MiB, 5 of 5 lossless, about 61 KiB/s). Stall root cause not found (lab notes `NOTES-task13-14.md`).
+- [x] 1.4 Measure serial behavior across a restore: idle and mid-frame, 3 runs each; new connection answers without guest action; interrupted frame needs host retransmission.
+- [x] 1.6 Locate where the bytes of the 32 KiB burst are lost: guest raw byte counts show real loss (not a parser wait); an extra host byte, a guest write or guest read/ioctl did not recover the tail (3 runs each); QEMU's socket queue was empty after later bursts. Drop layer unknown; no fix found. Windows above 1 and frames of 2048 B failed; 1536 B window 1 and 896 B window 2 were lossless without a clear speed gain. Alternate UART devices not tested (host memory below threshold). Keep 1,024 B, window 1, with checksum and timeout (`NOTES-task16.md`).
+- [x] 1.5 Investigate why the flat qcow2 did not list macOS in the OpenCore picker: not reproduced with four regenerated files (1536 and 6144 MiB), original lost; recorded in the lab notes. Remaining mitigation: the bundle build boot check (task 3.3).
+
+## 2. Backend contract
+
+- [x] 2.1 Add `Os::MacOs`, `Platform::MACOS_X86_64` and its `Display`; update every exhaustive match with `lsp` references first.
+- [x] 2.2 Replace `MachineSpec.boot: DirectBoot` with `Boot { Direct, Uefi, Restore }`; migrate the Linux QEMU backend and tests with no behavior change.
+- [x] 2.3 Add `DiskFormat` use for a raw read-only base plus a qcow2 overlay to `DiskStore`.
+
+## 3. Bundle
+
+- [ ] 3.1 Define the manifest (`manifest.json`, versioned) and a verifier with hash and size checks and the compatibility key.
+- [ ] 3.2 Unit tests: corrupted file, missing file, QEMU version mismatch, extra file.
+- [ ] 3.3 Document and script the end-of-build boot check (picker lists macOS, guest answers) that gates writing the manifest.
+
+## 4. macOS QEMU backend
+
+- [ ] 4.1 Build the command line (q35, `isa-applesmc`, OVMF pflash, OpenCore, SATA disks, user networking, `isa-serial`) from the machine spec; no hard-coded lab paths.
+- [ ] 4.2 Implement cold boot launch, then restore launch over QMP (`mapped-ram`, `multifd`, `direct-io`), then clock correction.
+- [ ] 4.3 Check `/dev/kvm` and `kvm.ignore_msrs` before launch with actionable errors.
+- [ ] 4.4 Process ownership, termination and cleanup equal to the Linux backend.
+
+## 5. Darwin agent
+
+- [ ] 5.1 Implement `nestlet.control.v3` over `/dev/cu.serial1` with chunking, ACKs and reconnect after resume.
+- [ ] 5.2 Implement the clock-set command and the platform report (`macos`, `x86_64`).
+- [ ] 5.3 Document how the agent is installed into the bundle during the manual image build; do not install it from the runtime.
+
+## 6. Runtime and client wiring
+
+- [ ] 6.1 Add the macOS backend to `BackendConfig` and the host JSON; reject unknown combinations before any resource exists.
+- [ ] 6.2 Add the TypeScript client option and its backend-specific host requirement check.
+
+## 7. Conformance and evidence
+
+- [ ] 7.1 Add macOS cases to the conformance suite, gated by an explicit bundle path variable and skipped otherwise.
+- [ ] 7.2 Run on the lab host and write the measured table with its conditions into the docs.
+- [ ] 7.3 Run `openspec validate --all --strict`, `cargo fmt --check`, `cargo clippy`, and the existing Linux tests; report failures and what was not run.
+
+## 8. Documentation
+
+- [ ] 8.1 Document the manual image build, compaction, bundle layout and host preconditions without compliance or support claims.

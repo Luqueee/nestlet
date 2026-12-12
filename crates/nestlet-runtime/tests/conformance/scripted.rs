@@ -115,7 +115,13 @@ impl DiskStore for ScriptedBackend {
     fn overlay_format(&self) -> DiskFormat {
         DiskFormat::Raw
     }
-    fn create_overlay(&self, base: &Path, overlay: PathBuf, _: Duration) -> Result<(), ImageError> {
+    fn create_overlay(
+        &self,
+        base: &Path,
+        _: DiskFormat,
+        overlay: PathBuf,
+        _: Duration,
+    ) -> Result<(), ImageError> {
         self.overlays.fetch_add(1, Ordering::SeqCst);
         fs::copy(base, &overlay)
             .map(|_| ())

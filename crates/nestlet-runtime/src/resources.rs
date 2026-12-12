@@ -325,10 +325,11 @@ impl Resources {
             child: None,
             cleanup: None,
         })?);
-        disks.create_overlay(base, self.overlay_path(), timeout)?;
+        let base_format = disks.overlay_format();
+        disks.create_overlay(base, base_format, self.overlay_path(), timeout)?;
         if let Some(base) = workspace_base {
             let overlay = self.directory.path.join("workspace.qcow2");
-            disks.create_overlay(base, overlay.clone(), timeout)?;
+            disks.create_overlay(base, base_format, overlay.clone(), timeout)?;
             self.workspace_overlay = Some(overlay);
         }
         Ok(())

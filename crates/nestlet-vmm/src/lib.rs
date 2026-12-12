@@ -13,6 +13,7 @@ pub mod qemu;
 #[non_exhaustive]
 pub enum Os {
     Linux,
+    MacOs,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -37,12 +38,17 @@ impl Platform {
         os: Os::Linux,
         arch: Arch::Aarch64,
     };
+    pub const MACOS_X86_64: Self = Self {
+        os: Os::MacOs,
+        arch: Arch::X86_64,
+    };
 }
 
 impl fmt::Display for Platform {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let os = match self.os {
             Os::Linux => "linux",
+            Os::MacOs => "macos",
         };
         let arch = match self.arch {
             Arch::X86_64 => "x86_64",
@@ -110,16 +116,42 @@ pub struct TcpForward {
 pub struct MachineSpec<'a> {
     pub platform: Platform,
     pub resources: MachineResources,
-    pub boot: DirectBoot<'a>,
+    pub boot: Boot<'a>,
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+}
+
+/// How the guest starts. A backend rejects the modes it does not implement.
+pub enum Boot<'a> {
+    /// Kernel and initramfs handed to the hypervisor.
+    Direct(DirectBoot<'a>),
+    /// UEFI firmware plus a loader disk; no kernel is supplied.
+    Uefi(UefiBoot<'a>),
+    /// The `Uefi` machine resumed from a saved memory state instead of booting.
+    Restore(RestoreBoot<'a>),
 }
 
 pub struct DirectBoot<'a> {
     pub kernel: &'a Path,
     pub initramfs: &'a Path,
     pub cmdline: &'a str,
+}
+
+pub struct UefiBoot<'a> {
+    /// Read-only firmware code.
+    pub firmware_code: &'a Path,
+    /// Per-machine writable firmware variables.
+    pub firmware_vars: &'a Path,
+    /// Bootloader disk, attached read-only to the machine.
+    pub loader_disk: &'a Path,
+}
+
+pub struct RestoreBoot<'a> {
+    /// The machine definition the state was saved from.
+    pub uefi: UefiBoot<'a>,
+    /// Memory state file written by the hypervisor.
+    pub state: &'a Path,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -163,9 +195,11 @@ pub trait Machine: Debug + Send {
 pub trait DiskStore {
     /// Format of writable instance overlays produced by this store.
     fn overlay_format(&self) -> DiskFormat;
+    /// Create a writable overlay of `overlay_format` over `base`, which is stored as `base_format`.
     fn create_overlay(
         &self,
         base: &Path,
+        base_format: DiskFormat,
         overlay: PathBuf,
         timeout: Duration,
     ) -> Result<(), ImageError>;

@@ -9,7 +9,7 @@ use std::process::{Child, ExitStatus};
 use std::time::Duration;
 
 use crate::{
-    Backend, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec, Platform,
+    Backend, Boot, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec, Platform,
     UserNetwork,
 };
 use diagnostics::Diagnostics;
@@ -53,12 +53,19 @@ impl Backend for QemuBackend {
         spec: &MachineSpec<'_>,
         control_socket: &Path,
     ) -> io::Result<Box<dyn Machine>> {
-        let machine = launch::launch(&self.executable, spec, control_socket).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("{}: {error}", self.executable.display()),
-            )
-        })?;
+        let Boot::Direct(boot) = &spec.boot else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the QEMU backend supports direct boot only",
+            ));
+        };
+        let machine =
+            launch::launch(&self.executable, spec, boot, control_socket).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("{}: {error}", self.executable.display()),
+                )
+            })?;
         Ok(Box::new(machine))
     }
 }
@@ -71,10 +78,11 @@ impl DiskStore for QemuBackend {
     fn create_overlay(
         &self,
         base: &Path,
+        base_format: DiskFormat,
         overlay: PathBuf,
         timeout: Duration,
     ) -> Result<(), ImageError> {
-        image::create_overlay(&self.image_tool, base, overlay, timeout)
+        image::create_overlay(&self.image_tool, base, base_format, overlay, timeout)
     }
 
     fn convert_overlay(
@@ -121,5 +129,25 @@ mod tests {
         let network = caps.user_network.unwrap();
         assert_eq!(network.dns, Ipv4Addr::new(10, 0, 2, 3));
         assert!(network.host_forwards);
+    }
+
+    #[test]
+    fn qemu_rejects_boot_modes_it_does_not_implement() {
+        let backend = QemuBackend::new("qemu".into(), "qemu-img".into());
+        let path = Path::new("/nonexistent");
+        let spec = MachineSpec {
+            platform: Platform::MACOS_X86_64,
+            resources: Default::default(),
+            boot: Boot::Uefi(crate::UefiBoot {
+                firmware_code: path,
+                firmware_vars: path,
+                loader_disk: path,
+            }),
+            disks: &[],
+            network: None,
+        };
+        let error = backend.launch(&spec, path).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(Platform::MACOS_X86_64.to_string(), "macos/x86_64");
     }
 }
