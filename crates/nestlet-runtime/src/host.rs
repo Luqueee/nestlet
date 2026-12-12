@@ -250,21 +250,25 @@ impl PreparedImage {
     /// an array of strings, rather than guessing. It only reports the data:
     /// preparing or starting never runs it, so pass it to a run explicitly.
     pub fn default_argv(&self) -> Option<Vec<String>> {
-        let section = self.image.config.get("config");
-        let mut argv = Vec::new();
-        for key in ["Entrypoint", "Cmd"] {
-            match section.and_then(|c| c.get(key)) {
-                None | Some(serde_json::Value::Null) => {}
-                Some(serde_json::Value::Array(items)) => {
-                    for item in items {
-                        argv.push(item.as_str()?.to_owned());
-                    }
-                }
-                Some(_) => return None,
-            }
-        }
-        (!argv.is_empty()).then_some(argv)
+        default_argv(&self.image.config)
     }
+}
+
+pub(crate) fn default_argv(config: &serde_json::Value) -> Option<Vec<String>> {
+    let section = config.get("config");
+    let mut argv = Vec::new();
+    for key in ["Entrypoint", "Cmd"] {
+        match section.and_then(|c| c.get(key)) {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Array(items)) => {
+                for item in items {
+                    argv.push(item.as_str()?.to_owned());
+                }
+            }
+            Some(_) => return None,
+        }
+    }
+    (!argv.is_empty()).then_some(argv)
 }
 
 fn expect(

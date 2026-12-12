@@ -71,6 +71,10 @@ static int flood(void) {
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "pty-probe")) return terminal_probe();
     if (argc == 2 && !strcmp(argv[1], "flood")) return flood();
+    if (argc == 2 && !strcmp(argv[1], "default-args")) {
+        puts("oci-default-argv");
+        return 17;
+    }
     if (argc == 2 && !strcmp(argv[1], "stdio-probe")) {
         int byte = getchar();
         int end = getchar();

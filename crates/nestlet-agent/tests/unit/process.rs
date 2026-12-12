@@ -4,8 +4,7 @@ pub(super) static SIGNALS: AtomicU64 = AtomicU64::new(0);
 
 #[tokio::test]
 async fn terminal_has_foreground_group_and_ctrl_c() {
-    let mut command = Command::new("/bin/sh");
-    command.args(["-c", "stty size; exec cat"]);
+    let mut command = Command::new("/bin/cat");
     let master = terminal(
         &mut command,
         &nestlet_protocol::v2::TerminalSize { rows: 24, cols: 80 },
@@ -14,11 +13,18 @@ async fn terminal_has_foreground_group_and_ctrl_c() {
     let mut child = command.spawn().unwrap();
     drop(command);
     let master = pipe(master).unwrap();
+    let fd = master.get_ref().as_raw_fd();
+    let mut mode = std::mem::MaybeUninit::<libc::termios>::uninit();
+    assert_eq!(unsafe { libc::tcgetattr(fd, mode.as_mut_ptr()) }, 0);
+    let mut mode = unsafe { mode.assume_init() };
+    mode.c_lflag &= !libc::ECHO;
+    assert_eq!(unsafe { libc::tcsetattr(fd, libc::TCSANOW, &mode) }, 0);
+    write_pipe(&master, b"ready\n").await.unwrap();
     let output = tokio::time::timeout(Duration::from_secs(3), read_pipe(&master))
         .await
-        .unwrap()
+        .expect("cat did not read its controlling terminal")
         .unwrap();
-    assert!(String::from_utf8_lossy(&output).contains("24 80"));
+    assert_eq!(output, b"ready\r\n");
     resize(
         master.get_ref().as_raw_fd(),
         &nestlet_protocol::v2::TerminalSize { rows: 33, cols: 99 },
@@ -31,11 +37,21 @@ async fn terminal_has_foreground_group_and_ctrl_c() {
     );
     assert_eq!((size.ws_row, size.ws_col), (33, 99));
     write_pipe(&master, b"\x03").await.unwrap();
-    let status = tokio::task::spawn_blocking(move || child.wait().unwrap())
-        .await
-        .unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        let _ = child.kill();
+        let _ = child.wait();
+        panic!("Ctrl-C did not stop the terminal foreground process")
+    });
     assert_eq!(status.signal(), Some(libc::SIGINT));
-    while !read_pipe(&master).await.unwrap().is_empty() {}
 }
 
 #[tokio::test]

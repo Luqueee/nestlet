@@ -16,10 +16,16 @@ gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/workload.c" -o 
 printf 'preserved lower file\n' > "$out/staging/lower/preserved.txt"
 printf 'removed by upper layer\n' > "$out/staging/lower/removed.txt"
 : > "$out/staging/upper/.wh.removed.txt"
+default_cmd=sentinel
+if [[ -n ${NESTLET_CLI_SMOKE_SHELL:-} ]]; then
+    install -D -m 755 "$NESTLET_CLI_SMOKE_SHELL" "$out/staging/lower/bin/sh"
+    default_cmd=default-args
+fi
 # Explicit archive members and normalized metadata avoid filesystem ordering and timestamps.
 for layer in lower upper; do
     if [ "$layer" = lower ]; then
         members=(preserved.txt removed.txt workload)
+        if [[ $default_cmd == default-args ]]; then members+=(bin); fi
     else
         members=(.wh.removed.txt)
     fi
@@ -35,7 +41,7 @@ blob() {
 }
 read -r lower lower_size < <(blob "$out/staging/lower.tar")
 read -r upper upper_size < <(blob "$out/staging/upper.tar")
-jq -cn --arg lower "$lower" --arg upper "$upper" '{architecture:"amd64",os:"linux",config:{Entrypoint:["/workload"],Cmd:["sentinel"],Env:["FIXTURE=oci"],WorkingDir:"/",User:"0:0"},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
+jq -cn --arg lower "$lower" --arg upper "$upper" --arg command "$default_cmd" '{architecture:"amd64",os:"linux",config:{Entrypoint:["/workload"],Cmd:[$command],Env:["FIXTURE=oci"],WorkingDir:"/",User:"0:0"},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
 read -r config config_size < <(blob "$out/staging/config.json")
 jq -cn --arg config "$config" --argjson config_size "$config_size" --arg lower "$lower" --argjson lower_size "$lower_size" --arg upper "$upper" --argjson upper_size "$upper_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:("sha256:"+$config),size:$config_size},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$lower),size:$lower_size},{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$upper),size:$upper_size}]}' > "$out/staging/manifest.json"
 read -r manifest manifest_size < <(blob "$out/staging/manifest.json")

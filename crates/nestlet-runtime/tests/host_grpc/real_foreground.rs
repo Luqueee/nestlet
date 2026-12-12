@@ -187,7 +187,7 @@ async fn real_qemu_foreground_attach() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let launcher = launch(root.path(), Some(&agent));
+    let launcher = launch(root.path(), Some(&agent), None);
     fs::write(&launcher.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
     let client = timeout(WAIT, channel(socket.clone())).await.unwrap();

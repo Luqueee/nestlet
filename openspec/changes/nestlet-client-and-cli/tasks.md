@@ -16,8 +16,10 @@ The final 18 SDK tests, Oxfmt, type-aware Oxlint, the SDK architecture checker, 
 
 ## 3. Native CLI
 
-- [ ] 3.1 Implement and document `nestlet run`, the Docker-style argv form and `-i`/`-t`. Test configured defaults, OCI command defaults, explicit command argv, exit status, PTY restoration, resize and Ctrl-C against a real guest.
-- [ ] 3.2 Implement and document `nestlet ps` and `nestlet list`. In a two-terminal PTY smoke, verify a running default shell is visible, exits and disappears; verify idle and unreachable hosts separately. Run the Nestlet repository verification command and strict OpenSpec checks; record platform and remaining recovery limits.
+- [x] 3.1 Implement and document `nestlet run`, the Docker-style argv form and `-i`/`-t`. Test configured defaults, OCI command defaults, explicit command argv, exit status, PTY restoration, resize and Ctrl-C against a real guest.
+- [x] 3.2 Implement and document `nestlet ps` and `nestlet list`. In a two-terminal PTY smoke, verify a running default shell is visible, exits and disappears; verify idle and unreachable hosts separately. Run the Nestlet repository verification command and strict OpenSpec checks; record platform and remaining recovery limits.
+
+**Evidence:** The native CLI opened a static BusyBox shell by default on Linux x86-64 with QEMU 11.1.4/KVM. A second local terminal saw the workspace with `ps`; `list` became empty after exit. The smoke verified initial and changed terminal sizes, Ctrl-C delivery to the guest foreground command, guest exit status and local terminal restoration on exit and SIGTERM. Explicit pipe input and EOF, OCI command defaults, `-t` without attached stdin, `-it` rejecting nonterminal stdin, and an unavailable host were exercised. `bash scripts/test-verify.sh`, `bash scripts/verify.sh local` and all three real `host_grpc` KVM smokes passed. SIGKILL, host-crash recovery and other platforms were not verified.
 
 ## Workflow follow-up
 

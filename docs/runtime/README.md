@@ -127,6 +127,15 @@ NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
 
 The smoke exercises a real guest terminal, piped input, independent inventory and release after a client disconnects without reading output.
 
+The native CLI smoke uses the same inputs plus `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh` applet. The fixture installs it as `/bin/sh` in the local OCI image. With those variables set, run:
+
+```sh
+cargo test --locked -p nestlet-runtime --test host_grpc \
+  real_qemu_native_cli -- --ignored --nocapture
+```
+
+This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host.
+
 ## Boot and control
 
 For the initial VM smoke, follow the [QEMU lifecycle instructions](../../README.md#qemu-lifecycle-smoke). The readiness fixture only boots and stops; use the control fixture for commands.
