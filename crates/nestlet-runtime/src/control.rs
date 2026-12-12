@@ -204,6 +204,7 @@ pub(crate) async fn connect(stream: UnixStream, expected: Platform) -> io::Resul
         match (Os::try_from(platform.os), Arch::try_from(platform.arch)) {
             (Ok(Os::Linux), Ok(Arch::Amd64)) => Some(Platform::LINUX_X86_64),
             (Ok(Os::Linux), Ok(Arch::Arm64)) => Some(Platform::LINUX_AARCH64),
+            (Ok(Os::Macos), Ok(Arch::Amd64)) => Some(Platform::MACOS_X86_64),
             _ => None,
         }
     });

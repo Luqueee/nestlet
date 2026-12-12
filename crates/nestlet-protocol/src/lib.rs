@@ -5,6 +5,8 @@ pub const READY: &[u8] = b"NESTLET_READY_V1\n";
 pub const TRANSITION: &[u8] = b"START_GRPC_V1";
 pub const VERSION: u32 = 3;
 
+pub mod link;
+
 #[allow(
     clippy::result_large_err,
     reason = "tonic fixes the generated RPC error type to Status"

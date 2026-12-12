@@ -12,6 +12,7 @@ mod process;
 mod readiness;
 mod resources;
 mod run;
+pub mod serial_link;
 
 #[doc(hidden)]
 pub use cli::cli;
@@ -46,3 +47,7 @@ mod lifecycle_tests;
 #[cfg(test)]
 #[path = "../tests/unit/test_support.rs"]
 mod test_support;
+
+#[cfg(test)]
+#[path = "../tests/unit/macos_lab.rs"]
+mod macos_lab;

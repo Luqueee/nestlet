@@ -25,14 +25,14 @@
 
 - [x] 4.1 Build the command line (q35, `isa-applesmc`, OVMF pflash, OpenCore, SATA disks, user networking, `isa-serial`) from the machine spec; no hard-coded lab paths.
 - [x] 4.2 Implement cold boot launch (command line only, unit-tested) and restore launch over QMP (`mapped-ram`, `multifd`, `direct-io`). Verified with real lab states through the backend: `b1` restores and reports running (about 3.3 to 4.6 s to `launch` returning); the `b2` idle state answered a framed ping with a sequence number never sent before (first reply 2.7 to 3.5 s after launch, 4 runs). Not verified: an unattended cold boot (the lab's OpenCore picker needs Enter on the macOS entry; the bundle build must set the default entry and a timeout).
-- [ ] 4.5 Clock correction after restore: needs a guest command in the control protocol, so it moves to 5.2 and 6.
+- [x] 4.5 Clock correction after restore: the additive `SetClock` RPC (task 5.2) sets the guest clock; verified in the end-to-end lab test (guest 72 to 96 s behind before, 0 s off after).
 - [x] 4.3 Check `/dev/kvm` and `kvm.ignore_msrs` before launch with actionable errors.
 - [x] 4.4 Process ownership, termination and cleanup equal to the Linux backend.
 
 ## 5. Darwin agent
 
-- [ ] 5.1 Implement `nestlet.control.v3` over `/dev/cu.serial1` with chunking, ACKs and reconnect after resume.
-- [ ] 5.2 Implement the clock-set command and the platform report (`macos`, `x86_64`).
+- [x] 5.1 Implement `nestlet.control.v3` over `/dev/cu.serial*` via the `nestlet_protocol::link` layer (stuffed frames, stop-and-wait, session reset after resume), `serial_link::bridge` on the host, and guest-root processes. Verified end to end in the lab (4 of 4 restores: READY and negotiation 3.3 to 4.2 s after launch, `id -un` as root, clock set). The agent in the lab was started by hand over SSH; it is not yet started by launchd, and the agent has not been signed or notarized.
+- [x] 5.2 Implement the clock-set command and the platform report (`macos`, `x86_64`).
 - [ ] 5.3 Document how the agent is installed into the bundle during the manual image build; do not install it from the runtime.
 
 ## 6. Runtime and client wiring

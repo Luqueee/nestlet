@@ -135,6 +135,13 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
         Err(tonic::Status::unimplemented("processes"))
     }
 
+    async fn set_clock(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::SetClockRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::SetClockResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("set_clock"))
+    }
+
     async fn stop(
         &self,
         _: tonic::Request<nestlet_protocol::v3::StopRequest>,

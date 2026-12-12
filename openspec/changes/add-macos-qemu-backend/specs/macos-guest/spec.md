@@ -64,6 +64,13 @@ The macOS backend SHALL provide the control stream through an ISA serial device 
 - **WHEN** a payload larger than one chunk is sent to the guest
 - **THEN** it is delivered completely or the operation fails within its deadline; it never hangs indefinitely
 
+### Requirement: Control sessions are re-established after restore
+After a restore the host SHALL open a new link session before any control request, and the guest agent SHALL discard the state of any previous session. A frame that was in flight at save time SHALL be retransmitted until acknowledged and SHALL NOT be delivered twice.
+
+#### Scenario: Agent saved mid-session
+- **WHEN** a guest saved with an open control session is restored and the host opens a new session
+- **THEN** the agent announces readiness again and negotiation succeeds without a guest reboot
+
 ### Requirement: The guest clock is corrected after restore
 After a restore and a successful negotiation, the runtime SHALL set the guest clock from the host clock before reporting the workspace ready for commands. A failure to set it SHALL fail the start.
 
