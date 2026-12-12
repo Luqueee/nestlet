@@ -1,0 +1,246 @@
+//! The short consumer path: configure host assets once, prepare a local OCI
+//! layout, start a workspace and run commands. Everything here composes the
+//! building blocks in this crate and keeps their error and cleanup contracts.
+
+use crate::{
+    GuestOciError, GuestOciPreparation, InputLimits, MaterializeLimits, OciLimits, VerifiedOci,
+    WorkspaceConfig, guest_oci::prepare_cached_verified,
+};
+use std::{
+    env, fs, io,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+/// Files and tools a [`Host`] needs. The five paths are required; each tool
+/// override falls back to a search of `PATH` when `None`.
+#[derive(Debug, Clone)]
+pub struct HostAssets {
+    /// Linux kernel image of the controlled guest.
+    pub kernel: PathBuf,
+    /// Controlled guest initramfs, containing the agent and the preparation helper.
+    pub initramfs: PathBuf,
+    /// Read-only qcow2 backing image the guest boots from.
+    pub boot_image: PathBuf,
+    /// Trusted standalone qcow2 image holding an empty ext4 filesystem.
+    pub blank_disk: PathBuf,
+    /// Existing private directory for the shared image cache. It must be on the
+    /// filesystem of the temporary directory and must not be modified by others.
+    pub cache_dir: PathBuf,
+    /// `qemu-system-x86_64`; searched on `PATH` when `None`.
+    pub qemu: Option<PathBuf>,
+    /// `qemu-img`; searched on `PATH` when `None`.
+    pub qemu_img: Option<PathBuf>,
+    /// `mkfs.ext4`; searched on `PATH` when `None`.
+    pub mkfs_ext4: Option<PathBuf>,
+}
+
+impl HostAssets {
+    /// Assets with every tool resolved from `PATH`.
+    pub fn new(
+        kernel: impl Into<PathBuf>,
+        initramfs: impl Into<PathBuf>,
+        boot_image: impl Into<PathBuf>,
+        blank_disk: impl Into<PathBuf>,
+        cache_dir: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            kernel: kernel.into(),
+            initramfs: initramfs.into(),
+            boot_image: boot_image.into(),
+            blank_disk: blank_disk.into(),
+            cache_dir: cache_dir.into(),
+            qemu: None,
+            qemu_img: None,
+            mkfs_ext4: None,
+        }
+    }
+}
+
+/// Verified host assets with resolved tools. Creating it starts nothing.
+///
+/// Defaults are those of the building blocks: default OCI, extraction and input
+/// limits, a 60 s startup deadline, a 10 s shutdown deadline and a 10 minute
+/// deadline for the guest preparation helper. Use the building blocks directly
+/// to change them. This is not a sandbox and approves no security property.
+#[derive(Debug)]
+pub struct Host {
+    kernel: PathBuf,
+    initramfs: PathBuf,
+    boot_image: PathBuf,
+    blank_disk: PathBuf,
+    cache_dir: PathBuf,
+    qemu: PathBuf,
+    qemu_img: PathBuf,
+    mkfs_ext4: PathBuf,
+}
+
+impl Host {
+    /// Check every asset and resolve every tool before anything is created.
+    ///
+    /// Fails with [`io::ErrorKind::NotFound`] or [`io::ErrorKind::InvalidInput`]
+    /// and a message that names the offending item.
+    pub fn new(assets: HostAssets) -> io::Result<Self> {
+        let HostAssets {
+            kernel,
+            initramfs,
+            boot_image,
+            blank_disk,
+            cache_dir,
+            qemu,
+            qemu_img,
+            mkfs_ext4,
+        } = assets;
+        for (item, path) in [
+            ("kernel", &kernel),
+            ("initramfs", &initramfs),
+            ("boot image", &boot_image),
+            ("blank disk", &blank_disk),
+        ] {
+            expect(item, path, |m| m.is_file(), "a regular file")?;
+        }
+        expect("cache directory", &cache_dir, |m| m.is_dir(), "a directory")?;
+        Ok(Self {
+            qemu: tool("qemu-system-x86_64", qemu)?,
+            qemu_img: tool("qemu-img", qemu_img)?,
+            mkfs_ext4: tool("mkfs.ext4", mkfs_ext4)?,
+            kernel,
+            initramfs,
+            boot_image,
+            blank_disk,
+            cache_dir,
+        })
+    }
+
+    /// Prepare a local OCI layout into the shared cache and verify it.
+    ///
+    /// A hit reuses the cached disk after checking it; a miss boots the
+    /// preparation guest and publishes the result. Errors, retained resources and
+    /// cleanup retry are those of [`crate::prepare_cached_guest_oci`]. The
+    /// layout is read once, from a private copy; it is never modified.
+    pub fn prepare(&self, layout: &Path) -> Result<PreparedImage, GuestOciError> {
+        let (disk, image) = prepare_cached_verified(self.workspace_config(), self.request(layout))?;
+        Ok(PreparedImage { disk, image })
+    }
+
+    pub(crate) fn request<'a>(&'a self, layout: &'a Path) -> GuestOciPreparation<'a> {
+        GuestOciPreparation {
+            layout,
+            output_base: &self.blank_disk,
+            destination: &self.cache_dir,
+            mkfs_ext4: &self.mkfs_ext4,
+            input_limits: InputLimits::default(),
+            oci_limits: OciLimits::default(),
+            materialize_limits: MaterializeLimits::default(),
+            execution_timeout: Duration::from_secs(600),
+        }
+    }
+
+    pub(crate) fn workspace_config(&self) -> WorkspaceConfig {
+        WorkspaceConfig {
+            qemu: self.qemu.clone(),
+            qemu_img: self.qemu_img.clone(),
+            kernel: self.kernel.clone(),
+            initramfs: self.initramfs.clone(),
+            base_image: self.boot_image.clone(),
+            network: None,
+            proxy: None,
+            startup_timeout: Duration::from_secs(60),
+            shutdown_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
+/// A verified image prepared as a shared, read-only workspace disk.
+#[derive(Debug)]
+pub struct PreparedImage {
+    disk: PathBuf,
+    image: VerifiedOci,
+}
+
+impl PreparedImage {
+    /// Cached qcow2 backing the image's workspaces. Do not modify or remove it
+    /// while any workspace uses it.
+    pub fn disk(&self) -> &Path {
+        &self.disk
+    }
+
+    /// Digest of the selected manifest.
+    pub fn manifest_digest(&self) -> &str {
+        &self.image.manifest_digest
+    }
+
+    /// Verified image configuration JSON; never executed by Nestlet.
+    pub fn config(&self) -> &serde_json::Value {
+        &self.image.config
+    }
+
+    /// The image's declared command: `Entrypoint` followed by `Cmd`.
+    ///
+    /// Returns `None` when both are absent or empty, and also when either is not
+    /// an array of strings, rather than guessing. It only reports the data:
+    /// preparing or starting never runs it, so pass it to a run explicitly.
+    pub fn default_argv(&self) -> Option<Vec<String>> {
+        let section = self.image.config.get("config");
+        let mut argv = Vec::new();
+        for key in ["Entrypoint", "Cmd"] {
+            match section.and_then(|c| c.get(key)) {
+                None | Some(serde_json::Value::Null) => {}
+                Some(serde_json::Value::Array(items)) => {
+                    for item in items {
+                        argv.push(item.as_str()?.to_owned());
+                    }
+                }
+                Some(_) => return None,
+            }
+        }
+        (!argv.is_empty()).then_some(argv)
+    }
+}
+
+fn expect(
+    item: &str,
+    path: &Path,
+    kind: impl Fn(&fs::Metadata) -> bool,
+    wanted: &str,
+) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(m) if kind(&m) => Ok(()),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{item} {} is not {wanted}", path.display()),
+        )),
+        Err(e) => Err(io::Error::new(
+            e.kind(),
+            format!("{item} {}: {e}", path.display()),
+        )),
+    }
+}
+
+fn is_executable(m: &fs::Metadata) -> bool {
+    m.is_file() && m.permissions().mode() & 0o111 != 0
+}
+
+/// Use `given` when present, else the first executable `name` on `PATH`.
+fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
+    if let Some(path) = given {
+        expect(name, &path, is_executable, "an executable file")?;
+        return Ok(path);
+    }
+    env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|candidate| fs::metadata(candidate).is_ok_and(|m| is_executable(&m)))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{name} not found on PATH; install it or set it in HostAssets"),
+            )
+        })
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/host.rs"]
+mod tests;

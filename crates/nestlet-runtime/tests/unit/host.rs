@@ -1,0 +1,178 @@
+use super::*;
+use serde_json::json;
+use std::os::unix::fs::symlink;
+
+struct Assets {
+    dir: tempfile::TempDir,
+}
+
+impl Assets {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["kernel", "initramfs", "boot.qcow2", "blank.qcow2"] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+        fs::create_dir(dir.path().join("cache")).unwrap();
+        for tool in ["qemu", "qemu-img", "mkfs"] {
+            let path = dir.path().join(tool);
+            fs::write(&path, b"#!/bin/sh\n").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        Self { dir }
+    }
+    fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+    fn assets(&self) -> HostAssets {
+        HostAssets {
+            qemu: Some(self.path("qemu")),
+            qemu_img: Some(self.path("qemu-img")),
+            mkfs_ext4: Some(self.path("mkfs")),
+            ..HostAssets::new(
+                self.path("kernel"),
+                self.path("initramfs"),
+                self.path("boot.qcow2"),
+                self.path("blank.qcow2"),
+                self.path("cache"),
+            )
+        }
+    }
+}
+
+#[test]
+fn valid_assets_build_a_host_without_creating_anything() {
+    let fixture = Assets::new();
+    let before = fs::read_dir(fixture.dir.path()).unwrap().count();
+    Host::new(fixture.assets()).unwrap();
+    assert_eq!(fs::read_dir(fixture.dir.path()).unwrap().count(), before);
+    assert_eq!(fs::read_dir(fixture.path("cache")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_missing_or_wrong_kind_item_is_named() {
+    for (item, mutate) in [
+        ("kernel", &|a: &mut HostAssets| {
+            a.kernel = a.kernel.with_file_name("gone")
+        }),
+        ("initramfs", &|a: &mut HostAssets| {
+            a.initramfs = a.cache_dir.clone()
+        }),
+        ("boot image", &|a: &mut HostAssets| {
+            a.boot_image = a.cache_dir.clone()
+        }),
+        ("blank disk", &|a: &mut HostAssets| {
+            a.blank_disk = a.blank_disk.with_file_name("gone")
+        }),
+        ("cache directory", &|a: &mut HostAssets| {
+            a.cache_dir = a.kernel.clone()
+        }),
+        ("qemu-img", &|a: &mut HostAssets| {
+            a.qemu_img = Some(a.kernel.clone())
+        }),
+    ] as [(&str, &dyn Fn(&mut HostAssets)); 6]
+    {
+        let fixture = Assets::new();
+        let mut assets = fixture.assets();
+        mutate(&mut assets);
+        let error = Host::new(assets).unwrap_err();
+        assert!(error.to_string().starts_with(item), "{item}: {error}");
+    }
+}
+
+#[test]
+fn an_unresolvable_tool_is_named_and_a_symlink_to_a_file_is_accepted() {
+    let fixture = Assets::new();
+    let mut assets = fixture.assets();
+    let error = tool("nestlet-no-such-tool-xyz", None).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    assert!(error.to_string().starts_with("nestlet-no-such-tool-xyz"));
+    let link = fixture.path("qemu-link");
+    symlink(fixture.path("qemu"), &link).unwrap();
+    assets.mkfs_ext4 = Some(link);
+    Host::new(assets).unwrap();
+}
+
+#[test]
+fn requests_use_the_documented_defaults() {
+    let fixture = Assets::new();
+    let host = Host::new(fixture.assets()).unwrap();
+    let layout = Path::new("/layout");
+    let request = host.request(layout);
+    assert_eq!(request.layout, layout);
+    assert_eq!(request.output_base, fixture.path("blank.qcow2"));
+    assert_eq!(request.destination, fixture.path("cache"));
+    assert_eq!(request.mkfs_ext4, fixture.path("mkfs"));
+    assert_eq!(request.input_limits.bytes, InputLimits::default().bytes);
+    assert_eq!(
+        request.oci_limits.config_bytes,
+        OciLimits::default().config_bytes
+    );
+    assert_eq!(
+        request.materialize_limits.path_bytes,
+        MaterializeLimits::default().path_bytes
+    );
+    assert_eq!(request.execution_timeout, Duration::from_secs(600));
+    let config = host.workspace_config();
+    assert_eq!(config.kernel, fixture.path("kernel"));
+    assert_eq!(config.base_image, fixture.path("boot.qcow2"));
+    assert!(config.network.is_none() && config.proxy.is_none());
+    assert_eq!(config.startup_timeout, Duration::from_secs(60));
+    assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
+}
+
+fn image(config: serde_json::Value) -> PreparedImage {
+    PreparedImage {
+        disk: PathBuf::from("/cache/disk.qcow2"),
+        image: VerifiedOci {
+            manifest_digest: "sha256:m".into(),
+            config,
+            layer_count: 1,
+        },
+    }
+}
+
+#[test]
+fn default_argv_is_entrypoint_then_cmd() {
+    let argv = |config| image(json!({ "config": config })).default_argv();
+    let strings = |items: &[&str]| Some(items.iter().map(|s| s.to_string()).collect());
+    assert_eq!(
+        argv(json!({"Entrypoint": ["/bin/app", "--serve"], "Cmd": ["--port", "80"]})),
+        strings(&["/bin/app", "--serve", "--port", "80"])
+    );
+    assert_eq!(
+        argv(json!({"Cmd": ["sh", "-c", "true"]})),
+        strings(&["sh", "-c", "true"])
+    );
+    assert_eq!(
+        argv(json!({"Entrypoint": ["/app"], "Cmd": null})),
+        strings(&["/app"])
+    );
+    for none in [
+        json!({}),
+        json!({"Entrypoint": [], "Cmd": []}),
+        json!({"Entrypoint": null}),
+    ] {
+        assert_eq!(argv(none), None);
+    }
+    assert_eq!(image(json!({})).default_argv(), None);
+}
+
+#[test]
+fn malformed_commands_are_not_guessed() {
+    let argv = |config| image(json!({ "config": config })).default_argv();
+    for bad in [
+        json!({"Entrypoint": "/bin/app"}),
+        json!({"Entrypoint": ["/bin/app", 7]}),
+        json!({"Entrypoint": ["/bin/app"], "Cmd": {"a": 1}}),
+    ] {
+        assert_eq!(argv(bad), None);
+    }
+}
+
+#[test]
+fn accessors_expose_the_verified_metadata() {
+    let prepared = image(json!({"config": {}}));
+    assert_eq!(prepared.disk(), Path::new("/cache/disk.qcow2"));
+    assert_eq!(prepared.manifest_digest(), "sha256:m");
+    assert_eq!(prepared.config(), &json!({"config": {}}));
+}

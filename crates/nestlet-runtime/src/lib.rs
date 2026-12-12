@@ -2,6 +2,7 @@
 
 mod control;
 mod guest_oci;
+mod host;
 mod lifecycle;
 mod oci;
 mod process;
@@ -11,6 +12,7 @@ mod resources;
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
+pub use host::{Host, HostAssets, PreparedImage};
 pub use lifecycle::{
     NetworkConfig, ProxyConfig, StartError, TcpForward, Workspace, WorkspaceConfig,
 };
