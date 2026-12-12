@@ -30,7 +30,13 @@ pub struct MaterializeLimits {
     pub zstd_window_log_max: u32,
     /// Maximum raw tar records across all layers (default 1,000,000).
     pub entries: u64,
+    /// Approximate memory retained for entry paths and link targets across all
+    /// layers (default 256 MiB). Each entry also counts a fixed 128-byte
+    /// overhead, so many tiny entries are bounded as well.
+    pub path_bytes: u64,
 }
+/// Fixed per-entry share of `MaterializeLimits::path_bytes`.
+const ENTRY_OVERHEAD: u64 = 128;
 impl Default for MaterializeLimits {
     fn default() -> Self {
         Self {
@@ -40,6 +46,7 @@ impl Default for MaterializeLimits {
             tar_metadata_bytes: 64 * 1024,
             zstd_window_log_max: 23,
             entries: 1_000_000,
+            path_bytes: 256 * 1024 * 1024,
         }
     }
 }
@@ -234,6 +241,17 @@ pub fn materialize_oci_layout(
         let mut compressed = 0u64;
         let mut expanded = 0u64;
         let mut entries = 0u64;
+        let mut retained = 0u64;
+        let mut charge = |bytes: usize| -> Result<(), OciError> {
+            retained = retained.saturating_add(bytes as u64 + ENTRY_OVERHEAD);
+            if retained > limits.path_bytes {
+                return Err(OciError::Limit {
+                    context: "entry path memory".into(),
+                    limit: limits.path_bytes,
+                });
+            }
+            Ok(())
+        };
         let mut sink = Sink::new(&root, &spool)?;
         for (layer, diff) in manifest.layers.iter().zip(config.diff_ids.iter()) {
             let name =
@@ -376,6 +394,7 @@ pub fn materialize_oci_layout(
                 if p.as_os_str().is_empty() && !kind.is_dir() {
                     return Err(malformed("tar path", "empty file path"));
                 }
+                charge(p.as_os_str().len())?;
                 let size = entry.size();
                 if size > limits.file_bytes {
                     return Err(OciError::Limit {
@@ -448,6 +467,7 @@ pub fn materialize_oci_layout(
                     if target.is_empty() {
                         return Err(malformed("link", "empty target"));
                     }
+                    charge(target.len())?;
                     let target = PathBuf::from(std::ffi::OsStr::from_bytes(&target));
                     if kind.is_symlink() {
                         if mode != 0o777 {

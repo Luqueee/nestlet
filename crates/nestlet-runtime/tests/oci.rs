@@ -1421,10 +1421,47 @@ fn documented_default_limits_are_stable() {
             materialize.file_bytes,
             materialize.tar_metadata_bytes,
             materialize.zstd_window_log_max,
-            materialize.entries
+            materialize.entries,
+            materialize.path_bytes
         ),
-        (16 * GIB, 32 * GIB, 4 * GIB, 64 * 1024, 23, 1_000_000)
+        (
+            16 * GIB,
+            32 * GIB,
+            4 * GIB,
+            64 * 1024,
+            23,
+            1_000_000,
+            256 << 20
+        )
     );
+}
+
+#[test]
+fn many_long_paths_hit_the_path_memory_budget_before_publication() {
+    let regular = tar::EntryType::Regular;
+    let names: Vec<String> = (0..64)
+        .map(|i| format!("{i:04}{}", "n".repeat(196)))
+        .collect();
+    let entries: Vec<_> = names
+        .iter()
+        .map(|n| (n.as_str(), &b""[..], regular))
+        .collect();
+    let f = materialization_fixture(vec![layer(&entries)], true);
+    let output = f.path.join("output");
+    let per_entry = 200 + 128;
+    let at = |n: u64| MaterializeLimits {
+        path_bytes: n * per_entry,
+        ..Default::default()
+    };
+    materialize(&f, &output, at(64)).unwrap();
+    let fresh = f.path.join("output2");
+    let error = materialize(&f, &fresh, at(63)).unwrap_err();
+    assert!(
+        matches!(error, OciError::Limit { ref context, .. } if context == "entry path memory"),
+        "{error}"
+    );
+    assert!(!fresh.exists());
+    assert_no_staging(&f, &fresh);
 }
 
 #[test]
