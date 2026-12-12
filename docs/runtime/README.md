@@ -195,7 +195,7 @@ only when no preparation or instance can be using them.
 
 - **Every lookup** copies the layout into private staging under `InputLimits`,
   verifies the selected manifest, configuration and layers under `OciLimits`,
-  and hashes the blank disk. A hit also verifies the cached disk. It avoids
+  and hashes the blank disk and the preparation guest files. A hit also verifies the cached disk. It avoids
   building the input filesystem, booting a preparation VM and extracting layers.
   It does not skip input validation.
 - **Disk integrity** is sealed with Linux fs-verity when the cache's file
@@ -206,9 +206,15 @@ only when no preparation or instance can be using them.
   The record names which method applies; an unknown record or a lost seal is
   an invalid entry.
 - **Identity** includes the selected manifest digest, Linux/amd64, the disk,
-  metadata and permission format versions, the blank disk hash and all
-  extraction limits. Changing `MaterializeLimits` creates a different key;
-  a tighter limit cannot silently reuse a more permissive result.
+  metadata and permission format versions, the blank disk hash, the contents
+  of the preparation guest's kernel, initramfs and boot disk
+  (`WorkspaceConfig::kernel`, `initramfs`, `base_image`), and all extraction
+  limits. Changing `MaterializeLimits` creates a different key; a tighter
+  limit cannot silently reuse a more permissive result. Rebuilding the guest
+  or the preparation helper likewise misses the cache once and prepares
+  again. These three files must be regular files, not symlinks, and exist on
+  every call, hit or miss. `mkfs.ext4` is not part of the key, so a hit still
+  needs no preparation tools.
 - **Concurrent misses** may duplicate preparation. One complete entry wins
   atomic publication. Other callers verify the winner and discard their
   own staged files. An incomplete, writable or corrupted entry fails lookup

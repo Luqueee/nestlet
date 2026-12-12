@@ -1796,6 +1796,17 @@ fn real_qemu_guest_oci_preparation() {
     )
     .expect_err("stricter extraction limit must not reuse cached result");
     assert!(error.cause.contains("limit"), "{error}");
+
+    // A different preparation guest must not reuse a disk built by this one. With
+    // the VM unavailable, a miss fails to start instead of returning the cache.
+    let changed_guest = dir.join("changed-initramfs.gz");
+    let mut bytes = fs::read(&initramfs).unwrap();
+    bytes.push(0);
+    fs::write(&changed_guest, bytes).unwrap();
+    let mut other_guest = no_vm();
+    other_guest.initramfs = changed_guest;
+    cached(other_guest, &no_mkfs, MaterializeLimits::default())
+        .expect_err("a changed guest must not hit the cache");
     let entries: Vec<_> = fs::read_dir(&cache)
         .unwrap()
         .map(|entry| entry.unwrap().path())

@@ -84,12 +84,34 @@ fn verify(key: &str, disk: &File, stored: &str) -> io::Result<()> {
     }
 }
 
+/// Hash a regular file that may not be a symlink, bound to its length.
+fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
+    let file: File = open(
+        path,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?
+    .into();
+    regular(&file, false)?;
+    let mut hash = Sha256::new();
+    hash.update(file.metadata()?.len().to_be_bytes());
+    io::copy(&mut &file, &mut hash)?;
+    Ok(hash.finalize().into())
+}
+
 impl CacheEntry {
+    /// Compute the key for one verified image.
+    ///
+    /// `guest_inputs` are the files that decide what the preparation guest
+    /// writes (kernel, initramfs, boot disk), in a fixed order chosen by the
+    /// caller. Their contents, not their paths, enter the key, so a changed
+    /// helper or kernel cannot reuse a disk built by the old one.
     pub(super) fn new(
         root: &Path,
         manifest_digest: &str,
         output_base: &Path,
         limits: crate::MaterializeLimits,
+        guest_inputs: &[&Path],
     ) -> io::Result<Self> {
         let _root = open(
             root,
@@ -107,7 +129,13 @@ impl CacheEntry {
         let mut base_hash = Sha256::new();
         io::copy(&mut &base, &mut base_hash)?;
         let mut hash = Sha256::new();
-        hash.update(b"nestlet-oci-cache\0linux/amd64\0modes-v2\0qcow2\0ext4\0metadata-size-v1\0");
+        hash.update(
+            b"nestlet-oci-cache\0key-v2\0linux/amd64\0modes-v2\0qcow2\0ext4\0metadata-size-v1\0",
+        );
+        hash.update((guest_inputs.len() as u64).to_be_bytes());
+        for input in guest_inputs {
+            hash.update(file_digest(input)?);
+        }
         hash.update((manifest_digest.len() as u64).to_be_bytes());
         hash.update(manifest_digest.as_bytes());
         hash.update(serde_json::to_vec(&limits).map_err(io::Error::other)?);
