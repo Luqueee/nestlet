@@ -80,10 +80,10 @@ struct InputDirectory {
 }
 
 impl InputDirectory {
-    fn new() -> io::Result<Self> {
+    fn new(parent: &Path) -> io::Result<Self> {
         let dir = tempfile::Builder::new()
-            .prefix("nestlet-oci-input-")
-            .tempdir()?;
+            .prefix(".nestlet-oci-input-")
+            .tempdir_in(parent)?;
         let handle = File::open(dir.path())?;
         Ok(Self {
             dir: Some(dir),
@@ -231,12 +231,78 @@ pub fn prepare_cached_guest_oci(
     prepare(config, request, true)
 }
 
+fn input_disk_size(bytes: u64, blobs: usize) -> Option<u64> {
+    (blobs as u64)
+        .checked_mul(16384)
+        .and_then(|n| bytes.checked_mul(2).and_then(|bytes| n.checked_add(bytes)))
+        .and_then(|n| n.checked_add(64 * 1024 * 1024))
+}
+
+fn input_size(layout: &Path, limits: InputLimits) -> Option<u64> {
+    let mut total = 0u64;
+    let files = ["oci-layout", "index.json"]
+        .into_iter()
+        .map(|name| Ok(layout.join(name)))
+        .chain(
+            fs::read_dir(layout.join("blobs/sha256"))
+                .ok()?
+                .map(|entry| entry.map(|e| e.path())),
+        );
+    for path in files {
+        let metadata = fs::symlink_metadata(path.ok()?).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        total = total.checked_add(metadata.len())?;
+        if total > limits.bytes {
+            return None;
+        }
+    }
+    Some(total)
+}
+
+fn check_input_space(available: u64, bytes: u64) -> io::Result<()> {
+    let required = bytes
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(64 * 1024 * 1024))
+        .ok_or_else(|| io::Error::other("input staging size overflow"))?;
+    if available < required {
+        return Err(io::Error::other(format!(
+            "insufficient space for OCI input staging: need {required} bytes, {available} bytes available; free space or lower input limits"
+        )));
+    }
+    Ok(())
+}
+
 fn prepare(
     config: WorkspaceConfig,
     request: GuestOciPreparation<'_>,
     cached: bool,
 ) -> Result<PathBuf, GuestOciError> {
-    let input = InputDirectory::new().map_err(|e| error(e, None))?;
+    let parent = if cached {
+        request.destination
+    } else {
+        request
+            .destination
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    };
+    let input = InputDirectory::new(parent).map_err(|e| error(e, None))?;
+    let space = rustix::fs::fstatvfs(&input.handle)
+        .map_err(io::Error::from)
+        .and_then(|stat| {
+            if let Some(bytes) = input_size(request.layout, request.input_limits) {
+                check_input_space(stat.f_bavail.saturating_mul(stat.f_frsize), bytes)?;
+            }
+            Ok(())
+        });
+    if let Err(e) = space {
+        return Err(discard_input(
+            format!("check OCI input staging space: {e}"),
+            input,
+        ));
+    }
     let staging = input.path().join("layout");
     let bytes = match crate::oci::input::stage(request.layout, &staging, request.input_limits) {
         Ok(bytes) => bytes,
@@ -255,11 +321,7 @@ fn prepare(
     } else {
         None
     };
-    let size = (request.input_limits.blobs as u64)
-        .checked_mul(16384)
-        .and_then(|n| bytes.checked_mul(2).and_then(|bytes| n.checked_add(bytes)))
-        .and_then(|n| n.checked_add(64 * 1024 * 1024));
-    let size = match size {
+    let size = match input_disk_size(bytes, request.input_limits.blobs) {
         Some(size) => size,
         None => return Err(discard_input("input disk size overflow", input)),
     };
