@@ -36,7 +36,13 @@ impl Driver for Gate {
         _: &Path,
         _: &Control,
         network: bool,
-    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+    ) -> Result<
+        (
+            std::sync::Arc<crate::control::GuestSession>,
+            Box<dyn Cleanup>,
+        ),
+        Completion,
+    > {
         if network {
             self.network_starts.fetch_add(1, Ordering::SeqCst);
         }

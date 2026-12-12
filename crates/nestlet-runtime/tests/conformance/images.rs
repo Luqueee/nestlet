@@ -1,9 +1,10 @@
 use crate::common::finish_network_test;
 use crate::harness::{Harness, executable, sha256};
+use nestlet_images::{InputLimits, MaterializeLimits, OciLimits};
 use nestlet_runtime::{
-    ExitStatus, GuestOciPreparation, Host, HostAssets, InputLimits, LogMode, MaterializeLimits,
-    NetworkConfig, OciLimits, ProcessOutcome, RunOptions, TcpForward, Workspace, WorkspaceConfig,
-    WorkspaceProcessRequest, prepare_cached_guest_oci, prepare_guest_oci,
+    ExitStatus, GuestOciPreparation, Host, HostAssets, LogMode, NetworkConfig, ProcessOutcome,
+    RunOptions, TcpForward, Workspace, WorkspaceConfig, WorkspaceProcessRequest,
+    prepare_cached_guest_oci, prepare_guest_oci,
 };
 use std::env;
 use std::fs;

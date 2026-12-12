@@ -5,13 +5,13 @@ fn dns_initialization_preserves_resolver_and_confines_etc() {
     use std::os::unix::fs::symlink;
     let root = std::env::temp_dir().join(format!("nestlet-dns-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
-    let request = v2::InitializeDnsRequest {
-        resolver: "192.0.2.53".into(),
+    let request = v3::ConfigureNetworkRequest {
+        workspace_dns_ipv4: "192.0.2.53".into(),
     };
     let resolver = dns_resolver(&request).unwrap();
     assert!(
-        dns_resolver(&v2::InitializeDnsRequest {
-            resolver: "::1".into()
+        dns_resolver(&v3::ConfigureNetworkRequest {
+            workspace_dns_ipv4: "::1".into()
         })
         .is_err()
     );

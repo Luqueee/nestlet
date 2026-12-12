@@ -58,11 +58,8 @@ fn copy(
     }
 }
 
-pub(crate) fn stage(
-    layout: &Path,
-    destination: &Path,
-    limits: InputLimits,
-) -> Result<u64, OciError> {
+/// Copy a local OCI layout into a new staging directory under the transfer limits.
+pub fn stage(layout: &Path, destination: &Path, limits: InputLimits) -> Result<u64, OciError> {
     let root = File::from(
         open(
             layout,
@@ -118,5 +115,5 @@ pub(crate) fn stage(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/oci_input.rs"]
+#[path = "../tests/unit/oci_input.rs"]
 mod tests;

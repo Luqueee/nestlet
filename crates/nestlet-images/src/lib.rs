@@ -1,7 +1,7 @@
 //! Local OCI layout verification and materialization.
 
-pub(crate) mod input;
-pub use input::InputLimits;
+mod input;
+pub use input::{InputLimits, stage};
 
 use std::{
     fmt,
@@ -477,8 +477,25 @@ fn metadata(
     Ok((blobs, manifest, config.rootfs, verified, total))
 }
 
-pub(crate) fn image_metadata(path: &Path) -> Result<VerifiedOci, OciError> {
-    metadata(path, OciLimits::default()).map(|(_, _, _, image, _)| image)
+/// Image configuration selected without verifying layer contents.
+///
+/// It cannot be used where a fully verified image is required:
+/// ```compile_fail
+/// fn require_verified(_: nestlet_images::VerifiedOci) {}
+/// fn use_metadata(metadata: nestlet_images::ImageMetadata) {
+///     require_verified(metadata);
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ImageMetadata {
+    pub config: serde_json::Value,
+}
+
+/// Read bounded image metadata for command defaults without verifying layers.
+pub fn image_metadata(path: &Path) -> Result<ImageMetadata, OciError> {
+    metadata(path, OciLimits::default()).map(|(_, _, _, image, _)| ImageMetadata {
+        config: image.config,
+    })
 }
 
 /// Verify a local OCI image layout for the controlled Linux/amd64 guest.

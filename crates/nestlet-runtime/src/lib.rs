@@ -7,7 +7,6 @@ mod guest_oci;
 mod host;
 mod host_grpc;
 mod lifecycle;
-mod oci;
 mod process;
 mod readiness;
 mod resources;
@@ -27,10 +26,6 @@ pub use nestlet_vmm::{
     Arch, Backend, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, DiskStore,
     ImageError, Machine, MachineResources, MachineSpec, NetworkConfig, Os, Platform, TcpForward,
     UserNetwork,
-};
-pub use oci::{
-    InputLimits, MaterializeLimits, OciError, OciLimits, VerifiedOci, materialize_oci_layout,
-    verify_oci_layout,
 };
 pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,

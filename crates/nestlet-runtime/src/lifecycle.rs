@@ -98,6 +98,7 @@ pub struct Workspace {
     cleaned: bool,
     endpoints: Vec<SocketAddrV4>,
     proxy: Option<ProxyConfig>,
+    platform: Platform,
     initialize_dns: Option<Ipv4Addr>,
 }
 
@@ -225,6 +226,7 @@ impl Workspace {
             cleaned: false,
             endpoints: Vec::new(),
             proxy: config.proxy,
+            platform: config.platform,
             initialize_dns: resolver,
         };
         let resources = workspace.resources.as_ref().unwrap();
@@ -345,7 +347,8 @@ impl Workspace {
             .control
             .take()
             .ok_or_else(|| io::Error::other("control channel unavailable"))?;
-        let mut worker = crate::control::GuestControl::spawn(stream, self.initialize_dns)?;
+        let mut worker =
+            crate::control::GuestControl::spawn(stream, self.platform, self.initialize_dns)?;
         let result = worker.wait_ready(timeout);
         self.guest_control = Some(worker);
         result
@@ -370,7 +373,7 @@ impl Workspace {
         crate::process::start_with_proxy(control, request, self.proxy.as_ref(), logs, timeout)
     }
 
-    /// Start an explicit process in the attached workspace disk using control v2.
+    /// Start an explicit process in the attached workspace disk using guest control.
     ///
     /// The image's environment, working directory and user are defaults. A
     /// timeout or lost observation leaves the start outcome uncertain.
@@ -393,11 +396,11 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn foreground_channel(&self) -> io::Result<tonic::transport::Channel> {
+    pub(crate) fn foreground_session(&self) -> io::Result<Arc<crate::control::GuestSession>> {
         self.guest_control
             .as_ref()
             .and_then(|control| control.connection.as_ref())
-            .map(|(channel, _)| channel.clone())
+            .cloned()
             .ok_or_else(|| io::Error::other("guest control is not enabled"))
     }
 

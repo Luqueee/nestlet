@@ -32,7 +32,13 @@ pub(super) trait Driver: Send + Sync + 'static {
         _layout: &Path,
         _control: &Control,
         _network: bool,
-    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+    ) -> Result<
+        (
+            std::sync::Arc<crate::control::GuestSession>,
+            Box<dyn Cleanup>,
+        ),
+        Completion,
+    > {
         Err(Completion {
             failure: Some(wire::FailureKind::WorkspaceStart),
             exit: None,

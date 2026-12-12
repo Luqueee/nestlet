@@ -1,5 +1,5 @@
 use super::*;
-use nestlet_protocol::v2 as guest;
+use nestlet_protocol::v3 as guest;
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
 
@@ -89,6 +89,10 @@ impl Service {
         let (tx, rx) = mpsc::channel(QUEUE);
         let tty = start.terminal.is_some();
         let network = start.network;
+        let workspace_proxy = start
+            .env
+            .keys()
+            .any(|key| crate::process::is_proxy_env(key));
         let terminal = start.terminal.map(|s| guest::TerminalSize {
             rows: s.rows,
             cols: s.cols,
@@ -189,7 +193,7 @@ impl Service {
         if cancelled {
             input_task.abort();
         }
-        let (channel, resource) = match prepared {
+        let (session, resource) = match prepared {
             Ok(Ok(value)) => value,
             Ok(Err(completion)) => {
                 input_task.abort();
@@ -228,9 +232,10 @@ impl Service {
             return;
         }
         let mut run = Box::pin(crate::foreground::run(
-            channel,
+            &session,
             rx,
             self.inner.foreground_guest_statistics,
+            workspace_proxy,
         ));
         let mut stream = loop {
             tokio::select! {

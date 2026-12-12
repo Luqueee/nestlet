@@ -88,7 +88,7 @@ fn launch(
     run(Command::new("sha256sum")
         .args(["-c", "SHA256SUMS"])
         .current_dir(&fixture));
-    assert!(fs::read_to_string(fixture.join("SHA256SUMS")).unwrap().lines().any(|line| line == "13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238  initramfs.cpio.gz"));
+    assert!(fs::read_to_string(fixture.join("SHA256SUMS")).unwrap().lines().any(|line| line == "1663975d9fe42fd57da7941477780103d96f19bd67ffde08c3d25ec36d75bd37  initramfs.cpio.gz"));
     println!("pinned control fixture: {}", fixture.display());
     let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
     let mut image = Command::new("bash");

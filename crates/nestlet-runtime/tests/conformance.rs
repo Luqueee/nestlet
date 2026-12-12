@@ -42,6 +42,38 @@ fn guest_ready_and_owned_cleanup() {
     );
 }
 
+#[test]
+#[ignore = "requires a real backend and a verified pre-v3 control fixture"]
+fn legacy_guest_control_rejected() {
+    use nestlet_runtime::{LogMode, ProcessRequest, Workspace};
+    use std::{io, time::Duration};
+
+    let harness = Harness::selected();
+    let fixture = harness.control_fixture();
+    let mut workspace = Workspace::start(harness.workspace(&fixture))
+        .expect("legacy guest must still report transport readiness");
+    let directory = workspace.directory().to_owned();
+    let error = workspace
+        .enable_control(Duration::from_secs(5))
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("nestlet.control.v3"), "{error}");
+    let result = workspace.spawn(
+        ProcessRequest {
+            argv: vec!["/process".into(), "context".into()],
+            cwd: "/".into(),
+            env: vec![],
+            use_proxy: false,
+        },
+        LogMode::Ignore,
+        Duration::from_secs(2),
+    );
+    assert!(matches!(result, Err(error) if error.to_string() == "guest control unavailable"));
+    workspace.stop().unwrap();
+    assert!(!workspace.is_running().unwrap());
+    assert!(!directory.exists());
+}
+
 macro_rules! guest_cases {
     ($($name:ident => $module:ident $tier:ident [$($capability:ident),*]),+ $(,)?) => {
         const GUEST_CASES: &[Case] = &[$(Case {

@@ -301,5 +301,5 @@ const fn request_len() -> u32 {
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/exec_observer.rs"]
+#[path = "../../../tests/unit/exec_observer.rs"]
 mod tests;

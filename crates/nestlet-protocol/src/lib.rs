@@ -1,14 +1,14 @@
 //! Internal, versioned guest control protocol; not a stable public API.
 
+// Transport framing has its own version, independent of the gRPC service.
 pub const READY: &[u8] = b"NESTLET_READY_V1\n";
 pub const TRANSITION: &[u8] = b"START_GRPC_V1";
-pub const VERSION: u32 = 1;
-pub const NEGOTIATE_PATH: &str = "/nestlet.control.v1.Control/Negotiate";
+pub const VERSION: u32 = 3;
 
-pub mod v1 {
-    tonic::include_proto!("nestlet.control.v1");
-}
-
-pub mod v2 {
-    tonic::include_proto!("nestlet.control.v2");
+#[allow(
+    clippy::result_large_err,
+    reason = "tonic fixes the generated RPC error type to Status"
+)]
+pub mod v3 {
+    tonic::include_proto!("nestlet.control.v3");
 }

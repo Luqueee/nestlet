@@ -592,5 +592,5 @@ fn settle(
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/oci_materialize.rs"]
+#[path = "../tests/unit/oci_materialize.rs"]
 mod tests;

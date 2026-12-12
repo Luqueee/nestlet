@@ -72,7 +72,12 @@ with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
 The [host proto](../../crates/nestlet-runtime/proto/workspaces.proto) defines
 `nestlet.host.v1.Workspaces`. The runtime build generates the server bindings
 and `nestlet.host.v1.bin` descriptor with the repository's pinned `protoc`.
-The guest agent still uses its separate control protocol.
+The guest agent uses the separate `nestlet.control.v3` protocol. Upgrade the
+host with a matching agent, initramfs and preparation helper; v1/v2 guests
+still report boot readiness but cannot enable control with a v3 host. Drain
+active workspaces before replacing the host. To roll back, restore the older
+host together with its matching guest assets. Existing cache entries stay
+immutable; changed guest asset bytes select a different cache key.
 
 Launch one host per session with `cargo run --locked -p nestlet-runtime
 --bin nestlet-host -- /absolute/path/to/host.json`. Its configuration is a
@@ -214,6 +219,10 @@ The [versioned control fixture](../../crates/nestlet-runtime/tests/fixtures/cont
 A successful transition is control readiness only; a transition is attempted once and subsequent calls return an error, not a connection-health result. The runtime owns its control worker and Tokio runtime; callers need not provide one. The synchronous transition can also be called from async code, but blocks that caller until completion or its deadline.
 
 ## Local OCI filesystem materialization
+
+The Rust OCI verification and materialization APIs and their limit types now
+come from `nestlet-images`. `nestlet-runtime` still owns `Host`, preparation
+VMs, workspace startup, and the prepared-disk cache.
 
 The unstable `nestlet-runtime` API can verify a local Linux/amd64 OCI layout
 and materialize its filesystem into a new directory without contacting a
@@ -436,7 +445,7 @@ the same Rust toolchain, locked dependencies and protoc described in the
 ```sh
 RUSTFLAGS='-C target-feature=+crt-static' rustup run 1.99.1 cargo build \
   --locked --offline --release --target x86_64-unknown-linux-gnu \
-  -p nestlet-runtime --bin nestlet-oci-prepare
+  -p nestlet-images --bin nestlet-oci-prepare
 ```
 
 The ignored smoke builds the documented local two-layer OCI fixture, appends

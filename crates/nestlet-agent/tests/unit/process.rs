@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::atomic::AtomicU64;
 
 pub(super) static SIGNALS: AtomicU64 = AtomicU64::new(0);
 
@@ -7,7 +8,7 @@ async fn terminal_has_foreground_group_and_ctrl_c() {
     let mut command = Command::new("/bin/cat");
     let master = terminal(
         &mut command,
-        &nestlet_protocol::v2::TerminalSize { rows: 24, cols: 80 },
+        &nestlet_protocol::v3::TerminalSize { rows: 24, cols: 80 },
     )
     .unwrap();
     let mut child = command.spawn().unwrap();
@@ -27,7 +28,7 @@ async fn terminal_has_foreground_group_and_ctrl_c() {
     assert_eq!(output, b"ready\r\n");
     resize(
         master.get_ref().as_raw_fd(),
-        &nestlet_protocol::v2::TerminalSize { rows: 33, cols: 99 },
+        &nestlet_protocol::v3::TerminalSize { rows: 33, cols: 99 },
     )
     .unwrap();
     let mut size: libc::winsize = unsafe { std::mem::zeroed() };
@@ -78,7 +79,7 @@ async fn captured_output_preserves_streams_and_exit() {
     }
     assert_eq!(stdout, b"out");
     assert_eq!(stderr, b"err");
-    assert!(matches!(exit, Some(v1::exited::Outcome::Code(7))));
+    assert!(matches!(exit, Some(v3::exited::Outcome::Code(7))));
 }
 
 #[tokio::test]
@@ -396,18 +397,27 @@ async fn inherited_pipe_reports_incomplete_output_with_bounded_drain() {
     std::fs::remove_dir(dir).unwrap();
 }
 
-fn request(argv: &[&str], cwd: &str) -> v1::StartRequest {
-    v1::StartRequest {
+fn request(argv: &[&str], cwd: &str) -> v3::StartRequest {
+    v3::StartRequest {
         argv: argv.iter().map(|arg| (*arg).into()).collect(),
-        cwd: cwd.into(),
+        cwd: Some(cwd.into()),
         env: vec![],
         ignore_output: false,
+        root: v3::ProcessRoot::Guest as i32,
+        user: None,
+        proxy_env: vec![],
     }
 }
 
 #[tokio::test]
 async fn invalid_context_is_a_start_error() {
     let processes = Arc::new(Processes::default());
+    let mut missing_cwd = request(&["/bin/true"], "/");
+    missing_cwd.cwd = None;
+    assert_eq!(
+        processes.start(missing_cwd).await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
     assert_eq!(
         processes.start(request(&[], "/")).await.unwrap_err().code(),
         tonic::Code::InvalidArgument
@@ -450,7 +460,7 @@ async fn ignored_output_and_signal_exit_are_distinct() {
     match events.recv().await.unwrap().unwrap().event.unwrap() {
         Event::Exited(exit) => assert_eq!(
             exit.outcome,
-            Some(v1::exited::Outcome::Signal(libc::SIGTERM))
+            Some(v3::exited::Outcome::Signal(libc::SIGTERM))
         ),
         other => panic!("unexpected {other:?}"),
     }
@@ -487,7 +497,7 @@ async fn normal_children_produce_correlated_binary_output_and_exit() {
             Event::Stdout(bytes) => out.extend(bytes),
             Event::Stderr(bytes) => err.extend(bytes),
             Event::Exited(exit) => {
-                assert_eq!(exit.outcome, Some(v1::exited::Outcome::Code(7)));
+                assert_eq!(exit.outcome, Some(v3::exited::Outcome::Code(7)));
                 break;
             }
             other => panic!("unexpected {other:?}"),
@@ -496,7 +506,7 @@ async fn normal_children_produce_correlated_binary_output_and_exit() {
     assert_eq!(out, [255, 0, b'a']);
     assert_eq!(err, b"err");
     match second.recv().await.unwrap().unwrap().event.unwrap() {
-        Event::Exited(exit) => assert_eq!(exit.outcome, Some(v1::exited::Outcome::Code(0))),
+        Event::Exited(exit) => assert_eq!(exit.outcome, Some(v3::exited::Outcome::Code(0))),
         other => panic!("unexpected {other:?}"),
     }
 }

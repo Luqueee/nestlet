@@ -4,7 +4,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::Path;
 use std::sync::Mutex;
 
-use nestlet_protocol::v2;
+use nestlet_protocol::v3;
 
 const MOUNT: &str = "/run/nestlet-workspace";
 const ROOT: &str = "/run/nestlet-workspace/rootfs";
@@ -13,7 +13,7 @@ const METADATA_SIZE_LIMIT: u64 = 20;
 static MOUNTED: Mutex<bool> = Mutex::new(false);
 
 pub(crate) struct WorkspaceContext {
-    pub(crate) request: nestlet_protocol::v1::StartRequest,
+    pub(crate) request: nestlet_protocol::v3::StartRequest,
     pub(crate) root: CString,
     pub(crate) uid: u32,
     pub(crate) gid: u32,
@@ -87,9 +87,11 @@ fn mount_workspace() -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn dns_resolver(request: &v2::InitializeDnsRequest) -> io::Result<std::net::Ipv4Addr> {
+pub(crate) fn dns_resolver(
+    request: &v3::ConfigureNetworkRequest,
+) -> io::Result<std::net::Ipv4Addr> {
     request
-        .resolver
+        .workspace_dns_ipv4
         .parse()
         .map_err(|_| invalid("invalid IPv4 resolver"))
 }
@@ -316,8 +318,8 @@ fn identity(user: &str) -> io::Result<(u32, u32, Vec<u32>)> {
     Ok((uid, gid, groups))
 }
 
-pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext> {
-    if request.root != v2::ProcessRoot::Workspace as i32 {
+pub(crate) fn prepare(request: v3::StartRequest) -> io::Result<WorkspaceContext> {
+    if request.root != v3::ProcessRoot::Workspace as i32 {
         return Err(invalid("workspace root required"));
     }
     if request.argv.is_empty() || request.argv[0].is_empty() {
@@ -342,7 +344,7 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
     let metadata: serde_json::Value =
         serde_json::from_slice(&metadata).map_err(|e| invalid(e.to_string()))?;
     let image = &metadata["config"]["config"];
-    let mut env = Vec::<nestlet_protocol::v1::Env>::new();
+    let mut env = Vec::<nestlet_protocol::v3::Env>::new();
     if let Some(value) = image.get("Env").filter(|v| !v.is_null()) {
         let values = value
             .as_array()
@@ -358,7 +360,7 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
                 return Err(invalid("invalid image environment entry"));
             }
             env.retain(|entry| entry.key != key);
-            env.push(nestlet_protocol::v1::Env {
+            env.push(nestlet_protocol::v3::Env {
                 key: key.into(),
                 value: value.into(),
             });
@@ -377,7 +379,7 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
             .iter()
             .any(|entry| entry.key.eq_ignore_ascii_case(&value.key))
         {
-            env.push(nestlet_protocol::v1::Env {
+            env.push(nestlet_protocol::v3::Env {
                 key: value.key,
                 value: value.value,
             });
@@ -400,7 +402,7 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
             return Err(invalid("invalid environment entry"));
         }
         env.retain(|entry| entry.key != value.key);
-        env.push(nestlet_protocol::v1::Env {
+        env.push(nestlet_protocol::v3::Env {
             key: value.key,
             value: value.value,
         });
@@ -426,11 +428,14 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
     let user = request.user.unwrap_or_else(|| image_user.to_owned());
     let (uid, gid, groups) = identity(&user)?;
     Ok(WorkspaceContext {
-        request: nestlet_protocol::v1::StartRequest {
+        request: nestlet_protocol::v3::StartRequest {
             argv: request.argv,
-            cwd,
+            cwd: Some(cwd),
             env,
             ignore_output: request.ignore_output,
+            root: v3::ProcessRoot::Workspace as i32,
+            user: None,
+            proxy_env: Vec::new(),
         },
         root: CString::new(ROOT).unwrap(),
         uid,
@@ -440,5 +445,5 @@ pub(crate) fn prepare(request: v2::StartRequest) -> io::Result<WorkspaceContext>
 }
 
 #[cfg(test)]
-#[path = "../tests/unit/workspace.rs"]
+#[path = "../../../tests/unit/workspace.rs"]
 mod tests;

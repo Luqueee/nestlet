@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{ExitStatus, LogMode, ProcessOutcome, ProcessRequest};
 use crate::control::GuestControl;
-use nestlet_protocol::v1::{
+use nestlet_protocol::v3::{
     self,
     control_server::{Control, ControlServer},
     process_event::Event,
@@ -16,10 +16,10 @@ use tokio_stream::StreamExt;
 use tonic::{Request, Response, Status};
 
 const TIMEOUT: Duration = Duration::from_secs(3);
-type Sender = tokio::sync::mpsc::Sender<Result<v1::ProcessEvent, Status>>;
+type Sender = tokio::sync::mpsc::Sender<Result<v3::ProcessEvent, Status>>;
 #[derive(Default)]
 struct Fake {
-    calls: Mutex<Vec<v1::StartRequest>>,
+    calls: Mutex<Vec<v3::StartRequest>>,
     running: Mutex<HashMap<u64, Sender>>,
     stopped: Mutex<Vec<u64>>,
     slow_stop: Mutex<Vec<u64>>,
@@ -29,9 +29,10 @@ struct Fake {
     stalled_events: std::sync::atomic::AtomicUsize,
     cancelled_events: std::sync::atomic::AtomicUsize,
     next: std::sync::atomic::AtomicU64,
+    negotiations: std::sync::atomic::AtomicUsize,
 }
-fn event(event: Event) -> v1::ProcessEvent {
-    v1::ProcessEvent { event: Some(event) }
+fn event(event: Event) -> v3::ProcessEvent {
+    v3::ProcessEvent { event: Some(event) }
 }
 struct HeaderCancellation(Arc<Fake>);
 impl Drop for HeaderCancellation {
@@ -41,26 +42,78 @@ impl Drop for HeaderCancellation {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
-struct TestControl(Arc<Fake>);
+struct TestControl(Arc<Fake>, &'static [v3::Capability]);
 #[tonic::async_trait]
 impl Control for TestControl {
-    type StartStream = tokio_stream::wrappers::ReceiverStream<Result<v1::ProcessEvent, Status>>;
+    type StartStream = tokio_stream::wrappers::ReceiverStream<Result<v3::ProcessEvent, Status>>;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: Request<tonic::Streaming<v3::RunInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        panic!("no foreground execution expected")
+    }
+
+    async fn configure_network(
+        &self,
+        _: Request<v3::ConfigureNetworkRequest>,
+    ) -> Result<Response<v3::ConfigureNetworkResponse>, Status> {
+        panic!("no DNS configuration expected")
+    }
     async fn negotiate(
         &self,
-        _: Request<v1::NegotiateRequest>,
-    ) -> Result<Response<v1::NegotiateResponse>, Status> {
-        Ok(Response::new(v1::NegotiateResponse {
+        request: Request<v3::NegotiateRequest>,
+    ) -> Result<Response<v3::NegotiateResponse>, Status> {
+        assert_eq!(request.into_inner().version, nestlet_protocol::VERSION);
+        self.0
+            .negotiations
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Response::new(v3::NegotiateResponse {
             version: nestlet_protocol::VERSION,
+            platform: Some(v3::Platform {
+                os: v3::Os::Linux as i32,
+                arch: v3::Arch::Amd64 as i32,
+            }),
+            capabilities: self.1.iter().map(|cap| *cap as i32).collect(),
         }))
     }
     async fn start(
         &self,
-        request: Request<v1::StartRequest>,
+        request: Request<v3::StartRequest>,
     ) -> Result<Response<Self::StartStream>, Status> {
         let request = request.into_inner();
         let command = request.argv[0].clone();
         let secret = "useful diagnostic: unique-password :end".to_string();
+        let root = request.root;
         self.0.calls.lock().unwrap().push(request);
+        if root == v3::ProcessRoot::Workspace as i32 {
+            if command == "uncertain" {
+                return Err(Status::unavailable("workload exec uncertain"));
+            }
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            match command.as_str() {
+                "eof" => {}
+                "no-event" => {
+                    tokio::spawn(async move { tx.closed().await });
+                }
+                "success" => {
+                    tx.send(Ok(event(Event::Started(v3::Started { id: 1 }))))
+                        .await
+                        .unwrap();
+                    tx.send(Ok(event(Event::Exited(v3::Exited {
+                        outcome: Some(v3::exited::Outcome::Code(0)),
+                    }))))
+                    .await
+                    .unwrap();
+                }
+                other => panic!("unexpected workspace command {other}"),
+            }
+            return Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+                rx,
+            )));
+        }
+        assert_eq!(root, v3::ProcessRoot::Guest as i32);
         if command == "secret-rejection" {
             return Err(Status::invalid_argument(secret));
         }
@@ -122,7 +175,7 @@ impl Control for TestControl {
             self.0.slow_stop.lock().unwrap().push(id);
         }
         let (tx, rx) = tokio::sync::mpsc::channel(8);
-        tx.send(Ok(event(Event::Started(v1::Started { id }))))
+        tx.send(Ok(event(Event::Started(v3::Started { id }))))
             .await
             .unwrap();
         match command.as_str() {
@@ -136,8 +189,8 @@ impl Control for TestControl {
                 tx.send(Ok(event(Event::Stdout(vec![0x82, 0xac]))))
                     .await
                     .unwrap();
-                tx.send(Ok(event(Event::Exited(v1::Exited {
-                    outcome: Some(v1::exited::Outcome::Code(7)),
+                tx.send(Ok(event(Event::Exited(v3::Exited {
+                    outcome: Some(v3::exited::Outcome::Code(7)),
                 }))))
                 .await
                 .unwrap();
@@ -168,8 +221,8 @@ impl Control for TestControl {
     }
     async fn stop(
         &self,
-        request: Request<v1::StopRequest>,
-    ) -> Result<Response<v1::StopResponse>, Status> {
+        request: Request<v3::StopRequest>,
+    ) -> Result<Response<v3::StopResponse>, Status> {
         let id = request.into_inner().id;
         if let Some(secret) = self.0.secret_stops.lock().unwrap().remove(&id) {
             return Err(Status::internal(secret));
@@ -182,13 +235,13 @@ impl Control for TestControl {
         let sender = self.0.running.lock().unwrap().remove(&id);
         if let Some(tx) = sender {
             let _ = tx
-                .send(Ok(event(Event::Exited(v1::Exited {
-                    outcome: Some(v1::exited::Outcome::Signal(15)),
+                .send(Ok(event(Event::Exited(v3::Exited {
+                    outcome: Some(v3::exited::Outcome::Signal(15)),
                 }))))
                 .await;
-            Ok(Response::new(v1::StopResponse { confirmed: true }))
+            Ok(Response::new(v3::StopResponse { confirmed: true }))
         } else {
-            Ok(Response::new(v1::StopResponse { confirmed: false }))
+            Ok(Response::new(v3::StopResponse { confirmed: false }))
         }
     }
 }
@@ -200,11 +253,11 @@ fn setup() -> (
         tokio::sync::oneshot::Sender<()>,
     ),
 ) {
-    setup_with_workspace(false)
+    setup_with_capabilities(&[])
 }
 
-fn setup_with_workspace(
-    workspace: bool,
+fn setup_with_capabilities(
+    capabilities: &'static [v3::Capability],
 ) -> (
     GuestControl,
     Arc<Fake>,
@@ -231,17 +284,14 @@ fn setup_with_workspace(
             let incoming =
                 tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
             let _ = tonic::transport::Server::builder()
-                .add_service(ControlServer::new(TestControl(server)))
-                .add_optional_service(workspace.then(|| {
-                    nestlet_protocol::v2::control_server::ControlServer::new(WorkspaceControl)
-                }))
+                .add_service(ControlServer::new(TestControl(server, capabilities)))
                 .serve_with_incoming_shutdown(incoming, async {
                     let _ = stop_rx.await;
                 })
                 .await;
         });
     });
-    let mut control = GuestControl::spawn(host, None).unwrap();
+    let mut control = GuestControl::spawn(host, crate::Platform::LINUX_X86_64, None).unwrap();
     control.wait_ready(TIMEOUT).unwrap();
     (control, fake, (thread, stop_tx))
 }
@@ -265,90 +315,9 @@ fn finish(
     let _ = thread.1.send(());
     thread.0.join().unwrap();
 }
-struct WorkspaceControl;
-
-#[tonic::async_trait]
-impl nestlet_protocol::v2::control_server::Control for WorkspaceControl {
-    type StartStream =
-        tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
-    type RunStream = Self::StartStream;
-
-    async fn run(
-        &self,
-        _: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
-    ) -> Result<Response<Self::RunStream>, Status> {
-        Err(Status::unimplemented("foreground execution"))
-    }
-
-    async fn negotiate(
-        &self,
-        _: Request<nestlet_protocol::v2::NegotiateRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
-        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
-            version: 2,
-            proxy_env: true,
-            initialize_dns: true,
-            foreground: false,
-            guest_statistics: false,
-        }))
-    }
-
-    async fn initialize_dns(
-        &self,
-        _: Request<nestlet_protocol::v2::InitializeDnsRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
-        Ok(Response::new(
-            nestlet_protocol::v2::InitializeDnsResponse {},
-        ))
-    }
-
-    async fn start(
-        &self,
-        request: Request<nestlet_protocol::v2::StartRequest>,
-    ) -> Result<Response<Self::StartStream>, Status> {
-        use nestlet_protocol::v2::{self, process_event::Event};
-        let command = request.into_inner().argv.remove(0);
-        if command == "uncertain" {
-            return Err(Status::unavailable("workload exec uncertain"));
-        }
-        let (tx, rx) = tokio::sync::mpsc::channel(2);
-        match command.as_str() {
-            "eof" => {}
-            "no-event" => {
-                tokio::spawn(async move { tx.closed().await });
-            }
-            "success" => {
-                tx.send(Ok(v2::ProcessEvent {
-                    event: Some(Event::Started(v2::Started { id: 1 })),
-                }))
-                .await
-                .unwrap();
-                tx.send(Ok(v2::ProcessEvent {
-                    event: Some(Event::Exited(v2::Exited {
-                        outcome: Some(v2::exited::Outcome::Code(0)),
-                    })),
-                }))
-                .await
-                .unwrap();
-            }
-            other => panic!("unexpected command {other}"),
-        }
-        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
-            rx,
-        )))
-    }
-
-    async fn stop(
-        &self,
-        _: Request<nestlet_protocol::v2::StopRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
-        panic!("no stop is expected for an unacknowledged or exited process")
-    }
-}
-
 #[test]
-fn workspace_start_requires_a_v2_started_acknowledgement() {
-    let (control, fake, thread) = setup_with_workspace(true);
+fn workspace_start_requires_a_started_acknowledgement() {
+    let (control, fake, thread) = setup_with_capabilities(&[v3::Capability::WorkspaceRoot]);
     let start = |command: &str, timeout| {
         super::start_workspace_with_proxy(
             &control,
@@ -377,94 +346,28 @@ fn workspace_start_requires_a_v2_started_acknowledgement() {
             ProcessOutcome::Exited(ExitStatus::Code(0))
         );
     }
-    assert!(fake.calls.lock().unwrap().is_empty());
+    let guest = super::start(&control, request("bytes"), LogMode::Ignore, TIMEOUT).unwrap();
+    assert_eq!(guest.wait(), ProcessOutcome::Exited(ExitStatus::Code(7)));
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.len(), 7);
+    assert!(
+        calls[..6]
+            .iter()
+            .all(|call| call.root == v3::ProcessRoot::Workspace as i32)
+    );
+    assert_eq!(calls[6].root, v3::ProcessRoot::Guest as i32);
+    assert_eq!(
+        fake.negotiations.load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
     assert!(fake.stopped.lock().unwrap().is_empty());
+    drop(calls);
     finish(control, thread);
 }
 
-struct OldWorkspaceControl(Arc<std::sync::atomic::AtomicUsize>);
-
-#[tonic::async_trait]
-impl nestlet_protocol::v2::control_server::Control for OldWorkspaceControl {
-    type StartStream =
-        tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
-    type RunStream = Self::StartStream;
-
-    async fn run(
-        &self,
-        _: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
-    ) -> Result<Response<Self::RunStream>, Status> {
-        Err(Status::unimplemented("foreground execution"))
-    }
-
-    async fn negotiate(
-        &self,
-        _: Request<nestlet_protocol::v2::NegotiateRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
-        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
-            version: 2,
-            proxy_env: false,
-            initialize_dns: false,
-            foreground: false,
-            guest_statistics: false,
-        }))
-    }
-
-    async fn initialize_dns(
-        &self,
-        _: Request<nestlet_protocol::v2::InitializeDnsRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
-        Err(Status::unimplemented("DNS"))
-    }
-
-    async fn start(
-        &self,
-        _: Request<nestlet_protocol::v2::StartRequest>,
-    ) -> Result<Response<Self::StartStream>, Status> {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Err(Status::internal("unexpected start"))
-    }
-
-    async fn stop(
-        &self,
-        _: Request<nestlet_protocol::v2::StopRequest>,
-    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
-        Err(Status::internal("unexpected stop"))
-    }
-}
-
 #[test]
-fn old_v2_guest_rejects_proxy_defaults_before_start() {
-    let (host, guest) = UnixStream::pair().unwrap();
-    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
-    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let count = starts.clone();
-    let fake = Arc::new(Fake::default());
-    let thread = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async move {
-            guest.set_nonblocking(true).unwrap();
-            let mut guest = tokio::net::UnixStream::from_std(guest).unwrap();
-            let mut transition = [0; nestlet_protocol::TRANSITION.len()];
-            guest.read_exact(&mut transition).await.unwrap();
-            let incoming =
-                tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
-            let _ = tonic::transport::Server::builder()
-                .add_service(ControlServer::new(TestControl(fake)))
-                .add_service(nestlet_protocol::v2::control_server::ControlServer::new(
-                    OldWorkspaceControl(count),
-                ))
-                .serve_with_incoming_shutdown(incoming, async {
-                    let _ = stop_rx.await;
-                })
-                .await;
-        });
-    });
-    let mut control = GuestControl::spawn(host, None).unwrap();
-    control.wait_ready(TIMEOUT).unwrap();
+fn v3_guest_without_workspace_proxy_capability_rejects_proxy_before_start() {
+    let (control, fake, thread) = setup_with_capabilities(&[v3::Capability::WorkspaceRoot]);
     let proxy = crate::ProxyConfig {
         http: Some("automatic".into()),
         https: None,
@@ -485,12 +388,12 @@ fn old_v2_guest_rejects_proxy_defaults_before_start() {
     );
     let error = match result {
         Err(error) => error,
-        Ok(_) => panic!("old v2 guest accepted proxy defaults"),
+        Ok(_) => panic!("guest accepted proxy defaults without the capability"),
     };
     assert!(
         error
             .to_string()
-            .contains("start rejected: FailedPrecondition"),
+            .contains("start rejected: guest does not support workspace proxy defaults"),
         "{error}"
     );
     let explicit = super::start_workspace_with_proxy(
@@ -507,14 +410,14 @@ fn old_v2_guest_rejects_proxy_defaults_before_start() {
         TIMEOUT,
     );
     assert!(
-        matches!(explicit, Err(error) if error.to_string().contains("start rejected: FailedPrecondition"))
+        matches!(explicit, Err(error) if error.to_string().contains("start rejected: guest does not support workspace proxy defaults"))
     );
-    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
-    finish(control, (thread, stop_tx));
+    assert!(fake.calls.lock().unwrap().is_empty());
+    finish(control, thread);
 }
 
 #[test]
-fn workspace_request_rejects_v1_only_guest_without_starting_process() {
+fn workspace_request_requires_workspace_capability_before_start() {
     let (control, fake, thread) = setup();
     let result = super::start_workspace_with_proxy(
         &control,
@@ -531,7 +434,7 @@ fn workspace_request_rejects_v1_only_guest_without_starting_process() {
     );
     let error = match result {
         Err(error) => error,
-        Ok(_) => panic!("v1 guest accepted workspace request"),
+        Ok(_) => panic!("guest accepted workspace request without the capability"),
     };
     assert!(
         error
@@ -853,7 +756,7 @@ fn callbacks_preserve_first_binary_bytes_and_explicit_context() {
     assert_eq!(*err.lock().unwrap(), [0, 0xfe]);
     let calls = fake.calls.lock().unwrap();
     assert_eq!(calls[0].argv, ["bytes", "arg"]);
-    assert_eq!(calls[0].cwd, "/work");
+    assert_eq!(calls[0].cwd.as_deref(), Some("/work"));
     assert_eq!(calls[0].env[0].key, "K");
     assert_eq!(calls[0].env[0].value, "V");
     assert!(!calls[0].ignore_output);

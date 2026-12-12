@@ -4,7 +4,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use nestlet_runtime::{
+use nestlet_images::{
     InputLimits, MaterializeLimits, OciError, OciLimits, materialize_oci_layout, verify_oci_layout,
 };
 use serde_json::{Value, json};
@@ -86,7 +86,7 @@ impl Fixture {
             .join("blobs/sha256")
             .join(digest.strip_prefix("sha256:").unwrap())
     }
-    fn verify(&self) -> Result<nestlet_runtime::VerifiedOci, OciError> {
+    fn verify(&self) -> Result<nestlet_images::VerifiedOci, OciError> {
         verify_oci_layout(&self.path, OciLimits::default())
     }
 }
@@ -966,7 +966,7 @@ fn materialize(
     f: &Fixture,
     output: &Path,
     limits: MaterializeLimits,
-) -> Result<nestlet_runtime::VerifiedOci, OciError> {
+) -> Result<nestlet_images::VerifiedOci, OciError> {
     materialize_oci_layout(&f.path, output, OciLimits::default(), limits)
 }
 fn assert_no_staging(f: &Fixture, output: &Path) {

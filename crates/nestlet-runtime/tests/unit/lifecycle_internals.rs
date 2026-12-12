@@ -50,6 +50,7 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        platform: Platform::LINUX_X86_64,
         initialize_dns: None,
     };
     for _ in 0..2 {
@@ -90,6 +91,7 @@ fn stop_retries_after_replaced_directory_is_restored() {
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        platform: Platform::LINUX_X86_64,
         initialize_dns: None,
     };
 
@@ -105,33 +107,54 @@ fn stop_retries_after_replaced_directory_is_restored() {
 struct TestControl;
 
 #[tonic::async_trait]
-impl nestlet_protocol::v1::control_server::Control for TestControl {
+impl nestlet_protocol::v3::control_server::Control for TestControl {
     type StartStream = tokio_stream::wrappers::ReceiverStream<
-        Result<nestlet_protocol::v1::ProcessEvent, tonic::Status>,
+        Result<nestlet_protocol::v3::ProcessEvent, tonic::Status>,
     >;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: tonic::Request<tonic::Streaming<nestlet_protocol::v3::RunInput>>,
+    ) -> Result<tonic::Response<Self::RunStream>, tonic::Status> {
+        Err(tonic::Status::unimplemented("foreground"))
+    }
+
+    async fn configure_network(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ConfigureNetworkRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::ConfigureNetworkResponse>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented("DNS"))
+    }
 
     async fn start(
         &self,
-        _: tonic::Request<nestlet_protocol::v1::StartRequest>,
+        _: tonic::Request<nestlet_protocol::v3::StartRequest>,
     ) -> Result<tonic::Response<Self::StartStream>, tonic::Status> {
         Err(tonic::Status::unimplemented("processes"))
     }
 
     async fn stop(
         &self,
-        _: tonic::Request<nestlet_protocol::v1::StopRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v1::StopResponse>, tonic::Status> {
+        _: tonic::Request<nestlet_protocol::v3::StopRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::StopResponse>, tonic::Status> {
         Err(tonic::Status::unimplemented("processes"))
     }
 
     async fn negotiate(
         &self,
-        request: tonic::Request<nestlet_protocol::v1::NegotiateRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v1::NegotiateResponse>, tonic::Status> {
+        request: tonic::Request<nestlet_protocol::v3::NegotiateRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::NegotiateResponse>, tonic::Status> {
         assert_eq!(request.into_inner().version, nestlet_protocol::VERSION);
         Ok(tonic::Response::new(
-            nestlet_protocol::v1::NegotiateResponse {
+            nestlet_protocol::v3::NegotiateResponse {
                 version: nestlet_protocol::VERSION,
+                platform: Some(nestlet_protocol::v3::Platform {
+                    os: nestlet_protocol::v3::Os::Linux as i32,
+                    arch: nestlet_protocol::v3::Arch::Amd64 as i32,
+                }),
+                capabilities: vec![],
             },
         ))
     }
@@ -159,7 +182,7 @@ fn transition_in_caller_context() {
             let incoming =
                 tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
             let server = tonic::transport::Server::builder()
-                .add_service(nestlet_protocol::v1::control_server::ControlServer::new(
+                .add_service(nestlet_protocol::v3::control_server::ControlServer::new(
                     TestControl,
                 ))
                 .serve_with_incoming(incoming);
@@ -183,6 +206,7 @@ fn transition_in_caller_context() {
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        platform: Platform::LINUX_X86_64,
         initialize_dns: None,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
@@ -228,6 +252,7 @@ fn control_deadline_consumes_readiness_only_channel() {
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
+        platform: Platform::LINUX_X86_64,
         initialize_dns: None,
     };
     let error = workspace

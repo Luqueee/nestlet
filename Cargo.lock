@@ -596,6 +596,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nestlet-images"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
+ "zstd",
+]
+
+[[package]]
 name = "nestlet-protocol"
 version = "0.1.0"
 dependencies = [
@@ -608,9 +622,9 @@ dependencies = [
 name = "nestlet-runtime"
 version = "0.1.0"
 dependencies = [
- "flate2",
  "hyper-util",
  "libc",
+ "nestlet-images",
  "nestlet-protocol",
  "nestlet-vmm",
  "prost",
@@ -618,14 +632,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tar",
  "tempfile",
  "tokio",
  "tokio-stream",
  "tonic",
  "tonic-build",
  "tower 0.5.3",
- "zstd",
 ]
 
 [[package]]

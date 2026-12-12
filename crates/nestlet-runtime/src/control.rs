@@ -1,31 +1,50 @@
 use std::io;
+use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
+use crate::Platform;
 use hyper_util::rt::TokioIo;
 use nestlet_protocol::{
-    NEGOTIATE_PATH, TRANSITION,
-    v1::{NegotiateRequest, NegotiateResponse},
+    TRANSITION, VERSION,
+    v3::{
+        Arch, Capability, ConfigureNetworkRequest, NegotiateRequest, Os,
+        control_client::ControlClient,
+    },
 };
 use tokio::io::AsyncWriteExt;
 use tonic::transport::{Channel, Endpoint};
+
+#[derive(Debug)]
+pub(crate) struct GuestSession {
+    pub(crate) channel: Channel,
+    pub(crate) runtime: tokio::runtime::Handle,
+    capabilities: Vec<i32>,
+}
+
+impl GuestSession {
+    pub(crate) fn supports(&self, capability: Capability) -> bool {
+        self.capabilities.contains(&(capability as i32))
+    }
+}
 
 /// Owns the runtime and transport on a dedicated thread, independent of callers.
 #[derive(Debug)]
 pub(crate) struct GuestControl {
     cancel: Option<tokio::sync::oneshot::Sender<()>>,
-    ready: mpsc::Receiver<io::Result<(Channel, tokio::runtime::Handle)>>,
+    ready: mpsc::Receiver<io::Result<Arc<GuestSession>>>,
     done: mpsc::Receiver<()>,
     finished: bool,
-    pub(crate) connection: Option<(Channel, tokio::runtime::Handle)>,
+    pub(crate) connection: Option<Arc<GuestSession>>,
     pub(crate) processes: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl GuestControl {
     pub(crate) fn spawn(
         stream: UnixStream,
-        initialize_dns: Option<std::net::Ipv4Addr>,
+        platform: Platform,
+        initialize_dns: Option<Ipv4Addr>,
     ) -> io::Result<Self> {
         let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
         let (ready_tx, ready) = mpsc::channel();
@@ -40,20 +59,17 @@ impl GuestControl {
                     Ok(runtime) => runtime.block_on(async move {
                         let result = tokio::select! {
                             result = async {
-                                let channel = connect(stream, nestlet_protocol::VERSION).await?;
+                                let session = connect(stream, platform).await?;
                                 if let Some(resolver) = initialize_dns {
-                                    initialize_workspace_dns(channel.clone(), resolver).await?;
+                                    initialize_workspace_dns(&session, resolver).await?;
                                 }
-                                Ok(channel)
+                                Ok(session)
                             } => result,
                             _ = &mut cancelled => return,
                         };
                         match result {
-                            Ok(channel) => {
-                                if ready_tx
-                                    .send(Ok((channel, tokio::runtime::Handle::current())))
-                                    .is_ok()
-                                {
+                            Ok(session) => {
+                                if ready_tx.send(Ok(Arc::new(session))).is_ok() {
                                     let _ = cancelled.await;
                                 }
                             }
@@ -124,45 +140,22 @@ impl GuestControl {
     }
 }
 
-async fn initialize_workspace_dns(
-    channel: Channel,
-    resolver: std::net::Ipv4Addr,
-) -> io::Result<()> {
-    let mut client = tonic::client::Grpc::new(channel);
-    client.ready().await.map_err(io::Error::other)?;
-    let response: tonic::Response<nestlet_protocol::v2::NegotiateResponse> = client
-        .unary(
-            tonic::Request::new(nestlet_protocol::v2::NegotiateRequest { version: 2 }),
-            tonic::codegen::http::uri::PathAndQuery::from_static(
-                "/nestlet.control.v2.Control/Negotiate",
-            ),
-            tonic::codec::ProstCodec::default(),
-        )
-        .await
-        .map_err(io::Error::other)?;
-    let response = response.into_inner();
-    if response.version != 2 || !response.initialize_dns {
+async fn initialize_workspace_dns(session: &GuestSession, resolver: Ipv4Addr) -> io::Result<()> {
+    if !session.supports(Capability::WorkspaceDns) {
         return Err(io::Error::other(
             "guest does not support workspace DNS initialization",
         ));
     }
-    client.ready().await.map_err(io::Error::other)?;
-    let _: tonic::Response<nestlet_protocol::v2::InitializeDnsResponse> = client
-        .unary(
-            tonic::Request::new(nestlet_protocol::v2::InitializeDnsRequest {
-                resolver: resolver.to_string(),
-            }),
-            tonic::codegen::http::uri::PathAndQuery::from_static(
-                "/nestlet.control.v2.Control/InitializeDns",
-            ),
-            tonic::codec::ProstCodec::default(),
-        )
+    ControlClient::new(session.channel.clone())
+        .configure_network(ConfigureNetworkRequest {
+            workspace_dns_ipv4: resolver.to_string(),
+        })
         .await
         .map_err(io::Error::other)?;
     Ok(())
 }
 
-pub(crate) async fn connect(stream: UnixStream, version: u32) -> io::Result<Channel> {
+pub(crate) async fn connect(stream: UnixStream, expected: Platform) -> io::Result<GuestSession> {
     stream.set_nonblocking(true)?;
     let mut stream = tokio::net::UnixStream::from_std(stream)?;
     stream.write_all(TRANSITION).await?;
@@ -179,24 +172,58 @@ pub(crate) async fn connect(stream: UnixStream, version: u32) -> io::Result<Chan
         }))
         .await
         .map_err(io::Error::other)?;
-    let mut client = tonic::client::Grpc::new(channel.clone());
-    client.ready().await.map_err(io::Error::other)?;
-    let response: tonic::Response<NegotiateResponse> = client
-        .unary(
-            tonic::Request::new(NegotiateRequest { version }),
-            tonic::codegen::http::uri::PathAndQuery::from_static(NEGOTIATE_PATH),
-            tonic::codec::ProstCodec::default(),
-        )
+    let response = ControlClient::new(channel.clone())
+        .negotiate(NegotiateRequest { version: VERSION })
         .await
-        .map_err(io::Error::other)?;
-    let response = response.into_inner();
-    if response.version != version {
+        .map_err(|status| {
+            if matches!(
+                status.code(),
+                tonic::Code::Unimplemented
+                    | tonic::Code::NotFound
+                    | tonic::Code::FailedPrecondition
+            ) {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "guest does not support nestlet.control.v3; rebuild the control fixture",
+                )
+            } else {
+                io::Error::other(status)
+            }
+        })?
+        .into_inner();
+    if response.version != VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "guest control version mismatch",
+            format!(
+                "guest control version mismatch: expected {VERSION}, got {}",
+                response.version
+            ),
         ));
     }
-    Ok(channel)
+    let platform = response.platform.and_then(|platform| {
+        match (Os::try_from(platform.os), Arch::try_from(platform.arch)) {
+            (Ok(Os::Linux), Ok(Arch::Amd64)) => Some(Platform::LINUX_X86_64),
+            (Ok(Os::Linux), Ok(Arch::Arm64)) => Some(Platform::LINUX_AARCH64),
+            _ => None,
+        }
+    });
+    if platform != Some(expected) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "guest control platform mismatch: expected {expected}, got {}",
+                platform.map_or_else(
+                    || "missing or unknown platform".into(),
+                    |platform| platform.to_string()
+                )
+            ),
+        ));
+    }
+    Ok(GuestSession {
+        channel,
+        runtime: tokio::runtime::Handle::current(),
+        capabilities: response.capabilities,
+    })
 }
 
 #[cfg(test)]

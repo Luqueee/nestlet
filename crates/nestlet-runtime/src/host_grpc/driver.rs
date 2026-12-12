@@ -22,7 +22,13 @@ impl Driver for RuntimeDriver {
         layout: &Path,
         control: &Control,
         network: bool,
-    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+    ) -> Result<
+        (
+            std::sync::Arc<crate::control::GuestSession>,
+            Box<dyn Cleanup>,
+        ),
+        Completion,
+    > {
         if control.cancelled() {
             return Err(complete(None, None, None));
         }
@@ -50,7 +56,7 @@ impl Driver for RuntimeDriver {
                     Some(Box::new(error)),
                 )
             })?;
-        let channel = match workspace.foreground_channel() {
+        let channel = match workspace.foreground_session() {
             Ok(channel) => channel,
             Err(_) => {
                 return Err(complete(

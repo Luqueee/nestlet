@@ -3,10 +3,11 @@
 //! building blocks in this crate and keeps their error and cleanup contracts.
 
 use crate::{
-    Backend, GuestOciError, GuestOciPreparation, InputLimits, MachineResources, MaterializeLimits,
-    NetworkConfig, OciLimits, Platform, ProxyConfig, QemuBackend, StartError, VerifiedOci,
-    Workspace, WorkspaceConfig, guest_oci::prepare_cached_verified,
+    Backend, GuestOciError, GuestOciPreparation, MachineResources, NetworkConfig, Platform,
+    ProxyConfig, QemuBackend, StartError, Workspace, WorkspaceConfig,
+    guest_oci::prepare_cached_verified,
 };
+use nestlet_images::{InputLimits, MaterializeLimits, OciLimits, VerifiedOci};
 use std::{
     env, fs, io,
     os::unix::fs::PermissionsExt,
