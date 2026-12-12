@@ -23,14 +23,16 @@ From the repository root, run the ordinary tests first. They do not start a VM. 
 rustup run 1.99.1 cargo test --workspace --locked
 ```
 
+The default tests include the [backend lifecycle conformance suite](docs/runtime/README.md#backend-conformance), which uses a scripted backend without `/dev/kvm`. Real guest cases are opt-in.
+
 ### QEMU lifecycle smoke
 
 To boot a real VM, install `qemu-system-x86_64`, `qemu-img` and `sha256sum`, ensure your user can access `/dev/kvm`, then [build the readiness fixture](crates/nestlet-runtime/tests/fixtures/guest/README.md). Set the path below to its output directory.
 
 ```sh
 NESTLET_QEMU_SMOKE_FIXTURE=/absolute/path/to/fixture \
-  rustup run 1.99.1 cargo test --locked -p nestlet-runtime --test real_qemu \
-  real_qemu_guest_ready_and_owned_cleanup -- --ignored --nocapture
+  rustup run 1.99.1 cargo test --locked -p nestlet-runtime --test conformance \
+  guest_ready_and_owned_cleanup -- --ignored --exact --nocapture
 ```
 
 A pass means the guest reported ready, QEMU stopped, the instance directory was removed and the base disk stayed unchanged. To exercise process execution, use the [control guest](crates/nestlet-runtime/tests/fixtures/control/README.md) and [workspace integration tests](docs/runtime/README.md#workspace-integration-tests).

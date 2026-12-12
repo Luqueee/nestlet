@@ -104,9 +104,9 @@ sha256sum "$OUT/a/fixture"/{bzImage,base.qcow2,initramfs.cpio.gz} "$OUT/a/fixtur
 The two disconnected smoke commands are:
 
 ```sh
-for test in real_qemu_guest_control real_qemu_guest_process_execution; do
+for test in guest_control guest_process_execution; do
   NESTLET_CONTROL_SMOKE_FIXTURE="$OUT/a/fixture" rustup run 1.99.1 cargo test \
-    -p nestlet-runtime --test real_qemu "$test" --locked --offline -- --ignored --nocapture
+    -p nestlet-runtime --test conformance "$test" --locked --offline -- --ignored --exact --nocapture
 done
 ```
 
@@ -184,11 +184,11 @@ Run with Rust 1.99.1 and the locked Cargo dependencies available offline,
 `sha256sum`, accessible `/dev/kvm`, and a host CPU compatible with the guest:
 
 ```sh
-for test in real_qemu_local_dns_http_https_and_proxy real_qemu_forwarding_collision_and_isolation; do
+for test in local_dns_http_https_and_proxy forwarding_collision_and_isolation; do
   NESTLET_CONTROL_SMOKE_FIXTURE="$OUT/a" \
   NESTLET_NETWORK_HELPER="$OUT/network-helper" \
-    rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-    "$test" --locked --offline -- --ignored --nocapture
+    rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+    "$test" --locked --offline -- --ignored --exact --nocapture
 done
 ```
 

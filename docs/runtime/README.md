@@ -34,7 +34,7 @@ fn run_fixture(
 Construct `assets` with `HostAssets::new(kernel, initramfs, boot_image,
 blank_disk, cache_dir, backend)`. Use `BackendConfig::Qemu { qemu: None,
 qemu_img: None }` for tools from `PATH`; `mkfs.ext4` is still an asset
-override. The OCI fixture used by `real_qemu_consumer_api`
+override. The OCI fixture used by the `consumer_api` conformance case
 returns `ExitStatus::Code(0)`, stdout `cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=`
 followed by a newline, and empty stderr.
 
@@ -162,6 +162,45 @@ This runs the default shell in a local PTY, lists it from a second terminal and 
 
 For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. The writable guest disk must fit both the image and the downloaded package indexes. The small test fixture disk is not sized for Debian package management.
 
+## Backend conformance
+
+The ordinary workspace tests run lifecycle cases with a scripted backend,
+without `/dev/kvm`, an external guest fixture, or a guest agent. To see the
+case-by-case report:
+
+```sh
+rustup run 1.99.1 cargo test --locked -p nestlet-runtime --test conformance \
+  lifecycle_conformance -- --exact --nocapture
+```
+
+The [real lifecycle smoke](../../README.md#qemu-lifecycle-smoke) runs the same
+positive readiness and cleanup checks on a real VM. To run all guest cases,
+build the [network-capable control fixture and helper](../../crates/nestlet-runtime/tests/fixtures/control/README.md)
+and the [static OCI preparation helper](#build-and-verify-the-preparation-helper).
+The DNS tests require isolated mount and network namespaces:
+
+```sh
+NESTLET_TEST_BACKEND=qemu \
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/network-control-fixture \
+NESTLET_NETWORK_HELPER=/absolute/path/to/network-helper \
+NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
+  bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance
+```
+
+`NESTLET_TEST_BACKEND` defaults to `qemu` for opt-in tests; unknown names fail.
+Register real backends through `tests/conformance/registry.rs` and give their
+harness profiles compatible boot and guest fixtures. A case may be skipped only
+for a required capability the profile does not declare. Missing prerequisites
+for a supported case are failures, not skips. Filtered runs exercise only the
+selected case; they are not full conformance evidence.
+
+Real runs print the selected backend, host OS, arch, kernel and VM version,
+along with the path and checksum-manifest digest of the fixture. The verified
+setup uses Linux 7.3.8-1-cachyos x86-64, QEMU/KVM 11.1.4, and the readiness
+and network-capable control fixtures. Host gRPC and CLI use the pinned control
+fixture instead. Scripted lifecycle tests do not establish support for any
+other backend or guest.
+
 ## Boot and control
 
 For the initial VM smoke, follow the [QEMU lifecycle instructions](../../README.md#qemu-lifecycle-smoke). The readiness fixture only boots and stops; use the control fixture for commands.
@@ -170,7 +209,7 @@ The smoke is ignored by ordinary workspace tests. Explicitly invoking it without
 
 On Linux 7.3.8-1-cachyos x86-64 with QEMU and qemu-img 11.1.4 and Rust 1.99.1, the smoke passed using the fixture identified by the checksums in its instructions. Other hosts, operating systems, accelerators and guest binaries remain unverified.
 
-The [versioned control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) boots the guest agent and provides a controlled executable for process tests. Its optional control smoke is `NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/fixture rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu real_qemu_guest_control --locked -- --ignored --nocapture`; replace the test name with `real_qemu_guest_process_execution` to exercise process execution. 
+The [versioned control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) boots the guest agent and provides a controlled executable for process tests. Run `guest_control` or `guest_process_execution` with `--test conformance` and the fixture as documented there.
 
 A successful transition is control readiness only; a transition is attempted once and subsequent calls return an error, not a connection-health result. The runtime owns its control worker and Tokio runtime; callers need not provide one. The synchronous transition can also be called from async code, but blocks that caller until completion or its deadline.
 
@@ -411,8 +450,8 @@ and `mkfs.ext4` and `debugfs`:
 ```sh
 NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
 NESTLET_OCI_HELPER=/absolute/path/to/nestlet-oci-prepare \
-  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-  real_qemu_guest_oci_preparation --locked --offline -- --ignored --nocapture
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+  guest_oci_preparation --locked --offline -- --ignored --exact --nocapture
 ```
 
 On Linux 7.3.8-1-cachyos x86-64, this smoke passed with the control fixture at
@@ -529,8 +568,8 @@ GCC, `mkfs.ext4` and `sha256sum`:
 
 ```sh
 NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
-  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-  real_qemu_workspace_network_offline --locked --offline -- --ignored --nocapture
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+  workspace_network_offline --locked --offline -- --ignored --exact --nocapture
 ```
 
 The test reserves an ephemeral host port and releases it before QEMU binds it;
@@ -543,7 +582,7 @@ the network helper as described in the control fixture instructions, then run:
 ```sh
 NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/current-control-fixture \
 NESTLET_NETWORK_HELPER=/absolute/path/to/network-helper \
-  bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh real_qemu_workspace_default_dns
+  bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh workspace_default_dns
 ```
 
 It requires the namespace and KVM prerequisites described there, plus static
@@ -558,8 +597,8 @@ current agent and containing `root/process`, plus QEMU/KVM, `mkfs.ext4`,
 
 ```sh
 NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
-  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-  real_qemu_workspace_exec --locked --offline -- --ignored --nocapture
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+  workspace_exec --locked --offline -- --ignored --exact --nocapture
 ```
 
 #### Disk attachment and export
@@ -574,8 +613,8 @@ the exported content, and verifies cleanup and base hashes:
 
 ```sh
 NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/fixture \
-  rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-  real_qemu_workspace_disk --locked --offline -- --ignored --nocapture
+  rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+  workspace_disk --locked --offline -- --ignored --exact --nocapture
 ```
 
 `Workspace::finish_workspace_disk` first stops and reaps QEMU, then uses

@@ -17,6 +17,6 @@ unshare --user --map-root-user --net --mount bash -ec '
     mount --bind "$1/resolv.conf" /etc/resolv.conf
     ip link set lo up
     cd "$2"
-    exec rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-        "${3:-real_qemu_default_dns_forwarder}" --locked --offline -- --ignored --nocapture
-' bash "$tmp" "$root" "${1:-real_qemu_default_dns_forwarder}"
+    exec rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+        "$3" --locked --offline -- --ignored --exact --nocapture
+' bash "$tmp" "$root" "${1:-default_dns_forwarder}"
