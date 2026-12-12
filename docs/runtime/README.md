@@ -57,7 +57,9 @@ exist even though the call reports an error.
 
 `MaterializeLimits` controls aggregate compressed and expanded bytes, bytes per
 file and raw tar entries; `OciLimits` separately controls OCI metadata and blob
-budgets. Defaults are documented on the types. The implementation accepts
+budgets. Defaults are documented on the types. Resolved filesystem paths are
+limited to 256 components, including the entry name; deeper paths fail with
+`OciError::Limit`. The implementation accepts
 uncompressed, gzip or zstd layers with regular files, directories, contained
 links and OCI whiteouts. Absolute symlink targets refer to the guest root
 and are stored as relative paths from the resolved parent, so `readlink`
