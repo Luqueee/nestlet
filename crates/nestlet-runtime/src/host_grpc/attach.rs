@@ -88,6 +88,7 @@ impl Service {
     ) {
         let (tx, rx) = mpsc::channel(QUEUE);
         let tty = start.terminal.is_some();
+        let network = start.network;
         let terminal = start.terminal.map(|s| guest::TerminalSize {
             rows: s.rows,
             cols: s.cols,
@@ -109,6 +110,7 @@ impl Service {
                 }),
                 stdin: start.stdin,
                 terminal,
+                guest_statistics: self.inner.foreground_guest_statistics,
             })),
         };
         let _ = tx.send(first).await;
@@ -164,7 +166,7 @@ impl Service {
         };
         let driver = self.inner.driver.clone();
         let c = control.clone();
-        let mut prepared = tokio::task::spawn_blocking(move || driver.attach(&layout, &c));
+        let mut prepared = tokio::task::spawn_blocking(move || driver.attach(&layout, &c, network));
         let mut tick = tokio::time::interval((self.inner.ttl / 4).min(Duration::from_millis(100)));
         let mut cancelled = false;
         let prepared = loop {
@@ -191,8 +193,13 @@ impl Service {
             Ok(Ok(value)) => value,
             Ok(Err(completion)) => {
                 input_task.abort();
+                let message = match completion.failure {
+                    Some(wire::FailureKind::Preparation) => "workspace preparation failed",
+                    _ if network => "network-enabled workspace startup failed",
+                    _ => "workspace startup failed",
+                };
                 self.finish_attachment(&id, completion);
-                let _ = output.try_send(Err(Status::unavailable("workspace preparation failed")));
+                let _ = output.try_send(Err(Status::unavailable(message)));
                 return;
             }
             Err(_) => {
@@ -220,7 +227,11 @@ impl Service {
             );
             return;
         }
-        let mut run = Box::pin(crate::foreground::run(channel, rx));
+        let mut run = Box::pin(crate::foreground::run(
+            channel,
+            rx,
+            self.inner.foreground_guest_statistics,
+        ));
         let mut stream = loop {
             tokio::select! {
                 _ = output.closed() => { input_task.abort(); self.finish_attachment(&id, Completion { failure: None, exit: None, cleanup: Some(resource) }); return; }
@@ -273,7 +284,8 @@ impl Service {
                         }
                         _ => { completion.failure = Some(wire::FailureKind::ObservationLost); let _ = output.try_send(Err(Status::unavailable("workload observation lost"))); break; }
                     };
-                    pending = Some(wire::AttachEvent { event: Some(event) });
+                    let network_enabled = network && matches!(event, wire::attach_event::Event::Started(_));
+                    pending = Some(wire::AttachEvent { event: Some(event), network_enabled });
                 }
             }
         }
@@ -284,6 +296,7 @@ impl Service {
             let _ = output
                 .send(Ok(wire::AttachEvent {
                     event: Some(wire::attach_event::Event::Exit(exit)),
+                    network_enabled: false,
                 }))
                 .await;
         }

@@ -12,17 +12,20 @@ use std::{
 };
 
 use tokio::{
-    io::unix::AsyncFd,
+    io::{AsyncReadExt, AsyncWriteExt, unix::AsyncFd},
+    net::{TcpListener, UdpSocket},
     time::{sleep, timeout},
 };
 
-use super::{POLL, WAIT, channel, launch};
+use super::super::host::{ListRequest, ListResponse, WorkspaceState};
+use super::{POLL, WAIT, channel, inspect, launch, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
 
 fn command(config: &Path) -> Command {
     let mut command = Command::new(CLI);
     command.env("NESTLET_CONFIG", config);
+    command.env("TERM", "nestlet-test-term");
     command
 }
 
@@ -280,6 +283,49 @@ async fn two_terminals(config: &Path) {
     assert_eq!(empty.stdout, b"WORKSPACE ID\tIMAGE\tSTATE\n");
 }
 
+async fn controlled_dns(config: &Path) {
+    let dns = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let resolver = format!("10.0.2.2:{}", dns.local_addr().unwrap().port());
+    let config = config.to_owned();
+    let request = tokio::spawn(async move {
+        capture(
+            &config,
+            &[
+                "run",
+                "--network",
+                "fixture",
+                "/bin/busybox",
+                "nslookup",
+                "-type=A",
+                "nestlet.invalid",
+                &resolver,
+            ],
+            None,
+        )
+        .await
+    });
+    let question = b"\x07nestlet\x07invalid\x00\x00\x01\x00\x01";
+    let mut buffer = [0; 512];
+    let (n, client) = timeout(WAIT, dns.recv_from(&mut buffer))
+        .await
+        .unwrap()
+        .unwrap();
+    let query = &buffer[..n];
+    assert!(
+        query
+            .get(12..)
+            .is_some_and(|body| body.starts_with(question)),
+        "{query:?}"
+    );
+    let mut answer = query[..12 + question.len()].to_vec();
+    answer[2..12].copy_from_slice(&[0x81, 0x80, 0, 1, 0, 1, 0, 0, 0, 0]);
+    answer.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 1, 0, 4, 192, 0, 2, 55]);
+    dns.send_to(&answer, client).await.unwrap();
+    let output = request.await.unwrap();
+    success(&output, 0);
+    assert!(String::from_utf8_lossy(&output.stdout).contains("192.0.2.55"));
+}
+
 #[tokio::test]
 #[ignore = "requires QEMU/KVM, pinned control fixture, rebuilt static guest agent and static BusyBox shell"]
 async fn real_qemu_native_cli() {
@@ -293,12 +339,119 @@ async fn real_qemu_native_cli() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let host = launch(root.path(), Some(&agent), Some(&shell));
+    let host = launch(root.path(), Some(&agent), Some(&shell), false);
     fs::write(&host.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
-    let _ready = timeout(WAIT, channel(socket)).await.unwrap();
+    let observer = timeout(WAIT, channel(socket)).await.unwrap();
     let config = root.path().join("host.json");
     two_terminals(&config).await;
+    let restricted = capture(
+        &config,
+        &[
+            "run",
+            "fixture",
+            "/bin/sh",
+            "-ec",
+            "test -r /proc/self/stat; test ! -e /proc/stat",
+        ],
+        None,
+    )
+    .await;
+    success(&restricted, 0);
+
+    let term_probe = "printf 'guest-term=<%s>\\n' \"${TERM-unset}\"";
+    let mut tty = Terminal::start(
+        &config,
+        &[
+            "run",
+            "-it",
+            "fixture",
+            "/bin/busybox",
+            "sh",
+            "-c",
+            term_probe,
+        ],
+    );
+    tty.read_until(b"guest-term=<nestlet-test-term>").await;
+    tty.finished(0).await;
+
+    let piped = capture(
+        &config,
+        &["run", "fixture", "/bin/busybox", "sh", "-c", term_probe],
+        None,
+    )
+    .await;
+    success(&piped, 0);
+    assert_eq!(piped.stdout, b"guest-term=<unset>\n");
+
+    controlled_dns(&config).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!(
+        "http://10.0.2.2:{}/nestlet-network",
+        listener.local_addr().unwrap().port()
+    );
+    let run_config = config.clone();
+    let run_url = url.clone();
+    let networked = tokio::spawn(async move {
+        capture(
+            &run_config,
+            &[
+                "run",
+                "--network",
+                "fixture",
+                "/bin/busybox",
+                "wget",
+                "-qO-",
+                &run_url,
+            ],
+            None,
+        )
+        .await
+    });
+    let (mut connection, _) = timeout(WAIT, listener.accept())
+        .await
+        .expect("networked guest did not connect")
+        .unwrap();
+    let inventory: ListResponse = rpc(
+        &observer,
+        "/nestlet.host.v1.Workspaces/List",
+        ListRequest {},
+    )
+    .await;
+    assert_eq!(inventory.workspaces.len(), 1);
+    let status = inspect(&observer, &inventory.workspaces[0].workspace_id).await;
+    assert_eq!(status.state(), WorkspaceState::Running);
+    assert!(
+        status.endpoint.is_none(),
+        "networked run advertised a forward"
+    );
+    let mut request = [0; b"GET /nestlet-network ".len()];
+    timeout(WAIT, connection.read_exact(&mut request))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&request, b"GET /nestlet-network ");
+    connection.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 22\r\nConnection: close\r\n\r\ncontrolled-network-ok\n").await.unwrap();
+    drop(connection);
+    let output = networked.await.unwrap();
+    success(&output, 0);
+    assert_eq!(output.stdout, b"controlled-network-ok\n");
+    assert!(output.stderr.is_empty());
+
+    let offline = capture(
+        &config,
+        &["run", "fixture", "/bin/busybox", "wget", "-qO-", &url],
+        None,
+    )
+    .await;
+    success(&offline, 1);
+    assert!(offline.stdout.is_empty());
+    assert!(
+        timeout(Duration::from_millis(300), listener.accept())
+            .await
+            .is_err(),
+        "subsequent offline run reached host listener"
+    );
 
     let defaults = capture(&config, &["run", "fixture"], None).await;
     success(&defaults, 17);
@@ -330,5 +483,41 @@ async fn real_qemu_native_cli() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("host"));
     assert!(!missing.exists());
+    assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires QEMU/KVM, pinned control fixture, rebuilt static guest agent and static BusyBox shell"]
+async fn real_qemu_guest_statistics() {
+    let agent = PathBuf::from(env::var_os("NESTLET_FOREGROUND_AGENT").unwrap());
+    let shell = PathBuf::from(env::var_os("NESTLET_CLI_SMOKE_SHELL").unwrap());
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch(root.path(), Some(&agent), Some(&shell), true);
+    fs::write(&host.gate, b"").unwrap();
+    timeout(WAIT, channel(root.path().join("host.sock")))
+        .await
+        .unwrap();
+    let config = root.path().join("host.json");
+    let probe = "test \"$$\" -eq 2 || { echo \"unexpected namespace PID: $$\" >&2; exit 1; }; \
+                 test -r /proc/stat && test -r /proc/meminfo || { echo 'missing proc metrics' >&2; exit 1; }; \
+                 if /bin/busybox readlink /proc/1/root; then echo 'PID 1 root visible' >&2; exit 1; fi; \
+                 echo guest-statistics-ok";
+    let output = capture(&config, &["run", "fixture", "/bin/sh", "-ec", probe], None).await;
+    success(&output, 0);
+    assert_eq!(output.stdout, b"guest-statistics-ok\n");
+
+    let mut attached = Terminal::start(&config, &["run"]);
+    attached.send(b"printf 'stats-%s\\n' attached\n").await;
+    attached.read_until(b"stats-attached").await;
+    let pid = i32::try_from(attached.child.id()).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    attached.finished(1).await;
+
+    let empty = capture(&config, &["ps"], None).await;
+    success(&empty, 0);
+    assert_eq!(empty.stdout, b"WORKSPACE ID\tIMAGE\tSTATE\n");
     assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
 }

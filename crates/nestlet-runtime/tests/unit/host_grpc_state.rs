@@ -9,6 +9,7 @@ const OTHER: &str = "00000000-0000-4000-8000-000000000002";
 
 struct Gate {
     entered: AtomicUsize,
+    network_starts: AtomicUsize,
     proceed: Mutex<bool>,
     signal: Condvar,
     published: AtomicUsize,
@@ -34,7 +35,11 @@ impl Driver for Gate {
         &self,
         _: &Path,
         _: &Control,
+        network: bool,
     ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+        if network {
+            self.network_starts.fetch_add(1, Ordering::SeqCst);
+        }
         self.entered.fetch_add(1, Ordering::SeqCst);
         let mut proceed = self.proceed.lock().unwrap();
         while !*proceed {
@@ -87,6 +92,7 @@ impl Drop for OpenOnDrop {
 fn setup(max_records: usize, max_active: usize, fail_first: bool) -> (Service, OpenOnDrop) {
     let driver = Arc::new(Gate {
         entered: AtomicUsize::new(0),
+        network_starts: AtomicUsize::new(0),
         proceed: Mutex::new(false),
         signal: Condvar::new(),
         published: AtomicUsize::new(0),
@@ -99,6 +105,7 @@ fn setup(max_records: usize, max_active: usize, fail_first: bool) -> (Service, O
         Duration::from_secs(60),
         max_records,
         max_active,
+        false,
     );
     (service, OpenOnDrop(driver))
 }
@@ -132,6 +139,15 @@ async fn until(mut condition: impl FnMut() -> bool) {
 
 #[tokio::test]
 async fn attach_disconnect_releases_and_fences_old_start() {
+    exercise_attachment(false).await;
+}
+
+#[tokio::test]
+async fn opted_in_network_startup_failure_releases_workspace() {
+    exercise_attachment(true).await;
+}
+
+async fn exercise_attachment(network: bool) {
     let (service, gate) = setup(4, 3, false);
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("host.sock");
@@ -165,6 +181,7 @@ async fn attach_disconnect_releases_and_fences_old_start() {
             env: Default::default(),
             stdin: true,
             terminal: None,
+            network,
         })),
     })
     .await
@@ -180,6 +197,10 @@ async fn attach_disconnect_releases_and_fences_old_start() {
         .await
         .unwrap();
     until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
+    assert_eq!(
+        gate.network_starts.load(Ordering::SeqCst),
+        usize::from(network)
+    );
     client.ready().await.unwrap();
     let (duplicate_tx, duplicate_rx) = tokio::sync::mpsc::channel(1);
     duplicate_tx
@@ -191,6 +212,7 @@ async fn attach_disconnect_releases_and_fences_old_start() {
                 env: Default::default(),
                 stdin: true,
                 terminal: None,
+                network: !network,
             })),
         })
         .await
@@ -219,9 +241,24 @@ async fn attach_disconnect_releases_and_fences_old_start() {
         .unwrap()
         .into_inner();
     assert_eq!(list.workspaces[0].workspace_id, ID);
-    drop(response);
-    drop(tx);
-    open(&gate);
+    if network {
+        open(&gate);
+        let error = tokio::time::timeout(Duration::from_secs(5), response.into_inner().message())
+            .await
+            .expect("network startup failure was not delivered")
+            .unwrap_err();
+        assert_eq!(error.code(), tonic::Code::Unavailable);
+        assert!(
+            error
+                .message()
+                .contains("network-enabled workspace startup")
+        );
+        drop(tx);
+    } else {
+        drop(response);
+        drop(tx);
+        open(&gate);
+    }
     until(|| gate.stops.load(Ordering::SeqCst) == 1).await;
     until(|| service.inner.records.lock().unwrap()[ID].state == wire::WorkspaceState::Released)
         .await;

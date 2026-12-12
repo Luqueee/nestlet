@@ -44,6 +44,7 @@ In one terminal, start the shared host with `nestlet-host /absolute/path/to/host
 ```sh
 export NESTLET_CONFIG=/absolute/path/to/host.json
 nestlet run                  # enter a new microVM with the configured shell
+nestlet run --network        # enable outbound networking and DNS for this run
 nestlet run -it alpine /bin/sh
 nestlet run alpine           # run the local image's OCI ENTRYPOINT + CMD
 nestlet ps                   # active microVMs on this host
@@ -51,6 +52,10 @@ nestlet list                 # same inventory
 ```
 
 If `NESTLET_CONFIG` is unset, the CLI reads `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
+
+For a local Debian image with Bash installed, set `"default_image": "debian"` and `"default_shell": ["/bin/bash", "-i"]` in the host configuration to use interactive Bash for bare `nestlet run`. Explicit commands and other image defaults are unchanged. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+
+Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables QEMU user-mode networking and DNS but no port forwarding. A networked VM may reach host or LAN services. Use trusted workloads; this is not an egress firewall.
 
 ### Rust API
 

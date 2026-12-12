@@ -19,6 +19,7 @@ use tokio_stream::{Stream, wrappers::ReceiverStream};
 use tonic::Status;
 
 mod environment;
+mod keeper;
 
 const MAX_PROCESSES: usize = 32;
 const QUEUE: usize = 16;
@@ -30,6 +31,7 @@ const DRAIN: Duration = Duration::from_secs(1);
 struct Foreground {
     stdin: bool,
     terminal: Option<nestlet_protocol::v2::TerminalSize>,
+    statistics: bool,
     input: tonic::Streaming<nestlet_protocol::v2::RunInput>,
 }
 
@@ -426,6 +428,7 @@ impl Processes {
         context: crate::workspace::WorkspaceContext,
         stdin: bool,
         terminal: Option<nestlet_protocol::v2::TerminalSize>,
+        statistics: bool,
         input: tonic::Streaming<nestlet_protocol::v2::RunInput>,
     ) -> Result<ProcessStream, Box<Status>> {
         let request = context.request.clone();
@@ -435,6 +438,7 @@ impl Processes {
             Some(Foreground {
                 stdin,
                 terminal,
+                statistics,
                 input,
             }),
         )
@@ -513,6 +517,13 @@ impl Processes {
             } else if foreground.as_ref().is_some_and(|f| f.stdin) {
                 command.stdin(Stdio::piped());
             }
+            let statistics = foreground.as_ref().is_some_and(|f| f.statistics);
+            let keeper_root = context
+                .as_ref()
+                .filter(|_| statistics)
+                .map(|c| c.root.clone());
+            let keeper = keeper_root.as_ref().map(|_| Arc::new(Mutex::new(None)));
+            let spawn_keeper = keeper.clone();
             let mut observer = None;
             let mut gate = None;
             if let Some(context) = context {
@@ -532,7 +543,12 @@ impl Processes {
                     unsafe {
                         command.pre_exec(move || {
                             let fd = child.as_raw_fd();
-                            let pid = libc::getpid().to_ne_bytes();
+                            let pid = if statistics {
+                                keeper::observed_pid()?
+                            } else {
+                                libc::getpid() as u32
+                            }
+                            .to_ne_bytes();
                             let mut written = 0;
                             while written < pid.len() {
                                 let n = libc::write(
@@ -567,7 +583,10 @@ impl Processes {
                                 }
                                 break;
                             }
-                            environment::mount_workspace(root.as_c_str())?;
+                            environment::mount_workspace(root.as_c_str(), statistics)?;
+                            if statistics {
+                                environment::restrict_bounding()?;
+                            }
                             if libc::chroot(c".".as_ptr()) != 0
                                 || libc::chdir(cwd.as_ptr()) != 0
                                 || libc::setgroups(groups.len(), groups.as_ptr()) != 0
@@ -575,6 +594,9 @@ impl Processes {
                                 || libc::setuid(uid) != 0
                             {
                                 return Err(io::Error::last_os_error());
+                            }
+                            if statistics {
+                                environment::restrict_effective(uid)?;
                             }
                             Ok(())
                         });
@@ -605,7 +627,19 @@ impl Processes {
                     let _ = entered.send(());
                     let _ = release.recv();
                 }
-                command.spawn()
+                if let (Some(root), Some(spawn_keeper)) = (keeper_root, spawn_keeper) {
+                    std::thread::spawn(move || {
+                        let guard = keeper::start(&root)?;
+                        *spawn_keeper
+                            .lock()
+                            .map_err(|_| io::Error::other("keeper lock poisoned"))? = Some(guard);
+                        command.spawn()
+                    })
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("namespace thread panicked")))
+                } else {
+                    command.spawn()
+                }
             });
             let mut correlation = None;
             if let Some((mut gate, deadline)) = gate {

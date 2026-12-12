@@ -33,3 +33,39 @@ The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`
 #### Scenario: Host unavailable
 - **WHEN** a configured host cannot be contacted or the inventory call fails
 - **THEN** the CLI reports the failure and exits nonzero rather than displaying a successful empty inventory
+
+### Requirement: Opt in to networking for one foreground run
+
+The CLI SHALL accept `--network` before the image for `nestlet run`. With no image or command, `nestlet run --network` SHALL open the configured default shell. The option SHALL NOT enable networking for later runs, private SDK hosts, or other workspaces. The CLI SHALL fail explicitly if the attached host does not acknowledge the opt-in.
+
+#### Scenario: Enable network on the default shell
+- **WHEN** a caller uses `nestlet run --network` with a compatible host and guest
+- **THEN** the configured default interactive shell opens in a workspace with outbound networking and DNS
+
+#### Scenario: Use network with explicit arguments
+- **WHEN** a caller uses `nestlet run -it --network debian /bin/sh`
+- **THEN** the CLI uses the chosen image and explicit guest argv with a terminal and the network opt-in
+
+#### Scenario: Preserve the disconnected default
+- **WHEN** a caller next runs `nestlet run` without `--network`
+- **THEN** the new workspace is disconnected regardless of previous runs
+
+#### Scenario: An older host does not acknowledge networking
+- **WHEN** the caller requests networking and the host does not acknowledge it
+- **THEN** the CLI reports the mismatch, closes the attachment and releases its workspace instead of presenting it as network-enabled
+
+### Requirement: Terminal type for guest PTY sessions
+
+The CLI SHALL propagate a usable terminal type when allocating a guest PTY. It SHALL preserve a valid non-empty local `TERM` and use `xterm` when it is absent or invalid. It SHALL NOT forward the rest of the caller environment or change configured or explicit command selection. Non-PTY runs SHALL NOT acquire a CLI-provided terminal type.
+
+#### Scenario: History with the configured Debian shell
+- **WHEN** a terminal user enters a Debian profile configured to use Bash interactively, types a command and presses Up at the next prompt
+- **THEN** Bash recalls the command without printing a literal escape sequence
+
+#### Scenario: An explicit command uses a TTY
+- **WHEN** the user runs an explicit command requesting a PTY
+- **THEN** the CLI preserves argv and the program receives the usable terminal type
+
+#### Scenario: Piped command
+- **WHEN** a command runs without a PTY
+- **THEN** the CLI does not add or override `TERM`

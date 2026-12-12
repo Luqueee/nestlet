@@ -66,6 +66,7 @@ JSON object with these fields:
 | `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
 | `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
 | `max_active` | Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
+| `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop`. Does not affect unary workspaces or enable network access. |
 
 `Start` reserves an ID and begins preparation. `Inspect` distinguishes workload
 acknowledgement from application readiness; probe HTTP separately. Renew during
@@ -113,6 +114,8 @@ The local host socket supports the additive `Workspaces.Attach` and `Workspaces.
 
 An initial terminal size enables a real guest PTY. Terminal output is then combined; resize updates that terminal and Ctrl-C has guest terminal semantics. A PTY cannot half-close its input: explicit EOF sends ASCII EOT, interpreted by the guest line discipline in canonical mode and delivered as a byte in raw mode. Without a PTY, stdout and stderr stay separate, and EOF closes the stdin pipe. Foreground execution requires a matching guest agent that advertises the capability. Existing unary workspaces still work with older guests.
 
+`Attach` is disconnected by default. An explicit network opt-in (`nestlet run --network`) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
+
 `List` returns a snapshot of the workspace IDs, image IDs and states on this host. It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
 
 For the opt-in foreground smoke, build a matching static `nestlet-agent` using the [control fixture build instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md) and supply it with the original fixture and matching static OCI helper:
@@ -127,14 +130,16 @@ NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
 
 The smoke exercises a real guest terminal, piped input, independent inventory and release after a client disconnects without reading output.
 
-The native CLI smoke uses the same inputs plus `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh` applet. The fixture installs it as `/bin/sh` in the local OCI image. With those variables set, run:
+The native CLI smoke uses the same inputs plus `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh`, `nslookup` and `wget` applets. The fixture makes them available through `/bin/sh` and `/bin/busybox` in the local OCI image. With those variables set, run:
 
 ```sh
 cargo test --locked -p nestlet-runtime --test host_grpc \
   real_qemu_native_cli -- --ignored --nocapture
 ```
 
-This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host.
+This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host. The same smoke exercises DNS and HTTP against controlled host endpoints with `--network`, confirms that no port is forwarded and checks that a subsequent run remains offline.
+
+For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. The writable guest disk must fit both the image and the downloaded package indexes. The small test fixture disk is not sized for Debian package management.
 
 ## Boot and control
 
@@ -468,6 +473,15 @@ Missing mountpoint directories are created on the private overlay; symlinks
 and non-directories prevent startup. Mounts hide any underlying entries until
 the namespace disappears and are not exported with the disk. Empty mountpoint
 directories may remain. Boot-guest commands do not receive these mounts.
+
+When `foreground_guest_statistics` is enabled, Attach requires a guest agent
+that advertises support for this view. The workspace runs in its own PID
+namespace with a private read-only procfs that includes the microVM's global
+statistics (`/proc/stat`, `/proc/meminfo`), not the host's. The workload
+cannot access the guest agent's processes or remount procfs. This mode is
+intended for trusted images and requires guest PID namespaces and
+`close_range`. It does not change networking or make changes to an image
+persist after exit.
 
 For a workspace disk with networking enabled, `enable_control` prepares DNS
 once, before allowing any Nestlet processes: if `/etc/resolv.conf` is absent,

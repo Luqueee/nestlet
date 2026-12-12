@@ -31,6 +31,7 @@ pub(super) trait Driver: Send + Sync + 'static {
         &self,
         _layout: &Path,
         _control: &Control,
+        _network: bool,
     ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
         Err(Completion {
             failure: Some(wire::FailureKind::WorkspaceStart),
@@ -51,6 +52,7 @@ struct Inner {
     ttl: Duration,
     max_records: usize,
     max_active: usize,
+    foreground_guest_statistics: bool,
     runtime: tokio::runtime::Handle,
 }
 enum Reservation {
@@ -112,6 +114,7 @@ impl Service {
         ttl: Duration,
         max_records: usize,
         max_active: usize,
+        foreground_guest_statistics: bool,
     ) -> Self {
         Self {
             inner: Arc::new(Inner {
@@ -121,6 +124,7 @@ impl Service {
                 ttl,
                 max_records,
                 max_active,
+                foreground_guest_statistics,
                 runtime: tokio::runtime::Handle::current(),
             }),
         }

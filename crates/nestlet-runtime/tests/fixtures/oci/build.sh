@@ -18,7 +18,8 @@ printf 'removed by upper layer\n' > "$out/staging/lower/removed.txt"
 : > "$out/staging/upper/.wh.removed.txt"
 default_cmd=sentinel
 if [[ -n ${NESTLET_CLI_SMOKE_SHELL:-} ]]; then
-    install -D -m 755 "$NESTLET_CLI_SMOKE_SHELL" "$out/staging/lower/bin/sh"
+    install -D -m 755 "$NESTLET_CLI_SMOKE_SHELL" "$out/staging/lower/bin/busybox"
+    ln -s busybox "$out/staging/lower/bin/sh"
     default_cmd=default-args
 fi
 # Explicit archive members and normalized metadata avoid filesystem ordering and timestamps.

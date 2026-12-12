@@ -289,6 +289,7 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControl {
             proxy_env: true,
             initialize_dns: true,
             foreground: false,
+            guest_statistics: false,
         }))
     }
 
@@ -405,6 +406,7 @@ impl nestlet_protocol::v2::control_server::Control for OldWorkspaceControl {
             proxy_env: false,
             initialize_dns: false,
             foreground: false,
+            guest_statistics: false,
         }))
     }
 

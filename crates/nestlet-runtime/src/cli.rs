@@ -23,7 +23,7 @@ mod foreground;
 mod terminal;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] IMAGE [COMMAND [ARG...]]\n       nestlet run\n       nestlet ps | list\n       nestlet help";
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]\n       nestlet ps | list\n       nestlet help";
 
 fn error(message: &'static str) -> io::Error {
     io::Error::other(message)
@@ -76,6 +76,28 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     .map_err(|_| error("host connection timed out"))?
     .map_err(|_| error("host connection failed"))?;
     Ok(client::Client::new(channel))
+}
+
+fn terminal_env(
+    tty: bool,
+    term: Option<std::ffi::OsString>,
+) -> std::collections::HashMap<String, String> {
+    let mut env = std::collections::HashMap::new();
+    if tty {
+        let term = term
+            .and_then(|value| value.into_string().ok())
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 128
+                    && value.as_bytes()[0].is_ascii_alphanumeric()
+                    && value.bytes().all(|c| {
+                        c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'+')
+                    })
+            })
+            .unwrap_or_else(|| "xterm".to_owned());
+        env.insert("TERM".to_owned(), term);
+    }
+    env
 }
 
 fn safe(value: &str) -> String {
@@ -133,6 +155,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             mut argv,
             mut stdin,
             mut tty,
+            network,
         } => {
             let image = match image {
                 Some(image) => image,
@@ -181,9 +204,10 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                     workspace_id,
                     image_id: image,
                     argv,
-                    env: Default::default(),
+                    env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,
                     terminal: None,
+                    network,
                 },
                 tty,
             )
@@ -195,6 +219,30 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_environment_is_limited_to_pty_and_valid_term() {
+        use std::os::unix::ffi::OsStringExt;
+
+        assert_eq!(
+            terminal_env(false, Some("screen".into())),
+            Default::default()
+        );
+        assert_eq!(
+            terminal_env(true, Some("xterm-256color".into()))["TERM"],
+            "xterm-256color"
+        );
+        for term in [
+            None,
+            Some("".into()),
+            Some("../bad".into()),
+            Some("bad\nterm".into()),
+            Some("a".repeat(129).into()),
+            Some(std::ffi::OsString::from_vec(vec![0xff])),
+        ] {
+            assert_eq!(terminal_env(true, term)["TERM"], "xterm");
+        }
+    }
 
     #[test]
     fn inventory_fields_cannot_inject_terminal_controls() {
