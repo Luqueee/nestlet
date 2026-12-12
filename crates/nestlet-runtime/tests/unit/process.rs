@@ -271,6 +271,14 @@ struct WorkspaceControl;
 impl nestlet_protocol::v2::control_server::Control for WorkspaceControl {
     type StartStream =
         tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        Err(Status::unimplemented("foreground execution"))
+    }
 
     async fn negotiate(
         &self,
@@ -280,6 +288,7 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControl {
             version: 2,
             proxy_env: true,
             initialize_dns: true,
+            foreground: false,
         }))
     }
 
@@ -378,6 +387,14 @@ struct OldWorkspaceControl(Arc<std::sync::atomic::AtomicUsize>);
 impl nestlet_protocol::v2::control_server::Control for OldWorkspaceControl {
     type StartStream =
         tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        Err(Status::unimplemented("foreground execution"))
+    }
 
     async fn negotiate(
         &self,
@@ -387,6 +404,7 @@ impl nestlet_protocol::v2::control_server::Control for OldWorkspaceControl {
             version: 2,
             proxy_env: false,
             initialize_dns: false,
+            foreground: false,
         }))
     }
 

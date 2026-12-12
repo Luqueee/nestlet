@@ -8,6 +8,9 @@ use tonic::{Request, Response, Status};
 
 use super::wire::{self, workspaces_server::Workspaces};
 
+#[path = "attach.rs"]
+mod attach;
+
 #[cfg(test)]
 #[path = "../../tests/unit/host_grpc_state.rs"]
 mod tests;
@@ -24,6 +27,17 @@ pub(super) struct Completion {
 
 pub(super) trait Driver: Send + Sync + 'static {
     fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion;
+    fn attach(
+        &self,
+        _layout: &Path,
+        _control: &Control,
+    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+        Err(Completion {
+            failure: Some(wire::FailureKind::WorkspaceStart),
+            exit: None,
+            cleanup: None,
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -39,8 +53,22 @@ struct Inner {
     max_active: usize,
     runtime: tokio::runtime::Handle,
 }
+enum Reservation {
+    Forwarded(wire::StartRequest),
+    Attached { image_id: String },
+}
+
+impl Reservation {
+    fn image_id(&self) -> &str {
+        match self {
+            Self::Forwarded(request) => &request.image_id,
+            Self::Attached { image_id } => image_id,
+        }
+    }
+}
+
 struct Record {
-    request: Option<wire::StartRequest>,
+    request: Option<Reservation>,
     state: wire::WorkspaceState,
     deadline: Option<Instant>,
     endpoint: Option<u16>,
@@ -203,38 +231,35 @@ fn valid_ref(id: &str) -> Result<(), &'static str> {
         Err("invalid workspace id")
     }
 }
-fn validate(request: &wire::StartRequest) -> Result<(), &'static str> {
-    valid_ref(&request.workspace_id)?;
-    if request.image_id.is_empty()
-        || request.image_id.len() > 128
-        || request.image_id.contains('\0')
-        || request.argv.is_empty()
-        || request.argv[0].is_empty()
-        || request.argv.len() > 1024
-        || request
-            .argv
-            .iter()
-            .any(|s| s.len() > 16384 || s.contains('\0'))
-        || request.env.len() > 1024
-        || request.env.iter().any(|(k, v)| {
+fn validate_workload(
+    id: &str,
+    image: &str,
+    argv: &[String],
+    env: &std::collections::HashMap<String, String>,
+) -> Result<(), &'static str> {
+    valid_ref(id)?;
+    if image.is_empty()
+        || image.len() > 128
+        || image.contains('\0')
+        || argv.is_empty()
+        || argv[0].is_empty()
+        || argv.len() > 1024
+        || argv.iter().any(|s| s.len() > 16384 || s.contains('\0'))
+        || env.len() > 1024
+        || env.iter().any(|(k, v)| {
             k.is_empty()
                 || k.len() > 16384
                 || v.len() > 16384
                 || k.contains(['\0', '='])
                 || v.contains('\0')
         })
-        || !(1..=65535).contains(&request.guest_tcp_port)
     {
         return Err("invalid workspace request");
     }
-    let size = request.workspace_id.len()
-        + request.image_id.len()
-        + request.argv.iter().map(String::len).sum::<usize>()
-        + request
-            .env
-            .iter()
-            .map(|(k, v)| k.len() + v.len())
-            .sum::<usize>();
+    let size = id.len()
+        + image.len()
+        + argv.iter().map(String::len).sum::<usize>()
+        + env.iter().map(|(k, v)| k.len() + v.len()).sum::<usize>();
     if size > 65536 {
         return Err("workspace request too large");
     }
@@ -243,12 +268,55 @@ fn validate(request: &wire::StartRequest) -> Result<(), &'static str> {
 
 #[tonic::async_trait]
 impl Workspaces for Service {
+    type AttachStream = tokio_stream::wrappers::ReceiverStream<Result<wire::AttachEvent, Status>>;
+
+    async fn attach(
+        &self,
+        request: Request<tonic::Streaming<wire::AttachInput>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        self.attach_stream(request.into_inner())
+            .await
+            .map_err(|status| *status)
+    }
+
+    async fn list(
+        &self,
+        _: Request<wire::ListRequest>,
+    ) -> Result<Response<wire::ListResponse>, Status> {
+        let now = Instant::now();
+        let mut records = self.inner.records.lock().unwrap();
+        let mut workspaces = Vec::new();
+        for (id, record) in records.iter_mut() {
+            expire_record(record, now);
+            self.cleanup(id, record);
+            if record.state != wire::WorkspaceState::Released
+                && let Some(request) = &record.request
+            {
+                workspaces.push(wire::WorkspaceSummary {
+                    workspace_id: id.clone(),
+                    image_id: request.image_id().to_owned(),
+                    state: record.state as i32,
+                });
+            }
+        }
+        Ok(Response::new(wire::ListResponse { workspaces }))
+    }
+
     async fn start(
         &self,
         request: Request<wire::StartRequest>,
     ) -> Result<Response<wire::WorkspaceStatus>, Status> {
         let request = request.into_inner();
-        validate(&request).map_err(Status::invalid_argument)?;
+        validate_workload(
+            &request.workspace_id,
+            &request.image_id,
+            &request.argv,
+            &request.env,
+        )
+        .map_err(Status::invalid_argument)?;
+        if !(1..=65535).contains(&request.guest_tcp_port) {
+            return Err(Status::invalid_argument("invalid workspace request"));
+        }
         let layout = self
             .inner
             .images
@@ -260,13 +328,13 @@ impl Workspaces for Service {
         if let Some(record) = records.get_mut(&request.workspace_id) {
             expire_record(record, now);
             self.cleanup(&request.workspace_id, record);
-            match &record.request {
-                None => return Err(Status::failed_precondition("workspace id was released")),
-                Some(previous) if previous != &request => {
-                    return Err(Status::already_exists("workspace id conflicts"));
+            return match &record.request {
+                None => Err(Status::failed_precondition("workspace id was released")),
+                Some(Reservation::Forwarded(previous)) if previous == &request => {
+                    Ok(Response::new(snapshot(&request.workspace_id, record, now)))
                 }
-                _ => return Ok(Response::new(snapshot(&request.workspace_id, record, now))),
-            }
+                Some(_) => Err(Status::already_exists("workspace id conflicts")),
+            };
         }
         if records.len() >= self.inner.max_records
             || records
@@ -279,7 +347,7 @@ impl Workspaces for Service {
         }
         let id = request.workspace_id.clone();
         let record = Record {
-            request: Some(request.clone()),
+            request: Some(Reservation::Forwarded(request.clone())),
             state: wire::WorkspaceState::Starting,
             deadline: Some(now + self.inner.ttl),
             endpoint: None,

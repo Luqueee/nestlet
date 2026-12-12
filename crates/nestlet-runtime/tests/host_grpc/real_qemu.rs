@@ -31,6 +31,9 @@ const SECOND: &str = "58abb619-2c9b-4c0c-bd30-9b39a8b53425";
 const WAIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 
+#[path = "real_foreground.rs"]
+mod foreground;
+
 fn run(command: &mut Command) {
     let output = command.output().expect("start fixture command");
     assert!(
@@ -66,7 +69,7 @@ impl Drop for Launcher {
     }
 }
 
-fn launch(root: &Path) -> Launcher {
+fn launch(root: &Path, agent: Option<&Path>) -> Launcher {
     let fixture = PathBuf::from(
         env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("pinned control fixture required"),
     );
@@ -83,6 +86,12 @@ fn launch(root: &Path) -> Launcher {
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
     fs::copy(helper, root.join("nestlet-oci-prepare")).unwrap();
     run(Command::new("bash").args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"]).current_dir(root));
+    if let Some(agent) = agent {
+        fs::copy(agent, root.join("agent")).expect("copy rebuilt static guest agent");
+        run(Command::new("bash")
+            .args(["-c", "set -euo pipefail; printf 'agent\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"])
+            .current_dir(root));
+    }
     let raw = root.join("blank.raw");
     let blank = root.join("blank.qcow2");
     fs::File::create(&raw)
@@ -286,7 +295,7 @@ async fn real_qemu_host_grpc() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let launcher = launch(root.path());
+    let launcher = launch(root.path(), None);
     let channel = timeout(
         Duration::from_secs(5),
         channel(root.path().join("host.sock")),

@@ -3,6 +3,69 @@ use super::*;
 pub(super) static SIGNALS: AtomicU64 = AtomicU64::new(0);
 
 #[tokio::test]
+async fn terminal_has_foreground_group_and_ctrl_c() {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", "stty size; exec cat"]);
+    let master = terminal(
+        &mut command,
+        &nestlet_protocol::v2::TerminalSize { rows: 24, cols: 80 },
+    )
+    .unwrap();
+    let mut child = command.spawn().unwrap();
+    drop(command);
+    let master = pipe(master).unwrap();
+    let output = tokio::time::timeout(Duration::from_secs(3), read_pipe(&master))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output).contains("24 80"));
+    resize(
+        master.get_ref().as_raw_fd(),
+        &nestlet_protocol::v2::TerminalSize { rows: 33, cols: 99 },
+    )
+    .unwrap();
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    assert_eq!(
+        unsafe { libc::ioctl(master.get_ref().as_raw_fd(), libc::TIOCGWINSZ, &mut size) },
+        0
+    );
+    assert_eq!((size.ws_row, size.ws_col), (33, 99));
+    write_pipe(&master, b"\x03").await.unwrap();
+    let status = tokio::task::spawn_blocking(move || child.wait().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(status.signal(), Some(libc::SIGINT));
+    while !read_pipe(&master).await.unwrap().is_empty() {}
+}
+
+#[tokio::test]
+async fn captured_output_preserves_streams_and_exit() {
+    let processes = Arc::new(Processes::default());
+    let mut stream = processes
+        .start(request(
+            &["/bin/sh", "-c", "printf out; printf err >&2; exit 7"],
+            "/",
+        ))
+        .await
+        .unwrap();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut exit = None;
+    while let Some(item) = stream.recv().await {
+        match item.unwrap().event.unwrap() {
+            Event::Stdout(bytes) => stdout.extend(bytes),
+            Event::Stderr(bytes) => stderr.extend(bytes),
+            Event::Exited(value) => exit = value.outcome,
+            Event::Started(_) => {}
+            other => panic!("unexpected event {other:?}"),
+        }
+    }
+    assert_eq!(stdout, b"out");
+    assert_eq!(stderr, b"err");
+    assert!(matches!(exit, Some(v1::exited::Outcome::Code(7))));
+}
+
+#[tokio::test]
 async fn timed_out_spawn_keeps_ownership_until_child_is_returned() {
     let (release, blocked) = std::sync::mpsc::channel::<()>();
     let task = tokio::task::spawn_blocking(move || {

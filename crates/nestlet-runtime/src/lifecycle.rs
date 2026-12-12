@@ -331,6 +331,14 @@ impl Workspace {
         )
     }
 
+    pub(crate) fn foreground_channel(&self) -> io::Result<tonic::transport::Channel> {
+        self.guest_control
+            .as_ref()
+            .and_then(|control| control.connection.as_ref())
+            .map(|(channel, _)| channel.clone())
+            .ok_or_else(|| io::Error::other("guest control is not enabled"))
+    }
+
     /// Configured listeners established by QEMU at startup, in rule order.
     ///
     /// They are not an application readiness check and cease to be usable when

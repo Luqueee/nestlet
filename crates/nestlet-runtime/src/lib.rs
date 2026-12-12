@@ -1,6 +1,7 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
 mod control;
+mod foreground;
 mod guest_oci;
 mod host;
 mod host_grpc;

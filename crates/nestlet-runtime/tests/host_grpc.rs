@@ -17,6 +17,26 @@ struct InspectFixture;
 
 #[tonic::async_trait]
 impl host::workspaces_server::Workspaces for InspectFixture {
+    type AttachStream = tokio_stream::wrappers::ReceiverStream<Result<host::AttachEvent, Status>>;
+
+    async fn attach(
+        &self,
+        _: Request<tonic::Streaming<host::AttachInput>>,
+    ) -> Result<Response<Self::AttachStream>, Status> {
+        Err(Status::unimplemented(
+            "transport fixture only supports Inspect",
+        ))
+    }
+
+    async fn list(
+        &self,
+        _: Request<host::ListRequest>,
+    ) -> Result<Response<host::ListResponse>, Status> {
+        Err(Status::unimplemented(
+            "transport fixture only supports Inspect",
+        ))
+    }
+
     async fn inspect(
         &self,
         request: Request<host::WorkspaceRef>,

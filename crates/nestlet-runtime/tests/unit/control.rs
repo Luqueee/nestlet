@@ -75,6 +75,14 @@ struct DnsControl(u8);
 impl nestlet_protocol::v2::control_server::Control for DnsControl {
     type StartStream =
         tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        panic!("old agent must not receive Run")
+    }
 
     async fn negotiate(
         &self,
@@ -84,6 +92,7 @@ impl nestlet_protocol::v2::control_server::Control for DnsControl {
             version: 2,
             proxy_env: true,
             initialize_dns: self.0 != 0,
+            foreground: false,
         }))
     }
 
@@ -152,6 +161,13 @@ fn dns_initialization_gates_control_and_worker_shutdown() {
             assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
         }
         assert_eq!(control.connection.is_some(), mode == 3);
+        if let Some((channel, handle)) = &control.connection {
+            let (_input, receiver) = tokio::sync::mpsc::channel(1);
+            let error = handle
+                .block_on(crate::foreground::run(channel.clone(), receiver))
+                .expect_err("old guest accepted foreground execution");
+            assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+        }
         control.stop(Duration::from_secs(2)).unwrap();
         drop(control);
         let _ = stop.send(());

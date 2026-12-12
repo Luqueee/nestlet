@@ -9,8 +9,10 @@ The final 18 SDK tests, Oxfmt, type-aware Oxlint, the SDK architecture checker, 
 
 ## 2. Host and guest foreground execution
 
-- [ ] 2.1 Agree the additive host wire and guest negotiation changes. Implement bounded guest PTY/input/output and resize support with regression checks for captured output and old negotiation.
-- [ ] 2.2 Implement host attachment and inventory on the owner-only Unix socket. Verify no TCP forward is needed, `List` only returns active records without sensitive inputs, multiple clients see the same host state, and disconnect cleans up without breaking unary clients. Exercise real KVM attachment, sustained slow-reader behavior and cancellation.
+- [x] 2.1 Agree the additive host wire and guest negotiation changes. Implement bounded guest PTY/input/output and resize support with regression checks for captured output and old negotiation.
+- [x] 2.2 Implement host attachment and inventory on the owner-only Unix socket. Verify no TCP forward is needed, `List` only returns active records without sensitive inputs, multiple clients see the same host state, and disconnect cleans up without breaking unary clients. Exercise real KVM attachment, sustained slow-reader behavior and cancellation.
+
+**Evidence:** The local gate and opt-in Bun Unix-socket transport smoke passed. Both real `host_grpc` smokes passed on Linux x86-64 with QEMU 11.1.4/KVM: the rebuilt guest accepted PTY input, resize and Ctrl-C, reported its confirmed exit, and supported non-PTY stdin/EOF and separate stdout/stderr. A separate client saw active workspaces with no forwarded endpoint; the host cleaned up after an output-flooding workspace lost its client after four seconds without reading. The prior pinned guest still served the legacy HTTP lease workflow. The unchanged Phase 1 SDK tarball also passed its real lease smoke against the new host under Node and Bun. CLI terminal restoration and user-facing commands belong to Phase 3.
 
 ## 3. Native CLI
 
