@@ -11,11 +11,10 @@
 
 ## 3. End-to-end and documentation
 
-- [ ] 3.1 Add one ignored real-QEMU test that prepares the OCI fixture, starts, runs a command and checks status and output, then prepares again and checks cache reuse; verify it passes with the pinned fixture.
-- [ ] 3.2 Lead `docs/runtime/README.md` with the short path and state when to use the building blocks; verify the documented example is the one the real test runs.
-- [ ] 3.3 Run `bash scripts/test-verify.sh && bash scripts/verify.sh local` and the four existing real-QEMU tests; verify they pass.
+- [x] 3.1 Add one ignored real-QEMU test that prepares the OCI fixture, starts, runs a command and checks status and output, then prepares again and checks cache reuse; verify it passes with the pinned fixture.
+- [x] 3.2 Lead `docs/runtime/README.md` with the short path and state when to use the building blocks; verify the documented example is the one the real test runs.
+- [x] 3.3 Run `bash scripts/test-verify.sh && bash scripts/verify.sh local` and the four existing real-QEMU tests; verify they pass.
 
 ## Workflow follow-up
 
-- Resolve the naming and shape decisions (Decisions 1, 2 and 5) with the maintainer before applying.
 - Archive and sync the capability spec after review.

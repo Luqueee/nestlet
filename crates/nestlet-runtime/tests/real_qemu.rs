@@ -1,7 +1,8 @@
 use nestlet_runtime::{
-    ExitStatus, GuestOciPreparation, InputLimits, LogMode, MaterializeLimits, NetworkConfig,
-    OciLimits, ProcessOutcome, ProcessRequest, ProxyConfig, TcpForward, Workspace, WorkspaceConfig,
-    WorkspaceProcessRequest, prepare_cached_guest_oci, prepare_guest_oci,
+    ExitStatus, GuestOciPreparation, Host, HostAssets, InputLimits, LogMode, MaterializeLimits,
+    NetworkConfig, OciLimits, ProcessOutcome, ProcessRequest, ProxyConfig, RunOptions, TcpForward,
+    Workspace, WorkspaceConfig, WorkspaceProcessRequest, prepare_cached_guest_oci,
+    prepare_guest_oci,
 };
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -2687,4 +2688,135 @@ fn real_qemu_guest_ready_and_owned_cleanup() {
     workspace
         .stop()
         .expect("stopping an already stopped workspace failed");
+}
+
+#[test]
+#[ignore = "requires QEMU/KVM, control fixture and a static nestlet-oci-prepare guest executable"]
+fn real_qemu_consumer_api() {
+    let fixture = PathBuf::from(
+        env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("control fixture required"),
+    );
+    let helper =
+        PathBuf::from(env::var_os("NESTLET_OCI_HELPER").expect("static guest helper required"));
+    let checksums = Command::new(executable("sha256sum"))
+        .args(["-c", "SHA256SUMS"])
+        .current_dir(&fixture)
+        .output()
+        .unwrap();
+    assert!(checksums.status.success(), "fixture checksums failed");
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let run = |program: &str, args: &[&std::ffi::OsStr]| {
+        let output = Command::new(executable(program))
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{program}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let layout_root = dir.join("fixture");
+    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
+    run("bash", &[build.as_os_str(), layout_root.as_os_str()]);
+    let layout = layout_root.join("layout");
+    // The preparation guest is the control guest plus the helper executable.
+    fs::copy(&helper, dir.join("nestlet-oci-prepare")).unwrap();
+    let initramfs = dir.join("initramfs.cpio.gz");
+    fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
+    let appended = Command::new(executable("bash"))
+        .args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc 2>/dev/null | gzip -n >> \"$1\"", "bash"])
+        .arg(&initramfs)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(appended.status.success(), "append helper");
+    let raw = dir.join("blank.raw");
+    fs::File::create(&raw)
+        .unwrap()
+        .set_len(128 * 1024 * 1024)
+        .unwrap();
+    run(
+        "mkfs.ext4",
+        &["-q".as_ref(), "-F".as_ref(), raw.as_os_str()],
+    );
+    let blank = dir.join("blank.qcow2");
+    run(
+        "qemu-img",
+        &[
+            "convert".as_ref(),
+            "-f".as_ref(),
+            "raw".as_ref(),
+            "-O".as_ref(),
+            "qcow2".as_ref(),
+            raw.as_os_str(),
+            blank.as_os_str(),
+        ],
+    );
+    let cache = dir.join("cache");
+    fs::create_dir(&cache).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // The documented short path.
+    let assets = HostAssets::new(
+        fixture.join("bzImage"),
+        &initramfs,
+        fixture.join("base.qcow2"),
+        &blank,
+        &cache,
+    );
+    let host = Host::new(assets.clone()).unwrap();
+    let image = host.prepare(&layout).unwrap();
+    assert_eq!(
+        image.default_argv(),
+        Some(vec!["/workload".to_owned(), "sentinel".to_owned()])
+    );
+    let mut first = host.start(&image).unwrap();
+    let context = first
+        .run(["/workload", "context"], RunOptions::default())
+        .unwrap();
+    assert_eq!(context.status, ExitStatus::Code(0));
+    assert_eq!(context.stdout, b"cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=\n");
+    assert!(context.stderr.is_empty());
+    let overridden = first
+        .run(
+            ["/workload", "context"],
+            RunOptions {
+                env: vec![("EXTRA".into(), "yes".into())],
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(overridden.stdout.ends_with(b"EXTRA=yes\n"));
+    // Neither preparation, start nor run applied the image's ENTRYPOINT/CMD.
+    let untouched = first
+        .run(["/workload", "check-no-entrypoint"], RunOptions::default())
+        .unwrap();
+    assert_eq!(untouched.status, ExitStatus::Code(0));
+    let written = first
+        .run(["/workload", "write-private"], RunOptions::default())
+        .unwrap();
+    assert_eq!(written.status, ExitStatus::Code(0));
+    let changed = first
+        .run(["/workload", "check-original"], RunOptions::default())
+        .unwrap();
+    assert_eq!(changed.status, ExitStatus::Code(1));
+
+    // Reuse must work even when building the input filesystem would fail.
+    let cache_only = Host::new(HostAssets {
+        mkfs_ext4: Some(executable("false")),
+        ..assets
+    })
+    .unwrap();
+    let again = cache_only.prepare(&layout).unwrap();
+    assert_eq!(again.disk(), image.disk());
+    assert_eq!(again.manifest_digest(), image.manifest_digest());
+    let mut second = host.start(&again).unwrap();
+    let isolated = second
+        .run(["/workload", "check-original"], RunOptions::default())
+        .unwrap();
+    assert_eq!(isolated.status, ExitStatus::Code(0));
+    first.stop().unwrap();
+    second.stop().unwrap();
 }

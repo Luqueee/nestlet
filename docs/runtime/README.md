@@ -4,7 +4,48 @@
 
 Run commands from the repository root. Examples use internal Rust APIs. A boot guest runs the agent; an optional workspace disk supplies the filesystem for your command.
 
-[Boot and control](#boot-and-control) · [OCI filesystems](#local-oci-filesystem-materialization) · [Workspace commands](#explicit-execution-in-a-prepared-workspace) · [Networking](#guest-networking) · [Processes and logs](#boot-guest-processes-and-logs)
+[Consumer API](#run-a-command-from-an-oci-layout) · [Boot and control](#boot-and-control) · [OCI filesystems](#local-oci-filesystem-materialization) · [Workspace commands](#explicit-execution-in-a-prepared-workspace) · [Networking](#guest-networking) · [Processes and logs](#boot-guest-processes-and-logs)
+
+## Run a command from an OCI layout
+
+Configure trusted host assets once, prepare a local image into a private
+cache, and start an offline workspace ready for commands. The initramfs must
+contain the agent and the matching static `nestlet-oci-prepare` helper; the
+blank disk is a standalone qcow2 with an empty ext4 filesystem. Create the
+cache directory before configuring the host.
+
+```rust
+use nestlet_runtime::{Host, HostAssets, Output, RunOptions};
+use std::path::Path;
+
+fn run_fixture(
+    assets: HostAssets,
+    layout: &Path,
+) -> Result<Output, Box<dyn std::error::Error>> {
+    let host = Host::new(assets)?;
+    let image = host.prepare(layout)?;
+    let mut workspace = host.start(&image)?;
+    let result = workspace.run(["/workload", "context"], RunOptions::default());
+    workspace.stop()?;
+    Ok(result?)
+}
+```
+
+Construct `assets` with `HostAssets::new(kernel, initramfs, boot_image,
+blank_disk, cache_dir)`. QEMU, `qemu-img` and `mkfs.ext4` resolve through
+`PATH` unless overridden. The OCI fixture used by `real_qemu_consumer_api`
+returns `ExitStatus::Code(0)`, stdout `cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=`
+followed by a newline, and empty stderr.
+
+A nonzero exit is still an `Output` with a confirmed status. The default run
+captures up to 16 MiB per stream and waits up to five minutes after the start
+acknowledgement; a timeout requests termination. Inspect start and preparation
+errors for retained resources and retry cleanup when needed. Image ENTRYPOINT
+and CMD never run automatically; `image.default_argv()` reports them as data.
+
+Use `start_with` to opt into networking. Use the lower-level APIs below for
+custom preparation limits, streaming output, or independent process handles.
+This API does not provide a sandbox.
 
 ## Boot and control
 
