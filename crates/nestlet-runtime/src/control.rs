@@ -23,7 +23,7 @@ pub(crate) struct GuestControl {
 }
 
 impl GuestControl {
-    pub(crate) fn spawn(stream: UnixStream) -> io::Result<Self> {
+    pub(crate) fn spawn(stream: UnixStream, initialize_dns: bool) -> io::Result<Self> {
         let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
         let (ready_tx, ready) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
@@ -36,7 +36,13 @@ impl GuestControl {
                 match runtime {
                     Ok(runtime) => runtime.block_on(async move {
                         let result = tokio::select! {
-                            result = connect(stream, nestlet_protocol::VERSION) => result,
+                            result = async {
+                                let channel = connect(stream, nestlet_protocol::VERSION).await?;
+                                if initialize_dns {
+                                    initialize_workspace_dns(channel.clone()).await?;
+                                }
+                                Ok(channel)
+                            } => result,
                             _ = &mut cancelled => return,
                         };
                         match result {
@@ -113,6 +119,41 @@ impl GuestControl {
             }
         }
     }
+}
+
+async fn initialize_workspace_dns(channel: Channel) -> io::Result<()> {
+    let mut client = tonic::client::Grpc::new(channel);
+    client.ready().await.map_err(io::Error::other)?;
+    let response: tonic::Response<nestlet_protocol::v2::NegotiateResponse> = client
+        .unary(
+            tonic::Request::new(nestlet_protocol::v2::NegotiateRequest { version: 2 }),
+            tonic::codegen::http::uri::PathAndQuery::from_static(
+                "/nestlet.control.v2.Control/Negotiate",
+            ),
+            tonic::codec::ProstCodec::default(),
+        )
+        .await
+        .map_err(io::Error::other)?;
+    let response = response.into_inner();
+    if response.version != 2 || !response.initialize_dns {
+        return Err(io::Error::other(
+            "guest does not support workspace DNS initialization",
+        ));
+    }
+    client.ready().await.map_err(io::Error::other)?;
+    let _: tonic::Response<nestlet_protocol::v2::InitializeDnsResponse> = client
+        .unary(
+            tonic::Request::new(nestlet_protocol::v2::InitializeDnsRequest {
+                resolver: "10.0.2.3".into(),
+            }),
+            tonic::codegen::http::uri::PathAndQuery::from_static(
+                "/nestlet.control.v2.Control/InitializeDns",
+            ),
+            tonic::codec::ProstCodec::default(),
+        )
+        .await
+        .map_err(io::Error::other)?;
+    Ok(())
 }
 
 pub(crate) async fn connect(stream: UnixStream, version: u32) -> io::Result<Channel> {

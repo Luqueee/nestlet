@@ -69,6 +69,20 @@ impl Control for TestControl {
                 "executable or directory unavailable",
             ));
         }
+        if command == "uncertain-start" {
+            return Err(Status::unavailable("workload exec uncertain"));
+        }
+        if command == "eof-before-start" || command == "output-before-start" {
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            if command == "output-before-start" {
+                tx.send(Ok(event(Event::Stdout(b"helper output".to_vec()))))
+                    .await
+                    .unwrap();
+            }
+            return Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+                rx,
+            )));
+        }
         if command == "no-headers" {
             self.0
                 .stalled_headers
@@ -186,6 +200,19 @@ fn setup() -> (
         tokio::sync::oneshot::Sender<()>,
     ),
 ) {
+    setup_with_workspace(false)
+}
+
+fn setup_with_workspace(
+    workspace: bool,
+) -> (
+    GuestControl,
+    Arc<Fake>,
+    (
+        std::thread::JoinHandle<()>,
+        tokio::sync::oneshot::Sender<()>,
+    ),
+) {
     let (host, guest) = UnixStream::pair().unwrap();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     let fake = Arc::new(Fake::default());
@@ -205,13 +232,16 @@ fn setup() -> (
                 tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
             let _ = tonic::transport::Server::builder()
                 .add_service(ControlServer::new(TestControl(server)))
+                .add_optional_service(workspace.then(|| {
+                    nestlet_protocol::v2::control_server::ControlServer::new(WorkspaceControl)
+                }))
                 .serve_with_incoming_shutdown(incoming, async {
                     let _ = stop_rx.await;
                 })
                 .await;
         });
     });
-    let mut control = GuestControl::spawn(host).unwrap();
+    let mut control = GuestControl::spawn(host, false).unwrap();
     control.wait_ready(TIMEOUT).unwrap();
     (control, fake, (thread, stop_tx))
 }
@@ -235,6 +265,264 @@ fn finish(
     let _ = thread.1.send(());
     thread.0.join().unwrap();
 }
+struct WorkspaceControl;
+
+#[tonic::async_trait]
+impl nestlet_protocol::v2::control_server::Control for WorkspaceControl {
+    type StartStream =
+        tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+
+    async fn negotiate(
+        &self,
+        _: Request<nestlet_protocol::v2::NegotiateRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
+        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
+            version: 2,
+            proxy_env: true,
+            initialize_dns: true,
+        }))
+    }
+
+    async fn initialize_dns(
+        &self,
+        _: Request<nestlet_protocol::v2::InitializeDnsRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
+        Ok(Response::new(
+            nestlet_protocol::v2::InitializeDnsResponse {},
+        ))
+    }
+
+    async fn start(
+        &self,
+        request: Request<nestlet_protocol::v2::StartRequest>,
+    ) -> Result<Response<Self::StartStream>, Status> {
+        use nestlet_protocol::v2::{self, process_event::Event};
+        let command = request.into_inner().argv.remove(0);
+        if command == "uncertain" {
+            return Err(Status::unavailable("workload exec uncertain"));
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(2);
+        match command.as_str() {
+            "eof" => {}
+            "no-event" => {
+                tokio::spawn(async move { tx.closed().await });
+            }
+            "success" => {
+                tx.send(Ok(v2::ProcessEvent {
+                    event: Some(Event::Started(v2::Started { id: 1 })),
+                }))
+                .await
+                .unwrap();
+                tx.send(Ok(v2::ProcessEvent {
+                    event: Some(Event::Exited(v2::Exited {
+                        outcome: Some(v2::exited::Outcome::Code(0)),
+                    })),
+                }))
+                .await
+                .unwrap();
+            }
+            other => panic!("unexpected command {other}"),
+        }
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            rx,
+        )))
+    }
+
+    async fn stop(
+        &self,
+        _: Request<nestlet_protocol::v2::StopRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
+        panic!("no stop is expected for an unacknowledged or exited process")
+    }
+}
+
+#[test]
+fn workspace_start_requires_a_v2_started_acknowledgement() {
+    let (control, fake, thread) = setup_with_workspace(true);
+    let start = |command: &str, timeout| {
+        super::start_workspace_with_proxy(
+            &control,
+            super::WorkspaceProcessRequest {
+                argv: vec![command.into()],
+                cwd: None,
+                env: vec![],
+                user: None,
+                use_proxy: false,
+            },
+            None,
+            LogMode::Ignore,
+            timeout,
+        )
+    };
+    for command in ["uncertain", "eof", "no-event"] {
+        let error = start(command, Duration::from_millis(100))
+            .err()
+            .expect("unconfirmed workspace execution returned a process handle");
+        assert!(
+            error.to_string().contains("uncertain"),
+            "{command}: {error}"
+        );
+        assert_eq!(
+            start("success", TIMEOUT).unwrap().wait(),
+            ProcessOutcome::Exited(ExitStatus::Code(0))
+        );
+    }
+    assert!(fake.calls.lock().unwrap().is_empty());
+    assert!(fake.stopped.lock().unwrap().is_empty());
+    finish(control, thread);
+}
+
+struct OldWorkspaceControl(Arc<std::sync::atomic::AtomicUsize>);
+
+#[tonic::async_trait]
+impl nestlet_protocol::v2::control_server::Control for OldWorkspaceControl {
+    type StartStream =
+        tokio_stream::wrappers::ReceiverStream<Result<nestlet_protocol::v2::ProcessEvent, Status>>;
+
+    async fn negotiate(
+        &self,
+        _: Request<nestlet_protocol::v2::NegotiateRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::NegotiateResponse>, Status> {
+        Ok(Response::new(nestlet_protocol::v2::NegotiateResponse {
+            version: 2,
+            proxy_env: false,
+            initialize_dns: false,
+        }))
+    }
+
+    async fn initialize_dns(
+        &self,
+        _: Request<nestlet_protocol::v2::InitializeDnsRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
+        Err(Status::unimplemented("DNS"))
+    }
+
+    async fn start(
+        &self,
+        _: Request<nestlet_protocol::v2::StartRequest>,
+    ) -> Result<Response<Self::StartStream>, Status> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Err(Status::internal("unexpected start"))
+    }
+
+    async fn stop(
+        &self,
+        _: Request<nestlet_protocol::v2::StopRequest>,
+    ) -> Result<Response<nestlet_protocol::v2::StopResponse>, Status> {
+        Err(Status::internal("unexpected stop"))
+    }
+}
+
+#[test]
+fn old_v2_guest_rejects_proxy_defaults_before_start() {
+    let (host, guest) = UnixStream::pair().unwrap();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
+    let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = starts.clone();
+    let fake = Arc::new(Fake::default());
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            guest.set_nonblocking(true).unwrap();
+            let mut guest = tokio::net::UnixStream::from_std(guest).unwrap();
+            let mut transition = [0; nestlet_protocol::TRANSITION.len()];
+            guest.read_exact(&mut transition).await.unwrap();
+            let incoming =
+                tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
+            let _ = tonic::transport::Server::builder()
+                .add_service(ControlServer::new(TestControl(fake)))
+                .add_service(nestlet_protocol::v2::control_server::ControlServer::new(
+                    OldWorkspaceControl(count),
+                ))
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = stop_rx.await;
+                })
+                .await;
+        });
+    });
+    let mut control = GuestControl::spawn(host, false).unwrap();
+    control.wait_ready(TIMEOUT).unwrap();
+    let proxy = crate::ProxyConfig {
+        http: Some("automatic".into()),
+        https: None,
+        no_proxy: None,
+    };
+    let result = super::start_workspace_with_proxy(
+        &control,
+        super::WorkspaceProcessRequest {
+            argv: vec!["/process".into()],
+            cwd: None,
+            env: vec![],
+            user: None,
+            use_proxy: true,
+        },
+        Some(&proxy),
+        LogMode::Ignore,
+        TIMEOUT,
+    );
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("old v2 guest accepted proxy defaults"),
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("start rejected: FailedPrecondition"),
+        "{error}"
+    );
+    let explicit = super::start_workspace_with_proxy(
+        &control,
+        super::WorkspaceProcessRequest {
+            argv: vec!["/process".into()],
+            cwd: None,
+            env: vec![("HTTP_PROXY".into(), "explicit".into())],
+            user: None,
+            use_proxy: false,
+        },
+        None,
+        LogMode::Ignore,
+        TIMEOUT,
+    );
+    assert!(
+        matches!(explicit, Err(error) if error.to_string().contains("start rejected: FailedPrecondition"))
+    );
+    assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+    finish(control, (thread, stop_tx));
+}
+
+#[test]
+fn workspace_request_rejects_v1_only_guest_without_starting_process() {
+    let (control, fake, thread) = setup();
+    let result = super::start_workspace_with_proxy(
+        &control,
+        super::WorkspaceProcessRequest {
+            argv: vec!["/process".into()],
+            cwd: None,
+            env: vec![],
+            user: None,
+            use_proxy: false,
+        },
+        None,
+        LogMode::Ignore,
+        TIMEOUT,
+    );
+    let error = match result {
+        Err(error) => error,
+        Ok(_) => panic!("v1 guest accepted workspace request"),
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("guest does not support workspace execution"),
+        "{error}"
+    );
+    assert!(fake.calls.lock().unwrap().is_empty());
+    finish(control, thread);
+}
+
 #[test]
 fn proxy_environment_reaches_agent_with_explicit_precedence() {
     let (control, fake, thread) = setup();
@@ -485,6 +773,25 @@ fn start_deadlines_cancel_stalled_headers_and_first_event_without_leaking_slots(
     }
     let process = super::start(&control, request("bytes"), LogMode::Ignore, TIMEOUT).unwrap();
     assert_eq!(process.wait(), ProcessOutcome::Exited(ExitStatus::Code(7)));
+    finish(control, thread);
+}
+
+#[test]
+fn missing_or_lost_start_acknowledgement_is_uncertain() {
+    let (control, fake, thread) = setup();
+    for command in ["uncertain-start", "eof-before-start", "output-before-start"] {
+        let error = super::start(&control, request(command), LogMode::Ignore, TIMEOUT)
+            .err()
+            .expect("unconfirmed execution returned a process handle");
+        assert!(error.to_string().contains("uncertain"), "{error}");
+    }
+    assert!(fake.stopped.lock().unwrap().is_empty());
+    assert_eq!(
+        super::start(&control, request("bytes"), LogMode::Ignore, TIMEOUT)
+            .unwrap()
+            .wait(),
+        ProcessOutcome::Exited(ExitStatus::Code(7))
+    );
     finish(control, thread);
 }
 

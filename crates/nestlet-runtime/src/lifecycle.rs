@@ -102,11 +102,14 @@ pub struct Workspace {
     guest_control: Option<crate::control::GuestControl>,
     resources: Option<Resources>,
     cleanup: Option<Receiver<(Resources, io::Result<()>)>>,
+    conversion: Option<Child>,
+    qemu_img: PathBuf,
     directory: PathBuf,
     timeout: Duration,
     cleaned: bool,
     endpoints: Vec<SocketAddrV4>,
     proxy: Option<ProxyConfig>,
+    initialize_dns: bool,
 }
 
 impl Workspace {
@@ -127,6 +130,31 @@ impl Workspace {
     /// [`PreparationError::retry_cleanup`] to retry pending preparation cleanup.
     /// Dropping either error or workspace is not a guarantee of cleanup.
     pub fn start(config: WorkspaceConfig) -> Result<Self, StartError> {
+        Self::start_inner(config, None, None)
+    }
+
+    /// Start with a second, private writable qcow2 overlay backed by `workspace_base`.
+    ///
+    /// The base must be a trusted existing qcow2 image, remain unchanged and accessible
+    /// until this workspace is stopped, and contain a filesystem the guest can
+    /// mount. The guest is responsible for mounting it; this does not prepare an
+    /// OCI image or select a process root. Its backing chain is not validated
+    /// and may reference external files; this is not a security boundary.
+    /// No image command is executed.
+    /// The base is never removed by workspace cleanup. Each image creation has
+    /// its own startup deadline and uses the existing preparation error contract.
+    pub fn start_with_workspace_disk(
+        config: WorkspaceConfig,
+        workspace_base: &Path,
+    ) -> Result<Self, StartError> {
+        Self::start_inner(config, Some(workspace_base), None)
+    }
+
+    pub(crate) fn start_inner(
+        config: WorkspaceConfig,
+        workspace_base: Option<&Path>,
+        input_disk: Option<&Path>,
+    ) -> Result<Self, StartError> {
         if let Some(network) = &config.network {
             for forward in &network.forwards {
                 if !forward.host.ip().is_loopback()
@@ -145,14 +173,18 @@ impl Workspace {
                 }
             }
         }
-        let resources =
-            Resources::prepare(&config.qemu_img, &config.base_image, config.startup_timeout)
-                .map_err(|error| StartError {
-                    cause: format!("preparation: {error}"),
-                    cleanup: None,
-                    pending: None,
-                    preparation: Some(Box::new(error)),
-                })?;
+        let resources = Resources::prepare_with_workspace(
+            &config.qemu_img,
+            &config.base_image,
+            workspace_base,
+            config.startup_timeout,
+        )
+        .map_err(|error| StartError {
+            cause: format!("preparation: {error}"),
+            cleanup: None,
+            pending: None,
+            preparation: Some(Box::new(error)),
+        })?;
         let directory = resources.directory().to_owned();
         let mut workspace = Self {
             child: None,
@@ -162,14 +194,19 @@ impl Workspace {
             network_diagnostics: None,
             resources: Some(resources),
             cleanup: None,
+            conversion: None,
+            qemu_img: config.qemu_img.clone(),
             directory,
             timeout: config.shutdown_timeout,
             cleaned: false,
             endpoints: Vec::new(),
             proxy: config.proxy.clone(),
+            initialize_dns: config.network.is_some()
+                && workspace_base.is_some()
+                && input_disk.is_none(),
         };
         let (child, diagnostics, network_diagnostics) =
-            match launch::launch(&config, workspace.resources.as_ref().unwrap()) {
+            match launch::launch(&config, workspace.resources.as_ref().unwrap(), input_disk) {
                 Ok(child) => child,
                 Err(error) => {
                     return Err(
@@ -233,6 +270,10 @@ impl Workspace {
     /// negotiation and uses an owned worker, including when invoked from an
     /// asynchronous runtime. On timeout
     /// it requests cancellation; `stop` waits for worker shutdown separately.
+    /// For a networked workspace disk, initializes DNS once before allowing any
+    /// process. Existing resolver files and symlinks are preserved; later changes
+    /// are not repaired. The controlled guest must not have other actors moving
+    /// the workspace root or its ancestors during initialization.
     /// Success does not itself start an application or imply its readiness.
     pub fn enable_control(&mut self, timeout: Duration) -> io::Result<()> {
         if self.guest_control.is_some() {
@@ -242,7 +283,7 @@ impl Workspace {
             .control
             .take()
             .ok_or_else(|| io::Error::other("control channel unavailable"))?;
-        let mut worker = crate::control::GuestControl::spawn(stream)?;
+        let mut worker = crate::control::GuestControl::spawn(stream, self.initialize_dns)?;
         let result = worker.wait_ready(timeout);
         self.guest_control = Some(worker);
         result
@@ -265,6 +306,29 @@ impl Workspace {
             .as_ref()
             .ok_or_else(|| io::Error::other("guest control is not enabled"))?;
         crate::process::start_with_proxy(control, request, self.proxy.as_ref(), logs, timeout)
+    }
+
+    /// Start an explicit process in the attached workspace disk using control v2.
+    ///
+    /// The image's environment, working directory and user are defaults. A
+    /// timeout or lost observation leaves the start outcome uncertain.
+    pub fn spawn_workspace(
+        &self,
+        request: crate::process::WorkspaceProcessRequest,
+        logs: crate::process::LogMode,
+        timeout: Duration,
+    ) -> io::Result<crate::process::Process> {
+        let control = self
+            .guest_control
+            .as_ref()
+            .ok_or_else(|| io::Error::other("guest control is not enabled"))?;
+        crate::process::start_workspace_with_proxy(
+            control,
+            request,
+            self.proxy.as_ref(),
+            logs,
+            timeout,
+        )
     }
 
     /// Configured listeners established by QEMU at startup, in rule order.
@@ -313,6 +377,102 @@ impl Workspace {
         if self.cleaned {
             return Ok(());
         }
+        self.stop_child()?;
+        self.wait_conversion()?;
+        if self.cleanup.is_none() {
+            let mut resources = self.resources.take().expect("resources or cleanup worker");
+            let (sender, receiver) = mpsc::channel();
+            thread::spawn(move || {
+                let result = resources.cleanup();
+                let _ = sender.send((resources, result));
+            });
+            self.cleanup = Some(receiver);
+        }
+        match self.cleanup.as_ref().unwrap().recv_timeout(self.timeout) {
+            Ok((resources, result)) => {
+                self.cleanup = None;
+                self.resources = Some(resources);
+                result?;
+                self.cleaned = true;
+                Ok(())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "cleanup {} timed out; removal still in progress",
+                    self.directory.display()
+                ),
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(format!(
+                "cleanup worker for {} disconnected",
+                self.directory.display()
+            ))),
+        }
+    }
+
+    /// Stop the guest and export its separate workspace disk as a standalone
+    /// qcow2 image, then clean owned VM resources.
+    ///
+    /// `destination` must not exist and must be on the same filesystem as the
+    /// instance directory. The caller must exclusively control its parent.
+    /// The guest must flush and unmount the filesystem before this call.
+    /// QEMU is reaped before conversion; the result has no backing image.
+    /// On conversion or publication failure, owned resources are retained for
+    /// retry. If cleanup fails after publication, the destination already
+    /// exists: retry [`Self::stop`] rather than exporting again. A helper whose
+    /// termination is unconfirmed retains the resources until it exits.
+    pub fn finish_workspace_disk(&mut self, destination: &Path) -> io::Result<()> {
+        if self.cleaned || self.cleanup.is_some() {
+            return Err(io::Error::other(
+                "workspace resources are no longer available",
+            ));
+        }
+        self.stop_child()?;
+        self.wait_conversion()?;
+        let overlay = self
+            .resources
+            .as_ref()
+            .and_then(Resources::workspace_overlay)
+            .ok_or_else(|| io::Error::other("workspace has no separate disk"))?
+            .to_owned();
+        let output = self.directory.join("standalone.qcow2");
+        match std::fs::remove_file(&output) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        if let Err((stage, path, source, child, cleanup)) = crate::qemu::image::convert_overlay(
+            &self.qemu_img,
+            &overlay,
+            output.clone(),
+            self.timeout,
+        ) {
+            self.conversion = child;
+            let detail =
+                cleanup.map_or_else(String::new, |error| format!("; termination: {error}"));
+            return Err(io::Error::new(
+                source.kind(),
+                format!("{stage} ({}): {source}{detail}", path.display()),
+            ));
+        }
+        std::fs::hard_link(&output, destination)?;
+        self.stop()
+    }
+
+    fn wait_conversion(&mut self) -> io::Result<()> {
+        if let Some(child) = self.conversion.as_mut() {
+            if child.try_wait()?.is_none() {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "workspace disk conversion helper termination unconfirmed",
+                ));
+            }
+            self.conversion = None;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_child(&mut self) -> io::Result<()> {
         if let Some(worker) = self.guest_control.as_mut() {
             let result = worker.stop(self.timeout);
             if worker.is_finished() {
@@ -350,35 +510,7 @@ impl Workspace {
             self.child = None;
             self.control.take();
         }
-        if self.cleanup.is_none() {
-            let mut resources = self.resources.take().expect("resources or cleanup worker");
-            let (sender, receiver) = mpsc::channel();
-            thread::spawn(move || {
-                let result = resources.cleanup();
-                let _ = sender.send((resources, result));
-            });
-            self.cleanup = Some(receiver);
-        }
-        match self.cleanup.as_ref().unwrap().recv_timeout(self.timeout) {
-            Ok((resources, result)) => {
-                self.cleanup = None;
-                self.resources = Some(resources);
-                result?;
-                self.cleaned = true;
-                Ok(())
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!(
-                    "cleanup {} timed out; removal still in progress",
-                    self.directory.display()
-                ),
-            )),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other(format!(
-                "cleanup worker for {} disconnected",
-                self.directory.display()
-            ))),
-        }
+        Ok(())
     }
 }
 

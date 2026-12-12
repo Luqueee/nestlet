@@ -72,6 +72,52 @@ pub(crate) fn create_overlay(
     supervise(child, stderr, overlay, timeout)
 }
 
+pub(crate) fn convert_overlay(
+    qemu_img: &Path,
+    overlay: &Path,
+    output: PathBuf,
+    timeout: Duration,
+) -> Result<(), ImageError> {
+    let (stderr, writer) = UnixStream::pair().map_err(|error| {
+        (
+            "create qemu-img diagnostics",
+            output.clone(),
+            error,
+            None,
+            None,
+        )
+    })?;
+    stderr.set_nonblocking(true).map_err(|error| {
+        (
+            "configure qemu-img diagnostics",
+            output.clone(),
+            error,
+            None,
+            None,
+        )
+    })?;
+    let child = Command::new(qemu_img)
+        .args(["convert", "-f", "qcow2", "-O", "qcow2"])
+        .arg(overlay)
+        .arg(&output)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(OwnedFd::from(writer)))
+        .spawn()
+        .map_err(|error| {
+            (
+                "run qemu-img convert",
+                qemu_img.to_owned(),
+                error,
+                None,
+                None,
+            )
+        })?;
+    supervise(child, stderr, output, timeout).map_err(|(_, path, error, child, cleanup)| {
+        ("convert workspace disk", path, error, child, cleanup)
+    })
+}
+
 fn supervise(
     mut child: Child,
     mut stderr: UnixStream,

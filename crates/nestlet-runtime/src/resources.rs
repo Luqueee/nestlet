@@ -158,6 +158,7 @@ impl Error for PreparationError {
 pub struct Resources {
     directory: OwnedDirectory,
     listener: Option<UnixListener>,
+    workspace_overlay: Option<PathBuf>,
     cleaned: bool,
 }
 
@@ -170,6 +171,28 @@ impl Resources {
         base: &Path,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
+        Self::prepare_with_workspace(qemu_img, base, None, timeout)
+    }
+
+    pub(crate) fn prepare_with_workspace(
+        qemu_img: &Path,
+        base: &Path,
+        workspace_base: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<Self, PreparationError> {
+        let workspace_base = workspace_base
+            .map(|path| {
+                fs::canonicalize(path).map_err(|source| PreparationError {
+                    stage: "resolve workspace image",
+                    path: path.to_owned(),
+                    source,
+                    cleanup: None,
+                    unverified: false,
+                    pending: None,
+                    removal: None,
+                })
+            })
+            .transpose()?;
         let base = fs::canonicalize(base).map_err(|source| PreparationError {
             stage: "resolve base image",
             path: base.to_owned(),
@@ -224,9 +247,10 @@ impl Resources {
                 handle: Arc::new(handle),
             },
             listener: None,
+            workspace_overlay: None,
             cleaned: false,
         };
-        match resources.prepare_files(qemu_img, &base, timeout) {
+        match resources.prepare_files(qemu_img, &base, workspace_base.as_deref(), timeout) {
             Ok(()) => Ok(resources),
             Err((stage, path, source, child, mut cleanup)) => {
                 resources.listener.take();
@@ -284,6 +308,7 @@ impl Resources {
         &mut self,
         qemu_img: &Path,
         base: &Path,
+        workspace_base: Option<&Path>,
         timeout: Duration,
     ) -> Result<(), ImageError> {
         let socket = self.socket_path();
@@ -291,7 +316,17 @@ impl Resources {
             UnixListener::bind(&socket)
                 .map_err(|error| ("bind control socket", socket, error, None, None))?,
         );
-        create_overlay(qemu_img, base, self.overlay_path(), timeout)
+        create_overlay(qemu_img, base, self.overlay_path(), timeout)?;
+        if let Some(base) = workspace_base {
+            let overlay = self.directory.path.join("workspace.qcow2");
+            create_overlay(qemu_img, base, overlay.clone(), timeout)?;
+            self.workspace_overlay = Some(overlay);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn workspace_overlay(&self) -> Option<&Path> {
+        self.workspace_overlay.as_deref()
     }
 
     /// The private directory owned by this instance.
