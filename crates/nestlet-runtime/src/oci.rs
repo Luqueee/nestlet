@@ -88,6 +88,14 @@ pub enum OciError {
     },
     /// A verification or materialization budget was exceeded.
     Limit { context: String, limit: u64 },
+    /// The result was published at `destination` and is complete, but removing
+    /// the private staging directory failed. Do not retry materialization: the
+    /// destination exists. Remove the leftover staging directory (a sibling named
+    /// `.nestlet-oci-*`) manually.
+    PublishedCleanup {
+        destination: std::path::PathBuf,
+        source: io::Error,
+    },
 }
 
 impl fmt::Display for OciError {
@@ -110,13 +118,21 @@ impl fmt::Display for OciError {
             Self::Limit { context, limit } => {
                 write!(f, "{context} exceeds limit {limit}")
             }
+            Self::PublishedCleanup {
+                destination,
+                source,
+            } => write!(
+                f,
+                "published {} but staging cleanup failed: {source}",
+                destination.display()
+            ),
         }
     }
 }
 impl std::error::Error for OciError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Io { source, .. } => Some(source),
+            Self::Io { source, .. } | Self::PublishedCleanup { source, .. } => Some(source),
             _ => None,
         }
     }

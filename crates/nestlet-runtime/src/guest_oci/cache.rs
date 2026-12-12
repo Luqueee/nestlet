@@ -220,7 +220,10 @@ impl CacheEntry {
         })();
         match result {
             Ok(()) => {
-                File::open(&self.root)?.sync_all()?;
+                // The entry is already visible and its contents are durable. If this
+                // directory sync fails, a crash can only lose the entry (a later
+                // miss), so it must not turn a published entry into an error.
+                let _ = File::open(&self.root).and_then(|root| root.sync_all());
                 Ok(self.root.join(&self.key).join("disk.qcow2"))
             }
             Err(error) => {
