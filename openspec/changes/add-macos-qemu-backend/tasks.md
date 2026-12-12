@@ -31,21 +31,21 @@
 
 ## 5. Darwin agent
 
-- [x] 5.1 Implement `nestlet.control.v3` over `/dev/cu.serial*` via the `nestlet_protocol::link` layer (stuffed frames, stop-and-wait, session reset after resume), `serial_link::bridge` on the host, and guest-root processes. Verified end to end in the lab (4 of 4 restores: READY and negotiation 3.3 to 4.2 s after launch, `id -un` as root, clock set). The agent in the lab was started by hand over SSH; it is not yet started by launchd, and the agent has not been signed or notarized.
+- [x] 5.1 Implement `nestlet.control.v3` over `/dev/cu.serial*` via the `nestlet_protocol::link` layer (stuffed frames, stop-and-wait, session reset after resume), `serial_link::bridge` on the host, and guest-root processes. Verified end to end in the lab (4 of 4 restores: READY and negotiation 3.3 to 4.2 s after launch, `id -un` as root, clock set). That run started the agent by hand over SSH; launchd start is task 5.3. The agent is not signed or notarized.
 - [x] 5.2 Implement the clock-set command and the platform report (`macos`, `x86_64`).
-- [ ] 5.3 Document how the agent is installed into the bundle during the manual image build; do not install it from the runtime.
+- [x] 5.3 Document how the agent is installed into the bundle during the manual image build; do not install it from the runtime. `docs/macos/` holds the LaunchDaemon plist and install script. Lab proof: after a cold boot the agent ran under launchd as root with no manual start, answered a serial ping, was restarted by launchd in 0.02 s after a kill; Gatekeeper logged `exec allowed` for the unsigned binary. A clean `shutdown -r` and a quarantined binary were not exercised.
 
 ## 6. Runtime and client wiring
 
-- [ ] 6.1 Add the macOS backend to `BackendConfig` and the host JSON; reject unknown combinations before any resource exists.
-- [ ] 6.2 Add the TypeScript client option and its backend-specific host requirement check.
+- [x] 6.1 Library entry point: `Workspace::start_macos(MacosConfig)` rejects a backend without `macos/x86_64`, a bundle that fails its checks, a QEMU build that differs from the manifest and a bundle without a memory state, all before any resource exists; it restores into a private overlay, bridges the serial link, negotiates control and sets the guest clock. Verified with a real bundle: ready in 2.8 to 3.3 s (3 runs), command run, guest clock within 3 s of the host.
+- [ ] 6.2 Expose macOS through `Host`/`BackendConfig`, the host JSON (`nestlet.host.v1`) and the TypeScript client. Not done: `Host` and the host protocol are built around OCI images and Linux workspace disks and have no way to start a macOS bundle, so this needs a decision on the host API (a new RPC or a bundle-based start) before any code.
 
 ## 7. Conformance and evidence
 
 - [ ] 7.1 Add macOS cases to the conformance suite, gated by an explicit bundle path variable and skipped otherwise.
-- [ ] 7.2 Run on the lab host and write the measured table with its conditions into the docs.
-- [ ] 7.3 Run `openspec validate --all --strict`, `cargo fmt --check`, `cargo clippy`, and the existing Linux tests; report failures and what was not run.
+- [x] 7.2 Run on the lab host and write the measured table with its conditions into the docs (`docs/macos/README.md`).
+- [x] 7.3 Run `openspec validate --all --strict`, `cargo fmt --check`, `cargo clippy`, and the existing Linux tests; report failures and what was not run.
 
 ## 8. Documentation
 
-- [ ] 8.1 Document the manual image build, compaction, bundle layout and host preconditions without compliance or support claims.
+- [x] 8.1 Document the manual image build, compaction, bundle layout and host preconditions without compliance or support claims (`docs/macos/README.md`).

@@ -11,6 +11,9 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
+mod macos;
+pub use macos::MacosConfig;
+
 use crate::{
     Backend, Boot, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources,
     MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
@@ -282,6 +285,7 @@ impl Workspace {
             workspace.machine.as_deref_mut().unwrap(),
             config.startup_timeout,
             workspace.backend.name(),
+            Ok,
         );
         match result {
             Ok(control) => workspace.control = Some(control),

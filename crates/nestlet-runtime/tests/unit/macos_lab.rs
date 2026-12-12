@@ -6,6 +6,7 @@
 //! The lab holds `snap/b4/{golden.qcow2,golden.VARS.fd,state.mapped}`: a guest with
 //! `nestlet-agent` running as root on the serial port.
 
+use crate::Workspace;
 use crate::control::GuestControl;
 use crate::serial_link;
 use nestlet_protocol::{READY, link, v3};
@@ -176,4 +177,132 @@ fn a_restored_macos_guest_negotiates_runs_a_command_and_sets_its_clock() {
         assert!(Instant::now() < deadline, "QEMU did not exit");
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// Same flow through the production entry point. Needs `$NESTLET_MACOS_BUNDLE` to point at a
+/// bundle directory (lab: `bundle-b4`, built by `t15-manifest.py`).
+#[test]
+#[ignore = "needs a macOS bundle, QEMU and 8 GB of free memory"]
+fn start_macos_restores_a_bundle_and_serves_commands_with_a_corrected_clock() {
+    use crate::{LogMode, MacosConfig, ProcessRequest};
+    let bundle =
+        PathBuf::from(std::env::var("NESTLET_MACOS_BUNDLE").expect("NESTLET_MACOS_BUNDLE"));
+    let backend = QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into()).with_macos();
+    let qemu_version = backend.version().unwrap();
+    let started = Instant::now();
+    let mut workspace = Workspace::start_macos(MacosConfig {
+        backend: std::sync::Arc::new(backend),
+        bundle,
+        qemu_version,
+        startup_timeout: Duration::from_secs(30),
+        shutdown_timeout: Duration::from_secs(10),
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+    let ready = started.elapsed();
+    let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = out.clone();
+    let process = workspace
+        .spawn(
+            ProcessRequest {
+                argv: vec!["/bin/date".into(), "+%s".into()],
+                cwd: "/".into(),
+                env: Vec::new(),
+                use_proxy: false,
+            },
+            LogMode::Callbacks {
+                stdout: Box::new(move |bytes| {
+                    sink.lock().unwrap().extend_from_slice(bytes);
+                    Ok(())
+                }),
+                stderr: Box::new(|_| Ok(())),
+            },
+            Duration::from_secs(10),
+        )
+        .unwrap();
+    let outcome = process.wait();
+    let host = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    println!("start_macos ready after {ready:?}; command outcome {outcome:?}; host time {host}");
+    assert_eq!(
+        outcome,
+        crate::ProcessOutcome::Exited(crate::ExitStatus::Code(0))
+    );
+    let guest: i64 = String::from_utf8_lossy(&out.lock().unwrap())
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        (host - guest).abs() <= 3,
+        "guest clock off by {}s",
+        host - guest
+    );
+    workspace.stop().unwrap();
+}
+
+fn config(backend: QemuBackend, bundle: PathBuf) -> crate::MacosConfig {
+    crate::MacosConfig {
+        backend: std::sync::Arc::new(backend),
+        bundle,
+        qemu_version: "QEMU emulator version 11.1.4".into(),
+        startup_timeout: Duration::from_secs(5),
+        shutdown_timeout: Duration::from_secs(5),
+    }
+}
+
+#[test]
+fn start_macos_refuses_before_creating_anything_when_it_cannot_restore() {
+    use crate::macos_bundle::{FileEntry, Manifest};
+    let backend = || QemuBackend::new("qemu".into(), "qemu-img".into());
+    let dir = tempfile::tempdir().unwrap();
+    let error = Workspace::start_macos(config(backend(), dir.path().into())).unwrap_err();
+    assert!(
+        error
+            .cause
+            .contains("does not support platform macos/x86_64"),
+        "{}",
+        error.cause
+    );
+
+    // A bundle without a memory state: valid files, no state.
+    let entry = |name: &str| {
+        fs::write(dir.path().join(name), name).unwrap();
+        FileEntry {
+            path: name.into(),
+            size: name.len() as u64,
+            sha256: "0".repeat(64),
+        }
+    };
+    let manifest = Manifest {
+        version: 1,
+        qemu_version: "QEMU emulator version 11.1.4".into(),
+        machine: "q35".into(),
+        cpu_model: "Skylake-Client".into(),
+        smc_osk: "osk".into(),
+        memory_mib: 1024,
+        vcpus: 1,
+        base_disk: entry("base"),
+        golden_overlay: None,
+        loader_disk: entry("loader"),
+        firmware_code: entry("code"),
+        firmware_vars: entry("vars"),
+        memory_state: None,
+    };
+    fs::write(
+        dir.path().join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    let error =
+        Workspace::start_macos(config(backend().with_macos(), dir.path().into())).unwrap_err();
+    assert!(error.cause.contains("no memory state"), "{}", error.cause);
+    let mut other = config(backend().with_macos(), dir.path().into());
+    other.qemu_version = "QEMU emulator version 99".into();
+    let error = Workspace::start_macos(other).unwrap_err();
+    assert!(
+        error.cause.contains("11.1.4") && error.cause.contains("99"),
+        "{}",
+        error.cause
+    );
 }
