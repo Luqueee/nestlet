@@ -7,18 +7,19 @@ publish = false
 [dependencies]
 nestlet-protocol = { path = "../nestlet-protocol", version = "=0.1.0" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macros"] }
+tokio-stream = { version = "=0.1.19", features = ["net"] }
 tonic = "=0.12.3"
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
+prost = "=0.13.5"
 tower = { version = "=0.5.3", features = ["util"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
-rustix = { version = "=1.1.6", features = ["fs", "mount"] }
+rustix = { version = "=1.1.6", features = ["fs", "mount", "process"] }
 flate2 = "=1.1.11"
 zstd = { version = "=0.13.3", default-features = false }
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "=3.27.0"
 
-[dev-dependencies]
-tokio = { version = "=1.54.1", features = ["macros"] }
-tokio-stream = "=0.1.19"
+[build-dependencies]
+tonic-build = "=0.12.3"

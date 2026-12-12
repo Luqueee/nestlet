@@ -12,6 +12,22 @@ static const char *env_or_empty(const char *name) {
     return value ? value : "";
 }
 
+static void serve_http(int client) {
+    char request[1024] = {0};
+    size_t used = 0;
+    while (used < sizeof(request) - 1) {
+        ssize_t n = read(client, request + used, sizeof(request) - 1 - used);
+        if (n <= 0) return;
+        used += (size_t)n;
+        if (strstr(request, "\r\n\r\n")) {
+            const char *body = env_or_empty("EXTRA");
+            dprintf(client, "HTTP/1.1 200 OK\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n%s\n",
+                    strlen(body) + 1, body);
+            return;
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "write-private") == 0) {
         FILE *file = fopen("/private-marker", "w");
@@ -54,7 +70,8 @@ int main(int argc, char **argv) {
                (int)getgid(), env_or_empty("FIXTURE"), env_or_empty("EXTRA"));
         return ferror(stdout) ? 1 : 0;
     }
-    if (argc == 2 && strcmp(argv[1], "serve") == 0) {
+    int http = argc == 2 && strcmp(argv[1], "serve-http") == 0;
+    if (http || (argc == 2 && strcmp(argv[1], "serve") == 0)) {
         int server = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in address = { .sin_family = AF_INET, .sin_port = htons(8080) };
         if (server < 0 || bind(server, (struct sockaddr *)&address, sizeof(address)) ||
@@ -68,7 +85,10 @@ int main(int argc, char **argv) {
                 if (errno == EINTR) continue;
                 return 1;
             }
-            dprintf(client, "guest-ok FIXTURE=%s\n", env_or_empty("FIXTURE"));
+            if (http)
+                serve_http(client);
+            else
+                dprintf(client, "guest-ok FIXTURE=%s\n", env_or_empty("FIXTURE"));
             close(client);
         }
     }

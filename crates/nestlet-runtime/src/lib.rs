@@ -3,6 +3,7 @@
 mod control;
 mod guest_oci;
 mod host;
+mod host_grpc;
 mod lifecycle;
 mod oci;
 mod process;
@@ -14,6 +15,8 @@ pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
 pub use host::{Host, HostAssets, PreparedImage, StartOptions};
+#[doc(hidden)]
+pub use host_grpc::serve_host;
 pub use lifecycle::{
     NetworkConfig, ProxyConfig, StartError, TcpForward, Workspace, WorkspaceConfig,
 };

@@ -1,0 +1,87 @@
+syntax = "proto3";
+
+package nestlet.host.v1;
+
+// Host-side workspace ownership; not the guest control protocol.
+service Workspaces {
+  // Accepts an acquisition or returns the status of an equivalent prior start.
+  rpc Start(StartRequest) returns (WorkspaceStatus);
+  rpc Inspect(WorkspaceRef) returns (WorkspaceStatus);
+  rpc Renew(WorkspaceRef) returns (RenewResponse);
+  // Returns the current status; only RELEASED confirms cleanup.
+  rpc Release(WorkspaceRef) returns (WorkspaceStatus);
+}
+
+message StartRequest {
+  // Caller-generated UUID, unique within this host session.
+  string workspace_id = 1;
+  // ID from the host's configured catalog of local OCI layouts.
+  string image_id = 2;
+  repeated string argv = 3;
+  // Overrides image defaults. Values may be sensitive.
+  map<string, string> env = 4;
+  // Required TCP port in 1..65535. The host selects the loopback port.
+  uint32 guest_tcp_port = 5;
+}
+
+message WorkspaceRef {
+  string workspace_id = 1;
+}
+
+message RenewResponse {
+  // Remaining duration when the host generated the response; not a timestamp.
+  uint32 lease_remaining_ms = 1;
+}
+
+enum WorkspaceState {
+  WORKSPACE_STATE_UNSPECIFIED = 0;
+  WORKSPACE_STATE_STARTING = 1;
+  WORKSPACE_STATE_RUNNING = 2;
+  WORKSPACE_STATE_FAILED = 3;
+  WORKSPACE_STATE_RELEASING = 4;
+  WORKSPACE_STATE_RELEASED = 5;
+  WORKSPACE_STATE_CLEANUP_FAILED = 6;
+}
+
+message LoopbackEndpoint {
+  // Always the IPv4 loopback address, 127.0.0.1.
+  string host = 1;
+  uint32 port = 2;
+}
+
+message ExitStatus {
+  oneof outcome {
+    int32 code = 1;
+    int32 signal = 2;
+  }
+}
+
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  FAILURE_KIND_PREPARATION = 1;
+  FAILURE_KIND_WORKSPACE_START = 2;
+  FAILURE_KIND_WORKLOAD_START = 3;
+  FAILURE_KIND_WORKLOAD_EXIT = 4;
+  FAILURE_KIND_OBSERVATION_LOST = 5;
+  FAILURE_KIND_LEASE_EXPIRED = 6;
+  FAILURE_KIND_CLEANUP = 7;
+}
+
+message Failure {
+  FailureKind kind = 1;
+  // Safe host diagnostic; never raw environment or workload output.
+  string message = 2;
+}
+
+message WorkspaceStatus {
+  string workspace_id = 1;
+  WorkspaceState state = 2;
+  // Present only in RUNNING. This is not application readiness.
+  LoopbackEndpoint endpoint = 3;
+  // Present only while a lease is renewable.
+  optional uint32 lease_remaining_ms = 4;
+  // Present only after a confirmed exit, independent of cleanup state.
+  ExitStatus exit = 5;
+  Failure primary_failure = 6;
+  Failure cleanup_failure = 7;
+}
