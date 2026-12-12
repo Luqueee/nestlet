@@ -67,10 +67,12 @@ docker run --rm --pull=never --network=none --cap-drop=ALL \
   bash /src/crates/nestlet-runtime/tests/fixtures/oci/check.sh /out/check
 ```
 
-Two runs produced identical `SHA256SUMS` on 2026-12-11 (GCC 15.2.0, GNU ld
-2.46, GNU tar 1.35, jq 1.6). For this `workload.c` revision the layout's
-`index.json` is `e0648c2b87111f0826ed4ddcc458fbd4de51013db62c0ccb56af2a80c851a2d3`;
-any change to the source or build script changes these hashes legitimately.
+Two builds in the pinned image produced identical `SHA256SUMS` for the
+HTTP-capable workload. Its `index.json` SHA-256 is
+`b823da91938f896186c2e6e36af1cbe4efa4733f12d25f9b1775eb90c6788de8`.
+The workload's explicit `serve-http` mode listens on guest port 8080 and
+returns `EXTRA` followed by a newline for the host gRPC smoke. The earlier
+index hash `e0648c2b…` identifies the fixture before that mode was added.
 
 ## Controlled guest and agent
 

@@ -47,6 +47,66 @@ Use `start_with` to opt into networking. Use the lower-level APIs below for
 custom preparation limits, streaming output, or independent process handles.
 This API does not provide a sandbox.
 
+## Host gRPC wire contract
+
+The [host proto](../../crates/nestlet-runtime/proto/workspaces.proto) defines
+`nestlet.host.v1.Workspaces`. The runtime build generates the server bindings
+and `nestlet.host.v1.bin` descriptor with the repository's pinned `protoc`.
+The guest agent still uses its separate control protocol.
+
+Launch one host per session with `cargo run --locked -p nestlet-runtime
+--bin nestlet-host -- /absolute/path/to/host.json`. Its configuration is a
+JSON object with these fields:
+
+| Field | Value |
+| --- | --- |
+| `socket` | Absolute socket path in an existing caller-owned `0700` directory. The socket is `0600`; an existing socket is never replaced. |
+| `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `qemu`, `qemu_img`, `mkfs_ext4` paths override `PATH`. |
+| `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
+| `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
+| `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
+| `max_active` | Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
+
+`Start` reserves an ID and begins preparation. `Inspect` distinguishes workload
+acknowledgement from application readiness; probe HTTP separately. Renew during
+preparation as well as execution. If a call is cancelled or times out, send
+`Release` with the same workspace ID and an independent deadline. A completed
+RPC is not proof of cleanup: wait for `RELEASED`. If cleanup fails, `Release`
+retries it and status preserves the original failure separately.
+
+A released or expired lease can fence startup and prevent endpoint publication
+while synchronous preparation settles; it does not interrupt that step
+immediately. A QEMU host-port collision is a start failure, not a successful
+forward. The launcher owns the socket directory: release workspaces before
+stopping the host process and remove the private directory afterwards. A crash
+or forced stop of the host itself is not covered by lease expiry.
+
+To exercise just unary gRPC from Bun to a Rust test server on a Unix socket,
+run from the repository root:
+
+```sh
+cargo test --locked -p nestlet-runtime --test host_grpc bun_inspects_over_unix_socket -- --ignored
+```
+
+This needs Bun on `PATH` and `protoc` 36.2 (or `PROTOC`). It does not boot QEMU,
+test host leases, or exercise the production launcher.
+
+For the real host smoke, use the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md)
+and rebuild the static preparation helper as in the
+[OCI preparation smoke](#guest-oci-preparation). With QEMU/KVM available:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
+NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
+  cargo test --locked -p nestlet-runtime --test host_grpc \
+    real_qemu_host_grpc -- --ignored --nocapture
+```
+
+The test launches `nestlet-host`, gates preparation while a lease expires, and
+exercises two concurrent workspaces from the same cached image through distinct
+HTTP endpoints. A successful release removes the workspace and its forwarding
+listener, not the shared cache.
+
 ## Boot and control
 
 For the initial VM smoke, follow the [QEMU lifecycle instructions](../../README.md#qemu-lifecycle-smoke). The readiness fixture only boots and stops; use the control fixture for commands.
