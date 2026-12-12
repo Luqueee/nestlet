@@ -1,32 +1,23 @@
 use std::fmt;
 use std::io;
-use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Child;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::{
+    Arc,
+    mpsc::{self, Receiver},
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::qemu::diagnostics::Diagnostics;
-use crate::qemu::{launch, readiness};
-use crate::{PreparationError, Resources};
+mod macos;
+pub use macos::MacosConfig;
 
-/// An explicit host-loopback TCP listener and its guest destination.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct TcpForward {
-    /// Nonzero port on an IPv4 loopback address.
-    pub host: SocketAddrV4,
-    /// Guest IPv4 address and nonzero TCP port.
-    pub guest: SocketAddrV4,
-}
-
-/// Opt-in QEMU user-mode networking.
-#[derive(Clone, Debug, Default)]
-pub struct NetworkConfig {
-    /// Fixed TCP forwards owned by this workspace's QEMU process.
-    pub forwards: Vec<TcpForward>,
-}
+use crate::{
+    Backend, Boot, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources,
+    MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
+};
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
 #[derive(Clone, Default)]
@@ -48,10 +39,12 @@ impl fmt::Debug for ProxyConfig {
 /// Explicit local inputs for an unstable internal workspace lifecycle.
 #[derive(Debug)]
 pub struct WorkspaceConfig {
-    /// QEMU system executable.
-    pub qemu: PathBuf,
-    /// QEMU image utility executable.
-    pub qemu_img: PathBuf,
+    /// Selected virtual machine backend.
+    pub backend: Arc<dyn Backend>,
+    /// Guest operating system and architecture.
+    pub platform: Platform,
+    /// Guest CPU and memory allocation.
+    pub resources: MachineResources,
     /// Linux kernel image.
     pub kernel: PathBuf,
     /// Controlled guest initramfs.
@@ -92,28 +85,28 @@ impl fmt::Display for StartError {
 }
 impl std::error::Error for StartError {}
 
-/// Owns one QEMU child and its private resources; not a stable public API.
+/// Owns one machine and its private resources; not a stable public API.
 #[derive(Debug)]
 pub struct Workspace {
-    child: Option<Child>,
-    diagnostics: Option<Diagnostics>,
-    network_diagnostics: Option<Diagnostics>,
+    machine: Option<Box<dyn Machine>>,
+    machine_stopped: bool,
     control: Option<UnixStream>,
     guest_control: Option<crate::control::GuestControl>,
     resources: Option<Resources>,
     cleanup: Option<Receiver<(Resources, io::Result<()>)>>,
     conversion: Option<Child>,
-    qemu_img: PathBuf,
+    backend: Arc<dyn Backend>,
     directory: PathBuf,
     timeout: Duration,
     cleaned: bool,
     endpoints: Vec<SocketAddrV4>,
     proxy: Option<ProxyConfig>,
-    initialize_dns: bool,
+    platform: Platform,
+    initialize_dns: Option<Ipv4Addr>,
 }
 
 impl Workspace {
-    /// Prepare resources, launch QEMU and wait for the guest readiness service.
+    /// Prepare resources, launch the machine and wait for the guest readiness service.
     ///
     /// Success requires the exact `NESTLET_READY_V1\n` message while the owned
     /// child is alive. It does not imply that applications or networking are ready.
@@ -155,7 +148,43 @@ impl Workspace {
         workspace_base: Option<&Path>,
         input_disk: Option<&Path>,
     ) -> Result<Self, StartError> {
+        let capabilities = config.backend.capabilities();
+        let invalid = |cause: String| StartError {
+            cause,
+            cleanup: None,
+            pending: None,
+            preparation: None,
+        };
+        if !capabilities.platforms.contains(&config.platform) {
+            return Err(invalid(format!(
+                "backend {} does not support platform {}",
+                config.backend.name(),
+                config.platform
+            )));
+        }
+        config.resources.validate().map_err(|error| {
+            invalid(format!(
+                "invalid machine resources for backend {}: {error}",
+                config.backend.name()
+            ))
+        })?;
+        let mut resolver = None;
         if let Some(network) = &config.network {
+            let user_network = capabilities.user_network.ok_or_else(|| {
+                invalid(format!(
+                    "backend {} does not support user networking",
+                    config.backend.name()
+                ))
+            })?;
+            if !network.forwards.is_empty() && !user_network.host_forwards {
+                return Err(invalid(format!(
+                    "backend {} does not support host forwards",
+                    config.backend.name()
+                )));
+            }
+            if workspace_base.is_some() && input_disk.is_none() {
+                resolver = Some(user_network.dns);
+            }
             for forward in &network.forwards {
                 if !forward.host.ip().is_loopback()
                     || forward.host.port() == 0
@@ -174,7 +203,7 @@ impl Workspace {
             }
         }
         let resources = Resources::prepare_with_workspace(
-            &config.qemu_img,
+            config.backend.disks(),
             &config.base_image,
             workspace_base,
             config.startup_timeout,
@@ -187,47 +216,86 @@ impl Workspace {
         })?;
         let directory = resources.directory().to_owned();
         let mut workspace = Self {
-            child: None,
+            machine: None,
+            machine_stopped: false,
             control: None,
             guest_control: None,
-            diagnostics: None,
-            network_diagnostics: None,
             resources: Some(resources),
             cleanup: None,
             conversion: None,
-            qemu_img: config.qemu_img.clone(),
+            backend: config.backend,
             directory,
             timeout: config.shutdown_timeout,
             cleaned: false,
             endpoints: Vec::new(),
-            proxy: config.proxy.clone(),
-            initialize_dns: config.network.is_some()
-                && workspace_base.is_some()
-                && input_disk.is_none(),
+            proxy: config.proxy,
+            platform: config.platform,
+            initialize_dns: resolver,
         };
-        let (child, diagnostics, network_diagnostics) =
-            match launch::launch(&config, workspace.resources.as_ref().unwrap(), input_disk) {
-                Ok(child) => child,
+        let resources = workspace.resources.as_ref().unwrap();
+        let root = resources.overlay_path();
+        let format = workspace.backend.disks().overlay_format();
+        let data = resources.workspace_overlay();
+        let mut disks =
+            Vec::with_capacity(1 + usize::from(data.is_some()) + usize::from(input_disk.is_some()));
+        disks.push(DiskAttach {
+            path: &root,
+            role: DiskRole::Root,
+            format,
+            read_only: false,
+        });
+        if let Some(path) = data {
+            disks.push(DiskAttach {
+                path,
+                role: DiskRole::Workspace,
+                format,
+                read_only: false,
+            });
+        }
+        if let Some(path) = input_disk {
+            disks.push(DiskAttach {
+                path,
+                role: DiskRole::Input,
+                format: DiskFormat::Raw,
+                read_only: true,
+            });
+        }
+        let spec = MachineSpec {
+            platform: config.platform,
+            resources: config.resources,
+            boot: Boot::Direct(DirectBoot {
+                kernel: &config.kernel,
+                initramfs: &config.initramfs,
+                cmdline: "console=ttyS0 panic=-1",
+            }),
+            disks: &disks,
+            network: config.network.as_ref(),
+        };
+        workspace.machine = Some(
+            match workspace.backend.launch(&spec, &resources.socket_path()) {
+                Ok(machine) => machine,
                 Err(error) => {
-                    return Err(
-                        workspace.failed(format!("launch {}: {error}", config.qemu.display()))
-                    );
+                    let cause = format!("launch {}: {error}", workspace.backend.name());
+                    return Err(workspace.failed(cause));
                 }
-            };
-        workspace.child = Some(child);
-        workspace.diagnostics = Some(diagnostics);
-        workspace.network_diagnostics = network_diagnostics;
+            },
+        );
         let result = readiness::wait(
             workspace.resources.as_ref().unwrap().listener().unwrap(),
-            workspace.child.as_mut().unwrap(),
+            workspace.machine.as_deref_mut().unwrap(),
             config.startup_timeout,
-            workspace.network_diagnostics.as_ref(),
+            workspace.backend.name(),
+            Ok,
         );
         match result {
             Ok(control) => workspace.control = Some(control),
             Err(error) => {
                 let context = config.network.as_ref().map_or_else(String::new, |network| {
-                    format!("; QEMU network forwards: {:?}", network.forwards)
+                    format!(
+                        "; {} network forwards: {:?}",
+                        workspace.backend.name(),
+                        network.forwards
+                    )
                 });
                 return Err(workspace.failed(format!("readiness: {error}{context}")));
             }
@@ -240,10 +308,10 @@ impl Workspace {
 
     fn failed(mut self, mut cause: String) -> StartError {
         let cleanup = self.stop();
-        if let Some(diagnostics) = &self.diagnostics {
-            let text = diagnostics.text(self.child.is_none());
+        if let Some(machine) = &self.machine {
+            let text = machine.diagnostics(self.machine_stopped);
             if !text.is_empty() {
-                cause.push_str(&format!("; QEMU stderr: {text}"));
+                cause.push_str(&format!("; {} stderr: {text}", self.backend.name()));
             }
         }
         match cleanup {
@@ -283,7 +351,8 @@ impl Workspace {
             .control
             .take()
             .ok_or_else(|| io::Error::other("control channel unavailable"))?;
-        let mut worker = crate::control::GuestControl::spawn(stream, self.initialize_dns)?;
+        let mut worker =
+            crate::control::GuestControl::spawn(stream, self.platform, self.initialize_dns)?;
         let result = worker.wait_ready(timeout);
         self.guest_control = Some(worker);
         result
@@ -308,7 +377,7 @@ impl Workspace {
         crate::process::start_with_proxy(control, request, self.proxy.as_ref(), logs, timeout)
     }
 
-    /// Start an explicit process in the attached workspace disk using control v2.
+    /// Start an explicit process in the attached workspace disk using guest control.
     ///
     /// The image's environment, working directory and user are defaults. A
     /// timeout or lost observation leaves the start outcome uncertain.
@@ -331,18 +400,18 @@ impl Workspace {
         )
     }
 
-    pub(crate) fn foreground_channel(&self) -> io::Result<tonic::transport::Channel> {
+    pub(crate) fn foreground_session(&self) -> io::Result<Arc<crate::control::GuestSession>> {
         self.guest_control
             .as_ref()
             .and_then(|control| control.connection.as_ref())
-            .map(|(channel, _)| channel.clone())
+            .cloned()
             .ok_or_else(|| io::Error::other("guest control is not enabled"))
     }
 
-    /// Configured listeners established by QEMU at startup, in rule order.
+    /// Configured listeners established by the backend at startup, in rule order.
     ///
     /// They are not an application readiness check and cease to be usable when
-    /// QEMU stops; they do not track a child that subsequently exits.
+    /// the machine stops; they do not track a machine that subsequently exits.
     pub fn forwarded_endpoints(&self) -> &[SocketAddrV4] {
         &self.endpoints
     }
@@ -361,9 +430,9 @@ impl Workspace {
     /// not itself remove instance resources. Returns an I/O error if checking or
     /// reaping the child fails.
     pub fn is_running(&mut self) -> io::Result<bool> {
-        match self.child.as_mut() {
-            Some(child) => Ok(child.try_wait()?.is_none()),
-            None => Ok(false),
+        match self.machine.as_mut() {
+            Some(machine) if !self.machine_stopped => Ok(machine.exited()?.is_none()),
+            _ => Ok(false),
         }
     }
 
@@ -424,7 +493,7 @@ impl Workspace {
     /// `destination` must not exist and must be on the same filesystem as the
     /// instance directory. The caller must exclusively control its parent.
     /// The guest must flush and unmount the filesystem before this call.
-    /// QEMU is reaped before conversion; the result has no backing image.
+    /// The machine is reaped before conversion; the result has no backing image.
     /// On conversion or publication failure, owned resources are retained for
     /// retry. If cleanup fails after publication, the destination already
     /// exists: retry [`Self::stop`] rather than exporting again. A helper whose
@@ -449,12 +518,17 @@ impl Workspace {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        if let Err((stage, path, source, child, cleanup)) = crate::qemu::image::convert_overlay(
-            &self.qemu_img,
-            &overlay,
-            output.clone(),
-            self.timeout,
-        ) {
+        if let Err(crate::ImageError {
+            stage,
+            path,
+            source,
+            child,
+            cleanup,
+        }) = self
+            .backend
+            .disks()
+            .convert_overlay(&overlay, output.clone(), self.timeout)
+        {
             self.conversion = child;
             let detail =
                 cleanup.map_or_else(String::new, |error| format!("; termination: {error}"));
@@ -488,25 +562,33 @@ impl Workspace {
             }
             result?;
         }
-        if let Some(child) = self.child.as_mut() {
-            if child.try_wait()?.is_none() {
-                if let Err(error) = child.kill()
-                    && child.try_wait()?.is_none()
+        if let Some(machine) = self.machine.as_mut().filter(|_| !self.machine_stopped) {
+            if machine.exited()?.is_none() {
+                if let Err(error) = machine.terminate()
+                    && machine.exited()?.is_none()
                 {
                     return Err(io::Error::new(
                         error.kind(),
-                        format!("terminate QEMU in {}: {error}", self.directory.display()),
+                        format!(
+                            "terminate {} in {}: {error}",
+                            self.backend.name(),
+                            self.directory.display()
+                        ),
                     ));
                 }
                 let started = Instant::now();
                 loop {
-                    if child.try_wait()?.is_some() {
+                    if machine.exited()?.is_some() {
                         break;
                     }
                     if started.elapsed() >= self.timeout {
                         return Err(io::Error::new(
                             io::ErrorKind::TimedOut,
-                            format!("reap QEMU in {} timed out", self.directory.display()),
+                            format!(
+                                "reap {} in {} timed out",
+                                self.backend.name(),
+                                self.directory.display()
+                            ),
                         ));
                     }
                     thread::sleep(
@@ -515,7 +597,7 @@ impl Workspace {
                     );
                 }
             }
-            self.child = None;
+            self.machine_stopped = true;
             self.control.take();
         }
         Ok(())

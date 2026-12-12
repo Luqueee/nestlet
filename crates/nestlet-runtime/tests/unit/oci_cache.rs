@@ -10,16 +10,45 @@ fn guest(base: &Path) -> PathBuf {
     path
 }
 
-fn entry(root: &Path, base: &Path, digest: &str, limits: crate::MaterializeLimits) -> CacheEntry {
+fn entry(
+    root: &Path,
+    base: &Path,
+    digest: &str,
+    limits: nestlet_images::MaterializeLimits,
+) -> CacheEntry {
     CacheEntry::new(root, digest, base, limits, &[&guest(base)]).unwrap()
 }
 
+#[test]
+fn legacy_key_and_checksum_record_remain_compatible() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let cache = entry(
+        temp.path(),
+        &base,
+        "manifest",
+        nestlet_images::MaterializeLimits::default(),
+    );
+    assert_eq!(
+        cache.key,
+        "83c3d56498be8c41315e22b721f3a499d0f4be546e349b3ad10313037fae5080"
+    );
+    let disk = temp.path().join("disk");
+    fs::write(&disk, b"disk").unwrap();
+    verify(
+        &cache.key,
+        &File::open(disk).unwrap(),
+        "sha256-v1:d880c3d4ca75f62ec3ae67e008988769fda6e4e47801d65bf953640710da948c",
+    )
+    .unwrap();
+}
 #[test]
 fn key_follows_guest_input_content_not_its_path() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");
     fs::write(&base, b"base").unwrap();
-    let limits = crate::MaterializeLimits::default();
+    let limits = nestlet_images::MaterializeLimits::default();
     let key = |inputs: &[&Path]| {
         CacheEntry::new(temp.path(), "manifest", &base, limits, inputs)
             .unwrap()
@@ -54,7 +83,7 @@ fn guest_inputs_must_be_regular_files() {
     fs::write(&real, b"x").unwrap();
     let link = temp.path().join("link");
     symlink(&real, &link).unwrap();
-    let limits = crate::MaterializeLimits::default();
+    let limits = nestlet_images::MaterializeLimits::default();
     for input in [link.as_path(), &temp.path().join("missing"), temp.path()] {
         assert!(
             CacheEntry::new(temp.path(), "manifest", &base, limits, &[input]).is_err(),
@@ -171,14 +200,14 @@ fn keys_include_manifest_limits_and_base_content() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");
     fs::write(&base, b"one").unwrap();
-    let limits = crate::MaterializeLimits::default();
+    let limits = nestlet_images::MaterializeLimits::default();
     let original = entry(temp.path(), &base, "manifest", limits);
     let changed_manifest = entry(temp.path(), &base, "other", limits);
     let changed_limits = entry(
         temp.path(),
         &base,
         "manifest",
-        crate::MaterializeLimits {
+        nestlet_images::MaterializeLimits {
             entries: limits.entries + 1,
             ..limits
         },

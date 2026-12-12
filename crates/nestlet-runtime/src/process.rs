@@ -6,7 +6,9 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use nestlet_protocol::v1::{self, process_event::Event};
+use nestlet_protocol::v3::{
+    self, Capability, ProcessRoot, control_client::ControlClient, process_event::Event,
+};
 use tonic::transport::Channel;
 
 use crate::control::GuestControl;
@@ -170,21 +172,9 @@ impl Drop for Process {
 async fn stop_rpc(
     channel: Channel,
     id: u64,
-) -> Result<tonic::Response<v1::StopResponse>, Box<tonic::Status>> {
-    let mut client = tonic::client::Grpc::new(channel);
-    client.ready().await.map_err(|error| {
-        Box::new(tonic::Status::unknown(format!(
-            "control not ready: {error}"
-        )))
-    })?;
-    client
-        .unary(
-            tonic::Request::new(v1::StopRequest { id }),
-            tonic::codegen::http::uri::PathAndQuery::from_static(
-                "/nestlet.control.v1.Control/Stop",
-            ),
-            tonic::codec::ProstCodec::default(),
-        )
+) -> Result<tonic::Response<v3::StopResponse>, Box<tonic::Status>> {
+    ControlClient::new(channel)
+        .stop(v3::StopRequest { id })
         .await
         .map_err(Box::new)
 }
@@ -268,7 +258,22 @@ pub(crate) fn start_with_proxy(
     logs: LogMode,
     timeout: Duration,
 ) -> io::Result<Process> {
-    start_inner(control, request, None, proxy, logs, timeout)
+    start_inner(
+        control,
+        v3::StartRequest {
+            root: ProcessRoot::Guest as i32,
+            argv: request.argv,
+            cwd: Some(request.cwd),
+            env: guest_env(request.env),
+            user: None,
+            ignore_output: matches!(logs, LogMode::Ignore),
+            proxy_env: Vec::new(),
+        },
+        request.use_proxy,
+        proxy,
+        logs,
+        timeout,
+    )
 }
 
 pub(crate) fn start_workspace_with_proxy(
@@ -278,33 +283,46 @@ pub(crate) fn start_workspace_with_proxy(
     logs: LogMode,
     timeout: Duration,
 ) -> io::Result<Process> {
-    let cwd = request.cwd.clone();
-    let user = request.user;
     start_inner(
         control,
-        ProcessRequest {
+        v3::StartRequest {
+            root: ProcessRoot::Workspace as i32,
             argv: request.argv,
-            cwd: cwd.clone().unwrap_or_default(),
-            env: request.env,
-            use_proxy: request.use_proxy,
+            cwd: request.cwd,
+            env: guest_env(request.env),
+            user: request.user,
+            ignore_output: matches!(logs, LogMode::Ignore),
+            proxy_env: Vec::new(),
         },
-        Some((cwd, user)),
+        request.use_proxy,
         proxy,
         logs,
         timeout,
     )
 }
 
+fn guest_env(env: Vec<(String, String)>) -> Vec<v3::Env> {
+    env.into_iter()
+        .map(|(key, value)| v3::Env { key, value })
+        .collect()
+}
+
+pub(crate) fn is_proxy_env(key: &str) -> bool {
+    ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
+        .iter()
+        .any(|name| key.eq_ignore_ascii_case(name))
+}
+
 fn start_inner(
     control: &GuestControl,
-    mut request: ProcessRequest,
-    workspace: Option<(Option<String>, Option<String>)>,
+    mut request: v3::StartRequest,
+    use_proxy: bool,
     proxy: Option<&crate::ProxyConfig>,
     logs: LogMode,
     timeout: Duration,
 ) -> io::Result<Process> {
-    let mut proxy_env = Vec::new();
-    if let Some(proxy) = proxy.filter(|_| request.use_proxy) {
+    let workspace = request.root == ProcessRoot::Workspace as i32;
+    if let Some(proxy) = proxy.filter(|_| use_proxy) {
         for (upper, lower, value) in [
             ("HTTP_PROXY", "http_proxy", &proxy.http),
             ("HTTPS_PROXY", "https_proxy", &proxy.https),
@@ -314,39 +332,46 @@ fn start_inner(
                 && !request
                     .env
                     .iter()
-                    .any(|(key, _)| key.eq_ignore_ascii_case(upper))
+                    .any(|env| env.key.eq_ignore_ascii_case(upper))
             {
-                if workspace.is_some() {
-                    proxy_env.push((upper.to_owned(), value.clone()));
-                    proxy_env.push((lower.to_owned(), value.clone()));
+                let env = if workspace {
+                    &mut request.proxy_env
                 } else {
-                    request.env.push((upper.into(), value.clone()));
-                    request.env.push((lower.into(), value.clone()));
-                }
+                    &mut request.env
+                };
+                env.extend([upper, lower].map(|key| v3::Env {
+                    key: key.into(),
+                    value: value.clone(),
+                }));
             }
         }
     }
-    let needs_proxy_semantics = request.env.iter().chain(&proxy_env).any(|(key, _)| {
-        ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
-            .iter()
-            .any(|name| key.eq_ignore_ascii_case(name))
-    });
-    let protect_diagnostics = request.env.iter().chain(&proxy_env).any(|(key, value)| {
-        !value.is_empty()
-            && ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"]
-                .iter()
-                .any(|name| key.eq_ignore_ascii_case(name))
-    });
+    let env = || request.env.iter().chain(&request.proxy_env);
+    let protect_diagnostics = env().any(|env| !env.value.is_empty() && is_proxy_env(&env.key));
     if request.argv.is_empty() || request.argv[0].is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "executable is required",
         ));
     }
-    let (channel, runtime) = control
+    let session = control
         .connection
         .as_ref()
         .ok_or_else(|| io::Error::other("guest control unavailable"))?;
+    if workspace {
+        if !session.supports(Capability::WorkspaceRoot) {
+            return Err(io::Error::other(
+                "start rejected: guest does not support workspace execution",
+            ));
+        }
+        if !session.supports(Capability::WorkspaceProxyEnv)
+            && env().any(|env| is_proxy_env(&env.key))
+        {
+            return Err(io::Error::other(
+                "start rejected: guest does not support workspace proxy defaults",
+            ));
+        }
+    }
     let deadline = std::time::Instant::now()
         .checked_add(timeout)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "start timeout is too large"))?;
@@ -360,21 +385,11 @@ fn start_inner(
         count: control.processes.clone(),
         stopping: std::sync::atomic::AtomicBool::new(false),
     });
-    let channel = channel.clone();
-    let runtime = runtime.clone();
+    let channel = session.channel.clone();
+    let runtime = session.runtime.clone();
     let (ack_tx, ack_rx) = mpsc::sync_channel(1);
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
-    let request = v1::StartRequest {
-        argv: request.argv,
-        cwd: request.cwd,
-        env: request
-            .env
-            .into_iter()
-            .map(|(key, value)| v1::Env { key, value })
-            .collect(),
-        ignore_output: matches!(logs, LogMode::Ignore),
-    };
     let worker_channel = channel.clone();
     let worker_runtime = runtime.clone();
     let worker_slot = slot.clone();
@@ -384,91 +399,10 @@ fn start_inner(
             let slot = worker_slot;
             let initial = worker_runtime.block_on(async {
                 tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), async {
-                    let mut client = tonic::client::Grpc::new(worker_channel.clone());
-                    client.ready().await.map_err(|error| {
-                        tonic::Status::unknown(format!("control not ready: {error}"))
-                    })?;
-                    let response: tonic::Response<tonic::codec::Streaming<v1::ProcessEvent>> =
-                        if let Some((cwd, user)) = workspace {
-                            let negotiation: tonic::Response<
-                                nestlet_protocol::v2::NegotiateResponse,
-                            > = client
-                                .unary(
-                                    tonic::Request::new(nestlet_protocol::v2::NegotiateRequest {
-                                        version: 2,
-                                    }),
-                                    tonic::codegen::http::uri::PathAndQuery::from_static(
-                                        "/nestlet.control.v2.Control/Negotiate",
-                                    ),
-                                    tonic::codec::ProstCodec::default(),
-                                )
-                                .await
-                                .map_err(|error| {
-                                    if matches!(
-                                        error.code(),
-                                        tonic::Code::Unimplemented | tonic::Code::NotFound
-                                    ) {
-                                        tonic::Status::failed_precondition(
-                                            "guest does not support workspace execution",
-                                        )
-                                    } else {
-                                        error
-                                    }
-                                })?;
-                            let negotiation = negotiation.into_inner();
-                            if negotiation.version != 2 {
-                                return Err(tonic::Status::failed_precondition(
-                                    "workspace control version mismatch",
-                                ));
-                            }
-                            if needs_proxy_semantics && !negotiation.proxy_env {
-                                return Err(tonic::Status::failed_precondition(
-                                    "guest does not support workspace proxy defaults",
-                                ));
-                            }
-                            client.ready().await.map_err(|error| {
-                                tonic::Status::unknown(format!("control not ready: {error}"))
-                            })?;
-                            let workspace = nestlet_protocol::v2::StartRequest {
-                                root: nestlet_protocol::v2::ProcessRoot::Workspace as i32,
-                                argv: request.argv,
-                                cwd,
-                                env: request
-                                    .env
-                                    .into_iter()
-                                    .map(|v| nestlet_protocol::v2::Env {
-                                        key: v.key,
-                                        value: v.value,
-                                    })
-                                    .collect(),
-                                user,
-                                ignore_output: request.ignore_output,
-                                proxy_env: proxy_env
-                                    .into_iter()
-                                    .map(|(key, value)| nestlet_protocol::v2::Env { key, value })
-                                    .collect(),
-                            };
-                            client
-                                .server_streaming(
-                                    tonic::Request::new(workspace),
-                                    tonic::codegen::http::uri::PathAndQuery::from_static(
-                                        "/nestlet.control.v2.Control/Start",
-                                    ),
-                                    tonic::codec::ProstCodec::default(),
-                                )
-                                .await?
-                        } else {
-                            client
-                                .server_streaming(
-                                    tonic::Request::new(request),
-                                    tonic::codegen::http::uri::PathAndQuery::from_static(
-                                        "/nestlet.control.v1.Control/Start",
-                                    ),
-                                    tonic::codec::ProstCodec::default(),
-                                )
-                                .await?
-                        };
-                    let mut stream = response.into_inner();
+                    let mut stream = ControlClient::new(worker_channel.clone())
+                        .start(request)
+                        .await?
+                        .into_inner();
                     let first = stream.message().await?;
                     Ok::<_, tonic::Status>((stream, first))
                 })
@@ -487,7 +421,7 @@ fn start_inner(
             let (mut stream, id) = match initial {
                 Ok((
                     stream,
-                    Some(v1::ProcessEvent {
+                    Some(v3::ProcessEvent {
                         event: Some(Event::Started(started)),
                     }),
                 )) => (stream, started.id),
@@ -523,7 +457,7 @@ fn start_inner(
                 });
                 match next {
                     None => break ProcessOutcome::Uncertain("observation abandoned".into()),
-                    Some(Ok(Some(v1::ProcessEvent {
+                    Some(Ok(Some(v3::ProcessEvent {
                         event: Some(Event::Stdout(bytes)),
                     }))) => {
                         if let Err(error) = deliver(&mut logs, true, &bytes) {
@@ -531,7 +465,7 @@ fn start_inner(
                             break ProcessOutcome::OutputFailure(error);
                         }
                     }
-                    Some(Ok(Some(v1::ProcessEvent {
+                    Some(Ok(Some(v3::ProcessEvent {
                         event: Some(Event::Stderr(bytes)),
                     }))) => {
                         if let Err(error) = deliver(&mut logs, false, &bytes) {
@@ -539,20 +473,20 @@ fn start_inner(
                             break ProcessOutcome::OutputFailure(error);
                         }
                     }
-                    Some(Ok(Some(v1::ProcessEvent {
+                    Some(Ok(Some(v3::ProcessEvent {
                         event: Some(Event::Exited(exited)),
                     }))) => {
                         break match exited.outcome {
-                            Some(v1::exited::Outcome::Code(code)) => {
+                            Some(v3::exited::Outcome::Code(code)) => {
                                 ProcessOutcome::Exited(ExitStatus::Code(code))
                             }
-                            Some(v1::exited::Outcome::Signal(signal)) => {
+                            Some(v3::exited::Outcome::Signal(signal)) => {
                                 ProcessOutcome::Exited(ExitStatus::Signal(signal))
                             }
                             None => ProcessOutcome::Uncertain("exit missing outcome".into()),
                         };
                     }
-                    Some(Ok(Some(v1::ProcessEvent {
+                    Some(Ok(Some(v3::ProcessEvent {
                         event: Some(Event::OutputFailure(error)),
                     }))) => {
                         request_stop(&worker_runtime, worker_channel.clone(), id, slot.clone());

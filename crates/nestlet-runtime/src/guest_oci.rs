@@ -11,8 +11,10 @@ use std::{
 };
 
 use crate::{
-    ExitStatus, InputLimits, LogMode, MaterializeLimits, OciLimits, ProcessOutcome, ProcessRequest,
-    StartError, Workspace, WorkspaceConfig,
+    ExitStatus, LogMode, ProcessOutcome, ProcessRequest, StartError, Workspace, WorkspaceConfig,
+};
+use nestlet_images::{
+    InputLimits, MaterializeLimits, OciLimits, VerifiedOci, stage, verify_oci_layout,
 };
 
 mod cache;
@@ -214,7 +216,7 @@ pub fn prepare_guest_oci(
 pub(crate) fn prepare_cached_verified(
     config: WorkspaceConfig,
     request: GuestOciPreparation<'_>,
-) -> Result<(PathBuf, crate::VerifiedOci), GuestOciError> {
+) -> Result<(PathBuf, VerifiedOci), GuestOciError> {
     prepare(config, request, true)
         .map(|(path, image)| (path, image.expect("cached preparation verifies the image")))
 }
@@ -288,7 +290,7 @@ fn prepare(
     config: WorkspaceConfig,
     request: GuestOciPreparation<'_>,
     cached: bool,
-) -> Result<(PathBuf, Option<crate::VerifiedOci>), GuestOciError> {
+) -> Result<(PathBuf, Option<VerifiedOci>), GuestOciError> {
     let parent = if cached {
         request.destination
     } else {
@@ -314,7 +316,7 @@ fn prepare(
         ));
     }
     let staging = input.path().join("layout");
-    let bytes = match crate::oci::input::stage(request.layout, &staging, request.input_limits) {
+    let bytes = match stage(request.layout, &staging, request.input_limits) {
         Ok(bytes) => bytes,
         Err(e) => return Err(discard_input(e, input)),
     };
@@ -501,7 +503,7 @@ fn cache_entry(
     config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,
     staging: &Path,
-) -> Result<(cache::CacheEntry, crate::VerifiedOci), String> {
+) -> Result<(cache::CacheEntry, VerifiedOci), String> {
     let layout = request
         .layout
         .canonicalize()
@@ -513,7 +515,7 @@ fn cache_entry(
     if root.starts_with(&layout) {
         return Err("cache directory must be outside the OCI layout".into());
     }
-    let image = crate::verify_oci_layout(staging, request.oci_limits)
+    let image = verify_oci_layout(staging, request.oci_limits)
         .map_err(|e| format!("verify cache input: {e}"))?;
     cache::CacheEntry::new(
         request.destination,

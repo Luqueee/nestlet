@@ -8,13 +8,13 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
+use nestlet_images::image_metadata;
 use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
 use crate::{
     host::default_argv,
     host_grpc::{Config, wire},
-    oci::image_metadata,
 };
 
 mod args;

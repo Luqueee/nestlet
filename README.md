@@ -23,14 +23,16 @@ From the repository root, run the ordinary tests first. They do not start a VM. 
 rustup run 1.99.1 cargo test --workspace --locked
 ```
 
+The default tests include the [backend lifecycle conformance suite](docs/runtime/README.md#backend-conformance), which uses a scripted backend without `/dev/kvm`. Real guest cases are opt-in.
+
 ### QEMU lifecycle smoke
 
 To boot a real VM, install `qemu-system-x86_64`, `qemu-img` and `sha256sum`, ensure your user can access `/dev/kvm`, then [build the readiness fixture](crates/nestlet-runtime/tests/fixtures/guest/README.md). Set the path below to its output directory.
 
 ```sh
 NESTLET_QEMU_SMOKE_FIXTURE=/absolute/path/to/fixture \
-  rustup run 1.99.1 cargo test --locked -p nestlet-runtime --test real_qemu \
-  real_qemu_guest_ready_and_owned_cleanup -- --ignored --nocapture
+  rustup run 1.99.1 cargo test --locked -p nestlet-runtime --test conformance \
+  guest_ready_and_owned_cleanup -- --ignored --exact --nocapture
 ```
 
 A pass means the guest reported ready, QEMU stopped, the instance directory was removed and the base disk stayed unchanged. To exercise process execution, use the [control guest](crates/nestlet-runtime/tests/fixtures/control/README.md) and [workspace integration tests](docs/runtime/README.md#workspace-integration-tests).
@@ -97,7 +99,7 @@ Nestlet does not pull images from registries, evict cached disks or recover inst
 
 ## Contributing
 
-The [runtime](crates/nestlet-runtime) manages QEMU and instance resources. The [agent](crates/nestlet-agent) runs inside the guest. They communicate through the [versioned protocol](crates/nestlet-protocol).
+The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend; no other backend or platform is supported by this change. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
 
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 

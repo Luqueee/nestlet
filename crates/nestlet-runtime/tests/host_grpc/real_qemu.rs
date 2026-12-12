@@ -7,6 +7,7 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
+use nestlet_runtime::BackendConfig;
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -77,6 +78,7 @@ fn launch(
     shell: Option<&Path>,
     guest_statistics: bool,
 ) -> Launcher {
+    let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend();
     let fixture = PathBuf::from(
         env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("pinned control fixture required"),
     );
@@ -86,7 +88,8 @@ fn launch(
     run(Command::new("sha256sum")
         .args(["-c", "SHA256SUMS"])
         .current_dir(&fixture));
-    assert!(fs::read_to_string(fixture.join("SHA256SUMS")).unwrap().lines().any(|line| line == "13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238  initramfs.cpio.gz"));
+    assert!(fs::read_to_string(fixture.join("SHA256SUMS")).unwrap().lines().any(|line| line == "1663975d9fe42fd57da7941477780103d96f19bd67ffde08c3d25ec36d75bd37  initramfs.cpio.gz"));
+    println!("pinned control fixture: {}", fixture.display());
     let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
     let mut image = Command::new("bash");
     image
@@ -114,10 +117,12 @@ fn launch(
         .set_len(128 * 1024 * 1024)
         .unwrap();
     run(Command::new("mkfs.ext4").args(["-q", "-F"]).arg(&raw));
-    run(Command::new("qemu-img")
-        .args(["convert", "-f", "raw", "-O", "qcow2"])
-        .arg(&raw)
-        .arg(&blank));
+    run(
+        Command::new(qemu_img.as_ref().expect("resolved backend image utility"))
+            .args(["convert", "-f", "raw", "-O", "qcow2"])
+            .arg(&raw)
+            .arg(&blank),
+    );
     let runtime = root.join("runtime");
     let cache = root.join("cache");
     fs::create_dir(&runtime).unwrap();
@@ -143,6 +148,7 @@ exec mkfs.ext4 "$@"
         "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
         "lease_ms": 3000, "max_records": 3, "max_active": 2,
         "foreground_guest_statistics": guest_statistics,
+        "backend": { "kind": "qemu", "qemu": qemu, "qemu_img": qemu_img },
         "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
             "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
             "cache_dir": cache, "mkfs_ext4": mkfs }

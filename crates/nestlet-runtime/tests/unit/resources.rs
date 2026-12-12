@@ -28,7 +28,7 @@ impl Fixture {
 
     fn prepare(&self) -> Result<Resources, super::PreparationError> {
         Resources::prepare(
-            &self.0.join("qemu-img"),
+            &crate::QemuBackend::new("/bin/true".into(), self.0.join("qemu-img")),
             &self.0.join("base.qcow2"),
             Duration::from_secs(5),
         )
@@ -77,7 +77,7 @@ fn failed_workspace_overlay_removes_both_partial_images() {
     );
     let base = fixture.0.join("base.qcow2");
     let error = Resources::prepare_with_workspace(
-        &fixture.0.join("qemu-img"),
+        &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
         &base,
         Some(&base),
         Duration::from_secs(5),
@@ -255,7 +255,7 @@ fn timeout_reaps_owned_helper_before_cleanup_without_pipe_deadlock() {
     );
     let started = Instant::now();
     let error = Resources::prepare(
-        &fixture.0.join("qemu-img"),
+        &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
         &fixture.0.join("base.qcow2"),
         Duration::from_millis(300),
     )

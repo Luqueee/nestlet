@@ -110,7 +110,7 @@ impl CacheEntry {
         root: &Path,
         manifest_digest: &str,
         output_base: &Path,
-        limits: crate::MaterializeLimits,
+        limits: nestlet_images::MaterializeLimits,
         guest_inputs: &[&Path],
     ) -> io::Result<Self> {
         let _root = open(

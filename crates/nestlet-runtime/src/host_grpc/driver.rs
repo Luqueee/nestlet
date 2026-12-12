@@ -4,8 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use crate::{
-    ExitStatus, GuestOciError, Host, LogMode, NetworkConfig, ProcessOutcome, StartError,
-    StartOptions, TcpForward, Workspace, WorkspaceProcessRequest,
+    ExitStatus, GuestOciError, Host, LogMode, NetworkConfig, ProcessOutcome, ProcessRequest,
+    StartError, StartOptions, TcpForward, Workspace, WorkspaceProcessRequest,
 };
 
 use super::state::{Cleanup, Completion, Control, Driver};
@@ -22,7 +22,13 @@ impl Driver for RuntimeDriver {
         layout: &Path,
         control: &Control,
         network: bool,
-    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+    ) -> Result<
+        (
+            std::sync::Arc<crate::control::GuestSession>,
+            Box<dyn Cleanup>,
+        ),
+        Completion,
+    > {
         if control.cancelled() {
             return Err(complete(None, None, None));
         }
@@ -50,7 +56,7 @@ impl Driver for RuntimeDriver {
                     Some(Box::new(error)),
                 )
             })?;
-        let channel = match workspace.foreground_channel() {
+        let channel = match workspace.foreground_session() {
             Ok(channel) => channel,
             Err(_) => {
                 return Err(complete(
@@ -61,6 +67,57 @@ impl Driver for RuntimeDriver {
             }
         };
         Ok((channel, Box::new(workspace)))
+    }
+
+    fn run_macos(
+        &self,
+        bundle: &Path,
+        request: &wire::StartMacosRequest,
+        control: &Control,
+    ) -> Completion {
+        if control.cancelled() {
+            return complete(None, None, None);
+        }
+        let workspace = match self.0.start_macos(bundle) {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                return complete(
+                    Some(FailureKind::WorkspaceStart),
+                    None,
+                    Some(Box::new(error)),
+                );
+            }
+        };
+        if control.cancelled() {
+            return complete(None, None, Some(Box::new(workspace)));
+        }
+        let mut process = match workspace.spawn(
+            ProcessRequest {
+                argv: request.argv.clone(),
+                cwd: "/".into(),
+                env: request
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+                use_proxy: false,
+            },
+            LogMode::Ignore,
+            START_ACK_TIMEOUT,
+        ) {
+            Ok(process) => process,
+            Err(_) => {
+                return complete(
+                    Some(FailureKind::WorkloadStart),
+                    None,
+                    Some(Box::new(workspace)),
+                );
+            }
+        };
+        if !control.running() {
+            return complete(None, None, Some(Box::new(workspace)));
+        }
+        observe(&mut process, control, workspace)
     }
 
     fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion {
@@ -139,21 +196,29 @@ impl Driver for RuntimeDriver {
         if !control.publish(port) {
             return complete(None, None, Some(Box::new(workspace)));
         }
-        loop {
-            if control.cancelled() {
-                return complete(None, None, Some(Box::new(workspace)));
-            }
-            if let Some(outcome) = process.wait_deadline(OBSERVATION_INTERVAL) {
-                let (failure, exit) = match outcome {
-                    ProcessOutcome::Exited(status) => {
-                        (FailureKind::WorkloadExit, Some(map_exit(status)))
-                    }
-                    ProcessOutcome::OutputFailure(_) | ProcessOutcome::Uncertain(_) => {
-                        (FailureKind::ObservationLost, None)
-                    }
-                };
-                return complete(Some(failure), exit, Some(Box::new(workspace)));
-            }
+        observe(&mut process, control, workspace)
+    }
+}
+
+fn observe(
+    process: &mut crate::process::Process,
+    control: &Control,
+    workspace: Workspace,
+) -> Completion {
+    loop {
+        if control.cancelled() {
+            return complete(None, None, Some(Box::new(workspace)));
+        }
+        if let Some(outcome) = process.wait_deadline(OBSERVATION_INTERVAL) {
+            let (failure, exit) = match outcome {
+                ProcessOutcome::Exited(status) => {
+                    (FailureKind::WorkloadExit, Some(map_exit(status)))
+                }
+                ProcessOutcome::OutputFailure(_) | ProcessOutcome::Uncertain(_) => {
+                    (FailureKind::ObservationLost, None)
+                }
+            };
+            return complete(Some(failure), exit, Some(Box::new(workspace)));
         }
     }
 }

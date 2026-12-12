@@ -17,8 +17,11 @@ function text(value) {
 /** @param {unknown} input */
 function hostFixture(input) {
   assert.ok(isRecord(input) && isRecord(input.host), 'Missing fixture host');
-  const { executable, assets, images } = input.host;
-  assert.ok(isRecord(assets) && isRecord(images), 'Missing fixture assets or images');
+  const { executable, assets, backend, images } = input.host;
+  assert.ok(
+    isRecord(assets) && isRecord(backend) && backend.kind === 'qemu' && isRecord(images),
+    'Missing fixture assets, qemu backend or images',
+  );
   return {
     executable: text(executable),
     assets: {
@@ -27,6 +30,11 @@ function hostFixture(input) {
       bootImage: text(assets.bootImage),
       blankDisk: text(assets.blankDisk),
       cacheDir: text(assets.cacheDir),
+    },
+    backend: {
+      kind: /** @type {const} */ ('qemu'),
+      ...(backend.qemu === undefined ? {} : { qemu: text(backend.qemu) }),
+      ...(backend.qemuImg === undefined ? {} : { qemuImg: text(backend.qemuImg) }),
     },
     images: { http: text(images.http) },
   };

@@ -25,32 +25,44 @@ async function check(
   }
 }
 
+function validateAssets(assets: unknown): void {
+  if (!assets || typeof assets !== 'object' || 'qemu' in assets || 'qemuImg' in assets)
+    throw new Error('Invalid Nestlet host configuration');
+}
+
 export async function validate(
   host: Extract<NestletClientOptions, { host: unknown }>['host'],
 ): Promise<void> {
   if (process.platform !== 'linux' || process.arch !== 'x64')
     throw new Error('Nestlet requires Linux x64');
-  try {
-    await access('/dev/kvm', constants.R_OK | constants.W_OK);
-  } catch {
-    throw new Error('Nestlet requires accessible /dev/kvm (read and write)');
-  }
   if (
     !host ||
-    !host.assets ||
+    !host.backend ||
     !host.images ||
     Object.entries(host.images).length === 0 ||
     Object.keys(host.images).some((id) => !id || Buffer.byteLength(id) > 128)
   )
     throw new Error('Invalid Nestlet host configuration');
-  const { assets } = host;
+  validateAssets(host.assets);
+  switch (host.backend.kind) {
+    case 'qemu':
+      try {
+        await access('/dev/kvm', constants.R_OK | constants.W_OK);
+      } catch {
+        throw new Error('Nestlet requires accessible /dev/kvm (read and write)');
+      }
+      break;
+    default:
+      throw new Error('Invalid Nestlet host configuration');
+  }
+  const { assets, backend } = host;
   await Promise.all([
     check(host.executable, 'executable'),
     ...[assets.kernel, assets.initramfs, assets.bootImage, assets.blankDisk].map((path) =>
       check(path, 'file'),
     ),
     check(assets.cacheDir, 'writable-directory'),
-    ...[assets.qemu, assets.qemuImg, assets.mkfsExt4]
+    ...[backend.qemu, backend.qemuImg, assets.mkfsExt4]
       .filter((path): path is string => path !== undefined)
       .map((path) => check(path, 'executable')),
     ...Object.values(host.images).map((path) => check(path, 'directory')),

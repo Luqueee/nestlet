@@ -10,6 +10,8 @@ mod host {
 
 #[path = "host_grpc/real_qemu.rs"]
 mod real_qemu;
+#[path = "conformance/registry.rs"]
+mod registry;
 
 const WORKSPACE_ID: &str = "58abb619-2c9b-4c0c-bd30-9b39a8b53423";
 
@@ -59,6 +61,15 @@ impl host::workspaces_server::Workspaces for InspectFixture {
     async fn start(
         &self,
         _: Request<host::StartRequest>,
+    ) -> Result<Response<host::WorkspaceStatus>, Status> {
+        Err(Status::unimplemented(
+            "transport fixture only supports Inspect",
+        ))
+    }
+
+    async fn start_macos(
+        &self,
+        _: Request<host::StartMacosRequest>,
     ) -> Result<Response<host::WorkspaceStatus>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",

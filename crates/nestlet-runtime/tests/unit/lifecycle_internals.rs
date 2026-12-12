@@ -5,6 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+fn backend() -> Arc<dyn Backend> {
+    Arc::new(crate::QemuBackend::new(
+        "/bin/true".into(),
+        "/bin/true".into(),
+    ))
+}
+
 fn resources() -> Resources {
     let base = std::env::temp_dir().join(format!(
         "nestlet-cleanup-base-{}-{}",
@@ -12,8 +19,7 @@ fn resources() -> Resources {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&base, b"base").unwrap();
-    let resources =
-        Resources::prepare(Path::new("/bin/true"), &base, Duration::from_secs(2)).unwrap();
+    let resources = Resources::prepare(backend().disks(), &base, Duration::from_secs(2)).unwrap();
     fs::remove_file(base).unwrap();
     resources
 }
@@ -31,21 +37,21 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         sender.send((resources, result)).unwrap();
     });
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: None,
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: None,
         cleanup: Some(receiver),
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory: directory.clone(),
         timeout: Duration::from_millis(20),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        platform: Platform::LINUX_X86_64,
+        initialize_dns: None,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -72,21 +78,21 @@ fn stop_retries_after_replaced_directory_is_restored() {
     fs::create_dir(&directory).unwrap();
     fs::write(directory.join("foreign"), b"foreign").unwrap();
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: None,
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory: directory.clone(),
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        platform: Platform::LINUX_X86_64,
+        initialize_dns: None,
     };
 
     assert!(workspace.stop().is_err());
@@ -101,33 +107,61 @@ fn stop_retries_after_replaced_directory_is_restored() {
 struct TestControl;
 
 #[tonic::async_trait]
-impl nestlet_protocol::v1::control_server::Control for TestControl {
+impl nestlet_protocol::v3::control_server::Control for TestControl {
     type StartStream = tokio_stream::wrappers::ReceiverStream<
-        Result<nestlet_protocol::v1::ProcessEvent, tonic::Status>,
+        Result<nestlet_protocol::v3::ProcessEvent, tonic::Status>,
     >;
+    type RunStream = Self::StartStream;
+
+    async fn run(
+        &self,
+        _: tonic::Request<tonic::Streaming<nestlet_protocol::v3::RunInput>>,
+    ) -> Result<tonic::Response<Self::RunStream>, tonic::Status> {
+        Err(tonic::Status::unimplemented("foreground"))
+    }
+
+    async fn configure_network(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ConfigureNetworkRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::ConfigureNetworkResponse>, tonic::Status>
+    {
+        Err(tonic::Status::unimplemented("DNS"))
+    }
 
     async fn start(
         &self,
-        _: tonic::Request<nestlet_protocol::v1::StartRequest>,
+        _: tonic::Request<nestlet_protocol::v3::StartRequest>,
     ) -> Result<tonic::Response<Self::StartStream>, tonic::Status> {
         Err(tonic::Status::unimplemented("processes"))
     }
 
+    async fn set_clock(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::SetClockRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::SetClockResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("set_clock"))
+    }
+
     async fn stop(
         &self,
-        _: tonic::Request<nestlet_protocol::v1::StopRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v1::StopResponse>, tonic::Status> {
+        _: tonic::Request<nestlet_protocol::v3::StopRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::StopResponse>, tonic::Status> {
         Err(tonic::Status::unimplemented("processes"))
     }
 
     async fn negotiate(
         &self,
-        request: tonic::Request<nestlet_protocol::v1::NegotiateRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v1::NegotiateResponse>, tonic::Status> {
+        request: tonic::Request<nestlet_protocol::v3::NegotiateRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::NegotiateResponse>, tonic::Status> {
         assert_eq!(request.into_inner().version, nestlet_protocol::VERSION);
         Ok(tonic::Response::new(
-            nestlet_protocol::v1::NegotiateResponse {
+            nestlet_protocol::v3::NegotiateResponse {
                 version: nestlet_protocol::VERSION,
+                platform: Some(nestlet_protocol::v3::Platform {
+                    os: nestlet_protocol::v3::Os::Linux as i32,
+                    arch: nestlet_protocol::v3::Arch::Amd64 as i32,
+                }),
+                capabilities: vec![],
             },
         ))
     }
@@ -155,7 +189,7 @@ fn transition_in_caller_context() {
             let incoming =
                 tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
             let server = tonic::transport::Server::builder()
-                .add_service(nestlet_protocol::v1::control_server::ControlServer::new(
+                .add_service(nestlet_protocol::v3::control_server::ControlServer::new(
                     TestControl,
                 ))
                 .serve_with_incoming(incoming);
@@ -166,21 +200,21 @@ fn transition_in_caller_context() {
         });
     });
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: Some(host),
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        platform: Platform::LINUX_X86_64,
+        initialize_dns: None,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
@@ -212,21 +246,21 @@ fn control_deadline_consumes_readiness_only_channel() {
     let directory = resources.directory().to_owned();
     let (host, _guest) = UnixStream::pair().unwrap();
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: Some(host),
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        platform: Platform::LINUX_X86_64,
+        initialize_dns: None,
     };
     let error = workspace
         .enable_control(Duration::from_millis(100))

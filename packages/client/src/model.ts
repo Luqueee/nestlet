@@ -4,9 +4,13 @@ export interface HostAssets {
   readonly bootImage: string;
   readonly blankDisk: string;
   readonly cacheDir: string;
+  readonly mkfsExt4?: string;
+}
+
+export interface HostBackend {
+  readonly kind: 'qemu';
   readonly qemu?: string;
   readonly qemuImg?: string;
-  readonly mkfsExt4?: string;
 }
 
 export type NestletClientOptions =
@@ -16,6 +20,7 @@ export type NestletClientOptions =
       readonly host: {
         readonly executable: string;
         readonly assets: HostAssets;
+        readonly backend: HostBackend;
         readonly images: Readonly<Record<string, string>>;
       };
     };
@@ -24,6 +29,12 @@ export interface WorkspaceOptions {
   readonly imageId: string;
   readonly argv: readonly string[];
   readonly guestTcpPort: number;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface MacosWorkspaceOptions {
+  readonly bundleId: string;
+  readonly argv: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
 }
 
@@ -53,10 +64,17 @@ export interface WorkspaceLease {
   release(): Promise<void>;
 }
 
+/** A macOS workspace has no forwarded endpoint: it is running once its status says so. */
+export type MacosWorkspaceLease = Omit<WorkspaceLease, 'ready'>;
+
 export interface NestletClient {
   acquire(
     workspace: WorkspaceOptions,
     options?: { readonly signal?: AbortSignal },
   ): Promise<WorkspaceLease>;
+  acquireMacos(
+    workspace: MacosWorkspaceOptions,
+    options?: { readonly signal?: AbortSignal },
+  ): Promise<MacosWorkspaceLease>;
   close(): Promise<void>;
 }

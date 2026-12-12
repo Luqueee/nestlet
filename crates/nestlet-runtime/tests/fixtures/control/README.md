@@ -60,8 +60,8 @@ for n in a b; do
     /out/target/x86_64-unknown-linux-gnu/release/nestlet-agent /out/fixture
 done
 cmp "$WORK/a/target/x86_64-unknown-linux-gnu/release/nestlet-agent" "$WORK/b/target/x86_64-unknown-linux-gnu/release/nestlet-agent"
-cmp "$WORK"/a/target/x86_64-unknown-linux-gnu/release/build/nestlet-protocol-*/out/nestlet.control.v1.rs \
-    "$WORK"/b/target/x86_64-unknown-linux-gnu/release/build/nestlet-protocol-*/out/nestlet.control.v1.rs
+cmp "$WORK"/a/target/x86_64-unknown-linux-gnu/release/build/nestlet-protocol-*/out/nestlet.control.v3.rs \
+    "$WORK"/b/target/x86_64-unknown-linux-gnu/release/build/nestlet-protocol-*/out/nestlet.control.v3.rs
 for file in bzImage base.qcow2 initramfs.cpio.gz SHA256SUMS; do cmp "$WORK/a/fixture/$file" "$WORK/b/fixture/$file"; done
 ```
 
@@ -69,12 +69,25 @@ The fixture script verifies the pinned agent, kernel and disk hashes, refuses an
 
 | Artifact | SHA-256 |
 | --- | --- |
-| `nestlet-agent` | `95d3cdaf108463f9b6a3dab6beed99a258be1ea2b2ae629f7ef79facba4a9acb` |
-| `nestlet.control.v1.rs` | `aaa041cfbb8f655bd97ca554ba35602c075fb4f239de7b02e98c4fcc0498fb74` |
+| `nestlet-agent` | `103c511d1971c0db34758e83b70f6d56634c76e6ffd57dcf8bcba6f9f6d8609e` |
+| `nestlet.control.v3.rs` | `f603b0e47cf245a3bc222f2b4c42dcf509d415d6bc6898f83790db609cfe427d` |
 | `root/process` | `f26238b3bf145110896e59195cc16f2601650decab0e1038eb16c69049462ad2` |
-| `initramfs.cpio.gz` | `13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238` |
+| `initramfs.cpio.gz` | `1663975d9fe42fd57da7941477780103d96f19bd67ffde08c3d25ec36d75bd37` |
 
 The `workspace-linux` probe checks loopback, the four device nodes and restricted procfs inside the workspace. The `mountpoint-prepare` and `mountpoint-check` commands run outside it to exercise invalid image entries.
+
+This fixture speaks guest control v3. To verify incompatibility, set
+`NESTLET_CONTROL_SMOKE_FIXTURE` to the verified pre-v3 fixture (initramfs
+SHA-256 `13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238`),
+not the new fixture, and run:
+
+```sh
+rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+  legacy_guest_control_rejected --locked --offline -- --ignored --exact --nocapture
+```
+
+The guest must report transport readiness, then fail v3 negotiation without
+starting a workload, and the runtime must remove the stopped instance.
 
 ### Historical builds (not current hashes)
 
@@ -104,9 +117,9 @@ sha256sum "$OUT/a/fixture"/{bzImage,base.qcow2,initramfs.cpio.gz} "$OUT/a/fixtur
 The two disconnected smoke commands are:
 
 ```sh
-for test in real_qemu_guest_control real_qemu_guest_process_execution; do
+for test in guest_control guest_process_execution; do
   NESTLET_CONTROL_SMOKE_FIXTURE="$OUT/a/fixture" rustup run 1.99.1 cargo test \
-    -p nestlet-runtime --test real_qemu "$test" --locked --offline -- --ignored --nocapture
+    -p nestlet-runtime --test conformance "$test" --locked --offline -- --ignored --exact --nocapture
 done
 ```
 
@@ -184,11 +197,11 @@ Run with Rust 1.99.1 and the locked Cargo dependencies available offline,
 `sha256sum`, accessible `/dev/kvm`, and a host CPU compatible with the guest:
 
 ```sh
-for test in real_qemu_local_dns_http_https_and_proxy real_qemu_forwarding_collision_and_isolation; do
+for test in local_dns_http_https_and_proxy forwarding_collision_and_isolation; do
   NESTLET_CONTROL_SMOKE_FIXTURE="$OUT/a" \
   NESTLET_NETWORK_HELPER="$OUT/network-helper" \
-    rustup run 1.99.1 cargo test -p nestlet-runtime --test real_qemu \
-    "$test" --locked --offline -- --ignored --nocapture
+    rustup run 1.99.1 cargo test -p nestlet-runtime --test conformance \
+    "$test" --locked --offline -- --ignored --exact --nocapture
 done
 ```
 

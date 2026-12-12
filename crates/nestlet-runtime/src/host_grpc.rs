@@ -12,7 +12,7 @@ use serde::Deserialize;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
-use crate::{Host, HostAssets};
+use crate::{BackendConfig, Host, HostAssets};
 
 mod driver;
 mod state;
@@ -27,10 +27,13 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub(crate) struct Config {
     pub(crate) socket: PathBuf,
     assets: Assets,
+    backend: Backend,
     pub(crate) images: BTreeMap<String, PathBuf>,
     lease_ms: u32,
     max_records: usize,
     max_active: usize,
+    #[serde(default)]
+    macos_bundles: BTreeMap<String, PathBuf>,
     pub(crate) default_image: Option<String>,
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
@@ -45,9 +48,16 @@ struct Assets {
     boot_image: PathBuf,
     blank_disk: PathBuf,
     cache_dir: PathBuf,
-    qemu: Option<PathBuf>,
-    qemu_img: Option<PathBuf>,
     mkfs_ext4: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Backend {
+    Qemu {
+        qemu: Option<PathBuf>,
+        qemu_img: Option<PathBuf>,
+    },
 }
 
 impl Config {
@@ -59,8 +69,12 @@ impl Config {
         if bytes.len() > MAX_MESSAGE_BYTES {
             return Err(invalid("host configuration exceeds 64 KiB"));
         }
-        let config: Self = serde_json::from_slice(&bytes)
-            .map_err(|_| invalid("invalid host JSON configuration"))?;
+        let config: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid host JSON configuration: {error}"),
+            )
+        })?;
         Ok(config)
     }
 
@@ -70,6 +84,13 @@ impl Config {
             || !(1..=64.min(self.max_records)).contains(&self.max_active)
         {
             return Err(invalid("host lease or capacity out of range"));
+        }
+        if self.macos_bundles.iter().any(|(id, path)| {
+            id.is_empty() || id.len() > 128 || !path.is_absolute() || !path.is_dir()
+        }) {
+            return Err(invalid(
+                "macOS bundles require IDs and absolute local directories",
+            ));
         }
         if self.images.is_empty()
             || self.images.iter().any(|(id, path)| {
@@ -85,7 +106,8 @@ impl Config {
 }
 
 impl Assets {
-    fn into_host(self) -> io::Result<Host> {
+    fn into_host(self, backend: Backend) -> io::Result<Host> {
+        let Backend::Qemu { qemu, qemu_img } = backend;
         let required = [
             &self.kernel,
             &self.initramfs,
@@ -93,7 +115,7 @@ impl Assets {
             &self.blank_disk,
             &self.cache_dir,
         ];
-        let tools = [&self.qemu, &self.qemu_img, &self.mkfs_ext4];
+        let tools = [&qemu, &qemu_img, &self.mkfs_ext4];
         if required
             .into_iter()
             .chain(tools.into_iter().flatten())
@@ -109,8 +131,7 @@ impl Assets {
             boot_image: self.boot_image,
             blank_disk: self.blank_disk,
             cache_dir: self.cache_dir,
-            qemu: self.qemu,
-            qemu_img: self.qemu_img,
+            backend: BackendConfig::Qemu { qemu, qemu_img },
             mkfs_ext4: self.mkfs_ext4,
         })
     }
@@ -143,12 +164,16 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
     config.validate_host()?;
-    let host = config.assets.into_host()?;
+    let mut host = config.assets.into_host(config.backend)?;
+    if !config.macos_bundles.is_empty() {
+        host = host.with_macos()?;
+    }
     let listener = bind(&config.socket)?;
     let ttl = Duration::from_millis(config.lease_ms.into());
     let service = state::Service::new(
         Arc::new(driver::RuntimeDriver(host)),
         config.images,
+        config.macos_bundles,
         ttl,
         config.max_records,
         config.max_active,
