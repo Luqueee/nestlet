@@ -139,6 +139,21 @@ impl Process {
     }
 }
 
+impl Process {
+    /// Like [`Self::wait`] but gives up after `timeout`, keeping the handle so
+    /// the caller can still [`Self::stop`] it. `None` means still running.
+    pub(crate) fn wait_deadline(&mut self, timeout: Duration) -> Option<ProcessOutcome> {
+        let outcome = match self.result.recv_timeout(timeout) {
+            Ok(outcome) => outcome,
+            Err(mpsc::RecvTimeoutError::Timeout) => return None,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                ProcessOutcome::Uncertain("process observer stopped".into())
+            }
+        };
+        self.cancel.take();
+        Some(outcome)
+    }
+}
 impl Drop for Process {
     fn drop(&mut self) {
         if self.cancel.take().is_some() {

@@ -209,6 +209,16 @@ pub fn prepare_guest_oci(
     prepare(config, request, false).map(|_| ())
 }
 
+/// [`prepare_cached_guest_oci`] that also returns the image verified from the
+/// staged input, so callers need not verify the layout a second time.
+pub(crate) fn prepare_cached_verified(
+    config: WorkspaceConfig,
+    request: GuestOciPreparation<'_>,
+) -> Result<(PathBuf, crate::VerifiedOci), GuestOciError> {
+    prepare(config, request, true)
+        .map(|(path, image)| (path, image.expect("cached preparation verifies the image")))
+}
+
 /// Return a verified, shared qcow2 base for [`Workspace::start_with_workspace_disk`].
 ///
 /// Set [`GuestOciPreparation::destination`] to an existing, trusted private
@@ -228,7 +238,7 @@ pub fn prepare_cached_guest_oci(
     config: WorkspaceConfig,
     request: GuestOciPreparation<'_>,
 ) -> Result<PathBuf, GuestOciError> {
-    prepare(config, request, true)
+    prepare(config, request, true).map(|(path, _)| path)
 }
 
 fn input_disk_size(bytes: u64, blobs: usize) -> Option<u64> {
@@ -278,7 +288,7 @@ fn prepare(
     config: WorkspaceConfig,
     request: GuestOciPreparation<'_>,
     cached: bool,
-) -> Result<PathBuf, GuestOciError> {
+) -> Result<(PathBuf, Option<crate::VerifiedOci>), GuestOciError> {
     let parent = if cached {
         request.destination
     } else {
@@ -308,18 +318,18 @@ fn prepare(
         Ok(bytes) => bytes,
         Err(e) => return Err(discard_input(e, input)),
     };
-    let cache = if cached {
-        let entry = match cache_entry(&config, &request, &staging) {
-            Ok(entry) => entry,
+    let (cache, image) = if cached {
+        let (entry, image) = match cache_entry(&config, &request, &staging) {
+            Ok(found) => found,
             Err(e) => return Err(discard_input(e, input)),
         };
         match entry.lookup() {
-            Ok(Some(disk)) => return finish_input(input, disk),
-            Ok(None) => Some(entry),
+            Ok(Some(disk)) => return finish_input(input, disk).map(|path| (path, Some(image))),
+            Ok(None) => (Some(entry), Some(image)),
             Err(e) => return Err(discard_input(format!("validate cached disk: {e}"), input)),
         }
     } else {
-        None
+        (None, None)
     };
     let size = match input_disk_size(bytes, request.input_limits.blobs) {
         Some(size) => size,
@@ -465,7 +475,7 @@ fn prepare(
         }
     })();
     match result {
-        Ok(path) => finish_input(input, path),
+        Ok(path) => finish_input(input, path).map(|path| (path, image)),
         Err(cause) => {
             let mut failure = error(cause, Some(input));
             match workspace.stop() {
@@ -491,7 +501,7 @@ fn cache_entry(
     config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,
     staging: &Path,
-) -> Result<cache::CacheEntry, String> {
+) -> Result<(cache::CacheEntry, crate::VerifiedOci), String> {
     let layout = request
         .layout
         .canonicalize()
@@ -514,6 +524,7 @@ fn cache_entry(
         // not need preparation tools.
         &[&config.kernel, &config.initramfs, &config.base_image],
     )
+    .map(|entry| (entry, image))
     .map_err(|e| format!("compute cache key: {e}"))
 }
 
