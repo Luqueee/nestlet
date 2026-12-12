@@ -8,11 +8,12 @@ mod oci;
 mod process;
 mod qemu;
 mod resources;
+mod run;
 
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
-pub use host::{Host, HostAssets, PreparedImage};
+pub use host::{Host, HostAssets, PreparedImage, StartOptions};
 pub use lifecycle::{
     NetworkConfig, ProxyConfig, StartError, TcpForward, Workspace, WorkspaceConfig,
 };
@@ -25,6 +26,7 @@ pub use process::{
     WorkspaceProcessRequest,
 };
 pub use resources::{PreparationError, Resources};
+pub use run::{Output, RunError, RunOptions};
 
 #[cfg(test)]
 #[path = "../tests/unit/resources.rs"]

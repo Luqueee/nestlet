@@ -3,8 +3,9 @@
 //! building blocks in this crate and keeps their error and cleanup contracts.
 
 use crate::{
-    GuestOciError, GuestOciPreparation, InputLimits, MaterializeLimits, OciLimits, VerifiedOci,
-    WorkspaceConfig, guest_oci::prepare_cached_verified,
+    GuestOciError, GuestOciPreparation, InputLimits, MaterializeLimits, NetworkConfig, OciLimits,
+    ProxyConfig, StartError, VerifiedOci, Workspace, WorkspaceConfig,
+    guest_oci::prepare_cached_verified,
 };
 use std::{
     env, fs, io,
@@ -124,6 +125,31 @@ impl Host {
         Ok(PreparedImage { disk, image })
     }
 
+    /// Start an offline workspace from a prepared image, ready to run commands.
+    ///
+    /// Equivalent to [`Self::start_with`] with default options.
+    pub fn start(&self, image: &PreparedImage) -> Result<Workspace, StartError> {
+        self.start_with(image, StartOptions::default())
+    }
+
+    /// Start a workspace with explicit network and proxy settings.
+    ///
+    /// Boots the guest, waits for readiness and negotiates control. If any step
+    /// fails the failure carries the same retained workspace and cleanup details
+    /// as [`Workspace::start_with_workspace_disk`]: stop `pending` to retry.
+    pub fn start_with(
+        &self,
+        image: &PreparedImage,
+        options: StartOptions,
+    ) -> Result<Workspace, StartError> {
+        let config = WorkspaceConfig {
+            network: options.network,
+            proxy: options.proxy,
+            ..self.workspace_config()
+        };
+        start_workspace(config, image.disk())
+    }
+
     pub(crate) fn request<'a>(&'a self, layout: &'a Path) -> GuestOciPreparation<'a> {
         GuestOciPreparation {
             layout,
@@ -149,6 +175,48 @@ impl Host {
             startup_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(10),
         }
+    }
+}
+
+/// Optional network and proxy settings for [`Host::start_with`]. The default is
+/// an offline guest, as in [`Host::start`].
+#[derive(Clone, Default)]
+pub struct StartOptions {
+    /// User-mode networking with its fixed host forwards.
+    pub network: Option<NetworkConfig>,
+    /// Proxy settings offered only to commands that opt in.
+    pub proxy: Option<ProxyConfig>,
+}
+
+/// Boot with a workspace disk and negotiate control, stopping the guest again
+/// if control cannot be established.
+pub(crate) fn start_workspace(
+    config: WorkspaceConfig,
+    disk: &Path,
+) -> Result<Workspace, StartError> {
+    let timeout = config.startup_timeout;
+    let mut workspace = Workspace::start_with_workspace_disk(config, disk)?;
+    match workspace.enable_control(timeout) {
+        Ok(()) => Ok(workspace),
+        Err(cause) => {
+            let stopped = workspace.stop();
+            Err(control_failure(cause, stopped, workspace))
+        }
+    }
+}
+
+/// Build the failure for a workspace that booted but did not negotiate control,
+/// keeping it for another stop attempt if the first stop failed.
+fn control_failure(cause: io::Error, stopped: io::Result<()>, workspace: Workspace) -> StartError {
+    let (cleanup, pending) = match stopped {
+        Ok(()) => (None, None),
+        Err(e) => (Some(e.to_string()), Some(Box::new(workspace))),
+    };
+    StartError {
+        cause: format!("enable guest control: {cause}"),
+        cleanup,
+        pending,
+        preparation: None,
     }
 }
 

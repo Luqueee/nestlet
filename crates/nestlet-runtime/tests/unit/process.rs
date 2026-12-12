@@ -962,3 +962,97 @@ fn slow_callback_does_not_block_stop_or_other_processes() {
     release_tx.send(()).unwrap();
     finish(control, thread);
 }
+
+fn run_command(
+    control: &GuestControl,
+    command: &str,
+    options: crate::RunOptions,
+) -> Result<crate::Output, crate::RunError> {
+    crate::run::run_with(
+        |logs| super::start(control, request(command), logs, TIMEOUT),
+        &options,
+    )
+}
+
+#[test]
+fn run_captures_exit_status_and_exact_bytes_per_stream() {
+    let (control, _, thread) = setup();
+    let output = run_command(&control, "bytes", Default::default()).unwrap();
+    assert_eq!(output.status, ExitStatus::Code(7));
+    assert_eq!(output.stdout, [0xff, 0xe2, 0x82, 0xac]);
+    assert_eq!(output.stderr, [0, 0xfe]);
+    finish(control, thread);
+}
+
+#[test]
+fn run_output_limit_is_per_stream_and_exact() {
+    let (control, fake, thread) = setup();
+    let limit = |max_output_bytes| crate::RunOptions {
+        max_output_bytes,
+        ..Default::default()
+    };
+    // stdout holds 4 bytes in two chunks and stderr 2: a limit of 4 fits both.
+    assert!(run_command(&control, "bytes", limit(4)).is_ok());
+    for max in [3, 1] {
+        let error = run_command(&control, "bytes", limit(max)).unwrap_err();
+        assert!(
+            matches!(error, crate::RunError::OutputLimit),
+            "{max}: {error}"
+        );
+    }
+    // The refused sink makes the runtime ask the guest to stop that execution.
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    while fake.stopped.lock().unwrap().len() < 2 {
+        assert!(std::time::Instant::now() < deadline, "no stop requested");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    finish(control, thread);
+}
+
+#[test]
+fn run_reports_incomplete_uncertain_and_unstarted_commands_as_errors() {
+    let (control, _, thread) = setup();
+    assert!(matches!(
+        run_command(&control, "incomplete", Default::default()),
+        Err(crate::RunError::OutputFailure(m)) if m == "pipe drain timed out"
+    ));
+    assert!(matches!(
+        run_command(&control, "disconnect", Default::default()),
+        Err(crate::RunError::Uncertain(_))
+    ));
+    assert!(matches!(
+        run_command(&control, "bad", Default::default()),
+        Err(crate::RunError::Spawn(_))
+    ));
+    finish(control, thread);
+}
+
+#[test]
+fn run_deadline_requests_stop_and_reports_whether_it_was_confirmed() {
+    let (control, fake, thread) = setup();
+    let short = || crate::RunOptions {
+        timeout: Duration::from_millis(50),
+        ..Default::default()
+    };
+    // "long" is stoppable: the guest confirms the stop.
+    assert!(matches!(
+        run_command(&control, "long", short()),
+        Err(crate::RunError::Timeout { terminated: true })
+    ));
+    assert_eq!(fake.stopped.lock().unwrap().len(), 1);
+    // "secret-stop" fails its stop request: no confirmation is claimed.
+    assert!(matches!(
+        run_command(&control, "secret-stop", short()),
+        Err(crate::RunError::Timeout { terminated: false })
+    ));
+    finish(control, thread);
+}
+
+#[test]
+fn run_options_debug_hides_environment_values() {
+    let options = crate::RunOptions {
+        env: vec![("TOKEN".into(), "unique-secret-value".into())],
+        ..Default::default()
+    };
+    assert!(!format!("{options:?}").contains("unique-secret-value"));
+}

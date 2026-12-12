@@ -6,8 +6,8 @@
 
 ## 2. Start and run
 
-- [ ] 2.1 Add `Host::start` and `Host::start_with` returning a control-ready `Workspace`; verify a unit test checks the built `WorkspaceConfig` and that `StartError` passes through unchanged.
-- [ ] 2.2 Add `Workspace::run`, `RunOptions`, `Output` and `RunError` with the output cap and deadline; verify unit tests for under/at/over the limit, non-UTF-8 bytes, timeout with and without confirmed stop, and uncertain outcome.
+- [x] 2.1 Add `Host::start` and `Host::start_with` returning a control-ready `Workspace`; verify a unit test checks the built `WorkspaceConfig` and that `StartError` passes through unchanged.
+- [x] 2.2 Add `Workspace::run`, `RunOptions`, `Output` and `RunError` with the output cap and deadline; verify unit tests for under/at/over the limit, non-UTF-8 bytes, timeout with and without confirmed stop, and uncertain outcome.
 
 ## 3. End-to-end and documentation
 

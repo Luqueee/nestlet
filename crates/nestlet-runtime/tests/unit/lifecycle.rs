@@ -148,6 +148,20 @@ fn workspace_disk_is_private_attached_and_cleaned() {
 }
 
 #[test]
+fn start_workspace_stops_the_guest_when_control_cannot_be_negotiated() {
+    // The fake guest reports readiness but never answers the control protocol.
+    let fixture = Fixture::new("ready");
+    let base = fixture.0.join("workspace-base");
+    fs::write(&base, b"workspace base").unwrap();
+    let mut config = fixture.config();
+    config.startup_timeout = Duration::from_millis(500);
+    let error = crate::host::start_workspace(config, &base).unwrap_err();
+    assert!(error.cause.starts_with("enable guest control"), "{error}");
+    // The guest was stopped and cleaned up: nothing is retained for a retry.
+    assert!(error.cleanup.is_none() && error.pending.is_none());
+}
+
+#[test]
 fn workspace_disk_export_retries_and_never_replaces_destination() {
     let fixture = Fixture::new("ready");
     let base = fixture.0.join("workspace-base");
