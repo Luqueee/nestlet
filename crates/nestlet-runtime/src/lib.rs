@@ -1,6 +1,8 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
+mod cli;
 mod control;
+mod foreground;
 mod guest_oci;
 mod host;
 mod host_grpc;
@@ -11,6 +13,8 @@ mod qemu;
 mod resources;
 mod run;
 
+#[doc(hidden)]
+pub use cli::cli;
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };

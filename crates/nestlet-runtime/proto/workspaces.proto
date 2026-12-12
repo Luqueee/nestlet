@@ -10,6 +10,8 @@ service Workspaces {
   rpc Renew(WorkspaceRef) returns (RenewResponse);
   // Returns the current status; only RELEASED confirms cleanup.
   rpc Release(WorkspaceRef) returns (WorkspaceStatus);
+  rpc Attach(stream AttachInput) returns (stream AttachEvent);
+  rpc List(ListRequest) returns (ListResponse);
 }
 
 message StartRequest {
@@ -22,6 +24,51 @@ message StartRequest {
   map<string, string> env = 4;
   // Required TCP port in 1..65535. The host selects the loopback port.
   uint32 guest_tcp_port = 5;
+}
+
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message AttachStart {
+  string workspace_id = 1;
+  string image_id = 2;
+  repeated string argv = 3;
+  map<string, string> env = 4;
+  bool stdin = 5;
+  // Presence enables a PTY. Both dimensions must be in 1..65535.
+  TerminalSize terminal = 6;
+}
+
+message AttachInput {
+  oneof input {
+    AttachStart start = 1;
+    bytes stdin = 2;
+    bool eof = 3;
+    TerminalSize resize = 4;
+  }
+}
+
+message AttachEvent {
+  oneof event {
+    WorkspaceRef started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    ExitStatus exit = 4;
+  }
+}
+
+message ListRequest {}
+
+message WorkspaceSummary {
+  string workspace_id = 1;
+  string image_id = 2;
+  WorkspaceState state = 3;
+}
+
+message ListResponse {
+  repeated WorkspaceSummary workspaces = 1;
 }
 
 message WorkspaceRef {
@@ -76,7 +123,7 @@ message Failure {
 message WorkspaceStatus {
   string workspace_id = 1;
   WorkspaceState state = 2;
-  // Present only in RUNNING. This is not application readiness.
+  // Present only for a RUNNING workspace with a TCP forward. This is not application readiness.
   LoopbackEndpoint endpoint = 3;
   // Present only while a lease is renewable.
   optional uint32 lease_remaining_ms = 4;

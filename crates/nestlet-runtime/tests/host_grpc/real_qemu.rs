@@ -31,6 +31,11 @@ const SECOND: &str = "58abb619-2c9b-4c0c-bd30-9b39a8b53425";
 const WAIT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 
+#[path = "real_cli.rs"]
+mod cli;
+#[path = "real_foreground.rs"]
+mod foreground;
+
 fn run(command: &mut Command) {
     let output = command.output().expect("start fixture command");
     assert!(
@@ -66,7 +71,7 @@ impl Drop for Launcher {
     }
 }
 
-fn launch(root: &Path) -> Launcher {
+fn launch(root: &Path, agent: Option<&Path>, shell: Option<&Path>) -> Launcher {
     let fixture = PathBuf::from(
         env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("pinned control fixture required"),
     );
@@ -78,11 +83,25 @@ fn launch(root: &Path) -> Launcher {
         .current_dir(&fixture));
     assert!(fs::read_to_string(fixture.join("SHA256SUMS")).unwrap().lines().any(|line| line == "13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238  initramfs.cpio.gz"));
     let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
-    run(Command::new("bash").arg(build).arg(root.join("oci")));
+    let mut image = Command::new("bash");
+    image
+        .arg(build)
+        .arg(root.join("oci"))
+        .env_remove("NESTLET_CLI_SMOKE_SHELL");
+    if let Some(shell) = shell {
+        image.env("NESTLET_CLI_SMOKE_SHELL", shell);
+    }
+    run(&mut image);
     let initramfs = root.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
     fs::copy(helper, root.join("nestlet-oci-prepare")).unwrap();
     run(Command::new("bash").args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"]).current_dir(root));
+    if let Some(agent) = agent {
+        fs::copy(agent, root.join("agent")).expect("copy rebuilt static guest agent");
+        run(Command::new("bash")
+            .args(["-c", "set -euo pipefail; printf 'agent\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"])
+            .current_dir(root));
+    }
     let raw = root.join("blank.raw");
     let blank = root.join("blank.qcow2");
     fs::File::create(&raw)
@@ -115,18 +134,19 @@ exec mkfs.ext4 "$@"
     .unwrap();
     fs::set_permissions(&mkfs, fs::Permissions::from_mode(0o700)).unwrap();
     let config = root.join("host.json");
-    fs::write(
-        &config,
-        serde_json::to_vec(&json!({
-            "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
-            "lease_ms": 3000, "max_records": 3, "max_active": 2,
-            "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
-                "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
-                "cache_dir": cache, "mkfs_ext4": mkfs }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    let mut settings = json!({
+        "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
+        "lease_ms": 3000, "max_records": 3, "max_active": 2,
+        "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
+            "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
+            "cache_dir": cache, "mkfs_ext4": mkfs }
+    });
+    if shell.is_some() {
+        settings["default_image"] = json!("fixture");
+        settings["default_shell"] = json!(["/bin/sh"]);
+        settings["max_records"] = json!(16);
+    }
+    fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
         .arg(config)
         .env("TMPDIR", &runtime)
@@ -286,7 +306,7 @@ async fn real_qemu_host_grpc() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let launcher = launch(root.path());
+    let launcher = launch(root.path(), None, None);
     let channel = timeout(
         Duration::from_secs(5),
         channel(root.path().join("host.sock")),

@@ -107,6 +107,35 @@ exercises two concurrent workspaces from the same cached image through distinct
 HTTP endpoints. A successful release removes the workspace and its forwarding
 listener, not the shared cache.
 
+### Foreground workspaces and inventory
+
+The local host socket supports the additive `Workspaces.Attach` and `Workspaces.List` RPCs. `Attach` creates one workspace for the caller's UUID, without a TCP forward. Send a `Start` input with explicit image and argv before input bytes, EOF or resize. The host renews the lease while the attachment is alive. Send an explicit `eof: true` to end stdin while keeping the gRPC request stream open; closing the attachment initiates release. A UUID cannot be attached twice. An exit event confirms guest completion, not disposal; use `Inspect` to confirm `RELEASED`.
+
+An initial terminal size enables a real guest PTY. Terminal output is then combined; resize updates that terminal and Ctrl-C has guest terminal semantics. A PTY cannot half-close its input: explicit EOF sends ASCII EOT, interpreted by the guest line discipline in canonical mode and delivered as a byte in raw mode. Without a PTY, stdout and stderr stay separate, and EOF closes the stdin pipe. Foreground execution requires a matching guest agent that advertises the capability. Existing unary workspaces still work with older guests.
+
+`List` returns a snapshot of the workspace IDs, image IDs and states on this host. It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
+
+For the opt-in foreground smoke, build a matching static `nestlet-agent` using the [control fixture build instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md) and supply it with the original fixture and matching static OCI helper:
+
+```sh
+NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
+NESTLET_FOREGROUND_AGENT=/absolute/path/to/static/nestlet-agent \
+NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
+  cargo test --locked -p nestlet-runtime --test host_grpc \
+    real_qemu_foreground_attach -- --ignored --nocapture
+```
+
+The smoke exercises a real guest terminal, piped input, independent inventory and release after a client disconnects without reading output.
+
+The native CLI smoke uses the same inputs plus `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh` applet. The fixture installs it as `/bin/sh` in the local OCI image. With those variables set, run:
+
+```sh
+cargo test --locked -p nestlet-runtime --test host_grpc \
+  real_qemu_native_cli -- --ignored --nocapture
+```
+
+This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host.
+
 ## Boot and control
 
 For the initial VM smoke, follow the [QEMU lifecycle instructions](../../README.md#qemu-lifecycle-smoke). The readiness fixture only boots and stops; use the control fixture for commands.

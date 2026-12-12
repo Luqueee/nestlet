@@ -9,7 +9,7 @@ step=prerequisites
 trap 'status=$?; echo "Verification incomplete or failed at: $step (exit $status)" >&2' ERR
 trap 'echo "Verification interrupted at: $step" >&2; exit 130' INT
 trap 'echo "Verification interrupted at: $step" >&2; exit 143' TERM
-for tool in rustup cargo-deny openspec jq; do
+for tool in rustup cargo-deny openspec jq npm; do
   command -v "$tool" >/dev/null || { echo "Missing prerequisite: $tool" >&2; exit 1; }
 done
 step='tool versions'
@@ -23,6 +23,7 @@ run 'Rust compilation' rustup run 1.99.1 cargo check --workspace --all-targets -
 run 'Rust Clippy' rustup run 1.99.1 cargo clippy --workspace --all-targets --locked -- -D warnings
 run 'Rust and architecture tests' rustup run 1.99.1 cargo test --workspace --locked
 run 'dependency bans' env RUSTUP_TOOLCHAIN=1.99.1 cargo-deny deny --locked check bans
+run 'TypeScript client checks' npm --prefix packages/client run verify
 run 'OpenSpec validation' openspec validate --all --strict --no-interactive
 step='architecture policy'
 echo "==> $step"

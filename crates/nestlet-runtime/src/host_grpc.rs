@@ -16,7 +16,7 @@ use crate::{Host, HostAssets};
 
 mod driver;
 mod state;
-mod wire {
+pub(crate) mod wire {
     tonic::include_proto!("nestlet.host.v1");
 }
 
@@ -24,13 +24,15 @@ const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Config {
-    socket: PathBuf,
+pub(crate) struct Config {
+    pub(crate) socket: PathBuf,
     assets: Assets,
-    images: BTreeMap<String, PathBuf>,
+    pub(crate) images: BTreeMap<String, PathBuf>,
     lease_ms: u32,
     max_records: usize,
     max_active: usize,
+    pub(crate) default_image: Option<String>,
+    pub(crate) default_shell: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -47,7 +49,7 @@ struct Assets {
 }
 
 impl Config {
-    fn load(path: &Path) -> io::Result<Self> {
+    pub(crate) fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
         let mut bytes = Vec::new();
         file.take(MAX_MESSAGE_BYTES as u64 + 1)
@@ -57,14 +59,18 @@ impl Config {
         }
         let config: Self = serde_json::from_slice(&bytes)
             .map_err(|_| invalid("invalid host JSON configuration"))?;
-        if !(1_000..=300_000).contains(&config.lease_ms)
-            || !(1..=1_024).contains(&config.max_records)
-            || !(1..=64.min(config.max_records)).contains(&config.max_active)
+        Ok(config)
+    }
+
+    fn validate_host(&self) -> io::Result<()> {
+        if !(1_000..=300_000).contains(&self.lease_ms)
+            || !(1..=1_024).contains(&self.max_records)
+            || !(1..=64.min(self.max_records)).contains(&self.max_active)
         {
             return Err(invalid("host lease or capacity out of range"));
         }
-        if config.images.is_empty()
-            || config.images.iter().any(|(id, path)| {
+        if self.images.is_empty()
+            || self.images.iter().any(|(id, path)| {
                 id.is_empty() || id.len() > 128 || !path.is_absolute() || !path.is_dir()
             })
         {
@@ -72,7 +78,7 @@ impl Config {
                 "catalog requires image IDs and absolute local directories",
             ));
         }
-        Ok(config)
+        Ok(())
     }
 }
 
@@ -134,6 +140,7 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 /// Start the private per-session host service from the launcher's JSON configuration.
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
+    config.validate_host()?;
     let host = config.assets.into_host()?;
     let listener = bind(&config.socket)?;
     let ttl = Duration::from_millis(config.lease_ms.into());

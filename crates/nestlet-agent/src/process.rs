@@ -27,6 +27,164 @@ const POLL: Duration = Duration::from_millis(20);
 const GRACE: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_secs(1);
 
+struct Foreground {
+    stdin: bool,
+    terminal: Option<nestlet_protocol::v2::TerminalSize>,
+    input: tonic::Streaming<nestlet_protocol::v2::RunInput>,
+}
+
+pub(crate) fn valid_size(size: &nestlet_protocol::v2::TerminalSize) -> bool {
+    (1..=u16::MAX as u32).contains(&size.rows) && (1..=u16::MAX as u32).contains(&size.cols)
+}
+
+fn resize(fd: i32, size: &nestlet_protocol::v2::TerminalSize) -> io::Result<()> {
+    let size = libc::winsize {
+        ws_row: size.rows as u16,
+        ws_col: size.cols as u16,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    if unsafe { libc::ioctl(fd, libc::TIOCSWINSZ, &size) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn ensure_devpts() -> io::Result<()> {
+    const DEVPTS_MAGIC: libc::c_long = 0x1cd1;
+    std::fs::create_dir_all("/dev/pts")?;
+    let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::statfs(c"/dev/pts".as_ptr(), info.as_mut_ptr()) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if unsafe { info.assume_init() }.f_type == DEVPTS_MAGIC {
+        return Ok(());
+    }
+    if unsafe {
+        libc::mount(
+            c"devpts".as_ptr(),
+            c"/dev/pts".as_ptr(),
+            c"devpts".as_ptr(),
+            libc::MS_NOSUID | libc::MS_NOEXEC,
+            c"mode=0620".as_ptr().cast(),
+        )
+    } < 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn terminal(
+    command: &mut Command,
+    size: &nestlet_protocol::v2::TerminalSize,
+) -> io::Result<OwnedFd> {
+    ensure_devpts()?;
+    let mut master = -1;
+    let mut slave = -1;
+    if unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    } < 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let master = unsafe { OwnedFd::from_raw_fd(master) };
+    let slave = unsafe { OwnedFd::from_raw_fd(slave) };
+    if unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0
+        || unsafe { libc::fcntl(slave.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) } < 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    resize(master.as_raw_fd(), size)?;
+    let input = slave.try_clone()?;
+    let output = slave.try_clone()?;
+    command
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::from(slave));
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(master)
+}
+
+async fn write_pipe(fd: &AsyncFd<OwnedFd>, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let mut ready = fd.writable().await?;
+        match ready.try_io(|inner| {
+            let n = unsafe {
+                libc::write(
+                    inner.get_ref().as_raw_fd(),
+                    bytes.as_ptr().cast(),
+                    bytes.len(),
+                )
+            };
+            if n < 0 {
+                Err(io::Error::last_os_error())
+            } else if n == 0 {
+                Err(io::ErrorKind::WriteZero.into())
+            } else {
+                Ok(n as usize)
+            }
+        }) {
+            Ok(Ok(n)) => bytes = &bytes[n..],
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {}
+        }
+    }
+    Ok(())
+}
+
+async fn foreground_input(
+    mut input: tonic::Streaming<nestlet_protocol::v2::RunInput>,
+    mut writer: Option<AsyncFd<OwnedFd>>,
+    terminal: bool,
+    stdin: bool,
+) -> Result<(), &'static str> {
+    use nestlet_protocol::v2::run_input::Input;
+    while let Some(message) = input.message().await.map_err(|_| "input stream failed")? {
+        match message.input {
+            Some(Input::Stdin(bytes)) if stdin && bytes.len() <= FRAME => {
+                if let Some(fd) = &writer {
+                    write_pipe(fd, &bytes)
+                        .await
+                        .map_err(|_| "stdin write failed")?;
+                } else {
+                    return Err("stdin is closed");
+                }
+            }
+            Some(Input::Eof(true)) => {
+                if terminal {
+                    if let Some(fd) = &writer {
+                        write_pipe(fd, &[4]).await.map_err(|_| "stdin EOF failed")?;
+                    }
+                } else {
+                    writer = None;
+                }
+            }
+            Some(Input::Resize(size)) if terminal && valid_size(&size) => {
+                if let Some(fd) = &writer {
+                    resize(fd.get_ref().as_raw_fd(), &size)
+                        .map_err(|_| "terminal resize failed")?;
+                }
+            }
+            _ => return Err("invalid foreground input"),
+        }
+    }
+    Ok(())
+}
+
 pub(crate) struct Processes {
     next: AtomicU64,
     running: Mutex<HashMap<u64, mpsc::Sender<oneshot::Sender<bool>>>>,
@@ -106,7 +264,11 @@ async fn read_pipe(pipe: &AsyncFd<OwnedFd>) -> io::Result<Vec<u8>> {
                 )
             };
             if n < 0 {
-                return Err(io::Error::last_os_error());
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() == Some(libc::EIO) {
+                    return Ok(Vec::new());
+                }
+                return Err(error);
             }
             bytes.truncate(n as usize);
             Ok(bytes)
@@ -248,7 +410,7 @@ impl Processes {
         self: &Arc<Self>,
         request: v1::StartRequest,
     ) -> Result<ProcessStream, Box<Status>> {
-        self.start_inner(request, None).await
+        self.start_inner(request, None, None).await
     }
 
     pub(crate) async fn start_workspace(
@@ -256,13 +418,34 @@ impl Processes {
         context: crate::workspace::WorkspaceContext,
     ) -> Result<ProcessStream, Box<Status>> {
         let request = context.request.clone();
-        self.start_inner(request, Some(context)).await
+        self.start_inner(request, Some(context), None).await
+    }
+
+    pub(crate) async fn run_workspace(
+        self: &Arc<Self>,
+        context: crate::workspace::WorkspaceContext,
+        stdin: bool,
+        terminal: Option<nestlet_protocol::v2::TerminalSize>,
+        input: tonic::Streaming<nestlet_protocol::v2::RunInput>,
+    ) -> Result<ProcessStream, Box<Status>> {
+        let request = context.request.clone();
+        self.start_inner(
+            request,
+            Some(context),
+            Some(Foreground {
+                stdin,
+                terminal,
+                input,
+            }),
+        )
+        .await
     }
 
     async fn start_inner(
         self: &Arc<Self>,
         request: v1::StartRequest,
         context: Option<crate::workspace::WorkspaceContext>,
+        foreground: Option<Foreground>,
     ) -> Result<ProcessStream, Box<Status>> {
         if request.argv.is_empty() || request.argv[0].is_empty() || request.cwd.is_empty() {
             return Err(Status::invalid_argument("argv and cwd are required").into());
@@ -296,8 +479,14 @@ impl Processes {
             command
                 .args(&request.argv[1..])
                 .env_clear()
-                .process_group(0)
                 .stdin(Stdio::null());
+            if foreground
+                .as_ref()
+                .and_then(|f| f.terminal.as_ref())
+                .is_none()
+            {
+                command.process_group(0);
+            }
             if context.is_none() {
                 command.current_dir(&request.cwd);
             }
@@ -308,6 +497,21 @@ impl Processes {
                 command.stdout(Stdio::null()).stderr(Stdio::null());
             } else {
                 command.stdout(Stdio::piped()).stderr(Stdio::piped());
+            }
+            let mut master = None;
+            if let Some(size) = foreground.as_ref().and_then(|f| f.terminal.as_ref()) {
+                match terminal(&mut command, size) {
+                    Ok(fd) => master = Some(fd),
+                    Err(_) => {
+                        if let Ok(mut running) = processes.running.lock() {
+                            running.remove(&id);
+                        }
+                        let _ = ack.send(Err(Status::internal("terminal setup failed").into()));
+                        return;
+                    }
+                }
+            } else if foreground.as_ref().is_some_and(|f| f.stdin) {
+                command.stdin(Stdio::piped());
             }
             let mut observer = None;
             let mut gate = None;
@@ -510,8 +714,29 @@ impl Processes {
                     return;
                 }
             }
-            let stdout = child.stdout.take().map(pipe).transpose();
+            let terminal = master.is_some();
+            let writer = if let Some(fd) = master.as_ref() {
+                fd.try_clone().and_then(pipe).map(Some)
+            } else {
+                child.stdin.take().map(pipe).transpose()
+            };
+            let stdout = if let Some(fd) = master {
+                pipe(fd).map(Some)
+            } else {
+                child.stdout.take().map(pipe).transpose()
+            };
             let stderr = child.stderr.take().map(pipe).transpose();
+            let writer = match writer {
+                Ok(writer) => writer,
+                Err(_) => {
+                    let _ = ack.send(Err(Status::internal("prepare input failed").into()));
+                    terminate_uncertain(child, GRACE).await;
+                    if let Ok(mut running) = processes.running.lock() {
+                        running.remove(&id);
+                    }
+                    return;
+                }
+            };
             let (stdout, stderr) = match (stdout, stderr) {
                 (Ok(stdout), Ok(stderr)) => (stdout, stderr),
                 (stdout, stderr) => {
@@ -549,6 +774,15 @@ impl Processes {
                 events: ReceiverStream::new(receiver),
                 permit: Some(permit),
             }));
+            let backpressure = foreground.is_some();
+            let mut input_task = foreground.map(|foreground| {
+                tokio::spawn(foreground_input(
+                    foreground.input,
+                    writer,
+                    terminal,
+                    foreground.stdin,
+                ))
+            });
             let mut stdout = stdout;
             let mut stderr = stderr;
             let mut exited = false;
@@ -560,7 +794,16 @@ impl Processes {
             let mut waiters = Vec::new();
             let mut failure = None;
             loop {
+                let can_read = !backpressure || events.capacity() > 0;
                 tokio::select! {
+                    result = async { input_task.as_mut().unwrap().await }, if input_task.is_some() => {
+                        input_task = None;
+                        match result {
+                            Ok(Ok(())) => {}
+                            Ok(Err(message)) => failure = Some(message.into()),
+                            Err(_) => failure = Some("input task failed".into()),
+                        }
+                    }
                     _ = events.closed(), if !stopping => {
                         stopping = true;
                         if let Err(e) = signal_group(pid, libc::SIGTERM) { signal_failed = true; failure = Some(format!("termination: {e}")); }
@@ -578,14 +821,14 @@ impl Processes {
                             }
                         }
                     }
-                    result = async { read_pipe(stdout.as_ref().unwrap()).await }, if stdout.is_some() => {
+                    result = async { read_pipe(stdout.as_ref().unwrap()).await }, if stdout.is_some() && can_read => {
                         match result {
                             Ok(bytes) if bytes.is_empty() => stdout = None,
                             Ok(bytes) => if events.try_send(Ok(event(Event::Stdout(bytes)))).is_err() { failure = Some("stdout consumer is too slow or disconnected".into()); },
                             Err(e) => { stdout = None; failure = Some(format!("stdout: {e}")); }
                         }
                     }
-                    result = async { read_pipe(stderr.as_ref().unwrap()).await }, if stderr.is_some() => {
+                    result = async { read_pipe(stderr.as_ref().unwrap()).await }, if stderr.is_some() && can_read => {
                         match result {
                             Ok(bytes) if bytes.is_empty() => stderr = None,
                             Ok(bytes) => if events.try_send(Ok(event(Event::Stderr(bytes)))).is_err() { failure = Some("stderr consumer is too slow or disconnected".into()); },
@@ -648,6 +891,9 @@ impl Processes {
                     }
                     break;
                 }
+            }
+            if let Some(task) = input_task {
+                task.abort();
             }
             // No signal may be sent after wait() releases the leader's PID.
             let result = if exited { child.wait().ok() } else { None };

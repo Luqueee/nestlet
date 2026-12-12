@@ -1,0 +1,38 @@
+{
+  "name": "@nestlet/client",
+  "version": "0.1.0",
+  "description": "Managed Nestlet workspace leases over a local Unix socket",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "lint": "oxlint --type-aware --deny-warnings .",
+    "check:architecture": "node scripts/architecture.mjs",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "verify": "npm test && npm run format:check && npm run lint && npm run check:architecture",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.10.2",
+    "@grpc/grpc-js": "1.14.3",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.10.2",
+    "@types/node": "24.10.1",
+    "oxfmt": "0.81.0",
+    "oxlint": "1.96.0",
+    "oxlint-tsgolint": "7.0.2009",
+    "typescript": "6.0.3"
+  }
+}

@@ -17,6 +17,49 @@ const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
 pub(super) struct RuntimeDriver(pub(super) Host);
 
 impl Driver for RuntimeDriver {
+    fn attach(
+        &self,
+        layout: &Path,
+        control: &Control,
+    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+        if control.cancelled() {
+            return Err(complete(None, None, None));
+        }
+        let image = self.0.prepare(layout).map_err(|error| {
+            complete(Some(FailureKind::Preparation), None, Some(Box::new(error)))
+        })?;
+        if control.cancelled() {
+            return Err(complete(None, None, None));
+        }
+        let workspace = self
+            .0
+            .start_with(
+                &image,
+                StartOptions {
+                    network: None,
+                    proxy: None,
+                },
+            )
+            .map_err(|error| {
+                complete(
+                    Some(FailureKind::WorkspaceStart),
+                    None,
+                    Some(Box::new(error)),
+                )
+            })?;
+        let channel = match workspace.foreground_channel() {
+            Ok(channel) => channel,
+            Err(_) => {
+                return Err(complete(
+                    Some(FailureKind::WorkspaceStart),
+                    None,
+                    Some(Box::new(workspace)),
+                ));
+            }
+        };
+        Ok((channel, Box::new(workspace)))
+    }
+
     fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion {
         if control.cancelled() {
             return complete(None, None, None);

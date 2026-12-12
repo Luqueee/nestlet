@@ -477,6 +477,10 @@ fn metadata(
     Ok((blobs, manifest, config.rootfs, verified, total))
 }
 
+pub(crate) fn image_metadata(path: &Path) -> Result<VerifiedOci, OciError> {
+    metadata(path, OciLimits::default()).map(|(_, _, _, image, _)| image)
+}
+
 /// Verify a local OCI image layout for the controlled Linux/amd64 guest.
 ///
 /// Reads metadata into bounded memory and hashes layers incrementally; it never

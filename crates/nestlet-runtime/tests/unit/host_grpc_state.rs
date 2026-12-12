@@ -30,6 +30,26 @@ impl Cleanup for Resource {
     }
 }
 impl Driver for Gate {
+    fn attach(
+        &self,
+        _: &Path,
+        _: &Control,
+    ) -> Result<(tonic::transport::Channel, Box<dyn Cleanup>), Completion> {
+        self.entered.fetch_add(1, Ordering::SeqCst);
+        let mut proceed = self.proceed.lock().unwrap();
+        while !*proceed {
+            proceed = self.signal.wait(proceed).unwrap();
+        }
+        Err(Completion {
+            failure: Some(wire::FailureKind::WorkspaceStart),
+            exit: None,
+            cleanup: Some(Box::new(Resource {
+                stops: self.stops.clone(),
+                fail_first: self.fail_first,
+            })),
+        })
+    }
+
     fn run(&self, _: &Path, _: &wire::StartRequest, control: &Control) -> Completion {
         self.entered.fetch_add(1, Ordering::SeqCst);
         let mut proceed = self.proceed.lock().unwrap();
@@ -108,6 +128,137 @@ async fn until(mut condition: impl FnMut() -> bool) {
     })
     .await
     .expect("worker did not settle");
+}
+
+#[tokio::test]
+async fn attach_disconnect_releases_and_fences_old_start() {
+    let (service, gate) = setup(4, 3, false);
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(
+        tonic::transport::Server::builder()
+            .add_service(wire::workspaces_server::WorkspacesServer::new(
+                service.clone(),
+            ))
+            .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
+    );
+    let channel = tonic::transport::Endpoint::from_static("http://[::]:50051")
+        .connect_with_connector(tower::service_fn(move |_| {
+            let socket = socket.clone();
+            async move {
+                tokio::net::UnixStream::connect(socket)
+                    .await
+                    .map(hyper_util::rt::TokioIo::new)
+            }
+        }))
+        .await
+        .unwrap();
+    let mut client = tonic::client::Grpc::new(channel);
+    client.ready().await.unwrap();
+    let (tx, rx) = tokio::sync::mpsc::channel(4);
+    tx.send(wire::AttachInput {
+        input: Some(wire::attach_input::Input::Start(wire::AttachStart {
+            workspace_id: ID.into(),
+            image_id: "image".into(),
+            argv: vec!["shell".into()],
+            env: Default::default(),
+            stdin: true,
+            terminal: None,
+        })),
+    })
+    .await
+    .unwrap();
+    let response: Response<tonic::Streaming<wire::AttachEvent>> = client
+        .streaming(
+            Request::new(tokio_stream::wrappers::ReceiverStream::new(rx)),
+            tonic::codegen::http::uri::PathAndQuery::from_static(
+                "/nestlet.host.v1.Workspaces/Attach",
+            ),
+            tonic::codec::ProstCodec::default(),
+        )
+        .await
+        .unwrap();
+    until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
+    client.ready().await.unwrap();
+    let (duplicate_tx, duplicate_rx) = tokio::sync::mpsc::channel(1);
+    duplicate_tx
+        .send(wire::AttachInput {
+            input: Some(wire::attach_input::Input::Start(wire::AttachStart {
+                workspace_id: ID.into(),
+                image_id: "image".into(),
+                argv: vec!["shell".into()],
+                env: Default::default(),
+                stdin: true,
+                terminal: None,
+            })),
+        })
+        .await
+        .unwrap();
+    let duplicate: Result<Response<tonic::Streaming<wire::AttachEvent>>, Status> = client
+        .streaming(
+            Request::new(tokio_stream::wrappers::ReceiverStream::new(duplicate_rx)),
+            tonic::codegen::http::uri::PathAndQuery::from_static(
+                "/nestlet.host.v1.Workspaces/Attach",
+            ),
+            tonic::codec::ProstCodec::default(),
+        )
+        .await;
+    assert_eq!(duplicate.unwrap_err().code(), tonic::Code::AlreadyExists);
+    assert_eq!(
+        service
+            .start(Request::new(start_request(ID)))
+            .await
+            .unwrap_err()
+            .code(),
+        tonic::Code::AlreadyExists
+    );
+    let list = service
+        .list(Request::new(wire::ListRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(list.workspaces[0].workspace_id, ID);
+    drop(response);
+    drop(tx);
+    open(&gate);
+    until(|| gate.stops.load(Ordering::SeqCst) == 1).await;
+    until(|| service.inner.records.lock().unwrap()[ID].state == wire::WorkspaceState::Released)
+        .await;
+    assert_eq!(
+        service.renew(reference(ID)).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn list_is_sorted_and_omits_released_tombstones() {
+    let (service, gate) = setup(4, 3, false);
+    service
+        .start(Request::new(start_request(OTHER)))
+        .await
+        .unwrap();
+    service
+        .start(Request::new(start_request(ID)))
+        .await
+        .unwrap();
+    let tombstone = "00000000-0000-4000-8000-000000000003";
+    service.release(reference(tombstone)).await.unwrap();
+    let list = service
+        .list(Request::new(wire::ListRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        list.workspaces
+            .iter()
+            .map(|w| w.workspace_id.as_str())
+            .collect::<Vec<_>>(),
+        vec![ID, OTHER]
+    );
+    assert!(list.workspaces.iter().all(|w| w.image_id == "image"));
+    open(&gate);
 }
 
 #[tokio::test]
@@ -240,6 +391,17 @@ async fn cleanup_retry_preserves_primary_and_exit() {
             == wire::WorkspaceState::CleanupFailed
     })
     .await;
+    let active = service
+        .list(Request::new(wire::ListRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(active.workspaces.len(), 1);
+    assert_eq!(active.workspaces[0].workspace_id, ID);
+    assert_eq!(
+        active.workspaces[0].state,
+        wire::WorkspaceState::CleanupFailed as i32
+    );
     let status = service.inspect(reference(ID)).await.unwrap().into_inner();
     assert_eq!(
         status.primary_failure.unwrap().kind,

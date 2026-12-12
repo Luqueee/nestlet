@@ -183,6 +183,8 @@ impl tokio_stream::Stream for WorkspaceStream {
 
 #[tonic::async_trait]
 impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
+    type RunStream = Self::StartStream;
+
     type StartStream = Pin<
         Box<
             dyn tokio_stream::Stream<Item = Result<nestlet_protocol::v2::ProcessEvent, Status>>
@@ -203,6 +205,7 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
             version: 2,
             proxy_env: true,
             initialize_dns: true,
+            foreground: true,
         }))
     }
 
@@ -232,6 +235,45 @@ impl nestlet_protocol::v2::control_server::Control for WorkspaceControlService {
         let stream = self
             .processes
             .start_workspace(context)
+            .await
+            .map_err(|e| *e)?;
+        Ok(Response::new(Box::pin(WorkspaceStream(stream))))
+    }
+
+    async fn run(
+        &self,
+        request: Request<tonic::Streaming<nestlet_protocol::v2::RunInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        use nestlet_protocol::v2::run_input::Input;
+        let mut input = request.into_inner();
+        let start = match input.message().await? {
+            Some(nestlet_protocol::v2::RunInput {
+                input: Some(Input::Start(start)),
+            }) => start,
+            _ => return Err(Status::invalid_argument("first input must be start")),
+        };
+        let request = start
+            .process
+            .ok_or_else(|| Status::invalid_argument("process is required"))?;
+        if request.ignore_output {
+            return Err(Status::invalid_argument(
+                "foreground output cannot be ignored",
+            ));
+        }
+        if start
+            .terminal
+            .as_ref()
+            .is_some_and(|size| !process::valid_size(size))
+        {
+            return Err(Status::invalid_argument("invalid terminal size"));
+        }
+        let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
+            .await
+            .map_err(|_| Status::internal("workspace preparation task failed"))?
+            .map_err(|_| Status::invalid_argument("invalid workspace context"))?;
+        let stream = self
+            .processes
+            .run_workspace(context, start.stdin, start.terminal, input)
             .await
             .map_err(|e| *e)?;
         Ok(Response::new(Box::pin(WorkspaceStream(stream))))

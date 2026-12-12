@@ -2,9 +2,9 @@
 
 Nestlet is an experimental Rust runtime for running commands and services in disposable Linux virtual machines. It starts QEMU, streams process output to the host, and removes the instance’s temporary files when you stop it.
 
-Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. You choose the command to run; Nestlet never starts the image’s `ENTRYPOINT` or `CMD` automatically.
+Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. The Rust crates are internal and unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. The Rust crates and the experimental [TypeScript workspace client](packages/client/README.md) are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -36,6 +36,23 @@ NESTLET_QEMU_SMOKE_FIXTURE=/absolute/path/to/fixture \
 A pass means the guest reported ready, QEMU stopped, the instance directory was removed and the base disk stayed unchanged. To exercise process execution, use the [control guest](crates/nestlet-runtime/tests/fixtures/control/README.md) and [workspace integration tests](docs/runtime/README.md#workspace-integration-tests).
 
 ## Run a command
+
+Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. Use the [local host configuration](docs/runtime/README.md#host-grpc-wire-contract) with a matching foreground-capable guest agent. Add `"default_image": "alpine"` (an image ID in your local catalog) and `"default_shell": ["/bin/sh"]` for bare `run`. Neither command downloads an image.
+
+In one terminal, start the shared host with `nestlet-host /absolute/path/to/host.json`. In another, with both binaries on `PATH`:
+
+```sh
+export NESTLET_CONFIG=/absolute/path/to/host.json
+nestlet run                  # enter a new microVM with the configured shell
+nestlet run -it alpine /bin/sh
+nestlet run alpine           # run the local image's OCI ENTRYPOINT + CMD
+nestlet ps                   # active microVMs on this host
+nestlet list                 # same inventory
+```
+
+If `NESTLET_CONFIG` is unset, the CLI reads `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
+
+### Rust API
 
 This Rust example assumes you have [attached a prepared workspace disk and enabled control](docs/runtime/README.md#explicit-execution-in-a-prepared-workspace). The image must contain `/usr/local/bin/node`.
 
@@ -80,6 +97,7 @@ The [runtime](crates/nestlet-runtime) manages QEMU and instance resources. The [
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 
 ```sh
+npm --prefix packages/client ci --ignore-scripts
 bash scripts/test-verify.sh && bash scripts/verify.sh local
 ```
 

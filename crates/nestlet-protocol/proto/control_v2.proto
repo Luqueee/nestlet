@@ -5,10 +5,17 @@ service Control {
   rpc Negotiate(NegotiateRequest) returns (NegotiateResponse);
   rpc InitializeDns(InitializeDnsRequest) returns (InitializeDnsResponse);
   rpc Start(StartRequest) returns (stream ProcessEvent);
+  rpc Run(stream RunInput) returns (stream ProcessEvent);
   rpc Stop(StopRequest) returns (StopResponse);
 }
 message NegotiateRequest { uint32 version = 1; }
-message NegotiateResponse { uint32 version = 1; bool proxy_env = 2; bool initialize_dns = 3; }
+message NegotiateResponse {
+  uint32 version = 1;
+  bool proxy_env = 2;
+  bool initialize_dns = 3;
+  // Older guests omit this field and do not implement Run.
+  bool foreground = 4;
+}
 message InitializeDnsRequest { string resolver = 1; }
 message InitializeDnsResponse {}
 message Env { string key = 1; string value = 2; }
@@ -24,6 +31,24 @@ message StartRequest {
   optional string user = 5;
   bool ignore_output = 6;
   repeated Env proxy_env = 7;
+}
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+message RunStart {
+  StartRequest process = 1;
+  bool stdin = 2;
+  // Presence enables a PTY. Both dimensions must be in 1..65535.
+  TerminalSize terminal = 3;
+}
+message RunInput {
+  oneof input {
+    RunStart start = 1;
+    bytes stdin = 2;
+    bool eof = 3;
+    TerminalSize resize = 4;
+  }
 }
 message Started { uint64 id = 1; }
 message Exited {

@@ -1,10 +1,12 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 static const char *env_or_empty(const char *name) {
@@ -28,7 +30,59 @@ static void serve_http(int client) {
     }
 }
 
+static volatile sig_atomic_t interrupted;
+
+static void interrupt_workload(int signal) {
+    (void)signal;
+    interrupted = 1;
+}
+
+static int terminal_probe(void) {
+    struct sigaction action = { .sa_handler = interrupt_workload };
+    if (!isatty(0) || !isatty(1) || !isatty(2) || sigaction(SIGINT, &action, NULL))
+        return 1;
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    puts("pty-ready");
+    for (;;) {
+        char line[64];
+        if (!fgets(line, sizeof(line), stdin)) {
+            if (!interrupted) return ferror(stdin) ? 1 : 0;
+            interrupted = 0;
+            clearerr(stdin);
+            puts("pty-interrupted");
+            continue;
+        }
+        if (!strcmp(line, "exit\n")) return 23;
+        if (!strcmp(line, "size\n")) {
+            struct winsize size;
+            if (ioctl(0, TIOCGWINSZ, &size)) return 1;
+            printf("pty-size %u %u\n", (unsigned)size.ws_row, (unsigned)size.ws_col);
+        }
+    }
+}
+
+static int flood(void) {
+    static char output[32768];
+    memset(output, 'x', sizeof(output));
+    while (write(STDOUT_FILENO, output, sizeof(output)) > 0) {}
+    return 1;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "pty-probe")) return terminal_probe();
+    if (argc == 2 && !strcmp(argv[1], "flood")) return flood();
+    if (argc == 2 && !strcmp(argv[1], "default-args")) {
+        puts("oci-default-argv");
+        return 17;
+    }
+    if (argc == 2 && !strcmp(argv[1], "stdio-probe")) {
+        int byte = getchar();
+        int end = getchar();
+        if (byte == EOF || end != EOF) return 1;
+        printf("stdout:%c\n", byte);
+        fputs("stderr\n", stderr);
+        return 24;
+    }
     if (argc == 2 && strcmp(argv[1], "write-private") == 0) {
         FILE *file = fopen("/private-marker", "w");
         if (!file) return 1;
