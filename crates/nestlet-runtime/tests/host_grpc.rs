@@ -67,6 +67,15 @@ impl host::workspaces_server::Workspaces for InspectFixture {
         ))
     }
 
+    async fn start_macos(
+        &self,
+        _: Request<host::StartMacosRequest>,
+    ) -> Result<Response<host::WorkspaceStatus>, Status> {
+        Err(Status::unimplemented(
+            "transport fixture only supports Inspect",
+        ))
+    }
+
     async fn renew(
         &self,
         _: Request<host::WorkspaceRef>,

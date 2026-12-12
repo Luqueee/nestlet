@@ -32,6 +32,8 @@ pub(crate) struct Config {
     lease_ms: u32,
     max_records: usize,
     max_active: usize,
+    #[serde(default)]
+    macos_bundles: BTreeMap<String, PathBuf>,
     pub(crate) default_image: Option<String>,
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
@@ -82,6 +84,13 @@ impl Config {
             || !(1..=64.min(self.max_records)).contains(&self.max_active)
         {
             return Err(invalid("host lease or capacity out of range"));
+        }
+        if self.macos_bundles.iter().any(|(id, path)| {
+            id.is_empty() || id.len() > 128 || !path.is_absolute() || !path.is_dir()
+        }) {
+            return Err(invalid(
+                "macOS bundles require IDs and absolute local directories",
+            ));
         }
         if self.images.is_empty()
             || self.images.iter().any(|(id, path)| {
@@ -155,12 +164,16 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
     config.validate_host()?;
-    let host = config.assets.into_host(config.backend)?;
+    let mut host = config.assets.into_host(config.backend)?;
+    if !config.macos_bundles.is_empty() {
+        host = host.with_macos()?;
+    }
     let listener = bind(&config.socket)?;
     let ttl = Duration::from_millis(config.lease_ms.into());
     let service = state::Service::new(
         Arc::new(driver::RuntimeDriver(host)),
         config.images,
+        config.macos_bundles,
         ttl,
         config.max_records,
         config.max_active,

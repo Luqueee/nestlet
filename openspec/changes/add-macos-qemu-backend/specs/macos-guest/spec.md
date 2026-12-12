@@ -85,6 +85,17 @@ A macOS launch SHALL check that `/dev/kvm` is usable and that `kvm.ignore_msrs` 
 - **WHEN** `/sys/module/kvm/parameters/ignore_msrs` is `N`
 - **THEN** launch fails before QEMU starts and the message names the parameter
 
+### Requirement: The host service starts macOS workspaces from a bundle catalog
+`nestlet.host.v1` SHALL offer `StartMacos(workspace_id, bundle_id, argv, env)`, resolving `bundle_id` only in the host's configured catalog of macOS bundles. It SHALL share the lease, Inspect, Renew and Release behaviour of `Start`, SHALL report RUNNING without an endpoint once the command has started, and SHALL reject an unknown bundle before creating any resource.
+
+#### Scenario: Unknown bundle
+- **WHEN** `StartMacos` names a bundle that is not in the catalog
+- **THEN** it fails with INVALID_ARGUMENT and no workspace record or machine exists
+
+#### Scenario: Id reused by another kind of start
+- **WHEN** a workspace id started by `StartMacos` is used with `Start`
+- **THEN** the call fails with ALREADY_EXISTS and no second machine starts
+
 ### Requirement: Evidence statements are bounded
 Documentation SHALL state macOS startup times with the host, bundle, memory condition and number of runs, SHALL NOT state a fixed startup guarantee, and SHALL NOT assert Apple licence compliance, platform support beyond the verified host, or security isolation properties not tested.
 

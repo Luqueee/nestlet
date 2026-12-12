@@ -38,7 +38,7 @@
 ## 6. Runtime and client wiring
 
 - [x] 6.1 Library entry point: `Workspace::start_macos(MacosConfig)` rejects a backend without `macos/x86_64`, a bundle that fails its checks, a QEMU build that differs from the manifest and a bundle without a memory state, all before any resource exists; it restores into a private overlay, bridges the serial link, negotiates control and sets the guest clock. Verified with a real bundle: ready in 2.8 to 3.3 s (3 runs), command run, guest clock within 3 s of the host.
-- [ ] 6.2 Expose macOS through `Host`/`BackendConfig`, the host JSON (`nestlet.host.v1`) and the TypeScript client. Not done: `Host` and the host protocol are built around OCI images and Linux workspace disks and have no way to start a macOS bundle, so this needs a decision on the host API (a new RPC or a bundle-based start) before any code.
+- [x] 6.2 `StartMacos` RPC in `nestlet.host.v1`, host JSON `macos_bundles` (id to bundle directory; non-empty enables macOS and requires the QEMU build to match), `Host::with_macos`/`start_macos`, and TS `NestletClient.acquireMacos`. Verified: a real bundle through `Service`+`RuntimeDriver` ran `id -un` as root (exit 0, workspace released, 4.3 s total); client tested against fake servers only, not the Rust host.
 
 ## 7. Conformance and evidence
 

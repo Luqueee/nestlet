@@ -25,7 +25,7 @@ A workspace starts from an **image bundle**: a directory with a verified manifes
 
 ## Starting
 
-`Workspace::start_macos(MacosConfig { backend: QemuBackend::new(..).with_macos(), bundle, qemu_version, .. })`. A bundle without a memory state is rejected; an unattended cold boot is not supported (OpenCore's default entry is not macOS in the lab setup). `nestlet.host.v1` and the TypeScript client have no macOS start yet.
+`Workspace::start_macos(MacosConfig { backend: QemuBackend::new(..).with_macos(), bundle, qemu_version, .. })`. A bundle without a memory state is rejected; an unattended cold boot is not supported (OpenCore's default entry is not macOS in the lab setup). Through the host service: add `"macos_bundles": {"<id>": "/abs/bundle/dir"}` to the host JSON and call `StartMacos` (TypeScript: `client.acquireMacos`). The command runs as root in the guest, its output is discarded and its exit status is reported; there is no network or TCP endpoint.
 
 ## Evidence
 
