@@ -72,6 +72,10 @@ impl Diagnostics {
         Ok(Self { output, stop, done })
     }
 
+    pub(super) fn has_output(&self) -> bool {
+        !self.output.lock().unwrap().is_empty()
+    }
+
     pub(crate) fn text(&self, exited: bool) -> String {
         if exited {
             let _ = self.done.recv_timeout(Duration::from_millis(100));

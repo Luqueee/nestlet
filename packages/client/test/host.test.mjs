@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials, status } from '@grpc/grpc-js';
 import { hostConnector } from '../dist/host/index.js';
+import { writeConfig } from '../dist/host/startup.js';
+import { validate } from '../dist/host/config.js';
 import { HostRpcError } from '../dist/rpc/connection.js';
 import {
   FailureKind,
@@ -13,6 +15,44 @@ import {
   WorkspaceState,
   WorkspaceStatusSchema,
 } from '../dist/generated/workspaces_pb.js';
+
+await test('writes the explicit backend and rejects missing or unknown kinds', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-config-'));
+  const host = {
+    executable: '/host',
+    assets: {
+      kernel: '/kernel',
+      initramfs: '/initramfs',
+      bootImage: '/boot',
+      blankDisk: '/blank',
+      cacheDir: '/cache',
+      mkfsExt4: '/mkfs',
+    },
+    backend: { kind: 'qemu', qemu: '/qemu', qemuImg: '/qemu-img' },
+    images: { image: '/image' },
+  };
+  try {
+    const { config } = await writeConfig(host, directory);
+    /** @type {unknown} */
+    const data = JSON.parse(await readFile(config, 'utf8'));
+    assert.ok(data && typeof data === 'object' && 'backend' in data && 'assets' in data);
+    assert.deepEqual(data.backend, { kind: 'qemu', qemu: '/qemu', qemu_img: '/qemu-img' });
+    assert.ok(data.assets && typeof data.assets === 'object');
+    assert.ok(!('qemu' in data.assets || 'qemu_img' in data.assets));
+    if (process.platform === 'linux' && process.arch === 'x64') {
+      await assert.rejects(
+        validate({ ...host, backend: undefined }),
+        /Invalid Nestlet host configuration/,
+      );
+      await assert.rejects(
+        validate({ ...host, backend: { kind: 'unknown' } }),
+        /Invalid Nestlet host configuration/,
+      );
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 await test('rejects invalid borrowed socket targets before connecting', async () => {
   const signal = new AbortController().signal;

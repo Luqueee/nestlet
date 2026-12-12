@@ -101,7 +101,7 @@ impl nestlet_protocol::v2::control_server::Control for DnsControl {
         &self,
         request: Request<nestlet_protocol::v2::InitializeDnsRequest>,
     ) -> Result<Response<nestlet_protocol::v2::InitializeDnsResponse>, Status> {
-        assert_eq!(request.into_inner().resolver, "10.0.2.3");
+        assert_eq!(request.into_inner().resolver, "192.0.2.53");
         match self.0 {
             1 => Err(Status::failed_precondition("cannot initialize")),
             2 => std::future::pending().await,
@@ -155,7 +155,15 @@ fn dns_initialization_gates_control_and_worker_shutdown() {
                 }
             });
         });
-        let mut control = super::GuestControl::spawn(host, true).unwrap();
+        let backend = crate::lifecycle_tests::AlternateBackend::new(
+            crate::QemuBackend::new("/bin/true".into(), "/bin/true".into()),
+            false,
+        );
+        let resolver = crate::Backend::capabilities(&backend)
+            .user_network
+            .unwrap()
+            .dns;
+        let mut control = super::GuestControl::spawn(host, Some(resolver)).unwrap();
         let result = control.wait_ready(Duration::from_millis(250));
         assert_eq!(result.is_ok(), mode >= 3);
         if mode == 2 {

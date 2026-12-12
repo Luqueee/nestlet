@@ -612,6 +612,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "nestlet-protocol",
+ "nestlet-vmm",
  "prost",
  "rustix",
  "serde",
@@ -626,6 +627,10 @@ dependencies = [
  "tower 0.5.3",
  "zstd",
 ]
+
+[[package]]
+name = "nestlet-vmm"
+version = "0.1.0"
 
 [[package]]
 name = "once_cell"

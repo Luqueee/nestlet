@@ -4,9 +4,13 @@ export interface HostAssets {
   readonly bootImage: string;
   readonly blankDisk: string;
   readonly cacheDir: string;
+  readonly mkfsExt4?: string;
+}
+
+export interface HostBackend {
+  readonly kind: 'qemu';
   readonly qemu?: string;
   readonly qemuImg?: string;
-  readonly mkfsExt4?: string;
 }
 
 export type NestletClientOptions =
@@ -16,6 +20,7 @@ export type NestletClientOptions =
       readonly host: {
         readonly executable: string;
         readonly assets: HostAssets;
+        readonly backend: HostBackend;
         readonly images: Readonly<Record<string, string>>;
       };
     };

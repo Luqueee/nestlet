@@ -32,8 +32,9 @@ fn run_fixture(
 ```
 
 Construct `assets` with `HostAssets::new(kernel, initramfs, boot_image,
-blank_disk, cache_dir)`. QEMU, `qemu-img` and `mkfs.ext4` resolve through
-`PATH` unless overridden. The OCI fixture used by `real_qemu_consumer_api`
+blank_disk, cache_dir, backend)`. Use `BackendConfig::Qemu { qemu: None,
+qemu_img: None }` for tools from `PATH`; `mkfs.ext4` is still an asset
+override. The OCI fixture used by `real_qemu_consumer_api`
 returns `ExitStatus::Code(0)`, stdout `cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=`
 followed by a newline, and empty stderr.
 
@@ -46,6 +47,25 @@ and CMD never run automatically; `image.default_argv()` reports them as data.
 Use `start_with` to opt into networking. Use the lower-level APIs below for
 custom preparation limits, streaming output, or independent process handles.
 This API does not provide a sandbox.
+
+## Backend configuration
+
+QEMU/KVM on Linux x86-64 is the only implemented and exercised backend.
+The host selects it for both OCI preparation and normal workspaces. Offline
+remains the default. The runtime validates platform, networking and machine
+resources before creating instance files. The low-level Rust `WorkspaceConfig`
+takes an `Arc<dyn Backend>`, a `Platform`, and `MachineResources` (1 vCPU and
+256 MiB with `MachineResources::default()`). `Resources::prepare` now takes the
+backend's disk store instead of the `qemu-img` executable. The host service
+keeps the CPU and memory defaults.
+
+**Migrating an existing launcher:** In `host.json`, add `"backend": {"kind":
+"qemu"}` and move any `assets.qemu` and `assets.qemu_img` overrides into it.
+The host rejects the old keys, a missing backend, and unknown kinds. In
+TypeScript, pass `host.backend: { kind: 'qemu' }` and move any `qemu` and
+`qemuImg` overrides there. Keep `mkfsExt4` in `host.assets`. For low-level
+Rust callers, replace the individual QEMU tool paths in `WorkspaceConfig`
+with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
 
 ## Host gRPC wire contract
 
@@ -61,7 +81,8 @@ JSON object with these fields:
 | Field | Value |
 | --- | --- |
 | `socket` | Absolute socket path in an existing caller-owned `0700` directory. The socket is `0600`; an existing socket is never replaced. |
-| `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `qemu`, `qemu_img`, `mkfs_ext4` paths override `PATH`. |
+| `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
+| `backend` | Required object with `"kind": "qemu"`; optional absolute `qemu` and `qemu_img` paths override `PATH`. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
 | `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
 | `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |

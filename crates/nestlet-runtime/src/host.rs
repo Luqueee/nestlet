@@ -3,16 +3,26 @@
 //! building blocks in this crate and keeps their error and cleanup contracts.
 
 use crate::{
-    GuestOciError, GuestOciPreparation, InputLimits, MaterializeLimits, NetworkConfig, OciLimits,
-    ProxyConfig, StartError, VerifiedOci, Workspace, WorkspaceConfig,
-    guest_oci::prepare_cached_verified,
+    Backend, GuestOciError, GuestOciPreparation, InputLimits, MachineResources, MaterializeLimits,
+    NetworkConfig, OciLimits, Platform, ProxyConfig, QemuBackend, StartError, VerifiedOci,
+    Workspace, WorkspaceConfig, guest_oci::prepare_cached_verified,
 };
 use std::{
     env, fs, io,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
+
+/// Explicit VM backend and optional executable overrides.
+#[derive(Debug, Clone)]
+pub enum BackendConfig {
+    Qemu {
+        qemu: Option<PathBuf>,
+        qemu_img: Option<PathBuf>,
+    },
+}
 
 /// Files and tools a [`Host`] needs. The five paths are required; each tool
 /// override falls back to a search of `PATH` when `None`.
@@ -29,22 +39,21 @@ pub struct HostAssets {
     /// Existing private directory for the shared image cache. It must be on the
     /// filesystem of the temporary directory and must not be modified by others.
     pub cache_dir: PathBuf,
-    /// `qemu-system-x86_64`; searched on `PATH` when `None`.
-    pub qemu: Option<PathBuf>,
-    /// `qemu-img`; searched on `PATH` when `None`.
-    pub qemu_img: Option<PathBuf>,
+    /// Backend selection and tool overrides.
+    pub backend: BackendConfig,
     /// `mkfs.ext4`; searched on `PATH` when `None`.
     pub mkfs_ext4: Option<PathBuf>,
 }
 
 impl HostAssets {
-    /// Assets with every tool resolved from `PATH`.
+    /// Assets with an explicit backend; unset tool overrides resolve from `PATH`.
     pub fn new(
         kernel: impl Into<PathBuf>,
         initramfs: impl Into<PathBuf>,
         boot_image: impl Into<PathBuf>,
         blank_disk: impl Into<PathBuf>,
         cache_dir: impl Into<PathBuf>,
+        backend: BackendConfig,
     ) -> Self {
         Self {
             kernel: kernel.into(),
@@ -52,8 +61,7 @@ impl HostAssets {
             boot_image: boot_image.into(),
             blank_disk: blank_disk.into(),
             cache_dir: cache_dir.into(),
-            qemu: None,
-            qemu_img: None,
+            backend,
             mkfs_ext4: None,
         }
     }
@@ -72,8 +80,7 @@ pub struct Host {
     boot_image: PathBuf,
     blank_disk: PathBuf,
     cache_dir: PathBuf,
-    qemu: PathBuf,
-    qemu_img: PathBuf,
+    backend: Arc<dyn Backend>,
     mkfs_ext4: PathBuf,
 }
 
@@ -89,8 +96,7 @@ impl Host {
             boot_image,
             blank_disk,
             cache_dir,
-            qemu,
-            qemu_img,
+            backend,
             mkfs_ext4,
         } = assets;
         for (item, path) in [
@@ -102,9 +108,14 @@ impl Host {
             expect(item, path, |m| m.is_file(), "a regular file")?;
         }
         expect("cache directory", &cache_dir, |m| m.is_dir(), "a directory")?;
+        let backend: Arc<dyn Backend> = match backend {
+            BackendConfig::Qemu { qemu, qemu_img } => Arc::new(QemuBackend::new(
+                tool("qemu-system-x86_64", qemu)?,
+                tool("qemu-img", qemu_img)?,
+            )),
+        };
         Ok(Self {
-            qemu: tool("qemu-system-x86_64", qemu)?,
-            qemu_img: tool("qemu-img", qemu_img)?,
+            backend,
             mkfs_ext4: tool("mkfs.ext4", mkfs_ext4)?,
             kernel,
             initramfs,
@@ -165,8 +176,9 @@ impl Host {
 
     pub(crate) fn workspace_config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
-            qemu: self.qemu.clone(),
-            qemu_img: self.qemu_img.clone(),
+            backend: self.backend.clone(),
+            platform: Platform::LINUX_X86_64,
+            resources: MachineResources::default(),
             kernel: self.kernel.clone(),
             initramfs: self.initramfs.clone(),
             base_image: self.boot_image.clone(),

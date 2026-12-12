@@ -23,7 +23,10 @@ pub(crate) struct GuestControl {
 }
 
 impl GuestControl {
-    pub(crate) fn spawn(stream: UnixStream, initialize_dns: bool) -> io::Result<Self> {
+    pub(crate) fn spawn(
+        stream: UnixStream,
+        initialize_dns: Option<std::net::Ipv4Addr>,
+    ) -> io::Result<Self> {
         let (cancel, mut cancelled) = tokio::sync::oneshot::channel();
         let (ready_tx, ready) = mpsc::channel();
         let (done_tx, done) = mpsc::channel();
@@ -38,8 +41,8 @@ impl GuestControl {
                         let result = tokio::select! {
                             result = async {
                                 let channel = connect(stream, nestlet_protocol::VERSION).await?;
-                                if initialize_dns {
-                                    initialize_workspace_dns(channel.clone()).await?;
+                                if let Some(resolver) = initialize_dns {
+                                    initialize_workspace_dns(channel.clone(), resolver).await?;
                                 }
                                 Ok(channel)
                             } => result,
@@ -121,7 +124,10 @@ impl GuestControl {
     }
 }
 
-async fn initialize_workspace_dns(channel: Channel) -> io::Result<()> {
+async fn initialize_workspace_dns(
+    channel: Channel,
+    resolver: std::net::Ipv4Addr,
+) -> io::Result<()> {
     let mut client = tonic::client::Grpc::new(channel);
     client.ready().await.map_err(io::Error::other)?;
     let response: tonic::Response<nestlet_protocol::v2::NegotiateResponse> = client
@@ -144,7 +150,7 @@ async fn initialize_workspace_dns(channel: Channel) -> io::Result<()> {
     let _: tonic::Response<nestlet_protocol::v2::InitializeDnsResponse> = client
         .unary(
             tonic::Request::new(nestlet_protocol::v2::InitializeDnsRequest {
-                resolver: "10.0.2.3".into(),
+                resolver: resolver.to_string(),
             }),
             tonic::codegen::http::uri::PathAndQuery::from_static(
                 "/nestlet.control.v2.Control/InitializeDns",

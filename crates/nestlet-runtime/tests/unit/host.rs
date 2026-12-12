@@ -25,8 +25,6 @@ impl Assets {
     }
     fn assets(&self) -> HostAssets {
         HostAssets {
-            qemu: Some(self.path("qemu")),
-            qemu_img: Some(self.path("qemu-img")),
             mkfs_ext4: Some(self.path("mkfs")),
             ..HostAssets::new(
                 self.path("kernel"),
@@ -34,6 +32,10 @@ impl Assets {
                 self.path("boot.qcow2"),
                 self.path("blank.qcow2"),
                 self.path("cache"),
+                BackendConfig::Qemu {
+                    qemu: Some(self.path("qemu")),
+                    qemu_img: Some(self.path("qemu-img")),
+                },
             )
         }
     }
@@ -67,7 +69,8 @@ fn a_missing_or_wrong_kind_item_is_named() {
             a.cache_dir = a.kernel.clone()
         }),
         ("qemu-img", &|a: &mut HostAssets| {
-            a.qemu_img = Some(a.kernel.clone())
+            let BackendConfig::Qemu { qemu_img, .. } = &mut a.backend;
+            *qemu_img = Some(a.kernel.clone())
         }),
     ] as [(&str, &dyn Fn(&mut HostAssets)); 6]
     {

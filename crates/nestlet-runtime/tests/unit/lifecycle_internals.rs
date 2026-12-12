@@ -5,6 +5,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+fn backend() -> Arc<dyn Backend> {
+    Arc::new(crate::QemuBackend::new(
+        "/bin/true".into(),
+        "/bin/true".into(),
+    ))
+}
+
 fn resources() -> Resources {
     let base = std::env::temp_dir().join(format!(
         "nestlet-cleanup-base-{}-{}",
@@ -12,8 +19,7 @@ fn resources() -> Resources {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&base, b"base").unwrap();
-    let resources =
-        Resources::prepare(Path::new("/bin/true"), &base, Duration::from_secs(2)).unwrap();
+    let resources = Resources::prepare(backend().disks(), &base, Duration::from_secs(2)).unwrap();
     fs::remove_file(base).unwrap();
     resources
 }
@@ -31,21 +37,20 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         sender.send((resources, result)).unwrap();
     });
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: None,
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: None,
         cleanup: Some(receiver),
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory: directory.clone(),
         timeout: Duration::from_millis(20),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        initialize_dns: None,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -72,21 +77,20 @@ fn stop_retries_after_replaced_directory_is_restored() {
     fs::create_dir(&directory).unwrap();
     fs::write(directory.join("foreign"), b"foreign").unwrap();
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: None,
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory: directory.clone(),
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        initialize_dns: None,
     };
 
     assert!(workspace.stop().is_err());
@@ -166,21 +170,20 @@ fn transition_in_caller_context() {
         });
     });
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: Some(host),
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        initialize_dns: None,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
@@ -212,21 +215,20 @@ fn control_deadline_consumes_readiness_only_channel() {
     let directory = resources.directory().to_owned();
     let (host, _guest) = UnixStream::pair().unwrap();
     let mut workspace = Workspace {
-        child: None,
+        machine: None,
+        machine_stopped: false,
         control: Some(host),
         guest_control: None,
-        diagnostics: None,
-        network_diagnostics: None,
         resources: Some(resources),
         cleanup: None,
         conversion: None,
-        qemu_img: PathBuf::from("/bin/true"),
+        backend: backend(),
         directory,
         timeout: Duration::from_secs(2),
         cleaned: false,
         endpoints: Vec::new(),
         proxy: None,
-        initialize_dns: false,
+        initialize_dns: None,
     };
     let error = workspace
         .enable_control(Duration::from_millis(100))

@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 nestlet-protocol = { path = "../nestlet-protocol", version = "=0.1.0" }
+nestlet-vmm = { path = "../nestlet-vmm", version = "=0.1.0" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macros", "signal"] }
 libc = "=0.2.191"
 tokio-stream = { version = "=0.1.19", features = ["net"] }

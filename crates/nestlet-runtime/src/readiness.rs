@@ -1,30 +1,29 @@
+use nestlet_vmm::Machine;
 use std::io::{self, Read};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::process::Child;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::diagnostics::Diagnostics;
 use nestlet_protocol::READY;
 const POLL: Duration = Duration::from_millis(5);
 
 pub(crate) fn wait(
     listener: &UnixListener,
-    child: &mut Child,
+    machine: &mut dyn Machine,
     timeout: Duration,
-    network_diagnostics: Option<&Diagnostics>,
+    backend: &str,
 ) -> io::Result<UnixStream> {
     listener.set_nonblocking(true)?;
     let started = Instant::now();
     let mut stream: Option<UnixStream> = None;
     let mut received = 0;
     loop {
-        if network_diagnostics.is_some_and(|diagnostics| !diagnostics.text(false).is_empty()) {
+        if machine.guest_network_failed() {
             return Err(io::Error::other("guest network setup failed"));
         }
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = machine.exited()? {
             return Err(io::Error::other(format!(
-                "QEMU exited before readiness: {status}"
+                "{backend} exited before readiness: {status}"
             )));
         }
         if started.elapsed() >= timeout {
@@ -63,9 +62,9 @@ pub(crate) fn wait(
                     }
                     received += count;
                     if received == READY.len() {
-                        if let Some(status) = child.try_wait()? {
+                        if let Some(status) = machine.exited()? {
                             return Err(io::Error::other(format!(
-                                "QEMU exited before readiness: {status}"
+                                "{backend} exited before readiness: {status}"
                             )));
                         }
                         return Ok(stream.take().unwrap());

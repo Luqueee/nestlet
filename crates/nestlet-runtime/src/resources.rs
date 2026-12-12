@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use crate::qemu::image::{ImageError, create_overlay};
+use nestlet_vmm::{DiskStore, ImageError};
 
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
@@ -164,18 +164,18 @@ pub struct Resources {
 
 impl Resources {
     /// Create a private directory, a listening control socket, and a qcow2 overlay.
-    /// `base` must be qcow2; `qemu_img` is the caller-selected executable.
+    /// `base` must be a compatible backing image.
     /// The timeout bounds image creation; termination confirmation gets one extra second.
     pub fn prepare(
-        qemu_img: &Path,
+        disks: &dyn DiskStore,
         base: &Path,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
-        Self::prepare_with_workspace(qemu_img, base, None, timeout)
+        Self::prepare_with_workspace(disks, base, None, timeout)
     }
 
     pub(crate) fn prepare_with_workspace(
-        qemu_img: &Path,
+        disks: &dyn DiskStore,
         base: &Path,
         workspace_base: Option<&Path>,
         timeout: Duration,
@@ -250,9 +250,15 @@ impl Resources {
             workspace_overlay: None,
             cleaned: false,
         };
-        match resources.prepare_files(qemu_img, &base, workspace_base.as_deref(), timeout) {
+        match resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout) {
             Ok(()) => Ok(resources),
-            Err((stage, path, source, child, mut cleanup)) => {
+            Err(ImageError {
+                stage,
+                path,
+                source,
+                child,
+                mut cleanup,
+            }) => {
                 resources.listener.take();
                 resources.cleaned = true;
                 let directory = resources.directory.clone();
@@ -306,20 +312,23 @@ impl Resources {
 
     fn prepare_files(
         &mut self,
-        qemu_img: &Path,
+        disks: &dyn DiskStore,
         base: &Path,
         workspace_base: Option<&Path>,
         timeout: Duration,
     ) -> Result<(), ImageError> {
         let socket = self.socket_path();
-        self.listener = Some(
-            UnixListener::bind(&socket)
-                .map_err(|error| ("bind control socket", socket, error, None, None))?,
-        );
-        create_overlay(qemu_img, base, self.overlay_path(), timeout)?;
+        self.listener = Some(UnixListener::bind(&socket).map_err(|source| ImageError {
+            stage: "bind control socket",
+            path: socket,
+            source,
+            child: None,
+            cleanup: None,
+        })?);
+        disks.create_overlay(base, self.overlay_path(), timeout)?;
         if let Some(base) = workspace_base {
             let overlay = self.directory.path.join("workspace.qcow2");
-            create_overlay(qemu_img, base, overlay.clone(), timeout)?;
+            disks.create_overlay(base, overlay.clone(), timeout)?;
             self.workspace_overlay = Some(overlay);
         }
         Ok(())

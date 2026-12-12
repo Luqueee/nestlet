@@ -9,7 +9,7 @@ mod host_grpc;
 mod lifecycle;
 mod oci;
 mod process;
-mod qemu;
+mod readiness;
 mod resources;
 mod run;
 
@@ -18,11 +18,15 @@ pub use cli::cli;
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
-pub use host::{Host, HostAssets, PreparedImage, StartOptions};
+pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions};
 #[doc(hidden)]
 pub use host_grpc::serve_host;
-pub use lifecycle::{
-    NetworkConfig, ProxyConfig, StartError, TcpForward, Workspace, WorkspaceConfig,
+pub use lifecycle::{ProxyConfig, StartError, Workspace, WorkspaceConfig};
+pub use nestlet_vmm::qemu::QemuBackend;
+pub use nestlet_vmm::{
+    Arch, Backend, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, DiskStore,
+    ImageError, Machine, MachineResources, MachineSpec, NetworkConfig, Os, Platform, TcpForward,
+    UserNetwork,
 };
 pub use oci::{
     InputLimits, MaterializeLimits, OciError, OciLimits, VerifiedOci, materialize_oci_layout,

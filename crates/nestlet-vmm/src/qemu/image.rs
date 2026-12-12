@@ -10,13 +10,17 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const REAP_TIMEOUT: Duration = Duration::from_secs(1);
 const DIAGNOSTIC_LIMIT: usize = 8192;
 
-pub(crate) type ImageError = (
-    &'static str,
-    PathBuf,
-    io::Error,
-    Option<Child>,
-    Option<io::Error>,
-);
+use crate::ImageError;
+
+fn failure(stage: &'static str, path: PathBuf, source: io::Error) -> ImageError {
+    ImageError {
+        stage,
+        path,
+        source,
+        child: None,
+        cleanup: None,
+    }
+}
 
 fn read_diagnostics(stream: &mut UnixStream, output: &mut Vec<u8>) -> io::Result<()> {
     let mut buffer = [0; DIAGNOSTIC_LIMIT];
@@ -37,24 +41,7 @@ pub(crate) fn create_overlay(
     overlay: PathBuf,
     timeout: Duration,
 ) -> Result<(), ImageError> {
-    let (stderr, stderr_writer) = UnixStream::pair().map_err(|error| {
-        (
-            "create qemu-img diagnostics",
-            overlay.clone(),
-            error,
-            None,
-            None,
-        )
-    })?;
-    stderr.set_nonblocking(true).map_err(|error| {
-        (
-            "configure qemu-img diagnostics",
-            overlay.clone(),
-            error,
-            None,
-            None,
-        )
-    })?;
+    let (stderr, stderr_writer) = diagnostics(&overlay)?;
     let child = Command::new(qemu_img)
         .arg("create")
         .arg("-f")
@@ -68,7 +55,7 @@ pub(crate) fn create_overlay(
         .stdout(Stdio::null())
         .stderr(Stdio::from(OwnedFd::from(stderr_writer)))
         .spawn()
-        .map_err(|error| ("run qemu-img", qemu_img.to_owned(), error, None, None))?;
+        .map_err(|error| failure("run qemu-img", qemu_img.to_owned(), error))?;
     supervise(child, stderr, overlay, timeout)
 }
 
@@ -78,24 +65,7 @@ pub(crate) fn convert_overlay(
     output: PathBuf,
     timeout: Duration,
 ) -> Result<(), ImageError> {
-    let (stderr, writer) = UnixStream::pair().map_err(|error| {
-        (
-            "create qemu-img diagnostics",
-            output.clone(),
-            error,
-            None,
-            None,
-        )
-    })?;
-    stderr.set_nonblocking(true).map_err(|error| {
-        (
-            "configure qemu-img diagnostics",
-            output.clone(),
-            error,
-            None,
-            None,
-        )
-    })?;
+    let (stderr, writer) = diagnostics(&output)?;
     let child = Command::new(qemu_img)
         .args(["convert", "-f", "qcow2", "-O", "qcow2"])
         .arg(overlay)
@@ -104,18 +74,20 @@ pub(crate) fn convert_overlay(
         .stdout(Stdio::null())
         .stderr(Stdio::from(OwnedFd::from(writer)))
         .spawn()
-        .map_err(|error| {
-            (
-                "run qemu-img convert",
-                qemu_img.to_owned(),
-                error,
-                None,
-                None,
-            )
-        })?;
-    supervise(child, stderr, output, timeout).map_err(|(_, path, error, child, cleanup)| {
-        ("convert workspace disk", path, error, child, cleanup)
+        .map_err(|error| failure("run qemu-img convert", qemu_img.to_owned(), error))?;
+    supervise(child, stderr, output, timeout).map_err(|error| ImageError {
+        stage: "convert workspace disk",
+        ..error
     })
+}
+
+fn diagnostics(path: &Path) -> Result<(UnixStream, UnixStream), ImageError> {
+    let (reader, writer) = UnixStream::pair()
+        .map_err(|error| failure("create qemu-img diagnostics", path.to_owned(), error))?;
+    reader
+        .set_nonblocking(true)
+        .map_err(|error| failure("configure qemu-img diagnostics", path.to_owned(), error))?;
+    Ok((reader, writer))
 }
 
 fn supervise(
@@ -141,7 +113,12 @@ fn supervise(
             Ok(None) if started.elapsed() < timeout => {
                 thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())))
             }
-            Err(error) => return Err(("wait for qemu-img", overlay, error, Some(child), None)),
+            Err(error) => {
+                return Err(ImageError {
+                    child: Some(child),
+                    ..failure("wait for qemu-img", overlay, error)
+                });
+            }
             Ok(None) => {
                 let source = match &diagnostic_error {
                     Some(error) => io::Error::new(
@@ -167,22 +144,20 @@ fn check_result(
 ) -> Result<(), ImageError> {
     if status.success() {
         if let Some(error) = diagnostic_error {
-            return Err(("read qemu-img diagnostics", overlay, error, None, None));
+            return Err(failure("read qemu-img diagnostics", overlay, error));
         }
     } else {
         let detail = match diagnostic_error {
             Some(error) => format!("; read diagnostics: {error}"),
             None => String::new(),
         };
-        return Err((
+        return Err(failure(
             "create overlay",
             overlay,
             io::Error::other(format!(
                 "{status}: {}{detail}",
                 String::from_utf8_lossy(diagnostic).trim()
             )),
-            None,
-            None,
         ));
     }
     Ok(())
@@ -193,20 +168,33 @@ fn terminate(mut child: Child, overlay: PathBuf, source: io::Error) -> ImageErro
     let reap_started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(_)) => return ("create overlay", overlay, source, None, kill_error),
+            Ok(Some(_)) => {
+                return ImageError {
+                    cleanup: kill_error,
+                    ..failure("create overlay", overlay, source)
+                };
+            }
             Ok(None) if reap_started.elapsed() < REAP_TIMEOUT => thread::sleep(POLL_INTERVAL),
             Ok(None) => {
                 let error = kill_error.unwrap_or_else(|| {
                     io::Error::new(io::ErrorKind::TimedOut, "waiting for qemu-img termination")
                 });
-                return ("create overlay", overlay, source, Some(child), Some(error));
+                return ImageError {
+                    child: Some(child),
+                    cleanup: Some(error),
+                    ..failure("create overlay", overlay, source)
+                };
             }
             Err(error) => {
                 let error = match kill_error {
                     Some(kill) => io::Error::other(format!("kill: {kill}; wait: {error}")),
                     None => error,
                 };
-                return ("create overlay", overlay, source, Some(child), Some(error));
+                return ImageError {
+                    child: Some(child),
+                    cleanup: Some(error),
+                    ..failure("create overlay", overlay, source)
+                };
             }
         }
     }

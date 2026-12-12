@@ -97,7 +97,7 @@ Nestlet does not pull images from registries, evict cached disks or recover inst
 
 ## Contributing
 
-The [runtime](crates/nestlet-runtime) manages QEMU and instance resources. The [agent](crates/nestlet-agent) runs inside the guest. They communicate through the [versioned protocol](crates/nestlet-protocol).
+The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend; no other backend or platform is supported by this change. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
 
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 

@@ -1,5 +1,52 @@
 use super::*;
 
+#[test]
+fn backend_configuration_is_explicit_and_strict() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let base = serde_json::json!({
+        "socket": "/tmp/host.sock",
+        "assets": {
+            "kernel": "/kernel", "initramfs": "/initramfs",
+            "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
+        },
+        "backend": { "kind": "qemu", "qemu": "/bin/true", "qemu_img": "/bin/true" },
+        "images": { "image": "/image" },
+        "lease_ms": 3000, "max_records": 3, "max_active": 2
+    });
+    let load = |value: &serde_json::Value| {
+        fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+        Config::load(&path)
+    };
+    assert!(load(&base).is_ok());
+    let mut defaults = base.clone();
+    defaults["backend"] = serde_json::json!({ "kind": "qemu" });
+    assert!(load(&defaults).is_ok());
+    for (field, value) in [
+        ("backend", serde_json::Value::Null),
+        ("kind", serde_json::json!("unknown")),
+        ("qemu", serde_json::json!("/bin/true")),
+        ("qemu_img", serde_json::json!("/bin/true")),
+        ("extra", serde_json::json!(true)),
+    ] {
+        let mut config = base.clone();
+        match field {
+            "backend" => {
+                config.as_object_mut().unwrap().remove("backend");
+            }
+            "kind" => config["backend"]["kind"] = value,
+            "qemu" | "qemu_img" => config["assets"][field] = value,
+            _ => config["backend"][field] = value,
+        }
+        let error = match load(&config) {
+            Ok(_) => panic!("accepted {field}"),
+            Err(error) => error,
+        };
+        let expected = if field == "kind" { "unknown" } else { field };
+        assert!(error.to_string().contains(expected), "{field}: {error}");
+    }
+}
+
 #[tokio::test]
 async fn control_socket_requires_private_directory_and_never_replaces_a_listener() {
     let dir = tempfile::tempdir().unwrap();

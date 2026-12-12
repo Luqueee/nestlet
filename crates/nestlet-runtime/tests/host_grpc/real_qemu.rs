@@ -143,6 +143,7 @@ exec mkfs.ext4 "$@"
         "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
         "lease_ms": 3000, "max_records": 3, "max_active": 2,
         "foreground_guest_statistics": guest_statistics,
+        "backend": { "kind": "qemu" },
         "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
             "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
             "cache_dir": cache, "mkfs_ext4": mkfs }

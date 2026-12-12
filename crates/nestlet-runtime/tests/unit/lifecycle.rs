@@ -8,6 +8,153 @@ use std::time::Duration;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Debug)]
+pub(crate) struct AlternateBackend {
+    disks: crate::QemuBackend,
+    fail_launch: bool,
+    launch_directory: std::sync::Mutex<Option<PathBuf>>,
+}
+
+impl AlternateBackend {
+    pub(crate) fn new(disks: crate::QemuBackend, fail_launch: bool) -> Self {
+        Self {
+            disks,
+            fail_launch,
+            launch_directory: std::sync::Mutex::new(None),
+        }
+    }
+}
+
+impl crate::Backend for AlternateBackend {
+    fn name(&self) -> &str {
+        "alternate"
+    }
+
+    fn capabilities(&self) -> crate::Capabilities<'_> {
+        crate::Capabilities {
+            platforms: &[crate::Platform::LINUX_AARCH64],
+            user_network: Some(crate::UserNetwork {
+                dns: "192.0.2.53".parse().unwrap(),
+                host_forwards: false,
+            }),
+        }
+    }
+
+    fn disks(&self) -> &dyn crate::DiskStore {
+        &self.disks
+    }
+
+    fn launch(
+        &self,
+        _: &crate::MachineSpec<'_>,
+        socket: &std::path::Path,
+    ) -> std::io::Result<Box<dyn crate::Machine>> {
+        *self.launch_directory.lock().unwrap() = socket.parent().map(std::path::Path::to_owned);
+        if self.fail_launch {
+            return Err(std::io::Error::other("deliberate launch failure"));
+        }
+        Ok(Box::new(ExitedMachine(
+            std::process::Command::new("/bin/false").spawn()?,
+        )))
+    }
+}
+
+#[derive(Debug)]
+struct ExitedMachine(std::process::Child);
+
+impl crate::Machine for ExitedMachine {
+    fn exited(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
+        self.0.try_wait()
+    }
+    fn terminate(&mut self) -> std::io::Result<()> {
+        self.0.kill()
+    }
+    fn diagnostics(&self, _: bool) -> String {
+        "deliberate diagnostic".into()
+    }
+    fn guest_network_failed(&self) -> bool {
+        false
+    }
+}
+
+fn alternate(fixture: &Fixture, fail_launch: bool) -> std::sync::Arc<AlternateBackend> {
+    std::sync::Arc::new(AlternateBackend::new(
+        crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img")),
+        fail_launch,
+    ))
+}
+
+#[test]
+fn alternate_backend_rejects_unsupported_inputs_before_preparation() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.backend = alternate(&fixture, false);
+    config.base_image = fixture.0.join("missing");
+    let error = Workspace::start(config).unwrap_err();
+    assert!(error.cause.contains("alternate") && error.cause.contains("linux/x86_64"));
+    assert!(error.preparation.is_none() && error.pending.is_none());
+
+    for (cpus, memory_mib) in [(0, 256), (1, 0)] {
+        let mut config = fixture.config();
+        config.backend = alternate(&fixture, false);
+        config.platform = crate::Platform::LINUX_AARCH64;
+        config.resources = crate::MachineResources { cpus, memory_mib };
+        config.base_image = fixture.0.join("missing");
+        let error = Workspace::start(config).unwrap_err();
+        assert!(error.cause.contains("resources"));
+        assert!(error.preparation.is_none() && error.pending.is_none());
+    }
+
+    let mut config = fixture.config();
+    config.backend = alternate(&fixture, false);
+    config.platform = crate::Platform::LINUX_AARCH64;
+    config.base_image = fixture.0.join("missing");
+    config.network = Some(NetworkConfig {
+        forwards: vec![TcpForward {
+            host: "127.0.0.1:1234".parse().unwrap(),
+            guest: "192.0.2.10:80".parse().unwrap(),
+        }],
+    });
+    let error = Workspace::start(config).unwrap_err();
+    assert!(error.cause.contains("alternate") && error.cause.contains("forwards"));
+    assert!(error.preparation.is_none() && error.pending.is_none());
+}
+
+#[test]
+fn alternate_backend_launch_and_early_exit_are_failures() {
+    let fixture = Fixture::new("ready");
+    for fail_launch in [true, false] {
+        let mut config = fixture.config();
+        let backend = alternate(&fixture, fail_launch);
+        config.backend = backend.clone();
+        config.platform = crate::Platform::LINUX_AARCH64;
+        let error = Workspace::start(config).unwrap_err();
+        assert!(error.cause.contains("alternate"));
+        assert!(
+            error
+                .cause
+                .contains(if fail_launch { "launch" } else { "readiness" })
+        );
+        if !fail_launch {
+            assert!(
+                error
+                    .cause
+                    .contains("alternate stderr: deliberate diagnostic")
+            );
+        }
+        assert!(error.cleanup.is_none() && error.pending.is_none() && error.preparation.is_none());
+        assert!(
+            !backend
+                .launch_directory
+                .lock()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .exists()
+        );
+    }
+}
+
 struct Fixture(PathBuf);
 impl Fixture {
     fn new(mode: &str) -> Self {
@@ -34,8 +181,12 @@ impl Fixture {
     }
     fn config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
-            qemu: self.0.join("qemu"),
-            qemu_img: self.0.join("img"),
+            backend: std::sync::Arc::new(crate::QemuBackend::new(
+                self.0.join("qemu"),
+                self.0.join("img"),
+            )),
+            platform: crate::Platform::LINUX_X86_64,
+            resources: crate::MachineResources::default(),
             kernel: self.0.join("kernel"),
             initramfs: self.0.join("initramfs"),
             base_image: self.0.join("base"),
@@ -345,6 +496,20 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
 }
 
 #[test]
+fn qemu_uses_requested_machine_resources() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.resources = crate::MachineResources {
+        cpus: 2,
+        memory_mib: 512,
+    };
+    let mut workspace = Workspace::start(config).unwrap();
+    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(argv.contains("-m\n512\n-smp\n2\n"));
+    workspace.stop().unwrap();
+}
+
+#[test]
 fn networking_is_opt_in_and_rules_reach_qemu() {
     let fixture = Fixture::new("ready");
     let mut offline = Workspace::start(fixture.config()).unwrap();
@@ -453,7 +618,10 @@ fn invalid_forwards_fail_before_preparation() {
         ("127.0.0.1:1234", "10.0.2.15:0"),
     ] {
         let mut config = fixture.config();
-        config.qemu_img = fixture.0.join("missing");
+        config.backend = std::sync::Arc::new(crate::QemuBackend::new(
+            fixture.0.join("qemu"),
+            fixture.0.join("missing"),
+        ));
         config.network = Some(NetworkConfig {
             forwards: vec![TcpForward {
                 host: host.parse().unwrap(),
@@ -514,7 +682,10 @@ fn readiness_failures_are_distinct() {
 fn launch_failure_cleans_prepared_resources() {
     let fixture = Fixture::new("ready");
     let mut config = fixture.config();
-    config.qemu = fixture.0.join("missing");
+    config.backend = std::sync::Arc::new(crate::QemuBackend::new(
+        fixture.0.join("missing"),
+        fixture.0.join("img"),
+    ));
     let error = Workspace::start(config).unwrap_err();
     assert!(error.to_string().contains("launch"));
     assert!(error.cleanup.is_none());

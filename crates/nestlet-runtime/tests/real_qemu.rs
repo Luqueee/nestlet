@@ -1,8 +1,8 @@
 use nestlet_runtime::{
-    ExitStatus, GuestOciPreparation, Host, HostAssets, InputLimits, LogMode, MaterializeLimits,
-    NetworkConfig, OciLimits, ProcessOutcome, ProcessRequest, ProxyConfig, RunOptions, TcpForward,
-    Workspace, WorkspaceConfig, WorkspaceProcessRequest, prepare_cached_guest_oci,
-    prepare_guest_oci,
+    BackendConfig, ExitStatus, GuestOciPreparation, Host, HostAssets, InputLimits, LogMode,
+    MachineResources, MaterializeLimits, NetworkConfig, OciLimits, Platform, ProcessOutcome,
+    ProcessRequest, ProxyConfig, QemuBackend, RunOptions, TcpForward, Workspace, WorkspaceConfig,
+    WorkspaceProcessRequest, prepare_cached_guest_oci, prepare_guest_oci,
 };
 use std::env;
 use std::fs::{self, OpenOptions};
@@ -62,8 +62,12 @@ fn control_fixture() -> (Workspace, PathBuf, Vec<u8>) {
     let base_image = fixture.join("base.qcow2");
     let original_base = sha256(&base_image);
     let mut workspace = Workspace::start(WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: fixture.join("initramfs.cpio.gz"),
         base_image: base_image.clone(),
@@ -147,8 +151,12 @@ fn real_qemu_workspace_exec() {
     assert!(status.success());
     let mut workspace = Workspace::start_with_workspace_disk(
         WorkspaceConfig {
-            qemu: executable("qemu-system-x86_64"),
-            qemu_img: executable("qemu-img"),
+            backend: Arc::new(QemuBackend::new(
+                executable("qemu-system-x86_64"),
+                executable("qemu-img"),
+            )),
+            platform: Platform::LINUX_X86_64,
+            resources: MachineResources::default(),
             kernel: fixture.join("bzImage"),
             initramfs: fixture.join("initramfs.cpio.gz"),
             base_image: fixture.join("base.qcow2"),
@@ -525,8 +533,12 @@ fn real_qemu_workspace_network_offline() {
     let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint: SocketAddrV4 = reserved.local_addr().unwrap().to_string().parse().unwrap();
     let config = |network| WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: fixture.join("initramfs.cpio.gz"),
         base_image: fixture.join("base.qcow2"),
@@ -856,8 +868,12 @@ fn real_qemu_workspace_default_dns() {
     let invalid = make_disk("invalid");
     let original = sha256(&empty);
     let config = |network| WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: initramfs.clone(),
         base_image: fixture.join("base.qcow2"),
@@ -1129,8 +1145,12 @@ fn network_test(default_dns: bool) {
     assert_eq!(fields[0], "READY");
     let proxy = format!("http://10.0.2.2:{}", fields[4]);
     let mut workspace = Workspace::start(WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: fixture.join("initramfs.cpio.gz"),
         base_image: base_image.clone(),
@@ -1264,8 +1284,12 @@ fn real_qemu_forwarding_collision_and_isolation() {
     let occupied = TcpListener::bind("127.0.0.1:0").expect("cannot bind collision listener");
     let collision: SocketAddrV4 = occupied.local_addr().unwrap().to_string().parse().unwrap();
     let config = |host| WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: fixture.join("initramfs.cpio.gz"),
         base_image: fixture.join("base.qcow2"),
@@ -1510,8 +1534,12 @@ fn real_qemu_guest_oci_preparation() {
         ],
     );
     let config = || WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: initramfs.clone(),
         base_image: fixture.join("base.qcow2"),
@@ -1779,7 +1807,10 @@ fn real_qemu_guest_oci_preparation() {
     let no_mkfs = dir.join("missing-mkfs");
     let no_vm = || {
         let mut unavailable = config();
-        unavailable.qemu = dir.join("missing-qemu");
+        unavailable.backend = Arc::new(QemuBackend::new(
+            dir.join("missing-qemu"),
+            executable("qemu-img"),
+        ));
         unavailable
     };
     assert_eq!(
@@ -2146,8 +2177,12 @@ fn real_qemu_workspace_disk() {
     let boot = fixture.join("base.qcow2");
     let boot_hash = sha256(&boot);
     let config = || WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: initramfs.clone(),
         base_image: boot.clone(),
@@ -2274,8 +2309,12 @@ fn real_qemu_guest_process_execution() {
     let base_image = fixture.join("base.qcow2");
     let original_base = sha256(&base_image);
     let mut workspace = match Workspace::start(WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel: fixture.join("bzImage"),
         initramfs: fixture.join("initramfs.cpio.gz"),
         base_image: base_image.clone(),
@@ -2639,8 +2678,12 @@ fn real_qemu_guest_ready_and_owned_cleanup() {
         .expect("real QEMU smoke requires accessible /dev/kvm");
     let original_base = sha256(&base_image);
     let config = WorkspaceConfig {
-        qemu: executable("qemu-system-x86_64"),
-        qemu_img: executable("qemu-img"),
+        backend: Arc::new(QemuBackend::new(
+            executable("qemu-system-x86_64"),
+            executable("qemu-img"),
+        )),
+        platform: Platform::LINUX_X86_64,
+        resources: MachineResources::default(),
         kernel,
         initramfs,
         base_image: base_image.clone(),
@@ -2765,6 +2808,10 @@ fn real_qemu_consumer_api() {
         fixture.join("base.qcow2"),
         &blank,
         &cache,
+        BackendConfig::Qemu {
+            qemu: None,
+            qemu_img: None,
+        },
     );
     let host = Host::new(assets.clone()).unwrap();
     let image = host.prepare(&layout).unwrap();

@@ -241,7 +241,7 @@ fn setup_with_workspace(
                 .await;
         });
     });
-    let mut control = GuestControl::spawn(host, false).unwrap();
+    let mut control = GuestControl::spawn(host, None).unwrap();
     control.wait_ready(TIMEOUT).unwrap();
     (control, fake, (thread, stop_tx))
 }
@@ -463,7 +463,7 @@ fn old_v2_guest_rejects_proxy_defaults_before_start() {
                 .await;
         });
     });
-    let mut control = GuestControl::spawn(host, false).unwrap();
+    let mut control = GuestControl::spawn(host, None).unwrap();
     control.wait_ready(TIMEOUT).unwrap();
     let proxy = crate::ProxyConfig {
         http: Some("automatic".into()),

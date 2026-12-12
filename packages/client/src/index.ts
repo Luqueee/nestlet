@@ -4,6 +4,7 @@ import type { NestletClient, NestletClientOptions } from './model.js';
 
 export type {
   HostAssets,
+  HostBackend,
   NestletClient,
   NestletClientOptions,
   WorkspaceLease,
