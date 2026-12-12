@@ -56,13 +56,16 @@ export PATH="$TOOLS/node_modules/.bin:$PATH"
 openspec --version  # must print 2.3.0
 ```
 
-Keep the cargo-deny installation's `bin` directory on `PATH` too. This pins the CLI release, not its complete npm transitive dependency graph or binary provenance. From the repository root run:
+Keep the cargo-deny installation's `bin` directory on `PATH` too. This pins the CLI release, not its complete npm transitive dependency graph or binary provenance. Install the TypeScript client's locked dependencies with Node 24 and npm, then run from the repository root:
 
 ```sh
+npm --prefix packages/client ci --ignore-scripts
 bash scripts/test-verify.sh && bash scripts/verify.sh local
 ```
 
 The first command tests the verification runner in an isolated temporary directory using simulated tools; it is not evidence that real tools ran. The second runs real formatting, locked compilation, Clippy, workspace tests (including architecture fixtures), dependency bans, `openspec validate --all --strict --no-interactive`, and the real architecture checker in JSON mode. It checks pinned versions and fails on missing prerequisites, failures or interruption. The checker may locally succeed with a visible pending-review warning; this is not approval. OpenSpec validation checks artifact validity, not implementation conformance. The supported analysis scope and exclusions are described above. These commands do not run the ignored real-VM smoke or verify isolation, license, advisory, other platforms or other feature configurations.
+
+The TypeScript client gate also runs its build, unit tests, Oxfmt, type-aware Oxlint and package architecture checker. The lint and format rules match Luqu's OXC configuration, with paths adapted for generated code and the client's test files. The client checker validates its explicit import allowlist and public declaration surface separately from the Cargo policy.
 
 For a future integration job, run both required commands with `integration` instead of `local`:
 

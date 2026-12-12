@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. You choose the command to run; Nestlet never starts the image’s `ENTRYPOINT` or `CMD` automatically.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. The Rust crates are internal and unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. The Rust crates and the experimental [TypeScript workspace client](packages/client/README.md) are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -80,6 +80,7 @@ The [runtime](crates/nestlet-runtime) manages QEMU and instance resources. The [
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 
 ```sh
+npm --prefix packages/client ci --ignore-scripts
 bash scripts/test-verify.sh && bash scripts/verify.sh local
 ```
 

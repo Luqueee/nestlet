@@ -1,0 +1,76 @@
+import type { ChildProcess } from 'node:child_process';
+import { stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { HostRpcError, type HostConnection } from '../rpc/connection.js';
+import type { NestletClientOptions } from '../model.js';
+import { probeId } from '../rpc/channel.js';
+
+export async function waitForHost(
+  connection: HostConnection,
+  child: ChildProcess,
+  signal: AbortSignal,
+  failed: () => boolean,
+): Promise<void> {
+  const startup = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+  while (true) {
+    startup.throwIfAborted();
+    if (failed() || child.exitCode !== null || child.signalCode !== null)
+      throw new Error('Nestlet host exited during startup');
+    try {
+      await connection.inspect(probeId, startup);
+      throw new Error('Nestlet readiness returned an unexpected workspace');
+    } catch (error) {
+      if (!(error instanceof HostRpcError)) throw error;
+      if (error.code === 5) return;
+      if (error.code !== 4 && error.code !== 14) throw error;
+    }
+    await delay(50, undefined, { signal: startup });
+  }
+}
+
+export async function checkPermissions(
+  directory: string,
+  config: string,
+  socket: string,
+): Promise<void> {
+  const [dir, cfg, sock] = await Promise.all([stat(directory), stat(config), stat(socket)]);
+  if (
+    !sock.isSocket() ||
+    (sock.mode & 0o7777) !== 0o600 ||
+    (dir.mode & 0o7777) !== 0o700 ||
+    (cfg.mode & 0o7777) !== 0o600 ||
+    [dir, cfg, sock].some((entry) => entry.uid !== process.getuid?.())
+  )
+    throw new Error('Nestlet launcher permissions are invalid');
+}
+
+export async function writeConfig(
+  host: Extract<NestletClientOptions, { host: unknown }>['host'],
+  directory: string,
+): Promise<{ config: string; socket: string }> {
+  const config = join(directory, 'host.json');
+  const socket = join(directory, 'host.sock');
+  const { kernel, initramfs, bootImage, blankDisk, cacheDir, qemu, qemuImg, mkfsExt4 } =
+    host.assets;
+  const data = JSON.stringify({
+    socket,
+    assets: {
+      kernel,
+      initramfs,
+      boot_image: bootImage,
+      blank_disk: blankDisk,
+      cache_dir: cacheDir,
+      qemu,
+      qemu_img: qemuImg,
+      mkfs_ext4: mkfsExt4,
+    },
+    images: host.images,
+    lease_ms: 3000,
+    max_records: 128,
+    max_active: 16,
+  });
+  if (Buffer.byteLength(data) > 65536) throw new Error('Nestlet host configuration is too large');
+  await writeFile(config, data, { mode: 0o600, flag: 'wx' });
+  return { config, socket };
+}

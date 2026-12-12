@@ -34,7 +34,12 @@ cat >"$tmp/bin/openspec" <<'STUB'
 printf 'openspec %s\n' "$*" >>"$LOG"
 if [[ $1 == --version ]]; then echo 2.3.0; fi
 STUB
-chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec"
+cat >"$tmp/bin/npm" <<'STUB'
+#!/usr/bin/env bash
+printf 'npm %s\n' "$*" >>"$LOG"
+if [[ ${FAIL_TYPESCRIPT:-} == yes ]]; then exit 8; fi
+STUB
+chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm"
 export PATH="$tmp/bin" LOG="$tmp/log"
 verify() { bash "$tmp/project/scripts/verify.sh" "$@" >"$tmp/output" 2>&1; }
 : >"$LOG"
@@ -44,6 +49,10 @@ if verify integration; then echo 'Integration without human review passed' >&2; 
 grep -q 'Integration blocked: no review platform or verifiable human approval' "$tmp/output"
 grep -q 'openspec validate --all --strict --no-interactive' "$LOG"
 grep -q 'cargo run --locked -p workspace-inventory' "$LOG"
+grep -q 'npm --prefix packages/client run verify' "$LOG"
+if FAIL_TYPESCRIPT=yes verify local; then echo 'Failed TypeScript gate passed' >&2; exit 1; else status=$?; fi
+[[ $status == 8 ]]
+grep -q 'TypeScript client checks' "$tmp/output"
 if FAIL_CHECK=yes verify; then echo 'Failed check passed' >&2; exit 1; fi
 grep -q 'Rust compilation' "$tmp/output"
 for case_name in violation error invalid; do

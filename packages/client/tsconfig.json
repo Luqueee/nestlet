@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "declaration": true,
+    "rootDir": ".",
+    "noEmit": true,
+    "outDir": "dist",
+    "noEmitOnError": true,
+    "types": ["node"],
+    "lib": ["ES2024"],
+    "allowJs": true
+  },
+  "include": ["src/**/*.ts", "scripts/**/*.mjs", "test/**/*.mjs"]
+}

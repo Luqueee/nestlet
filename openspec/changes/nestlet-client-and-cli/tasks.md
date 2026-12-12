@@ -1,0 +1,22 @@
+## 1. TypeScript client library
+
+- [x] 1.1 Review the proposed public client and package boundary, then implement generated unary bindings, private and borrowed host modes and managed leases. Test startup ownership, overlapping workspaces, cancellation, renewal, lost observation, and independent cleanup after a lost Start reply or release failure.
+- [x] 1.2 Document asset and host compatibility; pack and install the library in clean Node and Bun consumers. Verify lifecycle against the existing host with real QEMU/KVM, including independent release and no launch on import. Record the library artifact and matching host version for Luqu.
+
+The approved `@nestlet/client` 0.1.0 package lives in `packages/client/`. The final locally packed `nestlet-client-0.1.0.tgz` (SHA-256 `cab3e2b6390446e536358bec97a4db7049802e3cf0423a7778a5a0ecb59b222d`) works with the unchanged host at `c27f08e`. It was not published. The NodeNext declaration checker verifies that Effect and generated wire types remain private.
+
+The final 18 SDK tests, Oxfmt, type-aware Oxlint, the SDK architecture checker, `bash scripts/test-verify.sh` and `bash scripts/verify.sh local` passed. The installed package passed the real dual-workspace smoke independently under Node 24.21.0 and Bun 1.4.2 on Linux x86-64, QEMU 11.1.4 and KVM. Import and an unused client created no infrastructure. The test outlived the original lease, released one host without interrupting the other, then confirmed both endpoints and private launcher directories were gone. Borrowed transport was tested locally over Unix gRPC; abrupt host death and platforms beyond this fixture were not verified.
+
+## 2. Host and guest foreground execution
+
+- [ ] 2.1 Agree the additive host wire and guest negotiation changes. Implement bounded guest PTY/input/output and resize support with regression checks for captured output and old negotiation.
+- [ ] 2.2 Implement host attachment and inventory on the owner-only Unix socket. Verify no TCP forward is needed, `List` only returns active records without sensitive inputs, multiple clients see the same host state, and disconnect cleans up without breaking unary clients. Exercise real KVM attachment, sustained slow-reader behavior and cancellation.
+
+## 3. Native CLI
+
+- [ ] 3.1 Implement and document `nestlet run`, the Docker-style argv form and `-i`/`-t`. Test configured defaults, OCI command defaults, explicit command argv, exit status, PTY restoration, resize and Ctrl-C against a real guest.
+- [ ] 3.2 Implement and document `nestlet ps` and `nestlet list`. In a two-terminal PTY smoke, verify a running default shell is visible, exits and disappears; verify idle and unreachable hosts separately. Run the Nestlet repository verification command and strict OpenSpec checks; record platform and remaining recovery limits.
+
+## Workflow follow-up
+
+- Review before sync/archive. Publish only by separate authorization. Luqu adopts the versioned library after Phase 1, independently of CLI availability.
