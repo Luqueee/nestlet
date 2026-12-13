@@ -12,8 +12,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Backend, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources, MachineSpec,
-    NetworkConfig, Platform, PreparationError, Resources, readiness,
+    Backend, Boot, BootKind, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine,
+    MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
 };
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
@@ -146,7 +146,6 @@ impl Workspace {
         input_disk: Option<&Path>,
     ) -> Result<Self, StartError> {
         let capabilities = config.backend.capabilities();
-        let cmdline = format!("console={} panic=-1", capabilities.console);
         let invalid = |cause: String| StartError {
             cause,
             cleanup: None,
@@ -160,6 +159,26 @@ impl Workspace {
                 config.platform
             )));
         }
+        let boot_kind = config.platform.boot_kind();
+        if !capabilities.boots.contains(&boot_kind) {
+            return Err(invalid(format!(
+                "backend {} does not support {boot_kind}",
+                config.backend.name()
+            )));
+        }
+        if boot_kind == BootKind::MacOs {
+            return Err(invalid(format!(
+                "backend {} supports {boot_kind}, but a workspace configuration cannot name a macOS bundle yet",
+                config.backend.name()
+            )));
+        }
+        let console = capabilities.console.ok_or_else(|| {
+            invalid(format!(
+                "backend {} declares no console for {boot_kind}",
+                config.backend.name()
+            ))
+        })?;
+        let cmdline = format!("console={console} panic=-1");
         config.resources.validate().map_err(|error| {
             invalid(format!(
                 "invalid machine resources for backend {}: {error}",
@@ -261,11 +280,11 @@ impl Workspace {
         let spec = MachineSpec {
             platform: config.platform,
             resources: config.resources,
-            boot: DirectBoot {
+            boot: Boot::Direct(DirectBoot {
                 kernel: &config.kernel,
                 initramfs: &config.initramfs,
                 cmdline: &cmdline,
-            },
+            }),
             disks: &disks,
             network: config.network.as_ref(),
         };
