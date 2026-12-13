@@ -13,7 +13,7 @@ build_timeout=${NESTLET_REAL_VM_BUILD_TIMEOUT:-1200}
 kvm=${NESTLET_REAL_VM_KVM_DEVICE:-/dev/kvm}
 pin_kernel=${NESTLET_REAL_VM_PIN_KERNEL:-08450c2a4dfd0fb752ad917b56d0c49b9a7f5b3ee92a614e5d3b824009cc4cba}
 pin_disk=${NESTLET_REAL_VM_PIN_DISK:-a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c}
-pin_legacy=${NESTLET_REAL_VM_PIN_LEGACY_INITRAMFS:-13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238}
+pin_legacy=${NESTLET_REAL_VM_PIN_LEGACY_INITRAMFS:-b0baa3f5261caabe75cc73d9384ff946275b43cefeaa7094d53d73760c93290e}
 # Same pin as control/build.sh: a changed agent source needs a deliberate update of both.
 pin_agent=${NESTLET_REAL_VM_PIN_AGENT:-9c0ba1635cb8dea46b715e493cde13a95470976ffc0b43c51c7f187420f3e6e5}
 
@@ -29,6 +29,7 @@ cleanup() {
   trap - EXIT INT TERM
   [[ -z $current ]] || kill -TERM -- "-$current" 2>/dev/null || true
   pkill -KILL -f -- "$work" 2>/dev/null || true
+  chmod -R u+rwX -- "$work" 2>/dev/null || true # cache entries are read-only
   rm -rf -- "$work"
   if [[ -e $work ]]; then echo "Cleanup failed: $work remains" >&2; code=1; fi
   exit "$code"
@@ -147,6 +148,7 @@ run_case() { # name expected-conformance-rows -- command...
     reason+="${reason:+; }resources leaked: ${leaked//$'\n'/ }"
     { printf '%s\n' "$leaked"; pgrep -af -- "$work" || true; } >"$diag/$name.leaked"
     pkill -KILL -f -- "$work" 2>/dev/null || true
+    chmod -R u+rwX -- "$work" 2>/dev/null || true # cache entries are read-only
     find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
   if [[ -n $reason ]]; then
@@ -165,7 +167,7 @@ run_case readiness guest_ready_and_owned_cleanup -- \
 run_case legacy-control '' -- \
   env NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_LEGACY_CONTROL_FIXTURE" $(conformance legacy_guest_control_rejected)
 run_case guest-conformance 'guest_control guest_process_execution workspace_exec workspace_disk workspace_network_offline workspace_default_dns local_dns_http_https_and_proxy default_dns_forwarder forwarding_collision_and_isolation guest_oci_preparation consumer_api' -- \
-  env NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_NETWORK_FIXTURE" \
+  env -u NESTLET_CLI_SMOKE_SHELL NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_NETWORK_FIXTURE" \
   NESTLET_NETWORK_HELPER="$NESTLET_NETWORK_HELPER" NESTLET_OCI_HELPER="$NESTLET_OCI_HELPER" \
   bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance
 run_case host-grpc '' -- \
