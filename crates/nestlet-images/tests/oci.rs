@@ -5,7 +5,8 @@ use std::{
 };
 
 use nestlet_images::{
-    InputLimits, MaterializeLimits, OciError, OciLimits, materialize_oci_layout, verify_oci_layout,
+    GuestArch, InputLimits, MaterializeLimits, OciError, OciLimits, materialize_oci_layout,
+    verify_oci_layout,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -87,7 +88,7 @@ impl Fixture {
             .join(digest.strip_prefix("sha256:").unwrap())
     }
     fn verify(&self) -> Result<nestlet_images::VerifiedOci, OciError> {
-        verify_oci_layout(&self.path, OciLimits::default())
+        verify_oci_layout(&self.path, GuestArch::Amd64, OciLimits::default())
     }
 }
 
@@ -102,6 +103,74 @@ fn distinct_manifest(f: &Fixture) -> Value {
     );
     descriptor["platform"] = json!({"os": "linux", "architecture": "amd64"});
     descriptor
+}
+
+/// Publish the fixture as an `arch` image, with or without a platform on its descriptor.
+fn publish_for(f: &mut Fixture, arch: &str, descriptor_platform: bool) {
+    f.config["architecture"] = json!(arch);
+    f.publish();
+    let mut index = f.read_index();
+    let manifest = index["manifests"][0].as_object_mut().unwrap();
+    if descriptor_platform {
+        manifest.insert(
+            "platform".into(),
+            json!({"os": "linux", "architecture": arch}),
+        );
+    } else {
+        manifest.remove("platform");
+    }
+    f.index(index);
+}
+
+fn platform_detail(result: Result<nestlet_images::VerifiedOci, OciError>) -> String {
+    match result {
+        Err(OciError::Platform { detail }) => detail,
+        other => panic!("expected a platform error, got {other:?}"),
+    }
+}
+
+#[test]
+fn selects_the_manifest_of_the_requested_guest_architecture() {
+    let limits = OciLimits::default();
+    let verify = |f: &Fixture, arch| verify_oci_layout(&f.path, arch, limits);
+    for descriptor_platform in [true, false] {
+        let mut f = Fixture::new();
+        publish_for(&mut f, "arm64", descriptor_platform);
+        assert_eq!(verify(&f, GuestArch::Arm64).unwrap().layer_count, 2);
+        assert_eq!(
+            platform_detail(verify(&f, GuestArch::Amd64)),
+            "no unambiguous linux/amd64 manifest"
+        );
+        publish_for(&mut f, "amd64", descriptor_platform);
+        assert_eq!(verify(&f, GuestArch::Amd64).unwrap().layer_count, 2);
+        assert_eq!(
+            platform_detail(verify(&f, GuestArch::Arm64)),
+            "no unambiguous linux/arm64 manifest"
+        );
+    }
+
+    // A descriptor for the requested architecture whose configuration disagrees.
+    let mut f = Fixture::new();
+    publish_for(&mut f, "amd64", true);
+    let mut index = f.read_index();
+    index["manifests"][0]["platform"]["architecture"] = json!("arm64");
+    f.index(index);
+    assert_eq!(
+        platform_detail(verify(&f, GuestArch::Arm64)),
+        "configuration does not match linux/arm64 descriptor"
+    );
+
+    // Two manifests for the requested architecture are ambiguous, and say which one.
+    let mut f = Fixture::new();
+    publish_for(&mut f, "arm64", true);
+    let mut distinct = distinct_manifest(&f);
+    distinct["platform"]["architecture"] = json!("arm64");
+    let mut index = f.read_index();
+    index["manifests"].as_array_mut().unwrap().push(distinct);
+    f.index(index);
+    let error = verify(&f, GuestArch::Arm64).unwrap_err();
+    assert!(matches!(error, OciError::Ambiguous { .. }));
+    assert_eq!(error.to_string(), "multiple linux/arm64 manifests");
 }
 
 #[test]
@@ -143,7 +212,7 @@ fn verifies_layout_and_rejects_bad_inputs() {
     let distinct = distinct_manifest(&f);
     index["manifests"].as_array_mut().unwrap().push(distinct);
     f.index(index);
-    assert!(matches!(f.verify(), Err(OciError::Ambiguous)));
+    assert!(matches!(f.verify(), Err(OciError::Ambiguous { .. })));
     let mut index = f.read_index();
     index["manifests"].as_array_mut().unwrap().pop();
     index["manifests"][0]["platform"]["os"] = json!("windows");
@@ -161,7 +230,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let limits = OciLimits {
@@ -169,7 +238,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let limits = OciLimits {
@@ -177,7 +246,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let limits = OciLimits {
@@ -185,7 +254,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let limits = OciLimits {
@@ -193,7 +262,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let limits = OciLimits {
@@ -201,7 +270,7 @@ fn enforces_budgets_and_rejects_symlinked_blob() {
         ..OciLimits::default()
     };
     assert!(matches!(
-        verify_oci_layout(&f.path, limits),
+        verify_oci_layout(&f.path, GuestArch::Amd64, limits),
         Err(OciError::Limit { .. })
     ));
     let layer = f.blob_path(f.manifest["layers"][0]["digest"].as_str().unwrap());
@@ -236,8 +305,14 @@ fn selects_verified_implicit_platform_and_counts_discarded_candidates() {
         total_blob_bytes: selected_bytes + other_bytes,
         ..Default::default()
     };
-    let result =
-        materialize_oci_layout(&f.path, &output, limits, MaterializeLimits::default()).unwrap();
+    let result = materialize_oci_layout(
+        &f.path,
+        &output,
+        GuestArch::Amd64,
+        limits,
+        MaterializeLimits::default(),
+    )
+    .unwrap();
     assert_eq!(result.manifest_digest, digest.as_str().unwrap());
     assert_eq!(fs::read(output.join("selected")).unwrap(), b"ok");
     fs::remove_dir_all(&output).unwrap();
@@ -247,11 +322,17 @@ fn selects_verified_implicit_platform_and_counts_discarded_candidates() {
             ..limits
         };
         assert!(matches!(
-            verify_oci_layout(&f.path, limits),
+            verify_oci_layout(&f.path, GuestArch::Amd64, limits),
             Err(OciError::Limit { .. })
         ));
         assert!(matches!(
-            materialize_oci_layout(&f.path, &output, limits, MaterializeLimits::default()),
+            materialize_oci_layout(
+                &f.path,
+                &output,
+                GuestArch::Amd64,
+                limits,
+                MaterializeLimits::default()
+            ),
             Err(OciError::Limit { .. })
         ));
         assert_no_staging(&f, &output);
@@ -273,7 +354,7 @@ fn implicit_platform_still_requires_unique_match_and_verified_configuration() {
         let mut duplicate = index.clone();
         duplicate["manifests"].as_array_mut().unwrap().push(other);
         f.index(duplicate);
-        assert!(matches!(f.verify(), Err(OciError::Ambiguous)));
+        assert!(matches!(f.verify(), Err(OciError::Ambiguous { .. })));
     }
     f.config["architecture"] = json!("arm64");
     f.publish();
@@ -967,7 +1048,13 @@ fn materialize(
     output: &Path,
     limits: MaterializeLimits,
 ) -> Result<nestlet_images::VerifiedOci, OciError> {
-    materialize_oci_layout(&f.path, output, OciLimits::default(), limits)
+    materialize_oci_layout(
+        &f.path,
+        output,
+        GuestArch::Amd64,
+        OciLimits::default(),
+        limits,
+    )
 }
 fn assert_no_staging(f: &Fixture, output: &Path) {
     assert!(!output.exists());
@@ -1464,6 +1551,7 @@ fn materializes_real_offline_fixture() {
     let result = materialize_oci_layout(
         path,
         &output,
+        GuestArch::Amd64,
         OciLimits::default(),
         MaterializeLimits::default(),
     )
@@ -1482,7 +1570,7 @@ fn materializes_real_offline_fixture() {
 #[ignore = "requires a previously generated local OCI fixture"]
 fn verifies_real_offline_fixture() {
     let path = std::env::var_os("NESTLET_OCI_FIXTURE").expect("NESTLET_OCI_FIXTURE is required");
-    let result = verify_oci_layout(path, OciLimits::default()).unwrap();
+    let result = verify_oci_layout(path, GuestArch::Amd64, OciLimits::default()).unwrap();
     assert_eq!(result.layer_count, 2);
     assert_eq!(result.config["config"]["Cmd"][0], "sentinel");
 }
@@ -1629,5 +1717,5 @@ fn duplicate_index_entries_for_one_manifest_are_one_candidate() {
         .unwrap()
         .push(distinct_manifest(&f));
     f.index(index);
-    assert!(matches!(f.verify(), Err(OciError::Ambiguous)));
+    assert!(matches!(f.verify(), Err(OciError::Ambiguous { .. })));
 }

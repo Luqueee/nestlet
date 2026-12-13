@@ -509,7 +509,10 @@ impl Workspace {
             .and_then(Resources::workspace_overlay)
             .ok_or_else(|| io::Error::other("workspace has no separate disk"))?
             .to_owned();
-        let output = self.directory.join("standalone.qcow2");
+        let output = self.directory.join(format!(
+            "standalone.{}",
+            self.backend.disks().overlay_format().extension()
+        ));
         match std::fs::remove_file(&output) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

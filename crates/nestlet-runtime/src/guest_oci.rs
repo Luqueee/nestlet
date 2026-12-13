@@ -11,10 +11,11 @@ use std::{
 };
 
 use crate::{
-    ExitStatus, LogMode, ProcessOutcome, ProcessRequest, StartError, Workspace, WorkspaceConfig,
+    Arch, ExitStatus, LogMode, Platform, ProcessOutcome, ProcessRequest, StartError, Workspace,
+    WorkspaceConfig,
 };
 use nestlet_images::{
-    InputLimits, MaterializeLimits, OciLimits, VerifiedOci, stage, verify_oci_layout,
+    GuestArch, InputLimits, MaterializeLimits, OciLimits, VerifiedOci, stage, verify_oci_layout,
 };
 
 mod cache;
@@ -452,7 +453,7 @@ fn prepare(
                 .stage()
                 .map_err(|e| format!("stage cache entry: {e}"))?;
             let result = workspace
-                .finish_workspace_disk(&staged.path().join("disk.qcow2"))
+                .finish_workspace_disk(&entry.staged_disk(staged.path()))
                 .map_err(|e| format!("export cached disk: {e}"))
                 .and_then(|()| {
                     entry
@@ -499,6 +500,15 @@ fn prepare(
     }
 }
 
+/// The OCI architecture of a guest platform.
+fn guest_arch(platform: Platform) -> Result<GuestArch, String> {
+    match platform.arch {
+        Arch::X86_64 => Ok(GuestArch::Amd64),
+        Arch::Aarch64 => Ok(GuestArch::Arm64),
+        _ => Err(format!("no OCI architecture for guest platform {platform}")),
+    }
+}
+
 fn cache_entry(
     config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,
@@ -515,7 +525,8 @@ fn cache_entry(
     if root.starts_with(&layout) {
         return Err("cache directory must be outside the OCI layout".into());
     }
-    let image = verify_oci_layout(staging, request.oci_limits)
+    let arch = guest_arch(config.platform)?;
+    let image = verify_oci_layout(staging, arch, request.oci_limits)
         .map_err(|e| format!("verify cache input: {e}"))?;
     cache::CacheEntry::new(
         request.destination,
@@ -525,6 +536,8 @@ fn cache_entry(
         // `mkfs.ext4` is left out: it only stages the input files, and a hit must
         // not need preparation tools.
         &[&config.kernel, &config.initramfs, &config.base_image],
+        arch,
+        config.backend.disks().overlay_format(),
     )
     .map(|entry| (entry, image))
     .map_err(|e| format!("compute cache key: {e}"))

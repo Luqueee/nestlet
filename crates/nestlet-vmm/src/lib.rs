@@ -137,6 +137,16 @@ pub enum DiskFormat {
     Raw,
 }
 
+impl DiskFormat {
+    /// File name extension for disks of this format.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Qcow2 => "qcow2",
+            Self::Raw => "raw",
+        }
+    }
+}
+
 pub struct DiskAttach<'a> {
     pub path: &'a Path,
     pub role: DiskRole,

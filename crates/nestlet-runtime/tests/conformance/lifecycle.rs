@@ -85,7 +85,7 @@ fn bounded_stop(_: &Harness) {
         fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
         0o700
     );
-    assert!(directory.join("overlay.qcow2").is_file());
+    assert!(directory.join(harness.overlay_file()).is_file());
     assert!(
         !cleaned(&mut workspace, &directory),
         "a running instance must not pass cleanup validation"
@@ -124,11 +124,9 @@ fn independent_instances(_: &Harness) {
     let second_dir = second.directory().to_owned();
     assert_ne!(first_dir, second_dir);
     assert!(first_dir.is_dir() && second_dir.is_dir());
-    fs::write(first_dir.join("overlay.qcow2"), b"first").unwrap();
-    assert_eq!(
-        fs::read(second_dir.join("overlay.qcow2")).unwrap(),
-        b"base image"
-    );
+    let overlay = harness.overlay_file();
+    fs::write(first_dir.join(&overlay), b"first").unwrap();
+    assert_eq!(fs::read(second_dir.join(&overlay)).unwrap(), b"base image");
     first.stop().unwrap();
     assert!(cleaned(&mut first, &first_dir));
     assert!(second_dir.is_dir() && second.is_running().unwrap());

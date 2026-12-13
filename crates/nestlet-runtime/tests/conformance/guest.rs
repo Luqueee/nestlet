@@ -842,6 +842,10 @@ pub(crate) fn guest_ready_and_owned_cleanup(harness: &Harness) {
 }
 
 pub(crate) fn ready_and_owned_cleanup(config: WorkspaceConfig) {
+    let overlay = format!(
+        "overlay.{}",
+        config.backend.disks().overlay_format().extension()
+    );
     let mut workspace = Workspace::start(config).expect("guest did not become ready");
     let directory = workspace.directory().to_owned();
     assert!(
@@ -850,10 +854,7 @@ pub(crate) fn ready_and_owned_cleanup(config: WorkspaceConfig) {
             .expect("failed to inspect owned machine"),
         "owned machine is not running after guest readiness"
     );
-    assert!(
-        directory.join("overlay.qcow2").is_file(),
-        "owned overlay missing"
-    );
+    assert!(directory.join(&overlay).is_file(), "owned overlay missing");
     assert!(
         directory.join("control.sock").exists(),
         "owned control socket missing"

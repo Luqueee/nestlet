@@ -41,6 +41,55 @@ impl Drop for Fixture {
     }
 }
 
+/// A store whose overlays are plain copies in the raw format.
+struct RawDisks;
+
+impl crate::DiskStore for RawDisks {
+    fn overlay_format(&self) -> crate::DiskFormat {
+        crate::DiskFormat::Raw
+    }
+    fn create_overlay(
+        &self,
+        base: &std::path::Path,
+        overlay: PathBuf,
+        _: Duration,
+    ) -> Result<(), crate::ImageError> {
+        fs::copy(base, &overlay)
+            .map(drop)
+            .map_err(|source| crate::ImageError {
+                stage: "copy",
+                path: overlay,
+                source,
+                child: None,
+                cleanup: None,
+            })
+    }
+    fn convert_overlay(
+        &self,
+        _: &std::path::Path,
+        _: PathBuf,
+        _: Duration,
+    ) -> Result<(), crate::ImageError> {
+        unreachable!("not exercised")
+    }
+}
+
+#[test]
+fn disk_file_names_follow_the_overlay_format() {
+    let fixture = Fixture::new("exit 1");
+    let base = fixture.0.join("base.qcow2");
+    let mut resources =
+        Resources::prepare_with_workspace(&RawDisks, &base, Some(&base), Duration::from_secs(5))
+            .unwrap();
+    assert_eq!(resources.overlay_path().file_name().unwrap(), "overlay.raw");
+    assert_eq!(
+        resources.workspace_overlay().unwrap().file_name().unwrap(),
+        "workspace.raw"
+    );
+    assert!(resources.overlay_path().is_file());
+    resources.cleanup().unwrap();
+}
+
 #[test]
 fn instances_own_distinct_overlays_and_listeners() {
     let fixture = Fixture::new(
@@ -50,6 +99,7 @@ fn instances_own_distinct_overlays_and_listeners() {
     let mut second = fixture.prepare().unwrap();
     assert_ne!(first.directory(), second.directory());
     assert_ne!(first.overlay_path(), second.overlay_path());
+    assert_eq!(first.overlay_path().file_name().unwrap(), "overlay.qcow2");
     assert_ne!(first.socket_path(), second.socket_path());
     assert_eq!(
         fs::metadata(first.directory()).unwrap().mode() & 0o777,

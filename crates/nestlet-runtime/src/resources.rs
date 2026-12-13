@@ -159,11 +159,13 @@ pub struct Resources {
     directory: OwnedDirectory,
     listener: Option<UnixListener>,
     workspace_overlay: Option<PathBuf>,
+    /// Extension of the disk files, from the backend's overlay format.
+    disk_extension: &'static str,
     cleaned: bool,
 }
 
 impl Resources {
-    /// Create a private directory, a listening control socket, and a qcow2 overlay.
+    /// Create a private directory, a listening control socket, and a writable overlay.
     /// `base` must be a compatible backing image.
     /// The timeout bounds image creation; termination confirmation gets one extra second.
     pub fn prepare(
@@ -248,6 +250,7 @@ impl Resources {
             },
             listener: None,
             workspace_overlay: None,
+            disk_extension: disks.overlay_format().extension(),
             cleaned: false,
         };
         match resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout) {
@@ -327,7 +330,10 @@ impl Resources {
         })?);
         disks.create_overlay(base, self.overlay_path(), timeout)?;
         if let Some(base) = workspace_base {
-            let overlay = self.directory.path.join("workspace.qcow2");
+            let overlay = self
+                .directory
+                .path
+                .join(format!("workspace.{}", self.disk_extension));
             disks.create_overlay(base, overlay.clone(), timeout)?;
             self.workspace_overlay = Some(overlay);
         }
@@ -342,9 +348,11 @@ impl Resources {
     pub fn directory(&self) -> &Path {
         &self.directory.path
     }
-    /// The instance's writable qcow2 image.
+    /// The instance's writable image, in the backend's overlay format.
     pub fn overlay_path(&self) -> PathBuf {
-        self.directory.path.join("overlay.qcow2")
+        self.directory
+            .path
+            .join(format!("overlay.{}", self.disk_extension))
     }
     /// The instance's Unix control socket path.
     pub fn socket_path(&self) -> PathBuf {

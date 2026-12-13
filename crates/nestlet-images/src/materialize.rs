@@ -1,4 +1,6 @@
-use super::{OciError, OciLimits, VerifiedOci, digest_hex, file, io_error, malformed, metadata};
+use super::{
+    GuestArch, OciError, OciLimits, VerifiedOci, digest_hex, file, io_error, malformed, metadata,
+};
 use flate2::read::MultiGzDecoder;
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use sha2::{Digest, Sha256};
@@ -183,7 +185,7 @@ fn path(bytes: &[u8]) -> Result<PathBuf, OciError> {
     }
     Ok(result)
 }
-/// Materialize a Linux/amd64 OCI layout into a new destination directory.
+/// Materialize an OCI layout for the Linux guest of `arch` into a new destination directory.
 ///
 /// This unstable Linux API accepts plain, gzip or zstd layers containing regular files,
 /// directories, confined links and OCI whiteouts. Zstd supports concatenated
@@ -215,6 +217,7 @@ fn path(bytes: &[u8]) -> Result<PathBuf, OciError> {
 pub fn materialize_oci_layout(
     layout: impl AsRef<Path>,
     destination: impl AsRef<Path>,
+    arch: GuestArch,
     oci: OciLimits,
     limits: MaterializeLimits,
 ) -> Result<VerifiedOci, OciError> {
@@ -237,7 +240,7 @@ pub fn materialize_oci_layout(
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700))
             .map_err(|e| io_error("root staging mode", e))?;
         fs::create_dir(&spool).map_err(|e| io_error("create spool", e))?;
-        let (blobs, manifest, config, verified, mut total) = metadata(layout.as_ref(), oci)?;
+        let (blobs, manifest, config, verified, mut total) = metadata(layout.as_ref(), arch, oci)?;
         let mut compressed = 0u64;
         let mut expanded = 0u64;
         let mut entries = 0u64;
