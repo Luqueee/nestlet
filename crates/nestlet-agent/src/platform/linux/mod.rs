@@ -1,7 +1,5 @@
 use std::fs::{self, File, OpenOptions};
-use std::io;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{self, Read, Write};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -11,81 +9,101 @@ mod exec_observer;
 pub(crate) mod process;
 pub(crate) mod workspace;
 
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf, unix::AsyncFd};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::runtime::Handle;
 use tonic::transport::server::Connected;
 
-pub(crate) struct Port(AsyncFd<File>);
+/// The control port as an async byte stream.
+///
+/// The virtio console driver reports a port as hung up, and reads of an empty port as
+/// end of file, until the host side has connected, and that can happen after the guest
+/// opens it (Virtualization.framework connects late). tokio keeps a hang-up in a file
+/// descriptor's readiness for good, so an `AsyncFd` on the port spins on `EAGAIN` and
+/// starves the runtime once it has seen one. The port is therefore read and written with
+/// blocking calls on two threads, which only ever see data, and an empty read before the
+/// host connects is retried instead of being taken for the end of the stream.
+pub(crate) struct Port(DuplexStream);
+
 impl Connected for Port {
     type ConnectInfo = ();
     fn connect_info(&self) {}
 }
+
 impl AsyncRead for Port {
     fn poll_read(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        if buf.remaining() == 0 {
-            return Poll::Ready(Ok(()));
-        }
-        loop {
-            let mut ready = std::task::ready!(self.0.poll_read_ready(cx))?;
-            match ready.try_io(|inner| {
-                let bytes = buf.initialize_unfilled();
-                // The descriptor remains owned by AsyncFd for the duration of this call.
-                let n = unsafe {
-                    libc::read(
-                        inner.get_ref().as_raw_fd(),
-                        bytes.as_mut_ptr().cast(),
-                        bytes.len(),
-                    )
-                };
-                if n < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(n as usize)
-                }
-            }) {
-                Ok(Ok(n)) => {
-                    buf.advance(n);
-                    return Poll::Ready(Ok(()));
-                }
-                Ok(Err(e)) => return Poll::Ready(Err(e)),
-                Err(_) => continue,
-            }
-        }
+        Pin::new(&mut self.0).poll_read(cx, buf)
     }
 }
+
 impl AsyncWrite for Port {
     fn poll_write(
-        self: Pin<&mut Self>,
+        mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        loop {
-            let mut ready = std::task::ready!(self.0.poll_write_ready(cx))?;
-            match ready.try_io(|inner| {
-                // The descriptor remains owned by AsyncFd for the duration of this call.
-                let n = unsafe {
-                    libc::write(inner.get_ref().as_raw_fd(), buf.as_ptr().cast(), buf.len())
-                };
-                if n < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(n as usize)
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+/// How long to wait before reading again when the port reports nothing and no host.
+const HOST_CONNECT_RETRY: Duration = Duration::from_millis(10);
+/// Bytes buffered between the port threads and the async side, each way.
+const BUFFER: usize = 64 * 1024;
+
+fn start_bridge(file: File, handle: Handle) -> io::Result<Port> {
+    let (near, far) = tokio::io::duplex(BUFFER);
+    let (mut from_async, mut to_async) = {
+        let (read, write) = tokio::io::split(far);
+        (read, write)
+    };
+    let reader = file.try_clone()?;
+    let reader_handle = handle.clone();
+    std::thread::Builder::new()
+        .name("control-port-read".into())
+        .spawn(move || {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match (&reader).read(&mut buffer) {
+                    Ok(0) => std::thread::sleep(HOST_CONNECT_RETRY),
+                    Ok(n) => {
+                        if reader_handle
+                            .block_on(to_async.write_all(&buffer[..n]))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                    Err(_) => return,
                 }
-            }) {
-                Ok(result) => return Poll::Ready(result),
-                Err(_) => continue,
             }
-        }
-    }
-    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
-    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Poll::Ready(Ok(()))
-    }
+        })?;
+    std::thread::Builder::new()
+        .name("control-port-write".into())
+        .spawn(move || {
+            let mut buffer = [0u8; 8192];
+            loop {
+                match handle.block_on(from_async.read(&mut buffer)) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => {
+                        if (&file).write_all(&buffer[..n]).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })?;
+    Ok(Port(near))
 }
 
 fn find_port() -> io::Result<Option<PathBuf>> {
@@ -118,13 +136,8 @@ pub(crate) async fn open_port() -> io::Result<Port> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(device)?;
-    // The guest virtio port is a stable nonblocking descriptor owned by File.
-    Ok(Port(unsafe { AsyncFd::register(file)? }))
+    let file = OpenOptions::new().read(true).write(true).open(device)?;
+    start_bridge(file, Handle::current())
 }
 
 pub(crate) fn platform() -> nestlet_protocol::v3::Platform {
