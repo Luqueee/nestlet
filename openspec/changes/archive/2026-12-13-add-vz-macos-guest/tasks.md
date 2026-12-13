@@ -44,8 +44,8 @@
 
 ## 8. Integration checks
 
-- [ ] 8.1 Run `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `scripts/test-verify.sh`, `scripts/verify.sh local` and `openspec validate --all --strict --no-interactive`; verify all pass or the failure is reported with its cause
-- [ ] 8.2 Re-run the full real QEMU/KVM verification (`scripts/real-vm-tests.sh`) and verify the QEMU path is unaffected by the boot-enum change
+- [x] 8.1 Run `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `scripts/test-verify.sh`, `scripts/verify.sh local` and `openspec validate --all --strict --no-interactive`; verify all pass or the failure is reported with its cause
+- [x] 8.2 Re-run the full real QEMU/KVM verification (`scripts/real-vm-tests.sh`) and verify the QEMU path is unaffected by the boot-enum change
 
 ## Workflow follow-up
 
