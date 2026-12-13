@@ -140,4 +140,5 @@ jobs:
       - run: bash scripts/ci-tools.sh protoc deny openspec
       - run: npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
       - run: bash scripts/test-verify.sh
+      - run: bash scripts/test-real-vm-tests.sh
       - run: bash scripts/verify.sh local

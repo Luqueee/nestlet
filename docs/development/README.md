@@ -74,3 +74,74 @@ bash scripts/test-verify.sh && bash scripts/verify.sh integration
 ```
 
 Integration mode always exits nonzero after the automated checks, even with no exceptions: no review platform or verifiable human approval is available. A pending exception is also reported. When a platform exists, an authorized human must configure required checks and actual review enforcement with verifiable approval evidence; local files, environment variables, bots and test fixtures cannot supply that evidence. The job must preserve tool versions and diagnostics, require successful completion of both commands and review enforcement, and treat missing, skipped, cancelled or interrupted required checks as non-success, not as optional or passed. Report the host and feature scope and explicitly identify unexercised platforms and configurations. `.github/workflows/verify.yml` keeps pull requests fast: three parallel jobs run formatting, Clippy and the workspace tests (`rust`), the TypeScript client gate (`client`), the client against the real `nestlet-host` with no VM (`client-real`, which sets `NESTLET_HOST_BIN` and `NESTLET_REQUIRE_REAL_HOST=1` so a missing binary fails instead of skipping) and OpenSpec validation (`openspec`). The full contract above (`test-verify.sh`, `verify.sh local`, which also builds the host for that suite, so also `cargo check`, dependency bans and the real architecture checker) runs on pushes to `main` and manually, and is the only run that saves the build cache; pull requests only restore it. `scripts/ci-tools.sh` installs protoc, cargo-deny and OpenSpec at the pinned versions, checking the SHA-256 of downloaded release assets. A green pull request therefore does not cover dependency bans or the architecture checker; a green run of either kind means the checks passed on a GitHub-hosted Linux runner, is not human review and does not run the opt-in QEMU tests. No branch protection, required-check rule or review integration is configured, so nothing blocks a merge on a red run.
+
+## Real-VM verification
+
+`.github/workflows/real-vm.yml` and `bash scripts/real-vm-tests.sh` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification, and no real-VM run of this entry point has been recorded.
+
+### What it runs
+
+The script runs seven cases one after another, each with its own timeout (`NESTLET_REAL_VM_CASE_TIMEOUT`, default 480 s; the test build is bounded by `NESTLET_REAL_VM_BUILD_TIMEOUT`, default 1200 s). Every case uses `--ignored --exact` with `--locked --offline`:
+
+| Case | Command (test binary, test) | Fixture inputs |
+| --- | --- | --- |
+| `readiness` | `conformance guest_ready_and_owned_cleanup` | `NESTLET_QEMU_SMOKE_FIXTURE` |
+| `legacy-control` | `conformance legacy_guest_control_rejected` | `NESTLET_LEGACY_CONTROL_FIXTURE` as `NESTLET_CONTROL_SMOKE_FIXTURE` |
+| `guest-conformance` | `bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance` (private user, network and mount namespaces) | `NESTLET_NETWORK_FIXTURE` as `NESTLET_CONTROL_SMOKE_FIXTURE`, `NESTLET_NETWORK_HELPER`, `NESTLET_OCI_HELPER` |
+| `host-grpc` | `host_grpc real_qemu::real_qemu_host_grpc` | `NESTLET_CONTROL_SMOKE_FIXTURE`, `NESTLET_OCI_HELPER` |
+| `foreground-attach` | `host_grpc real_qemu::foreground::real_qemu_foreground_attach` | the above plus `NESTLET_FOREGROUND_AGENT` |
+| `native_cli` | `host_grpc real_qemu::cli::real_qemu_native_cli` | the above plus `NESTLET_CLI_SMOKE_SHELL` |
+| `guest_statistics` | `host_grpc real_qemu::cli::real_qemu_guest_statistics` | the same inputs |
+
+`guest_conformance` is the aggregate suite: guest control and process execution, workspace exec and disk, offline networking, default DNS and the DNS forwarder, local DNS/HTTP/HTTPS/proxy, forwarding collision and isolation, guest OCI preparation and the consumer API (11 cases). The script requires each of them to report `passed`. The Bun-only `bun_inspects_over_unix_socket` and the `nestlet-images` OCI-layout tests do not boot a VM and are not part of this path.
+
+A case fails, and the run exits nonzero after running the remaining cases, if the test exits nonzero or times out, does not report exactly one passed test (a filter that matches nothing is a failure), prints any `| skipped` or `| failed` conformance row, or leaves anything in its private `TMPDIR` or a process whose command line names it. Leaked directories are listed in `<case>.leaked` and removed, leaked processes are killed; the private directory is removed on success, failure, `INT` and `TERM`. Missing prerequisites fail before any test runs, listing every problem. The tests' own `fixture checksum`, `/dev/kvm` and tool checks stay in force.
+
+### Invocation
+
+On the prepared runner, from a checkout of the revision under test:
+
+```sh
+export NESTLET_QEMU_SMOKE_FIXTURE=/opt/nestlet-real-vm/readiness
+export NESTLET_CONTROL_SMOKE_FIXTURE=/opt/nestlet-real-vm/control
+export NESTLET_NETWORK_FIXTURE=/opt/nestlet-real-vm/network-control
+export NESTLET_LEGACY_CONTROL_FIXTURE=/opt/nestlet-real-vm/legacy-control
+export NESTLET_NETWORK_HELPER=/opt/nestlet-real-vm/network-helper
+export NESTLET_OCI_HELPER=/opt/nestlet-real-vm/nestlet-oci-prepare
+export NESTLET_FOREGROUND_AGENT=/opt/nestlet-real-vm/nestlet-agent
+export NESTLET_CLI_SMOKE_SHELL=/opt/nestlet-real-vm/busybox
+NESTLET_REAL_VM_DIAGNOSTICS=/absolute/new/empty/dir bash scripts/real-vm-tests.sh
+```
+
+The diagnostics directory (a fresh temporary one if unset; it must be empty) receives `environment.txt` (revision, host, QEMU versions, fixture manifest and helper digests), `build.log`, one `<case>.log` per case and `summary.txt` with the tested revision and each case's outcome.
+
+### Prerequisites checked
+
+Linux x86-64; a readable and writable `/dev/kvm`; `rustup` with Rust 1.99.1 and the locked dependencies already fetched (`cargo fetch --locked`; cases run `--offline`); protoc 36.2 (`PROTOC` or `PATH`; `scripts/ci-tools.sh protoc` installs it with a checked hash); `qemu-system-x86_64`, `qemu-img`, `git`, `sha256sum`, `unshare`, `mount`, `ip`, `timeout`, `pgrep`, `pkill`, `gcc` with static libc, `tar`, `jq`, `mkfs.ext4` and `debugfs`; and unprivileged user, network and mount namespaces (on Ubuntu 24.04 `kernel.apparmor_restrict_unprivileged_userns` must allow them). Each fixture directory must hold regular files `bzImage`, `initramfs.cpio.gz`, `base.qcow2` and a `SHA256SUMS` that verifies, with the kernel and base disk equal to the pinned hashes below. QEMU, `qemu-img` and the Go and OCI helper toolchains are not pinned; the versions in use are recorded in `environment.txt`.
+
+### Fixture provenance and preparation
+
+Prepare all inputs once, offline from this repository's revision, on a trusted build host (not the runner's job), then copy them to `/opt/nestlet-real-vm` owned by root and read-only to the job user. Each artifact below must be rebuilt, never downloaded as a binary.
+
+| Input | Provenance and preparation | Pinned check |
+| --- | --- | --- |
+| `readiness` | [Readiness fixture](../../crates/nestlet-runtime/tests/fixtures/guest/README.md): Linux 6.12.63 tarball, signature and kernel.org key, built with `guest/build.sh` | `bzImage` `08450c2a…cc4cba`, `base.qcow2` `a8689625…c15c` (checked by the script) |
+| `control` | [Control fixture recipe](../../crates/nestlet-runtime/tests/fixtures/control/README.md), pinned builder image, Rust, protoc and cpio, on top of `readiness` | same kernel and disk; manifest verified. The initramfs changes with the agent source, so it is identified by the manifest digest in `environment.txt`, not a pin |
+| `network-control` | `control` plus the Go helper, via `control/build-network.sh` as documented there | same kernel and disk; manifest verified |
+| `network-helper` | `network.go` built with the pinned `golang:1.26-bookworm` image (`sha256:dc40a13b…c98fc0`), the same file added to `network-control` | recorded in `environment.txt`; the Go build is not claimed reproducible |
+| `nestlet-oci-prepare` | `RUSTFLAGS='-C target-feature=+crt-static' cargo build --locked --offline --release --target x86_64-unknown-linux-gnu -p nestlet-images --bin nestlet-oci-prepare` in the pinned build environment, see [the runtime guide](../runtime/README.md#build-and-verify-the-preparation-helper) | recorded in `environment.txt` |
+| `nestlet-agent` | the static agent from the control recipe | SHA-256 `103c511d…609e`, checked by the script; a deliberate agent change must update this pin and `control/build.sh` together |
+| `legacy-control` | pre-v3 control fixture: build the control recipe at commit `ac4cdd0200e802c010eefb6cbae6e204541b367e` (the parent of `0a794f6`, which introduced control v3) | initramfs `13c0fb1a…d238`, checked by the script. Reproduction at that commit was not repeated for this change |
+| `busybox` | trusted static BusyBox with the `sh`, `nslookup` and `wget` applets | applets checked by the script; digest recorded in `environment.txt`. No source or digest is pinned yet |
+
+The full hashes are in the fixture READMEs and `scripts/real-vm-tests.sh`. A matching checksum identifies bytes; it is not an audit of them. The script does not download fixtures, pull images or use mocks.
+
+### Runner isolation and permissions
+
+The tests create user, network and mount namespaces, listen on host ports 38191 and 38192, run guests that may reach host and LAN services (`--network`) and execute fixtures and helpers supplied by the operator. Use a dedicated, single-purpose, **ephemeral** (`--ephemeral`) Linux x86-64 runner VM or host with KVM, no credentials, no access to internal networks or other runners, and the fixtures baked into its image. Do not share it with other repositories or jobs, or reuse a persistent machine across runs: the script's cleanup is verification, not the isolation boundary. Register it with the labels `self-hosted`, `linux`, `x64` and `nestlet-real-vm`, in a runner group restricted to this repository **and** to the workflow `.github/workflows/real-vm.yml@refs/heads/main`.
+
+The workflow is dispatched manually only, with no inputs, and requests `contents: read`. Its guards (`ref == refs/heads/main`, a protected branch, an ancestry check against `origin/main`, a GitHub-hosted job that must pass before the dedicated runner is used) live in the workflow file, which a branch can edit when dispatching it. The restriction of the runner group to the main-ref workflow, and an `environment` named `real-vm` limited to the `main` branch with required reviewers, are therefore mandatory operator settings; they cannot be checked from this repository. The job never checks out a pull request, uses `persist-credentials: false` and keeps diagnostics for 14 days as an artifact named `real-vm-diagnostics-<run>-<attempt>`. The job timeout is 100 minutes; the runner's cargo and Rust installations are fetched at run time, so the job needs access to crates.io, static.rust-lang.org and github.com for protoc.
+
+### Coverage and what is not claimed
+
+When a run succeeds, `summary.txt` states the tested revision, the seven cases above and their outcomes. It covers only Linux x86-64 with QEMU/KVM, the fixtures listed and `-cpu host` on that runner. It does not show behavior on other hosts, accelerators or guests, isolation or security guarantees, or the unpinned QEMU, Go and BusyBox contents. `scripts/test-real-vm-tests.sh` checks the entry point's prerequisite, failure, skip, timeout and cleanup handling with simulated tools; it needs no KVM and is not real-VM coverage. Its `NESTLET_REAL_VM_KVM_DEVICE` and `NESTLET_REAL_VM_PIN_*` variables exist only for it: do not set them on the runner.
