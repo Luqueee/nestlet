@@ -10,6 +10,12 @@ use nestlet_images::GuestArch;
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, openat, renameat_with};
 use sha2::{Digest, Sha256};
 
+#[cfg(target_os = "linux")]
+mod verity;
+/// Where fs-verity does not exist, no cached disk is sealed and every reuse
+/// verifies the whole disk by hash.
+#[cfg(not(target_os = "linux"))]
+#[path = "cache/no_verity.rs"]
 mod verity;
 
 pub(super) struct CacheEntry {

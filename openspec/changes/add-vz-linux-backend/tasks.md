@@ -20,9 +20,9 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 4. macOS host portability
 
-- [ ] 4.1 Replace `/proc/self/fd` enumeration in `nestlet-images/src/input.rs` and the `/proc/sys/kernel/random/uuid` read in `cli.rs` with portable equivalents; keep Linux behavior and tests.
-- [ ] 4.2 Make no-clobber publication and fs-verity target-aware in `materialize.rs` and `guest_oci/cache`: Linux unchanged; macOS uses an exclusive rename and treats fs-verity as unavailable (whole-disk hash on reuse). Verify with the existing concurrent-publication and damaged-entry tests, plus a test that forces the no-verity path on Linux.
-- [ ] 4.3 Check the workspace compiles for `aarch64-apple-darwin` (`cargo check --target`, installing the target if the toolchain allows). If the target cannot be installed or a crate needs the macOS SDK, record that exact limit; do not claim a macOS build.
+- [x] 4.1 Replace `/proc/self/fd` enumeration in `nestlet-images/src/input.rs` and the `/proc/sys/kernel/random/uuid` read in `cli.rs` with portable equivalents; keep Linux behavior and tests.
+- [x] 4.2 Make no-clobber publication and fs-verity target-aware in `materialize.rs` and `guest_oci/cache`: Linux unchanged; macOS uses an exclusive rename and treats fs-verity as unavailable (whole-disk hash on reuse). Verify with the existing concurrent-publication and damaged-entry tests, plus a test that forces the no-verity path on Linux.
+- [x] 4.3 Check the workspace compiles for `aarch64-apple-darwin` (`cargo check --target`, installing the target if the toolchain allows). If the target cannot be installed or a crate needs the macOS SDK, record that exact limit; do not claim a macOS build. Result: `cargo zigbuild --workspace --exclude nestlet-agent --target aarch64-apple-darwin` (library and binaries, zig 0.17.1 from PyPI `ziglang`, no macOS SDK) compiles and links. Not covered: `nestlet-agent` (guest-only; Linux `libc` interfaces) and `--all-targets` (the materialization and real-CLI tests use Linux-only APIs); nothing was run on macOS.
 
 ## 5. Helper and guest fixtures
 

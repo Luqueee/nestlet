@@ -1,12 +1,11 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
-    os::fd::AsRawFd,
     path::Path,
 };
 
 use super::{OciError, dir, file, io_error};
-use rustix::fs::{Mode, OFlags, open};
+use rustix::fs::{Dir, Mode, OFlags, open};
 
 /// Bounds host-side transfer independently from guest materialization limits.
 #[derive(Clone, Copy, Debug)]
@@ -81,15 +80,17 @@ pub fn stage(layout: &Path, destination: &Path, limits: InputLimits) -> Result<u
             limits.bytes,
         )?;
     }
-    let entries = fs::read_dir(format!("/proc/self/fd/{}", blobs.as_raw_fd()))
-        .map_err(|e| io_error("list OCI blobs", e))?;
+    // List through the already opened directory, not through its path.
+    let entries = Dir::read_from(&blobs).map_err(|e| io_error("list OCI blobs", e))?;
     let mut count = 0usize;
     for entry in entries {
         let entry = entry.map_err(|e| io_error("list OCI blobs", e))?;
-        let name = entry.file_name();
-        let name = name
-            .to_str()
-            .ok_or_else(|| io_error("blob name", io::Error::other("non-UTF-8 blob name")))?;
+        let name = entry.file_name().to_bytes();
+        if matches!(name, b"." | b"..") {
+            continue;
+        }
+        let name = std::str::from_utf8(name)
+            .map_err(|_| io_error("blob name", io::Error::other("non-UTF-8 blob name")))?;
         if name.len() != 64
             || !name
                 .bytes()

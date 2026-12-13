@@ -125,7 +125,7 @@ fn combine(primary: Result<(), String>, cleanup: Result<(), String>) -> Result<(
     }
 }
 
-fn main() -> io::Result<()> {
+pub(crate) fn main() -> io::Result<()> {
     match prepare() {
         Ok(()) => Ok(()),
         Err(error) => Err(io::Error::other(error)),
@@ -133,5 +133,5 @@ fn main() -> io::Result<()> {
 }
 
 #[cfg(test)]
-#[path = "../../tests/unit/oci_prepare.rs"]
+#[path = "../../../tests/unit/oci_prepare.rs"]
 mod tests;

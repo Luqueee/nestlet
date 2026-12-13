@@ -256,6 +256,34 @@ fn corruption_and_preexisting_entries_are_never_replaced() {
     fs::set_permissions(disk.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+/// What every host without fs-verity does, forced here where the kernel has it.
+#[cfg(target_os = "linux")]
+#[test]
+fn without_fs_verity_entries_are_hash_verified_and_damage_is_never_repaired() {
+    let _no_verity = verity::disabled::Guard::new();
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let cache = entry(temp.path(), &base, "manifest", Default::default());
+    let disk = cache.publish(staged(&cache, b"disk").path()).unwrap();
+    let record = fs::read_to_string(disk.with_file_name("checksum")).unwrap();
+    assert!(record.starts_with("sha256-v1:"), "{record}");
+    assert_eq!(cache.lookup().unwrap().as_deref(), Some(disk.as_path()));
+
+    // The disk is writable only through its permissions: damage it and every
+    // later lookup and publication refuses, leaving the entry as damaged.
+    fs::set_permissions(&disk, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&disk, b"damaged").unwrap();
+    fs::set_permissions(&disk, fs::Permissions::from_mode(0o444)).unwrap();
+    for _ in 0..2 {
+        assert!(cache.lookup().is_err());
+    }
+    let other = staged(&cache, b"replacement");
+    assert!(cache.publish(other.path()).is_err());
+    assert_eq!(fs::read(&disk).unwrap(), b"damaged");
+    fs::set_permissions(disk.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 #[test]
 fn keys_include_manifest_limits_and_base_content() {
     let temp = tempfile::tempdir().unwrap();
