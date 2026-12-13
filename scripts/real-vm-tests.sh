@@ -15,7 +15,7 @@ pin_kernel=${NESTLET_REAL_VM_PIN_KERNEL:-08450c2a4dfd0fb752ad917b56d0c49b9a7f5b3
 pin_disk=${NESTLET_REAL_VM_PIN_DISK:-a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c}
 pin_legacy=${NESTLET_REAL_VM_PIN_LEGACY_INITRAMFS:-b0baa3f5261caabe75cc73d9384ff946275b43cefeaa7094d53d73760c93290e}
 # Same pin as control/build.sh: a changed agent source needs a deliberate update of both.
-pin_agent=${NESTLET_REAL_VM_PIN_AGENT:-9c0ba1635cb8dea46b715e493cde13a95470976ffc0b43c51c7f187420f3e6e5}
+pin_agent=${NESTLET_REAL_VM_PIN_AGENT:-13d8b22258be05187701eb2995025bec63cf9d6cef6f712e7ab89aefc68941cb}
 
 diag=${NESTLET_REAL_VM_DIAGNOSTICS:-$(mktemp -d)}
 mkdir -p -- "$diag"
