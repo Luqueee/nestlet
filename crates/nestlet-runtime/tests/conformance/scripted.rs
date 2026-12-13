@@ -11,8 +11,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use nestlet_runtime::{
-    Backend, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec, Platform,
-    UserNetwork,
+    Backend, BootKind, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec,
+    Platform, UserNetwork,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -58,7 +58,8 @@ impl Backend for ScriptedBackend {
     fn capabilities(&self) -> Capabilities<'_> {
         Capabilities {
             platforms: &[Platform::LINUX_AARCH64],
-            console: "hvc0",
+            boots: &[BootKind::Direct],
+            console: Some("hvc0"),
             user_network: Some(UserNetwork {
                 dns: Ipv4Addr::new(192, 0, 2, 53),
                 host_forwards: false,

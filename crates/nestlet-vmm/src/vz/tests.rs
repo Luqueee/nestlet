@@ -1,5 +1,5 @@
 use super::*;
-use crate::{DirectBoot, DiskAttach, DiskRole, MachineResources};
+use crate::{Boot, DirectBoot, DiskAttach, DiskRole, MacOsBoot, MachineResources};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
@@ -65,11 +65,11 @@ fn spec<'a>(cmdline: &'a str, disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
             cpus: 2,
             memory_mib: 512,
         },
-        boot: DirectBoot {
+        boot: Boot::Direct(DirectBoot {
             kernel: Path::new("/k/Image"),
             initramfs: Path::new("/k/initramfs"),
             cmdline,
-        },
+        }),
         disks,
         network: None,
     }
@@ -91,7 +91,8 @@ fn vz_declares_linux_aarch64_a_hypervisor_console_and_no_network() {
     let backend = VzBackend::new("helper".into());
     let caps = backend.capabilities();
     assert_eq!(caps.platforms, &[Platform::LINUX_AARCH64]);
-    assert_eq!(caps.console, "hvc0");
+    assert_eq!(caps.console, Some("hvc0"));
+    assert_eq!(caps.boots, &[BootKind::Direct]);
     assert!(caps.user_network.is_none());
     assert_eq!(backend.name(), "vz");
     assert_eq!(backend.disks().overlay_format(), DiskFormat::Raw);
@@ -416,4 +417,26 @@ fn on_macos_clonefile_makes_independent_clones_and_never_overwrites() {
     fs::remove_file(&first).unwrap();
     fs::remove_file(&base).unwrap();
     assert_eq!(fs::read(&standalone).unwrap(), b"changed");
+}
+
+#[test]
+fn a_macos_boot_description_is_refused_before_any_process_starts() {
+    let disks = [disk("/d/root.raw", false)];
+    let mut machine = spec("", &disks);
+    machine.platform = Platform::MACOS_AARCH64;
+    machine.boot = Boot::MacOs(MacOsBoot {
+        hardware_model: Path::new("/b/hardware-model.bin"),
+        auxiliary_storage: Path::new("/i/auxiliary.bin"),
+        machine_identifier: Path::new("/i/machine-id.bin"),
+    });
+    let error = argv::helper_args(&machine, Path::new("/run/control.sock")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("vz") && error.to_string().contains("macOS"));
+
+    let backend = VzBackend::new("/nonexistent/helper".into());
+    let error = backend
+        .launch(&machine, Path::new("/run/control.sock"))
+        .map(|_| ())
+        .unwrap_err();
+    assert!(error.to_string().contains("macOS bundle boot"), "{error}");
 }

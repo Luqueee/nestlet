@@ -16,6 +16,7 @@ pub mod vz;
 #[non_exhaustive]
 pub enum Os {
     Linux,
+    MacOs,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,12 +41,25 @@ impl Platform {
         os: Os::Linux,
         arch: Arch::Aarch64,
     };
+    pub const MACOS_AARCH64: Self = Self {
+        os: Os::MacOs,
+        arch: Arch::Aarch64,
+    };
+
+    /// The way a machine of this platform is booted.
+    pub fn boot_kind(self) -> BootKind {
+        match self.os {
+            Os::Linux => BootKind::Direct,
+            Os::MacOs => BootKind::MacOs,
+        }
+    }
 }
 
 impl fmt::Display for Platform {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let os = match self.os {
             Os::Linux => "linux",
+            Os::MacOs => "macos",
         };
         let arch = match self.arch {
             Arch::X86_64 => "x86_64",
@@ -85,8 +99,11 @@ impl MachineResources {
 #[derive(Clone, Copy, Debug)]
 pub struct Capabilities<'a> {
     pub platforms: &'a [Platform],
-    /// Linux console device the guest kernel is told to use (`console=<name>`).
-    pub console: &'static str,
+    /// Boot descriptions the backend can launch.
+    pub boots: &'a [BootKind],
+    /// Linux console device the guest kernel is told to use (`console=<name>`);
+    /// `None` for a backend whose guests have no kernel command line.
+    pub console: Option<&'static str>,
     pub user_network: Option<UserNetwork>,
 }
 
@@ -115,16 +132,70 @@ pub struct TcpForward {
 pub struct MachineSpec<'a> {
     pub platform: Platform,
     pub resources: MachineResources,
-    pub boot: DirectBoot<'a>,
+    pub boot: Boot<'a>,
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+}
+
+/// How a machine starts, one description per guest kind.
+pub enum Boot<'a> {
+    Direct(DirectBoot<'a>),
+    MacOs(MacOsBoot<'a>),
+}
+
+impl Boot<'_> {
+    pub fn kind(&self) -> BootKind {
+        match self {
+            Boot::Direct(_) => BootKind::Direct,
+            Boot::MacOs(_) => BootKind::MacOs,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BootKind {
+    /// A Linux kernel and initramfs started directly with a command line.
+    Direct,
+    /// A macOS guest started from its installed disk and platform files.
+    MacOs,
+}
+
+impl fmt::Display for BootKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            BootKind::Direct => "direct Linux boot",
+            BootKind::MacOs => "macOS bundle boot",
+        })
+    }
 }
 
 pub struct DirectBoot<'a> {
     pub kernel: &'a Path,
     pub initramfs: &'a Path,
     pub cmdline: &'a str,
+}
+
+/// Per-instance files of a macOS guest; its disk is the root entry of
+/// [`MachineSpec::disks`].
+pub struct MacOsBoot<'a> {
+    pub hardware_model: &'a Path,
+    pub auxiliary_storage: &'a Path,
+    pub machine_identifier: &'a Path,
+}
+
+impl<'a> Boot<'a> {
+    /// The direct boot description, or the error every backend that cannot launch
+    /// another kind reports.
+    pub fn direct(&self, backend: &str) -> io::Result<&DirectBoot<'a>> {
+        match self {
+            Boot::Direct(direct) => Ok(direct),
+            other => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("backend {backend} does not support {}", other.kind()),
+            )),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

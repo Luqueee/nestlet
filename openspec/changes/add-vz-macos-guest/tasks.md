@@ -11,9 +11,9 @@
 
 ## 2. Platform model and wire
 
-- [ ] 2.1 Add `Os::MacOs`, `Platform::MACOS_AARCH64`, the `Boot` enum and optional `Capabilities::console` in `nestlet-vmm`; migrate QEMU and VZ-Linux and verify `cargo test -p nestlet-vmm` including the unchanged QEMU argv tests
-- [ ] 2.2 Add `OS_MACOS` to the protocol `Os` enum and map it in the runtime's negotiation; verify negotiation tests for macOS accepted, mismatched platform rejected and unknown OS rejected
-- [ ] 2.3 Reject unsupported boot kinds before any resource exists in both backends and the test backend; verify unit tests for QEMU+macOS boot and VZ-macOS+Linux boot leave no instance directory
+- [x] 2.1 Add `Os::MacOs`, `Platform::MACOS_AARCH64`, the `Boot` enum and optional `Capabilities::console` in `nestlet-vmm`; migrate QEMU and VZ-Linux and verify `cargo test -p nestlet-vmm` including the unchanged QEMU argv tests
+- [x] 2.2 Add `OS_MACOS` to the protocol `Os` enum and map it in the runtime's negotiation; verify negotiation tests for macOS accepted, mismatched platform rejected and unknown OS rejected
+- [x] 2.3 Reject unsupported boot kinds before any resource exists in both backends and the test backend; verify unit tests for QEMU+macOS boot and VZ-macOS+Linux boot leave no instance directory
 
 ## 3. Bundle and instance preparation
 

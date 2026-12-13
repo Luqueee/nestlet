@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use crate::diagnostics::Diagnostics;
 use crate::{
-    Backend, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec, Platform,
+    Backend, BootKind, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec,
+    Platform,
 };
 
 /// Backend that starts one `nestlet-vz-helper` process per machine.
@@ -58,7 +59,8 @@ impl Backend for VzBackend {
     fn capabilities(&self) -> Capabilities<'_> {
         Capabilities {
             platforms: &[Platform::LINUX_AARCH64],
-            console: "hvc0",
+            boots: &[BootKind::Direct],
+            console: Some("hvc0"),
             user_network: None,
         }
     }

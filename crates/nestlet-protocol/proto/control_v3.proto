@@ -21,6 +21,7 @@ message Platform {
 enum Os {
   OS_UNSPECIFIED = 0;
   OS_LINUX = 1;
+  OS_MACOS = 2;
 }
 enum Arch {
   ARCH_UNSPECIFIED = 0;

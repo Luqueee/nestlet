@@ -27,10 +27,11 @@ pub(super) fn helper_args(
     spec: &MachineSpec<'_>,
     control_socket: &Path,
 ) -> io::Result<Vec<OsString>> {
+    let boot = spec.boot.direct("vz")?;
     let mut args = Vec::new();
-    flag(&mut args, "--kernel", spec.boot.kernel.as_os_str());
-    flag(&mut args, "--initramfs", spec.boot.initramfs.as_os_str());
-    flag(&mut args, "--cmdline", spec.boot.cmdline);
+    flag(&mut args, "--kernel", boot.kernel.as_os_str());
+    flag(&mut args, "--initramfs", boot.initramfs.as_os_str());
+    flag(&mut args, "--cmdline", boot.cmdline);
     flag(&mut args, "--cpus", spec.resources.cpus.to_string());
     flag(
         &mut args,

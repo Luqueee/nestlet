@@ -13,6 +13,7 @@ pub(crate) struct AlternateBackend {
     disks: crate::QemuBackend,
     fail_launch: bool,
     pub(crate) platforms: &'static [crate::Platform],
+    pub(crate) boots: &'static [crate::BootKind],
     launch_directory: std::sync::Mutex<Option<PathBuf>>,
     launch_cmdline: std::sync::Mutex<Option<String>>,
 }
@@ -23,6 +24,7 @@ impl AlternateBackend {
             disks,
             fail_launch,
             platforms: &[crate::Platform::LINUX_AARCH64],
+            boots: &[crate::BootKind::Direct],
             launch_directory: std::sync::Mutex::new(None),
             launch_cmdline: std::sync::Mutex::new(None),
         }
@@ -37,7 +39,8 @@ impl crate::Backend for AlternateBackend {
     fn capabilities(&self) -> crate::Capabilities<'_> {
         crate::Capabilities {
             platforms: self.platforms,
-            console: "hvc0",
+            boots: self.boots,
+            console: Some("hvc0"),
             user_network: Some(crate::UserNetwork {
                 dns: "192.0.2.53".parse().unwrap(),
                 host_forwards: false,
@@ -54,7 +57,8 @@ impl crate::Backend for AlternateBackend {
         spec: &crate::MachineSpec<'_>,
         socket: &std::path::Path,
     ) -> std::io::Result<Box<dyn crate::Machine>> {
-        *self.launch_cmdline.lock().unwrap() = Some(spec.boot.cmdline.to_owned());
+        *self.launch_cmdline.lock().unwrap() =
+            Some(spec.boot.direct("alternate")?.cmdline.to_owned());
         *self.launch_directory.lock().unwrap() = socket.parent().map(std::path::Path::to_owned);
         if self.fail_launch {
             return Err(std::io::Error::other("deliberate launch failure"));
@@ -123,6 +127,83 @@ fn alternate_backend_rejects_unsupported_inputs_before_preparation() {
     });
     let error = Workspace::start(config).unwrap_err();
     assert!(error.cause.contains("alternate") && error.cause.contains("forwards"));
+    assert!(error.preparation.is_none() && error.pending.is_none());
+}
+
+#[test]
+fn a_boot_kind_the_backend_does_not_declare_is_refused_before_preparation() {
+    let fixture = Fixture::new("ready");
+    for (boots, expected) in [
+        (
+            &[crate::BootKind::Direct][..],
+            "does not support macOS bundle boot",
+        ),
+        (
+            &[crate::BootKind::Direct, crate::BootKind::MacOs][..],
+            "cannot name a macOS bundle yet",
+        ),
+    ] {
+        let mut backend = AlternateBackend::new(
+            crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img")),
+            false,
+        );
+        backend.platforms = &[crate::Platform::MACOS_AARCH64];
+        backend.boots = boots;
+        let backend = std::sync::Arc::new(backend);
+        let mut config = fixture.config();
+        config.backend = backend.clone();
+        config.platform = crate::Platform::MACOS_AARCH64;
+        config.base_image = fixture.0.join("missing");
+        let error = Workspace::start(config).unwrap_err();
+        assert!(
+            error.cause.contains("alternate") && error.cause.contains(expected),
+            "{}",
+            error.cause
+        );
+        assert!(error.preparation.is_none() && error.pending.is_none());
+        assert!(backend.launch_directory.lock().unwrap().is_none());
+    }
+}
+
+#[test]
+fn a_direct_boot_backend_without_a_console_is_refused_before_preparation() {
+    #[derive(Debug)]
+    struct NoConsole(AlternateBackend);
+    impl crate::Backend for NoConsole {
+        fn name(&self) -> &str {
+            "no-console"
+        }
+        fn capabilities(&self) -> crate::Capabilities<'_> {
+            crate::Capabilities {
+                console: None,
+                ..self.0.capabilities()
+            }
+        }
+        fn disks(&self) -> &dyn crate::DiskStore {
+            self.0.disks()
+        }
+        fn launch(
+            &self,
+            spec: &crate::MachineSpec<'_>,
+            socket: &std::path::Path,
+        ) -> std::io::Result<Box<dyn crate::Machine>> {
+            self.0.launch(spec, socket)
+        }
+    }
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.backend = std::sync::Arc::new(NoConsole(AlternateBackend::new(
+        crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img")),
+        false,
+    )));
+    config.platform = crate::Platform::LINUX_AARCH64;
+    config.base_image = fixture.0.join("missing");
+    let error = Workspace::start(config).unwrap_err();
+    assert!(
+        error.cause.contains("declares no console"),
+        "{}",
+        error.cause
+    );
     assert!(error.preparation.is_none() && error.pending.is_none());
 }
 

@@ -22,7 +22,8 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     OsString::from_vec(bytes)
 }
 
-fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command {
+fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Command> {
+    let boot = spec.boot.direct("QEMU")?;
     let mut command = Command::new(executable);
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
@@ -49,10 +50,10 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command 
     }
     command
         .arg("-kernel")
-        .arg(spec.boot.kernel)
+        .arg(boot.kernel)
         .arg("-initrd")
-        .arg(spec.boot.initramfs)
-        .args(["-append", spec.boot.cmdline]);
+        .arg(boot.initramfs)
+        .args(["-append", boot.cmdline]);
     for disk in spec.disks {
         let suffix = match (disk.format, disk.read_only) {
             (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
@@ -72,7 +73,7 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command 
             "-device",
             "virtserialport,chardev=control,name=nestlet.control",
         ]);
-    command
+    Ok(command)
 }
 
 pub(super) fn launch(
@@ -80,6 +81,7 @@ pub(super) fn launch(
     spec: &MachineSpec<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
+    let mut command = command(executable, spec, socket)?;
     let (reader, writer) = UnixStream::pair()?;
     let stderr = Diagnostics::start(reader)?;
     let (network, stdout) = if spec.network.is_some() {
@@ -91,7 +93,7 @@ pub(super) fn launch(
     } else {
         (None, Stdio::null())
     };
-    let child = command(executable, spec, socket)
+    let child = command
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::from(OwnedFd::from(writer)))

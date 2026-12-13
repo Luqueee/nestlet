@@ -196,6 +196,36 @@ fn negotiation_rejects_legacy_version_and_platform_mismatches() {
 }
 
 #[test]
+fn a_macos_guest_negotiates_its_platform_and_only_what_it_advertises() {
+    let mut stub = Stub::default();
+    let response = stub.negotiation.as_mut().unwrap();
+    response.platform = Some(v3::Platform {
+        os: v3::Os::Macos as i32,
+        arch: v3::Arch::Arm64 as i32,
+    });
+    response.capabilities.clear();
+    let (host, server) = TestServer::launch(stub);
+    let mut control = super::GuestControl::spawn(host, Platform::MACOS_AARCH64, None).unwrap();
+    control.wait_ready(WAIT).unwrap();
+    assert_eq!(server.stub.negotiations.load(Ordering::SeqCst), 1);
+    assert_eq!(server.stub.configured.load(Ordering::SeqCst), 0);
+    control.stop(WAIT).unwrap();
+
+    // The same guest is refused by a workspace that expects another platform.
+    let mut stub = Stub::default();
+    stub.negotiation.as_mut().unwrap().platform = Some(v3::Platform {
+        os: v3::Os::Macos as i32,
+        arch: v3::Arch::Arm64 as i32,
+    });
+    let (host, _server) = TestServer::launch(stub);
+    let mut control = super::GuestControl::spawn(host, Platform::LINUX_AARCH64, None).unwrap();
+    let error = control.wait_ready(WAIT).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("platform mismatch"), "{error}");
+    control.stop(WAIT).unwrap();
+}
+
+#[test]
 fn dns_initialization_gates_control_and_is_not_repeated_for_foreground() {
     for mode in 0..=4 {
         let mut stub = Stub::default();

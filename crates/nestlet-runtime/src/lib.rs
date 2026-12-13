@@ -24,9 +24,9 @@ pub use lifecycle::{ProxyConfig, StartError, Workspace, WorkspaceConfig};
 pub use nestlet_vmm::qemu::QemuBackend;
 pub use nestlet_vmm::vz::VzBackend;
 pub use nestlet_vmm::{
-    Arch, Backend, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, DiskStore,
-    ImageError, Machine, MachineResources, MachineSpec, NetworkConfig, Os, Platform, TcpForward,
-    UserNetwork,
+    Arch, Backend, Boot, BootKind, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole,
+    DiskStore, ImageError, MacOsBoot, Machine, MachineResources, MachineSpec, NetworkConfig, Os,
+    Platform, TcpForward, UserNetwork,
 };
 pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
