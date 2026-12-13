@@ -78,7 +78,7 @@ The `workspace-linux` probe checks loopback, the four device nodes and restricte
 
 This fixture speaks guest control v3. To verify incompatibility, set
 `NESTLET_CONTROL_SMOKE_FIXTURE` to the verified pre-v3 fixture (initramfs
-SHA-256 `13c0fb1a5268137fd3417e7c2416947c6bac12703a88332646e805378d40b238`),
+SHA-256 `b0baa3f5261caabe75cc73d9384ff946275b43cefeaa7094d53d73760c93290e`),
 not the new fixture, and run:
 
 ```sh
