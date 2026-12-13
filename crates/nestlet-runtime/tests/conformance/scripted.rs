@@ -58,6 +58,7 @@ impl Backend for ScriptedBackend {
     fn capabilities(&self) -> Capabilities<'_> {
         Capabilities {
             platforms: &[Platform::LINUX_AARCH64],
+            console: "hvc0",
             user_network: Some(UserNetwork {
                 dns: Ipv4Addr::new(192, 0, 2, 53),
                 host_forwards: false,

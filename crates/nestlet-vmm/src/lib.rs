@@ -82,6 +82,8 @@ impl MachineResources {
 #[derive(Clone, Copy, Debug)]
 pub struct Capabilities<'a> {
     pub platforms: &'a [Platform],
+    /// Linux console device the guest kernel is told to use (`console=<name>`).
+    pub console: &'static str,
     pub user_network: Option<UserNetwork>,
 }
 

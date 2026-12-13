@@ -116,11 +116,32 @@ fn requests_use_the_documented_defaults() {
     );
     assert_eq!(request.execution_timeout, Duration::from_secs(600));
     let config = host.workspace_config();
+    assert_eq!(config.platform, Platform::LINUX_X86_64);
     assert_eq!(config.kernel, fixture.path("kernel"));
     assert_eq!(config.base_image, fixture.path("boot.qcow2"));
     assert!(config.network.is_none() && config.proxy.is_none());
     assert_eq!(config.startup_timeout, Duration::from_secs(60));
     assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
+}
+
+#[test]
+fn the_guest_platform_is_the_one_the_backend_declares() {
+    let mut backend = crate::lifecycle_tests::AlternateBackend::new(
+        QemuBackend::new("/bin/true".into(), "/bin/true".into()),
+        false,
+    );
+    assert_eq!(guest_platform(&backend).unwrap(), Platform::LINUX_AARCH64);
+
+    for platforms in [
+        &[][..],
+        &[Platform::LINUX_X86_64, Platform::LINUX_AARCH64][..],
+    ] {
+        backend.platforms = platforms;
+        let error = guest_platform(&backend).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("alternate"));
+        assert!(error.to_string().contains("exactly one"));
+    }
 }
 
 fn image(config: serde_json::Value) -> PreparedImage {

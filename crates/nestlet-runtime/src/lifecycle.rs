@@ -146,6 +146,7 @@ impl Workspace {
         input_disk: Option<&Path>,
     ) -> Result<Self, StartError> {
         let capabilities = config.backend.capabilities();
+        let cmdline = format!("console={} panic=-1", capabilities.console);
         let invalid = |cause: String| StartError {
             cause,
             cleanup: None,
@@ -263,7 +264,7 @@ impl Workspace {
             boot: DirectBoot {
                 kernel: &config.kernel,
                 initramfs: &config.initramfs,
-                cmdline: "console=ttyS0 panic=-1",
+                cmdline: &cmdline,
             },
             disks: &disks,
             network: config.network.as_ref(),

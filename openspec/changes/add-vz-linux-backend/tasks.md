@@ -4,8 +4,8 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 1. Backend declares platform and console
 
-- [ ] 1.1 Inventory how the architecture policy treats non-Cargo components; create `helpers/vz/` (Swift package, not a Cargo member) and add a policy entry only if the policy demands one. Verify with `cargo run --locked -p workspace-inventory -- --json Cargo.toml architecture-policy.json`.
-- [ ] 1.2 Add `console` to `Capabilities` (QEMU `ttyS0`); build `console=<name>` in `lifecycle` from the backend; make `Host::workspace_config` take the platform from the backend and reject a backend with several platforms. Verify: existing lifecycle unit tests and the QEMU argv characterization tests pass unchanged; add a test backend with another console and platform and assert both reach the command line and the workspace config.
+- [x] 1.1 Inventory how the architecture policy treats non-Cargo components; create `helpers/vz/` (Swift package, not a Cargo member) and add a policy entry only if the policy demands one. Verify with `cargo run --locked -p workspace-inventory -- --json Cargo.toml architecture-policy.json`.
+- [x] 1.2 Add `console` to `Capabilities` (QEMU `ttyS0`); build `console=<name>` in `lifecycle` from the backend; make `Host::workspace_config` take the platform from the backend and reject a backend with several platforms. Verify: existing lifecycle unit tests and the QEMU argv characterization tests pass unchanged; add a test backend with another console and platform and assert both reach the command line and the workspace config.
 
 ## 2. Raw disks and format-derived names
 
