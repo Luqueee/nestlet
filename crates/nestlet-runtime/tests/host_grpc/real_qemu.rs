@@ -50,6 +50,7 @@ struct Launcher {
     child: Child,
     gate: PathBuf,
     runtime: PathBuf,
+    cache: PathBuf,
 }
 
 impl Drop for Launcher {
@@ -69,6 +70,12 @@ impl Drop for Launcher {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        // Cache entries are read-only directories; leave them removable with the temporary directory.
+        if let Ok(entries) = fs::read_dir(&self.cache) {
+            for entry in entries.flatten() {
+                let _ = fs::set_permissions(entry.path(), fs::Permissions::from_mode(0o700));
+            }
+        }
     }
 }
 
@@ -172,6 +179,7 @@ exec mkfs.ext4 "$@"
         child,
         gate,
         runtime,
+        cache,
     }
 }
 

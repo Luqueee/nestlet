@@ -29,6 +29,7 @@ cleanup() {
   trap - EXIT INT TERM
   [[ -z $current ]] || kill -TERM -- "-$current" 2>/dev/null || true
   pkill -KILL -f -- "$work" 2>/dev/null || true
+  chmod -R u+rwX -- "$work" 2>/dev/null || true # cache entries are read-only
   rm -rf -- "$work"
   if [[ -e $work ]]; then echo "Cleanup failed: $work remains" >&2; code=1; fi
   exit "$code"
@@ -147,6 +148,7 @@ run_case() { # name expected-conformance-rows -- command...
     reason+="${reason:+; }resources leaked: ${leaked//$'\n'/ }"
     { printf '%s\n' "$leaked"; pgrep -af -- "$work" || true; } >"$diag/$name.leaked"
     pkill -KILL -f -- "$work" 2>/dev/null || true
+    chmod -R u+rwX -- "$work" 2>/dev/null || true # cache entries are read-only
     find "$work" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
   fi
   if [[ -n $reason ]]; then
@@ -165,7 +167,7 @@ run_case readiness guest_ready_and_owned_cleanup -- \
 run_case legacy-control '' -- \
   env NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_LEGACY_CONTROL_FIXTURE" $(conformance legacy_guest_control_rejected)
 run_case guest-conformance 'guest_control guest_process_execution workspace_exec workspace_disk workspace_network_offline workspace_default_dns local_dns_http_https_and_proxy default_dns_forwarder forwarding_collision_and_isolation guest_oci_preparation consumer_api' -- \
-  env NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_NETWORK_FIXTURE" \
+  env -u NESTLET_CLI_SMOKE_SHELL NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_NETWORK_FIXTURE" \
   NESTLET_NETWORK_HELPER="$NESTLET_NETWORK_HELPER" NESTLET_OCI_HELPER="$NESTLET_OCI_HELPER" \
   bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance
 run_case host-grpc '' -- \
