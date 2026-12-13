@@ -647,7 +647,7 @@ pub(crate) fn consumer_api(harness: &Harness) {
 
     // The documented short path.
     let assets = HostAssets::new(
-        fixture.join("bzImage"),
+        harness.kernel(&fixture),
         &initramfs,
         harness.base_image(&fixture),
         &blank,

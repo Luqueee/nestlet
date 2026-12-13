@@ -1,6 +1,6 @@
 use nestlet_runtime::{
     Backend, BackendConfig, Capabilities, DiskStore, Machine, MachineResources, MachineSpec,
-    Platform, QemuBackend, WorkspaceConfig,
+    Platform, QemuBackend, VzBackend, WorkspaceConfig,
 };
 use std::env;
 use std::io;
@@ -26,12 +26,18 @@ pub(crate) fn sha256(path: &Path) -> Vec<u8> {
     output.stdout
 }
 
-struct QemuFixture {
+/// A real backend and the guest fixture it boots.
+struct RealFixture {
     host_backend: BackendConfig,
-    images: PathBuf,
+    /// `qemu-img`, to convert between raw and qcow2 disks. Backends whose disks are
+    /// raw need no conversion.
+    images: Option<PathBuf>,
+    /// File names in the fixture directory.
+    kernel: &'static str,
+    base_image: &'static str,
 }
 
-impl QemuFixture {
+impl RealFixture {
     const CAPABILITIES: &[Capability] = &[
         Capability::GuestControl,
         Capability::WorkspaceDisk,
@@ -42,24 +48,37 @@ impl QemuFixture {
 pub(crate) struct Harness {
     backend: Arc<dyn Backend>,
     platform: Platform,
-    fixture: Option<QemuFixture>,
+    fixture: Option<RealFixture>,
 }
 
 impl Harness {
     pub(crate) fn selected() -> Self {
         let host_backend = crate::registry::selected_backend();
-        let BackendConfig::Qemu { qemu, qemu_img } = &host_backend else {
-            panic!("this harness drives QEMU only")
-        };
-        let system = qemu.clone().expect("resolved QEMU executable");
-        let images = qemu_img.clone().expect("resolved QEMU image utility");
-        Self {
-            backend: Arc::new(QemuBackend::new(system, images.clone())),
-            platform: Platform::LINUX_X86_64,
-            fixture: Some(QemuFixture {
-                host_backend,
-                images,
-            }),
+        match &host_backend {
+            BackendConfig::Qemu { qemu, qemu_img } => {
+                let system = qemu.clone().expect("resolved QEMU executable");
+                let images = qemu_img.clone().expect("resolved QEMU image utility");
+                Self {
+                    backend: Arc::new(QemuBackend::new(system, images.clone())),
+                    platform: Platform::LINUX_X86_64,
+                    fixture: Some(RealFixture {
+                        images: Some(images),
+                        kernel: "bzImage",
+                        base_image: "base.qcow2",
+                        host_backend,
+                    }),
+                }
+            }
+            BackendConfig::Vz { helper } => Self {
+                backend: Arc::new(VzBackend::new(helper.clone(), executable("cp"))),
+                platform: Platform::LINUX_AARCH64,
+                fixture: Some(RealFixture {
+                    images: None,
+                    kernel: "Image",
+                    base_image: "base.raw",
+                    host_backend,
+                }),
+            },
         }
     }
 
@@ -83,7 +102,7 @@ impl Harness {
             backend: self.backend(),
             platform: self.platform(),
             resources: MachineResources::default(),
-            kernel: fixture.join("bzImage"),
+            kernel: self.kernel(fixture),
             initramfs: fixture.join("initramfs.cpio.gz"),
             base_image: self.base_image(fixture),
             network: None,
@@ -93,8 +112,12 @@ impl Harness {
         }
     }
 
+    pub(crate) fn kernel(&self, fixture: &Path) -> PathBuf {
+        fixture.join(self.fixture.as_ref().map_or("bzImage", |f| f.kernel))
+    }
+
     pub(crate) fn base_image(&self, fixture: &Path) -> PathBuf {
-        fixture.join("base.qcow2")
+        fixture.join(self.fixture.as_ref().map_or("base.qcow2", |f| f.base_image))
     }
 
     pub(crate) fn control_fixture(&self) -> PathBuf {
@@ -110,7 +133,7 @@ impl Harness {
         );
         let manifest = fixture.join("SHA256SUMS");
         for path in [
-            fixture.join("bzImage"),
+            self.kernel(&fixture),
             fixture.join("initramfs.cpio.gz"),
             self.base_image(&fixture),
             manifest.clone(),
@@ -185,7 +208,12 @@ impl Harness {
             .fixture
             .as_ref()
             .expect("requires real guest fixture tools");
-        let result = Command::new(&fixture.images)
+        let Some(images) = &fixture.images else {
+            // Raw disks are the backend's own format: nothing to convert.
+            std::fs::copy(input, output).expect("copy guest fixture disk");
+            return;
+        };
+        let result = Command::new(images)
             .args(["convert", "-f", input_format, "-O", output_format])
             .arg(input)
             .arg(output)
@@ -215,7 +243,7 @@ impl Harness {
     fn supports(&self, capability: Capability) -> bool {
         match capability {
             Capability::GuestControl | Capability::WorkspaceDisk | Capability::LinuxOci => {
-                self.fixture.is_some() && QemuFixture::CAPABILITIES.contains(&capability)
+                self.fixture.is_some() && RealFixture::CAPABILITIES.contains(&capability)
             }
             Capability::UserNetwork => self.backend.capabilities().user_network.is_some(),
             Capability::HostForwards => self
