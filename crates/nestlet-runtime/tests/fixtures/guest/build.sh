@@ -10,6 +10,9 @@ signature=$(realpath "$2")
 keyring=$(realpath "$3")
 out=$(realpath -m "$4")
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+# The guest init is compiled here, not with the host toolchain: a host libc built for a newer CPU baseline once produced
+# an init that panicked on CPUs without AVX-512. This is the image the control recipe pins; keep the two in step.
+builder=catthehacker/ubuntu@sha256:a17ca1ab0676e450e5383024da90a53521edbbcf1e85b13a4d4a20bd5663eaa9
 [ "$(uname -m)" = x86_64 ] || { echo 'x86_64 host required' >&2; exit 1; }
 printf '%s  %s\n' 9502c5ffe4b894383c97abfccf74430a84732f04ee476b9c0d87635b29df7db3 "$archive" | sha256sum -c -
 status=$(xz -dc -- "$archive" | gpgv --status-fd 1 --keyring "$keyring" "$signature" -)
@@ -34,11 +37,15 @@ make -C "$kernel" -j"$(nproc)" bzImage
 cp "$kernel/arch/x86/boot/bzImage" "$out/bzImage"
 cp "$kernel/.config" "$out/kernel.config"
 mkdir -p "$out/root/dev" "$out/root/sys"
-gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/init.c" -o "$out/root/init"
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$here:/src:ro" -v "$out/root:/out" "$builder" \
+    gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none /src/init.c -o /out/init
 touch -h -d "@$SOURCE_DATE_EPOCH" "$out/root" "$out/root/dev" "$out/root/sys" "$out/root/init"
 (cd "$out/root" && printf '.\n./dev\n./sys\n./init\n' | cpio --quiet --reproducible --owner=0:0 -o -H newc | gzip -n > "$out/initramfs.cpio.gz")
 qemu-img create -f qcow2 -o compat=1.1,lazy_refcounts=off "$out/base.qcow2" 16M
 {
+    echo "init builder image: $builder"
+    docker run --rm --network none "$builder" sh -c 'gcc --version | head -n 1; ld --version | head -n 1; ldd --version | head -n 1'
+    echo 'kernel build host toolchain:'
     gcc --version | head -n 1
     ld --version | head -n 1
     make --version | head -n 1
@@ -47,4 +54,5 @@ qemu-img create -f qcow2 -o compat=1.1,lazy_refcounts=off "$out/base.qcow2" 16M
     qemu-img --version | head -n 1
 } > "$out/tool-versions.txt"
 (cd "$out" && sha256sum bzImage initramfs.cpio.gz base.qcow2 kernel.config > SHA256SUMS)
+bash "$here/check-portable.sh" "$out"
 echo "Fixture built in $out; retain SHA256SUMS and tool-versions.txt with it."

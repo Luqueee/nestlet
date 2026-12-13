@@ -125,7 +125,7 @@ Prepare all inputs once, offline from this repository's revision, on a trusted b
 
 | Input | Provenance and preparation | Pinned check |
 | --- | --- | --- |
-| `readiness` | [Readiness fixture](../../crates/nestlet-runtime/tests/fixtures/guest/README.md): Linux 6.12.63 tarball, signature and kernel.org key, built with `guest/build.sh` | `bzImage` `08450c2a…cc4cba`, `base.qcow2` `a8689625…c15c` (checked by the script) |
+| `readiness` | [Readiness fixture](../../crates/nestlet-runtime/tests/fixtures/guest/README.md): Linux 6.12.63 tarball, signature and kernel.org key, built with `guest/build.sh`, whose `/init` is compiled in the pinned builder image and whose result must boot on the baseline `qemu64` CPU under TCG before the build succeeds (needs Docker and `qemu-system-x86_64` on the build host) | `bzImage` `08450c2a…cc4cba`, `base.qcow2` `a8689625…c15c` (checked by the script) |
 | `control` | [Control fixture recipe](../../crates/nestlet-runtime/tests/fixtures/control/README.md), pinned builder image, Rust, protoc and cpio, on top of `readiness` | same kernel and disk; manifest verified. The initramfs changes with the agent source, so it is identified by the manifest digest in `environment.txt`, not a pin |
 | `network-control` | `control` plus the Go helper, via `control/build-network.sh` as documented there | same kernel and disk; manifest verified |
 | `network-helper` | `network.go` built with the pinned `golang:1.26-bookworm` image (`sha256:dc40a13b…c98fc0`), the same file added to `network-control` | recorded in `environment.txt`; the Go build is not claimed reproducible |
