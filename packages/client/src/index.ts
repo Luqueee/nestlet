@@ -5,8 +5,6 @@ import type { NestletClient, NestletClientOptions } from './model.js';
 export type {
   HostAssets,
   HostBackend,
-  MacosWorkspaceLease,
-  MacosWorkspaceOptions,
   NestletClient,
   NestletClientOptions,
   WorkspaceLease,

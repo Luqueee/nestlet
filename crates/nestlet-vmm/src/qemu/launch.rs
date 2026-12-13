@@ -7,9 +7,9 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::{Diagnostics, QemuMachine};
-use crate::{DirectBoot, DiskFormat, MachineSpec};
+use crate::{DiskFormat, MachineSpec};
 
-pub(super) fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
+fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
     for &byte in path.as_os_str().as_bytes() {
         bytes.push(byte);
@@ -21,22 +21,7 @@ pub(super) fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     OsString::from_vec(bytes)
 }
 
-/// `-netdev user` argument with the instance's fixed TCP forwards.
-pub(super) fn user_netdev(network: &crate::NetworkConfig) -> String {
-    use std::fmt::Write;
-    let mut netdev = String::from("user,id=net0");
-    for forward in &network.forwards {
-        write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
-    }
-    netdev
-}
-
-fn command(
-    executable: &Path,
-    spec: &MachineSpec<'_>,
-    boot: &DirectBoot<'_>,
-    socket: &Path,
-) -> Command {
+fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> Command {
     let mut command = Command::new(executable);
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
@@ -45,9 +30,14 @@ fn command(
         .arg(spec.resources.cpus.to_string())
         .args(["-nodefaults", "-no-reboot", "-display", "none"]);
     if let Some(network) = spec.network {
+        use std::fmt::Write;
+        let mut netdev = String::from("user,id=net0");
+        for forward in &network.forwards {
+            write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
+        }
         command.args([
             "-netdev",
-            &user_netdev(network),
+            &netdev,
             "-device",
             "virtio-net-pci,netdev=net0",
             "-serial",
@@ -58,10 +48,10 @@ fn command(
     }
     command
         .arg("-kernel")
-        .arg(boot.kernel)
+        .arg(spec.boot.kernel)
         .arg("-initrd")
-        .arg(boot.initramfs)
-        .args(["-append", boot.cmdline]);
+        .arg(spec.boot.initramfs)
+        .args(["-append", spec.boot.cmdline]);
     for disk in spec.disks {
         let suffix = match (disk.format, disk.read_only) {
             (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
@@ -87,7 +77,6 @@ fn command(
 pub(super) fn launch(
     executable: &Path,
     spec: &MachineSpec<'_>,
-    boot: &DirectBoot<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
     let (reader, writer) = UnixStream::pair()?;
@@ -101,7 +90,7 @@ pub(super) fn launch(
     } else {
         (None, Stdio::null())
     };
-    let child = command(executable, spec, boot, socket)
+    let child = command(executable, spec, socket)
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(Stdio::from(OwnedFd::from(writer)))

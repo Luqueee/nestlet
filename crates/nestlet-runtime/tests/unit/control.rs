@@ -105,13 +105,6 @@ impl Control for Stub {
         Ok(Response::new(ReceiverStream::new(events)))
     }
 
-    async fn set_clock(
-        &self,
-        _: tonic::Request<nestlet_protocol::v3::SetClockRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v3::SetClockResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented("set_clock"))
-    }
-
     async fn stop(
         &self,
         _: Request<v3::StopRequest>,

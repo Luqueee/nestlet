@@ -7,8 +7,6 @@ service Control {
   rpc Start(StartRequest) returns (stream ProcessEvent);
   rpc Run(stream RunInput) returns (stream ProcessEvent);
   rpc Stop(StopRequest) returns (StopResponse);
-  // Sets the guest wall clock. Only guests that advertise CAPABILITY_SET_CLOCK serve it.
-  rpc SetClock(SetClockRequest) returns (SetClockResponse);
 }
 message NegotiateRequest { uint32 version = 1; }
 message NegotiateResponse {
@@ -23,7 +21,6 @@ message Platform {
 enum Os {
   OS_UNSPECIFIED = 0;
   OS_LINUX = 1;
-  OS_MACOS = 2;
 }
 enum Arch {
   ARCH_UNSPECIFIED = 0;
@@ -37,7 +34,6 @@ enum Capability {
   CAPABILITY_FOREGROUND = 3;
   CAPABILITY_GUEST_STATISTICS = 4;
   CAPABILITY_WORKSPACE_DNS = 5;
-  CAPABILITY_SET_CLOCK = 6;
 }
 message ConfigureNetworkRequest { string workspace_dns_ipv4 = 1; }
 message ConfigureNetworkResponse {}
@@ -93,8 +89,3 @@ message ProcessEvent {
 }
 message StopRequest { uint64 id = 1; }
 message StopResponse { bool confirmed = 1; }
-message SetClockRequest {
-  int64 unix_seconds = 1;
-  uint32 nanos = 2;
-}
-message SetClockResponse {}

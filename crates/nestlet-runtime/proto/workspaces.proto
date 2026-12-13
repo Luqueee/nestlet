@@ -6,12 +6,6 @@ package nestlet.host.v1;
 service Workspaces {
   // Accepts an acquisition or returns the status of an equivalent prior start.
   rpc Start(StartRequest) returns (WorkspaceStatus);
-  // Starts a macOS guest from a configured image bundle and runs one guest-root command in it.
-  // Same lifecycle as Start (lease, Inspect, Renew, Release), with no TCP endpoint: RUNNING means
-  // the guest is restored, its agent negotiated and the command started; its output is discarded
-  // and its exit is reported in `exit`. Fails with INVALID_ARGUMENT for an unknown bundle or when
-  // the host has no macOS bundles configured.
-  rpc StartMacos(StartMacosRequest) returns (WorkspaceStatus);
   rpc Inspect(WorkspaceRef) returns (WorkspaceStatus);
   rpc Renew(WorkspaceRef) returns (RenewResponse);
   // Returns the current status; only RELEASED confirms cleanup.
@@ -30,17 +24,6 @@ message StartRequest {
   map<string, string> env = 4;
   // Required TCP port in 1..65535. The host selects the loopback port.
   uint32 guest_tcp_port = 5;
-}
-
-message StartMacosRequest {
-  // Caller-generated UUID, unique within this host session.
-  string workspace_id = 1;
-  // ID from the host's configured catalog of macOS image bundles.
-  string bundle_id = 2;
-  // Executable and arguments, run as root in the guest with an empty environment plus `env`.
-  repeated string argv = 3;
-  // Values may be sensitive.
-  map<string, string> env = 4;
 }
 
 message TerminalSize {

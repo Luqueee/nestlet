@@ -219,13 +219,6 @@ impl Control for TestControl {
             rx,
         )))
     }
-    async fn set_clock(
-        &self,
-        _: tonic::Request<nestlet_protocol::v3::SetClockRequest>,
-    ) -> Result<tonic::Response<nestlet_protocol::v3::SetClockResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented("set_clock"))
-    }
-
     async fn stop(
         &self,
         request: Request<v3::StopRequest>,

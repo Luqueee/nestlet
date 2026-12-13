@@ -7,12 +7,10 @@ mod guest_oci;
 mod host;
 mod host_grpc;
 mod lifecycle;
-pub mod macos_bundle;
 mod process;
 mod readiness;
 mod resources;
 mod run;
-pub mod serial_link;
 
 #[doc(hidden)]
 pub use cli::cli;
@@ -22,12 +20,12 @@ pub use guest_oci::{
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions};
 #[doc(hidden)]
 pub use host_grpc::serve_host;
-pub use lifecycle::{MacosConfig, ProxyConfig, StartError, Workspace, WorkspaceConfig};
+pub use lifecycle::{ProxyConfig, StartError, Workspace, WorkspaceConfig};
 pub use nestlet_vmm::qemu::QemuBackend;
 pub use nestlet_vmm::{
-    Arch, Backend, Boot, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, DiskStore,
-    ImageError, Machine, MachineResources, MachineSpec, NetworkConfig, Os, Platform, RestoreBoot,
-    TcpForward, UefiBoot, UserNetwork,
+    Arch, Backend, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, DiskStore,
+    ImageError, Machine, MachineResources, MachineSpec, NetworkConfig, Os, Platform, TcpForward,
+    UserNetwork,
 };
 pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
@@ -47,7 +45,3 @@ mod lifecycle_tests;
 #[cfg(test)]
 #[path = "../tests/unit/test_support.rs"]
 mod test_support;
-
-#[cfg(test)]
-#[path = "../tests/unit/macos_lab.rs"]
-mod macos_lab;

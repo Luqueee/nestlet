@@ -83,9 +83,6 @@ pub struct Host {
     cache_dir: PathBuf,
     backend: Arc<dyn Backend>,
     mkfs_ext4: PathBuf,
-    qemu: PathBuf,
-    qemu_img: PathBuf,
-    macos: Option<(Arc<dyn Backend>, String)>,
 }
 
 impl Host {
@@ -112,50 +109,20 @@ impl Host {
             expect(item, path, |m| m.is_file(), "a regular file")?;
         }
         expect("cache directory", &cache_dir, |m| m.is_dir(), "a directory")?;
-        let BackendConfig::Qemu { qemu, qemu_img } = backend;
-        let (qemu, qemu_img) = (
-            tool("qemu-system-x86_64", qemu)?,
-            tool("qemu-img", qemu_img)?,
-        );
-        let backend: Arc<dyn Backend> = Arc::new(QemuBackend::new(qemu.clone(), qemu_img.clone()));
+        let backend: Arc<dyn Backend> = match backend {
+            BackendConfig::Qemu { qemu, qemu_img } => Arc::new(QemuBackend::new(
+                tool("qemu-system-x86_64", qemu)?,
+                tool("qemu-img", qemu_img)?,
+            )),
+        };
         Ok(Self {
             backend,
-            qemu,
-            qemu_img,
-            macos: None,
             mkfs_ext4: tool("mkfs.ext4", mkfs_ext4)?,
             kernel,
             initramfs,
             boot_image,
             blank_disk,
             cache_dir,
-        })
-    }
-
-    /// Allow [`Self::start_macos`]. Records the installed QEMU version, which bundles must match.
-    pub fn with_macos(mut self) -> io::Result<Self> {
-        let backend = QemuBackend::new(self.qemu.clone(), self.qemu_img.clone()).with_macos();
-        let version = backend.version()?;
-        self.macos = Some((Arc::new(backend), version));
-        Ok(self)
-    }
-
-    /// Restore a macOS image bundle into a ready workspace; see [`Workspace::start_macos`].
-    ///
-    /// Fails without creating anything unless [`Self::with_macos`] was called.
-    pub fn start_macos(&self, bundle: &Path) -> Result<Workspace, StartError> {
-        let (backend, qemu_version) = self.macos.as_ref().ok_or_else(|| StartError {
-            cause: "macOS is not enabled on this host".into(),
-            cleanup: None,
-            pending: None,
-            preparation: None,
-        })?;
-        Workspace::start_macos(crate::MacosConfig {
-            backend: backend.clone(),
-            bundle: bundle.to_owned(),
-            qemu_version: qemu_version.clone(),
-            startup_timeout: Duration::from_secs(60),
-            shutdown_timeout: Duration::from_secs(10),
         })
     }
 
