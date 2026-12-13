@@ -6,4 +6,4 @@
 ## 2. Wiring
 
 - [x] 2.1 Add a `client-real` pull-request job (toolchain, cache restore, build `nestlet-host`, `npm ci`, run the suite with `NESTLET_REQUIRE_REAL_HOST=1`) and make `scripts/verify.sh` build the host and set the same variables for the client gate; update `docs/development`.
-- [ ] 2.2 Run `bash scripts/test-verify.sh`, `bash scripts/verify.sh local`, strict OpenSpec validation and the new job in CI; report anything not run.
+- [x] 2.2 Run `bash scripts/test-verify.sh`, `bash scripts/verify.sh local`, strict OpenSpec validation and the new job in CI; report anything not run.

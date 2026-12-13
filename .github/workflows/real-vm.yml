@@ -1,0 +1,77 @@
+name: real-vm
+
+# Manual real QEMU/KVM verification of main on a dedicated, isolated self-hosted runner.
+# Never triggered by pull requests. The guards below live in this file, which a dispatched
+# branch could edit: the runner group must also be restricted to this workflow on refs/heads/main
+# (docs/development/README.md#real-vm-verification). No runner is currently registered, so a
+# queued run is not verification.
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: real-vm
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  guard:
+    # GitHub-hosted: nothing untrusted reaches the dedicated runner unless this passes.
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Dispatched revision is part of protected main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+
+  real-vm:
+    needs: guard
+    if: github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: [self-hosted, linux, x64, nestlet-real-vm]
+    environment: real-vm
+    timeout-minutes: 100
+    permissions:
+      contents: read
+    env:
+      NESTLET_QEMU_SMOKE_FIXTURE: /opt/nestlet-real-vm/readiness
+      NESTLET_CONTROL_SMOKE_FIXTURE: /opt/nestlet-real-vm/control
+      NESTLET_NETWORK_FIXTURE: /opt/nestlet-real-vm/network-control
+      NESTLET_LEGACY_CONTROL_FIXTURE: /opt/nestlet-real-vm/legacy-control
+      NESTLET_NETWORK_HELPER: /opt/nestlet-real-vm/network-helper
+      NESTLET_OCI_HELPER: /opt/nestlet-real-vm/nestlet-oci-prepare
+      NESTLET_FOREGROUND_AGENT: /opt/nestlet-real-vm/nestlet-agent
+      NESTLET_CLI_SMOKE_SHELL: /opt/nestlet-real-vm/busybox
+      NESTLET_REAL_VM_DIAGNOSTICS: ${{ runner.temp }}/real-vm-diagnostics
+    steps:
+      - name: Refuse anything but protected main
+        run: |
+          [[ $GITHUB_REF == refs/heads/main && $GITHUB_EVENT_NAME == workflow_dispatch ]] || { echo 'Only a manual dispatch of main is allowed' >&2; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - run: bash scripts/ci-tools.sh protoc
+      - name: Fetch locked dependencies
+        run: rustup run 1.99.1 cargo fetch --locked
+      - name: Real-VM verification
+        run: bash scripts/real-vm-tests.sh
+      - name: Keep diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-vm-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/real-vm-diagnostics
+          retention-days: 14
+          if-no-files-found: warn
