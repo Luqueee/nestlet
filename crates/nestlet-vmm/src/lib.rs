@@ -229,10 +229,42 @@ pub struct DiskAttach<'a> {
     pub read_only: bool,
 }
 
+/// Files of one macOS instance inside its directory. Its system disk is the root entry of
+/// [`MachineSpec::disks`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MacOsInstance {
+    pub disk: PathBuf,
+    pub auxiliary_storage: PathBuf,
+    /// Not created by the backend's preparation: the helper generates and writes it.
+    pub machine_identifier: PathBuf,
+}
+
 pub trait Backend: Debug + Send + Sync {
     fn name(&self) -> &str;
     fn capabilities(&self) -> Capabilities<'_>;
     fn disks(&self) -> &dyn DiskStore;
+    /// The bundle directory of a backend that runs macOS guests.
+    fn macos_bundle(&self) -> Option<&Path> {
+        None
+    }
+    /// Make the per-instance files of a macOS guest in `directory` from a verified bundle.
+    /// The bundle is only read; a failure leaves no file behind.
+    fn prepare_macos_instance(
+        &self,
+        _bundle: &macos_bundle::Bundle,
+        directory: &Path,
+    ) -> Result<MacOsInstance, ImageError> {
+        Err(ImageError {
+            stage: "prepare macOS instance",
+            path: directory.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this backend does not run macOS guests",
+            ),
+            child: None,
+            cleanup: None,
+        })
+    }
     /// Launch with prevalidated options. The guest control stream connects to the supplied socket.
     fn launch(&self, spec: &MachineSpec<'_>, control_socket: &Path)
     -> io::Result<Box<dyn Machine>>;

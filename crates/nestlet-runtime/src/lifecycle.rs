@@ -12,9 +12,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Backend, Boot, BootKind, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine,
+    Backend, Boot, BootKind, DirectBoot, DiskAttach, DiskFormat, DiskRole, MacOsBoot, Machine,
     MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
 };
+use nestlet_vmm::macos_bundle;
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
 #[derive(Clone, Default)]
@@ -53,6 +54,22 @@ pub struct WorkspaceConfig {
     /// Proxy settings offered only to processes that opt in.
     pub proxy: Option<ProxyConfig>,
     /// Deadline for each preparation and readiness stage.
+    pub startup_timeout: Duration,
+    /// Deadline for process termination and each cleanup attempt.
+    pub shutdown_timeout: Duration,
+}
+
+/// Configuration of a macOS guest workspace (see [`Workspace::start_macos`]).
+///
+/// There is no kernel, base image, network or proxy: the guest boots from the sealed
+/// bundle of `backend`, offline, and runs guest-root processes only.
+pub struct MacOsWorkspaceConfig {
+    /// A backend that runs macOS guests, such as `VzBackend::macos`.
+    pub backend: Arc<dyn Backend>,
+    /// Guest CPU and memory allocation. The framework refuses values below what the
+    /// installed macOS needs and reports its reason.
+    pub resources: MachineResources,
+    /// Deadline for preparation and readiness; the bundle verification is not bounded by it.
     pub startup_timeout: Duration,
     /// Deadline for process termination and each cleanup attempt.
     pub shutdown_timeout: Duration,
@@ -167,9 +184,21 @@ impl Workspace {
             )));
         }
         if boot_kind == BootKind::MacOs {
+            let name = config.backend.name();
+            if config.network.is_some() && capabilities.user_network.is_none() {
+                return Err(invalid(format!(
+                    "backend {name} does not support user networking"
+                )));
+            }
+            if workspace_base.is_some() || input_disk.is_some() {
+                return Err(invalid(format!(
+                    "backend {name} does not support workspace disks or OCI images for {} guests",
+                    config.platform
+                )));
+            }
             return Err(invalid(format!(
-                "backend {} supports {boot_kind}, but a workspace configuration cannot name a macOS bundle yet",
-                config.backend.name()
+                "backend {name} starts {} guests only through Workspace::start_macos",
+                config.platform
             )));
         }
         let console = capabilities.console.ok_or_else(|| {
@@ -232,7 +261,7 @@ impl Workspace {
             preparation: Some(Box::new(error)),
         })?;
         let directory = resources.directory().to_owned();
-        let mut workspace = Self {
+        let workspace = Self {
             machine: None,
             machine_stopped: false,
             control: None,
@@ -252,7 +281,7 @@ impl Workspace {
         let resources = workspace.resources.as_ref().unwrap();
         let root = resources.overlay_path();
         let format = workspace.backend.disks().overlay_format();
-        let data = resources.workspace_overlay();
+        let data = resources.workspace_overlay().map(Path::to_owned);
         let mut disks =
             Vec::with_capacity(1 + usize::from(data.is_some()) + usize::from(input_disk.is_some()));
         disks.push(DiskAttach {
@@ -261,7 +290,7 @@ impl Workspace {
             format,
             read_only: false,
         });
-        if let Some(path) = data {
+        if let Some(path) = &data {
             disks.push(DiskAttach {
                 path,
                 role: DiskRole::Workspace,
@@ -288,38 +317,142 @@ impl Workspace {
             disks: &disks,
             network: config.network.as_ref(),
         };
-        workspace.machine = Some(
-            match workspace.backend.launch(&spec, &resources.socket_path()) {
-                Ok(machine) => machine,
-                Err(error) => {
-                    let cause = format!("launch {}: {error}", workspace.backend.name());
-                    return Err(workspace.failed(cause));
-                }
-            },
-        );
+        workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
+    }
+
+    /// Launch the machine, wait for the readiness message and record the forwarded endpoints.
+    /// Any failure stops and cleans up the instance.
+    fn launch_and_wait(
+        mut self,
+        spec: &MachineSpec<'_>,
+        startup_timeout: Duration,
+        network: Option<&NetworkConfig>,
+    ) -> Result<Self, StartError> {
+        let socket = self.resources.as_ref().unwrap().socket_path();
+        self.machine = Some(match self.backend.launch(spec, &socket) {
+            Ok(machine) => machine,
+            Err(error) => {
+                let cause = format!("launch {}: {error}", self.backend.name());
+                return Err(self.failed(cause));
+            }
+        });
         let result = readiness::wait(
-            workspace.resources.as_ref().unwrap().listener().unwrap(),
-            workspace.machine.as_deref_mut().unwrap(),
-            config.startup_timeout,
-            workspace.backend.name(),
+            self.resources.as_ref().unwrap().listener().unwrap(),
+            self.machine.as_deref_mut().unwrap(),
+            startup_timeout,
+            self.backend.name(),
         );
         match result {
-            Ok(control) => workspace.control = Some(control),
+            Ok(control) => self.control = Some(control),
             Err(error) => {
-                let context = config.network.as_ref().map_or_else(String::new, |network| {
+                let context = network.map_or_else(String::new, |network| {
                     format!(
                         "; {} network forwards: {:?}",
-                        workspace.backend.name(),
+                        self.backend.name(),
                         network.forwards
                     )
                 });
-                return Err(workspace.failed(format!("readiness: {error}{context}")));
+                return Err(self.failed(format!("readiness: {error}{context}")));
             }
         }
-        if let Some(network) = config.network {
-            workspace.endpoints = network.forwards.into_iter().map(|rule| rule.host).collect();
+        if let Some(network) = network {
+            self.endpoints = network.forwards.iter().map(|rule| rule.host).collect();
         }
-        Ok(workspace)
+        Ok(self)
+    }
+
+    /// Start a macOS guest from the sealed bundle of `config.backend` and wait for the
+    /// guest readiness service.
+    ///
+    /// The bundle's manifest and every digest are verified first (a pass over the whole
+    /// disk; the time is not bounded by `startup_timeout`) and a failed check creates no
+    /// resource. The instance then gets its own clones of the disk and auxiliary storage
+    /// and its own machine identifier; the bundle is only read. Success means the Darwin
+    /// agent reached the readiness message, as in [`Self::start`]; call
+    /// [`Self::enable_control`] next. A macOS guest has no network, workspace disk or OCI
+    /// image, so none can be requested. The guest runs only guest-root processes.
+    pub fn start_macos(config: MacOsWorkspaceConfig) -> Result<Self, StartError> {
+        let capabilities = config.backend.capabilities();
+        let invalid = |cause: String| StartError {
+            cause,
+            cleanup: None,
+            pending: None,
+            preparation: None,
+        };
+        let name = config.backend.name();
+        if !capabilities.platforms.contains(&Platform::MACOS_AARCH64) {
+            return Err(invalid(format!(
+                "backend {name} does not support platform {}",
+                Platform::MACOS_AARCH64
+            )));
+        }
+        if !capabilities.boots.contains(&BootKind::MacOs) {
+            return Err(invalid(format!(
+                "backend {name} does not support {}",
+                BootKind::MacOs
+            )));
+        }
+        let bundle_directory = config
+            .backend
+            .macos_bundle()
+            .ok_or_else(|| invalid(format!("backend {name} has no macOS bundle")))?
+            .to_owned();
+        config.resources.validate().map_err(|error| {
+            invalid(format!(
+                "invalid machine resources for backend {name}: {error}"
+            ))
+        })?;
+        let bundle = macos_bundle::verify(&bundle_directory)
+            .map_err(|error| invalid(format!("verify macOS bundle: {error}")))?;
+        let resources =
+            Resources::prepare_macos(config.backend.as_ref(), &bundle, config.startup_timeout)
+                .map_err(|error| StartError {
+                    cause: format!("preparation: {error}"),
+                    cleanup: None,
+                    pending: None,
+                    preparation: Some(Box::new(error)),
+                })?;
+        let directory = resources.directory().to_owned();
+        let instance = resources
+            .macos_instance()
+            .cloned()
+            .expect("macOS preparation records its instance");
+        let workspace = Self {
+            machine: None,
+            machine_stopped: false,
+            control: None,
+            guest_control: None,
+            resources: Some(resources),
+            cleanup: None,
+            conversion: None,
+            backend: config.backend,
+            directory,
+            timeout: config.shutdown_timeout,
+            cleaned: false,
+            endpoints: Vec::new(),
+            proxy: None,
+            platform: Platform::MACOS_AARCH64,
+            initialize_dns: None,
+        };
+        let hardware_model = bundle.hardware_model();
+        let disks = [DiskAttach {
+            path: &instance.disk,
+            role: DiskRole::Root,
+            format: DiskFormat::Raw,
+            read_only: false,
+        }];
+        let spec = MachineSpec {
+            platform: Platform::MACOS_AARCH64,
+            resources: config.resources,
+            boot: Boot::MacOs(MacOsBoot {
+                hardware_model: &hardware_model,
+                auxiliary_storage: &instance.auxiliary_storage,
+                machine_identifier: &instance.machine_identifier,
+            }),
+            disks: &disks,
+            network: None,
+        };
+        workspace.launch_and_wait(&spec, config.startup_timeout, None)
     }
 
     fn failed(mut self, mut cause: String) -> StartError {

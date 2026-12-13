@@ -12,7 +12,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use nestlet_vmm::{DiskStore, ImageError};
+use nestlet_vmm::macos_bundle::Bundle;
+use nestlet_vmm::{Backend, DiskStore, ImageError, MacOsInstance};
 
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
@@ -159,6 +160,8 @@ pub struct Resources {
     directory: OwnedDirectory,
     listener: Option<UnixListener>,
     workspace_overlay: Option<PathBuf>,
+    /// Files of a macOS instance, when this is one.
+    macos: Option<MacOsInstance>,
     /// Extension of the disk files, from the backend's overlay format.
     disk_extension: &'static str,
     cleaned: bool,
@@ -204,6 +207,34 @@ impl Resources {
             pending: None,
             removal: None,
         })?;
+        let extension = disks.overlay_format().extension();
+        Self::prepare_in_new_directory(extension, timeout, |resources| {
+            resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout)
+        })
+    }
+
+    /// Create a private directory, a listening control socket and the per-instance files of
+    /// a macOS guest cloned from a verified `bundle`. The timeout bounds removal of a
+    /// failed preparation.
+    pub(crate) fn prepare_macos(
+        backend: &dyn Backend,
+        bundle: &Bundle,
+        timeout: Duration,
+    ) -> Result<Self, PreparationError> {
+        Self::prepare_in_new_directory("img", timeout, |resources| {
+            resources.bind_control_socket()?;
+            let instance = backend.prepare_macos_instance(bundle, resources.directory())?;
+            resources.macos = Some(instance);
+            Ok(())
+        })
+    }
+
+    /// Create the instance directory, run `populate` in it and, on failure, remove it again.
+    fn prepare_in_new_directory(
+        disk_extension: &'static str,
+        timeout: Duration,
+        populate: impl FnOnce(&mut Resources) -> Result<(), ImageError>,
+    ) -> Result<Self, PreparationError> {
         let root = fs::canonicalize(std::env::temp_dir()).map_err(|source| PreparationError {
             stage: "resolve temporary directory",
             path: std::env::temp_dir(),
@@ -250,10 +281,11 @@ impl Resources {
             },
             listener: None,
             workspace_overlay: None,
-            disk_extension: disks.overlay_format().extension(),
+            disk_extension,
+            macos: None,
             cleaned: false,
         };
-        match resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout) {
+        match populate(&mut resources) {
             Ok(()) => Ok(resources),
             Err(ImageError {
                 stage,
@@ -320,14 +352,7 @@ impl Resources {
         workspace_base: Option<&Path>,
         timeout: Duration,
     ) -> Result<(), ImageError> {
-        let socket = self.socket_path();
-        self.listener = Some(UnixListener::bind(&socket).map_err(|source| ImageError {
-            stage: "bind control socket",
-            path: socket,
-            source,
-            child: None,
-            cleanup: None,
-        })?);
+        self.bind_control_socket()?;
         disks.create_overlay(base, self.overlay_path(), timeout)?;
         if let Some(base) = workspace_base {
             let overlay = self
@@ -338,6 +363,22 @@ impl Resources {
             self.workspace_overlay = Some(overlay);
         }
         Ok(())
+    }
+
+    fn bind_control_socket(&mut self) -> Result<(), ImageError> {
+        let socket = self.socket_path();
+        self.listener = Some(UnixListener::bind(&socket).map_err(|source| ImageError {
+            stage: "bind control socket",
+            path: socket,
+            source,
+            child: None,
+            cleanup: None,
+        })?);
+        Ok(())
+    }
+
+    pub(crate) fn macos_instance(&self) -> Option<&MacOsInstance> {
+        self.macos.as_ref()
     }
 
     pub(crate) fn workspace_overlay(&self) -> Option<&Path> {

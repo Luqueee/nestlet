@@ -170,6 +170,11 @@ impl Drop for GuestOciError {
     }
 }
 
+/// A rejection before anything was created.
+pub(crate) fn rejected(cause: impl ToString) -> GuestOciError {
+    error(cause, None)
+}
+
 fn error(cause: impl ToString, input: Option<InputDirectory>) -> GuestOciError {
     GuestOciError {
         cause: cause.to_string(),

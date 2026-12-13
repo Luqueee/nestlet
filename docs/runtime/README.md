@@ -106,7 +106,8 @@ it and signs it ad hoc with the `com.apple.security.virtualization` entitlement
 entitlement the framework refuses to start and the helper says so on stderr.
 
 **What it does not do.** It declares no user network and no host forwards, so requests for them
-fail before any instance resource exists. There are no macOS guests and no state save or restore.
+fail before any instance resource exists. There is no state save or restore. macOS guests are a
+separate, experimental mode described in [macOS guests](../macos/README.md).
 
 **Conformance.** `NESTLET_TEST_BACKEND=vz` selects it. It needs `NESTLET_VZ_HELPER` (the signed
 helper), the aarch64 fixture directory in `NESTLET_CONTROL_SMOKE_FIXTURE` (and
@@ -116,7 +117,10 @@ with `NESTLET_OCI_ARCH=arm64 bash crates/nestlet-runtime/tests/fixtures/oci/buil
 `mkfs.ext4` and `debugfs` must be on `PATH` (`brew install e2fsprogs`; they live in its
 `sbin`). On any other host, or without the helper, selection fails at once naming the missing
 prerequisite. Network and forwarding cases are skipped for the missing capability, and so is
-`guest_oci_preparation`, which declares network capabilities.
+`guest_oci_preparation`, which declares network capabilities. Setting `NESTLET_VZ_MACOS_BUNDLE` to a
+sealed bundle directory selects the macOS guest instead: the three `macos_*` cases run, and every
+case that needs a Linux fixture, a workspace disk, OCI or the network is reported as skipped with
+that capability. The run prints the bundle digest, the recorded guest build and the agent digest.
 
 **Evidence.** Only runs that happened are listed. Hardware runs: MacBook Pro, Apple M5, macOS 27.2.1,
 helper built with Swift 6.4.2, aarch64 fixture built on Linux x86-64 (hashes in its README).

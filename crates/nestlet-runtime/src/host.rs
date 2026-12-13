@@ -209,6 +209,13 @@ impl Host {
     /// cleanup retry are those of [`crate::prepare_cached_guest_oci`]. The
     /// layout is read once, from a private copy; it is never modified.
     pub fn prepare(&self, layout: &Path) -> Result<PreparedImage, GuestOciError> {
+        if self.platform.boot_kind() == nestlet_vmm::BootKind::MacOs {
+            return Err(crate::guest_oci::rejected(format!(
+                "backend {} does not support OCI images for {} guests",
+                self.backend.name(),
+                self.platform
+            )));
+        }
         let (disk, image) = prepare_cached_verified(self.workspace_config(), self.request(layout))?;
         Ok(PreparedImage { disk, image })
     }

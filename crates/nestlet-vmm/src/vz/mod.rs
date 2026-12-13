@@ -8,7 +8,6 @@
 mod argv;
 mod disks;
 mod macos;
-pub use macos::MacOsInstance;
 #[cfg(test)]
 mod tests;
 
@@ -65,14 +64,6 @@ impl VzBackend {
         }
     }
 
-    /// The bundle directory of a macOS guest backend.
-    pub fn bundle_directory(&self) -> Option<&Path> {
-        match &self.guest {
-            Guest::Linux => None,
-            Guest::MacOs { bundle } => Some(bundle),
-        }
-    }
-
     /// A backend whose clones are made by `cloner`, so disk behaviour can be tested
     /// where `clonefile(2)` does not exist.
     #[cfg(test)]
@@ -108,6 +99,24 @@ impl Backend for VzBackend {
 
     fn disks(&self) -> &dyn DiskStore {
         self
+    }
+
+    fn macos_bundle(&self) -> Option<&Path> {
+        match &self.guest {
+            Guest::Linux => None,
+            Guest::MacOs { bundle } => Some(bundle),
+        }
+    }
+
+    /// Clone the bundle's disk and auxiliary storage into `directory`. Cloning that is not
+    /// possible fails with the clone call's error, never falls back to a copy, never
+    /// replaces an existing file, and leaves no partial file behind.
+    fn prepare_macos_instance(
+        &self,
+        bundle: &crate::macos_bundle::Bundle,
+        directory: &Path,
+    ) -> Result<crate::MacOsInstance, ImageError> {
+        self.prepare_macos(bundle, directory)
     }
 
     fn launch(

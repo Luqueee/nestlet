@@ -140,7 +140,7 @@ fn a_boot_kind_the_backend_does_not_declare_is_refused_before_preparation() {
         ),
         (
             &[crate::BootKind::Direct, crate::BootKind::MacOs][..],
-            "cannot name a macOS bundle yet",
+            "only through Workspace::start_macos",
         ),
     ] {
         let mut backend = AlternateBackend::new(

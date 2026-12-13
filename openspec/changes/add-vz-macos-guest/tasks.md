@@ -38,9 +38,9 @@
 
 ## 7. Runtime and conformance
 
-- [ ] 7.1 Add the non-OCI lifecycle path for guests without workspace support (no preparation guest, no workspace/input disk) and reject image, disk, network and forward requests up front; verify unit tests that each leaves no instance directory
-- [ ] 7.2 Register the macOS guest in the conformance suite (`NESTLET_TEST_BACKEND=vz`, bundle named in the environment) with named skips for undeclared capabilities; verify the default workspace tests pass on Linux and the skips are listed
-- [ ] 7.3 On the Mac run lifecycle and guest-root cases against a freshly built bundle, including `uname -sm` = `Darwin arm64`, boot with nobody logged in, two concurrent instances, the third refused with the framework's reason and nothing left behind; record host/guest versions, bundle digest and timings in the docs
+- [x] 7.1 Add the non-OCI lifecycle path for guests without workspace support (no preparation guest, no workspace/input disk) and reject image, disk, network and forward requests up front; verify unit tests that each leaves no instance directory
+- [x] 7.2 Register the macOS guest in the conformance suite (`NESTLET_TEST_BACKEND=vz`, bundle named in the environment) with named skips for undeclared capabilities; verify the default workspace tests pass on Linux and the skips are listed
+- [x] 7.3 On the Mac run lifecycle and guest-root cases against a freshly built bundle, including `uname -sm` = `Darwin arm64`, boot with nobody logged in, two concurrent instances, the third refused with the framework's reason and nothing left behind; record host/guest versions, bundle digest and timings in the docs
 
 ## 8. Integration checks
 
