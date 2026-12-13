@@ -1,6 +1,6 @@
 use nestlet_runtime::{
     Backend, BackendConfig, Capabilities, DiskStore, Machine, MachineResources, MachineSpec,
-    Platform, QemuBackend, VzBackend, WorkspaceConfig,
+    Platform, QemuBackend, VzBackend, VzGuest, WorkspaceConfig,
 };
 use std::env;
 use std::io;
@@ -69,7 +69,10 @@ impl Harness {
                     }),
                 }
             }
-            BackendConfig::Vz { helper } => Self {
+            BackendConfig::Vz {
+                helper,
+                guest: VzGuest::Linux,
+            } => Self {
                 backend: Arc::new(VzBackend::new(helper.clone())),
                 platform: Platform::LINUX_AARCH64,
                 fixture: Some(RealFixture {
@@ -79,6 +82,9 @@ impl Harness {
                     host_backend,
                 }),
             },
+            BackendConfig::Vz { .. } => {
+                unreachable!("the registry selects the Linux guest")
+            }
         }
     }
 

@@ -41,7 +41,7 @@ fn failure(stage: &'static str, path: PathBuf, source: io::Error) -> ImageError 
 
 /// Clone `source` to `destination`. A base that is missing or not a regular file fails
 /// before the cloner runs; a failed clone is reported with its own error.
-fn clone(
+pub(super) fn clone(
     cloner: Cloner,
     stage: &'static str,
     source: &Path,

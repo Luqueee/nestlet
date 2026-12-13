@@ -127,7 +127,17 @@ fn requests_use_the_documented_defaults() {
 }
 
 fn vz(helper: PathBuf) -> BackendConfig {
-    BackendConfig::Vz { helper }
+    BackendConfig::Vz {
+        helper,
+        guest: VzGuest::Linux,
+    }
+}
+
+fn vz_macos(helper: PathBuf, bundle: PathBuf) -> BackendConfig {
+    BackendConfig::Vz {
+        helper,
+        guest: VzGuest::MacOs { bundle },
+    }
 }
 
 #[test]
@@ -176,6 +186,57 @@ fn vz_is_selected_only_on_macos_aarch64_with_an_absolute_executable_helper() {
         assert!(error.to_string().contains(text), "{error}");
         assert!(
             error.to_string().contains(&*helper.to_string_lossy()),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn the_vz_macos_guest_needs_an_absolute_bundle_directory() {
+    let fixture = Assets::new();
+    let helper = fixture.path("qemu");
+    let backend = resolve_backend(
+        vz_macos(helper.clone(), fixture.path("cache")),
+        "macos",
+        "aarch64",
+    )
+    .unwrap();
+    assert_eq!(backend.name(), "vz");
+    assert_eq!(
+        guest_platform(backend.as_ref()).unwrap(),
+        Platform::MACOS_AARCH64
+    );
+    let error = resolve_backend(
+        vz_macos(helper.clone(), fixture.path("cache")),
+        "linux",
+        "x86_64",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("macOS aarch64"), "{error}");
+
+    for (bundle, kind, text) in [
+        (
+            PathBuf::from("bundle"),
+            io::ErrorKind::InvalidInput,
+            "absolute",
+        ),
+        (
+            fixture.path("gone"),
+            io::ErrorKind::NotFound,
+            "vz macOS bundle",
+        ),
+        (
+            fixture.path("kernel"),
+            io::ErrorKind::InvalidInput,
+            "a directory",
+        ),
+    ] {
+        let error = resolve_backend(vz_macos(helper.clone(), bundle.clone()), "macos", "aarch64")
+            .unwrap_err();
+        assert_eq!(error.kind(), kind, "{}: {error}", bundle.display());
+        assert!(error.to_string().contains(text), "{error}");
+        assert!(
+            error.to_string().contains(&*bundle.to_string_lossy()),
             "{error}"
         );
     }

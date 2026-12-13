@@ -12,7 +12,7 @@ use serde::Deserialize;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
-use crate::{BackendConfig, Host, HostAssets};
+use crate::{BackendConfig, Host, HostAssets, VzGuest};
 
 mod driver;
 mod state;
@@ -58,7 +58,34 @@ enum Backend {
     },
     Vz {
         helper: PathBuf,
+        #[serde(default)]
+        guest: Guest,
+        bundle: Option<PathBuf>,
     },
+}
+
+#[derive(Deserialize, Default, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum Guest {
+    #[default]
+    Linux,
+    MacOs,
+}
+
+impl Backend {
+    /// A VZ backend names its guest, and a macOS guest names its bundle.
+    fn validate(&self) -> io::Result<()> {
+        if let Backend::Vz { guest, bundle, .. } = self {
+            match (guest, bundle) {
+                (Guest::MacOs, None) => return Err(invalid("a vz macOS guest needs a bundle")),
+                (Guest::Linux, Some(_)) => {
+                    return Err(invalid("a bundle is only valid with the vz macOS guest"));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Config {
@@ -76,6 +103,7 @@ impl Config {
                 format!("invalid host JSON configuration: {error}"),
             )
         })?;
+        config.backend.validate()?;
         Ok(config)
     }
 
@@ -106,12 +134,18 @@ impl Assets {
                 let overrides = [qemu.clone(), qemu_img.clone()];
                 (BackendConfig::Qemu { qemu, qemu_img }, overrides.to_vec())
             }
-            Backend::Vz { helper } => (
-                BackendConfig::Vz {
-                    helper: helper.clone(),
-                },
-                vec![Some(helper)],
-            ),
+            Backend::Vz {
+                helper,
+                guest,
+                bundle,
+            } => {
+                let overrides = vec![Some(helper.clone()), bundle.clone()];
+                let guest = match (guest, bundle) {
+                    (Guest::MacOs, Some(bundle)) => VzGuest::MacOs { bundle },
+                    _ => VzGuest::Linux,
+                };
+                (BackendConfig::Vz { helper, guest }, overrides)
+            }
         };
         let required = [
             &self.kernel,
