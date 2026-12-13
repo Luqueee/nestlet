@@ -560,5 +560,10 @@ pub fn verify_oci_layout(
     Ok(verified)
 }
 
+mod limits;
+pub use limits::MaterializeLimits;
+// Extraction needs Linux `openat2`; it runs only inside the Linux guest.
+#[cfg(target_os = "linux")]
 mod materialize;
-pub use materialize::{MaterializeLimits, materialize_oci_layout};
+#[cfg(target_os = "linux")]
+pub use materialize::materialize_oci_layout;

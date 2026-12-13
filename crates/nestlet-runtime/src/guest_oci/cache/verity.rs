@@ -46,6 +46,10 @@ const MEASURE: Opcode = opcode::from_components(Direction::ReadWrite, b'f', 134,
 /// read-only mode afterwards. `Ok(false)` means the file system lacks
 /// fs-verity support, so the caller must keep verifying content by hashing.
 pub(super) fn enable(file: &File) -> io::Result<bool> {
+    #[cfg(test)]
+    if disabled::get() {
+        return Ok(false);
+    }
     let arg = Enable {
         version: 1,
         hash_algorithm: SHA256,
@@ -69,6 +73,10 @@ pub(super) fn enable(file: &File) -> io::Result<bool> {
 /// Read the kernel's verified SHA-256 root digest, or `None` when the file is
 /// not sealed or the file system cannot seal files.
 pub(super) fn measure(file: &File) -> io::Result<Option<[u8; DIGEST_LEN]>> {
+    #[cfg(test)]
+    if disabled::get() {
+        return Ok(None);
+    }
     let mut out = Measure {
         algorithm: 0,
         size: DIGEST_LEN as u16,
@@ -86,5 +94,33 @@ pub(super) fn measure(file: &File) -> io::Result<Option<[u8; DIGEST_LEN]>> {
         )),
         Err(Errno::NODATA | Errno::OPNOTSUPP | Errno::NOTTY) => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+/// Test switch that makes this thread see a file system without fs-verity, to
+/// exercise the path that other hosts always take.
+#[cfg(test)]
+pub(super) mod disabled {
+    use std::cell::Cell;
+
+    thread_local!(static DISABLED: Cell<bool> = const { Cell::new(false) });
+
+    pub(super) fn get() -> bool {
+        DISABLED.with(Cell::get)
+    }
+
+    pub(crate) struct Guard;
+
+    impl Guard {
+        pub(crate) fn new() -> Self {
+            DISABLED.with(|flag| flag.set(true));
+            Self
+        }
+    }
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            DISABLED.with(|flag| flag.set(false));
+        }
     }
 }

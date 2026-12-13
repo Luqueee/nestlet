@@ -78,6 +78,32 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     Ok(client::Client::new(channel))
 }
 
+/// A random (version 4) UUID in its canonical lowercase form, from the operating
+/// system's entropy source.
+fn random_uuid() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    // SAFETY: the pointer and length describe `bytes`, which is writable.
+    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    bytes[6] = bytes[6] & 0x0f | 0x40;
+    bytes[8] = bytes[8] & 0x3f | 0x80;
+    let hex = |range: std::ops::Range<usize>| {
+        bytes[range]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        hex(0..4),
+        hex(4..6),
+        hex(6..8),
+        hex(8..10),
+        hex(10..16)
+    ))
+}
+
 fn terminal_env(
     tty: bool,
     term: Option<std::ffi::OsString>,
@@ -190,13 +216,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             if argv.first().is_none_or(|s| s.is_empty()) || argv.iter().any(|s| s.contains('\0')) {
                 return Err(error("command must have a valid executable and arguments").into());
             }
-            let workspace_id = fs::read_to_string("/proc/sys/kernel/random/uuid")
-                .map_err(|_| error("cannot generate workspace ID"))?
-                .trim()
-                .to_owned();
-            if workspace_id.is_empty() {
-                return Err(error("cannot generate workspace ID").into());
-            }
+            let workspace_id = random_uuid().map_err(|_| error("cannot generate workspace ID"))?;
             let client = connect(&config.socket).await?;
             foreground::run(
                 client,
@@ -242,6 +262,23 @@ mod tests {
         ] {
             assert_eq!(terminal_env(true, term)["TERM"], "xterm");
         }
+    }
+
+    #[test]
+    fn workspace_ids_are_distinct_random_version_4_uuids() {
+        let ids: Vec<_> = (0..8).map(|_| random_uuid().unwrap()).collect();
+        for id in &ids {
+            let parts: Vec<_> = id.split('-').map(str::len).collect();
+            assert_eq!(parts, [8, 4, 4, 4, 12], "{id}");
+            assert!(
+                id.bytes()
+                    .all(|b| b == b'-' || b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            );
+            assert_eq!(id.as_bytes()[14], b'4', "{id}");
+            assert!(b"89ab".contains(&id.as_bytes()[19]), "{id}");
+        }
+        let unique: std::collections::BTreeSet<_> = ids.iter().collect();
+        assert_eq!(unique.len(), ids.len());
     }
 
     #[test]
