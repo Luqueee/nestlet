@@ -77,7 +77,7 @@ Integration mode always exits nonzero after the automated checks, even with no e
 
 ## Real-VM verification
 
-`.github/workflows/real-vm.yml` and `bash scripts/real-vm-tests.sh` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification, and no real-VM run of this entry point has been recorded.
+`.github/workflows/real-vm.yml` and `bash scripts/real-vm-tests.sh` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification. The one recorded run of this entry point was made by hand on a developer machine, not on a runner (see [Recorded runs](#recorded-runs)).
 
 ### What it runs
 
@@ -141,6 +141,14 @@ The full hashes are in the fixture READMEs and `scripts/real-vm-tests.sh`. A mat
 The tests create user, network and mount namespaces, listen on host ports 38191 and 38192, run guests that may reach host and LAN services (`--network`) and execute fixtures and helpers supplied by the operator. Use a dedicated, single-purpose, **ephemeral** (`--ephemeral`) Linux x86-64 runner VM or host with KVM, no credentials, no access to internal networks or other runners, and the fixtures baked into its image. Do not share it with other repositories or jobs, or reuse a persistent machine across runs: the script's cleanup is verification, not the isolation boundary. Register it with the labels `self-hosted`, `linux`, `x64` and `nestlet-real-vm`, in a runner group restricted to this repository **and** to the workflow `.github/workflows/real-vm.yml@refs/heads/main`.
 
 The workflow is dispatched manually only, with no inputs, and requests `contents: read`. Its guards (`ref == refs/heads/main`, a protected branch, an ancestry check against `origin/main`, a GitHub-hosted job that must pass before the dedicated runner is used) live in the workflow file, which a branch can edit when dispatching it. The restriction of the runner group to the main-ref workflow, and an `environment` named `real-vm` limited to the `main` branch with required reviewers, are therefore mandatory operator settings; they cannot be checked from this repository. The job never checks out a pull request, uses `persist-credentials: false` and keeps diagnostics for 14 days as an artifact named `real-vm-diagnostics-<run>-<attempt>`. The job timeout is 100 minutes; the runner's cargo and Rust installations are fetched at run time, so the job needs access to crates.io, static.rust-lang.org and github.com for protoc.
+
+### Recorded runs
+
+| Date | Revision | Host | Result |
+| --- | --- | --- | --- |
+| 2026-12-13 | `a886009776791a8e44530ee1ce98a4d13f90b016` (head of the branch that fixed the entry point; the same tree was then merged) | Linux 7.3.8-1-cachyos x86-64 (AMD Ryzen 7 9700X), QEMU and qemu-img 11.1.4, `-cpu host`, unprivileged namespaces available | all seven cases passed: `readiness` 1 s, `legacy-control` 1 s, `guest-conformance` 51 s (11 cases), `host-grpc` 6 s, `foreground-attach` 8 s, `native_cli` 15 s, `guest_statistics` 3 s |
+
+Fixtures used: the readiness fixture of the readiness-fixture recipe; `control` and the agent from the pinned recipe (agent `9c0ba163…e6e5`, built twice, identical); `network-control` with a Go helper built from `golang:1.26-bookworm` pulled by tag on that day (go1.26.12; the image ID named above is no longer pullable, so the helper bytes differ from the earlier build); `legacy-control` rebuilt at the documented commit (initramfs `b0baa3f5…290e`); BusyBox 1.35.0 static `x86_64-linux-musl` from busybox.net (SHA-256 `6e123e7f…1348`). The run found three defects, fixed in the same change: the `guest-conformance` case inherited `NESTLET_CLI_SMOKE_SHELL`, which changed the OCI fixture's default command; the CLI and foreground tests left read-only cache entries that the script's own cleanup could not remove; and the legacy fixture pin did not reproduce. It is one run on one machine: it does not make that machine a registered runner or show behavior on other hosts.
 
 ### Coverage and what is not claimed
 
