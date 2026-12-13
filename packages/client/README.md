@@ -1,6 +1,6 @@
 # `@nestlet/client`
 
-TypeScript client for Nestlet's `nestlet.host.v1.Workspaces` on a local Unix socket. It owns lease renewal and release; callers own application-level readiness. Importing the package or creating a client does not start a host. This package is experimental and not published.
+TypeScript client for Nestlet's `nestlet.host.v1.Workspaces` on a local Unix socket. It owns lease renewal and release; callers own application-level readiness. Importing the package or creating a client does not start a host. This package is experimental.
 
 ## Build and pack locally
 

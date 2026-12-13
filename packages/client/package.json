@@ -1,6 +1,6 @@
 {
   "name": "@nestlet/client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Managed Nestlet workspace leases over a local Unix socket",
   "files": [
     "dist"
