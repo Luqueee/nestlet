@@ -614,7 +614,6 @@ name = "nestlet-protocol"
 version = "0.1.0"
 dependencies = [
  "prost",
- "tokio",
  "tonic",
  "tonic-build",
 ]
@@ -644,9 +643,6 @@ dependencies = [
 [[package]]
 name = "nestlet-vmm"
 version = "0.1.0"
-dependencies = [
- "serde_json",
-]
 
 [[package]]
 name = "once_cell"

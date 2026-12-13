@@ -11,12 +11,9 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-mod macos;
-pub use macos::MacosConfig;
-
 use crate::{
-    Backend, Boot, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources,
-    MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
+    Backend, DirectBoot, DiskAttach, DiskFormat, DiskRole, Machine, MachineResources, MachineSpec,
+    NetworkConfig, Platform, PreparationError, Resources, readiness,
 };
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
@@ -263,11 +260,11 @@ impl Workspace {
         let spec = MachineSpec {
             platform: config.platform,
             resources: config.resources,
-            boot: Boot::Direct(DirectBoot {
+            boot: DirectBoot {
                 kernel: &config.kernel,
                 initramfs: &config.initramfs,
                 cmdline: "console=ttyS0 panic=-1",
-            }),
+            },
             disks: &disks,
             network: config.network.as_ref(),
         };
@@ -285,7 +282,6 @@ impl Workspace {
             workspace.machine.as_deref_mut().unwrap(),
             config.startup_timeout,
             workspace.backend.name(),
-            Ok,
         );
         match result {
             Ok(control) => workspace.control = Some(control),

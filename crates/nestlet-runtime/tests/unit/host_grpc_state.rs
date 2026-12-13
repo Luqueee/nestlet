@@ -61,22 +61,6 @@ impl Driver for Gate {
         })
     }
 
-    fn run_macos(&self, _: &Path, _: &wire::StartMacosRequest, control: &Control) -> Completion {
-        self.entered.fetch_add(1, Ordering::SeqCst);
-        let mut proceed = self.proceed.lock().unwrap();
-        while !*proceed {
-            proceed = self.signal.wait(proceed).unwrap();
-        }
-        if control.running() {
-            self.published.fetch_add(1, Ordering::SeqCst);
-        }
-        Completion {
-            failure: None,
-            exit: None,
-            cleanup: None,
-        }
-    }
-
     fn run(&self, _: &Path, _: &wire::StartRequest, control: &Control) -> Completion {
         self.entered.fetch_add(1, Ordering::SeqCst);
         let mut proceed = self.proceed.lock().unwrap();
@@ -124,7 +108,6 @@ fn setup(max_records: usize, max_active: usize, fail_first: bool) -> (Service, O
     let service = Service::new(
         driver.clone(),
         BTreeMap::from([("image".into(), PathBuf::from("/image"))]),
-        BTreeMap::from([("bundle".into(), PathBuf::from("/bundle"))]),
         Duration::from_secs(60),
         max_records,
         max_active,
@@ -522,124 +505,4 @@ async fn release_marker_blocks_late_start() {
         service.release(reference(OTHER)).await.unwrap_err().code(),
         tonic::Code::ResourceExhausted
     );
-}
-
-fn macos_request(id: &str, bundle: &str) -> wire::StartMacosRequest {
-    wire::StartMacosRequest {
-        workspace_id: id.into(),
-        bundle_id: bundle.into(),
-        argv: vec!["/bin/sleep".into(), "1".into()],
-        env: Default::default(),
-    }
-}
-
-#[tokio::test]
-async fn start_macos_checks_the_catalog_and_is_idempotent_per_request() {
-    let (service, gate) = setup(4, 3, false);
-    let error = service
-        .start_macos(Request::new(macos_request(ID, "missing")))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), tonic::Code::InvalidArgument);
-    assert_eq!(gate.entered.load(Ordering::SeqCst), 0, "nothing may start");
-
-    let first = service
-        .start_macos(Request::new(macos_request(ID, "bundle")))
-        .await
-        .unwrap()
-        .into_inner();
-    assert_eq!(first.state, wire::WorkspaceState::Starting as i32);
-    assert!(first.endpoint.is_none());
-    let again = service
-        .start_macos(Request::new(macos_request(ID, "bundle")))
-        .await
-        .unwrap()
-        .into_inner();
-    assert_eq!(again.workspace_id, ID);
-    // The same id with a different kind of start is a conflict, not a second machine.
-    let error = service
-        .start(Request::new(start_request(ID)))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code(), tonic::Code::AlreadyExists);
-    open(&gate);
-    until(|| gate.published.load(Ordering::SeqCst) == 1).await;
-    assert_eq!(gate.entered.load(Ordering::SeqCst), 1);
-}
-
-/// Needs `$NESTLET_MACOS_BUNDLE` (see docs/macos) and about 8 GB of free memory.
-#[tokio::test]
-#[ignore = "needs a macOS bundle, QEMU and KVM"]
-async fn start_macos_runs_a_guest_command_through_the_host_service() {
-    let bundle = PathBuf::from(std::env::var("NESTLET_MACOS_BUNDLE").unwrap());
-    let dir = tempfile::tempdir().unwrap();
-    // The Linux assets are required by Host::new but unused by a macOS start.
-    let file = |name: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, name).unwrap();
-        path
-    };
-    let host = crate::Host::new(crate::HostAssets {
-        kernel: file("kernel"),
-        initramfs: file("initramfs"),
-        boot_image: file("boot"),
-        blank_disk: file("blank"),
-        cache_dir: dir.path().to_owned(),
-        backend: crate::BackendConfig::Qemu {
-            qemu: None,
-            qemu_img: None,
-        },
-        mkfs_ext4: None,
-    })
-    .unwrap()
-    .with_macos()
-    .unwrap();
-    let service = Service::new(
-        Arc::new(super::super::driver::RuntimeDriver(host)),
-        BTreeMap::new(),
-        BTreeMap::from([("mac".into(), bundle)]),
-        Duration::from_secs(120),
-        4,
-        1,
-        false,
-    );
-    let started = Instant::now();
-    let mut request = macos_request(ID, "mac");
-    request.argv = vec!["/usr/bin/id".into(), "-un".into()];
-    service.start_macos(Request::new(request)).await.unwrap();
-    let mut running = None;
-    let exit = loop {
-        let status = service.inspect(reference(ID)).await.unwrap().into_inner();
-        if status.state == wire::WorkspaceState::Running as i32 {
-            running.get_or_insert(started.elapsed());
-            assert!(status.endpoint.is_none());
-        }
-        if status.exit.is_some() || status.state == wire::WorkspaceState::Released as i32 {
-            break status;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(60),
-            "no exit: {status:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    };
-    println!("running after {running:?}; final {exit:?}");
-    assert_eq!(
-        exit.exit,
-        Some(wire::ExitStatus {
-            outcome: Some(wire::exit_status::Outcome::Code(0))
-        })
-    );
-    until_released(&service).await;
-}
-
-async fn until_released(service: &Service) {
-    for _ in 0..200 {
-        let status = service.inspect(reference(ID)).await.unwrap().into_inner();
-        if status.state == wire::WorkspaceState::Released as i32 {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    panic!("workspace was not released");
 }

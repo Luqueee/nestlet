@@ -26,18 +26,6 @@ pub(super) struct Completion {
 }
 
 pub(super) trait Driver: Send + Sync + 'static {
-    fn run_macos(
-        &self,
-        _bundle: &Path,
-        _request: &wire::StartMacosRequest,
-        _control: &Control,
-    ) -> Completion {
-        Completion {
-            failure: Some(wire::FailureKind::WorkspaceStart),
-            exit: None,
-            cleanup: None,
-        }
-    }
     fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion;
     fn attach(
         &self,
@@ -67,39 +55,21 @@ struct Inner {
     records: Mutex<BTreeMap<String, Record>>,
     driver: Arc<dyn Driver>,
     images: BTreeMap<String, PathBuf>,
-    macos_bundles: BTreeMap<String, PathBuf>,
     ttl: Duration,
     max_records: usize,
     max_active: usize,
     foreground_guest_statistics: bool,
     runtime: tokio::runtime::Handle,
 }
-#[derive(Clone)]
 enum Reservation {
     Forwarded(wire::StartRequest),
-    Macos(wire::StartMacosRequest),
     Attached { image_id: String },
 }
 
 impl Reservation {
-    fn workspace_id(&self) -> &str {
-        match self {
-            Self::Forwarded(request) => &request.workspace_id,
-            Self::Macos(request) => &request.workspace_id,
-            Self::Attached { .. } => unreachable!("attached ids are not reserved here"),
-        }
-    }
-    fn same_start(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Forwarded(a), Self::Forwarded(b)) => a == b,
-            (Self::Macos(a), Self::Macos(b)) => a == b,
-            _ => false,
-        }
-    }
     fn image_id(&self) -> &str {
         match self {
             Self::Forwarded(request) => &request.image_id,
-            Self::Macos(request) => &request.bundle_id,
             Self::Attached { image_id } => image_id,
         }
     }
@@ -130,17 +100,6 @@ impl Control {
         expire_record(record, Instant::now());
         record.deadline.is_none()
     }
-    /// Mark RUNNING without an endpoint.
-    pub(super) fn running(&self) -> bool {
-        let mut records = self.inner.records.lock().unwrap();
-        let record = records.get_mut(&self.id).unwrap();
-        expire_record(record, Instant::now());
-        if record.deadline.is_none() {
-            return false;
-        }
-        record.state = wire::WorkspaceState::Running;
-        true
-    }
     pub(super) fn publish(&self, port: u16) -> bool {
         let mut records = self.inner.records.lock().unwrap();
         let record = records.get_mut(&self.id).unwrap();
@@ -158,7 +117,6 @@ impl Service {
     pub(super) fn new(
         driver: Arc<dyn Driver>,
         images: BTreeMap<String, PathBuf>,
-        macos_bundles: BTreeMap<String, PathBuf>,
         ttl: Duration,
         max_records: usize,
         max_active: usize,
@@ -169,7 +127,6 @@ impl Service {
                 records: Mutex::new(BTreeMap::new()),
                 driver,
                 images,
-                macos_bundles,
                 ttl,
                 max_records,
                 max_active,
@@ -249,85 +206,6 @@ fn failure(kind: wire::FailureKind) -> wire::Failure {
         message: message.into(),
     }
 }
-impl Service {
-    /// Record a new workspace and run its driver on a blocking worker, or answer an equivalent
-    /// earlier start with its current status.
-    #[allow(clippy::result_large_err)] // tonic::Status is the gRPC error type everywhere here
-    fn reserve(
-        &self,
-        reservation: Reservation,
-        path: PathBuf,
-    ) -> Result<Response<wire::WorkspaceStatus>, Status> {
-        let id = reservation.workspace_id().to_owned();
-        let mut records = self.inner.records.lock().unwrap();
-        let now = Instant::now();
-        if let Some(record) = records.get_mut(&id) {
-            expire_record(record, now);
-            self.cleanup(&id, record);
-            return match &record.request {
-                None => Err(Status::failed_precondition("workspace id was released")),
-                Some(previous) if previous.same_start(&reservation) => {
-                    Ok(Response::new(snapshot(&id, record, now)))
-                }
-                Some(_) => Err(Status::already_exists("workspace id conflicts")),
-            };
-        }
-        if records.len() >= self.inner.max_records
-            || records
-                .values()
-                .filter(|r| r.request.is_some() && r.state != wire::WorkspaceState::Released)
-                .count()
-                >= self.inner.max_active
-        {
-            return Err(Status::resource_exhausted("workspace capacity exhausted"));
-        }
-        let record = Record {
-            request: Some(reservation.clone()),
-            state: wire::WorkspaceState::Starting,
-            deadline: Some(now + self.inner.ttl),
-            endpoint: None,
-            exit: None,
-            failure: None,
-            cleanup_failed: false,
-            worker: true,
-            cleaning: false,
-            cleanup: None,
-        };
-        let status = snapshot(&id, &record, now);
-        records.insert(id.clone(), record);
-        let service = self.clone();
-        self.inner.runtime.spawn_blocking(move || {
-            let control = Control {
-                inner: service.inner.clone(),
-                id: id.clone(),
-            };
-            let completion = match &reservation {
-                Reservation::Forwarded(request) => {
-                    service.inner.driver.run(&path, request, &control)
-                }
-                Reservation::Macos(request) => {
-                    service.inner.driver.run_macos(&path, request, &control)
-                }
-                Reservation::Attached { .. } => unreachable!("attach does not use reserve"),
-            };
-            let mut records = service.inner.records.lock().unwrap();
-            let record = records.get_mut(&id).unwrap();
-            expire_record(record, Instant::now());
-            record.worker = false;
-            record.endpoint = None;
-            record.deadline = None;
-            if let Some(kind) = completion.failure {
-                record.failure.get_or_insert(kind);
-            }
-            record.exit = completion.exit;
-            record.cleanup = completion.cleanup;
-            record.state = wire::WorkspaceState::Releasing;
-            service.cleanup(&id, record);
-        });
-        Ok(Response::new(status))
-    }
-}
-
 fn snapshot(id: &str, record: &Record, now: Instant) -> wire::WorkspaceStatus {
     wire::WorkspaceStatus {
         workspace_id: id.into(),
@@ -455,30 +333,66 @@ impl Workspaces for Service {
             .get(&request.image_id)
             .ok_or_else(|| Status::invalid_argument("unknown image"))?
             .clone();
-        self.reserve(Reservation::Forwarded(request), layout)
+        let mut records = self.inner.records.lock().unwrap();
+        let now = Instant::now();
+        if let Some(record) = records.get_mut(&request.workspace_id) {
+            expire_record(record, now);
+            self.cleanup(&request.workspace_id, record);
+            return match &record.request {
+                None => Err(Status::failed_precondition("workspace id was released")),
+                Some(Reservation::Forwarded(previous)) if previous == &request => {
+                    Ok(Response::new(snapshot(&request.workspace_id, record, now)))
+                }
+                Some(_) => Err(Status::already_exists("workspace id conflicts")),
+            };
+        }
+        if records.len() >= self.inner.max_records
+            || records
+                .values()
+                .filter(|r| r.request.is_some() && r.state != wire::WorkspaceState::Released)
+                .count()
+                >= self.inner.max_active
+        {
+            return Err(Status::resource_exhausted("workspace capacity exhausted"));
+        }
+        let id = request.workspace_id.clone();
+        let record = Record {
+            request: Some(Reservation::Forwarded(request.clone())),
+            state: wire::WorkspaceState::Starting,
+            deadline: Some(now + self.inner.ttl),
+            endpoint: None,
+            exit: None,
+            failure: None,
+            cleanup_failed: false,
+            worker: true,
+            cleaning: false,
+            cleanup: None,
+        };
+        let status = snapshot(&id, &record, now);
+        records.insert(id.clone(), record);
+        let service = self.clone();
+        self.inner.runtime.spawn_blocking(move || {
+            let control = Control {
+                inner: service.inner.clone(),
+                id: id.clone(),
+            };
+            let completion = service.inner.driver.run(&layout, &request, &control);
+            let mut records = service.inner.records.lock().unwrap();
+            let record = records.get_mut(&id).unwrap();
+            expire_record(record, Instant::now());
+            record.worker = false;
+            record.endpoint = None;
+            record.deadline = None;
+            if let Some(kind) = completion.failure {
+                record.failure.get_or_insert(kind);
+            }
+            record.exit = completion.exit;
+            record.cleanup = completion.cleanup;
+            record.state = wire::WorkspaceState::Releasing;
+            service.cleanup(&id, record);
+        });
+        Ok(Response::new(status))
     }
-
-    async fn start_macos(
-        &self,
-        request: Request<wire::StartMacosRequest>,
-    ) -> Result<Response<wire::WorkspaceStatus>, Status> {
-        let request = request.into_inner();
-        validate_workload(
-            &request.workspace_id,
-            &request.bundle_id,
-            &request.argv,
-            &request.env,
-        )
-        .map_err(Status::invalid_argument)?;
-        let bundle = self
-            .inner
-            .macos_bundles
-            .get(&request.bundle_id)
-            .ok_or_else(|| Status::invalid_argument("unknown bundle"))?
-            .clone();
-        self.reserve(Reservation::Macos(request), bundle)
-    }
-
     async fn inspect(
         &self,
         request: Request<wire::WorkspaceRef>,

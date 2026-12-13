@@ -1,9 +1,8 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
 import { HostRpcError, type HostConnection } from './connection.js';
-import type { MacosWorkspaceOptions, WorkspaceOptions, WorkspaceStatus } from '../model.js';
+import type { WorkspaceOptions, WorkspaceStatus } from '../model.js';
 import {
-  StartMacosRequestSchema,
   StartRequestSchema,
   WorkspaceRefSchema,
   WorkspaceStatusSchema,
@@ -30,7 +29,7 @@ const decodeStatus = (value: Buffer) => fromBinary(WorkspaceStatusSchema, value)
 function checkEndpoint(endpoint: WireStatus['endpoint'], running: boolean): void {
   if (
     running
-      ? endpoint && (endpoint.host !== '127.0.0.1' || endpoint.port < 1 || endpoint.port > 65535)
+      ? !endpoint || endpoint.host !== '127.0.0.1' || endpoint.port < 1 || endpoint.port > 65535
       : endpoint !== undefined
   )
     throw new Error('Invalid Nestlet workspace endpoint');
@@ -124,32 +123,6 @@ async function start(
   );
 }
 
-async function startMacos(
-  rpc: ReturnType<typeof createRpc>,
-  id: string,
-  options: MacosWorkspaceOptions,
-  signal: AbortSignal,
-): Promise<WorkspaceStatus> {
-  const request = create(StartMacosRequestSchema, {
-    workspaceId: id,
-    bundleId: options.bundleId,
-    argv: [...options.argv],
-    env: { ...options.env },
-  });
-  return status(
-    await rpc(
-      rpcPath(Workspaces.method.startMacos.name),
-      {
-        encode: (value) => Buffer.from(toBinary(StartMacosRequestSchema, value)),
-        decode: decodeStatus,
-      },
-      request,
-      { signal },
-    ),
-    id,
-  );
-}
-
 export function channel(socketPath: string): HostConnection {
   const client = new Client(`unix:${socketPath}`, credentials.createInsecure());
   const rpc = createRpc(client);
@@ -165,7 +138,6 @@ export function channel(socketPath: string): HostConnection {
   return {
     socketPath,
     start: (id, options, signal) => start(rpc, id, options, signal),
-    startMacos: (id, options, signal) => startMacos(rpc, id, options, signal),
     inspect: (id, signal) =>
       get(Workspaces.method.inspect.name, id, signal, id === probeId ? 250 : undefined),
     async renew(id, signal) {

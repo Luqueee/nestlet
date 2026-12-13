@@ -145,12 +145,6 @@ impl Control for ControlService {
         Ok(Response::new(stream))
     }
 
-    async fn set_clock(
-        &self,
-        _: Request<nestlet_protocol::v3::SetClockRequest>,
-    ) -> Result<Response<nestlet_protocol::v3::SetClockResponse>, Status> {
-        Err(Status::unimplemented("this guest does not set its clock"))
-    }
     async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
         Ok(Response::new(
             self.processes

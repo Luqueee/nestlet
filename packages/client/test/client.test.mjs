@@ -33,10 +33,6 @@ function host(overrides = {}) {
       starts.push(id);
       return running;
     },
-    async startMacos(id) {
-      starts.push(id);
-      return { state: 'running' };
-    },
     async inspect() {
       return running;
     },
@@ -295,28 +291,4 @@ await test('renews during preparation and observes terminal and lost states', as
   const lost = await lostClient.acquire(options);
   await assert.rejects(lost.failed, /observation lost/);
   await lostClient.close();
-});
-
-await test('macOS lease starts without an endpoint and shares the Start lifecycle', async () => {
-  const connection = host();
-  const client = managedClient(async () => connection);
-  const lease = await client.acquireMacos({ bundleId: 'macos', argv: ['/bin/true'] });
-  assert.deepEqual(lease.status, { state: 'running' });
-  assert.deepEqual(connection.starts, [lease.id]);
-  await client.close();
-  assert.deepEqual(connection.releases, [lease.id]);
-});
-
-await test('macOS start failure cleans up and surfaces the RPC error', async () => {
-  const connection = host({
-    async startMacos() {
-      throw new HostRpcError(3);
-    },
-  });
-  const client = managedClient(async () => connection);
-  await assert.rejects(
-    client.acquireMacos({ bundleId: 'unknown', argv: [] }),
-    (error) => error instanceof HostRpcError && error.code === 3,
-  );
-  assert.equal(connection.releases.length, 1);
 });

@@ -32,12 +32,6 @@ export interface WorkspaceOptions {
   readonly env?: Readonly<Record<string, string>>;
 }
 
-export interface MacosWorkspaceOptions {
-  readonly bundleId: string;
-  readonly argv: readonly string[];
-  readonly env?: Readonly<Record<string, string>>;
-}
-
 export type WorkspaceState =
   | 'starting'
   | 'running'
@@ -64,17 +58,10 @@ export interface WorkspaceLease {
   release(): Promise<void>;
 }
 
-/** A macOS workspace has no forwarded endpoint: it is running once its status says so. */
-export type MacosWorkspaceLease = Omit<WorkspaceLease, 'ready'>;
-
 export interface NestletClient {
   acquire(
     workspace: WorkspaceOptions,
     options?: { readonly signal?: AbortSignal },
   ): Promise<WorkspaceLease>;
-  acquireMacos(
-    workspace: MacosWorkspaceOptions,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<MacosWorkspaceLease>;
   close(): Promise<void>;
 }

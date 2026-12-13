@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { HostConnection, HostConnector } from '../rpc/connection.js';
-import type { NestletClient, WorkspaceLease, WorkspaceStatus } from '../model.js';
+import type { NestletClient, WorkspaceLease, WorkspaceOptions, WorkspaceStatus } from '../model.js';
 import { aborted, call, cleanup, cleanupMs } from '../workspace/operations.js';
 import { lease } from '../workspace/lease.js';
 
@@ -28,20 +28,14 @@ async function closeClient(state: State): Promise<void> {
   if (errors.size) throw new AggregateError([...errors], 'Client close failed');
 }
 
-type Begin = (
-  connection: HostConnection,
-  id: string,
-  signal: AbortSignal,
-) => Promise<WorkspaceStatus>;
-
 async function start(
   connection: HostConnection,
   id: string,
-  begin: Begin,
+  workspace: WorkspaceOptions,
   context: { signal: AbortSignal; state: State },
 ): Promise<WorkspaceStatus> {
   try {
-    return await call(context.signal, (s) => begin(connection, id, s));
+    return await call(context.signal, (s) => connection.start(id, workspace, s));
   } catch (primary) {
     try {
       await cleanup(connection, id);
@@ -58,14 +52,14 @@ async function start(
 
 async function acquireLease(
   connectionPromise: Promise<HostConnection>,
-  begin: Begin,
+  workspace: WorkspaceOptions,
   signal: AbortSignal,
   state: State,
 ): Promise<WorkspaceLease> {
   const connection = await call(signal, () => connectionPromise, cleanupMs);
   signal.throwIfAborted();
   const id = randomUUID();
-  const initial = await start(connection, id, begin, { signal, state });
+  const initial = await start(connection, id, workspace, { signal, state });
   const result = lease(connection, id, initial, {
     onRelease: () => {
       state.leases.delete(result);
@@ -92,7 +86,7 @@ async function acquireLease(
 function acquire(
   context: { connect: HostConnector; closing: AbortSignal },
   state: State,
-  begin: Begin,
+  workspace: WorkspaceOptions,
   options?: { readonly signal?: AbortSignal },
 ): Promise<WorkspaceLease> {
   const { connect, closing } = context;
@@ -100,7 +94,7 @@ function acquire(
   const signal = AbortSignal.any([closing, options?.signal ?? new AbortController().signal]);
   if (signal.aborted) return Promise.reject(aborted(signal));
   state.host ??= connect(AbortSignal.timeout(cleanupMs));
-  const acquisition = acquireLease(state.host, begin, signal, state);
+  const acquisition = acquireLease(state.host, workspace, signal, state);
   state.acquisitions.add(acquisition);
   void acquisition.then(
     () => state.acquisitions.delete(acquisition),
@@ -121,19 +115,7 @@ export function managedClient(connect: HostConnector): NestletClient {
   };
   return {
     acquire: (workspace, options) =>
-      acquire(
-        { connect, closing: closing.signal },
-        state,
-        (connection, id, signal) => connection.start(id, workspace, signal),
-        options,
-      ),
-    acquireMacos: (workspace, options) =>
-      acquire(
-        { connect, closing: closing.signal },
-        state,
-        (connection, id, signal) => connection.startMacos(id, workspace, signal),
-        options,
-      ),
+      acquire({ connect, closing: closing.signal }, state, workspace, options),
     close() {
       if (closePromise) return closePromise;
       closing.abort(new Error('Client is closed'));

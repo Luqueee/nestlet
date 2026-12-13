@@ -12,9 +12,7 @@ pub(crate) fn wait(
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-    wrap: impl FnOnce(UnixStream) -> io::Result<UnixStream>,
 ) -> io::Result<UnixStream> {
-    let mut wrap = Some(wrap);
     listener.set_nonblocking(true)?;
     let started = Instant::now();
     let mut stream: Option<UnixStream> = None;
@@ -37,9 +35,6 @@ pub(crate) fn wait(
         if stream.is_none() {
             match listener.accept() {
                 Ok((connection, _)) => {
-                    // Back to blocking mode first: some wrappers hand the socket to a thread.
-                    connection.set_nonblocking(false)?;
-                    let connection = (wrap.take().expect("accepted once"))(connection)?;
                     connection.set_nonblocking(true)?;
                     stream = Some(connection);
                 }
