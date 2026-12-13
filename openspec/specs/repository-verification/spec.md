@@ -71,3 +71,48 @@ The repository SHALL test its own policy and verification behavior with reproduc
 #### Scenario: Failed or unavailable required check
 - **WHEN** a fixture makes a required check fail or a required prerequisite unavailable
 - **THEN** the verification result is unsuccessful and reports the cause
+
+### Requirement: Real-guest fixtures build in a fixed environment
+The guest `/init` of the readiness fixture SHALL be built in a build environment fixed by an immutable digest, and the build SHALL record that digest and the tool versions with the fixture. The fixture's kernel and disk pins SHALL remain verified.
+
+#### Scenario: Build on a different host
+- **WHEN** the fixture is built on hosts with different compilers or C libraries
+- **THEN** the `/init` comes from the same fixed environment and does not depend on the host toolchain
+
+#### Scenario: Provenance recorded
+- **WHEN** a fixture build completes
+- **THEN** its output records the builder digest and tool versions beside the checksums
+
+### Requirement: Real-guest fixtures boot on a baseline CPU
+The fixture build SHALL fail unless the built guest reaches readiness on a baseline x86-64 CPU model without accelerator-specific features.
+
+#### Scenario: Init needs an unavailable instruction set
+- **WHEN** the built `/init` executes an instruction the baseline CPU lacks
+- **THEN** the build fails and reports that the guest did not reach readiness
+
+#### Scenario: Portable init
+- **WHEN** the built guest sends the readiness message on the baseline CPU model
+- **THEN** the portability check passes and the report names the CPU model used
+
+### Requirement: Real VM verification is explicitly runnable
+The repository SHALL provide a documented, manually dispatched verification path for the real Linux x86-64 QEMU/KVM backend. It SHALL exercise the existing real-guest readiness, control, lifecycle, networking and OCI integration cases with their required fixtures, without adding the workload to pull-request checks. The workflow SHALL run only a trusted main-branch revision on a dedicated isolated runner.
+
+#### Scenario: Real VM suite succeeds
+- **WHEN** an authorized operator dispatches verification of main on a suitably provisioned runner
+- **THEN** the workflow executes the documented real-guest cases and reports their results and tested revision
+
+#### Scenario: Required fixture or KVM is unavailable
+- **WHEN** a required fixture, tool, privilege or KVM capability is missing
+- **THEN** verification fails with a diagnostic and does not report real-VM coverage as successful
+
+#### Scenario: A requested case is skipped or fails
+- **WHEN** a requested real-guest case is skipped, times out or fails
+- **THEN** the verification run is unsuccessful and preserves diagnostics
+
+#### Scenario: Pull request or untrusted ref
+- **WHEN** a pull request is opened or a non-main ref is submitted to the workflow
+- **THEN** no untrusted pull-request code executes on the dedicated runner
+
+#### Scenario: No runner is available
+- **WHEN** no matching runner is online
+- **THEN** a queued or absent run is not represented as a successful verification
