@@ -244,11 +244,14 @@ pub fn prepare_cached_guest_oci(
     prepare(config, request, true).map(|(path, _)| path)
 }
 
+/// Size of the raw input disk. It is a whole number of MiB: a backend may refuse a
+/// raw image that is not a multiple of the sector size (Virtualization.framework does).
 fn input_disk_size(bytes: u64, blobs: usize) -> Option<u64> {
     (blobs as u64)
         .checked_mul(16384)
         .and_then(|n| bytes.checked_mul(2).and_then(|bytes| n.checked_add(bytes)))
         .and_then(|n| n.checked_add(64 * 1024 * 1024))
+        .and_then(|n| n.checked_next_multiple_of(1024 * 1024))
 }
 
 fn input_size(layout: &Path, limits: InputLimits) -> Option<u64> {

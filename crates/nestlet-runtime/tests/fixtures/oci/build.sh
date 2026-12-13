@@ -5,14 +5,25 @@ if [ "$#" -ne 1 ]; then
     echo 'usage: bash build.sh new-output-directory' >&2
     exit 2
 fi
-[ "$(uname -m)" = x86_64 ] || { echo 'x86_64 Linux host required' >&2; exit 1; }
+# The image targets the guest architecture. amd64 is built natively and needs an x86-64 Linux
+# host; arm64 is cross-built on a Linux host with an aarch64 compiler (`aarch64-linux-gnu-gcc`
+# unless NESTLET_OCI_CC names another).
+arch=${NESTLET_OCI_ARCH:-amd64}
+case $arch in
+    amd64)
+        [ "$(uname -m)" = x86_64 ] || { echo 'x86_64 Linux host required' >&2; exit 1; }
+        cc=${NESTLET_OCI_CC:-gcc} ;;
+    arm64) cc=${NESTLET_OCI_CC:-aarch64-linux-gnu-gcc} ;;
+    *) echo "NESTLET_OCI_ARCH must be amd64 or arm64, not $arch" >&2; exit 2 ;;
+esac
 [ "$(uname -s)" = Linux ] || { echo 'Linux host required' >&2; exit 1; }
+command -v "$cc" >/dev/null || { echo "$cc is required" >&2; exit 1; }
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 out=$(realpath -m -- "$1")
 mkdir -- "$out"
 export LC_ALL=C TZ=UTC
 mkdir -p "$out/layout/blobs/sha256" "$out/staging/lower" "$out/staging/upper"
-gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/workload.c" -o "$out/staging/lower/workload"
+"$cc" -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/workload.c" -o "$out/staging/lower/workload"
 printf 'preserved lower file\n' > "$out/staging/lower/preserved.txt"
 printf 'removed by upper layer\n' > "$out/staging/lower/removed.txt"
 : > "$out/staging/upper/.wh.removed.txt"
@@ -42,14 +53,15 @@ blob() {
 }
 read -r lower lower_size < <(blob "$out/staging/lower.tar")
 read -r upper upper_size < <(blob "$out/staging/upper.tar")
-jq -cn --arg lower "$lower" --arg upper "$upper" --arg command "$default_cmd" '{architecture:"amd64",os:"linux",config:{Entrypoint:["/workload"],Cmd:[$command],Env:["FIXTURE=oci"],WorkingDir:"/",User:"0:0"},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
+jq -cn --arg arch "$arch" --arg lower "$lower" --arg upper "$upper" --arg command "$default_cmd" '{architecture:$arch,os:"linux",config:{Entrypoint:["/workload"],Cmd:[$command],Env:["FIXTURE=oci"],WorkingDir:"/",User:"0:0"},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
 read -r config config_size < <(blob "$out/staging/config.json")
 jq -cn --arg config "$config" --argjson config_size "$config_size" --arg lower "$lower" --argjson lower_size "$lower_size" --arg upper "$upper" --argjson upper_size "$upper_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:("sha256:"+$config),size:$config_size},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$lower),size:$lower_size},{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$upper),size:$upper_size}]}' > "$out/staging/manifest.json"
 read -r manifest manifest_size < <(blob "$out/staging/manifest.json")
-jq -cn --arg manifest "$manifest" --argjson size "$manifest_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.index.v1+json",manifests:[{mediaType:"application/vnd.oci.image.manifest.v1+json",digest:("sha256:"+$manifest),size:$size,platform:{architecture:"amd64",os:"linux"},annotations:{"org.opencontainers.image.ref.name":"fixture"}}]}' > "$out/layout/index.json"
+jq -cn --arg arch "$arch" --arg manifest "$manifest" --argjson size "$manifest_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.index.v1+json",manifests:[{mediaType:"application/vnd.oci.image.manifest.v1+json",digest:("sha256:"+$manifest),size:$size,platform:{architecture:$arch,os:"linux"},annotations:{"org.opencontainers.image.ref.name":"fixture"}}]}' > "$out/layout/index.json"
 printf '%s\n' '{"imageLayoutVersion":"1.0.0"}' > "$out/layout/oci-layout"
 {
-    gcc --version | head -n 1
+    echo "image architecture: $arch"
+    "$cc" --version | head -n 1
     ld --version | head -n 1
     tar --version | head -n 1
     jq --version

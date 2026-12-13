@@ -369,18 +369,26 @@ pub(crate) fn workspace_disk(harness: &Harness) {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/control/disk-probe.c");
     let probe = dir.join("disk-probe");
-    run(
-        "gcc",
-        &[
-            "-static".as_ref(),
-            "-Os".as_ref(),
-            source.as_os_str(),
-            "-o".as_ref(),
-            probe.as_os_str(),
-        ],
-    );
+    // A fixture may ship the probe built for its guest (the aarch64 one does, since a macOS
+    // host cannot build Linux programs); otherwise build it for this host's Linux.
+    let prebuilt = fixture.join("disk-probe");
+    if prebuilt.is_file() {
+        fs::copy(&prebuilt, &probe).expect("copy the fixture's disk probe");
+    } else {
+        let source =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/control/disk-probe.c");
+        run(
+            "gcc",
+            &[
+                "-static".as_ref(),
+                "-Os".as_ref(),
+                source.as_os_str(),
+                "-o".as_ref(),
+                probe.as_os_str(),
+            ],
+        );
+    }
     let initramfs = dir.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
     // Append a separate newc archive: do not extract or modify the supplied fixture.

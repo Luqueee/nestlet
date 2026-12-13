@@ -42,8 +42,8 @@ func connectControl(_ path: String) -> FileHandle {
 }
 
 /// The guest machine: direct Linux boot, virtio block disks in the order given, a boot
-/// console on stderr and the named control port. No graphics, network, audio or shared
-/// directory device is attached.
+/// console on stderr, the named control port and an entropy device. No graphics, network,
+/// audio or shared directory device is attached.
 func makeConfiguration(_ options: HelperOptions, control: FileHandle) throws
     -> VZVirtualMachineConfiguration
 {
@@ -75,6 +75,9 @@ func makeConfiguration(_ options: HelperOptions, control: FileHandle) throws
     console.ports[0] = boot
     console.ports[1] = port
     configuration.consoleDevices = [console]
+    // The guest agent needs an initialized random pool (it asks for a nonce without
+    // blocking); an arm64 guest has no other entropy source here.
+    configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
 
     try configuration.validate()
     return configuration

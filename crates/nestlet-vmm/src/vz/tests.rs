@@ -88,7 +88,7 @@ fn wait_exit(machine: &mut dyn Machine) -> ExitStatus {
 
 #[test]
 fn vz_declares_linux_aarch64_a_hypervisor_console_and_no_network() {
-    let backend = VzBackend::new("helper".into(), "cp".into());
+    let backend = VzBackend::new("helper".into());
     let caps = backend.capabilities();
     assert_eq!(caps.platforms, &[Platform::LINUX_AARCH64]);
     assert_eq!(caps.console, "hvc0");
@@ -191,7 +191,7 @@ fn launch_passes_the_arguments_to_the_helper() {
         "helper",
         &format!("printf '%s\\n' \"$@\" > '{}'", record.display()),
     );
-    let backend = VzBackend::new(helper, "cp".into());
+    let backend = VzBackend::new(helper);
     let disks = [disk("/d/root.raw", false)];
     let mut machine = backend
         .launch(
@@ -215,7 +215,7 @@ fn helper_args_for_strings(spec: &MachineSpec<'_>) -> Vec<String> {
 fn a_helper_that_fails_before_ready_reports_its_status_and_stderr() {
     let dir = Dir::new();
     let helper = dir.script("helper", "echo 'framework refused to start' >&2\nexit 3");
-    let backend = VzBackend::new(helper, "cp".into());
+    let backend = VzBackend::new(helper);
     let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
     let status = wait_exit(machine.as_mut());
     assert_eq!(status.code(), Some(3));
@@ -226,7 +226,7 @@ fn a_helper_that_fails_before_ready_reports_its_status_and_stderr() {
 #[test]
 fn a_helper_that_exits_zero_is_a_machine_that_stopped_itself() {
     let dir = Dir::new();
-    let backend = VzBackend::new(dir.script("helper", "exit 0"), "cp".into());
+    let backend = VzBackend::new(dir.script("helper", "exit 0"));
     let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
     assert!(wait_exit(machine.as_mut()).success());
     assert_eq!(machine.diagnostics(true), "");
@@ -236,7 +236,7 @@ fn a_helper_that_exits_zero_is_a_machine_that_stopped_itself() {
 fn terminating_the_machine_stops_the_helper() {
     use std::os::unix::process::ExitStatusExt;
     let dir = Dir::new();
-    let backend = VzBackend::new(dir.script("helper", "exec sleep 60"), "cp".into());
+    let backend = VzBackend::new(dir.script("helper", "exec sleep 60"));
     let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
     assert!(machine.exited().unwrap().is_none());
     machine.terminate().unwrap();
@@ -246,35 +246,35 @@ fn terminating_the_machine_stops_the_helper() {
 
 #[test]
 fn a_missing_helper_names_it() {
-    let backend = VzBackend::new("/nonexistent/helper".into(), "cp".into());
+    let backend = VzBackend::new("/nonexistent/helper".into());
     let error = backend
         .launch(&spec("c", &[]), Path::new("/s"))
         .unwrap_err();
     assert!(error.to_string().contains("/nonexistent/helper"));
 }
 
-fn tool_args(command: &Command) -> Vec<String> {
-    command
-        .get_args()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect()
+/// Stands in for `clonefile(2)` where it does not exist: a copy, which is independent too.
+fn copy_clone(source: &Path, destination: &Path) -> io::Result<()> {
+    fs::copy(source, destination).map(drop)
 }
 
-#[test]
-fn clones_run_the_tool_as_clone_dash_dash_source_destination() {
-    let command = disks::clone_command(Path::new("cp"), Path::new("/b"), Path::new("/o"));
-    assert_eq!(command.get_program(), "cp");
-    assert_eq!(tool_args(&command), ["-c", "--", "/b", "/o"]);
+fn refusing_clone(_: &Path, _: &Path) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "volume does not support cloning",
+    ))
 }
 
-const COPY: &str = "cp \"$3\" \"$4\"";
+fn unreachable_clone(_: &Path, _: &Path) -> io::Result<()> {
+    panic!("the cloner must not run");
+}
+
 const TIMEOUT: Duration = Duration::from_secs(10);
 
 #[test]
 fn overlays_are_independent_clones_and_the_base_is_untouched() {
     let dir = Dir::new();
-    let tool = dir.script("clone", COPY);
-    let backend = VzBackend::new("helper".into(), tool);
+    let backend = VzBackend::with_cloner("helper".into(), copy_clone);
     let base = dir.0.join("base.raw");
     fs::write(&base, b"base").unwrap();
     let (first, second) = (dir.0.join("first.raw"), dir.0.join("second.raw"));
@@ -301,14 +301,31 @@ fn overlays_are_independent_clones_and_the_base_is_untouched() {
 }
 
 #[test]
-fn a_failed_clone_reports_the_tool_error_and_leaves_no_overlay() {
+fn a_clone_of_a_read_only_base_is_writable() {
+    use std::os::unix::fs::PermissionsExt;
     let dir = Dir::new();
-    // Leaves a partial file behind before failing, as a real tool might.
-    let tool = dir.script(
-        "clone",
-        "printf partial > \"$4\"\necho 'clonefile failed: Operation not supported' >&2\nexit 1",
+    let backend = VzBackend::with_cloner("helper".into(), copy_clone);
+    let base = dir.0.join("base.raw");
+    fs::write(&base, b"cached").unwrap();
+    fs::set_permissions(&base, fs::Permissions::from_mode(0o444)).unwrap();
+    let overlay = dir.0.join("overlay.raw");
+    backend
+        .disks()
+        .create_overlay(&base, overlay.clone(), TIMEOUT)
+        .unwrap();
+    assert_eq!(
+        overlay.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
     );
-    let backend = VzBackend::new("helper".into(), tool);
+    fs::write(&overlay, b"written").unwrap();
+    assert_eq!(fs::read(&base).unwrap(), b"cached");
+    assert_eq!(base.metadata().unwrap().permissions().mode() & 0o777, 0o444);
+}
+
+#[test]
+fn a_clone_the_volume_refuses_is_an_error_not_a_copy() {
+    let dir = Dir::new();
+    let backend = VzBackend::with_cloner("helper".into(), refusing_clone);
     let base = dir.0.join("base.raw");
     fs::write(&base, b"base").unwrap();
     let overlay = dir.0.join("overlay.raw");
@@ -318,25 +335,24 @@ fn a_failed_clone_reports_the_tool_error_and_leaves_no_overlay() {
         .unwrap_err();
     assert_eq!(error.stage, "create overlay");
     assert_eq!(error.path, overlay);
-    assert!(error.source.to_string().contains("Operation not supported"));
+    assert_eq!(error.source.kind(), io::ErrorKind::Unsupported);
     assert!(error.child.is_none() && error.cleanup.is_none());
     assert!(!overlay.exists());
     assert_eq!(fs::read(&base).unwrap(), b"base");
 
+    let output = dir.0.join("out.raw");
     let error = backend
         .disks()
-        .convert_overlay(&base, dir.0.join("out.raw"), TIMEOUT)
+        .convert_overlay(&base, output.clone(), TIMEOUT)
         .unwrap_err();
     assert_eq!(error.stage, "convert workspace disk");
-    assert!(!dir.0.join("out.raw").exists());
+    assert!(!output.exists());
 }
 
 #[test]
-fn a_missing_or_irregular_base_fails_before_any_tool_runs() {
+fn a_missing_or_irregular_base_fails_before_any_clone() {
     let dir = Dir::new();
-    let ran = dir.0.join("ran");
-    let tool = dir.script("clone", &format!("touch '{}'", ran.display()));
-    let backend = VzBackend::new("helper".into(), tool);
+    let backend = VzBackend::with_cloner("helper".into(), unreachable_clone);
     for base in [dir.0.join("missing.raw"), dir.0.clone()] {
         let overlay = dir.0.join("overlay.raw");
         let error = backend
@@ -345,27 +361,59 @@ fn a_missing_or_irregular_base_fails_before_any_tool_runs() {
             .unwrap_err();
         assert_eq!(error.stage, "check disk to clone");
         assert_eq!(error.path, base);
-        assert!(!overlay.exists() && !ran.exists());
+        assert!(!overlay.exists());
     }
 }
 
+/// Without clonefile(2) the real backend refuses rather than copying.
+#[cfg(not(target_os = "macos"))]
 #[test]
-fn a_clone_that_exceeds_its_deadline_is_stopped_and_reported() {
+fn off_macos_the_real_backend_cannot_clone() {
     let dir = Dir::new();
-    let tool = dir.script("clone", "exec sleep 60");
-    let backend = VzBackend::new("helper".into(), tool);
+    let backend = VzBackend::new("helper".into());
     let base = dir.0.join("base.raw");
     fs::write(&base, b"base").unwrap();
+    let overlay = dir.0.join("overlay.raw");
     let error = backend
         .disks()
-        .create_overlay(&base, dir.0.join("overlay.raw"), Duration::from_millis(200))
+        .create_overlay(&base, overlay.clone(), TIMEOUT)
         .unwrap_err();
-    assert_eq!(error.source.kind(), io::ErrorKind::TimedOut);
-    assert!(
-        error
-            .source
-            .to_string()
-            .contains("cp exceeded its deadline")
-    );
-    assert!(error.child.is_none());
+    assert_eq!(error.source.kind(), io::ErrorKind::Unsupported);
+    assert!(!overlay.exists());
+}
+
+/// Real APFS clones, where `clonefile(2)` exists.
+#[cfg(target_os = "macos")]
+#[test]
+fn on_macos_clonefile_makes_independent_clones_and_never_overwrites() {
+    let dir = Dir::new();
+    let backend = VzBackend::new("helper".into());
+    let base = dir.0.join("base.raw");
+    fs::write(&base, vec![7u8; 1 << 20]).unwrap();
+    let (first, second) = (dir.0.join("first.raw"), dir.0.join("second.raw"));
+    backend
+        .disks()
+        .create_overlay(&base, first.clone(), TIMEOUT)
+        .unwrap();
+    backend
+        .disks()
+        .create_overlay(&base, second.clone(), TIMEOUT)
+        .unwrap();
+    fs::write(&first, b"changed").unwrap();
+    assert_eq!(fs::read(&second).unwrap(), vec![7u8; 1 << 20]);
+    assert_eq!(fs::read(&base).unwrap(), vec![7u8; 1 << 20]);
+    let error = backend
+        .disks()
+        .create_overlay(&base, first.clone(), TIMEOUT)
+        .unwrap_err();
+    assert_eq!(error.source.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read(&first).unwrap(), b"changed");
+    let standalone = dir.0.join("standalone.raw");
+    backend
+        .disks()
+        .convert_overlay(&first, standalone.clone(), TIMEOUT)
+        .unwrap();
+    fs::remove_file(&first).unwrap();
+    fs::remove_file(&base).unwrap();
+    assert_eq!(fs::read(&standalone).unwrap(), b"changed");
 }

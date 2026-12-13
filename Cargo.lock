@@ -643,6 +643,9 @@ dependencies = [
 [[package]]
 name = "nestlet-vmm"
 version = "0.1.0"
+dependencies = [
+ "rustix",
+]
 
 [[package]]
 name = "once_cell"

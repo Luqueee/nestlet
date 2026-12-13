@@ -3,7 +3,7 @@
 //!
 //! The helper's interface is flags only (see `argv`). The machine is that child
 //! process: its exit is the machine's exit and killing it stops the VM. Disks are
-//! raw copy-on-write clones made by an external tool (`cp -c` on macOS).
+//! raw copy-on-write clones made with `clonefile(2)`.
 
 mod argv;
 mod disks;
@@ -29,14 +29,24 @@ use crate::{
 #[derive(Debug)]
 pub struct VzBackend {
     helper: PathBuf,
-    clone_tool: PathBuf,
+    cloner: disks::Cloner,
 }
 
 impl VzBackend {
-    /// `helper` is the helper executable; `clone_tool` is `cp` (or a tool with
-    /// the same `-c -- <source> <destination>` interface) used to clone disks.
-    pub fn new(helper: PathBuf, clone_tool: PathBuf) -> Self {
-        Self { helper, clone_tool }
+    /// `helper` is the helper executable. Disks are cloned with `clonefile(2)`, so
+    /// the base and the instance directory must share an APFS volume.
+    pub fn new(helper: PathBuf) -> Self {
+        Self {
+            helper,
+            cloner: disks::clonefile,
+        }
+    }
+
+    /// A backend whose clones are made by `cloner`, so disk behaviour can be tested
+    /// where `clonefile(2)` does not exist.
+    #[cfg(test)]
+    fn with_cloner(helper: PathBuf, cloner: disks::Cloner) -> Self {
+        Self { helper, cloner }
     }
 }
 
@@ -80,7 +90,7 @@ impl DiskStore for VzBackend {
         overlay: PathBuf,
         timeout: Duration,
     ) -> Result<(), ImageError> {
-        disks::create_overlay(&self.clone_tool, base, overlay, timeout)
+        disks::create_overlay(self.cloner, base, overlay, timeout)
     }
 
     fn convert_overlay(
@@ -89,7 +99,7 @@ impl DiskStore for VzBackend {
         output: PathBuf,
         timeout: Duration,
     ) -> Result<(), ImageError> {
-        disks::convert_overlay(&self.clone_tool, overlay, output, timeout)
+        disks::convert_overlay(self.cloner, overlay, output, timeout)
     }
 }
 

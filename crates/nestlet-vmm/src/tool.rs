@@ -18,7 +18,6 @@ const DIAGNOSTIC_LIMIT: usize = 8192;
 #[derive(Clone, Copy)]
 pub(crate) enum Tool {
     QemuImg,
-    Cp,
 }
 
 enum Step {
@@ -32,7 +31,6 @@ impl Tool {
     fn name(self) -> &'static str {
         match self {
             Self::QemuImg => "qemu-img",
-            Self::Cp => "cp",
         }
     }
 
@@ -42,10 +40,6 @@ impl Tool {
             (Self::QemuImg, Step::ConfigureDiagnostics) => "configure qemu-img diagnostics",
             (Self::QemuImg, Step::Wait) => "wait for qemu-img",
             (Self::QemuImg, Step::ReadDiagnostics) => "read qemu-img diagnostics",
-            (Self::Cp, Step::CreateDiagnostics) => "create cp diagnostics",
-            (Self::Cp, Step::ConfigureDiagnostics) => "configure cp diagnostics",
-            (Self::Cp, Step::Wait) => "wait for cp",
-            (Self::Cp, Step::ReadDiagnostics) => "read cp diagnostics",
         }
     }
 }

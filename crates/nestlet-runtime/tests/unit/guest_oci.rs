@@ -62,3 +62,14 @@ fn cleanup_preserves_owned_directory_after_identity_mismatch_and_retries() {
     failure.retry_cleanup().unwrap();
     assert!(!original.exists());
 }
+
+#[test]
+fn the_input_disk_is_a_whole_number_of_mebibytes() {
+    for bytes in [0, 1, 511, 513, 1_000_003, 4 * 1024 * 1024 + 7] {
+        let size = input_disk_size(bytes, 3).unwrap();
+        assert_eq!(size % (1024 * 1024), 0, "{bytes}");
+        // Never smaller than the room it was computed to give the image.
+        assert!(size >= 3 * 16384 + 2 * bytes + 64 * 1024 * 1024, "{bytes}");
+    }
+    assert_eq!(input_disk_size(u64::MAX, 1), None);
+}

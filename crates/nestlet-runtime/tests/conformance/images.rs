@@ -15,6 +15,37 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+/// The OCI fixture for the guest under test, in a new directory under `dir`.
+///
+/// It is built by `fixtures/oci/build.sh` for x86-64 Linux. Set `NESTLET_OCI_FIXTURE` to a
+/// directory holding a prebuilt fixture (`layout/` inside it, for example the arm64 one
+/// cross-built with `NESTLET_OCI_ARCH=arm64`) to use that instead, as a macOS host must.
+fn oci_fixture(dir: &Path) -> PathBuf {
+    let root = dir.join("fixture");
+    let output = match env::var_os("NESTLET_OCI_FIXTURE") {
+        Some(prebuilt) => Command::new(executable("cp"))
+            .arg("-R")
+            .arg(prebuilt)
+            .arg(&root)
+            .output()
+            .unwrap(),
+        None => {
+            let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
+            Command::new(executable("bash"))
+                .arg(build)
+                .arg(&root)
+                .output()
+                .unwrap()
+        }
+    };
+    assert!(
+        output.status.success(),
+        "OCI fixture: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    root
+}
+
 pub(crate) fn guest_oci_preparation(harness: &Harness) {
     let fixture = harness.control_fixture();
     let helper =
@@ -32,9 +63,7 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    let layout_root = dir.join("fixture");
-    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
-    run("bash", &[build.as_os_str(), layout_root.as_os_str()]);
+    let layout_root = oci_fixture(dir);
     let layout = layout_root.join("layout");
     // Make the verified config larger than the agent's former fixed 4 MiB cap.
     let mut index: serde_json::Value =
@@ -615,9 +644,7 @@ pub(crate) fn consumer_api(harness: &Harness) {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    let layout_root = dir.join("fixture");
-    let build = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh");
-    run("bash", &[build.as_os_str(), layout_root.as_os_str()]);
+    let layout_root = oci_fixture(dir);
     let layout = layout_root.join("layout");
     // The preparation guest is the control guest plus the helper executable.
     fs::copy(&helper, dir.join("nestlet-oci-prepare")).unwrap();
