@@ -2,7 +2,7 @@ import XCTest
 @testable import HelperOptions
 
 final class OptionsTests: XCTestCase {
-    /// The exact argument list the Rust backend builds (see `argv.rs`).
+    /// The exact argument list the Rust backend builds for a Linux guest (see `argv.rs`).
     let rustArguments = [
         "--kernel", "/k/Image", "--initramfs", "/k/initramfs",
         "--cmdline", "console=hvc0 panic=-1", "--cpus", "2", "--memory-mib", "512",
@@ -10,10 +10,18 @@ final class OptionsTests: XCTestCase {
         "--control-socket", "/run/control.sock",
     ]
 
+    /// The exact argument list the Rust backend builds for a macOS guest.
+    let macOSArguments = [
+        "--boot", "macos", "--hardware-model", "/b/hardware-model.bin",
+        "--auxiliary-storage", "/i/auxiliary.bin", "--machine-identifier", "/i/machine-id.bin",
+        "--vsock-port", "1024", "--cpus", "2", "--memory-mib", "512",
+        "--disk", "/i/disk.img", "--control-socket", "/run/control.sock",
+    ]
+
     func testParsesWhatTheRuntimeSends() throws {
         let options = try parseOptions(rustArguments)
         XCTAssertEqual(options, HelperOptions(
-            kernel: "/k/Image", initramfs: "/k/initramfs", commandLine: "console=hvc0 panic=-1",
+            boot: .linux(kernel: "/k/Image", initramfs: "/k/initramfs", commandLine: "console=hvc0 panic=-1"),
             cpus: 2, memoryMiB: 512,
             disks: [
                 DiskOption(path: "/d/root.raw", readOnly: false),
@@ -23,12 +31,47 @@ final class OptionsTests: XCTestCase {
             controlSocket: "/run/control.sock"))
     }
 
+    func testParsesTheMacOSArgumentsTheRuntimeSends() throws {
+        XCTAssertEqual(try parseOptions(macOSArguments), HelperOptions(
+            boot: .macOS(MacOSBoot(
+                hardwareModel: "/b/hardware-model.bin", auxiliaryStorage: "/i/auxiliary.bin",
+                machineIdentifier: "/i/machine-id.bin", vsockPort: 1024)),
+            cpus: 2, memoryMiB: 512,
+            disks: [DiskOption(path: "/i/disk.img", readOnly: false)],
+            controlSocket: "/run/control.sock"))
+        XCTAssertEqual(try parseCommand(macOSArguments), .run(try parseOptions(macOSArguments)))
+    }
+
+    func testTheTwoBootModesRefuseEachOthersFlags() {
+        XCTAssertThrowsError(try parseOptions(macOSArguments + ["--kernel", "/k/Image"])) {
+            XCTAssertEqual("\($0)", "--kernel is not valid with --boot macos")
+        }
+        XCTAssertThrowsError(try parseOptions(macOSArguments + ["--cmdline", "x"]))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--hardware-model", "/h"])) {
+            XCTAssertEqual("\($0)", "--hardware-model is not valid without --boot macos")
+        }
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--vsock-port", "1024"]))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--boot", "macos"]))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--boot", "linux"]))
+        for flag in ["--hardware-model", "--auxiliary-storage", "--machine-identifier", "--vsock-port"] {
+            var arguments = macOSArguments
+            let at = arguments.firstIndex(of: flag)!
+            arguments.removeSubrange(at...at + 1)
+            XCTAssertThrowsError(try parseOptions(arguments), flag)
+        }
+        for bad in ["0", "-1", "http", "4294967296", ""] {
+            var arguments = macOSArguments
+            arguments[9] = bad
+            XCTAssertThrowsError(try parseOptions(arguments), bad)
+        }
+    }
+
     func testCommandLineAndPathsPassThroughVerbatim() throws {
         var arguments = rustArguments
         arguments[5] = "console=hvc0 root=\"/dev/vda 1\" --disk x,ro $HOME 'q' ;|&\n--cpus"
         arguments[11] = "/d/we ird,\"'.raw"
         let options = try parseOptions(arguments)
-        XCTAssertEqual(options.commandLine, arguments[5])
+        XCTAssertEqual(options.boot, .linux(kernel: "/k/Image", initramfs: "/k/initramfs", commandLine: arguments[5]))
         XCTAssertEqual(options.disks[0].path, "/d/we ird,\"'.raw")
         XCTAssertFalse(options.disks[0].readOnly)
     }
@@ -63,5 +106,24 @@ final class OptionsTests: XCTestCase {
     func testNoDisksIsAllowedByTheParser() throws {
         let arguments = Array(rustArguments[0..<10]) + Array(rustArguments.suffix(2))
         XCTAssertEqual(try parseOptions(arguments).disks, [])
+    }
+
+    func testInstallTakesAnImageAndAnOutputDirectory() throws {
+        let command = try parseCommand([
+            "install", "--restore-image", "/r/image.ipsw", "--output", "/b/bundle",
+        ])
+        XCTAssertEqual(command, .install(InstallOptions(
+            restoreImage: "/r/image.ipsw", output: "/b/bundle", cpus: nil, memoryMiB: nil, diskGiB: 64)))
+        let sized = try parseInstall([
+            "--restore-image", "/r", "--output", "/o", "--cpus", "6", "--memory-mib", "16384", "--disk-gib", "80",
+        ])
+        XCTAssertEqual(sized.cpus, 6)
+        XCTAssertEqual(sized.memoryMiB, 16384)
+        XCTAssertEqual(sized.diskGiB, 80)
+        XCTAssertThrowsError(try parseInstall(["--output", "/o"]))
+        XCTAssertThrowsError(try parseInstall(["--restore-image", "/r"]))
+        XCTAssertThrowsError(try parseInstall(["--restore-image", "/r", "--output", "/o", "--disk", "x"]))
+        XCTAssertThrowsError(try parseInstall(["--restore-image", "/r", "--output", "/o", "--disk-gib", "0"]))
+        XCTAssertThrowsError(try parseInstall(["--restore-image", "/r", "--output", ""]))
     }
 }
