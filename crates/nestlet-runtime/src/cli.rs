@@ -8,7 +8,7 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
-use nestlet_images::image_metadata;
+use nestlet_images::{GuestArch, image_metadata};
 use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
@@ -182,7 +182,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 .filter(|path| path.is_absolute())
                 .ok_or_else(|| error("image is not in the local catalog"))?;
             if argv.is_empty() {
-                let metadata = image_metadata(layout)
+                let metadata = image_metadata(layout, GuestArch::native())
                     .map_err(|_| error("cannot read valid local image metadata"))?;
                 argv = default_argv(&metadata.config)
                     .ok_or_else(|| error("image has no executable default command"))?;

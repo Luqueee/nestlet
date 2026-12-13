@@ -9,8 +9,8 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 2. Raw disks and format-derived names
 
-- [ ] 2.1 Derive disk file names (`overlay`, `workspace`, `disk`) from the backend's `overlay_format` in `resources.rs`, `guest_oci.rs`, `guest_oci/cache.rs`; put platform and disk format in the OCI cache key and bump its version. Verify: unit tests show different keys for different platform or format, QEMU names stay `*.qcow2`, existing cache tests updated for the new key.
-- [ ] 2.2 Parameterize `nestlet-images` selection and its error text by guest architecture (`amd64`/`arm64`), with the platform passed from the host. Verify with tests for an arm64 layout selected for aarch64, rejected for x86-64 (and the reverse), omitted-platform configuration matching, and the wrong-architecture failure message.
+- [x] 2.1 Derive disk file names (`overlay`, `workspace`, `disk`) from the backend's `overlay_format` in `resources.rs`, `guest_oci.rs`, `guest_oci/cache.rs`; put platform and disk format in the OCI cache key and bump its version. Verify: unit tests show different keys for different platform or format, QEMU names stay `*.qcow2`, existing cache tests updated for the new key.
+- [x] 2.2 Parameterize `nestlet-images` selection and its error text by guest architecture (`amd64`/`arm64`), with the platform passed from the host. Verify with tests for an arm64 layout selected for aarch64, rejected for x86-64 (and the reverse), omitted-platform configuration matching, and the wrong-architecture failure message.
 
 ## 3. VZ backend in `nestlet-vmm`
 

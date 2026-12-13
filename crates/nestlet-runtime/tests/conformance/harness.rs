@@ -198,6 +198,14 @@ impl Harness {
         );
     }
 
+    /// File name of an instance's writable overlay, from the backend's disk format.
+    pub(crate) fn overlay_file(&self) -> String {
+        format!(
+            "overlay.{}",
+            self.backend.disks().overlay_format().extension()
+        )
+    }
+
     pub(crate) fn unavailable_backend(&self) -> Arc<dyn Backend> {
         Arc::new(Unavailable(self.backend()))
     }

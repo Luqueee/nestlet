@@ -4,7 +4,9 @@ use std::{
     path::Path,
 };
 
-use nestlet_images::{MaterializeLimits, OciLimits, VerifiedOci, materialize_oci_layout};
+use nestlet_images::{
+    GuestArch, MaterializeLimits, OciLimits, VerifiedOci, materialize_oci_layout,
+};
 use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
 
 #[derive(serde::Serialize)]
@@ -93,6 +95,7 @@ fn prepare() -> Result<(), String> {
             let result = materialize_oci_layout(
                 input,
                 format!("{output}/rootfs"),
+                GuestArch::native(),
                 oci_limits,
                 materialize_limits,
             )

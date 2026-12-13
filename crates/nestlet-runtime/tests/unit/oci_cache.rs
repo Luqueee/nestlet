@@ -16,11 +16,20 @@ fn entry(
     digest: &str,
     limits: nestlet_images::MaterializeLimits,
 ) -> CacheEntry {
-    CacheEntry::new(root, digest, base, limits, &[&guest(base)]).unwrap()
+    CacheEntry::new(
+        root,
+        digest,
+        base,
+        limits,
+        &[&guest(base)],
+        GuestArch::Amd64,
+        DiskFormat::Qcow2,
+    )
+    .unwrap()
 }
 
 #[test]
-fn legacy_key_and_checksum_record_remain_compatible() {
+fn key_and_checksum_record_are_stable() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");
     fs::write(&base, b"base").unwrap();
@@ -32,14 +41,14 @@ fn legacy_key_and_checksum_record_remain_compatible() {
     );
     assert_eq!(
         cache.key,
-        "83c3d56498be8c41315e22b721f3a499d0f4be546e349b3ad10313037fae5080"
+        "8bdf533b3f025bcae3bf2d7f0fc97c5d1d2d6ff9bbc29253e50a83acb2d857ec"
     );
     let disk = temp.path().join("disk");
     fs::write(&disk, b"disk").unwrap();
     verify(
         &cache.key,
         &File::open(disk).unwrap(),
-        "sha256-v1:d880c3d4ca75f62ec3ae67e008988769fda6e4e47801d65bf953640710da948c",
+        "sha256-v1:7b50028e99390125e8c7d14213b86ee72c37dc7a86761c82ebafcea0715469dc",
     )
     .unwrap();
 }
@@ -50,9 +59,17 @@ fn key_follows_guest_input_content_not_its_path() {
     fs::write(&base, b"base").unwrap();
     let limits = nestlet_images::MaterializeLimits::default();
     let key = |inputs: &[&Path]| {
-        CacheEntry::new(temp.path(), "manifest", &base, limits, inputs)
-            .unwrap()
-            .key
+        CacheEntry::new(
+            temp.path(),
+            "manifest",
+            &base,
+            limits,
+            inputs,
+            GuestArch::Amd64,
+            DiskFormat::Qcow2,
+        )
+        .unwrap()
+        .key
     };
     let (kernel, initramfs) = (temp.path().join("kernel"), temp.path().join("initramfs"));
     fs::write(&kernel, b"kernel-1").unwrap();
@@ -74,6 +91,41 @@ fn key_follows_guest_input_content_not_its_path() {
 }
 
 #[test]
+fn key_and_disk_name_follow_guest_architecture_and_disk_format() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let guest = guest(&base);
+    let limits = nestlet_images::MaterializeLimits::default();
+    let new = |arch, format| {
+        CacheEntry::new(
+            temp.path(),
+            "manifest",
+            &base,
+            limits,
+            &[&guest],
+            arch,
+            format,
+        )
+        .unwrap()
+    };
+    let qemu = new(GuestArch::Amd64, DiskFormat::Qcow2);
+    let other_arch = new(GuestArch::Arm64, DiskFormat::Qcow2);
+    let other_format = new(GuestArch::Amd64, DiskFormat::Raw);
+    assert_ne!(qemu.key, other_arch.key);
+    assert_ne!(qemu.key, other_format.key);
+    assert_ne!(other_arch.key, other_format.key);
+    assert_eq!(
+        qemu.staged_disk(Path::new("/s")),
+        Path::new("/s/disk.qcow2")
+    );
+    assert_eq!(
+        other_format.staged_disk(Path::new("/s")),
+        Path::new("/s/disk.raw")
+    );
+}
+
+#[test]
 fn guest_inputs_must_be_regular_files() {
     use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
@@ -86,7 +138,16 @@ fn guest_inputs_must_be_regular_files() {
     let limits = nestlet_images::MaterializeLimits::default();
     for input in [link.as_path(), &temp.path().join("missing"), temp.path()] {
         assert!(
-            CacheEntry::new(temp.path(), "manifest", &base, limits, &[input]).is_err(),
+            CacheEntry::new(
+                temp.path(),
+                "manifest",
+                &base,
+                limits,
+                &[input],
+                GuestArch::Amd64,
+                DiskFormat::Qcow2
+            )
+            .is_err(),
             "{input:?}"
         );
     }

@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::DiskFormat;
+use nestlet_images::GuestArch;
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, openat, renameat_with};
 use sha2::{Digest, Sha256};
 
@@ -13,6 +15,8 @@ mod verity;
 pub(super) struct CacheEntry {
     root: PathBuf,
     key: String,
+    /// File name of the cached disk, from the disk format.
+    disk: String,
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -105,13 +109,17 @@ impl CacheEntry {
     /// `guest_inputs` are the files that decide what the preparation guest
     /// writes (kernel, initramfs, boot disk), in a fixed order chosen by the
     /// caller. Their contents, not their paths, enter the key, so a changed
-    /// helper or kernel cannot reuse a disk built by the old one.
+    /// helper or kernel cannot reuse a disk built by the old one. The guest
+    /// architecture and the disk format enter it too, so entries built for
+    /// different backends are never confused.
     pub(super) fn new(
         root: &Path,
         manifest_digest: &str,
         output_base: &Path,
         limits: nestlet_images::MaterializeLimits,
         guest_inputs: &[&Path],
+        arch: GuestArch,
+        format: DiskFormat,
     ) -> io::Result<Self> {
         let _root = open(
             root,
@@ -129,9 +137,10 @@ impl CacheEntry {
         let mut base_hash = Sha256::new();
         io::copy(&mut &base, &mut base_hash)?;
         let mut hash = Sha256::new();
-        hash.update(
-            b"nestlet-oci-cache\0key-v2\0linux/amd64\0modes-v2\0qcow2\0ext4\0metadata-size-v1\0",
-        );
+        hash.update(format!(
+            "nestlet-oci-cache\0key-v3\0{arch}\0modes-v2\0{}\0ext4\0metadata-size-v1\0",
+            format.extension()
+        ));
         hash.update((guest_inputs.len() as u64).to_be_bytes());
         for input in guest_inputs {
             hash.update(file_digest(input)?);
@@ -143,7 +152,13 @@ impl CacheEntry {
         Ok(Self {
             root,
             key: format!("{:x}", hash.finalize()),
+            disk: format!("disk.{}", format.extension()),
         })
+    }
+
+    /// Where the disk goes inside a staging directory.
+    pub(super) fn staged_disk(&self, staged: &Path) -> PathBuf {
+        staged.join(&self.disk)
     }
 
     pub(super) fn stage(&self) -> io::Result<tempfile::TempDir> {
@@ -166,14 +181,14 @@ impl CacheEntry {
         if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
             return Err(invalid("cache directory is not read-only"));
         }
-        let disk = open_file(&dir, "disk.qcow2")?;
+        let disk = open_file(&dir, &self.disk)?;
         regular(&disk, true)?;
         let mut record = open_file(&dir, "checksum")?;
         regular(&record, true)?;
         let mut stored = String::new();
         Read::take(&mut record, 128).read_to_string(&mut stored)?;
         verify(&self.key, &disk, &stored)?;
-        Ok(Some(path.join("disk.qcow2")))
+        Ok(Some(path.join(&self.disk)))
     }
 
     pub(super) fn publish(&self, staged: &Path) -> io::Result<PathBuf> {
@@ -184,7 +199,7 @@ impl CacheEntry {
         )?
         .into();
         let original_mode = dir.metadata()?.permissions().mode() & 0o7777;
-        let disk = open_file(&dir, "disk.qcow2")?;
+        let disk = open_file(&dir, &self.disk)?;
         regular(&disk, false)?;
         let digest = record(&self.key, &disk)?;
         // Make the contents durable before the entry becomes visible under its final name.
@@ -224,7 +239,7 @@ impl CacheEntry {
                 // directory sync fails, a crash can only lose the entry (a later
                 // miss), so it must not turn a published entry into an error.
                 let _ = File::open(&self.root).and_then(|root| root.sync_all());
-                Ok(self.root.join(&self.key).join("disk.qcow2"))
+                Ok(self.root.join(&self.key).join(&self.disk))
             }
             Err(error) => {
                 if let Err(restore) = dir.set_permissions(fs::Permissions::from_mode(original_mode))

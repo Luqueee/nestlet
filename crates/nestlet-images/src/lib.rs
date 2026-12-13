@@ -23,6 +23,40 @@ const LAYERS: &[&str] = &[
     "application/vnd.oci.image.layer.v1.tar+zstd",
 ];
 
+/// CPU architecture of the Linux guest an image is selected for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GuestArch {
+    Amd64,
+    Arm64,
+}
+
+impl GuestArch {
+    /// Architecture of the code running now. Both supported guests (QEMU on
+    /// x86-64, Virtualization.framework on aarch64) share the host's architecture,
+    /// and the guest preparation helper runs inside the guest.
+    pub const fn native() -> Self {
+        if cfg!(target_arch = "aarch64") {
+            Self::Arm64
+        } else {
+            Self::Amd64
+        }
+    }
+
+    /// The OCI `architecture` value.
+    pub const fn oci_name(self) -> &'static str {
+        match self {
+            Self::Amd64 => "amd64",
+            Self::Arm64 => "arm64",
+        }
+    }
+}
+
+impl fmt::Display for GuestArch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "linux/{}", self.oci_name())
+    }
+}
+
 /// Per-call verification budgets, independent of any future extraction limits.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,7 +111,7 @@ pub enum OciError {
     /// No compatible platform, or configuration disagrees with the descriptor.
     Platform { detail: String },
     /// More than one compatible manifest was present.
-    Ambiguous,
+    Ambiguous { platform: GuestArch },
     /// The actual blob digest differs from its descriptor.
     Digest { digest: String },
     /// The actual blob size differs from its descriptor.
@@ -105,7 +139,7 @@ impl fmt::Display for OciError {
             Self::Malformed { context, reason } => write!(f, "malformed {context}: {reason}"),
             Self::Unsupported { context, detail } => write!(f, "unsupported {context}: {detail}"),
             Self::Platform { detail } => write!(f, "OCI platform: {detail}"),
-            Self::Ambiguous => write!(f, "multiple linux/amd64 manifests"),
+            Self::Ambiguous { platform } => write!(f, "multiple {platform} manifests"),
             Self::Digest { digest } => write!(f, "digest mismatch for {digest}"),
             Self::Size {
                 digest,
@@ -350,14 +384,15 @@ fn schema(
     }
     Ok(())
 }
-fn supported(p: &Platform) -> bool {
+fn supported(p: &Platform, arch: GuestArch) -> bool {
     p.os == "linux"
-        && p.architecture == "amd64"
+        && p.architecture == arch.oci_name()
         && p.variant.as_deref().is_none_or(|v| v.is_empty())
 }
 
 fn metadata(
     path: &Path,
+    arch: GuestArch,
     limits: OciLimits,
 ) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
     let root = File::from(
@@ -393,7 +428,7 @@ fn metadata(
     let mut selected = None;
     let mut seen: Vec<&Descriptor> = Vec::new();
     for d in &index.manifests {
-        if d.platform.as_ref().is_some_and(|p| !supported(p)) {
+        if d.platform.as_ref().is_some_and(|p| !supported(p, arch)) {
             continue;
         }
         // Several index entries (for example tags) may name one manifest.
@@ -431,24 +466,24 @@ fn metadata(
         )?;
         let config: ImageConfig = parse(&config_bytes, "config")?;
         let compatible = config.os == "linux"
-            && config.architecture == "amd64"
+            && config.architecture == arch.oci_name()
             && config.variant.as_deref().is_none_or(|v| v.is_empty());
         if !compatible {
             if d.platform.is_some() {
                 return Err(OciError::Platform {
-                    detail: "configuration does not match linux/amd64 descriptor".into(),
+                    detail: format!("configuration does not match {arch} descriptor"),
                 });
             }
             continue;
         }
         if selected.is_some() {
-            return Err(OciError::Ambiguous);
+            return Err(OciError::Ambiguous { platform: arch });
         }
         selected = Some((d, manifest, config, config_bytes));
     }
     let (selected, manifest, config, config_bytes) =
         selected.ok_or_else(|| OciError::Platform {
-            detail: "no unambiguous linux/amd64 manifest".into(),
+            detail: format!("no unambiguous {arch} manifest"),
         })?;
     if manifest.layers.len() > limits.layers {
         return Err(OciError::Limit {
@@ -492,13 +527,13 @@ pub struct ImageMetadata {
 }
 
 /// Read bounded image metadata for command defaults without verifying layers.
-pub fn image_metadata(path: &Path) -> Result<ImageMetadata, OciError> {
-    metadata(path, OciLimits::default()).map(|(_, _, _, image, _)| ImageMetadata {
+pub fn image_metadata(path: &Path, arch: GuestArch) -> Result<ImageMetadata, OciError> {
+    metadata(path, arch, OciLimits::default()).map(|(_, _, _, image, _)| ImageMetadata {
         config: image.config,
     })
 }
 
-/// Verify a local OCI image layout for the controlled Linux/amd64 guest.
+/// Verify a local OCI image layout for the controlled Linux guest of `arch`.
 ///
 /// Reads metadata into bounded memory and hashes layers incrementally; it never
 /// writes, contacts a registry, extracts layers, or runs image commands. Files
@@ -508,9 +543,10 @@ pub fn image_metadata(path: &Path) -> Result<ImageMetadata, OciError> {
 /// archive safety validation, or a security approval.
 pub fn verify_oci_layout(
     path: impl AsRef<Path>,
+    arch: GuestArch,
     limits: OciLimits,
 ) -> Result<VerifiedOci, OciError> {
-    let (blobs, manifest, _, verified, mut total) = metadata(path.as_ref(), limits)?;
+    let (blobs, manifest, _, verified, mut total) = metadata(path.as_ref(), arch, limits)?;
     for d in &manifest.layers {
         blob(
             &blobs,
