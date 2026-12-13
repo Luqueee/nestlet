@@ -1,0 +1,66 @@
+name: verify
+
+# Runs the repository's documented local verification (docs/development/README.md).
+# It starts no VM and is not human review: scripts/verify.sh local says so itself.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
+      - name: Pinned tools (protoc 36.2, cargo-deny 0.22.3, OpenSpec 2.3.0)
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/tools"; mkdir -p "$tools/bin"
+          curl -fsSL -o "$tools/protoc.zip" https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
+          echo '121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278  '"$tools/protoc.zip" | sha256sum -c -
+          unzip -q "$tools/protoc.zip" -d "$tools/protoc"
+          curl -fsSL -o "$tools/deny.tgz" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz
+          echo 'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  '"$tools/deny.tgz" | sha256sum -c -
+          tar xzf "$tools/deny.tgz" -C "$tools" --strip-components=1 cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
+          mv "$tools/cargo-deny" "$tools/bin/"
+          npm install --prefix "$tools/openspec" --save-exact @fission-ai/openspec@2.3.0
+          echo "$tools/bin" >> "$GITHUB_PATH"
+          echo "$tools/openspec/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "PROTOC=$tools/protoc/bin/protoc" >> "$GITHUB_ENV"
+
+      - name: TypeScript client dependencies
+        run: npm --prefix packages/client ci --ignore-scripts
+
+      - name: Verification runner self-test
+        run: bash scripts/test-verify.sh
+
+      - name: Verify
+        run: bash scripts/verify.sh local
