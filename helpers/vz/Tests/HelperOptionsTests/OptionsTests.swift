@@ -126,4 +126,21 @@ final class OptionsTests: XCTestCase {
         XCTAssertThrowsError(try parseInstall(["--restore-image", "/r", "--output", "/o", "--disk-gib", "0"]))
         XCTAssertThrowsError(try parseInstall(["--restore-image", "/r", "--output", ""]))
     }
+
+    func testProvisionTakesABundleAnAccountAndAPasswordFile() throws {
+        let options = try parseCommand([
+            "provision", "--bundle", "/b", "--user", "builder", "--password-file", "/p",
+        ])
+        XCTAssertEqual(options, .provision(ProvisionOptions(
+            bundle: "/b", user: "builder", passwordFile: "/p", cpus: nil, memoryMiB: nil)))
+        XCTAssertEqual(
+            try parseProvision(["--bundle", "/b", "--user", "_a-1", "--password-file", "/p", "--cpus", "2", "--memory-mib", "4096"]).cpus,
+            2)
+        for bad in ["", "Root", "1abc", "a b", "a;b", "é", String(repeating: "a", count: 32)] {
+            XCTAssertThrowsError(
+                try parseProvision(["--bundle", "/b", "--user", bad, "--password-file", "/p"]), bad)
+        }
+        XCTAssertThrowsError(try parseProvision(["--bundle", "/b", "--user", "u"]))
+        XCTAssertThrowsError(try parseProvision(["--bundle", "/b", "--user", "u", "--password-file", "/p", "--password", "x"]))
+    }
 }

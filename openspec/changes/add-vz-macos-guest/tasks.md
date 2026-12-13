@@ -33,8 +33,8 @@
 
 ## 6. Bundle tooling and docs
 
-- [ ] 6.1 Add `scripts/macos-bundle/` (install, agent install over SSH, seal with manifest) and `docs/macos/README.md`; verify by building a bundle from scratch following only the documentation, using the framework's first-boot provisioning on a macOS 27 host, and recording each manual step
-- [ ] 6.2 Document the evidence table (hosts, guest builds, scenarios run, everything else untested) and remove the stale QEMU-based `docs/macos/portability-test.md`; verify no document claims networking, save/restore, a minimum version, performance, security or licensing
+- [x] 6.1 Add `scripts/macos-bundle/` (build, agent install over SSH, seal with manifest; the helper gains a `provision` command) and `docs/macos/README.md`; verify by building a bundle from scratch following only the documentation, using the framework's first-boot provisioning on a macOS 27 host, and recording each manual step
+- [x] 6.2 Document the evidence table (hosts, guest builds, scenarios run, everything else untested) and remove the stale QEMU-based `docs/macos/portability-test.md`; verify no document claims networking, save/restore, a minimum version, performance, security or licensing
 
 ## 7. Runtime and conformance
 
