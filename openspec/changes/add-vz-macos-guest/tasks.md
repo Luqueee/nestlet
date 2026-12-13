@@ -23,8 +23,8 @@
 
 ## 4. Helper
 
-- [ ] 4.1 Add the macOS boot mode to `nestlet-vz-helper` (platform, auxiliary storage, machine identifier, entropy, vsock listener bridging to `--control-socket`) and the argv construction from `Boot::MacOs`; verify argv unit tests (the Rust side of the macOS argv exists since section 3) and that the helper rejects Linux flags in macOS mode and vice versa
-- [ ] 4.2 Add the `install` subcommand (restore image in; disk, auxiliary storage, hardware model out); verify on the Mac that the resulting bundle boots to Setup Assistant
+- [x] 4.1 Add the macOS boot mode to `nestlet-vz-helper` (platform, auxiliary storage, machine identifier, entropy, vsock listener bridging to `--control-socket`) and the argv construction from `Boot::MacOs`; verify argv unit tests (the Rust side of the macOS argv exists since section 3) and that the helper rejects Linux flags in macOS mode and vice versa
+- [x] 4.2 Add the `install` subcommand (restore image in; disk, auxiliary storage, hardware model out); verify on the Mac that the resulting bundle installs and boots (a throwaway probe with the first-boot provisioning start options reaches SSH; the helper has no provisioning mode until 6.1)
 
 ## 5. Darwin agent
 

@@ -4,18 +4,55 @@ import Foundation
 public struct DiskOption: Equatable {
     public var path: String
     public var readOnly: Bool
+
+    public init(path: String, readOnly: Bool) {
+        self.path = path
+        self.readOnly = readOnly
+    }
 }
 
-/// Everything the runtime tells the helper. Flags only: there is no other protocol.
+/// How the machine starts.
+public enum Boot: Equatable {
+    /// A Linux kernel and initramfs started directly with a command line.
+    case linux(kernel: String, initramfs: String, commandLine: String)
+    /// A macOS guest started from its installed disk (the first `--disk`) and these files.
+    case macOS(MacOSBoot)
+}
+
+public struct MacOSBoot: Equatable {
+    public var hardwareModel: String
+    public var auxiliaryStorage: String
+    /// Read when it exists; otherwise a fresh identifier is generated and written here.
+    public var machineIdentifier: String
+    /// Virtio socket port the guest agent connects to.
+    public var vsockPort: UInt32
+}
+
+/// Everything the runtime tells the helper to run a machine. Flags only: there is no other
+/// protocol.
 public struct HelperOptions: Equatable {
-    public var kernel: String
-    public var initramfs: String
-    public var commandLine: String
+    public var boot: Boot
     public var cpus: Int
     public var memoryMiB: Int
-    /// Attachment order: the first is the guest's `vda`.
+    /// Attachment order: the first is the guest's `vda` (Linux) or its system disk (macOS).
     public var disks: [DiskOption]
     public var controlSocket: String
+}
+
+/// `nestlet-vz-helper install`: create a macOS bundle's disk, auxiliary storage and
+/// hardware model from a local restore image.
+public struct InstallOptions: Equatable {
+    public var restoreImage: String
+    /// A directory that must not exist; it is created and, on failure, removed.
+    public var output: String
+    public var cpus: Int?
+    public var memoryMiB: Int?
+    public var diskGiB: Int
+}
+
+public enum Command: Equatable {
+    case run(HelperOptions)
+    case install(InstallOptions)
 }
 
 public struct UsageError: Error, Equatable, CustomStringConvertible {
@@ -24,22 +61,23 @@ public struct UsageError: Error, Equatable, CustomStringConvertible {
 }
 
 private let readOnlySuffix = ",ro"
+private let linuxFlags: Set<String> = ["--kernel", "--initramfs", "--cmdline"]
+private let macOSFlags: Set<String> = [
+    "--hardware-model", "--auxiliary-storage", "--machine-identifier", "--vsock-port",
+]
+private let commonFlags: Set<String> = ["--boot", "--cpus", "--memory-mib", "--control-socket"]
 
-/// Parse the helper's arguments (without the program name).
-///
-/// `--disk <path>[,ro]` marks a read-only disk with one trailing `,ro`; the rest is the
-/// path, verbatim. Every other flag takes exactly one value and may appear once. Unknown
-/// flags, missing values and missing required flags are errors.
-public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
+/// Split `arguments` into single-valued flags and repeated `--disk` values; `allowed` lists
+/// the flags that take exactly one value and may appear once.
+private func split(_ arguments: [String], allowed: Set<String>, repeated: String?) throws
+    -> (single: [String: String], repeated: [String])
+{
     var single: [String: String] = [:]
-    var disks: [DiskOption] = []
+    var many: [String] = []
     var index = 0
-    let flags: Set<String> = [
-        "--kernel", "--initramfs", "--cmdline", "--cpus", "--memory-mib", "--control-socket",
-    ]
     while index < arguments.count {
         let flag = arguments[index]
-        guard flag == "--disk" || flags.contains(flag) else {
+        guard flag == repeated || allowed.contains(flag) else {
             throw UsageError("unknown argument \(flag)")
         }
         guard index + 1 < arguments.count else {
@@ -47,12 +85,8 @@ public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
         }
         let value = arguments[index + 1]
         index += 2
-        if flag == "--disk" {
-            if value.hasSuffix(readOnlySuffix) {
-                disks.append(DiskOption(path: String(value.dropLast(readOnlySuffix.count)), readOnly: true))
-            } else {
-                disks.append(DiskOption(path: value, readOnly: false))
-            }
+        if flag == repeated {
+            many.append(value)
             continue
         }
         guard single[flag] == nil else {
@@ -60,27 +94,100 @@ public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
         }
         single[flag] = value
     }
+    return (single, many)
+}
+
+private func positive(_ flag: String, _ value: String) throws -> Int {
+    guard let number = Int(value), number > 0 else {
+        throw UsageError("\(flag) must be a positive integer, not \(value)")
+    }
+    return number
+}
+
+/// Parse the helper's arguments (without the program name).
+public func parseCommand(_ arguments: [String]) throws -> Command {
+    if arguments.first == "install" {
+        return .install(try parseInstall(Array(arguments.dropFirst())))
+    }
+    return .run(try parseOptions(arguments))
+}
+
+/// Parse the arguments of a machine run.
+///
+/// `--disk <path>[,ro]` marks a read-only disk with one trailing `,ro`; the rest is the
+/// path, verbatim. Every other flag takes exactly one value and may appear once. Without
+/// `--boot` the machine boots Linux directly and needs `--kernel`, `--initramfs` and
+/// `--cmdline`; `--boot macos` needs `--hardware-model`, `--auxiliary-storage`,
+/// `--machine-identifier` and `--vsock-port` and refuses the Linux flags. Unknown flags,
+/// missing values and missing required flags are errors.
+public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
+    let (single, diskValues) = try split(
+        arguments, allowed: linuxFlags.union(macOSFlags).union(commonFlags), repeated: "--disk")
     func required(_ flag: String) throws -> String {
         guard let value = single[flag] else { throw UsageError("\(flag) is required") }
         return value
     }
-    func positive(_ flag: String) throws -> Int {
-        let text = try required(flag)
-        guard let number = Int(text), number > 0 else {
-            throw UsageError("\(flag) must be a positive integer, not \(text)")
-        }
-        return number
+    let macOS: Bool
+    switch single["--boot"] {
+    case nil: macOS = false
+    case "macos": macOS = true
+    case let other?: throw UsageError("--boot must be macos, not \(other)")
+    }
+    let forbidden = macOS ? linuxFlags : macOSFlags
+    for flag in forbidden.sorted() where single[flag] != nil {
+        throw UsageError("\(flag) is not valid \(macOS ? "with" : "without") --boot macos")
+    }
+    let disks = diskValues.map { value in
+        value.hasSuffix(readOnlySuffix)
+            ? DiskOption(path: String(value.dropLast(readOnlySuffix.count)), readOnly: true)
+            : DiskOption(path: value, readOnly: false)
     }
     for disk in disks where disk.path.isEmpty {
         throw UsageError("--disk needs a path")
     }
+    let boot: Boot
+    if macOS {
+        let port = try positive("--vsock-port", try required("--vsock-port"))
+        guard port <= Int(UInt32.max) else {
+            throw UsageError("--vsock-port out of range: \(port)")
+        }
+        boot = .macOS(MacOSBoot(
+            hardwareModel: try required("--hardware-model"),
+            auxiliaryStorage: try required("--auxiliary-storage"),
+            machineIdentifier: try required("--machine-identifier"),
+            vsockPort: UInt32(port)))
+    } else {
+        boot = .linux(
+            kernel: try required("--kernel"),
+            initramfs: try required("--initramfs"),
+            commandLine: try required("--cmdline"))
+    }
     return HelperOptions(
-        kernel: try required("--kernel"),
-        initramfs: try required("--initramfs"),
-        commandLine: try required("--cmdline"),
-        cpus: try positive("--cpus"),
-        memoryMiB: try positive("--memory-mib"),
+        boot: boot,
+        cpus: try positive("--cpus", try required("--cpus")),
+        memoryMiB: try positive("--memory-mib", try required("--memory-mib")),
         disks: disks,
         controlSocket: try required("--control-socket")
+    )
+}
+
+/// Parse the arguments after `install`.
+public func parseInstall(_ arguments: [String]) throws -> InstallOptions {
+    let (single, _) = try split(
+        arguments,
+        allowed: ["--restore-image", "--output", "--cpus", "--memory-mib", "--disk-gib"],
+        repeated: nil)
+    func required(_ flag: String) throws -> String {
+        guard let value = single[flag], !value.isEmpty else {
+            throw UsageError("\(flag) is required")
+        }
+        return value
+    }
+    return InstallOptions(
+        restoreImage: try required("--restore-image"),
+        output: try required("--output"),
+        cpus: try single["--cpus"].map { try positive("--cpus", $0) },
+        memoryMiB: try single["--memory-mib"].map { try positive("--memory-mib", $0) },
+        diskGiB: try single["--disk-gib"].map { try positive("--disk-gib", $0) } ?? 64
     )
 }
