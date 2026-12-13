@@ -1,5 +1,5 @@
-//! Virtualization.framework backend: a Linux aarch64 guest on a macOS aarch64
-//! host, run by the signed `nestlet-vz-helper` process (one per machine).
+//! Virtualization.framework backend: a Linux aarch64 or macOS aarch64 guest on a
+//! macOS aarch64 host, run by the signed `nestlet-vz-helper` process (one per machine).
 //!
 //! The helper's interface is flags only (see `argv`). The machine is that child
 //! process: its exit is the machine's exit and killing it stops the VM. Disks are
@@ -7,6 +7,8 @@
 
 mod argv;
 mod disks;
+mod macos;
+pub use macos::MacOsInstance;
 #[cfg(test)]
 mod tests;
 
@@ -31,7 +33,17 @@ use crate::{
 pub struct VzBackend {
     helper: PathBuf,
     cloner: disks::Cloner,
+    guest: Guest,
 }
+
+#[derive(Debug)]
+enum Guest {
+    Linux,
+    MacOs { bundle: PathBuf },
+}
+
+/// Virtio socket port the macOS guest agent connects to on the host.
+pub const CONTROL_VSOCK_PORT: u32 = 1024;
 
 impl VzBackend {
     /// `helper` is the helper executable. Disks are cloned with `clonefile(2)`, so
@@ -40,6 +52,24 @@ impl VzBackend {
         Self {
             helper,
             cloner: disks::clonefile,
+            guest: Guest::Linux,
+        }
+    }
+
+    /// A backend for macOS guests booted from the bundle in `bundle`, which
+    /// [`crate::macos_bundle::verify`] checks before each start.
+    pub fn macos(helper: PathBuf, bundle: PathBuf) -> Self {
+        Self {
+            guest: Guest::MacOs { bundle },
+            ..Self::new(helper)
+        }
+    }
+
+    /// The bundle directory of a macOS guest backend.
+    pub fn bundle_directory(&self) -> Option<&Path> {
+        match &self.guest {
+            Guest::Linux => None,
+            Guest::MacOs { bundle } => Some(bundle),
         }
     }
 
@@ -47,7 +77,10 @@ impl VzBackend {
     /// where `clonefile(2)` does not exist.
     #[cfg(test)]
     fn with_cloner(helper: PathBuf, cloner: disks::Cloner) -> Self {
-        Self { helper, cloner }
+        Self {
+            cloner,
+            ..Self::new(helper)
+        }
     }
 }
 
@@ -57,11 +90,19 @@ impl Backend for VzBackend {
     }
 
     fn capabilities(&self) -> Capabilities<'_> {
-        Capabilities {
-            platforms: &[Platform::LINUX_AARCH64],
-            boots: &[BootKind::Direct],
-            console: Some("hvc0"),
-            user_network: None,
+        match self.guest {
+            Guest::Linux => Capabilities {
+                platforms: &[Platform::LINUX_AARCH64],
+                boots: &[BootKind::Direct],
+                console: Some("hvc0"),
+                user_network: None,
+            },
+            Guest::MacOs { .. } => Capabilities {
+                platforms: &[Platform::MACOS_AARCH64],
+                boots: &[BootKind::MacOs],
+                console: None,
+                user_network: None,
+            },
         }
     }
 
@@ -74,6 +115,13 @@ impl Backend for VzBackend {
         spec: &MachineSpec<'_>,
         control_socket: &Path,
     ) -> io::Result<Box<dyn Machine>> {
+        let kind = spec.boot.kind();
+        if !self.capabilities().boots.contains(&kind) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("backend vz does not support {kind} for this guest"),
+            ));
+        }
         let machine = launch(&self.helper, spec, control_socket).map_err(|error| {
             io::Error::new(error.kind(), format!("{}: {error}", self.helper.display()))
         })?;

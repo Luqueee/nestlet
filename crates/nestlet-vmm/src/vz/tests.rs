@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Boot, DirectBoot, DiskAttach, DiskRole, MacOsBoot, MachineResources};
+use crate::{Boot, BootKind, DirectBoot, DiskAttach, DiskRole, MacOsBoot, MachineResources};
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
@@ -419,24 +419,196 @@ fn on_macos_clonefile_makes_independent_clones_and_never_overwrites() {
     assert_eq!(fs::read(&standalone).unwrap(), b"changed");
 }
 
-#[test]
-fn a_macos_boot_description_is_refused_before_any_process_starts() {
-    let disks = [disk("/d/root.raw", false)];
-    let mut machine = spec("", &disks);
+fn macos_spec<'a>(disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
+    let mut machine = spec("", disks);
     machine.platform = Platform::MACOS_AARCH64;
     machine.boot = Boot::MacOs(MacOsBoot {
         hardware_model: Path::new("/b/hardware-model.bin"),
         auxiliary_storage: Path::new("/i/auxiliary.bin"),
         machine_identifier: Path::new("/i/machine-id.bin"),
     });
-    let error = argv::helper_args(&machine, Path::new("/run/control.sock")).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-    assert!(error.to_string().contains("vz") && error.to_string().contains("macOS"));
+    machine
+}
 
-    let backend = VzBackend::new("/nonexistent/helper".into());
-    let error = backend
-        .launch(&machine, Path::new("/run/control.sock"))
+#[test]
+fn a_boot_kind_the_guest_does_not_use_is_refused_before_any_process_starts() {
+    let disks = [disk("/d/root.raw", false)];
+    let socket = Path::new("/run/control.sock");
+    let linux = VzBackend::new("/nonexistent/helper".into());
+    let error = linux
+        .launch(&macos_spec(&disks), socket)
         .map(|_| ())
         .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert!(error.to_string().contains("macOS bundle boot"), "{error}");
+
+    let macos = VzBackend::macos("/nonexistent/helper".into(), "/bundle".into());
+    let error = macos
+        .launch(&spec("console=hvc0", &disks), socket)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("direct Linux boot"), "{error}");
+}
+
+#[test]
+fn the_macos_guest_declares_its_platform_boot_and_no_console_or_network() {
+    let backend = VzBackend::macos("helper".into(), "/bundle".into());
+    let caps = backend.capabilities();
+    assert_eq!(caps.platforms, &[Platform::MACOS_AARCH64]);
+    assert_eq!(caps.boots, &[BootKind::MacOs]);
+    assert!(caps.console.is_none() && caps.user_network.is_none());
+    assert_eq!(backend.bundle_directory(), Some(Path::new("/bundle")));
+    assert!(VzBackend::new("helper".into()).bundle_directory().is_none());
+    assert_eq!(backend.disks().overlay_format(), DiskFormat::Raw);
+}
+
+#[test]
+fn macos_helper_args_carry_the_platform_files_the_port_and_the_disks() {
+    let disks = [disk("/i/disk.img", false)];
+    assert_eq!(
+        helper_args_for_strings(&macos_spec(&disks)),
+        [
+            "--boot",
+            "macos",
+            "--hardware-model",
+            "/b/hardware-model.bin",
+            "--auxiliary-storage",
+            "/i/auxiliary.bin",
+            "--machine-identifier",
+            "/i/machine-id.bin",
+            "--vsock-port",
+            "1024",
+            "--cpus",
+            "2",
+            "--memory-mib",
+            "512",
+            "--disk",
+            "/i/disk.img",
+            "--control-socket",
+            "/run/control.sock",
+        ]
+    );
+}
+
+fn sealed_bundle(dir: &Dir) -> crate::macos_bundle::Bundle {
+    use crate::macos_bundle::*;
+    let bundle = dir.0.join("bundle");
+    fs::create_dir(&bundle).unwrap();
+    fs::write(bundle.join(DISK_FILE), vec![1u8; 1024]).unwrap();
+    fs::write(bundle.join(AUXILIARY_STORAGE_FILE), b"aux").unwrap();
+    fs::write(bundle.join(HARDWARE_MODEL_FILE), b"hw").unwrap();
+    let digest = |name: &str| {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(fs::read(bundle.join(name)).unwrap())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    fs::write(
+        bundle.join(MANIFEST_FILE),
+        serde_json::json!({
+            "version": 1,
+            "files": {
+                DISK_FILE: digest(DISK_FILE),
+                AUXILIARY_STORAGE_FILE: digest(AUXILIARY_STORAGE_FILE),
+                HARDWARE_MODEL_FILE: digest(HARDWARE_MODEL_FILE),
+            },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    verify(&bundle).unwrap()
+}
+
+#[test]
+fn instances_of_one_bundle_are_independent_and_the_bundle_is_untouched() {
+    let dir = Dir::new();
+    let bundle = sealed_bundle(&dir);
+    for name in ["disk.img", "auxiliary.bin"] {
+        fs::set_permissions(
+            bundle.directory().join(name),
+            fs::Permissions::from_mode(0o444),
+        )
+        .unwrap();
+    }
+    let backend = VzBackend::with_cloner("helper".into(), copy_clone);
+    let (first, second) = (dir.0.join("first"), dir.0.join("second"));
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    let a = backend.prepare_macos_instance(&bundle, &first).unwrap();
+    let b = backend.prepare_macos_instance(&bundle, &second).unwrap();
+    assert_ne!(a.machine_identifier, b.machine_identifier);
+    assert!(!a.machine_identifier.exists());
+    fs::write(&a.disk, b"changed").unwrap();
+    fs::write(&a.auxiliary_storage, b"changed").unwrap();
+    assert_eq!(fs::read(&b.disk).unwrap(), vec![1u8; 1024]);
+    assert_eq!(fs::read(&b.auxiliary_storage).unwrap(), b"aux");
+    crate::macos_bundle::verify(bundle.directory()).unwrap();
+    for path in [&a.disk, &a.auxiliary_storage] {
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_failed_macos_clone_leaves_no_file_and_never_replaces_one() {
+    let dir = Dir::new();
+    let bundle = sealed_bundle(&dir);
+    let target = dir.0.join("instance");
+    fs::create_dir(&target).unwrap();
+
+    let refusing = VzBackend::with_cloner("helper".into(), refusing_clone);
+    let error = refusing
+        .prepare_macos_instance(&bundle, &target)
+        .unwrap_err();
+    assert_eq!(error.source.kind(), io::ErrorKind::Unsupported);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    // The disk clone fails after the auxiliary clone succeeded: the auxiliary clone is removed.
+    fn disk_refusing(source: &Path, destination: &Path) -> io::Result<()> {
+        if source.ends_with("disk.img") {
+            return refusing_clone(source, destination);
+        }
+        copy_clone(source, destination)
+    }
+    let backend = VzBackend::with_cloner("helper".into(), disk_refusing);
+    let error = backend
+        .prepare_macos_instance(&bundle, &target)
+        .unwrap_err();
+    assert!(error.cleanup.is_none());
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+
+    // Like clonefile(2), refuse to replace an existing file.
+    fn exclusive_clone(source: &Path, destination: &Path) -> io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
+        io::copy(&mut fs::File::open(source)?, &mut file).map(drop)
+    }
+    let backend = VzBackend::with_cloner("helper".into(), exclusive_clone);
+    fs::write(target.join("disk.img"), b"mine").unwrap();
+    backend
+        .prepare_macos_instance(&bundle, &target)
+        .unwrap_err();
+    assert_eq!(fs::read(target.join("disk.img")).unwrap(), b"mine");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn real_clones_of_a_bundle_diverge_and_never_replace_a_file() {
+    let dir = Dir::new();
+    let bundle = sealed_bundle(&dir);
+    let backend = VzBackend::macos("helper".into(), bundle.directory().into());
+    let (first, second) = (dir.0.join("first"), dir.0.join("second"));
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&second).unwrap();
+    let a = backend.prepare_macos_instance(&bundle, &first).unwrap();
+    let b = backend.prepare_macos_instance(&bundle, &second).unwrap();
+    fs::write(&a.disk, b"changed").unwrap();
+    assert_eq!(fs::read(&b.disk).unwrap(), vec![1u8; 1024]);
+    crate::macos_bundle::verify(bundle.directory()).unwrap();
+    // The second preparation into the same directory finds files already there.
+    backend.prepare_macos_instance(&bundle, &first).unwrap_err();
+    assert_eq!(fs::read(&a.disk).unwrap(), b"changed");
 }

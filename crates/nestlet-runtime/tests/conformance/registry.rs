@@ -1,4 +1,4 @@
-use nestlet_runtime::BackendConfig;
+use nestlet_runtime::{BackendConfig, VzGuest};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::os::unix::fs::PermissionsExt;
@@ -65,7 +65,10 @@ fn vz() -> BackendConfig {
         String::from_utf8_lossy(&version.stdout).trim(),
         helper.display()
     );
-    BackendConfig::Vz { helper }
+    BackendConfig::Vz {
+        helper,
+        guest: VzGuest::Linux,
+    }
 }
 
 fn qemu() -> BackendConfig {

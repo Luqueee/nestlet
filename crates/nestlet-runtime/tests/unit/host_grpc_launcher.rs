@@ -86,6 +86,38 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
             .unwrap_or_else(|| panic!("accepted {backend}"));
         assert!(error.to_string().contains(expected), "{backend}: {error}");
     }
+    assert!(config(serde_json::json!({ "kind": "vz", "helper": "/h", "guest": "linux" })).is_ok());
+    assert!(
+        config(serde_json::json!({
+            "kind": "vz", "helper": "/h", "guest": "macos", "bundle": "/bundle"
+        }))
+        .is_ok()
+    );
+    for (backend, expected) in [
+        (
+            serde_json::json!({ "kind": "vz", "helper": "/h", "guest": "macos" }),
+            "needs a bundle",
+        ),
+        (
+            serde_json::json!({ "kind": "vz", "helper": "/h", "bundle": "/bundle" }),
+            "only valid with the vz macOS guest",
+        ),
+        (
+            serde_json::json!({
+                "kind": "vz", "helper": "/h", "guest": "linux", "bundle": "/bundle"
+            }),
+            "only valid with the vz macOS guest",
+        ),
+        (
+            serde_json::json!({ "kind": "vz", "helper": "/h", "guest": "windows" }),
+            "windows",
+        ),
+    ] {
+        let error = config(backend.clone())
+            .err()
+            .unwrap_or_else(|| panic!("accepted {backend}"));
+        assert!(error.to_string().contains(expected), "{backend}: {error}");
+    }
     let assets = || Assets {
         kernel: "/kernel".into(),
         initramfs: "/initramfs".into(),
@@ -97,6 +129,16 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
     let error = assets()
         .into_host(Backend::Vz {
             helper: "relative".into(),
+            guest: Guest::Linux,
+            bundle: None,
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("absolute"), "{error}");
+    let error = assets()
+        .into_host(Backend::Vz {
+            helper: "/h".into(),
+            guest: Guest::MacOs,
+            bundle: Some("relative".into()),
         })
         .unwrap_err();
     assert!(error.to_string().contains("absolute"), "{error}");

@@ -8,6 +8,7 @@ use std::process::{Child, ExitStatus};
 use std::time::Duration;
 
 mod diagnostics;
+pub mod macos_bundle;
 pub mod qemu;
 mod tool;
 pub mod vz;

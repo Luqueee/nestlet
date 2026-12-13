@@ -1,7 +1,9 @@
 //! The helper's command line, built from a machine description.
 //!
-//! Flags only: `--kernel`, `--initramfs`, `--cmdline`, `--cpus`, `--memory-mib`,
-//! `--disk <path>[,ro]` repeated in attachment order, and `--control-socket`.
+//! Flags only. Direct Linux boot: `--kernel`, `--initramfs`, `--cmdline`. macOS boot:
+//! `--boot macos`, `--hardware-model`, `--auxiliary-storage`, `--machine-identifier`,
+//! `--vsock-port`. Both: `--cpus`, `--memory-mib`, `--disk <path>[,ro]` repeated in
+//! attachment order, and `--control-socket`.
 //! A disk path is the argument minus one trailing `,ro`, which marks a read-only
 //! disk.
 
@@ -10,7 +12,8 @@ use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-use crate::{DiskFormat, MachineSpec};
+use super::CONTROL_VSOCK_PORT;
+use crate::{Boot, DiskFormat, MachineSpec};
 
 const READ_ONLY: &[u8] = b",ro";
 
@@ -27,11 +30,33 @@ pub(super) fn helper_args(
     spec: &MachineSpec<'_>,
     control_socket: &Path,
 ) -> io::Result<Vec<OsString>> {
-    let boot = spec.boot.direct("vz")?;
     let mut args = Vec::new();
-    flag(&mut args, "--kernel", boot.kernel.as_os_str());
-    flag(&mut args, "--initramfs", boot.initramfs.as_os_str());
-    flag(&mut args, "--cmdline", boot.cmdline);
+    match &spec.boot {
+        Boot::Direct(boot) => {
+            flag(&mut args, "--kernel", boot.kernel.as_os_str());
+            flag(&mut args, "--initramfs", boot.initramfs.as_os_str());
+            flag(&mut args, "--cmdline", boot.cmdline);
+        }
+        Boot::MacOs(boot) => {
+            flag(&mut args, "--boot", "macos");
+            flag(
+                &mut args,
+                "--hardware-model",
+                boot.hardware_model.as_os_str(),
+            );
+            flag(
+                &mut args,
+                "--auxiliary-storage",
+                boot.auxiliary_storage.as_os_str(),
+            );
+            flag(
+                &mut args,
+                "--machine-identifier",
+                boot.machine_identifier.as_os_str(),
+            );
+            flag(&mut args, "--vsock-port", CONTROL_VSOCK_PORT.to_string());
+        }
+    }
     flag(&mut args, "--cpus", spec.resources.cpus.to_string());
     flag(
         &mut args,

@@ -24,11 +24,21 @@ pub enum BackendConfig {
         qemu_img: Option<PathBuf>,
     },
     /// Virtualization.framework through a signed `nestlet-vz-helper`. Accepted
-    /// only on macOS aarch64; guests are Linux aarch64.
+    /// only on macOS aarch64.
     Vz {
         /// Absolute path of the helper executable.
         helper: PathBuf,
+        guest: VzGuest,
     },
+}
+
+/// The one guest operating system a VZ backend runs.
+#[derive(Debug, Clone)]
+pub enum VzGuest {
+    /// Linux aarch64, booted directly from a kernel and initramfs.
+    Linux,
+    /// macOS aarch64, booted from the sealed bundle in this absolute directory.
+    MacOs { bundle: PathBuf },
 }
 
 /// Files and tools a [`Host`] needs. The five paths are required; each tool
@@ -100,7 +110,7 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
             tool("qemu-system-x86_64", qemu)?,
             tool("qemu-img", qemu_img)?,
         )),
-        BackendConfig::Vz { helper } => {
+        BackendConfig::Vz { helper, guest } => {
             if (os, arch) != ("macos", "aarch64") {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
@@ -114,7 +124,27 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
                 ));
             }
             expect("vz helper", &helper, is_executable, "an executable file")?;
-            Arc::new(VzBackend::new(helper))
+            match guest {
+                VzGuest::Linux => Arc::new(VzBackend::new(helper)),
+                VzGuest::MacOs { bundle } => {
+                    if !bundle.is_absolute() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "vz macOS bundle {} must be an absolute path",
+                                bundle.display()
+                            ),
+                        ));
+                    }
+                    expect(
+                        "vz macOS bundle",
+                        &bundle,
+                        fs::Metadata::is_dir,
+                        "a directory",
+                    )?;
+                    Arc::new(VzBackend::macos(helper, bundle))
+                }
+            }
         }
     })
 }
