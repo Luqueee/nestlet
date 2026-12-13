@@ -29,7 +29,7 @@ Each backend SHALL declare its guest platforms and the guest kernel console devi
 - **THEN** the guest platform is Linux aarch64 and the kernel command line uses the console the backend declares
 
 ### Requirement: Linux guest machine on Virtualization.framework
-The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with the supplied command line, vCPU count and memory, attach disks as virtio block devices in the order of the machine description, and attach no graphics, network, audio or shared-directory device.
+The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with the supplied command line, vCPU count and memory, attach disks as virtio block devices in the order of the machine description, attach an entropy device so the guest's random pool is initialized, and attach no graphics, network, audio or shared-directory device.
 
 #### Scenario: Disks and resources
 - **WHEN** a workspace starts with a root disk, a workspace disk and an input disk, 2 vCPUs and 512 MiB
@@ -40,11 +40,15 @@ The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with 
 - **THEN** the helper exits non-zero with the framework's reason on stderr and start fails with that reason as backend diagnostics
 
 ### Requirement: Control channel through the named console port
-The VZ backend SHALL connect the guest control channel to the runtime-owned control socket through a virtio console port named `nestlet.control`, passing bytes unchanged in both directions. Guest agent, readiness bytes and control protocol SHALL be identical to those used with QEMU. The guest boot console SHALL be captured as diagnostics and SHALL NOT be mixed into the control channel.
+The VZ backend SHALL connect the guest control channel to the runtime-owned control socket through a virtio console port named `nestlet.control`, passing bytes unchanged in both directions. Readiness bytes and the control protocol SHALL be identical to those used with QEMU. The guest agent SHALL NOT depend on the host side of the port being connected when it opens it. The guest boot console SHALL be captured as diagnostics and SHALL NOT be mixed into the control channel.
 
 #### Scenario: Readiness through the port
 - **WHEN** the guest agent writes its readiness bytes to the `nestlet.control` port
 - **THEN** the runtime reads them from its control socket exactly as with QEMU and negotiates control normally
+
+#### Scenario: Host connects after the guest opens the port
+- **WHEN** the guest agent opens the port before the host side has connected
+- **THEN** the agent still completes readiness and control negotiation, whatever the order of the two events
 
 #### Scenario: Control socket unavailable
 - **WHEN** the helper cannot connect to the control socket
@@ -66,7 +70,7 @@ Each VZ machine SHALL be one helper process. The helper SHALL exit when its VM s
 - **THEN** it exits non-zero reporting that the framework refused to start and start fails with that diagnostic
 
 ### Requirement: Raw copy-on-write disks
-The VZ backend SHALL use raw disk images. It SHALL create each workspace overlay as an independent copy-on-write clone of a raw base and SHALL export a standalone image as an independent clone of the overlay. If cloning is not possible it SHALL fail with the underlying error and SHALL NOT fall back to a full copy. It SHALL NOT modify its base.
+The VZ backend SHALL use raw disk images. It SHALL create each workspace overlay as an independent copy-on-write clone of a raw base, made with the file system's clone call (`clonefile(2)`), and SHALL export a standalone image as an independent clone of the overlay. If cloning is not possible it SHALL fail with the underlying error and SHALL NOT fall back to a full copy. It SHALL NOT modify its base.
 
 #### Scenario: Independent overlays
 - **WHEN** two overlays are cloned from one base and one is modified
@@ -74,7 +78,7 @@ The VZ backend SHALL use raw disk images. It SHALL create each workspace overlay
 
 #### Scenario: Clone not supported
 - **WHEN** the base and the instance directory cannot share a clone
-- **THEN** preparation fails with the tool's error, creates no usable overlay and cleanup removes only its own files
+- **THEN** preparation fails with the clone call's error, creates no overlay and never replaces an existing file
 
 #### Scenario: Standalone export
 - **WHEN** a finished overlay is published as a standalone image

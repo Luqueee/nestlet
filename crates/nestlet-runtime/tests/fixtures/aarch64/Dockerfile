@@ -16,7 +16,7 @@ RUN rm -f /etc/apt/sources.list.d/debian.sources \
  && apt-get -o Acquire::Check-Valid-Until=false update \
  && apt-get install -y --no-install-recommends \
       bc bison build-essential ca-certificates cpio curl e2fsprogs flex gcc-aarch64-linux-gnu \
-      gnupg-utils gpgv libc6-dev-arm64-cross libelf-dev libssl-dev perl python3 qemu-system-arm \
+      gnupg-utils gpgv jq libc6-dev-arm64-cross libelf-dev libssl-dev perl python3 qemu-system-arm \
       qemu-utils unzip xz-utils \
  && rm -rf /var/lib/apt/lists/*
 

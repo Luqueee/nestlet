@@ -114,7 +114,7 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
                 ));
             }
             expect("vz helper", &helper, is_executable, "an executable file")?;
-            Arc::new(VzBackend::new(helper, tool("cp", None)?))
+            Arc::new(VzBackend::new(helper))
         }
     })
 }

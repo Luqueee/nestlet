@@ -70,7 +70,7 @@ impl Harness {
                 }
             }
             BackendConfig::Vz { helper } => Self {
-                backend: Arc::new(VzBackend::new(helper.clone(), executable("cp"))),
+                backend: Arc::new(VzBackend::new(helper.clone())),
                 platform: Platform::LINUX_AARCH64,
                 fixture: Some(RealFixture {
                     images: None,

@@ -7,7 +7,7 @@ The runtime now runs behind a backend contract (`nestlet-vmm`), a shared conform
 ## What Changes
 
 - Add a VZ backend to `nestlet-vmm` that launches a signed Swift helper process (`nestlet-vz-helper`, outside the Cargo workspace) per machine. The helper builds a `VZVirtualMachineConfiguration` (direct Linux boot, virtio block disks, a named virtio console port) and runs it. The runtime sees an ordinary child process, so liveness, termination, diagnostics and cleanup keep their current shape.
-- Reuse the guest control channel unchanged: the helper attaches a virtio console port named `nestlet.control` to a connection to the runtime-owned Unix socket. The Linux agent already finds that port by name; no vsock, no agent or protocol change.
+- Reuse the guest control channel unchanged: the helper attaches a virtio console port named `nestlet.control` to a connection to the runtime-owned Unix socket. The Linux agent already finds that port by name; no vsock and no protocol change. Hardware showed the agent must read and write the port with blocking calls on threads instead of an `AsyncFd` (design D3).
 - Add raw copy-on-write disks for VZ: workspace overlays are APFS clones of a raw base; export of a standalone image is an independent clone. Disk file names and the OCI cache key follow the backend's disk format.
 - Make the guest platform and the console device a property of the backend (the QEMU backend declares Linux x86-64 and `ttyS0`; VZ declares Linux aarch64 and `hvc0`) instead of constants in `Host` and `lifecycle`.
 - Parameterize OCI selection and the cache key by guest platform (`linux/amd64` or `linux/arm64`).

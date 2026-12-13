@@ -5,6 +5,7 @@ if [ "$#" -ne 1 ]; then
     exit 2
 fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+arch=${NESTLET_OCI_ARCH:-amd64}
 check=$(realpath -m -- "$1")
 mkdir -- "$check"
 bash "$here/build.sh" "$check/build"
@@ -19,7 +20,7 @@ verify() {
     [ "$(wc -c < "$file")" -eq "$size" ]
 }
 index="$layout/index.json"
-jq -e '.schemaVersion == 2 and (.manifests | length == 1) and .manifests[0].platform == {architecture:"amd64",os:"linux"}' "$index" > /dev/null
+jq -e '.schemaVersion == 2 and (.manifests | length == 1) and .manifests[0].platform == {architecture:$arch,os:"linux"}' --arg arch "$arch" "$index" > /dev/null
 manifest_desc=$(jq -c '.manifests[0]' "$index")
 verify "$manifest_desc"
 manifest="$layout/blobs/sha256/$(jq -r '.digest | ltrimstr("sha256:")' <<< "$manifest_desc")"
@@ -27,7 +28,7 @@ jq -e '.schemaVersion == 2 and (.layers | length == 2) and all(.layers[]; .media
 config_desc=$(jq -c '.config' "$manifest")
 verify "$config_desc"
 config="$layout/blobs/sha256/$(jq -r '.digest | ltrimstr("sha256:")' <<< "$config_desc")"
-jq -e '.architecture == "amd64" and .os == "linux" and .config.Entrypoint == ["/workload"] and .config.Cmd == ["sentinel"]' "$config" > /dev/null
+jq -e --arg arch "$arch" '.architecture == $arch and .os == "linux" and .config.Entrypoint == ["/workload"] and .config.Cmd == ["sentinel"]' "$config" > /dev/null
 for i in 0 1; do
     desc=$(jq -c ".layers[$i]" "$manifest")
     verify "$desc"
@@ -42,5 +43,8 @@ done
 [ "$(tar -xOf "$check/1.tar" .wh.removed.txt | wc -c)" -eq 0 ]
 mkdir -- "$check/extracted"
 tar -xf "$check/0.tar" -C "$check/extracted" workload
-[ "$("$check/extracted/workload" explicit argument)" = 'oci fixture workload explicit argument' ]
+# Only a workload for this host's architecture can run here.
+if [ "$arch" = amd64 ] && [ "$(uname -m)" = x86_64 ]; then
+    [ "$("$check/extracted/workload" explicit argument)" = 'oci fixture workload explicit argument' ]
+fi
 echo 'Fixture check passed; no image metadata command was executed.'

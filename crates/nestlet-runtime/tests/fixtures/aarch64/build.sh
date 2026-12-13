@@ -39,10 +39,10 @@ kmake() { make -C "$kernel" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- "$@"; }
 kmake defconfig
 "$kernel/scripts/config" --file "$kernel/.config" \
     -e BLK_DEV_INITRD -e DEVTMPFS -e SYSFS -e PCI -e PCI_HOST_GENERIC -e VIRTIO -e VIRTIO_PCI \
-    -e VIRTIO_CONSOLE -e VIRTIO_BLK -d MODULES -d DEBUG_INFO -d SYSTEM_TRUSTED_KEYS \
+    -e VIRTIO_CONSOLE -e VIRTIO_BLK -e CONNECTOR -e PROC_EVENTS -d MODULES -d DEBUG_INFO -d SYSTEM_TRUSTED_KEYS \
     --set-str SYSTEM_TRUSTED_KEYS '' --set-str SYSTEM_REVOCATION_KEYS ''
 kmake olddefconfig
-for option in BLK_DEV_INITRD DEVTMPFS SYSFS PCI PCI_HOST_GENERIC VIRTIO VIRTIO_PCI VIRTIO_CONSOLE VIRTIO_BLK; do
+for option in BLK_DEV_INITRD DEVTMPFS SYSFS PCI PCI_HOST_GENERIC VIRTIO VIRTIO_PCI VIRTIO_CONSOLE VIRTIO_BLK CONNECTOR PROC_EVENTS; do
     grep -qx "CONFIG_${option}=y" "$kernel/.config" || { echo "kernel option $option not enabled" >&2; exit 1; }
 done
 kmake -j"$(nproc)" Image
@@ -64,6 +64,9 @@ for program in init process; do
     aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none \
         "$fixtures/control/$program.c" -o "$out/root/$program"
 done
+# Guest test program built here because a macOS test host cannot build Linux programs.
+aarch64-linux-gnu-gcc -static -Os -Wall -Wextra -Werror -Wl,--build-id=none \
+    "$fixtures/control/disk-probe.c" -o "$out/disk-probe"
 chmod 0755 "$out/root/init" "$out/root/agent" "$out/root/process"
 touch -h -d "@$SOURCE_DATE_EPOCH" "$out/root" "$out/root/dev" "$out/root/sys" "$out/root/etc" \
     "$out/root/init" "$out/root/agent" "$out/root/process"
@@ -92,5 +95,5 @@ E2FSPROGS_FAKE_TIME=$SOURCE_DATE_EPOCH mke2fs -q -F -t ext4 -L nestlet-blank \
     gzip --version | head -n 1
     mke2fs -V 2>&1 | head -n 1
 } > "$out/tool-versions.txt"
-(cd "$out" && sha256sum Image initramfs.cpio.gz base.raw blank.raw nestlet-oci-prepare root/agent root/init root/process kernel.config > SHA256SUMS)
+(cd "$out" && sha256sum Image initramfs.cpio.gz base.raw blank.raw nestlet-oci-prepare disk-probe root/agent root/init root/process kernel.config > SHA256SUMS)
 echo "Fixture built in $out; retain SHA256SUMS and tool-versions.txt with it."

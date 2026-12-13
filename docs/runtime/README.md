@@ -50,9 +50,9 @@ This API does not provide a sandbox.
 
 ## Backend configuration
 
-QEMU/KVM on Linux x86-64 is the only backend that has been exercised. A `vz`
-backend (Virtualization.framework, Linux aarch64 guest on Apple Silicon) is
-implemented but has never run on a Mac; see [VZ backend](#vz-backend-linux-aarch64-guest-on-apple-silicon).
+QEMU/KVM on Linux x86-64 is the primary backend. A `vz`
+backend (Virtualization.framework, Linux aarch64 guest on Apple Silicon) has
+run on one Mac only; see [VZ backend](#vz-backend-linux-aarch64-guest-on-apple-silicon).
 The host selects one backend for both OCI preparation and normal workspaces. Offline
 remains the default. The runtime validates platform, networking and machine
 resources before creating instance files. The low-level Rust `WorkspaceConfig`
@@ -71,21 +71,22 @@ with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
 
 ## VZ backend (Linux aarch64 guest on Apple Silicon)
 
-**Status: implemented, never run on a Mac.** The `vz` backend runs a Linux aarch64 guest on
-Virtualization.framework. Everything below was built and tested on Linux x86-64 with stub
-helpers and a QEMU emulation of the guest; nothing was booted under Virtualization.framework.
-It is an experiment, not a supported configuration, and it makes no claim about macOS versions,
-performance or isolation.
+**Status: experimental; run on one Mac.** The `vz` backend runs a Linux aarch64 guest on
+Virtualization.framework. It has been exercised on a single machine (MacBook Pro, Apple M5, macOS
+27.2.1, Swift 6.4.2) and nowhere else; the evidence table lists exactly what ran. It makes no claim
+about other macOS versions, performance or isolation.
 
 **How it works.** The runtime starts one signed `nestlet-vz-helper` process per machine
 ([`helpers/vz`](../../helpers/vz/README.md)). The helper takes flags only, boots the kernel and
-initramfs directly, attaches the disks as virtio block devices in order, and connects the guest's
-`nestlet.control` console port to the runtime's control socket byte for byte, so the guest agent
-and control protocol are the same as with QEMU. The helper's exit is the machine's exit and
-killing it stops the VM; its stderr is reported as `vz` diagnostics. Disks are raw. A workspace
-overlay and an exported standalone image are copy-on-write clones made with `cp -c`; if the
-volume cannot clone, preparation fails. Whether macOS `cp -c` fails or silently copies there is
-not established and is checked on hardware.
+initramfs directly, attaches the disks as virtio block devices in order, an entropy device, and
+connects the guest's `nestlet.control` console port to the runtime's control socket byte for byte,
+so the readiness bytes and control protocol are the same as with QEMU. The helper's exit is the
+machine's exit and killing it stops the VM; its stderr (including the guest's boot console) is
+reported as `vz` diagnostics. Disks are raw. A workspace overlay and an exported standalone image
+are copy-on-write clones made with `clonefile(2)`, so the base and the instance directory must be
+on one APFS volume; across volumes the clone fails with `EXDEV` and nothing is created. There is
+no fallback to copying (macOS `cp -c` silently copies onto a volume that cannot clone, which is why
+it is not used).
 
 **Configuration.**
 
@@ -96,7 +97,8 @@ not established and is checked on hardware.
 or `BackendConfig::Vz { helper }` in Rust, or `backend: { kind: 'vz', helper }` in the TypeScript
 client. The host accepts it only on macOS aarch64 with an absolute, executable helper; otherwise it
 fails before creating anything. The assets must be aarch64 ones (`Image`, an initramfs, raw disks):
-the [aarch64 fixture](../../crates/nestlet-runtime/tests/fixtures/aarch64/README.md) builds them.
+the [aarch64 fixture](../../crates/nestlet-runtime/tests/fixtures/aarch64/README.md) builds them
+on Linux.
 
 **Build and sign the helper.** On macOS 13 or later with Swift, `bash helpers/vz/build.sh` builds
 it and signs it ad hoc with the `com.apple.security.virtualization` entitlement
@@ -106,19 +108,36 @@ entitlement the framework refuses to start and the helper says so on stderr.
 **What it does not do.** It declares no user network and no host forwards, so requests for them
 fail before any instance resource exists. There are no macOS guests and no state save or restore.
 
-**Conformance.** `NESTLET_TEST_BACKEND=vz` selects it; it needs `NESTLET_VZ_HELPER` (the signed
-helper) and an aarch64 control fixture directory in `NESTLET_CONTROL_SMOKE_FIXTURE` and
-`NESTLET_OCI_HELPER`. On any other host, or without the helper, selection fails at once naming
-the missing prerequisite. Network and forwarding cases are skipped for the missing capability.
+**Conformance.** `NESTLET_TEST_BACKEND=vz` selects it. It needs `NESTLET_VZ_HELPER` (the signed
+helper), the aarch64 fixture directory in `NESTLET_CONTROL_SMOKE_FIXTURE` (and
+`NESTLET_QEMU_SMOKE_FIXTURE` for the readiness case), its `nestlet-oci-prepare` in
+`NESTLET_OCI_HELPER`, and `NESTLET_OCI_FIXTURE` pointing at an arm64 OCI fixture built on Linux
+with `NESTLET_OCI_ARCH=arm64 bash crates/nestlet-runtime/tests/fixtures/oci/build.sh <dir>`.
+`mkfs.ext4` and `debugfs` must be on `PATH` (`brew install e2fsprogs`; they live in its
+`sbin`). On any other host, or without the helper, selection fails at once naming the missing
+prerequisite. Network and forwarding cases are skipped for the missing capability, and so is
+`guest_oci_preparation`, which declares network capabilities.
 
-**Evidence.** Only runs that happened are listed.
+**Evidence.** Only runs that happened are listed. Hardware runs: MacBook Pro, Apple M5, macOS 27.2.1,
+helper built with Swift 6.4.2, aarch64 fixture built on Linux x86-64 (hashes in its README).
 
 | What | Where | Result |
 | --- | --- | --- |
-| Helper flag parsing, 5 unit tests | Swift 5.10 in a Linux container | pass |
-| `vz` backend against stub helpers and clone tools, host selection, client validation | Linux x86-64 | pass |
-| aarch64 fixture boots to the readiness message | QEMU TCG `virt`, Cortex-A72, Linux x86-64 | pass |
-| Any run on macOS or with Virtualization.framework | none | not run |
+| Boot to the readiness message through the named port (Image format, `hvc0` boot console, port visible to the agent) | Virtualization.framework | pass, about 0.8 s |
+| `guest_ready_and_owned_cleanup`, `guest_control`, `guest_process_execution`, `workspace_exec`, `workspace_disk`, `consumer_api` (OCI preparation with raw clones, start, run) | `NESTLET_TEST_BACKEND=vz` | pass, 5 consecutive full runs |
+| `clonefile(2)` clones independent, never overwrites; refused across volumes (`EXDEV`, no file created) | APFS, and an ExFAT volume | pass |
+| Helper flag parsing, 5 unit tests | Swift on macOS and on Linux | pass |
+| Network, forwarding and `guest_oci_preparation` cases | VZ declares no network | skipped by capability |
+| Fixture boots to readiness under emulation | QEMU TCG `virt`, Linux x86-64 | pass |
+| Other macOS versions, other Macs, performance, isolation, macOS guests | none | not run |
+
+What the hardware runs changed (each was a defect found only there): the guest agent hung about
+half of the time after readiness because the virtio console reports a hang-up before the host
+side connects and tokio keeps it, so the agent now uses blocking port I/O on threads; the guest
+needs an entropy device or the agent's workspace start fails on `getrandom`; the arm64 kernel needs
+`CONNECTOR` and `PROC_EVENTS` for workspaces; Virtualization.framework refuses a raw image whose
+size is not a multiple of 512 bytes, so input disks are whole MiB; and a clone of a read-only cache
+entry must be made writable.
 
 ## Host gRPC wire contract
 
