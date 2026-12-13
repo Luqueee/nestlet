@@ -297,7 +297,8 @@ async fn cancelled_before_started_requests_owned_cleanup_without_host_signals() 
     })
     .await
     .expect("cancelled process was not reaped");
-    assert!(SIGNALS.load(Ordering::SeqCst) >= 2);
+    // Alone, this cleanup signals exactly once; `>= 2` only held when other tests ran first.
+    assert!(SIGNALS.load(Ordering::SeqCst) >= 1);
 }
 
 #[tokio::test]
