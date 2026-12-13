@@ -151,3 +151,14 @@ pub(crate) fn platform() -> nestlet_protocol::v3::Platform {
         arch: arch as i32,
     }
 }
+
+pub(crate) fn capabilities() -> Vec<i32> {
+    use nestlet_protocol::v3::Capability;
+    vec![
+        Capability::WorkspaceRoot as i32,
+        Capability::WorkspaceProxyEnv as i32,
+        Capability::Foreground as i32,
+        Capability::GuestStatistics as i32,
+        Capability::WorkspaceDns as i32,
+    ]
+}

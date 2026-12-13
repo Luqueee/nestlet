@@ -1,10 +1,9 @@
 use std::io;
 use std::sync::Arc;
 
-use crate::{
-    platform::linux::{self, workspace},
-    process,
-};
+#[cfg(target_os = "linux")]
+use crate::platform::linux::{self, workspace};
+use crate::{platform::current, process};
 
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
@@ -46,20 +45,13 @@ impl Control for ControlService {
         &self,
         request: Request<NegotiateRequest>,
     ) -> Result<Response<NegotiateResponse>, Status> {
-        use nestlet_protocol::v3::Capability;
         if request.into_inner().version != VERSION {
             return Err(Status::failed_precondition("unsupported control version"));
         }
         Ok(Response::new(NegotiateResponse {
             version: VERSION,
-            platform: Some(linux::platform()),
-            capabilities: vec![
-                Capability::WorkspaceRoot as i32,
-                Capability::WorkspaceProxyEnv as i32,
-                Capability::Foreground as i32,
-                Capability::GuestStatistics as i32,
-                Capability::WorkspaceDns as i32,
-            ],
+            platform: Some(current::platform()),
+            capabilities: current::capabilities(),
         }))
     }
 
@@ -67,15 +59,25 @@ impl Control for ControlService {
         &self,
         request: Request<nestlet_protocol::v3::ConfigureNetworkRequest>,
     ) -> Result<Response<nestlet_protocol::v3::ConfigureNetworkResponse>, Status> {
-        let resolver = workspace::dns_resolver(&request.into_inner())
-            .map_err(|_| Status::invalid_argument("invalid IPv4 resolver"))?;
-        tokio::task::spawn_blocking(move || workspace::initialize_dns(resolver))
-            .await
-            .map_err(|e| Status::internal(format!("DNS initialization task: {e}")))?
-            .map_err(|e| Status::failed_precondition(format!("DNS initialization: {e}")))?;
-        Ok(Response::new(
-            nestlet_protocol::v3::ConfigureNetworkResponse {},
-        ))
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "workspace DNS is not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let resolver = workspace::dns_resolver(&request.into_inner())
+                .map_err(|_| Status::invalid_argument("invalid IPv4 resolver"))?;
+            tokio::task::spawn_blocking(move || workspace::initialize_dns(resolver))
+                .await
+                .map_err(|e| Status::internal(format!("DNS initialization task: {e}")))?
+                .map_err(|e| Status::failed_precondition(format!("DNS initialization: {e}")))?;
+            Ok(Response::new(
+                nestlet_protocol::v3::ConfigureNetworkResponse {},
+            ))
+        }
     }
 
     async fn start(
@@ -87,14 +89,23 @@ impl Control for ControlService {
         let stream = if request.root == nestlet_protocol::v3::ProcessRoot::Guest as i32 {
             self.processes.start(request).await.map_err(|e| *e)?
         } else {
-            let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
-                .await
-                .map_err(|e| Status::internal(format!("workspace preparation task: {e}")))?
-                .map_err(|e| Status::invalid_argument(format!("workspace context: {e}")))?;
-            self.processes
-                .start_workspace(context)
-                .await
-                .map_err(|e| *e)?
+            #[cfg(target_os = "macos")]
+            {
+                return Err(Status::failed_precondition(
+                    "workspace root is not supported by this guest",
+                ));
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
+                    .await
+                    .map_err(|e| Status::internal(format!("workspace preparation task: {e}")))?
+                    .map_err(|e| Status::invalid_argument(format!("workspace context: {e}")))?;
+                self.processes
+                    .start_workspace(context)
+                    .await
+                    .map_err(|e| *e)?
+            }
         };
         Ok(Response::new(stream))
     }
@@ -103,46 +114,56 @@ impl Control for ControlService {
         &self,
         request: Request<tonic::Streaming<nestlet_protocol::v3::RunInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
-        use nestlet_protocol::v3::run_input::Input;
-        let mut input = request.into_inner();
-        let start = match input.message().await? {
-            Some(nestlet_protocol::v3::RunInput {
-                input: Some(Input::Start(start)),
-            }) => start,
-            _ => return Err(Status::invalid_argument("first input must be start")),
-        };
-        let request = start
-            .process
-            .ok_or_else(|| Status::invalid_argument("process is required"))?;
-        validate_root(&request, true).map_err(Status::invalid_argument)?;
-        if request.ignore_output {
-            return Err(Status::invalid_argument(
-                "foreground output cannot be ignored",
-            ));
-        }
-        if start
-            .terminal
-            .as_ref()
-            .is_some_and(|size| !linux::process::valid_size(size))
+        #[cfg(target_os = "macos")]
         {
-            return Err(Status::invalid_argument("invalid terminal size"));
+            let _ = request;
+            Err(Status::failed_precondition(
+                "foreground execution is not supported by this guest",
+            ))
         }
-        let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
-            .await
-            .map_err(|_| Status::internal("workspace preparation task failed"))?
-            .map_err(|_| Status::invalid_argument("invalid workspace context"))?;
-        let stream = self
-            .processes
-            .run_workspace(
-                context,
-                start.stdin,
-                start.terminal,
-                start.guest_statistics,
-                input,
-            )
-            .await
-            .map_err(|e| *e)?;
-        Ok(Response::new(stream))
+        #[cfg(target_os = "linux")]
+        {
+            use nestlet_protocol::v3::run_input::Input;
+            let mut input = request.into_inner();
+            let start = match input.message().await? {
+                Some(nestlet_protocol::v3::RunInput {
+                    input: Some(Input::Start(start)),
+                }) => start,
+                _ => return Err(Status::invalid_argument("first input must be start")),
+            };
+            let request = start
+                .process
+                .ok_or_else(|| Status::invalid_argument("process is required"))?;
+            validate_root(&request, true).map_err(Status::invalid_argument)?;
+            if request.ignore_output {
+                return Err(Status::invalid_argument(
+                    "foreground output cannot be ignored",
+                ));
+            }
+            if start
+                .terminal
+                .as_ref()
+                .is_some_and(|size| !linux::process::valid_size(size))
+            {
+                return Err(Status::invalid_argument("invalid terminal size"));
+            }
+            let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
+                .await
+                .map_err(|_| Status::internal("workspace preparation task failed"))?
+                .map_err(|_| Status::invalid_argument("invalid workspace context"))?;
+            let stream = self
+                .processes
+                .run_workspace(
+                    context,
+                    start.stdin,
+                    start.terminal,
+                    start.guest_statistics,
+                    input,
+                )
+                .await
+                .map_err(|e| *e)?;
+            Ok(Response::new(stream))
+        }
     }
 
     async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
@@ -156,7 +177,7 @@ impl Control for ControlService {
 }
 
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut port = linux::open_port().await?;
+    let mut port = current::open_port().await?;
     port.write_all(READY).await?;
     let mut transition = [0; TRANSITION.len()];
     port.read_exact(&mut transition).await?;
@@ -234,5 +255,13 @@ mod tests {
             .into_inner();
         assert_eq!(response.version, VERSION);
         assert!(response.platform.is_some());
+        #[cfg(target_os = "macos")]
+        {
+            let platform = response.platform.unwrap();
+            assert_eq!(platform.os, nestlet_protocol::v3::Os::Macos as i32);
+            assert_eq!(platform.arch, nestlet_protocol::v3::Arch::Arm64 as i32);
+            // Guest-root execution needs no capability; nothing else is implemented.
+            assert!(response.capabilities.is_empty());
+        }
     }
 }
