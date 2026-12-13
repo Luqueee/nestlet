@@ -40,11 +40,21 @@ export type WorkspaceState =
   | 'released'
   | 'cleanup-failed';
 
+/** Where the host says a workspace failed. The host's own diagnostic text is never exposed. */
+export type WorkspaceFailure =
+  | 'preparation'
+  | 'workspace-start'
+  | 'workload-start'
+  | 'workload-exit'
+  | 'observation-lost'
+  | 'lease-expired'
+  | 'cleanup';
+
 export interface WorkspaceStatus {
   readonly state: WorkspaceState;
   readonly endpoint?: { readonly host: '127.0.0.1'; readonly port: number };
-  readonly primaryFailure?: string;
-  readonly cleanupFailure?: string;
+  readonly primaryFailure?: WorkspaceFailure;
+  readonly cleanupFailure?: WorkspaceFailure;
 }
 
 export interface WorkspaceLease {

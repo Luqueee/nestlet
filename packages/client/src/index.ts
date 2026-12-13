@@ -7,6 +7,7 @@ export type {
   HostBackend,
   NestletClient,
   NestletClientOptions,
+  WorkspaceFailure,
   WorkspaceLease,
   WorkspaceOptions,
   WorkspaceState,

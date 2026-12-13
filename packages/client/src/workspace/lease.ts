@@ -12,7 +12,8 @@ function terminal(status: WorkspaceStatus): Error | undefined {
     status.state === 'releasing' ||
     status.state === 'released'
   ) {
-    return new Error(`Workspace is ${status.state}`);
+    const reported = status.primaryFailure ? `; host reported ${status.primaryFailure}` : '';
+    return new Error(`Workspace is ${status.state}${reported}`);
   }
   return undefined;
 }
@@ -29,11 +30,28 @@ function validEndpoint(
   );
 }
 
+/** The host rejects renewal once it ends a workspace; ask why so the failure names the reason. */
+function failRenewal(
+  connection: HostConnection,
+  id: string,
+  stop: AbortSignal,
+  state: { set: (status: WorkspaceStatus) => void; fail: (error: Error) => void },
+): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const observed = yield* Effect.result(
+      callEffect(stop, (signal) => connection.inspect(id, signal)),
+    );
+    const status = Result.isSuccess(observed) ? observed.success : undefined;
+    if (status) state.set(status);
+    state.fail((status && terminal(status)) ?? new Error(`Workspace renewal failed (${id})`));
+  });
+}
+
 function monitorRenewal(
   connection: HostConnection,
   id: string,
   stop: AbortSignal,
-  fail: (error: Error) => void,
+  state: { set: (status: WorkspaceStatus) => void; fail: (error: Error) => void },
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     while (!stop.aborted) {
@@ -41,7 +59,7 @@ function monitorRenewal(
         callEffect(stop, (signal) => connection.renew(id, signal)),
       );
       if (Result.isFailure(result) || !Number.isFinite(result.success) || result.success <= 0) {
-        if (!stop.aborted) fail(new Error(`Workspace renewal failed (${id})`));
+        if (!stop.aborted) yield* failRenewal(connection, id, stop, state);
         return;
       }
       yield* Effect.sleep(Math.max(1, Math.min(intervalMs, result.success / 3)));
@@ -151,7 +169,7 @@ function monitor(
     Effect.scoped(
       Effect.gen(function* () {
         yield* Effect.forkScoped(monitorStatus(connection, id, signal, state));
-        yield* Effect.forkScoped(monitorRenewal(connection, id, signal, state.fail));
+        yield* Effect.forkScoped(monitorRenewal(connection, id, signal, state));
         return yield* Effect.never;
       }),
     ),
