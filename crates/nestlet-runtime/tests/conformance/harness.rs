@@ -48,7 +48,9 @@ pub(crate) struct Harness {
 impl Harness {
     pub(crate) fn selected() -> Self {
         let host_backend = crate::registry::selected_backend();
-        let BackendConfig::Qemu { qemu, qemu_img } = &host_backend;
+        let BackendConfig::Qemu { qemu, qemu_img } = &host_backend else {
+            panic!("this harness drives QEMU only")
+        };
         let system = qemu.clone().expect("resolved QEMU executable");
         let images = qemu_img.clone().expect("resolved QEMU image utility");
         Self {

@@ -14,9 +14,9 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 3. VZ backend in `nestlet-vmm`
 
-- [ ] 3.1 Add `vz` module behind `VzBackend { helper, clone_tool }`: capabilities (Linux aarch64, console, no user network), a pure function from `MachineSpec` and control socket to helper argv, launch as a child with stderr captured as `vz` diagnostics, and `Machine` over that child. Verify with argv unit tests (disk order and `ro`, resources, cmdline with unusual characters, no network flags) and a stub-helper launch test (exit before ready, exit 0, termination, stderr diagnostics).
-- [ ] 3.2 Implement `DiskStore` for raw clones through the clone tool (`cp -c`): `create_overlay`, `convert_overlay`, no full-copy fallback, no base modification, own-file cleanup on failure. Verify with argv tests and stub-tool tests for success, tool failure and a missing base.
-- [ ] 3.3 Add `BackendConfig::Vz { helper }`, `Host::new` resolution (absolute, exists, executable; macOS aarch64 only) and the `vz` variant in host JSON (`deny_unknown_fields`, `kind` tag). Verify with config unit tests for valid, wrong host, relative, missing, non-executable and unknown-field cases; host selection tests run on Linux by injecting the host triple.
+- [x] 3.1 Add `vz` module behind `VzBackend { helper, clone_tool }`: capabilities (Linux aarch64, console, no user network), a pure function from `MachineSpec` and control socket to helper argv, launch as a child with stderr captured as `vz` diagnostics, and `Machine` over that child. Verify with argv unit tests (disk order and `ro`, resources, cmdline with unusual characters, no network flags) and a stub-helper launch test (exit before ready, exit 0, termination, stderr diagnostics).
+- [x] 3.2 Implement `DiskStore` for raw clones through the clone tool (`cp -c`): `create_overlay`, `convert_overlay`, no full-copy fallback, no base modification, own-file cleanup on failure. Verify with argv tests and stub-tool tests for success, tool failure and a missing base.
+- [x] 3.3 Add `BackendConfig::Vz { helper }`, `Host::new` resolution (absolute, exists, executable; macOS aarch64 only) and the `vz` variant in host JSON (`deny_unknown_fields`, `kind` tag). Verify with config unit tests for valid, wrong host, relative, missing, non-executable and unknown-field cases; host selection tests run on Linux by injecting the host triple.
 
 ## 4. macOS host portability
 
