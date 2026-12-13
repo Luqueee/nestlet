@@ -82,7 +82,24 @@ pub struct Host {
     blank_disk: PathBuf,
     cache_dir: PathBuf,
     backend: Arc<dyn Backend>,
+    platform: Platform,
     mkfs_ext4: PathBuf,
+}
+
+/// The single guest platform a backend declares. A host cannot choose between
+/// several, so a backend declaring none or more than one is rejected.
+fn guest_platform(backend: &dyn Backend) -> io::Result<Platform> {
+    match backend.capabilities().platforms {
+        [platform] => Ok(*platform),
+        platforms => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "backend {} declares {} guest platforms; exactly one is required",
+                backend.name(),
+                platforms.len()
+            ),
+        )),
+    }
 }
 
 impl Host {
@@ -116,6 +133,7 @@ impl Host {
             )),
         };
         Ok(Self {
+            platform: guest_platform(backend.as_ref())?,
             backend,
             mkfs_ext4: tool("mkfs.ext4", mkfs_ext4)?,
             kernel,
@@ -178,7 +196,7 @@ impl Host {
     pub(crate) fn workspace_config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
             backend: self.backend.clone(),
-            platform: Platform::LINUX_X86_64,
+            platform: self.platform,
             resources: MachineResources::default(),
             kernel: self.kernel.clone(),
             initramfs: self.initramfs.clone(),

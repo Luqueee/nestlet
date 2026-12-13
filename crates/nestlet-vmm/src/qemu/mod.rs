@@ -37,6 +37,7 @@ impl Backend for QemuBackend {
     fn capabilities(&self) -> Capabilities<'_> {
         Capabilities {
             platforms: &[Platform::LINUX_X86_64],
+            console: "ttyS0",
             user_network: Some(UserNetwork {
                 dns: Ipv4Addr::new(10, 0, 2, 3),
                 host_forwards: true,
@@ -118,6 +119,7 @@ mod tests {
         let backend = QemuBackend::new("qemu".into(), "qemu-img".into());
         let caps = backend.capabilities();
         assert_eq!(caps.platforms, &[Platform::LINUX_X86_64]);
+        assert_eq!(caps.console, "ttyS0");
         let network = caps.user_network.unwrap();
         assert_eq!(network.dns, Ipv4Addr::new(10, 0, 2, 3));
         assert!(network.host_forwards);

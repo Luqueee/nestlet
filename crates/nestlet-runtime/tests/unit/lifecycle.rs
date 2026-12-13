@@ -12,7 +12,9 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 pub(crate) struct AlternateBackend {
     disks: crate::QemuBackend,
     fail_launch: bool,
+    pub(crate) platforms: &'static [crate::Platform],
     launch_directory: std::sync::Mutex<Option<PathBuf>>,
+    launch_cmdline: std::sync::Mutex<Option<String>>,
 }
 
 impl AlternateBackend {
@@ -20,7 +22,9 @@ impl AlternateBackend {
         Self {
             disks,
             fail_launch,
+            platforms: &[crate::Platform::LINUX_AARCH64],
             launch_directory: std::sync::Mutex::new(None),
+            launch_cmdline: std::sync::Mutex::new(None),
         }
     }
 }
@@ -32,7 +36,8 @@ impl crate::Backend for AlternateBackend {
 
     fn capabilities(&self) -> crate::Capabilities<'_> {
         crate::Capabilities {
-            platforms: &[crate::Platform::LINUX_AARCH64],
+            platforms: self.platforms,
+            console: "hvc0",
             user_network: Some(crate::UserNetwork {
                 dns: "192.0.2.53".parse().unwrap(),
                 host_forwards: false,
@@ -46,9 +51,10 @@ impl crate::Backend for AlternateBackend {
 
     fn launch(
         &self,
-        _: &crate::MachineSpec<'_>,
+        spec: &crate::MachineSpec<'_>,
         socket: &std::path::Path,
     ) -> std::io::Result<Box<dyn crate::Machine>> {
+        *self.launch_cmdline.lock().unwrap() = Some(spec.boot.cmdline.to_owned());
         *self.launch_directory.lock().unwrap() = socket.parent().map(std::path::Path::to_owned);
         if self.fail_launch {
             return Err(std::io::Error::other("deliberate launch failure"));
@@ -143,6 +149,10 @@ fn alternate_backend_launch_and_early_exit_are_failures() {
             );
         }
         assert!(error.cleanup.is_none() && error.pending.is_none() && error.preparation.is_none());
+        assert_eq!(
+            backend.launch_cmdline.lock().unwrap().as_deref(),
+            Some("console=hvc0 panic=-1")
+        );
         assert!(
             !backend
                 .launch_directory
