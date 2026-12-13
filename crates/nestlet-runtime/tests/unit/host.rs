@@ -328,3 +328,33 @@ fn accessors_expose_the_verified_metadata() {
     assert_eq!(prepared.manifest_digest(), "sha256:m");
     assert_eq!(prepared.config(), &json!({"config": {}}));
 }
+
+#[test]
+fn a_macos_host_refuses_oci_preparation_before_creating_anything() {
+    let fixture = Assets::new();
+    let backend = std::sync::Arc::new(crate::macos_lifecycle_tests::FakeMac::new(
+        Some(fixture.path("cache")),
+        crate::macos_lifecycle_tests::Launch::Ready,
+    ));
+    let host = Host {
+        platform: Platform::MACOS_AARCH64,
+        backend: backend.clone(),
+        mkfs_ext4: fixture.path("mkfs"),
+        kernel: fixture.path("kernel"),
+        initramfs: fixture.path("initramfs"),
+        boot_image: fixture.path("boot.qcow2"),
+        blank_disk: fixture.path("blank.qcow2"),
+        cache_dir: fixture.path("cache"),
+    };
+    let error = host.prepare(&fixture.path("layout")).unwrap_err();
+    assert!(
+        error
+            .cause
+            .contains("does not support OCI images for macos/aarch64 guests"),
+        "{}",
+        error.cause
+    );
+    assert!(error.start.is_none() && error.workspace.is_none());
+    assert!(backend.launched.lock().unwrap().is_empty());
+    assert_eq!(fs::read_dir(fixture.path("cache")).unwrap().count(), 0);
+}

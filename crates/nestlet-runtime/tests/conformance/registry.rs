@@ -34,6 +34,24 @@ pub(crate) fn selected_backend() -> BackendConfig {
     lookup(&name).unwrap_or_else(|error| panic!("{error}"))()
 }
 
+/// The bundle digest (SHA-256 of its manifest) and what the manifest records, for the
+/// evidence printed with the results. The runtime verifies every file before each start.
+fn bundle_evidence(bundle: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let manifest = fs::read(bundle.join("manifest.json")).expect("read the bundle manifest");
+    let digest: String = Sha256::digest(&manifest)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let value: serde_json::Value = serde_json::from_slice(&manifest).expect("parse the manifest");
+    format!(
+        "bundle: {} | bundle digest: {digest} | guest build: {} | agent: {}",
+        bundle.display(),
+        value["guest_build"].as_str().unwrap_or("not recorded"),
+        value["agent_sha256"].as_str().unwrap_or("not recorded"),
+    )
+}
+
 /// Virtualization.framework through the signed helper. It needs a Mac: anywhere else this
 /// fails at selection, naming what is missing, before any case can pass by not running.
 fn vz() -> BackendConfig {
@@ -65,9 +83,21 @@ fn vz() -> BackendConfig {
         String::from_utf8_lossy(&version.stdout).trim(),
         helper.display()
     );
+    let Some(bundle) = env::var_os("NESTLET_VZ_MACOS_BUNDLE").map(PathBuf::from) else {
+        return BackendConfig::Vz {
+            helper,
+            guest: VzGuest::Linux,
+        };
+    };
+    assert!(
+        bundle.is_absolute() && bundle.is_dir(),
+        "NESTLET_VZ_MACOS_BUNDLE must be an absolute path to a bundle directory: {}",
+        bundle.display()
+    );
+    println!("guest: macos | {}", bundle_evidence(&bundle));
     BackendConfig::Vz {
         helper,
-        guest: VzGuest::Linux,
+        guest: VzGuest::MacOs { bundle },
     }
 }
 

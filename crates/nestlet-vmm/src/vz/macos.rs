@@ -6,29 +6,20 @@
 //! makes the instance a distinct machine.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use super::{VzBackend, disks};
-use crate::ImageError;
 use crate::macos_bundle::{AUXILIARY_STORAGE_FILE, Bundle, DISK_FILE};
+use crate::{ImageError, MacOsInstance};
 
 const MACHINE_IDENTIFIER_FILE: &str = "machine-id.bin";
-
-/// Files of one macOS instance inside its directory.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MacOsInstance {
-    pub disk: PathBuf,
-    pub auxiliary_storage: PathBuf,
-    /// Not created here: the helper generates and writes it.
-    pub machine_identifier: PathBuf,
-}
 
 impl VzBackend {
     /// Clone the bundle's disk and auxiliary storage into `directory`. The bundle must
     /// have been verified; it is only read. Cloning that is not possible fails with the
     /// clone call's error, never falls back to a copy, never replaces an existing file,
     /// and leaves no partial file behind.
-    pub fn prepare_macos_instance(
+    pub(super) fn prepare_macos(
         &self,
         bundle: &Bundle,
         directory: &Path,

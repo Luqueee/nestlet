@@ -8,6 +8,8 @@ mod harness;
 mod images;
 #[path = "conformance/lifecycle.rs"]
 mod lifecycle;
+#[path = "conformance/macos.rs"]
+mod macos;
 #[path = "conformance/network.rs"]
 mod network;
 #[path = "conformance/qemu_specific.rs"]
@@ -36,7 +38,7 @@ fn guest_ready_and_owned_cleanup() {
         &[Case {
             name: "guest_ready_and_owned_cleanup",
             tier: Tier::Lifecycle,
-            requires: &[],
+            requires: &[Capability::LinuxGuest],
             run: guest::guest_ready_and_owned_cleanup,
         }],
     );
@@ -49,6 +51,10 @@ fn legacy_guest_control_rejected() {
     use std::{io, time::Duration};
 
     let harness = Harness::selected();
+    if harness.is_macos() {
+        println!("skipped: missing LinuxGuest");
+        return;
+    }
     let fixture = harness.control_fixture();
     let mut workspace = Workspace::start(harness.workspace(&fixture))
         .expect("legacy guest must still report transport readiness");
@@ -91,8 +97,8 @@ macro_rules! guest_cases {
 }
 
 guest_cases! {
-    guest_control => guest Guest [GuestControl],
-    guest_process_execution => guest Guest [GuestControl],
+    guest_control => guest Guest [GuestControl, LinuxGuest],
+    guest_process_execution => guest Guest [GuestControl, LinuxGuest],
     workspace_exec => guest Guest [GuestControl, WorkspaceDisk],
     workspace_disk => guest Guest [GuestControl, WorkspaceDisk],
     workspace_network_offline => network Network [GuestControl, WorkspaceDisk, UserNetwork, HostForwards],
@@ -102,6 +108,9 @@ guest_cases! {
     forwarding_collision_and_isolation => network Network [GuestControl, UserNetwork, HostForwards],
     guest_oci_preparation => images Images [GuestControl, WorkspaceDisk, LinuxOci, UserNetwork, HostForwards],
     consumer_api => images Images [GuestControl, WorkspaceDisk, LinuxOci],
+    macos_guest_ready_and_owned_cleanup => macos Lifecycle [MacOsGuest],
+    macos_guest_control_and_processes => macos Guest [GuestControl, MacOsGuest],
+    macos_concurrent_instances_and_limit => macos Guest [GuestControl, MacOsGuest],
 }
 
 #[test]

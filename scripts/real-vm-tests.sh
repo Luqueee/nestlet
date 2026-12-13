@@ -139,7 +139,8 @@ run_case() { # name expected-conformance-rows -- command...
   elif ! grep -qx 'running 1 test' "$log" || ! grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"; then
     reason='the requested test did not run exactly once and pass'
   fi
-  if grep -Eq '\| (skipped|failed)' "$log"; then reason+="${reason:+; }a case was skipped or failed"; fi
+  # The macOS guest cases cannot run on a Linux host; every other skip or failure is an error.
+  if grep -Ev '^macos_[a-z_]+ \| [A-Za-z]+ \| .* \| skipped: missing MacOsGuest$' "$log" | grep -Eq '\| (skipped|failed)'; then reason+="${reason:+; }a case was skipped or failed"; fi
   for row in $rows; do
     grep -Eq "^$row \| [A-Za-z]+ \| .* \| passed\$" "$log" || reason+="${reason:+; }case $row did not report passed"
   done

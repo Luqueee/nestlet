@@ -1,6 +1,6 @@
 use nestlet_runtime::{
-    Backend, BackendConfig, Capabilities, DiskStore, Machine, MachineResources, MachineSpec,
-    Platform, QemuBackend, VzBackend, VzGuest, WorkspaceConfig,
+    Backend, BackendConfig, Capabilities, DiskStore, MacOsWorkspaceConfig, Machine,
+    MachineResources, MachineSpec, Platform, QemuBackend, VzBackend, VzGuest, WorkspaceConfig,
 };
 use std::env;
 use std::io;
@@ -49,6 +49,8 @@ pub(crate) struct Harness {
     backend: Arc<dyn Backend>,
     platform: Platform,
     fixture: Option<RealFixture>,
+    /// The sealed bundle of a macOS guest, which has no Linux fixture.
+    macos_bundle: Option<PathBuf>,
 }
 
 impl Harness {
@@ -67,6 +69,7 @@ impl Harness {
                         base_image: "base.qcow2",
                         host_backend,
                     }),
+                    macos_bundle: None,
                 }
             }
             BackendConfig::Vz {
@@ -81,10 +84,17 @@ impl Harness {
                     base_image: "base.raw",
                     host_backend,
                 }),
+                macos_bundle: None,
             },
-            BackendConfig::Vz { .. } => {
-                unreachable!("the registry selects the Linux guest")
-            }
+            BackendConfig::Vz {
+                helper,
+                guest: VzGuest::MacOs { bundle },
+            } => Self {
+                backend: Arc::new(VzBackend::macos(helper.clone(), bundle.clone())),
+                platform: Platform::MACOS_AARCH64,
+                fixture: None,
+                macos_bundle: Some(bundle.clone()),
+            },
         }
     }
 
@@ -93,6 +103,7 @@ impl Harness {
             backend,
             platform,
             fixture: None,
+            macos_bundle: None,
         }
     }
 
@@ -116,6 +127,30 @@ impl Harness {
             startup_timeout: Duration::from_secs(60),
             shutdown_timeout: Duration::from_secs(10),
         }
+    }
+
+    /// The sealed bundle of the selected macOS guest.
+    pub(crate) fn macos_bundle(&self) -> PathBuf {
+        self.macos_bundle
+            .clone()
+            .expect("requires the macOS guest: set NESTLET_VZ_MACOS_BUNDLE")
+    }
+
+    /// A macOS guest of 4 CPUs and 8 GiB, which the recorded guest build accepts.
+    pub(crate) fn macos_config(&self) -> MacOsWorkspaceConfig {
+        MacOsWorkspaceConfig {
+            backend: self.backend(),
+            resources: MachineResources {
+                cpus: 4,
+                memory_mib: 8192,
+            },
+            startup_timeout: Duration::from_secs(180),
+            shutdown_timeout: Duration::from_secs(15),
+        }
+    }
+
+    pub(crate) fn is_macos(&self) -> bool {
+        self.macos_bundle.is_some()
     }
 
     pub(crate) fn kernel(&self, fixture: &Path) -> PathBuf {
@@ -248,9 +283,15 @@ impl Harness {
 
     fn supports(&self, capability: Capability) -> bool {
         match capability {
-            Capability::GuestControl | Capability::WorkspaceDisk | Capability::LinuxOci => {
+            Capability::GuestControl => {
+                self.macos_bundle.is_some()
+                    || (self.fixture.is_some() && RealFixture::CAPABILITIES.contains(&capability))
+            }
+            Capability::WorkspaceDisk | Capability::LinuxOci => {
                 self.fixture.is_some() && RealFixture::CAPABILITIES.contains(&capability)
             }
+            Capability::LinuxGuest => self.fixture.is_some(),
+            Capability::MacOsGuest => self.macos_bundle.is_some(),
             Capability::UserNetwork => self.backend.capabilities().user_network.is_some(),
             Capability::HostForwards => self
                 .backend
@@ -289,6 +330,10 @@ pub(crate) enum Capability {
     UserNetwork,
     HostForwards,
     LinuxOci,
+    /// A Linux guest booted from the readiness and control fixtures.
+    LinuxGuest,
+    /// A macOS guest booted from a sealed bundle.
+    MacOsGuest,
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -458,8 +458,8 @@ fn the_macos_guest_declares_its_platform_boot_and_no_console_or_network() {
     assert_eq!(caps.platforms, &[Platform::MACOS_AARCH64]);
     assert_eq!(caps.boots, &[BootKind::MacOs]);
     assert!(caps.console.is_none() && caps.user_network.is_none());
-    assert_eq!(backend.bundle_directory(), Some(Path::new("/bundle")));
-    assert!(VzBackend::new("helper".into()).bundle_directory().is_none());
+    assert_eq!(backend.macos_bundle(), Some(Path::new("/bundle")));
+    assert!(VzBackend::new("helper".into()).macos_bundle().is_none());
     assert_eq!(backend.disks().overlay_format(), DiskFormat::Raw);
 }
 

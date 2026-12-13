@@ -20,13 +20,14 @@ pub use guest_oci::{
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
 #[doc(hidden)]
 pub use host_grpc::serve_host;
-pub use lifecycle::{ProxyConfig, StartError, Workspace, WorkspaceConfig};
+pub use lifecycle::{MacOsWorkspaceConfig, ProxyConfig, StartError, Workspace, WorkspaceConfig};
+pub use nestlet_vmm::macos_bundle;
 pub use nestlet_vmm::qemu::QemuBackend;
 pub use nestlet_vmm::vz::VzBackend;
 pub use nestlet_vmm::{
     Arch, Backend, Boot, BootKind, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole,
-    DiskStore, ImageError, MacOsBoot, Machine, MachineResources, MachineSpec, NetworkConfig, Os,
-    Platform, TcpForward, UserNetwork,
+    DiskStore, ImageError, MacOsBoot, MacOsInstance, Machine, MachineResources, MachineSpec,
+    NetworkConfig, Os, Platform, TcpForward, UserNetwork,
 };
 pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
@@ -42,6 +43,9 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/lifecycle.rs"]
 mod lifecycle_tests;
+#[cfg(test)]
+#[path = "../tests/unit/macos_lifecycle.rs"]
+mod macos_lifecycle_tests;
 
 #[cfg(test)]
 #[path = "../tests/unit/test_support.rs"]
