@@ -38,7 +38,29 @@ Evidence that is **not** ours: Apple documents macOS guest install (`VZMacOSRest
 
 **D7. Concurrency limit is Apple's, surfaced not enforced.** We do not count guests ourselves; the framework refuses the start and we report its reason (`macos-guest`). Avoids encoding a number we cannot guarantee across macOS versions.
 
-**D8. Bundle creation is scripted but not automated end to end.** `scripts/macos-bundle/`: (1) helper `install` subcommand: restore image path in, disk + auxiliary + hardware model out (restore-image acquisition is the user's: Apple's download, their terms); (2) one interactive boot with a window to finish Setup Assistant, create the admin user, enable Remote Login and disable FileVault; (3) an install script, run over SSH, that places the agent and its LaunchDaemon; (4) a seal script that stops the guest and writes the manifest. Rationale: Setup Assistant automation is fragile and out of scope; everything after it is deterministic and checkable.
+**D8. Bundle creation is scripted, with first-boot setup done by the framework where it can.** `scripts/macos-bundle/`: (1) helper `install` subcommand: restore image path in, disk + auxiliary + hardware model out (restore-image acquisition is the user's: Apple's download, their terms); (2) first-boot account setup: on a macOS 27 host the framework's start options (`VZMacOSVirtualMachineStartOptions` with `VZMacGuestProvisioningOptions`: full name, user, password, automatic login, Remote Login) create the admin user with no one at a console (spike S2); on an older host an interactive pass with a window is the documented fallback; (3) an install script, run over SSH, that places the agent and its LaunchDaemon; (4) a seal script that stops the guest and writes the manifest. Rationale: the only step that is not deterministic is first-boot setup, and the framework now covers it; everything after is checkable.
+
+## Spike results (tasks 1.1-1.5)
+
+Run by hand on one host: Apple M5, macOS 27.2.1 (Xcode Swift toolchain), guest macOS 27.2.1 (build 26B131, restore image `UniversalMac_27.2.1_26B131_Restore.ipsw`, 25,595,954,706 bytes, SHA-1 `834e8fd6d68520b2cabf0dc66cea28c2fc1462df`). The probe was a throwaway single-file Swift program and a 30-line C client, neither committed. Everything here is one observation on that host and guest build unless a count is given.
+
+| # | Hypothesis | Result |
+| --- | --- | --- |
+| S1 | A macOS guest installs from a restore image and boots | Yes. `VZMacOSInstaller` took about 2.5 minutes on a local image (64 GiB sparse disk, 25 GiB used after install; auxiliary storage and hardware model written beside it). The framework's catalog lookup (`fetchLatestSupported`) failed with `VZErrorDomain` 10001 on this host; the image URL came from Apple's public catalog XML (`mesu.apple.com/.../com_apple_macOSIPSW.xml`) instead. Restore-image acquisition therefore stays the user's task (see `macos-guest`, "Bundle preparation is out of band"). |
+| S2 | First-boot setup can be done unattended | Yes on macOS 27: start options with `VZMacGuestProvisioningOptions` (user, password, Remote Login) gave a reachable guest with SSH open and the user logged in over SSH about 100 s after start. It did **not** take effect in a first boot with no graphics device (guest got a DHCP lease and answered ping, SSH stayed refused for 12+ minutes); with a graphics device configured and no window it worked. One run each: treat "graphics device needed for provisioning" as observed, not established. |
+| S3 | Headless boot (no window, no graphics) | Yes for a provisioned disk: with no graphics device the guest booted and its LaunchDaemon connected about 10-15 s after `start`. `_windowserver` still ran and nobody was logged in (`who` empty). **Not tested:** whether a host login session is required (the Mac had a user session throughout) and whether the helper works as a background service with no session. Spec text claims only "no window". |
+| S4 | Guest-initiated vsock to a host listener | Yes. Host: `VZVirtioSocketDevice.setSocketListener` on port 1024; guest: a C client with `socket(AF_VSOCK=40)`, Darwin `sockaddr_vm` {len, family, 16 reserved bits, port, CID=2} connected with no entitlement or driver, wrote a line and read the host's reply (`src=1025 dst=1024` on the host). With no listener on that port the guest's `connect` fails at once with `EAGAIN`; the retry loop kept trying and a later listener works (retry-until-connected confirmed by loop behaviour, not by timing). |
+| S5 | LaunchDaemon at boot, nobody logged in | Yes. A root `RunAtLoad` LaunchDaemon in `/Library/LaunchDaemons` connected on its first try after a boot with nobody logged in, after a clean `shutdown -h now` from the guest (the probe exited with status 0 on "guest stopped"). |
+| S6 | Clones, machine identifiers, concurrency | Clones with `cp -c -R` (APFS clone, `clonefile`) of the 25 GiB disk were instant. Fresh `VZMacMachineIdentifier` per clone gave different identifier bytes (checked by digest). Two guests ran concurrently; the third `start` failed with `VZErrorDomain` Code=6 "The maximum supported number of active virtual machines has been reached." (`NSLocalizedFailure`: "The number of virtual machines exceeds the limit."), and the first two were unaffected. |
+
+Other findings that change the work:
+
+- **Framework calls must run on the main queue.** Creating the VM in the installer's completion handler (a background queue) trapped with `SIGTRAP` and no message; dispatching to main fixed it. The helper's macOS mode needs the same discipline (task 4.1).
+- **Clean guest shutdown ends the helper with status 0**, matching the helper-owns-the-VM behaviour for Linux.
+- Scope of this evidence: no Darwin agent, no control protocol, no runtime, no conformance case has been run. Section 1 proves the platform pieces only.
+- Not tested: macOS versions other than 27.2.1 on either side, FileVault state, other Macs, Apple's concurrency limit on other hosts.
+
+Outcome: (c) and (d) held, so there is no revision of the transport or the agent start (D4, D5). D8 and the bundle-build risk were revised above.
 
 ## Risks / Trade-offs
 
@@ -46,7 +68,7 @@ Evidence that is **not** ours: Apple documents macOS guest install (`VZMacOSRest
 - [macOS guest needs a graphics device or a host GUI session to boot] → spike (b); if a virtual display without a window is needed it is added and documented; a requirement for a logged-in host user would be recorded as a limit in the docs, not hidden.
 - [Bundle verification reads tens of GB per start] → accepted now; measured and documented in the evidence table.
 - [Guest macOS newer than host macOS is refused by the framework] → surfaced as the framework's diagnostics; no version floor claimed.
-- [Unattended bundle creation drifts (Setup Assistant changes per macOS release)] → only the documented build is claimed; the manifest records the guest build.
+- [First-boot provisioning needs a graphics device (spike S2, one observation) and a macOS 27 host] → the bundle build attaches a graphics device (no window); the runtime boot does not need one (S3). Older hosts use the interactive fallback; only the documented build is claimed and the manifest records the guest build.
 - [Only the one Mac (Apple M5, macOS 27.2.1) is available] → evidence is for that host and guest build only, as in phase 4.
 - [Hardware-only verification; no CI runner] → hardware tasks are separate and reported as run or not run; CI covers unit tests (manifest verification, argv construction, capability gating) on any host.
 

@@ -88,7 +88,7 @@ The system SHALL NOT claim more concurrent macOS guests on one host than the fra
 - **THEN** start fails with that reason, owned resources are removed and the running guests are unaffected
 
 ### Requirement: Bundle preparation is out of band
-The runtime SHALL NOT download restore images, install macOS, create bundles or accept any license terms on the user's behalf. The documentation SHALL describe how to produce a bundle (restore-image install, one interactive first-boot pass, agent installation, sealing) and who supplies each input.
+The runtime SHALL NOT download restore images, install macOS, create bundles or accept any license terms on the user's behalf. The documentation SHALL describe how to produce a bundle (restore-image install, first-boot account setup, agent installation, sealing) and who supplies each input.
 
 #### Scenario: Documentation review
 - **WHEN** the bundle documentation is read
