@@ -107,7 +107,7 @@ await test('borrowed host validates status and preserves sanitized RPC codes', a
       assert.deepEqual(await connection.inspect('id', new AbortController().signal), {
         state: 'running',
         endpoint: { host: '127.0.0.1', port: 4321 },
-        primaryFailure: 'Nestlet failure kind 1',
+        primaryFailure: 'preparation',
       });
       await assert.rejects(
         connection.inspect('error', new AbortController().signal),

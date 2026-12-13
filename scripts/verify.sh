@@ -23,7 +23,8 @@ run 'Rust compilation' rustup run 1.99.1 cargo check --workspace --all-targets -
 run 'Rust Clippy' rustup run 1.99.1 cargo clippy --workspace --all-targets --locked -- -D warnings
 run 'Rust and architecture tests' rustup run 1.99.1 cargo test --workspace --locked
 run 'dependency bans' env RUSTUP_TOOLCHAIN=1.99.1 cargo-deny deny --locked check bans
-run 'TypeScript client checks' npm --prefix packages/client run verify
+run 'nestlet-host build' rustup run 1.99.1 cargo build --workspace --bins --locked
+run 'TypeScript client checks' env "NESTLET_HOST_BIN=$PWD/target/debug/nestlet-host" NESTLET_REQUIRE_REAL_HOST=1 npm --prefix packages/client run verify
 run 'OpenSpec validation' openspec validate --all --strict --no-interactive
 step='architecture policy'
 echo "==> $step"

@@ -1,7 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
 import { HostRpcError, type HostConnection } from './connection.js';
-import type { WorkspaceOptions, WorkspaceStatus } from '../model.js';
+import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model.js';
 import {
   StartRequestSchema,
   WorkspaceRefSchema,
@@ -14,11 +14,21 @@ import {
 
 export const probeId = '00000000-0000-4000-8000-000000000000';
 
-function failure(value: WireStatus['primaryFailure']): string | undefined {
+const failures = [
+  'preparation',
+  'workspace-start',
+  'workload-start',
+  'workload-exit',
+  'observation-lost',
+  'lease-expired',
+  'cleanup',
+] as const satisfies readonly WorkspaceFailure[];
+
+function failure(value: WireStatus['primaryFailure']): WorkspaceFailure | undefined {
   if (!value) return undefined;
-  const kind = value.kind - 0;
-  if (kind < 1 || kind > 7) throw new Error('Invalid Nestlet failure');
-  return `Nestlet failure kind ${value.kind}`;
+  const name = failures[value.kind - 1];
+  if (!name) throw new Error('Invalid Nestlet failure');
+  return name;
 }
 
 const rpcPath = (name: string) => `/${Workspaces.typeName}/${name}`;
