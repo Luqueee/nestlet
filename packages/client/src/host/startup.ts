@@ -52,7 +52,7 @@ export async function writeConfig(
   const config = join(directory, 'host.json');
   const socket = join(directory, 'host.sock');
   const { kernel, initramfs, bootImage, blankDisk, cacheDir, mkfsExt4 } = host.assets;
-  const { kind, qemu, qemuImg } = host.backend;
+  const { backend } = host;
   const data = JSON.stringify({
     socket,
     assets: {
@@ -63,7 +63,10 @@ export async function writeConfig(
       cache_dir: cacheDir,
       mkfs_ext4: mkfsExt4,
     },
-    backend: { kind, qemu, qemu_img: qemuImg },
+    backend:
+      backend.kind === 'vz'
+        ? { kind: backend.kind, helper: backend.helper }
+        : { kind: backend.kind, qemu: backend.qemu, qemu_img: backend.qemuImg },
     images: host.images,
     lease_ms: 3000,
     max_records: 128,

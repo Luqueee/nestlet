@@ -30,39 +30,86 @@ function validateAssets(assets: unknown): void {
     throw new Error('Invalid Nestlet host configuration');
 }
 
+/** What the launching process runs on; injected only by tests. */
+export interface HostEnvironment {
+  readonly platform: string;
+  readonly arch: string;
+  readonly kvm: string;
+}
+
+const processEnvironment: HostEnvironment = {
+  get platform() {
+    return process.platform;
+  },
+  get arch() {
+    return process.arch;
+  },
+  kvm: '/dev/kvm',
+};
+
+/** Check what the selected backend needs from this host, before anything is started. */
+async function requireBackendHost(
+  backend: Extract<NestletClientOptions, { host: unknown }>['host']['backend'],
+  environment: HostEnvironment,
+): Promise<void> {
+  switch (backend.kind) {
+    case 'qemu':
+      if (environment.platform !== 'linux' || environment.arch !== 'x64')
+        throw new Error('The Nestlet qemu backend requires Linux x64');
+      try {
+        await access(environment.kvm, constants.R_OK | constants.W_OK);
+      } catch {
+        throw new Error('Nestlet requires accessible /dev/kvm (read and write)');
+      }
+      return;
+    case 'vz':
+      if (environment.platform !== 'darwin' || environment.arch !== 'arm64')
+        throw new Error('The Nestlet vz backend requires macOS arm64');
+      return;
+    default:
+      throw new Error('Invalid Nestlet host configuration');
+  }
+}
+
+/** Fields only the other backend defines make a configuration ambiguous. */
+function validateBackendFields(backend: object): void {
+  const fields = new Set(Object.keys(backend));
+  const own =
+    'kind' in backend && backend.kind === 'vz' ? ['kind', 'helper'] : ['kind', 'qemu', 'qemuImg'];
+  if (
+    [...fields].some((field) => !own.includes(field)) ||
+    ('kind' in backend &&
+      backend.kind === 'vz' &&
+      !('helper' in backend && typeof backend.helper === 'string'))
+  )
+    throw new Error('Invalid Nestlet host configuration');
+}
+
 export async function validate(
   host: Extract<NestletClientOptions, { host: unknown }>['host'],
+  environment: HostEnvironment = processEnvironment,
 ): Promise<void> {
-  if (process.platform !== 'linux' || process.arch !== 'x64')
-    throw new Error('Nestlet requires Linux x64');
   if (
     !host ||
     !host.backend ||
+    typeof host.backend !== 'object' ||
     !host.images ||
     Object.entries(host.images).length === 0 ||
     Object.keys(host.images).some((id) => !id || Buffer.byteLength(id) > 128)
   )
     throw new Error('Invalid Nestlet host configuration');
   validateAssets(host.assets);
-  switch (host.backend.kind) {
-    case 'qemu':
-      try {
-        await access('/dev/kvm', constants.R_OK | constants.W_OK);
-      } catch {
-        throw new Error('Nestlet requires accessible /dev/kvm (read and write)');
-      }
-      break;
-    default:
-      throw new Error('Invalid Nestlet host configuration');
-  }
+  validateBackendFields(host.backend);
+  await requireBackendHost(host.backend, environment);
   const { assets, backend } = host;
+  const tools = backend.kind === 'vz' ? [backend.helper] : [backend.qemu, backend.qemuImg];
   await Promise.all([
     check(host.executable, 'executable'),
     ...[assets.kernel, assets.initramfs, assets.bootImage, assets.blankDisk].map((path) =>
       check(path, 'file'),
     ),
     check(assets.cacheDir, 'writable-directory'),
-    ...[backend.qemu, backend.qemuImg, assets.mkfsExt4]
+    ...[...tools, assets.mkfsExt4]
       .filter((path): path is string => path !== undefined)
       .map((path) => check(path, 'executable')),
     ...Object.values(host.images).map((path) => check(path, 'directory')),

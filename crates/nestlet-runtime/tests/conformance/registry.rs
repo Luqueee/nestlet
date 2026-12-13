@@ -16,7 +16,7 @@ pub(crate) fn executable(name: &str) -> PathBuf {
 }
 
 type OpenBackend = fn() -> BackendConfig;
-const BACKENDS: &[(&str, OpenBackend)] = &[("qemu", qemu)];
+const BACKENDS: &[(&str, OpenBackend)] = &[("qemu", qemu), ("vz", vz)];
 
 pub(crate) fn lookup(name: &str) -> Result<OpenBackend, String> {
     BACKENDS
@@ -32,6 +32,40 @@ pub(crate) fn selected_backend() -> BackendConfig {
         Err(error) => panic!("invalid NESTLET_TEST_BACKEND: {error}"),
     };
     lookup(&name).unwrap_or_else(|error| panic!("{error}"))()
+}
+
+/// Virtualization.framework through the signed helper. It needs a Mac: anywhere else this
+/// fails at selection, naming what is missing, before any case can pass by not running.
+fn vz() -> BackendConfig {
+    assert!(
+        env::consts::OS == "macos" && env::consts::ARCH == "aarch64",
+        "VZ conformance requires a macOS aarch64 host, not {} {}",
+        env::consts::OS,
+        env::consts::ARCH
+    );
+    let helper = PathBuf::from(env::var_os("NESTLET_VZ_HELPER").expect(
+        "set NESTLET_VZ_HELPER to the absolute path of the signed nestlet-vz-helper executable",
+    ));
+    assert!(
+        helper.is_absolute()
+            && fs::metadata(&helper)
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0),
+        "NESTLET_VZ_HELPER must be an absolute path to an executable file: {}",
+        helper.display()
+    );
+    let version = Command::new("sw_vers")
+        .arg("-productVersion")
+        .output()
+        .expect("query macOS version");
+    assert!(version.status.success(), "cannot identify conformance host");
+    println!(
+        "backend: vz | host: {} {} macOS {} | helper: {}",
+        env::consts::OS,
+        env::consts::ARCH,
+        String::from_utf8_lossy(&version.stdout).trim(),
+        helper.display()
+    );
+    BackendConfig::Vz { helper }
 }
 
 fn qemu() -> BackendConfig {
@@ -67,5 +101,24 @@ fn qemu() -> BackendConfig {
     BackendConfig::Qemu {
         qemu: Some(system),
         qemu_img: Some(images),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_backends_are_registered_and_unknown_names_are_rejected() {
+        assert!(lookup("qemu").is_ok() && lookup("vz").is_ok());
+        assert!(lookup("hyperv").unwrap_err().contains("hyperv"));
+    }
+
+    /// Without a Mac, selecting VZ must stop at once and say why, not run nothing.
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    #[test]
+    #[should_panic(expected = "VZ conformance requires a macOS aarch64 host")]
+    fn vz_is_refused_off_apple_silicon() {
+        vz();
     }
 }

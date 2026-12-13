@@ -50,8 +50,10 @@ This API does not provide a sandbox.
 
 ## Backend configuration
 
-QEMU/KVM on Linux x86-64 is the only implemented and exercised backend.
-The host selects it for both OCI preparation and normal workspaces. Offline
+QEMU/KVM on Linux x86-64 is the only backend that has been exercised. A `vz`
+backend (Virtualization.framework, Linux aarch64 guest on Apple Silicon) is
+implemented but has never run on a Mac; see [VZ backend](#vz-backend-linux-aarch64-guest-on-apple-silicon).
+The host selects one backend for both OCI preparation and normal workspaces. Offline
 remains the default. The runtime validates platform, networking and machine
 resources before creating instance files. The low-level Rust `WorkspaceConfig`
 takes an `Arc<dyn Backend>`, a `Platform`, and `MachineResources` (1 vCPU and
@@ -66,6 +68,57 @@ TypeScript, pass `host.backend: { kind: 'qemu' }` and move any `qemu` and
 `qemuImg` overrides there. Keep `mkfsExt4` in `host.assets`. For low-level
 Rust callers, replace the individual QEMU tool paths in `WorkspaceConfig`
 with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
+
+## VZ backend (Linux aarch64 guest on Apple Silicon)
+
+**Status: implemented, never run on a Mac.** The `vz` backend runs a Linux aarch64 guest on
+Virtualization.framework. Everything below was built and tested on Linux x86-64 with stub
+helpers and a QEMU emulation of the guest; nothing was booted under Virtualization.framework.
+It is an experiment, not a supported configuration, and it makes no claim about macOS versions,
+performance or isolation.
+
+**How it works.** The runtime starts one signed `nestlet-vz-helper` process per machine
+([`helpers/vz`](../../helpers/vz/README.md)). The helper takes flags only, boots the kernel and
+initramfs directly, attaches the disks as virtio block devices in order, and connects the guest's
+`nestlet.control` console port to the runtime's control socket byte for byte, so the guest agent
+and control protocol are the same as with QEMU. The helper's exit is the machine's exit and
+killing it stops the VM; its stderr is reported as `vz` diagnostics. Disks are raw. A workspace
+overlay and an exported standalone image are copy-on-write clones made with `cp -c`; if the
+volume cannot clone, preparation fails. Whether macOS `cp -c` fails or silently copies there is
+not established and is checked on hardware.
+
+**Configuration.**
+
+```json
+"backend": { "kind": "vz", "helper": "/absolute/path/to/nestlet-vz-helper" }
+```
+
+or `BackendConfig::Vz { helper }` in Rust, or `backend: { kind: 'vz', helper }` in the TypeScript
+client. The host accepts it only on macOS aarch64 with an absolute, executable helper; otherwise it
+fails before creating anything. The assets must be aarch64 ones (`Image`, an initramfs, raw disks):
+the [aarch64 fixture](../../crates/nestlet-runtime/tests/fixtures/aarch64/README.md) builds them.
+
+**Build and sign the helper.** On macOS 13 or later with Swift, `bash helpers/vz/build.sh` builds
+it and signs it ad hoc with the `com.apple.security.virtualization` entitlement
+(`codesign --force --sign - --entitlements helpers/vz/entitlements.plist <helper>`). Without the
+entitlement the framework refuses to start and the helper says so on stderr.
+
+**What it does not do.** It declares no user network and no host forwards, so requests for them
+fail before any instance resource exists. There are no macOS guests and no state save or restore.
+
+**Conformance.** `NESTLET_TEST_BACKEND=vz` selects it; it needs `NESTLET_VZ_HELPER` (the signed
+helper) and an aarch64 control fixture directory in `NESTLET_CONTROL_SMOKE_FIXTURE` and
+`NESTLET_OCI_HELPER`. On any other host, or without the helper, selection fails at once naming
+the missing prerequisite. Network and forwarding cases are skipped for the missing capability.
+
+**Evidence.** Only runs that happened are listed.
+
+| What | Where | Result |
+| --- | --- | --- |
+| Helper flag parsing, 5 unit tests | Swift 5.10 in a Linux container | pass |
+| `vz` backend against stub helpers and clone tools, host selection, client validation | Linux x86-64 | pass |
+| aarch64 fixture boots to the readiness message | QEMU TCG `virt`, Cortex-A72, Linux x86-64 | pass |
+| Any run on macOS or with Virtualization.framework | none | not run |
 
 ## Host gRPC wire contract
 
@@ -87,7 +140,7 @@ JSON object with these fields:
 | --- | --- |
 | `socket` | Absolute socket path in an existing caller-owned `0700` directory. The socket is `0600`; an existing socket is never replaced. |
 | `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
-| `backend` | Required object with `"kind": "qemu"`; optional absolute `qemu` and `qemu_img` paths override `PATH`. |
+| `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only). Unknown fields are rejected. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
 | `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
 | `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
@@ -192,7 +245,8 @@ NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
   bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance
 ```
 
-`NESTLET_TEST_BACKEND` defaults to `qemu` for opt-in tests; unknown names fail.
+`NESTLET_TEST_BACKEND` defaults to `qemu` for opt-in tests; unknown names fail. `vz` is
+registered too and needs a Mac (see [VZ backend](#vz-backend-linux-aarch64-guest-on-apple-silicon)).
 Register real backends through `tests/conformance/registry.rs` and give their
 harness profiles compatible boot and guest fixtures. A case may be skipped only
 for a required capability the profile does not declare. Missing prerequisites

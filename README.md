@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. The Rust crates and the experimental [TypeScript workspace client](packages/client/README.md) are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. A [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon exists but has never run on a Mac. The Rust crates and the experimental [TypeScript workspace client](packages/client/README.md) are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -99,7 +99,7 @@ Nestlet does not pull images from registries, evict cached disks or recover inst
 
 ## Contributing
 
-The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend; no other backend or platform is supported by this change. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
+The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend and the [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), which has not run on a Mac. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
 
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 

@@ -7,11 +7,10 @@ export interface HostAssets {
   readonly mkfsExt4?: string;
 }
 
-export interface HostBackend {
-  readonly kind: 'qemu';
-  readonly qemu?: string;
-  readonly qemuImg?: string;
-}
+/** QEMU/KVM on Linux x64, or Virtualization.framework through a signed helper on macOS arm64. */
+export type HostBackend =
+  | { readonly kind: 'qemu'; readonly qemu?: string; readonly qemuImg?: string }
+  | { readonly kind: 'vz'; readonly helper: string };
 
 export type NestletClientOptions =
   | { readonly socketPath: string; readonly host?: never }
