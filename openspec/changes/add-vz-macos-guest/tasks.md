@@ -2,12 +2,12 @@
 
 ## 1. Hardware spike (gates everything after the platform model)
 
-- [ ] 1.1 On the Mac, build a throwaway Swift probe (outside the workspace, not committed) that installs a macOS guest from a restore image supplied by the user into a raw disk, auxiliary storage and hardware model; verify by booting it to Setup Assistant and recording host and guest macOS builds
-- [ ] 1.2 With the probe, boot the installed guest with no window and the probe running as a background process; verify and record whether a graphics device is required and whether a host login session is required
-- [ ] 1.3 Add a vsock device and host listener; from the guest (after one interactive Setup Assistant pass, Remote Login on) run a Darwin program that connects to the host port; verify bytes round-trip in both directions
-- [ ] 1.4 Place a LaunchDaemon that runs that program at boot; power-cycle and verify it connects with nobody logged in
-- [ ] 1.5 Clone disk and auxiliary storage with `clonefile`, boot two instances with different machine identifiers, then try a third; verify and record the framework's refusal text
-- [ ] 1.6 Record results, versions and any deviation in `design.md` (D0); if (c) or (d) failed, stop and revise this change with the user
+- [x] 1.1 On the Mac, build a throwaway Swift probe (outside the workspace, not committed) that installs a macOS guest from a restore image supplied by the user into a raw disk, auxiliary storage and hardware model; verify by booting it past first-boot setup and recording host and guest macOS builds (design, S1-S2)
+- [x] 1.2 With the probe, boot the installed guest with no window and the probe running as a background process; verify and record whether a graphics device is required and whether a host login session is required
+- [x] 1.3 Add a vsock device and host listener; from the guest (after first-boot setup with Remote Login on) run a Darwin program that connects to the host port; verify bytes round-trip in both directions
+- [x] 1.4 Place a LaunchDaemon that runs that program at boot; power-cycle and verify it connects with nobody logged in
+- [x] 1.5 Clone disk and auxiliary storage with `clonefile`, boot two instances with different machine identifiers, then try a third; verify and record the framework's refusal text
+- [x] 1.6 Record results, versions and any deviation in `design.md` (D0); if (c) or (d) failed, stop and revise this change with the user
 
 ## 2. Platform model and wire
 
@@ -33,7 +33,7 @@
 
 ## 6. Bundle tooling and docs
 
-- [ ] 6.1 Add `scripts/macos-bundle/` (install, agent install over SSH, seal with manifest) and `docs/macos/README.md`; verify by building a bundle from scratch following only the documentation and recording each manual step
+- [ ] 6.1 Add `scripts/macos-bundle/` (install, agent install over SSH, seal with manifest) and `docs/macos/README.md`; verify by building a bundle from scratch following only the documentation, using the framework's first-boot provisioning on a macOS 27 host, and recording each manual step
 - [ ] 6.2 Document the evidence table (hosts, guest builds, scenarios run, everything else untested) and remove the stale QEMU-based `docs/macos/portability-test.md`; verify no document claims networking, save/restore, a minimum version, performance, security or licensing
 
 ## 7. Runtime and conformance

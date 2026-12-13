@@ -12,7 +12,7 @@ Phase 4 (`add-vz-linux-backend`) runs Linux aarch64 workspaces on Apple Silicon 
 - Carry the control channel over a virtio socket (vsock): the guest agent connects out to a host port, the helper bridges that stream to the runtime-owned control socket, and readiness bytes and the protocol are the same as with QEMU and VZ-Linux.
 - Replace the kernel-oriented boot fields of the machine description with a boot description that is either direct Linux boot or a macOS bundle; a backend rejects boot kinds it does not declare. A backend's console becomes optional (a macOS guest has no kernel command line).
 - Select the guest OS in the VZ host configuration (`"guest": "linux" | "macos"`, default `linux`), so one backend instance still declares exactly one guest platform and existing configurations keep working unchanged.
-- Document and script bundle preparation (restore-image install, one interactive Setup Assistant pass, agent installation, seal). The runtime does not download restore images, install macOS or create bundles.
+- Document and script bundle preparation (restore-image install, first-boot account setup, agent installation, seal). The runtime does not download restore images, install macOS or create bundles.
 - Register the macOS guest in the conformance suite (`NESTLET_TEST_BACKEND=vz` with a macOS guest and bundle) for the cases its declared capabilities cover; everything else is skipped by name.
 - **BREAKING (internal Rust API)**: `MachineSpec` carries a boot enum instead of `DirectBoot` fields; `Capabilities::console` becomes optional. No wire-visible change except the new `OS_MACOS` enum value.
 - Not changed: `nestlet.host.v1`, CLI flags, the TypeScript client, QEMU's machine, OCI preparation.
@@ -24,7 +24,7 @@ Phase 4 (`add-vz-linux-backend`) runs Linux aarch64 workspaces on Apple Silicon 
 - OCI images, workspace/input disks, foreground attach and guest statistics on macOS guests. They have no macOS meaning here and are not declared.
 - Exposing macOS workspaces through `nestlet.host.v1`, the CLI or the TypeScript client; phase 5 is runtime-level (Rust API and conformance).
 - Intel macOS guests, QEMU/KVM macOS guests (an earlier QEMU-based approach was archived and reverted) and macOS hosts other than Apple Silicon.
-- Automating Setup Assistant, downloading or redistributing restore images or bundles, any licensing or entitlement claim about running macOS guests, a minimum macOS version.
+- Automating Setup Assistant beyond what the framework's own first-boot provisioning offers, downloading or redistributing restore images or bundles, any licensing or entitlement claim about running macOS guests, a minimum macOS version.
 
 ## Capabilities
 
