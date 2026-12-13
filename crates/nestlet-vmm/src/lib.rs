@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::Duration;
 
+mod diagnostics;
 pub mod qemu;
+mod tool;
+pub mod vz;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]

@@ -32,7 +32,7 @@ impl Diagnostics {
         let worker_output = Arc::clone(&output);
         let worker_stop = Arc::clone(&stop);
         thread::Builder::new()
-            .name("nestlet-qemu-stderr".into())
+            .name("nestlet-vmm-stderr".into())
             .spawn(move || {
                 let mut buffer = [0; 4096];
                 let mut window = [0; NETWORK_FAILURE.len()];

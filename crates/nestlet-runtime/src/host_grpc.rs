@@ -56,6 +56,9 @@ enum Backend {
         qemu: Option<PathBuf>,
         qemu_img: Option<PathBuf>,
     },
+    Vz {
+        helper: PathBuf,
+    },
 }
 
 impl Config {
@@ -98,7 +101,18 @@ impl Config {
 
 impl Assets {
     fn into_host(self, backend: Backend) -> io::Result<Host> {
-        let Backend::Qemu { qemu, qemu_img } = backend;
+        let (backend, overrides) = match backend {
+            Backend::Qemu { qemu, qemu_img } => {
+                let overrides = [qemu.clone(), qemu_img.clone()];
+                (BackendConfig::Qemu { qemu, qemu_img }, overrides.to_vec())
+            }
+            Backend::Vz { helper } => (
+                BackendConfig::Vz {
+                    helper: helper.clone(),
+                },
+                vec![Some(helper)],
+            ),
+        };
         let required = [
             &self.kernel,
             &self.initramfs,
@@ -106,10 +120,10 @@ impl Assets {
             &self.blank_disk,
             &self.cache_dir,
         ];
-        let tools = [&qemu, &qemu_img, &self.mkfs_ext4];
         if required
             .into_iter()
-            .chain(tools.into_iter().flatten())
+            .chain(overrides.iter().flatten())
+            .chain(&self.mkfs_ext4)
             .any(|p| !p.is_absolute())
         {
             return Err(invalid(
@@ -122,7 +136,7 @@ impl Assets {
             boot_image: self.boot_image,
             blank_disk: self.blank_disk,
             cache_dir: self.cache_dir,
-            backend: BackendConfig::Qemu { qemu, qemu_img },
+            backend,
             mkfs_ext4: self.mkfs_ext4,
         })
     }

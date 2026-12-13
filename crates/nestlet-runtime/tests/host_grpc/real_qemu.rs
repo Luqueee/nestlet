@@ -78,7 +78,9 @@ fn launch(
     shell: Option<&Path>,
     guest_statistics: bool,
 ) -> Launcher {
-    let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend();
+    let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend() else {
+        panic!("this test drives QEMU only")
+    };
     let fixture = PathBuf::from(
         env::var_os("NESTLET_CONTROL_SMOKE_FIXTURE").expect("pinned control fixture required"),
     );

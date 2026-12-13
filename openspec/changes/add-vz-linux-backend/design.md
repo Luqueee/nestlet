@@ -69,4 +69,5 @@ Additive for QEMU users. Hosts that want VZ add `"backend": {"kind": "vz", "help
 
 - Does VZ accept the Linux kernel as built by the fixture (uncompressed arm64 `Image` vs compressed)? Settled on hardware in 7.1.
 - Is `hvc0` the right console for the VZ guest or does it appear as `ttyAMA0`? Confirmed in 7.1; the declared value changes in one place.
+- Does macOS `cp -c` fail, rather than fall back to a full copy, when the volume cannot clone? D5 requires failure and the code adds no fallback of its own, but it relies on the tool; settled in 7.2 (clone a base across volumes and check the tool's behaviour and the disk usage).
 - Minimum macOS version to declare. Not asserted until hardware runs; the helper uses only APIs available from macOS 13 (console port names).

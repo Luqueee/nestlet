@@ -1,4 +1,3 @@
-mod diagnostics;
 mod image;
 mod launch;
 
@@ -8,11 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::Duration;
 
+use crate::diagnostics::Diagnostics;
 use crate::{
     Backend, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec, Platform,
     UserNetwork,
 };
-use diagnostics::Diagnostics;
 
 #[derive(Debug)]
 pub struct QemuBackend {

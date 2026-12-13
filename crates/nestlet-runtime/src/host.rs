@@ -4,7 +4,7 @@
 
 use crate::{
     Backend, GuestOciError, GuestOciPreparation, MachineResources, NetworkConfig, Platform,
-    ProxyConfig, QemuBackend, StartError, Workspace, WorkspaceConfig,
+    ProxyConfig, QemuBackend, StartError, VzBackend, Workspace, WorkspaceConfig,
     guest_oci::prepare_cached_verified,
 };
 use nestlet_images::{InputLimits, MaterializeLimits, OciLimits, VerifiedOci};
@@ -22,6 +22,12 @@ pub enum BackendConfig {
     Qemu {
         qemu: Option<PathBuf>,
         qemu_img: Option<PathBuf>,
+    },
+    /// Virtualization.framework through a signed `nestlet-vz-helper`. Accepted
+    /// only on macOS aarch64; guests are Linux aarch64.
+    Vz {
+        /// Absolute path of the helper executable.
+        helper: PathBuf,
     },
 }
 
@@ -86,6 +92,33 @@ pub struct Host {
     mkfs_ext4: PathBuf,
 }
 
+/// Resolve the configured backend for a host of `os` and `arch` (the values of
+/// `std::env::consts`), failing before anything is created.
+fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<Arc<dyn Backend>> {
+    Ok(match backend {
+        BackendConfig::Qemu { qemu, qemu_img } => Arc::new(QemuBackend::new(
+            tool("qemu-system-x86_64", qemu)?,
+            tool("qemu-img", qemu_img)?,
+        )),
+        BackendConfig::Vz { helper } => {
+            if (os, arch) != ("macos", "aarch64") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("the vz backend needs a macOS aarch64 host, not {os} {arch}"),
+                ));
+            }
+            if !helper.is_absolute() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("vz helper {} must be an absolute path", helper.display()),
+                ));
+            }
+            expect("vz helper", &helper, is_executable, "an executable file")?;
+            Arc::new(VzBackend::new(helper, tool("cp", None)?))
+        }
+    })
+}
+
 /// The single guest platform a backend declares. A host cannot choose between
 /// several, so a backend declaring none or more than one is rejected.
 fn guest_platform(backend: &dyn Backend) -> io::Result<Platform> {
@@ -126,12 +159,7 @@ impl Host {
             expect(item, path, |m| m.is_file(), "a regular file")?;
         }
         expect("cache directory", &cache_dir, |m| m.is_dir(), "a directory")?;
-        let backend: Arc<dyn Backend> = match backend {
-            BackendConfig::Qemu { qemu, qemu_img } => Arc::new(QemuBackend::new(
-                tool("qemu-system-x86_64", qemu)?,
-                tool("qemu-img", qemu_img)?,
-            )),
-        };
+        let backend = resolve_backend(backend, env::consts::OS, env::consts::ARCH)?;
         Ok(Self {
             platform: guest_platform(backend.as_ref())?,
             backend,

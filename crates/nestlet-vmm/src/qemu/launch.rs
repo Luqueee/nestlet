@@ -6,7 +6,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::{Diagnostics, QemuMachine};
+use super::QemuMachine;
+use crate::diagnostics::Diagnostics;
 use crate::{DiskFormat, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {

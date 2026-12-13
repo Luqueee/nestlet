@@ -69,7 +69,9 @@ fn a_missing_or_wrong_kind_item_is_named() {
             a.cache_dir = a.kernel.clone()
         }),
         ("qemu-img", &|a: &mut HostAssets| {
-            let BackendConfig::Qemu { qemu_img, .. } = &mut a.backend;
+            let BackendConfig::Qemu { qemu_img, .. } = &mut a.backend else {
+                unreachable!("the fixture selects QEMU")
+            };
             *qemu_img = Some(a.kernel.clone())
         }),
     ] as [(&str, &dyn Fn(&mut HostAssets)); 6]
@@ -122,6 +124,71 @@ fn requests_use_the_documented_defaults() {
     assert!(config.network.is_none() && config.proxy.is_none());
     assert_eq!(config.startup_timeout, Duration::from_secs(60));
     assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
+}
+
+fn vz(helper: PathBuf) -> BackendConfig {
+    BackendConfig::Vz { helper }
+}
+
+#[test]
+fn vz_is_selected_only_on_macos_aarch64_with_an_absolute_executable_helper() {
+    let fixture = Assets::new();
+    // `qemu` in the fixture is an executable file; `kernel` is not executable.
+    let helper = fixture.path("qemu");
+    let backend = resolve_backend(vz(helper.clone()), "macos", "aarch64").unwrap();
+    assert_eq!(backend.name(), "vz");
+    assert_eq!(
+        guest_platform(backend.as_ref()).unwrap(),
+        Platform::LINUX_AARCH64
+    );
+
+    for (os, arch) in [
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("macos", "x86_64"),
+    ] {
+        let error = resolve_backend(vz(helper.clone()), os, arch).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("macOS aarch64"), "{error}");
+        assert!(error.to_string().contains(arch), "{error}");
+    }
+
+    for (helper, kind, text) in [
+        (
+            PathBuf::from("helper"),
+            io::ErrorKind::InvalidInput,
+            "absolute",
+        ),
+        (fixture.path("gone"), io::ErrorKind::NotFound, "vz helper"),
+        (
+            fixture.path("kernel"),
+            io::ErrorKind::InvalidInput,
+            "executable",
+        ),
+        (
+            fixture.path("cache"),
+            io::ErrorKind::InvalidInput,
+            "executable",
+        ),
+    ] {
+        let error = resolve_backend(vz(helper.clone()), "macos", "aarch64").unwrap_err();
+        assert_eq!(error.kind(), kind, "{}: {error}", helper.display());
+        assert!(error.to_string().contains(text), "{error}");
+        assert!(
+            error.to_string().contains(&*helper.to_string_lossy()),
+            "{error}"
+        );
+    }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[test]
+fn a_host_that_is_not_macos_aarch64_refuses_vz() {
+    let fixture = Assets::new();
+    let mut assets = fixture.assets();
+    assets.backend = vz(fixture.path("qemu"));
+    let error = Host::new(assets).unwrap_err();
+    assert!(error.to_string().contains("macOS aarch64"), "{error}");
 }
 
 #[test]
