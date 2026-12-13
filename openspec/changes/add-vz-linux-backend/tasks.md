@@ -1,6 +1,6 @@
 # Tasks
 
-Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an Apple Silicon Mac and must not be ticked off, or reported as done, without a documented run on one.
+Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an Apple Silicon Mac and must not be ticked off, or reported as done, without a documented run on one; it was run on one Mac (see its results).
 
 ## 1. Backend declares platform and console
 
@@ -14,8 +14,8 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 3. VZ backend in `nestlet-vmm`
 
-- [x] 3.1 Add `vz` module behind `VzBackend { helper, clone_tool }`: capabilities (Linux aarch64, console, no user network), a pure function from `MachineSpec` and control socket to helper argv, launch as a child with stderr captured as `vz` diagnostics, and `Machine` over that child. Verify with argv unit tests (disk order and `ro`, resources, cmdline with unusual characters, no network flags) and a stub-helper launch test (exit before ready, exit 0, termination, stderr diagnostics).
-- [x] 3.2 Implement `DiskStore` for raw clones through the clone tool (`cp -c`): `create_overlay`, `convert_overlay`, no full-copy fallback, no base modification, own-file cleanup on failure. Verify with argv tests and stub-tool tests for success, tool failure and a missing base.
+- [x] 3.1 Add `vz` module behind `VzBackend { helper, cloner }`: capabilities (Linux aarch64, console, no user network), a pure function from `MachineSpec` and control socket to helper argv, launch as a child with stderr captured as `vz` diagnostics, and `Machine` over that child. Verify with argv unit tests (disk order and `ro`, resources, cmdline with unusual characters, no network flags) and a stub-helper launch test (exit before ready, exit 0, termination, stderr diagnostics).
+- [x] 3.2 Implement `DiskStore` for raw clones with `clonefile(2)` (`rustix::fs::fclonefileat`; first built on `cp -c`, replaced because it silently copies, see design D5): `create_overlay`, `convert_overlay`, no full-copy fallback, no base modification, no overwrite. Verify with tests that substitute the clone call for success, refusal and a missing base, and with the real call on macOS.
 - [x] 3.3 Add `BackendConfig::Vz { helper }`, `Host::new` resolution (absolute, exists, executable; macOS aarch64 only) and the `vz` variant in host JSON (`deny_unknown_fields`, `kind` tag). Verify with config unit tests for valid, wrong host, relative, missing, non-executable and unknown-field cases; host selection tests run on Linux by injecting the host triple.
 
 ## 4. macOS host portability
@@ -38,6 +38,6 @@ Tasks 1-6 are verifiable on the Linux x86-64 development host. Task 7 needs an A
 
 ## 7. Apple Silicon verification (requires hardware)
 
-- [ ] 7.1 On an Apple Silicon Mac, build and sign the helper; boot the aarch64 fixture to guest readiness. Settle and record: kernel image format, console device name, that `nestlet.control` appears in the guest, minimum macOS version tested.
-- [ ] 7.2 Run the VZ lifecycle and guest conformance cases and the OCI preparation path with raw clones; confirm independence of overlays and standalone export, and termination leaving no VM behind.
-- [ ] 7.3 Record the run (backend, macOS version, hardware, fixture hashes, results) in the documentation evidence table; update the declared console or defaults if 7.1 changed them.
+- [x] 7.1 On an Apple Silicon Mac, build and sign the helper; boot the aarch64 fixture to guest readiness. Settle and record: kernel image format, console device name, that `nestlet.control` appears in the guest, minimum macOS version tested. Result (MacBook Pro, Apple M5, macOS 27.2.1, Swift 6.4.2): the helper builds and signs; the aarch64 fixture boots to `NESTLET_READY_V1` in about 0.8 s. Settled: VZ accepts the uncompressed arm64 `Image`; `hvc0` is the boot console (kernel messages arrive on the boot port); `nestlet.control` is visible to the agent through `/sys/class/virtio-ports`; only macOS 27.2.1 was tested, so no minimum version is declared.
+- [x] 7.2 Run the VZ lifecycle and guest conformance cases and the OCI preparation path with raw clones; confirm independence of overlays and standalone export, and termination leaving no VM behind. Result: `guest_ready_and_owned_cleanup`, `guest_control`, `guest_process_execution`, `workspace_exec`, `workspace_disk` and `consumer_api` (OCI preparation, start and run with raw clones) pass, five consecutive full runs; independent clones, the standalone export, no overwrite and the `EXDEV` refusal across volumes are tested with the real `clonefile(2)`; after the runs no helper process or instance directory remains. Network cases and `guest_oci_preparation` skip because VZ declares no network. Fixing this took five changes (design D3 and D5; spec: entropy device, late host connection): a guest agent hang, `cp -c` silently copying, a missing entropy device, kernel `CONNECTOR`/`PROC_EVENTS`, and disks that were not a multiple of 512 bytes or read-only clones.
+- [x] 7.3 Record the run (backend, macOS version, hardware, fixture hashes, results) in the documentation evidence table; update the declared console or defaults if 7.1 changed them. Result: recorded in the evidence table of `docs/runtime/README.md` and in the aarch64 fixture README with the fixture hashes. The declared console (`hvc0`) and defaults did not change.

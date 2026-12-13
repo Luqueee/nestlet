@@ -23,7 +23,11 @@ refuses to start and the helper reports that reason.
 
 ## Status
 
-The flag parsing (`Sources/HelperOptions`) has unit tests that run anywhere Swift does
-(`swift test`); they pass on Linux. The executable itself — the Virtualization.framework code in
-`Sources/nestlet-vz-helper/main.swift` — has **not been compiled or run**: it needs macOS. Building,
-signing, and booting the aarch64 fixture are task 7.1 of the `add-vz-linux-backend` change.
+Built, signed and run on one Mac (Apple M5, macOS 27.2.1, Swift 6.4.2): it boots the aarch64
+fixture to readiness and passes the VZ conformance cases listed in the
+[runtime guide](../../docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon).
+Nothing is known about other macOS versions or machines. The flag parsing
+(`Sources/HelperOptions`) has unit tests (`swift test`) that pass on macOS and on Linux.
+
+The machine has the boot console, the named control port, the disks and an entropy device (the
+guest agent needs an initialized random pool); no network, graphics, audio or shared directory.
