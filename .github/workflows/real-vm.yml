@@ -52,7 +52,6 @@ jobs:
       NESTLET_OCI_HELPER: /opt/nestlet-real-vm/nestlet-oci-prepare
       NESTLET_FOREGROUND_AGENT: /opt/nestlet-real-vm/nestlet-agent
       NESTLET_CLI_SMOKE_SHELL: /opt/nestlet-real-vm/busybox
-      NESTLET_REAL_VM_DIAGNOSTICS: ${{ runner.temp }}/real-vm-diagnostics
     steps:
       - name: Refuse anything but protected main
         run: |
@@ -66,6 +65,8 @@ jobs:
       - name: Fetch locked dependencies
         run: rustup run 1.99.1 cargo fetch --locked
       - name: Real-VM verification
+        env:
+          NESTLET_REAL_VM_DIAGNOSTICS: ${{ runner.temp }}/real-vm-diagnostics
         run: bash scripts/real-vm-tests.sh
       - name: Keep diagnostics
         if: always()
