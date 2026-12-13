@@ -50,9 +50,22 @@ public struct InstallOptions: Equatable {
     public var diskGiB: Int
 }
 
+/// `nestlet-vz-helper provision`: boot a freshly installed bundle once, with a graphics
+/// device and a NAT network, so the framework's first-boot setup creates an account.
+public struct ProvisionOptions: Equatable {
+    public var bundle: String
+    public var user: String
+    /// A file holding the account's password: it is never an argument, so it does not
+    /// appear in process listings.
+    public var passwordFile: String
+    public var cpus: Int?
+    public var memoryMiB: Int?
+}
+
 public enum Command: Equatable {
     case run(HelperOptions)
     case install(InstallOptions)
+    case provision(ProvisionOptions)
 }
 
 public struct UsageError: Error, Equatable, CustomStringConvertible {
@@ -108,6 +121,9 @@ private func positive(_ flag: String, _ value: String) throws -> Int {
 public func parseCommand(_ arguments: [String]) throws -> Command {
     if arguments.first == "install" {
         return .install(try parseInstall(Array(arguments.dropFirst())))
+    }
+    if arguments.first == "provision" {
+        return .provision(try parseProvision(Array(arguments.dropFirst())))
     }
     return .run(try parseOptions(arguments))
 }
@@ -189,5 +205,37 @@ public func parseInstall(_ arguments: [String]) throws -> InstallOptions {
         cpus: try single["--cpus"].map { try positive("--cpus", $0) },
         memoryMiB: try single["--memory-mib"].map { try positive("--memory-mib", $0) },
         diskGiB: try single["--disk-gib"].map { try positive("--disk-gib", $0) } ?? 64
+    )
+}
+
+/// Parse the arguments after `provision`. The user name must be a plain account name:
+/// lowercase letters, digits, `_` and `-`, starting with a letter or `_`.
+public func parseProvision(_ arguments: [String]) throws -> ProvisionOptions {
+    let (single, _) = try split(
+        arguments,
+        allowed: ["--bundle", "--user", "--password-file", "--cpus", "--memory-mib"],
+        repeated: nil)
+    func required(_ flag: String) throws -> String {
+        guard let value = single[flag], !value.isEmpty else {
+            throw UsageError("\(flag) is required")
+        }
+        return value
+    }
+    let user = try required("--user")
+    let first = user.unicodeScalars.first!
+    guard
+        (first == "_" || ("a"..."z").contains(first)),
+        user.unicodeScalars.allSatisfy({
+            $0 == "_" || $0 == "-" || ("a"..."z").contains($0) || ("0"..."9").contains($0)
+        }), user.count <= 31
+    else {
+        throw UsageError("--user must be a plain account name, not \(user)")
+    }
+    return ProvisionOptions(
+        bundle: try required("--bundle"),
+        user: user,
+        passwordFile: try required("--password-file"),
+        cpus: try single["--cpus"].map { try positive("--cpus", $0) },
+        memoryMiB: try single["--memory-mib"].map { try positive("--memory-mib", $0) }
     )
 }

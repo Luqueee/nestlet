@@ -6,7 +6,7 @@ import Virtualization
 // connects the guest's control channel to the runtime's control socket (the named console
 // port for Linux, a virtio socket the agent connects to for macOS) and exits when the VM
 // stops. The runtime kills this process to stop the VM. `install` instead creates a macOS
-// bundle from a restore image.
+// bundle from a restore image and `provision` boots a new bundle once to create its account.
 //
 // Exit status: 0 when the guest stopped itself (or an installation finished); 64 for a
 // usage error; 1 for any other failure. Every failure prints one
@@ -76,4 +76,6 @@ case .run(let options):
 case .install(let options):
     runInstall(options)
     dispatchMain()
+case .provision(let options):
+    runProvision(options)
 }

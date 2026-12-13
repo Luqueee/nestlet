@@ -159,7 +159,7 @@ JSON object with these fields:
 | --- | --- |
 | `socket` | Absolute socket path in an existing caller-owned `0700` directory. The socket is `0600`; an existing socket is never replaced. |
 | `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
-| `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only). Unknown fields are rejected. |
+| `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md); `guest` defaults to `linux` and a bundle is only valid with `macos`). Unknown fields are rejected. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
 | `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
 | `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
