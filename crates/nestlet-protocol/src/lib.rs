@@ -4,6 +4,8 @@
 pub const READY: &[u8] = b"NESTLET_READY_V1\n";
 pub const TRANSITION: &[u8] = b"START_GRPC_V1";
 pub const VERSION: u32 = 3;
+/// Virtio socket port a macOS guest agent connects to on the host.
+pub const VSOCK_CONTROL_PORT: u32 = 1024;
 
 #[allow(
     clippy::result_large_err,

@@ -28,8 +28,8 @@
 
 ## 5. Darwin agent
 
-- [ ] 5.1 Add `platform/macos` to `nestlet-agent` (vsock client with retry, `posix_spawn` process execution with output and exit status, process-group termination, shutdown) and negotiate platform macOS aarch64 advertising only guest-root execution; verify unit tests for the transport framing against a socketpair, and `cargo check --target aarch64-apple-darwin` for the agent on the Mac
-- [ ] 5.2 Add the LaunchDaemon plist and install script; verify on the Mac that the agent starts at boot and restarts after being killed
+- [x] 5.1 Add `platform/macos` to `nestlet-agent` (vsock client with retry, guest-root process execution with output, exit status and process-group termination; powering the guest off is an ordinary guest-root command) and negotiate platform macOS aarch64 advertising only guest-root execution; verify unit tests for the transport framing against a socketpair, and `cargo clippy`/`cargo test` for the agent on the Mac
+- [x] 5.2 Add the LaunchDaemon plist and install script; without KeepAlive, because the host accepts one control connection per boot so a restarted agent could not be reached; verify on the Mac that the agent starts at boot with nobody logged in and reaches control readiness
 
 ## 6. Bundle tooling and docs
 

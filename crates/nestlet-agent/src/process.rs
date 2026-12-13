@@ -24,7 +24,7 @@ pub(crate) struct Processes {
     pub(crate) next: AtomicU64,
     pub(crate) running: Mutex<HashMap<u64, mpsc::Sender<oneshot::Sender<bool>>>>,
     pub(crate) streams: Arc<Semaphore>,
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) spawn_gate: Mutex<Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
 }
 
@@ -34,7 +34,7 @@ impl Default for Processes {
             next: AtomicU64::default(),
             running: Mutex::default(),
             streams: Arc::new(Semaphore::new(MAX_PROCESSES)),
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             spawn_gate: Mutex::default(),
         }
     }

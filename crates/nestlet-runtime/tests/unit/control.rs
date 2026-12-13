@@ -335,3 +335,11 @@ async fn readiness_only_guest_times_out_and_disconnect_fails() {
             .is_err()
     );
 }
+
+#[test]
+fn the_macos_agent_and_the_helper_use_the_same_vsock_port() {
+    assert_eq!(
+        nestlet_protocol::VSOCK_CONTROL_PORT,
+        nestlet_vmm::vz::CONTROL_VSOCK_PORT
+    );
+}
