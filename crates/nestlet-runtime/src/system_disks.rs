@@ -23,7 +23,7 @@ fn invalid(text: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, text.into())
 }
 
-fn valid_name(name: &str) -> io::Result<()> {
+pub(crate) fn valid_name(name: &str) -> io::Result<()> {
     let ok = (1..=64).contains(&name.len())
         && !name.starts_with('.')
         && name

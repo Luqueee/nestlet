@@ -1,7 +1,13 @@
 {
-  "src/index.ts": ["src/client/index.ts", "src/host/index.ts", "src/model.ts"],
+  "src/index.ts": [
+    "src/client/index.ts",
+    "src/host/index.ts",
+    "src/machine/index.ts",
+    "src/model.ts"
+  ],
   "src/model.ts": [],
   "src/client/index.ts": [
+    "src/machine/index.ts",
     "src/model.ts",
     "src/rpc/connection.ts",
     "src/workspace/lease.ts",
@@ -54,8 +60,32 @@
     "src/generated/workspaces_pb.ts",
     "src/model.ts",
     "src/rpc/connection.ts",
+    "src/rpc/machines.ts",
     "@bufbuild/protobuf",
     "@grpc/grpc-js"
   ],
-  "src/generated/workspaces_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"]
+  "src/generated/workspaces_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"],
+  "src/machine/index.ts": [
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/network.ts",
+    "src/model.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/machine/builder.ts": [
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model.ts",
+    "node:crypto"
+  ],
+  "src/machine/machine.ts": ["src/machine/errors.ts", "src/model.ts", "src/rpc/connection.ts"],
+  "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/network.ts": ["src/machine/errors.ts", "src/model.ts"],
+  "src/rpc/machines.ts": [
+    "src/generated/machines_pb.ts",
+    "src/model.ts",
+    "src/rpc/connection.ts",
+    "@bufbuild/protobuf"
+  ],
+  "src/generated/machines_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"]
 }

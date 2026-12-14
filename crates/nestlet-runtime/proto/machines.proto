@@ -1,0 +1,112 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+// Host-side machines booted from system disks. Separate from the v1 workspace lease service,
+// which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.
+service Machines {
+  // Reports what this host can do. Must be called before Start.
+  rpc Negotiate(NegotiateRequest) returns (NegotiateResponse);
+  // Resolves a system disk generation in the host's store.
+  rpc OpenDisk(DiskRef) returns (Disk);
+  // Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
+  // identical input returns the original machine; with different input, ALREADY_EXISTS.
+  rpc Start(StartRequest) returns (Machine);
+  rpc Inspect(MachineRef) returns (Machine);
+  // Runs one command as guest root and returns when it ends or a bound is hit.
+  rpc Exec(ExecRequest) returns (ExecResult);
+  // Powers the guest off gracefully and keeps the machine's disk under the host.
+  rpc Stop(MachineRef) returns (Machine);
+  // Gracefully shuts down and publishes the machine's overlay as a new generation.
+  rpc Seal(SealRequest) returns (Disk);
+  // Stops the machine if needed and discards everything it owns. Idempotent.
+  rpc Destroy(MachineRef) returns (Machine);
+}
+
+message NegotiateRequest {}
+message NegotiateResponse {
+  bool system_disks = 1;
+  bool bridge_network = 2;
+  // Bridges the administrator approved. Empty when bridge networking is off.
+  repeated string bridges = 3;
+}
+
+message DiskRef {
+  string disk_id = 1;
+}
+message Disk {
+  string disk_id = 1;
+  // Empty for an imported base.
+  string parent_id = 2;
+  // sha256 of the whole backing chain, lowercase hex.
+  string digest = 3;
+}
+
+message StartRequest {
+  // Caller-generated UUID, unique within the host session. Scopes replay.
+  string request_id = 1;
+  // Optional; unique among live machines. The host always assigns a distinct machine_id.
+  string name = 2;
+  string disk_id = 3;
+  uint32 cpus = 4;
+  uint32 memory_mib = 5;
+  // Absent means no network.
+  optional BridgeNetwork network = 6;
+  // Bounds on boot and guest control readiness. Zero selects the host default.
+  uint32 start_timeout_ms = 7;
+}
+message BridgeNetwork {
+  // Must be one of the bridges reported by Negotiate.
+  string bridge = 1;
+}
+
+message MachineRef {
+  // The machine_id assigned by the host, never a name.
+  string machine_id = 1;
+}
+enum MachineState {
+  MACHINE_STATE_UNSPECIFIED = 0;
+  MACHINE_STATE_RUNNING = 1;
+  MACHINE_STATE_STOPPED = 2;
+  MACHINE_STATE_DESTROYED = 3;
+  // Cleanup could not be confirmed; resources stay held.
+  MACHINE_STATE_CLEANUP_FAILED = 4;
+}
+message Machine {
+  string machine_id = 1;
+  string name = 2;
+  string disk_id = 3;
+  MachineState state = 4;
+  // MAC of the bridge attachment, empty without a network.
+  string mac = 5;
+  // Host diagnostic of a failed cleanup; never guest output.
+  string cleanup_failure = 6;
+}
+
+message ExecRequest {
+  string machine_id = 1;
+  // Literal arguments, no shell. Mutually exclusive with shell.
+  repeated string argv = 2;
+  // Run through the guest's /bin/sh -c.
+  string shell = 3;
+  // Zero selects the host default.
+  uint32 timeout_ms = 4;
+  // Per-stream cap; zero selects the host default. Excess is dropped and reported.
+  uint32 max_output_bytes = 5;
+}
+message ExecResult {
+  oneof outcome {
+    int32 code = 1;
+    int32 signal = 2;
+  }
+  bytes stdout = 3;
+  bytes stderr = 4;
+  bool stdout_truncated = 5;
+  bool stderr_truncated = 6;
+}
+
+message SealRequest {
+  string machine_id = 1;
+  // New generation ID. It must not exist yet.
+  string disk_id = 2;
+  uint32 timeout_ms = 3;
+}

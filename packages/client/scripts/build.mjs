@@ -18,6 +18,7 @@ execFileSync(
     `--es_out=${output}`,
     '--es_opt=target=ts,import_extension=js',
     'workspaces.proto',
+    'machines.proto',
   ],
   { stdio: 'inherit' },
 );

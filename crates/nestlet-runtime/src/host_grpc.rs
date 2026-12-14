@@ -12,9 +12,13 @@ use serde::Deserialize;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
-use crate::{BackendConfig, Host, HostAssets, VzGuest};
+use crate::{
+    BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
+    VzGuest, host::tool,
+};
 
 mod driver;
+mod machines;
 mod state;
 pub(crate) mod wire {
     tonic::include_proto!("nestlet.host.v1");
@@ -36,6 +40,30 @@ pub(crate) struct Config {
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
     foreground_guest_statistics: bool,
+    /// Present only on a host that serves machines booted from system disks.
+    system: Option<System>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct System {
+    store: PathBuf,
+    firmware: SystemFirmware,
+    #[serde(default)]
+    bridges: Vec<String>,
+    #[serde(default = "default_max_machines")]
+    max_machines: usize,
+}
+
+fn default_max_machines() -> usize {
+    4
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemFirmware {
+    code: PathBuf,
+    vars_template: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -88,6 +116,59 @@ impl Backend {
     }
 }
 
+impl System {
+    fn validate(&self) -> io::Result<()> {
+        if ![
+            &self.store,
+            &self.firmware.code,
+            &self.firmware.vars_template,
+        ]
+        .iter()
+        .all(|path| path.is_absolute())
+        {
+            return Err(invalid("system paths must be absolute"));
+        }
+        if !(1..=64).contains(&self.max_machines) {
+            return Err(invalid("system max_machines out of range"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !self
+            .bridges
+            .iter()
+            .all(|bridge| BridgeAttachment::is_valid_bridge_name(bridge) && seen.insert(bridge))
+        {
+            return Err(invalid("system bridges must be unique interface names"));
+        }
+        Ok(())
+    }
+
+    fn into_service(self, backend: &Backend) -> io::Result<machines::Service> {
+        let Backend::Qemu { qemu, qemu_img } = backend else {
+            return Err(invalid("system disks need the qemu backend"));
+        };
+        let firmware = Firmware {
+            code: self.firmware.code,
+            vars_template: self.firmware.vars_template,
+        };
+        if !firmware.code.is_file() || !firmware.vars_template.is_file() {
+            return Err(invalid("system firmware files must exist"));
+        }
+        let store = SystemDiskStore::open(&self.store)?;
+        let backend = QemuBackend::new(
+            tool("qemu-system-x86_64", qemu.clone())?,
+            tool("qemu-img", qemu_img.clone())?,
+        )
+        .with_firmware(firmware);
+        let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned());
+        Ok(machines::Service::new(
+            Box::new(runtime),
+            store,
+            self.bridges,
+            self.max_machines,
+        ))
+    }
+}
+
 impl Config {
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
@@ -104,6 +185,12 @@ impl Config {
             )
         })?;
         config.backend.validate()?;
+        if let Some(system) = &config.system {
+            if !matches!(config.backend, Backend::Qemu { .. }) {
+                return Err(invalid("system disks need the qemu backend"));
+            }
+            system.validate()?;
+        }
         Ok(config)
     }
 
@@ -203,6 +290,10 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
     config.validate_host()?;
+    let machines = match config.system {
+        Some(system) => system.into_service(&config.backend)?,
+        None => machines::Service::unconfigured(),
+    };
     let host = config.assets.into_host(config.backend)?;
     let listener = bind(&config.socket)?;
     let ttl = Duration::from_millis(config.lease_ms.into());
@@ -217,6 +308,10 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     let server = tonic::transport::Server::builder()
         .add_service(
             wire::workspaces_server::WorkspacesServer::new(service.clone())
+                .max_decoding_message_size(MAX_MESSAGE_BYTES),
+        )
+        .add_service(
+            machines::wire::machines_server::MachinesServer::new(machines)
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
         )
         .serve_with_incoming(UnixListenerStream::new(listener));

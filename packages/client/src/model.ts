@@ -21,8 +21,19 @@ export type NestletClientOptions =
         readonly assets: HostAssets;
         readonly backend: HostBackend;
         readonly images: Readonly<Record<string, string>>;
+        /** Enables the machine API. Requires the `qemu` backend. */
+        readonly system?: SystemOptions;
       };
     };
+
+/** Host-side system disk store and machine limits. Every path is absolute. */
+export interface SystemOptions {
+  readonly store: string;
+  readonly firmware: { readonly code: string; readonly varsTemplate: string };
+  /** Host bridges machines may attach to. */
+  readonly bridges?: readonly string[];
+  readonly maxMachines?: number;
+}
 
 export interface WorkspaceOptions {
   readonly imageId: string;
@@ -68,9 +79,85 @@ export interface WorkspaceLease {
 }
 
 export interface NestletClient {
+  /** Machines booted from system disks. Nothing connects until the first call. */
+  readonly machines: MachineClient;
   acquire(
     workspace: WorkspaceOptions,
     options?: { readonly signal?: AbortSignal },
   ): Promise<WorkspaceLease>;
   close(): Promise<void>;
+}
+
+/** What the host reports it can do. */
+export interface HostCapabilities {
+  readonly systemDisks: boolean;
+  readonly bridgeNetwork: boolean;
+  readonly bridges: readonly string[];
+}
+
+/** One sealed generation of a system disk. */
+export interface SystemDisk {
+  readonly kind: 'system-disk';
+  readonly id: string;
+  /** Absent for an imported base. */
+  readonly parentId?: string;
+  /** sha256 of the whole backing chain. */
+  readonly digest: string;
+}
+
+/** A network attachment plan. Describes the attachment; nothing happens until start. */
+export interface NetworkPlan {
+  readonly kind: 'network-plan';
+  readonly bridge: string;
+  readonly addressing: 'dhcp';
+}
+
+export interface MachineBuilder {
+  /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */
+  system(disk: SystemDisk | string): MachineBuilder;
+  cpus(count: number): MachineBuilder;
+  memoryMiB(mebibytes: number): MachineBuilder;
+  network(plan: NetworkPlan): MachineBuilder;
+  /** Retries once after a lost connection; the host replays the original machine. */
+  start(): Promise<Machine>;
+}
+
+export type MachineState = 'running' | 'stopped' | 'destroyed' | 'cleanup-failed';
+
+export interface ExecOptions {
+  /** Zero or absent selects the host default. */
+  readonly timeoutMs?: number;
+  /** Per stream; absent selects the host default. */
+  readonly maxOutputBytes?: number;
+}
+
+export interface ExecResult {
+  /** Exactly one of `exitCode` and `signal` is set. */
+  readonly exitCode?: number;
+  readonly signal?: number;
+  readonly stdout: Uint8Array;
+  readonly stderr: Uint8Array;
+  readonly stdoutTruncated: boolean;
+  readonly stderrTruncated: boolean;
+}
+
+export interface Machine extends AsyncDisposable {
+  /** Assigned by the host. */
+  readonly id: string;
+  readonly name?: string;
+  /** The last state the host reported. */
+  readonly state: MachineState;
+  /** A string runs through the guest shell. A nonzero exit resolves; transport failures reject. */
+  exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
+  stop(): Promise<void>;
+  /** Shuts the machine down and publishes its disk as the new generation `diskId`. */
+  seal(diskId: string): Promise<SystemDisk>;
+  /** Idempotent. */
+  destroy(): Promise<void>;
+}
+
+export interface MachineClient {
+  negotiate(): Promise<HostCapabilities>;
+  openDisk(id: string): Promise<SystemDisk>;
+  builder(name?: string): MachineBuilder;
 }

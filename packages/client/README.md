@@ -41,11 +41,39 @@ For a private launcher, replace `socketPath` with `host: { executable, assets, b
 
 `lease.status` is the latest observed status, `lease.failed` rejects on a terminal or lost-observation outcome, and `lease.ready({ signal })` waits for a valid IPv4 loopback endpoint. `client.acquire` also accepts `{ signal }`. An aborted acquisition cleans up even if Start may have succeeded. Closing a client releases its leases, stops its private host only after confirmed release, and never stops a borrowed host. If release is unconfirmed, use the workspace ID and socket in the error to investigate; do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
 
+## Machines from system disks
+
+`client.machines` is the entry point for machines booted from sealed QCOW2 system disks. It is a lazy accessor on the same client object as `acquire`: nothing connects until its first call, and it shares the connection and private host of the lease client, which keeps its behaviour. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, maxMachines? }`. A host without it answers every machine call with `UnsupportedHostError`; the SDK never falls back to a workspace lease.
+
+```ts
+import { Network, createNestletClient } from '@nestlet/client';
+
+const { machines } = client;
+const { bridges } = await machines.negotiate();
+const disk = await machines.openDisk('base');
+await using machine = await machines
+  .builder('web') // the name is optional and unique among live machines
+  .system(disk) // a SystemDisk or its id
+  .cpus(2)
+  .memoryMiB(1024)
+  .network(Network.bridge(bridges[0]).dhcp()) // optional; DHCP is the only mode
+  .start();
+const { exitCode, stdout } = await machine.exec('uname -a', { timeoutMs: 10_000 }); // a string runs through the guest shell
+await machine.exec(['ls', '-l', '/']); // an array is literal argv
+await machine.stop();
+const next = await machine.seal('base-2'); // a new generation, parent 'base'
+```
+
+Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
+
+This slice covers negotiate, open a disk, start, exec, stop, seal and destroy. It has no volumes, images, snapshots, forks, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+
 ## Source layout
 
 - `src/client/` manages the public client's lifetime and active acquisitions.
 - `src/workspace/` owns renewal, observation, deadlines and lease cleanup.
 - `src/host/` uses an existing local host or owns a private process and socket directory.
+- `src/machine/` is the machine SDK over the same connection.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
 
 Effect manages asynchronous lifetimes internally. The public entry point only exposes plain TypeScript, Promises and cancellation signals. `architecture.json` records permitted imports; the checker also rejects leaked Effect, gRPC and protobuf types in the public declarations.

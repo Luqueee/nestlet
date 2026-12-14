@@ -3,6 +3,7 @@ import type { HostConnection, HostConnector } from '../rpc/connection.js';
 import type { NestletClient, WorkspaceLease, WorkspaceOptions, WorkspaceStatus } from '../model.js';
 import { aborted, call, cleanup, cleanupMs } from '../workspace/operations.js';
 import { lease } from '../workspace/lease.js';
+import { machineClient } from '../machine/index.js';
 
 type State = {
   host: Promise<HostConnection> | undefined;
@@ -10,12 +11,18 @@ type State = {
   errors: Set<unknown>;
   acquisitions: Set<Promise<WorkspaceLease>>;
   leases: Set<WorkspaceLease>;
+  closeMachines: () => Promise<void>;
 };
 
 async function closeClient(state: State): Promise<void> {
   await Promise.allSettled(state.acquisitions);
   const releases = await Promise.allSettled([...state.leases].map((item) => item.release()));
   const errors = new Set<unknown>(state.errors);
+  try {
+    await state.closeMachines();
+  } catch (error) {
+    errors.add(error);
+  }
   for (const result of releases) if (result.status === 'rejected') errors.add(result.reason);
   if (state.host) {
     try {
@@ -83,18 +90,21 @@ async function acquireLease(
   return result;
 }
 
+function hostOf(connect: HostConnector, state: State): Promise<HostConnection> {
+  return (state.host ??= connect(AbortSignal.timeout(cleanupMs)));
+}
+
 function acquire(
   context: { connect: HostConnector; closing: AbortSignal },
   state: State,
   workspace: WorkspaceOptions,
   options?: { readonly signal?: AbortSignal },
 ): Promise<WorkspaceLease> {
-  const { connect, closing } = context;
+  const { closing } = context;
   if (closing.aborted) return Promise.reject(new Error('Client is closed'));
   const signal = AbortSignal.any([closing, options?.signal ?? new AbortController().signal]);
   if (signal.aborted) return Promise.reject(aborted(signal));
-  state.host ??= connect(AbortSignal.timeout(cleanupMs));
-  const acquisition = acquireLease(state.host, workspace, signal, state);
+  const acquisition = acquireLease(hostOf(context.connect, state), workspace, signal, state);
   state.acquisitions.add(acquisition);
   void acquisition.then(
     () => state.acquisitions.delete(acquisition),
@@ -112,8 +122,12 @@ export function managedClient(connect: HostConnector): NestletClient {
     errors: new Set(),
     acquisitions: new Set(),
     leases: new Set(),
+    closeMachines: () => Promise.resolve(),
   };
+  const machines = machineClient(() => hostOf(connect, state), closing.signal);
+  state.closeMachines = () => machines.close();
   return {
+    machines: machines.client,
     acquire: (workspace, options) =>
       acquire({ connect, closing: closing.signal }, state, workspace, options),
     close() {

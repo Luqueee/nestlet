@@ -68,6 +68,15 @@ export async function writeConfig(
         ? { kind: backend.kind, helper: backend.helper }
         : { kind: backend.kind, qemu: backend.qemu, qemu_img: backend.qemuImg },
     images: host.images,
+    system: host.system && {
+      store: host.system.store,
+      firmware: {
+        code: host.system.firmware.code,
+        vars_template: host.system.firmware.varsTemplate,
+      },
+      bridges: host.system.bridges,
+      max_machines: host.system.maxMachines,
+    },
     lease_ms: 3000,
     max_records: 128,
     max_active: 16,

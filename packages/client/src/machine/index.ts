@@ -1,0 +1,57 @@
+import type { HostCapabilities, Machine, MachineClient } from '../model.js';
+import type { HostConnection } from '../rpc/connection.js';
+import { builder } from './builder.js';
+import { MachineConfigError, mapped } from './errors.js';
+
+export { MachineConfigError, MachineError, UnsupportedHostError } from './errors.js';
+export type { MachineFailureKind } from './errors.js';
+export { Network } from './network.js';
+
+/**
+ * Machine operations over the client's shared host connection, which `host` opens on first use.
+ * `close` destroys the machines still live; the host destroys any that remain with the session.
+ */
+export function machineClient(
+  host: () => Promise<HostConnection>,
+  closing: AbortSignal,
+): { readonly client: MachineClient; close(): Promise<void> } {
+  const machines = async () => (await host()).machines;
+  const transport = { machines, signal: closing };
+  const live = new Set<Machine>();
+  let negotiated: Promise<HostCapabilities> | undefined;
+  const negotiate = () =>
+    (negotiated ??= mapped('negotiate', async () => (await machines()).negotiate(closing)).catch(
+      (error: unknown) => {
+        negotiated = undefined;
+        throw error;
+      },
+    ));
+  return {
+    client: {
+      negotiate,
+      async openDisk(id) {
+        if (typeof id !== 'string' || !id)
+          throw new MachineConfigError('diskId', 'must be a non-empty string');
+        return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
+      },
+      builder(name) {
+        if (name !== undefined && (typeof name !== 'string' || !name))
+          throw new MachineConfigError('name', 'must be a non-empty string when given');
+        return builder(
+          transport,
+          async () => {
+            await negotiate();
+          },
+          live,
+          name === undefined ? {} : { name },
+        );
+      },
+    },
+    async close() {
+      const results = await Promise.allSettled([...live].map((machine) => machine.destroy()));
+      const errors: unknown[] = [];
+      for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
+      if (errors.length) throw new AggregateError(errors, 'Machine cleanup failed');
+    },
+  };
+}

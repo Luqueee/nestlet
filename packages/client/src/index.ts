@@ -2,11 +2,29 @@ import { managedClient } from './client/index.js';
 import { hostConnector } from './host/index.js';
 import type { NestletClient, NestletClientOptions } from './model.js';
 
+export {
+  MachineConfigError,
+  MachineError,
+  Network,
+  UnsupportedHostError,
+  type MachineFailureKind,
+} from './machine/index.js';
+
 export type {
   HostAssets,
+  ExecOptions,
+  ExecResult,
   HostBackend,
+  HostCapabilities,
+  Machine,
+  MachineBuilder,
+  MachineClient,
+  MachineState,
   NestletClient,
   NestletClientOptions,
+  NetworkPlan,
+  SystemDisk,
+  SystemOptions,
   WorkspaceFailure,
   WorkspaceLease,
   WorkspaceOptions,

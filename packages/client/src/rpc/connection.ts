@@ -1,7 +1,49 @@
-import type { WorkspaceOptions, WorkspaceStatus } from '../model.js';
+import type {
+  ExecOptions,
+  ExecResult,
+  HostCapabilities,
+  MachineState,
+  SystemDisk,
+  WorkspaceOptions,
+  WorkspaceStatus,
+} from '../model.js';
+
+export interface MachineReply {
+  readonly id: string;
+  readonly name?: string;
+  readonly state: MachineState;
+}
+
+/** The host's machines service. Failures reject with `HostRpcError`. */
+export interface MachinesApi {
+  negotiate(signal: AbortSignal): Promise<HostCapabilities>;
+  openDisk(id: string, signal: AbortSignal): Promise<SystemDisk>;
+  start(
+    request: {
+      readonly requestId: string;
+      readonly name?: string;
+      readonly diskId: string;
+      readonly cpus: number;
+      readonly memoryMiB: number;
+      readonly bridge?: string;
+    },
+    signal: AbortSignal,
+  ): Promise<MachineReply>;
+  inspect(id: string, signal: AbortSignal): Promise<MachineReply>;
+  exec(
+    id: string,
+    command: { readonly argv: readonly string[] } | { readonly shell: string },
+    options: ExecOptions,
+    signal: AbortSignal,
+  ): Promise<ExecResult>;
+  stop(id: string, signal: AbortSignal): Promise<MachineReply>;
+  seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
+  destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
+}
 
 export interface HostConnection {
   readonly socketPath: string;
+  readonly machines: MachinesApi;
   start(id: string, options: WorkspaceOptions, signal: AbortSignal): Promise<WorkspaceStatus>;
   inspect(id: string, signal: AbortSignal): Promise<WorkspaceStatus>;
   renew(id: string, signal: AbortSignal): Promise<number>;

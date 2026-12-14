@@ -1,0 +1,156 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { Server, ServerCredentials } from '@grpc/grpc-js';
+import { MachineConfigError, MachineError, createNestletClient } from '../dist/index.js';
+import { MachineState, Machines } from '../dist/generated/machines_pb.js';
+
+/** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
+/** @import { StatusObject } from '@grpc/grpc-js' */
+
+/** @typedef {typeof Machines.method} Methods */
+/**
+ * @template {keyof Methods} K
+ * @typedef {(request: MessageShape<Methods[K]['input']>) => MessageInitShape<Methods[K]['output']>} Handler
+ */
+/** @typedef {{ [K in keyof Methods]: Handler<K> }} Handlers */
+/** @typedef {{ [K in keyof Methods]: MessageShape<Methods[K]['input']>[] }} Requests */
+
+/** A failure the fake host answers with; the message is host detail the client must not expose. */
+export class Fail extends Error {
+  /** @param {StatusObject['code']} code */
+  constructor(code) {
+    super('secret host detail');
+    this.code = code;
+  }
+}
+
+/**
+ * @template {DescMessage} I
+ * @template {DescMessage} O
+ * @param {DescMethodUnary<I, O>} method
+ * @param {(request: MessageShape<I>) => MessageInitShape<O>} handler
+ * @param {(request: MessageShape<I>) => void} record
+ */
+function entry(method, handler, record) {
+  const definition = {
+    path: `/${Machines.typeName}/${method.name}`,
+    requestStream: false,
+    responseStream: false,
+    requestSerialize: (/** @type {MessageShape<I>} */ v) => Buffer.from(toBinary(method.input, v)),
+    requestDeserialize: (/** @type {Buffer} */ b) => fromBinary(method.input, b),
+    responseSerialize: (/** @type {MessageShape<O>} */ v) =>
+      Buffer.from(toBinary(method.output, v)),
+    responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(method.output, b),
+  };
+  /**
+   * @param {{ request: MessageShape<I> }} call
+   * @param {(error: Partial<StatusObject> | null, reply?: MessageShape<O>) => void} callback
+   */
+  const implementation = (call, callback) => {
+    record(call.request);
+    try {
+      callback(null, create(method.output, handler(call.request)));
+    } catch (error) {
+      if (!(error instanceof Fail)) throw error;
+      callback({ code: error.code, message: error.message });
+    }
+  };
+  return { definition, implementation };
+}
+
+const wire = (/** @type {string} */ id, /** @type {MachineState} */ state, name = '') => ({
+  machineId: id,
+  name,
+  diskId: 'base',
+  state,
+});
+
+/** @type {Handlers} */
+const defaults = {
+  negotiate: () => ({ systemDisks: true, bridgeNetwork: true, bridges: ['br0'] }),
+  openDisk: (r) => ({ diskId: r.diskId, parentId: 'root', digest: 'ab12' }),
+  start: (r) => wire('m-1', MachineState.RUNNING, r.name),
+  inspect: (r) => wire(r.machineId, MachineState.STOPPED),
+  exec: () => ({
+    outcome: { case: 'code', value: 3 },
+    stdout: new Uint8Array([111, 107]),
+    stderr: new Uint8Array(),
+    stdoutTruncated: true,
+  }),
+  stop: (r) => wire(r.machineId, MachineState.STOPPED),
+  seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
+  destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
+};
+
+/** @param {Handlers} h @param {Requests} requests @param {string[]} order */
+function serve(h, requests, order) {
+  const rec = (/** @type {string} */ name) => () => order.push(name);
+  const e = {
+    Negotiate: entry(Machines.method.negotiate, h.negotiate, (r) => {
+      rec('Negotiate')();
+      requests.negotiate.push(r);
+    }),
+    OpenDisk: entry(Machines.method.openDisk, h.openDisk, (r) => requests.openDisk.push(r)),
+    Start: entry(Machines.method.start, h.start, (r) => {
+      rec('Start')();
+      requests.start.push(r);
+    }),
+    Inspect: entry(Machines.method.inspect, h.inspect, (r) => requests.inspect.push(r)),
+    Exec: entry(Machines.method.exec, h.exec, (r) => requests.exec.push(r)),
+    Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
+    Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
+    Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
+  };
+  const server = new Server();
+  server.addService(
+    Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.definition])),
+    Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.implementation])),
+  );
+  return server;
+}
+
+/**
+ * An in-process Machines service over a Unix socket. `handlers` override the defaults.
+ * @param {Partial<Handlers>} [handlers]
+ */
+export async function fakeHost(handlers = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-machines-'));
+  const socket = join(directory, 'host.sock');
+  /** @type {Requests} */
+  const requests = {
+    negotiate: [],
+    openDisk: [],
+    start: [],
+    inspect: [],
+    exec: [],
+    stop: [],
+    seal: [],
+    destroy: [],
+  };
+  /** @type {string[]} */
+  const order = [];
+  const server = serve({ ...defaults, ...handlers }, requests, order);
+  await new Promise((resolve, reject) =>
+    server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
+      error ? reject(error) : resolve(undefined),
+    ),
+  );
+  const client = createNestletClient({ socketPath: socket });
+  return {
+    requests,
+    order,
+    client,
+    async close() {
+      await client.close();
+      server.forceShutdown();
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+export const field = (/** @type {string} */ name) => (/** @type {unknown} */ error) =>
+  error instanceof MachineConfigError && error.field === name;
+export const kind = (/** @type {string} */ name) => (/** @type {unknown} */ error) =>
+  error instanceof MachineError && error.kind === name;
