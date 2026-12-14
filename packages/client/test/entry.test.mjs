@@ -1,0 +1,322 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Machine, Network, Snapshot, SystemDisk, Volume } from '../dist/entry.js';
+import { parseSize } from '../dist/machine/size.js';
+import { MachineState } from '../dist/generated/machines_pb.js';
+import { fakeHost, field, wire } from './machines-host.mjs';
+
+/**
+ * Runs `body` with NESTLET_SOCKET pointing at a fresh fake host, then restores the environment.
+ * @param {Parameters<typeof fakeHost>[0]} handlers
+ * @param {(host: Awaited<ReturnType<typeof fakeHost>>) => Promise<void>} body
+ */
+async function withHost(handlers, body) {
+  const host = await fakeHost(handlers);
+  const saved = process.env.NESTLET_SOCKET;
+  process.env.NESTLET_SOCKET = host.socket;
+  try {
+    await body(host);
+  } finally {
+    if (saved === undefined) delete process.env.NESTLET_SOCKET;
+    else process.env.NESTLET_SOCKET = saved;
+    await host.close();
+  }
+}
+
+/** @param {string | undefined} value @param {() => Promise<void> | void} body */
+async function withSocket(value, body) {
+  const saved = process.env.NESTLET_SOCKET;
+  if (value === undefined) delete process.env.NESTLET_SOCKET;
+  else process.env.NESTLET_SOCKET = value;
+  try {
+    await body();
+  } finally {
+    if (saved === undefined) delete process.env.NESTLET_SOCKET;
+    else process.env.NESTLET_SOCKET = saved;
+  }
+}
+
+/** @param {import('../dist/entry.js').Machine} machine */
+const stopAfter = (machine) => machine.destroy();
+
+await test('the first operation fails without a usable NESTLET_SOCKET and creates nothing', async () => {
+  for (const value of [undefined, '', 'relative/host.sock', './host.sock']) {
+    await withSocket(value, async () => {
+      assert.throws(() => Machine.builder(), field('NESTLET_SOCKET'));
+      await assert.rejects(Machine.start('base'), field('NESTLET_SOCKET'));
+      await assert.rejects(Machine.fork('m'), field('NESTLET_SOCKET'));
+      await assert.rejects(Machine.restore('s'), field('NESTLET_SOCKET'));
+      await assert.rejects(SystemDisk.open('base'), field('NESTLET_SOCKET'));
+      await assert.rejects(Snapshot.open('s'), field('NESTLET_SOCKET'));
+      await assert.rejects(Snapshot.remove('s'), field('NESTLET_SOCKET'));
+      await assert.rejects(Volume.create('v', 1), field('NESTLET_SOCKET'));
+      await assert.rejects(Volume.open('v'), field('NESTLET_SOCKET'));
+      await assert.rejects(Volume.remove('v'), field('NESTLET_SOCKET'));
+    });
+  }
+});
+
+await test('importing and building performs no request; start and builder are equivalent', async () => {
+  let count = 0;
+  const start = (/** @type {{ name: string }} */ r) =>
+    wire(`m-${++count}`, MachineState.RUNNING, r.name);
+  await withHost({ start }, async (host) => {
+    const builder = Machine.builder().system('base');
+    assert.equal(host.requests.negotiate.length + host.requests.start.length, 0);
+    const first = await builder.start();
+    const second = await Machine.start('base');
+    assert.notEqual(first.id, second.id);
+    const [a, b] = host.requests.start;
+    assert.ok(a && b);
+    for (const request of [a, b]) {
+      assert.equal(request.diskId, 'base');
+      assert.equal(request.cpus, 1);
+      assert.equal(request.memoryMib, 512);
+      assert.equal(request.network, undefined);
+      assert.equal(request.name, '');
+      assert.deepEqual(request.mounts, []);
+    }
+    assert.notEqual(a.requestId, b.requestId);
+    await stopAfter(first);
+    await stopAfter(second);
+  });
+});
+
+await test('a disk handle and its id string select the same disk', async () => {
+  await withHost({}, async (host) => {
+    const disk = await SystemDisk.open('base');
+    assert.equal(disk.id, 'base');
+    await Machine.start(disk);
+    await Machine.start('base');
+    assert.deepEqual(
+      host.requests.start.map((r) => r.diskId),
+      ['base', 'base'],
+    );
+  });
+});
+
+await test('start options reach the request through the builder', async () => {
+  await withHost({}, async (host) => {
+    const volume = await Volume.create('data', '64MiB');
+    const machine = await Machine.start('base', {
+      name: 'web',
+      cpus: 2,
+      memory: '2GB',
+      network: Network.bridge('br0').dhcp(),
+      mounts: [{ volume, path: '/data' }],
+    });
+    const [request] = host.requests.start;
+    assert.equal(request?.name, 'web');
+    assert.equal(request?.cpus, 2);
+    assert.equal(request?.memoryMib, 1908);
+    assert.equal(request?.network?.bridge, 'br0');
+    assert.deepEqual(
+      request?.mounts.map((m) => [m.volume, m.path]),
+      [['data', '/data']],
+    );
+    await stopAfter(machine);
+    const built = await Machine.builder().system('base').memory(2).start();
+    assert.equal(host.requests.start[1]?.memoryMib, 1);
+    await stopAfter(built);
+  });
+});
+
+await test('fork accepts a machine or its id and never reads a string as a disk', async () => {
+  await withHost({}, async (host) => {
+    const source = await Machine.start('base');
+    await Machine.fork(source);
+    await Machine.fork(source.id, { memory: '1GiB' });
+    await Machine.fork('base');
+    const sources = host.requests.fork.map((r) => r.source);
+    assert.deepEqual(sources, [source.id, source.id, 'base']);
+    assert.equal(host.requests.fork[0]?.name, '');
+    assert.equal(host.requests.fork[0]?.memoryMib, 0);
+    assert.equal(host.requests.fork[1]?.memoryMib, 1024);
+    assert.equal(host.requests.start.length, 1);
+    await assert.rejects(Machine.fork(source, { memory: '1GiB', memoryMiB: 1 }), field('memory'));
+    assert.equal(host.requests.fork.length, 3);
+  });
+});
+
+await test('snapshot restore and remove take handles or names', async () => {
+  await withHost({}, async (host) => {
+    const machine = await Machine.start('base');
+    const snapshot = await machine.snapshot('s1');
+    assert.equal((await Snapshot.open('s1')).name, 's1');
+    await Machine.restore(snapshot);
+    await Machine.restore('s1', { name: 'again' });
+    assert.deepEqual(
+      host.requests.restore.map((r) => r.snapshot),
+      ['s1', 's1'],
+    );
+    await Snapshot.remove(snapshot);
+    await Snapshot.remove('s1');
+    assert.deepEqual(
+      host.requests.removeSnapshot.map((r) => r.name),
+      ['s1', 's1'],
+    );
+  });
+});
+
+await test('wrong kinds are rejected before any request', async () => {
+  await withHost({}, async (host) => {
+    const machine = await Machine.start('base');
+    const disk = await SystemDisk.open('base');
+    const snapshot = await machine.snapshot('s');
+    const volume = await Volume.create('v', 1);
+    const sent = () =>
+      Object.entries(host.requests)
+        .filter(([name]) => name !== 'negotiate')
+        .map(([, list]) => list.length);
+    const before = sent();
+    /** @type {unknown[]} */
+    const bad = [snapshot, machine, volume, null, {}, 5];
+    for (const value of bad) await assert.rejects(Machine.start(value), field('system'));
+    for (const value of [disk, snapshot, volume, null, {}])
+      await assert.rejects(Machine.fork(value), field('source'));
+    for (const value of [disk, machine, volume, null, {}]) {
+      await assert.rejects(Machine.restore(value), field('snapshot'));
+      await assert.rejects(Snapshot.remove(value), field('snapshot'));
+    }
+    for (const value of [disk, machine, snapshot, null, {}])
+      await assert.rejects(Volume.remove(value), field('volume'));
+    await assert.rejects(
+      Machine.start('base', { mounts: [{ volume: disk, path: '/x' }] }),
+      field('mount'),
+    );
+    assert.deepEqual(sent(), before);
+  });
+});
+
+await test('an invalid plan fails before any start request and names the field', async () => {
+  await withHost({}, async (host) => {
+    await assert.rejects(Machine.builder().start(), field('system'));
+    await assert.rejects(Machine.start('base', { cpus: 0 }), field('cpus'));
+    await assert.rejects(Machine.start('base', { memory: '2XB' }), field('memory'));
+    await assert.rejects(Machine.start('base', { memory: 0 }), field('memory'));
+    await assert.rejects(Machine.start('base', { name: '' }), field('name'));
+    assert.equal(host.requests.start.length, 0);
+  });
+});
+
+await test('sizes reach the host in bytes and whole MiB', async () => {
+  await withHost({}, async (host) => {
+    await Volume.create('a', '64MiB');
+    await Volume.create('b', '1GB');
+    await Volume.create('c', 5n);
+    assert.deepEqual(
+      host.requests.createVolume.map((r) => r.sizeBytes),
+      [67_108_864n, 1_000_000_000n, 5n],
+    );
+    await Machine.start('base', { memory: '2GB' });
+    assert.equal(host.requests.start[0]?.memoryMib, 1908);
+    await assert.rejects(Volume.create('d', '0'), field('sizeBytes'));
+    assert.equal(host.requests.createVolume.length, 3);
+  });
+});
+
+await test('parseSize accepts exact byte sizes and rejects everything else', () => {
+  const accepted = /** @type {[number | bigint | string, bigint][]} */ ([
+    [1, 1n],
+    [1024, 1024n],
+    [Number.MAX_SAFE_INTEGER, BigInt(Number.MAX_SAFE_INTEGER)],
+    [10n, 10n],
+    [1n << 70n, 1n << 70n],
+    ['1', 1n],
+    ['512B', 512n],
+    ['1KB', 1000n],
+    ['2MB', 2_000_000n],
+    ['3GB', 3_000_000_000n],
+    ['1TB', 1_000_000_000_000n],
+    ['1KiB', 1024n],
+    ['64MiB', 67_108_864n],
+    ['2GiB', 2_147_483_648n],
+    ['1TiB', 1_099_511_627_776n],
+    ['1.5KB', 1500n],
+    ['0.5KiB', 512n],
+    ['1.0GB', 1_000_000_000n],
+    ['2.50GiB', 2_684_354_560n],
+  ]);
+  for (const [input, bytes] of accepted) assert.equal(parseSize('size', input), bytes, `${input}`);
+  const rejected = /** @type {unknown[]} */ ([
+    0,
+    -1,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.MAX_SAFE_INTEGER + 1,
+    0n,
+    -1n,
+    '',
+    '0',
+    '0MB',
+    '0.0KB',
+    '-1MB',
+    '+1MB',
+    ' 1MB',
+    '1MB ',
+    '1 MB',
+    '1mb',
+    '1Mb',
+    '1kb',
+    '1KIB',
+    '1K',
+    '1M',
+    '1XB',
+    '1MBx',
+    'MB',
+    '.5MB',
+    '5.MB',
+    '1e3',
+    '0x10',
+    '1,5MB',
+    '1.5B',
+    '0.0001KB',
+    'abc',
+    null,
+    undefined,
+    {},
+    true,
+  ]);
+  for (const input of rejected)
+    assert.throws(() => parseSize('size', input), field('size'), String(input));
+});
+
+await test('memory rounds up to whole MiB and must fit 32 bits', async () => {
+  await withHost({}, async (host) => {
+    for (const [memory, mib] of /** @type {[number | string, number][]} */ ([
+      [1, 1],
+      ['1MiB', 1],
+      ['1MB', 1],
+      ['1049MB', 1001],
+      ['2GB', 1908],
+      ['4GiB', 4096],
+    ])) {
+      await Machine.start('base', { memory });
+      assert.equal(host.requests.start.at(-1)?.memoryMib, mib, `${memory}`);
+    }
+    await assert.rejects(Machine.start('base', { memory: `${2 ** 32}MiB` }), field('memory'));
+    const count = host.requests.start.length;
+    await Machine.start('base', { memory: `${2 ** 32 - 1}MiB` });
+    assert.equal(host.requests.start.length, count + 1);
+  });
+});
+
+await test('clients are keyed by the NESTLET_SOCKET value and are independent', async () => {
+  await withHost({}, async (first) => {
+    await Machine.start('one');
+    await withHost({}, async (second) => {
+      await Machine.start('two');
+      assert.deepEqual(
+        second.requests.start.map((r) => r.diskId),
+        ['two'],
+      );
+    });
+    await Machine.start('three');
+    assert.deepEqual(
+      first.requests.start.map((r) => r.diskId),
+      ['one', 'three'],
+    );
+  });
+});

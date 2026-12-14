@@ -1,6 +1,7 @@
-import type { HostCapabilities, MachineMount, Volume } from '../model.js';
+import type { ByteSize, HostCapabilities, MachineMount, Volume } from '../model.js';
 import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
 import type { MachinesApi } from '../rpc/connection.js';
+import { parseSize } from './size.js';
 import type { Transport } from './machine.js';
 
 const nameShape = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
@@ -22,10 +23,9 @@ export function volumeRef(field: string, value: unknown): string {
   throw new MachineConfigError(field, 'must be a Volume or its name');
 }
 
-function volumeSize(value: unknown): bigint {
-  const size = typeof value === 'number' && Number.isSafeInteger(value) ? BigInt(value) : value;
-  if (typeof size !== 'bigint' || size < 1n || size > u64)
-    throw new MachineConfigError('sizeBytes', 'must be a positive integer of at most 64 bits');
+function volumeSize(value: ByteSize): bigint {
+  const size = parseSize('sizeBytes', value);
+  if (size > u64) throw new MachineConfigError('sizeBytes', 'must fit in 64 bits');
   return size;
 }
 
@@ -70,7 +70,7 @@ export function volumeOps(transport: Transport, negotiate: () => Promise<HostCap
     return mapped(operation, async () => send(await transport.machines()));
   };
   return {
-    createVolume: async (name: string, sizeBytes: number | bigint): Promise<Volume> => {
+    createVolume: async (name: string, sizeBytes: ByteSize): Promise<Volume> => {
       const wire = volumeName('name', name);
       const size = volumeSize(sizeBytes);
       return run('createVolume', (api) => api.createVolume(wire, size, transport.signal));

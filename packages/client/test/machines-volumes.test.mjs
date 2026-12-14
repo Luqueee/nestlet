@@ -208,7 +208,8 @@ await test('rejects wrong argument kinds and invalid names and sizes locally', a
       await assert.rejects(machines.createVolume(name, MiB), field('name'));
     for (const size of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, 0n, -1n, 1n << 64n])
       await assert.rejects(machines.createVolume('v', size), field('sizeBytes'));
-    await assert.rejects(machines.createVolume('v', '5'), field('sizeBytes'));
+    for (const size of ['', '0', '-5', '1 MB', '1mb', '5XB'])
+      await assert.rejects(machines.createVolume('v', size), field('sizeBytes'));
     await assert.rejects(machines.openVolume(''), field('name'));
     assert.equal(host.requests.createVolume.length, 0);
     assert.equal(host.requests.openVolume.length, 0);

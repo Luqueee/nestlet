@@ -10,10 +10,19 @@ import type {
 import type { MachineReply } from '../rpc/connection.js';
 import { networkPlan, positive } from './builder.js';
 import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors.js';
+import { mebibytes } from './size.js';
 import { machineHandle, type Transport } from './machine.js';
 
+// Zero inherits the source's value on the host.
+function memoryRequest({ memory, memoryMiB }: ForkOptions): number {
+  if (memory === undefined) return memoryMiB === undefined ? 0 : positive('memoryMiB', memoryMiB);
+  if (memoryMiB !== undefined)
+    throw new MachineConfigError('memory', 'cannot be combined with memoryMiB');
+  return mebibytes('memory', memory);
+}
+
 function request(source: string, options: ForkOptions) {
-  const { name, cpus, memoryMiB, network } = options;
+  const { name, cpus, network } = options;
   if (name !== undefined && (typeof name !== 'string' || !name))
     throw new MachineConfigError('name', 'must be a non-empty string when given');
   return {
@@ -22,7 +31,7 @@ function request(source: string, options: ForkOptions) {
     ...(name === undefined ? {} : { name }),
     // Zero inherits the source's value on the host.
     cpus: cpus === undefined ? 0 : positive('cpus', cpus),
-    memoryMiB: memoryMiB === undefined ? 0 : positive('memoryMiB', memoryMiB),
+    memoryMiB: memoryRequest(options),
     ...(network === undefined ? {} : { bridge: networkPlan(network).bridge }),
   };
 }

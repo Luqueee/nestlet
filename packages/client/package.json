@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./machines": {
+      "types": "./dist/entry.d.ts",
+      "import": "./dist/entry.js"
     }
   },
   "scripts": {
@@ -19,7 +23,8 @@
     "lint": "oxlint --type-aware --deny-warnings .",
     "check:architecture": "node scripts/architecture.mjs",
     "test": "npm run build && node --test test/*.test.mjs",
-    "verify": "npm test && npm run format:check && npm run lint && npm run check:architecture",
+    "check:types-examples": "node scripts/check-types-examples.mjs",
+    "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture",
     "prepack": "npm run build"
   },
   "dependencies": {

@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowJs": false },
+  "include": ["test/types/**/*.ts"]
+}

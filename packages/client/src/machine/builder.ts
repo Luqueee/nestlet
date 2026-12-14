@@ -3,9 +3,14 @@ import type { Machine, MachineBuilder, MachineMount, NetworkPlan, SystemDisk } f
 import { MachineConfigError, replayed } from './errors.js';
 import type { MachineReply } from '../rpc/connection.js';
 import type { Transport } from './machine.js';
+import { mebibytes as toMebibytes } from './size.js';
 import { addMount } from './volume.js';
 
 const u32 = 0xffff_ffff;
+
+/** Used when a machine sets no CPU count or memory. */
+export const defaultCpus = 1;
+export const defaultMemoryMiB = 512;
 
 interface Spec {
   readonly name?: string;
@@ -43,18 +48,17 @@ export function builder(
     },
     cpus: (count) => next({ cpus: positive('cpus', count) }),
     memoryMiB: (mebibytes) => next({ memoryMiB: positive('memoryMiB', mebibytes) }),
+    memory: (size) => next({ memoryMiB: toMebibytes('memory', size) }),
     network: (plan: NetworkPlan) => next({ network: networkPlan(plan) }),
     mount: (volume, path) => next({ mounts: addMount(spec.mounts ?? [], volume, path) }),
     async start() {
       if (spec.system === undefined) throw new MachineConfigError('system', 'is required');
-      if (spec.cpus === undefined) throw new MachineConfigError('cpus', 'is required');
-      if (spec.memoryMiB === undefined) throw new MachineConfigError('memoryMiB', 'is required');
       const request = {
         requestId: randomUUID(),
         ...(spec.name === undefined ? {} : { name: spec.name }),
         diskId: spec.system,
-        cpus: spec.cpus,
-        memoryMiB: spec.memoryMiB,
+        cpus: spec.cpus ?? defaultCpus,
+        memoryMiB: spec.memoryMiB ?? defaultMemoryMiB,
         ...(spec.network ? { bridge: spec.network.bridge } : {}),
         mounts: spec.mounts ?? [],
       };

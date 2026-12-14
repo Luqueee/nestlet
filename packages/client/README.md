@@ -64,7 +64,7 @@ await machine.stop();
 const next = await machine.seal('base-2'); // a new generation, parent 'base'
 ```
 
-Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
+A builder that sets no `cpus` or memory uses 1 CPU and 512 MiB; `system` is required. Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
 
 ### Fork
 
@@ -110,12 +110,67 @@ A volume is a durable named ext4 disk, created empty and scoped to the host. Its
 
 This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes and destroy. It has no images, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
+## High-level entry point (`@nestlet/client/machines`)
+
+A second entry point for scripts that talk to an already running host. It is a subpath of this package (the package name is not settled), lazy and bound to the environment instead of a client object: importing it, or calling `Machine.builder()`, performs no I/O and starts nothing, and it never launches a host or any other process. `Machine`, `SystemDisk`, `Snapshot` and `Volume` are each both the handle type and an object of statics.
+
+`NESTLET_SOCKET` must be the absolute path of the host's Unix socket. The first operation, including `Machine.builder()`, throws `MachineConfigError` with `field === 'NESTLET_SOCKET'` when it is unset or relative. One lazy client is shared per distinct value of the variable (a changed value gets a new client); the connection opens on the first request. Nothing is cleaned up at process exit: you own the machines, so use `await using` or `destroy()`.
+
+```ts
+import { Machine } from '@nestlet/client/machines';
+
+// Quick start: a SystemDisk or a disk id. Defaults: 1 CPU, 512 MiB, no network, no name.
+await using machine = await Machine.start('base', { cpus: 2, memory: '2GB', name: 'web' });
+const { exitCode, stdout } = await machine.exec('uname -a');
+console.log(exitCode, new TextDecoder().decode(stdout));
+```
+
+`Machine.start(system, options)` is the builder underneath, so both forms share defaults and validation. Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
+
+```ts
+import { Machine, Network, SystemDisk } from '@nestlet/client/machines';
+
+const disk = await SystemDisk.open('base');
+await using machine = await Machine.builder('web')
+  .system(disk)
+  .cpus(2)
+  .memory('2GB') // 1908 MiB: rounded up to whole MiB
+  .network(Network.bridge('br0').dhcp())
+  .start();
+```
+
+```ts
+import { Machine, Snapshot } from '@nestlet/client/machines';
+
+await using source = await Machine.start('base');
+await using child = await Machine.fork(source, { memory: '1GiB' }); // or Machine.fork(source.id)
+const snapshot = await source.snapshot('before-upgrade');
+await using copy = await Machine.restore(snapshot); // or Machine.restore('before-upgrade')
+console.log(copy.restored);
+await Snapshot.remove(snapshot); // or Snapshot.remove('before-upgrade')
+await child.destroy();
+```
+
+```ts
+import { Machine, Volume } from '@nestlet/client/machines';
+
+const volume = await Volume.create('data', '64MiB'); // bytes as a number, bigint or string
+await using machine = await Machine.start('base', { mounts: [{ volume, path: '/data' }] });
+await machine.stop();
+await Volume.remove(volume); // or Volume.remove('data'), once nothing has it mounted
+```
+
+A string is resolved only as the kind the parameter expects (a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.
+
+Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). `Image` and OCI builds are not part of this slice.
+
 ## Source layout
 
 - `src/client/` manages the public client's lifetime and active acquisitions.
 - `src/workspace/` owns renewal, observation, deadlines and lease cleanup.
 - `src/host/` uses an existing local host or owns a private process and socket directory.
 - `src/machine/` is the machine SDK over the same connection.
+- `src/entry.ts` is the `@nestlet/client/machines` entry point over `NESTLET_SOCKET`.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
 
 Effect manages asynchronous lifetimes internally. The public entry point only exposes plain TypeScript, Promises and cancellation signals. `architecture.json` records permitted imports; the checker also rejects leaked Effect, gRPC and protobuf types in the public declarations.

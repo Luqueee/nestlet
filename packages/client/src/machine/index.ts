@@ -2,7 +2,7 @@ import type { HostCapabilities, Machine, MachineClient } from '../model.js';
 import type { HostConnection } from '../rpc/connection.js';
 import { builder } from './builder.js';
 import { owned } from './fork.js';
-import { MachineConfigError, mapped } from './errors.js';
+import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
 import { restorer, snapshotOps } from './snapshot.js';
 import { volumeOps } from './volume.js';
 
@@ -29,6 +29,9 @@ export function machineClient(
         throw error;
       },
     ));
+  const disks = async (operation: string) => {
+    if (!(await negotiate()).systemDisks) throw new MachineError(operation, failedPrecondition);
+  };
   const snapshots = snapshotOps(transport, negotiate);
   const { adopt, fork } = owned(transport, negotiate, live, snapshots.snapshot);
   return {
@@ -37,6 +40,7 @@ export function machineClient(
       async openDisk(id) {
         if (typeof id !== 'string' || !id)
           throw new MachineConfigError('diskId', 'must be a non-empty string');
+        await disks('openDisk');
         return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
       },
       fork,
@@ -46,14 +50,7 @@ export function machineClient(
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))
           throw new MachineConfigError('name', 'must be a non-empty string when given');
-        return builder(
-          transport,
-          async () => {
-            await negotiate();
-          },
-          adopt,
-          name === undefined ? {} : { name },
-        );
+        return builder(transport, () => disks('start'), adopt, name === undefined ? {} : { name });
       },
     },
     async close() {

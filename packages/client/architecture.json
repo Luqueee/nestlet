@@ -5,6 +5,7 @@
     "src/machine/index.ts",
     "src/model.ts"
   ],
+  "src/entry.ts": ["src/index.ts", "src/machine/index.ts", "src/model.ts", "node:path"],
   "src/model.ts": [],
   "src/client/index.ts": [
     "src/machine/index.ts",
@@ -79,6 +80,7 @@
   "src/machine/volume.ts": [
     "src/machine/errors.ts",
     "src/machine/machine.ts",
+    "src/machine/size.ts",
     "src/model.ts",
     "src/rpc/connection.ts"
   ],
@@ -95,6 +97,7 @@
     "src/machine/errors.ts",
     "src/machine/machine.ts",
     "src/machine/volume.ts",
+    "src/machine/size.ts",
     "src/model.ts",
     "src/rpc/connection.ts",
     "node:crypto"
@@ -103,12 +106,14 @@
     "src/machine/builder.ts",
     "src/machine/errors.ts",
     "src/machine/machine.ts",
+    "src/machine/size.ts",
     "src/model.ts",
     "src/rpc/connection.ts",
     "node:crypto"
   ],
   "src/machine/machine.ts": ["src/machine/errors.ts", "src/model.ts", "src/rpc/connection.ts"],
   "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/size.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/machine/network.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/rpc/machines.ts": [
     "src/generated/machines_pb.ts",

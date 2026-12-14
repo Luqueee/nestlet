@@ -116,8 +116,6 @@ await test('validates builders before sending anything', async () => {
     assert.throws(() => machines.builder().network({ bridge: 'br0' }), field('network'));
     assert.throws(() => Network.bridge(''), field('network'));
     await assert.rejects(machines.builder().cpus(1).memoryMiB(1).start(), field('system'));
-    await assert.rejects(machines.builder().system('b').memoryMiB(1).start(), field('cpus'));
-    await assert.rejects(machines.builder().system('b').cpus(1).start(), field('memoryMiB'));
     await assert.rejects(machines.openDisk(''), field('diskId'));
     assert.deepEqual(host.order, []);
     const machine = await machines.builder().system('b').cpus(1).memoryMiB(1).start();

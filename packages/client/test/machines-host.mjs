@@ -207,6 +207,7 @@ export async function fakeHost(handlers = {}) {
   );
   const client = createNestletClient({ socketPath: socket });
   return {
+    socket,
     requests,
     order,
     client,

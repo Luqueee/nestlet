@@ -174,11 +174,17 @@ export interface NetworkPlan {
   readonly addressing: 'dhcp';
 }
 
+/** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
+export type ByteSize = number | bigint | string;
+
 export interface MachineBuilder {
   /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
+  /** Default 1. */
   cpus(count: number): MachineBuilder;
   memoryMiB(mebibytes: number): MachineBuilder;
+  /** Memory in bytes or as a size string, rounded up to whole MiB. Default 512 MiB. */
+  memory(size: ByteSize): MachineBuilder;
   network(plan: NetworkPlan): MachineBuilder;
   /**
    * Mounts a volume, or the volume the host knows by that name, at an absolute normalized guest
@@ -197,6 +203,8 @@ export interface ForkOptions {
   readonly cpus?: number;
   /** Absent inherits the source's memory. */
   readonly memoryMiB?: number;
+  /** Like `memoryMiB` but as a size; not combinable with it. */
+  readonly memory?: ByteSize;
   /** Absent means no network; the source's attachment is never inherited. */
   readonly network?: NetworkPlan;
 }
@@ -239,10 +247,7 @@ export interface Machine extends AsyncDisposable {
    * Retries once after a lost connection; the host replays the original fork.
    */
   fork(options?: ForkOptions): Promise<Machine>;
-  /**
-   * Saves this running machine's disk and memory under `name` and keeps it running. Retries once
-   * after a lost connection; the host replays the original snapshot.
-   */
+  /** Saves this running machine's disk and memory as `name`; retries once after a lost connection. */
   snapshot(name: string, options?: SnapshotOptions): Promise<Snapshot>;
   /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
   readonly restored?: RestoreReport;
@@ -261,13 +266,10 @@ export interface MachineClient {
   openSnapshot(name: string): Promise<Snapshot>;
   /** Machines already restored from it keep running. Resolves with the removed snapshot. */
   removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
-  /**
-   * Starts a new machine from the snapshot's disk and memory with its CPU count and memory and no
-   * network. Never cold boots. Retries once after a lost connection with the same request id.
-   */
+  /** Boots a new machine from the snapshot's disk and memory, with no network; retries once. */
   restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine>;
   /** Needs `negotiate().volumes`. Not retried after a lost connection. */
-  createVolume(name: string, sizeBytes: number | bigint): Promise<Volume>;
+  createVolume(name: string, size: ByteSize): Promise<Volume>;
   openVolume(name: string): Promise<Volume>;
   /** Deletes the volume's data. Resolves with the removed volume. */
   removeVolume(volume: Volume | string): Promise<Volume>;
