@@ -47,8 +47,11 @@ export const qemus = () => {
   }
 };
 
-/** @param {number} maxMachines */
-export function realClient(maxMachines) {
+/**
+ * @param {number} maxMachines
+ * @param {{ registries?: import('../dist/index.js').RegistryPolicy[] }} [extra]
+ */
+export function realClient(maxMachines, extra = {}) {
   return createNestletClient({
     host: {
       executable: need('NESTLET_HOST_BIN'),
@@ -65,6 +68,7 @@ export function realClient(maxMachines) {
         store: need('NESTLET_SYSTEM_DISK_STORE'),
         firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
         maxMachines,
+        ...extra,
       },
     },
   });

@@ -10,7 +10,7 @@ import { MachineState, Machines } from '../dist/generated/machines_pb.js';
 /** @import { StatusObject } from '@grpc/grpc-js' */
 
 /** The image catalog RPCs are streaming or served by `machines-images-host.mjs`. */
-/** @typedef {'loadImage' | 'saveImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages'} ImageMethod */
+/** @typedef {'loadImage' | 'saveImage' | 'pullImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages'} ImageMethod */
 /** @typedef {Omit<typeof Machines.method, ImageMethod>} Methods */
 /**
  * @template {keyof Methods} K

@@ -88,6 +88,8 @@ export interface MachinesApi {
   /** Sends the first chunk as the header with `tag`, then `chunks` as data. */
   loadImage(chunks: AsyncIterable<Uint8Array>, tag: string, signal: AbortSignal): Promise<Image>;
   saveImage(image: ImageTarget, signal: AbortSignal): AsyncIterable<Uint8Array>;
+  /** An empty `platform` selects the host's own. */
+  pullImage(reference: string, platform: string, signal: AbortSignal): Promise<Image>;
   listImages(signal: AbortSignal): Promise<readonly Image[]>;
   inspectImage(image: ImageTarget, signal: AbortSignal): Promise<ImageDetail>;
   tagImage(image: ImageTarget, tag: string, signal: AbortSignal): Promise<Image>;

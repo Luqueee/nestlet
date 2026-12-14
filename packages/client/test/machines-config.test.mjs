@@ -42,6 +42,94 @@ await test('writes the system section in host config form', async () => {
   }
 });
 
+await test('maps registry policies to snake_case and validates them', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-registries-'));
+  try {
+    const system = { store: '/store', firmware: { code: '/c', varsTemplate: '/v' } };
+    const registries = [
+      {
+        name: 'registry.example',
+        endpoint: 'https://r.example',
+        insecureHttp: false,
+        caFile: '/ca.pem',
+        username: 'u',
+        passwordFile: '/pw',
+        tokenHosts: ['auth.example'],
+      },
+      { name: 'docker.io' },
+    ];
+    const { config } = await writeConfig(
+      { ...baseHost, system: { ...system, registries } },
+      directory,
+    );
+    assert.deepEqual(JSON.parse(await readFile(config, 'utf8')).system.registries, [
+      {
+        name: 'registry.example',
+        endpoint: 'https://r.example',
+        insecure_http: false,
+        ca_file: '/ca.pem',
+        username: 'u',
+        password_file: '/pw',
+        token_hosts: ['auth.example'],
+      },
+      { name: 'docker.io' },
+    ]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+await test('rejects malformed registry policies', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-registries-'));
+  try {
+    const file = async (/** @type {string} */ name) => {
+      const path = join(directory, name);
+      await writeFile(path, '#!/bin/sh\n');
+      await chmod(path, 0o755);
+      return path;
+    };
+    const dirs = ['store', 'image', 'cache'].map((name) => join(directory, name));
+    await Promise.all(dirs.map((path) => mkdir(path)));
+    const system = {
+      store: dirs[0],
+      firmware: { code: await file('code.fd'), varsTemplate: await file('vars.fd') },
+    };
+    const host = {
+      executable: await file('host'),
+      assets: {
+        kernel: await file('kernel'),
+        initramfs: await file('initramfs'),
+        bootImage: await file('boot'),
+        blankDisk: await file('blank'),
+        cacheDir: dirs[2],
+      },
+      backend: { kind: 'qemu' },
+      images: { image: dirs[1] },
+    };
+    const linux = { platform: 'linux', arch: 'x64', kvm: '/dev/null' };
+    await validate({ ...host, system: { ...system, registries: [{ name: 'a' }] } }, linux);
+    const bad = [
+      [{ name: '' }],
+      [{ name: 'a' }, { name: 'a' }],
+      [{ name: 'a', passwordFile: '/pw' }],
+      [{ name: 'a', username: 'u' }],
+      [{ name: 'a', username: 'u', passwordFile: 'relative' }],
+      [{ name: 'a', caFile: 'relative' }],
+      [{ name: 'a', insecureHttp: 'yes' }],
+      [{ name: 'a', tokenHosts: [''] }],
+      [{ name: 'a', password: 'inline' }],
+      'a',
+    ];
+    for (const registries of bad)
+      await assert.rejects(
+        validate({ ...host, system: { ...system, registries } }, linux),
+        /Invalid Nestlet host configuration/,
+      );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 await test('rejects a system section with the vz backend or malformed fields', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-system-'));
   try {

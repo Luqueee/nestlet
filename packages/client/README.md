@@ -118,7 +118,7 @@ A volume is a durable named ext4 disk, created empty and scoped to the host. Its
 
 ### Images
 
-A host with `negotiate().images` keeps a verified local catalog of OCI images. Building and pulling are not available; an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
+A host with `negotiate().images` keeps a verified local catalog of OCI images. Building is not available (images arrive by `loadImage` or `pullImage`); an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
 
 ```ts
 const image = await client.machines.loadImage('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
@@ -134,6 +134,36 @@ await client.machines.listImages();
 Archives are OCI layout tars. `loadImage` streams the file in chunks of at most 1 MiB; the path must be an existing regular file no larger than `negotiate().maxArchiveBytes`, both checked before anything is sent. The host verifies the archive and adds nothing when it fails (`kind: 'image-verification-failed'`; the host's text is not exposed). `saveImage` writes the exact archive to a temporary file beside the destination and moves it into place only on success; it refuses an existing path and leaves no file when it fails or is aborted. Both take `{ signal }` to cancel the transfer, and `loadImage` takes `{ tag }`. Nothing is retried after a lost connection.
 
 An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to the host that issued it: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
+
+### Pulling
+
+`pullImage(reference, { platform?, signal? })` fetches an OCI image from a registry into the catalog and resolves with the same `Image` handle `loadImage` returns. It works only against registries the host's policy lists: the launcher's `system.registries` (a host started another way configures the same `registries` section in its own config). `negotiate()` reports `imagePull` and the permitted `registries`.
+
+```ts
+const system = {
+  store: '/var/lib/nestlet/disks',
+  firmware: { code: '/usr/share/OVMF/OVMF_CODE.fd', varsTemplate: '/usr/share/OVMF/OVMF_VARS.fd' },
+  registries: [
+    { name: 'docker.io' }, // anonymous
+    {
+      name: 'registry.example.com',
+      username: 'ci',
+      passwordFile: '/etc/nestlet/registry.pw', // mode 0600, read by the host only
+      caFile: '/etc/nestlet/registry-ca.pem',
+      tokenHosts: ['auth.example.com'], // token services the host may talk to
+    },
+  ],
+};
+// createNestletClient({ host: { executable, assets, backend, images, system } })
+const image = await client.machines.pullImage('docker.io/library/debian:12');
+image.tags; // ['docker.io/library/debian:12']; a reference by digest gets no tag
+```
+
+Registry rules: a reference's registry is its first path component when that contains `.` or `:` or is `localhost`, otherwise `docker.io`. A reference or platform the SDK can reject (empty, over 255 characters, control characters, a `platform` other than `linux/<arch>`), no `imagePull` (`kind: 'failed-precondition'`, no registries configured) and a registry outside `negotiate().registries` (`kind: 'registry-not-permitted'`) are refused before any request. `platform` must be this host's architecture, which is also the default. A pull can take minutes (the SDK waits up to 35 minutes) and takes `{ signal }` to cancel; it is not retried.
+
+The host verifies what it fetched: manifest and blob digests, declared sizes and unsafe layer content (an archive that fails rejects with `kind: 'image-verification-failed'` and adds nothing). Only OCI images are accepted; Docker v2 schema images are refused. Other failures: `image-not-found-in-registry` (the registry has no such image), `registry-denied` (the registry refused the credentials), `unavailable` (network or registry trouble), `resource-exhausted` (too many pulls at once), `deadline-exceeded`. The host's text is never exposed.
+
+Credentials live only in the host policy: `username` and `passwordFile` are read by the host, never sent to or returned by the SDK, and `pullImage` has no credential option. The host never forwards credentials across a redirect, and sends them only to the registry itself and to `tokenHosts` you approved.
 
 ### Machines from an image
 
@@ -222,6 +252,8 @@ await Image.save(image, '/tmp/copy.tar'); // never overwrites; no partial file o
 await Image.tag(image, 'app'); // 'app' means 'app:latest'
 await Image.remove('app'); // a tag removes only the tag; remove(image) deletes the content
 console.log(layers.length, config, await Image.list(), await Image.prune());
+const debian = await Image.pull('docker.io/library/debian:12'); // registry must be in the host policy
+console.log(debian.tags);
 ```
 
 A string is resolved only as the kind the parameter expects (an image tag or digest to `Image.*`, a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.

@@ -7,14 +7,14 @@
 
 ## 2. Local images and machine lifecycle
 - [ ] 2.1 Implement verified OCI archive load/save, local list/inspect, digest pinning, remove and prune. Test corrupted layers, traversal, tag replacement, concurrent pins, interrupted transfers and exhausted storage.
-- [ ] 2.2 Implement leased machine creation from a local image, retained stopped disks, restart, destroy and expiry. Exercise cancellation, premature guest exit and uncertain cleanup against the real host with a test backend.
+- [x] 2.2 Implement leased machine creation from a local image, retained stopped disks, restart, destroy and expiry. Exercise cancellation, premature guest exit and uncertain cleanup against the real host with a test backend.
 - [ ] 2.3 Expose the lazy TypeScript entry point, quick start, fluent plan, typed resource sizes and async disposal. Type-check examples and test the packed package in Node and Bun alongside the unchanged lease client.
 - [ ] 2.4 Add bounded command and file operations across SDK, host and guest. Test argv versus shell, nonzero exits, interruption, output limits, binary round trips and escaping links.
 
 - [ ] 2.5 Implement typed object and string references for start, builder sources, mounts, restore and fork. Verify equivalent selection, anonymous creation, wrong kinds, stale handles, ambiguity, duplicate names and replay after name reuse.
 
 ## 3. Image production
-- [ ] 3.1 Add explicit registry pull with host policy, redirect checks, platform selection and credential isolation. Verify digest mismatches and registry failures with a controlled registry.
+- [x] 3.1 Add explicit registry pull with host policy, redirect checks, platform selection and credential isolation. Verify digest mismatches and registry failures with a controlled registry.
 - [ ] 3.2 Implement isolated BuildKit execution for fluent and Dockerfile builds, scoped context transfer, network opt-in and cache controls. Verify ignored files, invalid instructions, cache hits and invalidation, timeout, cancellation and crash cleanup.
 - [ ] 3.3 Implement quiesced commit and atomic publication. Boot the resulting OCI image independently and check changes, deletions, excluded mounts, runtime configuration, failure recovery and continued source execution.
 

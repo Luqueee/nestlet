@@ -9,11 +9,38 @@ import {
   MachineError,
   failedPrecondition,
   mapped,
+  permissionDenied,
   resourceExhausted,
 } from './errors.js';
 import type { Transport } from './machine.js';
 
 const chunkBytes = 1 << 20;
+
+/** The registry a reference names: docker's rule, a first component with `.` or `:` or `localhost`. */
+function registryOf(reference: string): string {
+  const [first = '', ...rest] = reference.split('/');
+  return rest.length > 0 && /[.:]|^localhost$/.test(first) ? first : 'docker.io';
+}
+
+function pullRequest(reference: unknown, platform: unknown): [string, string] {
+  if (
+    typeof reference !== 'string' ||
+    reference === '' ||
+    reference.length > 255 ||
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u001f\u007f]/.test(reference)
+  )
+    throw new MachineConfigError(
+      'reference',
+      'must be 1-255 characters without control characters',
+    );
+  if (
+    platform !== undefined &&
+    (typeof platform !== 'string' || !/^linux\/[a-z0-9]+$/.test(platform))
+  )
+    throw new MachineConfigError('platform', 'must look like linux/<arch>');
+  return [reference, platform ?? ''];
+}
 
 const isImage = (value: unknown): value is { hostId: string; digest: string } =>
   typeof value === 'object' &&
@@ -115,6 +142,18 @@ export function imageOps(
   const { signal } = transport;
   return {
     ...transfers(transport, gate, bound),
+    async pullImage(reference, options) {
+      const [wire, platform] = pullRequest(reference, options?.platform);
+      const { imagePull, registries } = await negotiate();
+      // Refused here exactly as the host would, before a connection to it is needed.
+      if (!imagePull) throw new MachineError('pullImage', failedPrecondition);
+      if (!registries.includes(registryOf(wire)))
+        throw new MachineError('pullImage', permissionDenied, { kind: 'registry-not-permitted' });
+      const cancel = options?.signal ? AbortSignal.any([signal, options.signal]) : signal;
+      return mapped('pullImage', async () =>
+        (await transport.machines()).pullImage(wire, platform, cancel),
+      );
+    },
     listImages: async () => run('listImages', (api) => api.listImages(signal)),
     inspectImage: async (image) =>
       on('inspectImage', image, (api, ref) => api.inspectImage(ref, signal)),

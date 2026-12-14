@@ -79,6 +79,8 @@ function capabilities(reply: NegotiateResponse): HostCapabilities {
     images: reply.images,
     hostId: reply.hostId,
     maxArchiveBytes: reply.maxArchiveBytes,
+    imagePull: reply.imagePull,
+    registries: [...reply.registries],
     machineLeaseMs: reply.machineLeaseMs,
   };
 }

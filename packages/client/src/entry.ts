@@ -6,7 +6,12 @@ import {
   Network,
   UnsupportedHostError,
 } from './machine/index.js';
-import type { Image as ImageHandle, ImageOptions, LoadImageOptions } from './image-model.js';
+import type {
+  Image as ImageHandle,
+  ImageOptions,
+  LoadImageOptions,
+  PullImageOptions,
+} from './image-model.js';
 import type {
   ByteSize,
   ForkOptions,
@@ -29,6 +34,7 @@ export type {
   ImageOptions,
   LoadImageOptions,
   PruneReport,
+  PullImageOptions,
   RemoveReport,
 } from './image-model.js';
 export type {
@@ -46,6 +52,7 @@ export type {
   SnapshotOptions,
 } from './model.js';
 export type { RestartOptions } from './restart-model.js';
+export type { RegistryPolicy } from './system-model.js';
 
 export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;
@@ -148,6 +155,9 @@ export const Image = {
   /** Writes the image to a new file at `path`; never overwrites. */
   save: async (image: Image | string, path: string, options?: ImageOptions): Promise<void> =>
     machines().saveImage(image, path, options),
+  /** Fetches an image from a registry the host permits; see `MachineClient.pullImage`. */
+  pull: async (reference: string, options?: PullImageOptions) =>
+    machines().pullImage(reference, options),
   list: async () => machines().listImages(),
   inspect: async (image: Image | string) => machines().inspectImage(image),
   tag: async (image: Image | string, tag: string) => machines().tagImage(image, tag),

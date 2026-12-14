@@ -2353,3 +2353,32 @@ async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() 
         wire::MachineState::Destroyed as i32
     );
 }
+
+#[tokio::test]
+async fn pulling_is_refused_without_a_registry_or_with_a_bad_reference() {
+    let f = fixture(&[], 1);
+    let pull = |reference: &str| {
+        Machines::pull_image(
+            &f.service,
+            Request::new(wire::PullImageRequest {
+                reference: reference.into(),
+                platform: String::new(),
+            }),
+        )
+    };
+    assert_eq!(
+        pull("debian:12").await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
+    assert_eq!(
+        pull("Not A Reference").await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    let negotiated =
+        Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest::default()))
+            .await
+            .unwrap()
+            .into_inner();
+    assert!(!negotiated.image_pull);
+    assert!(negotiated.registries.is_empty());
+}

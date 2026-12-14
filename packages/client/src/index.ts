@@ -17,10 +17,12 @@ export type {
   ImageOptions,
   LoadImageOptions,
   PruneReport,
+  PullImageOptions,
   RemoveReport,
 } from './image-model.js';
 
 export type { RestartOptions } from './restart-model.js';
+export type { RegistryPolicy, SystemOptions } from './system-model.js';
 
 export type {
   HostAssets,
@@ -42,7 +44,6 @@ export type {
   Snapshot,
   SnapshotOptions,
   SystemDisk,
-  SystemOptions,
   Volume,
   WorkspaceFailure,
   WorkspaceLease,

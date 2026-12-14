@@ -1,4 +1,5 @@
 import type { LeaseCapabilities, Restartable } from './restart-model.js';
+import type { SystemOptions } from './system-model.js';
 import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
 export interface HostAssets {
   readonly kernel: string;
@@ -27,15 +28,6 @@ export type NestletClientOptions =
         readonly system?: SystemOptions;
       };
     };
-
-/** Host-side system disk store and machine limits. Every path is absolute. */
-export interface SystemOptions {
-  readonly store: string;
-  readonly firmware: { readonly code: string; readonly varsTemplate: string };
-  /** Host bridges machines may attach to. */
-  readonly bridges?: readonly string[];
-  readonly maxMachines?: number;
-}
 
 export interface WorkspaceOptions {
   readonly imageId: string;

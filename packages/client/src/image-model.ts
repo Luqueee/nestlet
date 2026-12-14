@@ -5,6 +5,10 @@ export interface ImageCapabilities {
   readonly hostId: string;
   /** Largest archive `loadImage` accepts; zero when images are unavailable. */
   readonly maxArchiveBytes: bigint;
+  /** `pullImage` can be used: the host policy lists at least one registry. */
+  readonly imagePull: boolean;
+  /** Registries a pull may contact, as references name them (`docker.io`). */
+  readonly registries: readonly string[];
 }
 
 /**
@@ -62,6 +66,11 @@ export interface ImageOptions {
   readonly signal?: AbortSignal;
 }
 
+export interface PullImageOptions extends ImageOptions {
+  /** `linux/<arch>`; only this host's own architecture is accepted. Absent selects it. */
+  readonly platform?: string;
+}
+
 export interface LoadImageOptions extends ImageOptions {
   /** Tag to apply once the image is verified; `name` means `name:latest`. */
   readonly tag?: string;
@@ -91,6 +100,12 @@ export interface ImageClient {
    * is never overwritten and a failed save leaves no file.
    */
   saveImage(image: Image | string, path: string, options?: ImageOptions): Promise<void>;
+  /**
+   * Fetches an OCI image from a registry the host policy permits and verifies it (digests, sizes,
+   * unsafe layers) into the catalog; it can take minutes. Needs `negotiate().imagePull`. Credentials
+   * live only in the host policy. Not retried after a lost connection.
+   */
+  pullImage(reference: string, options?: PullImageOptions): Promise<Image>;
   listImages(): Promise<readonly Image[]>;
   /** A string is a tag or a digest, resolved on the host. */
   inspectImage(image: Image | string): Promise<ImageDetail>;

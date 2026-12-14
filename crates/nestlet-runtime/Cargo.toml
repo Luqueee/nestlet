@@ -12,7 +12,13 @@ tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macr
 libc = "=0.2.191"
 tokio-stream = { version = "=0.1.19", features = ["net"] }
 tonic = "=0.12.3"
+hyper = { version = "=1.13.1", features = ["client", "http1"] }
 hyper-util = { version = "=0.1.22", features = ["tokio"] }
+http-body-util = "=0.1.5"
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+webpki-roots = "=1.0.9"
+rustls-pki-types = { version = "=1.16.0", features = ["std"] }
 prost = "=0.13.5"
 tower = { version = "=0.5.3", features = ["util"] }
 serde = { version = "=1.0.230", features = ["derive"] }

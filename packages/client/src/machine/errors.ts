@@ -32,6 +32,9 @@ export type MachineFailureKind =
   | 'restart-unsupported'
   | 'image-verification-failed'
   | 'image-in-use'
+  | 'registry-not-permitted'
+  | 'registry-denied'
+  | 'image-not-found-in-registry'
   | 'internal';
 
 /** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
@@ -41,7 +44,10 @@ type Refusal =
   | 'unsupported-for-image-machines'
   | 'restart-unsupported'
   | 'image-in-use'
-  | 'image-verification-failed';
+  | 'image-verification-failed'
+  | 'registry-not-permitted'
+  | 'registry-denied'
+  | 'image-not-found-in-registry';
 type Refinement =
   | { readonly kind: 'incompatible-snapshot'; readonly property: string }
   | { readonly kind: Refusal };
@@ -83,6 +89,7 @@ const unsupportedForImageMachines = /^unsupported for image machines\b/;
 const restartRefused = /^a machine that had a network or a volume cannot restart/;
 const imageInUse = /^image in use\b/;
 const verificationFailed = /^image verification failed:/;
+const notPermitted = /^this host does not permit/;
 
 const unimplemented = 12;
 
@@ -93,6 +100,9 @@ export const failedPrecondition = 9;
 export const resourceExhausted = 8;
 
 const invalidArgument = 3;
+const notFound = 5;
+/** gRPC PERMISSION_DENIED. */
+export const permissionDenied = 7;
 
 /** Runs one machines RPC and gives its failures their typed form. */
 export async function mapped<T>(operation: string, run: () => Promise<T>): Promise<T> {
@@ -118,6 +128,10 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['restart', failedPrecondition, restartRefused, 'restart-unsupported'],
   ['removeImage', failedPrecondition, imageInUse, 'image-in-use'],
   ['loadImage', invalidArgument, verificationFailed, 'image-verification-failed'],
+  ['pullImage', invalidArgument, verificationFailed, 'image-verification-failed'],
+  ['pullImage', permissionDenied, notPermitted, 'registry-not-permitted'],
+  ['pullImage', permissionDenied, /^/, 'registry-denied'],
+  ['pullImage', notFound, /^/, 'image-not-found-in-registry'],
 ];
 
 function refine(operation: string, error: HostRpcError): Refinement | undefined {

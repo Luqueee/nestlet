@@ -5,7 +5,8 @@
     "src/image-model.ts",
     "src/machine/index.ts",
     "src/model.ts",
-    "src/restart-model.ts"
+    "src/restart-model.ts",
+    "src/system-model.ts"
   ],
   "src/entry.ts": [
     "src/image-model.ts",
@@ -13,9 +14,11 @@
     "src/machine/index.ts",
     "src/model.ts",
     "src/restart-model.ts",
+    "src/system-model.ts",
     "node:path"
   ],
-  "src/model.ts": ["src/image-model.ts", "src/restart-model.ts"],
+  "src/model.ts": ["src/image-model.ts", "src/restart-model.ts", "src/system-model.ts"],
+  "src/system-model.ts": [],
   "src/restart-model.ts": [],
   "src/client/index.ts": [
     "src/machine/index.ts",
@@ -39,7 +42,15 @@
     "src/rpc/connection.ts",
     "node:path"
   ],
-  "src/host/config.ts": ["src/model.ts", "node:fs", "node:fs/promises", "node:path"],
+  "src/host/config.ts": [
+    "src/host/registries.ts",
+    "src/model.ts",
+    "src/system-model.ts",
+    "node:fs",
+    "node:fs/promises",
+    "node:path"
+  ],
+  "src/host/registries.ts": ["src/system-model.ts", "node:path"],
   "src/host/launch.ts": [
     "src/host/config.ts",
     "src/host/lifecycle.ts",
@@ -138,6 +149,7 @@
   "src/machine/network.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/rpc/machines.ts": [
     "@bufbuild/protobuf",
+    "node:crypto",
     "src/generated/machines_pb.ts",
     "src/model.ts",
     "src/rpc/call.ts",

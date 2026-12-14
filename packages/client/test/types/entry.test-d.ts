@@ -57,6 +57,11 @@ export async function accepted(): Promise<void> {
   await Image.load('/a.tar', { tag: 'app', signal: AbortSignal.abort() });
   await Image.save(image, '/b.tar', { signal: AbortSignal.abort() });
   await Image.save('app:latest', '/b.tar');
+  const pulled: Image = await Image.pull('docker.io/library/debian:12', {
+    platform: 'linux/amd64',
+    signal: AbortSignal.abort(),
+  });
+  pulled.tags.length.toFixed();
   await Image.inspect(image);
   await Image.inspect('sha256:abc');
   await Image.tag(image, 'web');
@@ -123,6 +128,12 @@ export async function rejected(): Promise<void> {
   await Image.load(5);
   // @ts-expect-error a tag is a string
   await Image.load('/a.tar', { tag: 5 });
-  // @ts-expect-error pulling or building images does not exist yet
-  await Image.pull('alpine');
+  // @ts-expect-error a reference is a string
+  await Image.pull(5);
+  // @ts-expect-error a pull has no credential option
+  await Image.pull('alpine', { password: 'x' });
+  // @ts-expect-error a platform is a string
+  await Image.pull('alpine', { platform: 5 });
+  // @ts-expect-error building images does not exist yet
+  await Image.build('alpine');
 }

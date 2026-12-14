@@ -27,7 +27,7 @@ const { method } = Machines;
  * @param {{ name: string, input: DescMessage, output: DescMessage }} m
  * @param {boolean} requestStream @param {boolean} responseStream
  */
-const definition = (m, requestStream, responseStream) => ({
+export const definition = (m, requestStream, responseStream) => ({
   path: `/${Machines.typeName}/${m.name}`,
   requestStream,
   responseStream,
@@ -38,7 +38,7 @@ const definition = (m, requestStream, responseStream) => ({
 });
 
 /** @param {Fail} error */
-const failure = ({ code, message }) => ({ code, message });
+export const failure = ({ code, message }) => ({ code, message });
 
 /**
  * A unary handler as the service implementation, mapping `Fail` to a status.

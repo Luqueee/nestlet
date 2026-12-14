@@ -11,6 +11,7 @@ mod images;
 mod lifecycle;
 mod process;
 mod readiness;
+mod registry;
 mod resources;
 mod run;
 mod system_disks;
@@ -43,6 +44,7 @@ pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
     WorkspaceProcessRequest,
 };
+pub use registry::{PullLimits, Reference, Registries, RegistryPolicy, pull_layout};
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};

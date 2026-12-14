@@ -1,7 +1,9 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { NestletClientOptions, SystemOptions } from '../model.js';
+import type { NestletClientOptions } from '../model.js';
+import type { SystemOptions } from '../system-model.js';
+import { validRegistries } from './registries.js';
 
 async function check(
   path: string,
@@ -94,11 +96,12 @@ function validNames(bridges: unknown): boolean {
 
 function validSystem(system: unknown, backend: string): system is SystemOptions {
   if (backend !== 'qemu' || !system || typeof system !== 'object') return false;
-  const { bridges, maxMachines, firmware } = system as Partial<SystemOptions>;
+  const { bridges, maxMachines, firmware, registries } = system as Partial<SystemOptions>;
   return (
     !!firmware &&
     typeof firmware === 'object' &&
     validNames(bridges) &&
+    validRegistries(registries) &&
     (maxMachines === undefined || (Number.isInteger(maxMachines) && maxMachines >= 1))
   );
 }

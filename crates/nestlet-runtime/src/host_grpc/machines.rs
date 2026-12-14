@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -18,12 +18,14 @@ use std::{
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 
+use crate::pull_layout;
 use crate::volumes::check_mount_paths;
 use crate::{
     Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host,
     ImageCatalog, ImageInfo, ImagePin, LogMode, MachineResources, MemoryImage, NetworkConfig,
-    OutputCallback, ProcessOutcome, ProcessRequest, SystemDiskStore, SystemWorkspaceConfig,
-    VolumeLease, VolumeStore, Workspace, WorkspaceProcessRequest,
+    OutputCallback, ProcessOutcome, ProcessRequest, PullLimits, Reference, Registries,
+    SystemDiskStore, SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace,
+    WorkspaceProcessRequest,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -805,6 +807,9 @@ struct Inner {
     store: SystemDiskStore,
     volumes: VolumeStore,
     images: ImageCatalog,
+    registries: Registries,
+    /// Pulls in progress; a few at once bound bandwidth and staging disk.
+    pulls: AtomicUsize,
     bridges: Vec<String>,
     max_machines: usize,
     /// Lease of every machine; renewing is the owner's job.
@@ -819,6 +824,14 @@ pub(super) struct Service {
 }
 
 impl Service {
+    /// Allow pulls from the registries the host's policy names.
+    pub(super) fn with_registries(mut self, registries: Registries) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.registries = registries;
+        }
+        self
+    }
+
     /// Called on a timer by the host.
     pub(super) fn expire(&self) {
         if let Some(inner) = &self.inner {
@@ -855,6 +868,8 @@ impl Service {
                 store,
                 volumes,
                 images,
+                registries: Registries::new(&[])?,
+                pulls: AtomicUsize::new(0),
                 bridges,
                 max_machines,
                 ttl,
@@ -878,6 +893,7 @@ fn status_of(error: io::Error) -> Status {
         InvalidInput => Status::invalid_argument(text),
         AlreadyExists => Status::already_exists(text),
         TimedOut => Status::deadline_exceeded(text),
+        PermissionDenied => Status::permission_denied(text),
         WouldBlock | InvalidData | ResourceBusy => Status::failed_precondition(text),
         StorageFull => Status::resource_exhausted(text),
         ConnectionAborted | BrokenPipe => Status::unavailable(text),
@@ -2072,6 +2088,8 @@ impl Machines for Service {
             images: true,
             host_id: inner.images.host_id().to_owned(),
             max_archive_bytes: inner.images.limits().max_archive_bytes,
+            image_pull: !inner.registries.names().is_empty(),
+            registries: inner.registries.names(),
             machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
         }))
     }
@@ -2199,6 +2217,63 @@ impl Machines for Service {
                     .collect(),
                 config_json: detail.config_json,
             })
+        })
+        .await
+    }
+
+    async fn pull_image(
+        &self,
+        request: Request<wire::PullImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
+        struct Staging(PathBuf);
+        impl Drop for Staging {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        /// One of the few pulls allowed at once.
+        struct PullSlot(Arc<Inner>);
+        impl Drop for PullSlot {
+            fn drop(&mut self) {
+                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        const MAX_PULLS: usize = 2;
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        // Everything that can be refused is refused before any network access.
+        let reference = Reference::parse(&request.reference).map_err(status_of)?;
+        let tag = reference
+            .tag_name()
+            .map(|tag| crate::images::normalize_tag(&tag))
+            .transpose()
+            .map_err(status_of)?;
+        if inner.registries.names().is_empty() {
+            return Err(Status::failed_precondition(
+                "this host has no registries configured",
+            ));
+        }
+        if inner.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
+            inner.pulls.fetch_sub(1, Ordering::SeqCst);
+            return Err(Status::resource_exhausted("too many pulls in progress"));
+        }
+        let _slot = PullSlot(inner.clone());
+        let staging = Staging(inner.images.staging_layout().map_err(status_of)?);
+        let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
+        let limits = PullLimits {
+            max_bytes: inner.images.limits().max_archive_bytes,
+        };
+        pull_layout(&inner.registries, &reference, platform, &staging.0, limits)
+            .await
+            .map_err(status_of)?;
+        let path = staging.0.clone();
+        blocking(move || {
+            let info = inner
+                .images
+                .import_layout(&path, tag.as_deref())
+                .map_err(status_of)?;
+            Ok(inner.image_message(&info))
         })
         .await
     }

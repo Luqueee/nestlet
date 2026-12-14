@@ -13,6 +13,8 @@ import type { Streams } from './streams.js';
 // Moving an archive of up to the host's limit; the host bounds the work itself.
 const transferMs = 1_800_000;
 const mutateMs = 120_000;
+// The host's own deadline is 30 minutes; this only keeps the call from hanging.
+const pullMs = 2_100_000;
 
 function image(value: WireImage): Image {
   if (!value.hostId || !/^sha256:[0-9a-f]{64}$/.test(value.digest))
@@ -72,6 +74,7 @@ export function imageApi(
   MachinesApi,
   | 'loadImage'
   | 'saveImage'
+  | 'pullImage'
   | 'listImages'
   | 'inspectImage'
   | 'tagImage'
@@ -85,6 +88,9 @@ export function imageApi(
     },
     saveImage: (ref, signal) =>
       archiveData(streams.download(method.saveImage, ref, signal, transferMs)),
+    async pullImage(reference, platform, signal) {
+      return image(await call(method.pullImage, { reference, platform }, signal, pullMs));
+    },
     async listImages(signal) {
       const reply = await call(method.listImages, {}, signal, shortMs);
       return Object.freeze(reply.images.map(image));

@@ -135,12 +135,24 @@ fn hex_of(digest: &str) -> Option<&str> {
 
 /// `name` or `name:tag` to its normalized `name:tag`. A digest is not a tag.
 pub fn normalize_tag(tag: &str) -> io::Result<String> {
-    let (name, version) = tag.split_once(':').unwrap_or((tag, "latest"));
+    // The version follows the last `:` after the last `/`, so a registry port stays in the name.
+    let last = tag.rfind('/').map_or(0, |i| i + 1);
+    let (name, version) = match tag[last..].find(':') {
+        Some(i) => (&tag[..last + i], &tag[last + i + 1..]),
+        None => (tag, "latest"),
+    };
+    let first = name.split('/').next().unwrap_or_default();
+    // Only the first path segment may carry a `:port`.
+    let port_ok = first.split_once(':').is_none_or(|(_, port)| {
+        name.contains('/') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+    });
     let name_ok = (1..=128).contains(&name.len())
+        && port_ok
         && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && name
-            .bytes()
-            .all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/'))
+        && name.bytes().enumerate().all(|(i, b)| {
+            matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/')
+                || (b == b':' && i < first.len())
+        })
         && !name.contains("//")
         && !name.ends_with('/');
     let version_ok = (1..=128).contains(&version.len())
@@ -425,6 +437,27 @@ impl ImageCatalog {
         tag: Option<&str>,
     ) -> io::Result<ImageInfo> {
         self.unpack(archive, staging)?;
+        self.publish(staging, tag)
+    }
+
+    /// A fresh path under the catalog's private staging area, not yet created, for a layout
+    /// a caller assembles itself (a pull) before `import_layout`.
+    pub fn staging_layout(&self) -> io::Result<PathBuf> {
+        Ok(self.staging_file()?.with_extension("layout"))
+    }
+
+    /// Verify an OCI layout directory the caller assembled under `staging_layout` and add it
+    /// like `load` does. The staging directory is removed whatever the outcome.
+    pub fn import_layout(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+        let result = tag
+            .map(normalize_tag)
+            .transpose()
+            .and_then(|tag| self.publish(staging, tag.as_deref()));
+        let _ = fs::remove_dir_all(staging);
+        result
+    }
+
+    fn publish(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
         let arch = GuestArch::native();
         let described =
             describe_oci_layout(staging, arch, OciLimits::default()).map_err(verification)?;

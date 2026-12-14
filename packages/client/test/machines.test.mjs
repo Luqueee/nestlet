@@ -22,6 +22,8 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       images: false,
       hostId: '',
       maxArchiveBytes: 0n,
+      imagePull: false,
+      registries: [],
       machineLeaseMs: 0,
     });
     const disk = await machines.openDisk('base');

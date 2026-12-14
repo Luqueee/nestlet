@@ -59,6 +59,9 @@ struct System {
     volume_quota_bytes: Option<u64>,
     /// Largest image archive in bytes; the default of `ImageLimits` when absent.
     max_archive_bytes: Option<u64>,
+    /// The registries a pull may contact; none means pulling is off.
+    #[serde(default)]
+    registries: Vec<crate::RegistryPolicy>,
 }
 
 fn default_max_machines() -> usize {
@@ -189,6 +192,7 @@ impl System {
                 ..image_defaults
             },
         )?;
+        let registries = crate::Registries::new(&self.registries)?;
         machines::Service::new(
             Box::new(runtime),
             store,
@@ -198,6 +202,7 @@ impl System {
             self.max_machines,
             ttl,
         )
+        .map(|service| service.with_registries(registries))
     }
 }
 
