@@ -162,6 +162,8 @@ pub struct Resources {
     workspace_overlay: Option<PathBuf>,
     /// Files of a macOS instance, when this is one.
     macos: Option<MacOsInstance>,
+    /// Private UEFI variable store of a system disk instance.
+    firmware_vars: Option<PathBuf>,
     /// Extension of the disk files, from the backend's overlay format.
     disk_extension: &'static str,
     cleaned: bool,
@@ -229,6 +231,53 @@ impl Resources {
         })
     }
 
+    /// Create a private directory, a control socket, a writable overlay on the verified
+    /// system `disk` and a private copy of the firmware variable store.
+    pub(crate) fn prepare_system(
+        backend: &dyn Backend,
+        disk: &Path,
+        timeout: Duration,
+    ) -> Result<Self, PreparationError> {
+        let extension = backend.disks().overlay_format().extension();
+        Self::prepare_in_new_directory(extension, timeout, |resources| {
+            let firmware = backend.firmware().ok_or_else(|| ImageError {
+                stage: "locate firmware",
+                path: disk.to_owned(),
+                source: io::Error::new(io::ErrorKind::Unsupported, "backend declares no firmware"),
+                child: None,
+                cleanup: None,
+            })?;
+            resources.bind_control_socket()?;
+            backend
+                .disks()
+                .create_overlay(disk, resources.overlay_path(), timeout)?;
+            let vars = resources.directory.path.join("vars.fd");
+            let copy = || -> io::Result<()> {
+                use std::os::unix::fs::OpenOptionsExt;
+                let mut source = File::open(&firmware.vars_template)?;
+                let mut target = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&vars)?;
+                io::copy(&mut source, &mut target).map(|_| ())
+            };
+            copy().map_err(|source| ImageError {
+                stage: "copy firmware variables",
+                path: vars.clone(),
+                source,
+                child: None,
+                cleanup: None,
+            })?;
+            resources.firmware_vars = Some(vars);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn firmware_vars(&self) -> Option<&Path> {
+        self.firmware_vars.as_deref()
+    }
+
     /// Create the instance directory, run `populate` in it and, on failure, remove it again.
     fn prepare_in_new_directory(
         disk_extension: &'static str,
@@ -283,6 +332,7 @@ impl Resources {
             workspace_overlay: None,
             disk_extension,
             macos: None,
+            firmware_vars: None,
             cleaned: false,
         };
         match populate(&mut resources) {

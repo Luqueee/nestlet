@@ -45,6 +45,7 @@ impl Driver for RuntimeDriver {
                 StartOptions {
                     network: network.then(|| NetworkConfig {
                         forwards: Vec::new(),
+                        ..Default::default()
                     }),
                     proxy: None,
                 },
@@ -102,6 +103,7 @@ impl Driver for RuntimeDriver {
                         request.guest_tcp_port as u16,
                     ),
                 }],
+                ..Default::default()
             }),
             proxy: None,
         };

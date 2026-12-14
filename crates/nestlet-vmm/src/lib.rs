@@ -106,6 +106,8 @@ pub struct Capabilities<'a> {
     /// `None` for a backend whose guests have no kernel command line.
     pub console: Option<&'static str>,
     pub user_network: Option<UserNetwork>,
+    /// Whether the backend can attach a guest NIC to an existing host bridge.
+    pub bridge_network: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +121,52 @@ pub struct UserNetwork {
 pub struct NetworkConfig {
     /// Fixed TCP forwards owned by the instance.
     pub forwards: Vec<TcpForward>,
+    /// Attach to an existing host bridge instead of user-mode networking.
+    /// Mutually exclusive with `forwards`; the guest owns its address.
+    pub bridge: Option<BridgeAttachment>,
+}
+
+/// A NIC on an administrator-prepared host bridge with its own MAC address.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BridgeAttachment {
+    /// Existing Linux bridge interface name.
+    pub bridge: String,
+    /// Guest MAC address; keep it stable across restarts so DHCP reservations match.
+    pub mac: [u8; 6],
+    /// An administrator-prepared TAP interface already enslaved to `bridge`. When set, the
+    /// backend attaches to it directly instead of asking a privileged bridge helper.
+    pub tap: Option<String>,
+}
+
+impl BridgeAttachment {
+    /// A fresh locally administered unicast MAC for `bridge`.
+    pub fn new(bridge: impl Into<String>) -> io::Result<Self> {
+        use std::io::Read;
+        let mut mac = [0u8; 6];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut mac)?;
+        mac[0] = (mac[0] & 0xfc) | 0x02;
+        Ok(Self {
+            bridge: bridge.into(),
+            mac,
+            tap: None,
+        })
+    }
+
+    /// Linux interface names are 1-15 bytes of non-space, non-slash, non-comma text.
+    pub fn is_valid_bridge_name(name: &str) -> bool {
+        (1..=15).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    }
+
+    pub fn mac_string(&self) -> String {
+        let m = self.mac;
+        format!(
+            "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            m[0], m[1], m[2], m[3], m[4], m[5]
+        )
+    }
 }
 
 /// A host-loopback TCP listener and its guest destination.
@@ -143,6 +191,7 @@ pub struct MachineSpec<'a> {
 pub enum Boot<'a> {
     Direct(DirectBoot<'a>),
     MacOs(MacOsBoot<'a>),
+    SystemDisk(SystemDiskBoot<'a>),
 }
 
 impl Boot<'_> {
@@ -150,6 +199,7 @@ impl Boot<'_> {
         match self {
             Boot::Direct(_) => BootKind::Direct,
             Boot::MacOs(_) => BootKind::MacOs,
+            Boot::SystemDisk(_) => BootKind::SystemDisk,
         }
     }
 }
@@ -160,6 +210,8 @@ pub enum BootKind {
     Direct,
     /// A macOS guest started from its installed disk and platform files.
     MacOs,
+    /// A bootable Linux system disk started by firmware; the guest runs its own kernel.
+    SystemDisk,
 }
 
 impl fmt::Display for BootKind {
@@ -167,10 +219,26 @@ impl fmt::Display for BootKind {
         f.write_str(match self {
             BootKind::Direct => "direct Linux boot",
             BootKind::MacOs => "macOS bundle boot",
+            BootKind::SystemDisk => "system disk boot",
         })
     }
 }
 
+/// UEFI firmware files of one system disk instance. The root entry of
+/// [`MachineSpec::disks`] is the bootable disk.
+pub struct SystemDiskBoot<'a> {
+    /// Read-only firmware code.
+    pub code: &'a Path,
+    /// Private writable copy of the firmware variable store.
+    pub vars: &'a Path,
+}
+/// Host UEFI firmware for system disk guests.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Firmware {
+    pub code: PathBuf,
+    /// Pristine variable store; each instance boots from its own copy.
+    pub vars_template: PathBuf,
+}
 pub struct DirectBoot<'a> {
     pub kernel: &'a Path,
     pub initramfs: &'a Path,
@@ -243,6 +311,30 @@ pub trait Backend: Debug + Send + Sync {
     fn name(&self) -> &str;
     fn capabilities(&self) -> Capabilities<'_>;
     fn disks(&self) -> &dyn DiskStore;
+    /// Firmware of a backend that boots system disks.
+    fn firmware(&self) -> Option<&Firmware> {
+        None
+    }
+    /// Check that `disk` and its whole backing chain are local qcow2 files inside the
+    /// authorized `root`, bounded in depth and free of external data files, then return
+    /// its canonical path. Nothing is created or modified.
+    fn verify_system_disk(
+        &self,
+        disk: &Path,
+        _root: &Path,
+        _timeout: Duration,
+    ) -> Result<PathBuf, ImageError> {
+        Err(ImageError {
+            stage: "verify system disk",
+            path: disk.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this backend does not boot system disks",
+            ),
+            child: None,
+            cleanup: None,
+        })
+    }
     /// The bundle directory of a backend that runs macOS guests.
     fn macos_bundle(&self) -> Option<&Path> {
         None

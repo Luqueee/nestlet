@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use super::QemuMachine;
 use crate::diagnostics::Diagnostics;
-use crate::{DiskFormat, MachineSpec};
+use crate::{Boot, DiskFormat, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
@@ -23,7 +23,6 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
 }
 
 fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Command> {
-    let boot = spec.boot.direct("QEMU")?;
     let mut command = Command::new(executable);
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
@@ -31,29 +30,58 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
         .arg("-smp")
         .arg(spec.resources.cpus.to_string())
         .args(["-nodefaults", "-no-reboot", "-display", "none"]);
+    if matches!(spec.boot, Boot::SystemDisk(_)) {
+        command.args(["-machine", "q35"]);
+    }
     if let Some(network) = spec.network {
         use std::fmt::Write;
         let mut netdev = String::from("user,id=net0");
+        let mut device = String::from("virtio-net-pci,netdev=net0");
+        if let Some(bridge) = &network.bridge {
+            netdev = match &bridge.tap {
+                Some(tap) => format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
+                None => format!("bridge,id=net0,br={}", bridge.bridge),
+            };
+            write!(device, ",mac={}", bridge.mac_string()).unwrap();
+        }
         for forward in &network.forwards {
             write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
         }
-        command.args([
-            "-netdev",
-            &netdev,
-            "-device",
-            "virtio-net-pci,netdev=net0",
-            "-serial",
-            "stdio",
-        ]);
+        command.args(["-netdev", &netdev, "-device", &device, "-serial", "stdio"]);
     } else {
         command.args(["-net", "none"]);
     }
-    command
-        .arg("-kernel")
-        .arg(boot.kernel)
-        .arg("-initrd")
-        .arg(boot.initramfs)
-        .args(["-append", boot.cmdline]);
+    match &spec.boot {
+        Boot::Direct(boot) => {
+            command
+                .arg("-kernel")
+                .arg(boot.kernel)
+                .arg("-initrd")
+                .arg(boot.initramfs)
+                .args(["-append", boot.cmdline]);
+        }
+        Boot::SystemDisk(boot) => {
+            command
+                .arg("-drive")
+                .arg(path_option(
+                    "if=pflash,format=raw,unit=0,readonly=on,file=",
+                    boot.code,
+                    "",
+                ))
+                .arg("-drive")
+                .arg(path_option(
+                    "if=pflash,format=raw,unit=1,file=",
+                    boot.vars,
+                    "",
+                ));
+        }
+        other => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("backend QEMU does not support {}", other.kind()),
+            ));
+        }
+    }
     for disk in spec.disks {
         let suffix = match (disk.format, disk.read_only) {
             (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",

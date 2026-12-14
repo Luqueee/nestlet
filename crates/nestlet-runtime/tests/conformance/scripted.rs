@@ -60,6 +60,7 @@ impl Backend for ScriptedBackend {
             platforms: &[Platform::LINUX_AARCH64],
             boots: &[BootKind::Direct],
             console: Some("hvc0"),
+            bridge_network: false,
             user_network: Some(UserNetwork {
                 dns: Ipv4Addr::new(192, 0, 2, 53),
                 host_forwards: false,

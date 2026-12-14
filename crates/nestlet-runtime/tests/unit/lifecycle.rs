@@ -41,6 +41,7 @@ impl crate::Backend for AlternateBackend {
             platforms: self.platforms,
             boots: self.boots,
             console: Some("hvc0"),
+            bridge_network: true,
             user_network: Some(crate::UserNetwork {
                 dns: "192.0.2.53".parse().unwrap(),
                 host_forwards: false,
@@ -124,6 +125,7 @@ fn alternate_backend_rejects_unsupported_inputs_before_preparation() {
             host: "127.0.0.1:1234".parse().unwrap(),
             guest: "192.0.2.10:80".parse().unwrap(),
         }],
+        ..Default::default()
     });
     let error = Workspace::start(config).unwrap_err();
     assert!(error.cause.contains("alternate") && error.cause.contains("forwards"));
@@ -505,6 +507,7 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
             } else {
                 vec![]
             },
+            ..Default::default()
         });
         let mut workspace = Workspace::start_inner(
             config,
@@ -587,6 +590,196 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
 }
 
 #[test]
+fn qemu_bridge_attaches_its_own_mac_without_forwards() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    let bridge = crate::BridgeAttachment {
+        bridge: "br0".into(),
+        mac: [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+        tap: None,
+    };
+    config.network = Some(NetworkConfig {
+        bridge: Some(bridge),
+        ..Default::default()
+    });
+    let mut tapped = config.network.clone();
+    tapped.as_mut().unwrap().bridge.as_mut().unwrap().tap = Some("tap-a".into());
+    let mut workspace = Workspace::start(config).unwrap();
+    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(argv.contains("-netdev\nbridge,id=net0,br=br0\n"));
+    assert!(argv.contains("-device\nvirtio-net-pci,netdev=net0,mac=02:aa:bb:cc:dd:ee\n"));
+    assert!(!argv.contains("hostfwd"));
+    workspace.stop().unwrap();
+
+    // A prepared TAP is attached directly, without the privileged bridge helper.
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.network = tapped;
+    let mut workspace = Workspace::start(config).unwrap();
+    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(argv.contains("-netdev\ntap,id=net0,ifname=tap-a,script=no,downscript=no\n"));
+    assert!(!argv.contains("br=br0"));
+    workspace.stop().unwrap();
+}
+
+#[test]
+fn invalid_bridge_requests_fail_before_launch() {
+    let ok = crate::BridgeAttachment::new("br0").unwrap();
+    assert_eq!(ok.mac[0] & 3, 2, "locally administered unicast");
+    let forward = TcpForward {
+        host: "127.0.0.1:31234".parse().unwrap(),
+        guest: "10.0.2.15:8080".parse().unwrap(),
+    };
+    let mut multicast = ok.clone();
+    multicast.mac[0] = 0x03;
+    for (bridge, forwards, text) in [
+        (ok.clone(), vec![forward], "host forwards"),
+        (
+            crate::BridgeAttachment {
+                bridge: "br0,id=x".into(),
+                ..ok.clone()
+            },
+            vec![],
+            "invalid bridge name",
+        ),
+        (
+            crate::BridgeAttachment {
+                tap: Some("tap,script=/bin/sh".into()),
+                ..ok.clone()
+            },
+            vec![],
+            "invalid TAP name",
+        ),
+        (multicast, vec![], "unicast"),
+    ] {
+        let fixture = Fixture::new("ready");
+        let mut config = fixture.config();
+        config.network = Some(NetworkConfig {
+            forwards,
+            bridge: Some(bridge),
+        });
+        let error = Workspace::start(config).err().unwrap();
+        assert!(error.to_string().contains(text), "{error}");
+        assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
+    }
+}
+
+fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceConfig {
+    super::test_support::write_executable(
+        &fixture.0.join("img"),
+        "#!/bin/sh\nif [ \"$1\" = info ]; then echo '[{\"filename\":\"base\",\"format\":\"qcow2\"}]'; elif [ \"$1\" = check ]; then :; else printf overlay > \"$8\"; fi\n",
+    );
+    fs::write(fixture.0.join("OVMF_CODE.fd"), b"code").unwrap();
+    fs::write(fixture.0.join("OVMF_VARS.fd"), b"vars").unwrap();
+    let mut backend = crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img"));
+    if firmware {
+        backend = backend.with_firmware(crate::Firmware {
+            code: fixture.0.join("OVMF_CODE.fd"),
+            vars_template: fixture.0.join("OVMF_VARS.fd"),
+        });
+    }
+    crate::SystemWorkspaceConfig {
+        backend: std::sync::Arc::new(backend),
+        resources: crate::MachineResources::default(),
+        system_disk: fixture.0.join("base"),
+        disk_root: fixture.0.clone(),
+        network: None,
+        startup_timeout: Duration::from_secs(2),
+        shutdown_timeout: Duration::from_secs(2),
+    }
+}
+
+#[test]
+fn system_disk_boots_through_firmware_without_a_kernel() {
+    let fixture = Fixture::new("ready");
+    let mut config = system_config(&fixture, true);
+    config.network = Some(NetworkConfig {
+        bridge: Some(crate::BridgeAttachment {
+            bridge: "br0".into(),
+            mac: [0x02, 1, 2, 3, 4, 5],
+            tap: None,
+        }),
+        ..Default::default()
+    });
+    let mut workspace = Workspace::start_system(config).unwrap();
+    let directory = workspace.directory();
+    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+    for kernel_flag in ["-kernel", "-initrd", "-append"] {
+        assert!(!argv.lines().any(|line| line == kernel_flag), "{argv}");
+    }
+    assert!(argv.contains("-machine\nq35\n"));
+    assert!(argv.contains(&format!(
+        "if=pflash,format=raw,unit=0,readonly=on,file={}\n",
+        fixture.0.join("OVMF_CODE.fd").display()
+    )));
+    let vars = directory.join("vars.fd");
+    assert!(argv.contains(&format!(
+        "if=pflash,format=raw,unit=1,file={}\n",
+        vars.display()
+    )));
+    assert_eq!(fs::read(&vars).unwrap(), b"vars");
+    assert_eq!(
+        fs::read(fixture.0.join("OVMF_VARS.fd")).unwrap(),
+        b"vars",
+        "the template is never the instance store"
+    );
+    assert!(argv.contains(&format!(
+        "file={},if=virtio,format=qcow2\n",
+        directory.join("overlay.qcow2").display()
+    )));
+    assert!(argv.contains("bridge,id=net0,br=br0"));
+    workspace.stop().unwrap();
+}
+
+#[test]
+fn system_disk_start_is_rejected_before_any_resource() {
+    let fixture = Fixture::new("ready");
+    let error = Workspace::start_system(system_config(&fixture, false))
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .to_string()
+            .contains("does not support system disk boot"),
+        "{error}"
+    );
+
+    let fixture = Fixture::new("ready");
+    let mut config = system_config(&fixture, true);
+    config.disk_root = fixture.0.join("elsewhere");
+    fs::create_dir(&config.disk_root).unwrap();
+    let error = Workspace::start_system(config).err().unwrap();
+    assert!(
+        error.to_string().contains("outside the authorized root"),
+        "{error}"
+    );
+
+    let fixture = Fixture::new("ready");
+    let mut config = system_config(&fixture, true);
+    config.resources.memory_mib = 0;
+    assert!(Workspace::start_system(config).is_err());
+    assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
+}
+
+#[test]
+fn direct_boot_is_unchanged_when_firmware_is_declared() {
+    let fixture = Fixture::new("ready");
+    let mut config = fixture.config();
+    config.backend = std::sync::Arc::new(
+        crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img")).with_firmware(
+            crate::Firmware {
+                code: "/code".into(),
+                vars_template: "/vars".into(),
+            },
+        ),
+    );
+    let mut workspace = Workspace::start(config).unwrap();
+    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
+    assert!(argv.contains("-kernel\n") && !argv.contains("pflash") && !argv.contains("q35"));
+    workspace.stop().unwrap();
+}
+
+#[test]
 fn qemu_uses_requested_machine_resources() {
     let fixture = Fixture::new("ready");
     let mut config = fixture.config();
@@ -616,6 +809,7 @@ fn networking_is_opt_in_and_rules_reach_qemu() {
             host: "127.0.0.2:31234".parse().unwrap(),
             guest: "10.0.2.15:8080".parse().unwrap(),
         }],
+        ..Default::default()
     });
     let mut online = Workspace::start(config).unwrap();
     let args = fs::read_to_string(fixture.0.join("args")).unwrap();
@@ -657,6 +851,7 @@ fn forward_listeners_belong_to_independent_instances() {
                 host,
                 guest: "10.0.2.15:8080".parse().unwrap(),
             }],
+            ..Default::default()
         });
         config
     };
@@ -691,6 +886,7 @@ fn network_start_failure_reports_rule_and_owned_cleanup() {
             host: "127.0.0.1:31235".parse().unwrap(),
             guest: "10.0.2.15:8080".parse().unwrap(),
         }],
+        ..Default::default()
     });
     let error = Workspace::start(config).unwrap_err();
     assert!(error.cause.contains("127.0.0.1:31235"));
@@ -718,6 +914,7 @@ fn invalid_forwards_fail_before_preparation() {
                 host: host.parse().unwrap(),
                 guest: guest.parse().unwrap(),
             }],
+            ..Default::default()
         });
         let error = Workspace::start(config).unwrap_err();
         assert!(error.cause.contains("invalid TCP forward"), "{error}");
