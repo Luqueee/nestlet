@@ -314,3 +314,56 @@ await test(
     assert.equal(qemus(), 0, 'machines outlived the client');
   },
 );
+
+await test(
+  'a volume survives its machine and is owned by one running machine',
+  { skip },
+  async () => {
+    const client = createNestletClient({
+      host: {
+        executable: need('NESTLET_HOST_BIN'),
+        assets: {
+          kernel: need('NESTLET_KERNEL'),
+          initramfs: need('NESTLET_INITRAMFS'),
+          bootImage: need('NESTLET_BOOT_IMAGE'),
+          blankDisk: need('NESTLET_BLANK_DISK'),
+          cacheDir: need('NESTLET_CACHE_DIR'),
+        },
+        backend: { kind: 'qemu' },
+        images: { image: need('NESTLET_IMAGE_DIR') },
+        system: {
+          store: need('NESTLET_SYSTEM_DISK_STORE'),
+          firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
+          maxMachines: 4,
+        },
+      },
+    });
+    try {
+      const { machines } = client;
+      assert.equal((await machines.negotiate()).volumes, true);
+      const disk = await machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const volume = await machines.createVolume(`sdk-volume-${Date.now()}`, 64 * 1024 * 1024);
+      const boot = () =>
+        machines.builder().system(disk).cpus(2).memoryMiB(1024).mount(volume, '/data').start();
+      const a = await boot();
+      await run(a, 'echo kept > /data/marker && sync');
+      await assert.rejects(boot(), { kind: 'volume-in-use' });
+      assert.equal(a.state, 'running');
+      await assert.rejects(machines.removeVolume(volume), { kind: 'volume-in-use' });
+      await a.stop();
+      const b = await boot();
+      assert.deepEqual(b.mounts, [{ volume: volume.name, path: '/data' }]);
+      assert.equal(await run(b, 'cat /data/marker'), 'kept');
+      await assert.rejects(b.snapshot(`sdk-volume-snapshot-${Date.now()}`), {
+        kind: 'unsupported-with-volumes',
+      });
+      await assert.rejects(b.fork(), { kind: 'unsupported-with-volumes' });
+      assert.equal(b.state, 'running');
+      await b.destroy();
+      await machines.removeVolume(volume);
+      await assert.rejects(machines.openVolume(volume.name), { kind: 'not-found' });
+    } finally {
+      await client.close();
+    }
+  },
+);

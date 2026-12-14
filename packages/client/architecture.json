@@ -72,6 +72,13 @@
     "src/machine/machine.ts",
     "src/machine/network.ts",
     "src/machine/snapshot.ts",
+    "src/machine/volume.ts",
+    "src/model.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/machine/volume.ts": [
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
     "src/model.ts",
     "src/rpc/connection.ts"
   ],
@@ -87,6 +94,7 @@
   "src/machine/builder.ts": [
     "src/machine/errors.ts",
     "src/machine/machine.ts",
+    "src/machine/volume.ts",
     "src/model.ts",
     "src/rpc/connection.ts",
     "node:crypto"
@@ -105,8 +113,17 @@
   "src/rpc/machines.ts": [
     "src/generated/machines_pb.ts",
     "src/model.ts",
+    "src/rpc/call.ts",
     "src/rpc/connection.ts",
+    "src/rpc/volumes.ts",
     "@bufbuild/protobuf"
+  ],
+  "src/rpc/call.ts": ["@bufbuild/protobuf"],
+  "src/rpc/volumes.ts": [
+    "src/generated/machines_pb.ts",
+    "src/model.ts",
+    "src/rpc/call.ts",
+    "src/rpc/connection.ts"
   ],
   "src/generated/machines_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"]
 }

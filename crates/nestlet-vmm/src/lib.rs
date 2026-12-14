@@ -274,6 +274,9 @@ pub enum DiskRole {
     Root,
     Workspace,
     Input,
+    /// A durable data volume. The guest finds it at `/dev/disk/by-id/virtio-nstvol<N>`, where
+    /// N counts the volumes in attachment order from zero.
+    Volume,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

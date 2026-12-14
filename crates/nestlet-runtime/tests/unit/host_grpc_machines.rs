@@ -1,4 +1,5 @@
 use super::*;
+use crate::VolumeLimits;
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
@@ -12,6 +13,8 @@ struct Probe {
     stop_fails: AtomicBool,
     seal_fails: AtomicBool,
     parents: Mutex<Vec<String>>,
+    /// The volume mounts of each boot as (image file name, guest path).
+    mounts: Mutex<Vec<Vec<(String, String)>>>,
     /// Guest commands run so far, joined by spaces.
     commands: Mutex<Vec<String>>,
     /// Guest commands containing this text exit with code 1.
@@ -75,9 +78,19 @@ impl Runtime for FakeRuntime {
         disk: &Path,
         _: MachineResources,
         _: Option<BridgeAttachment>,
+        volumes: &[VolumeMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0.mounts.lock().unwrap().push(
+            volumes
+                .iter()
+                .map(|v| {
+                    let image = v.image.file_name().unwrap().to_string_lossy().into_owned();
+                    (image, v.guest_path.clone())
+                })
+                .collect(),
+        );
         let failure = self.0.boot_failure.lock().unwrap().take();
         match failure {
             None => Ok(FakeInstance::boxed(self, disk, None)),
@@ -267,6 +280,7 @@ fn fixture(bridges: &[&str], max_machines: usize) -> Fixture {
     let service = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&root).unwrap(),
+        VolumeStore::open(&root, VolumeLimits::default()).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
     )
@@ -460,6 +474,7 @@ fn request() -> wire::StartRequest {
         memory_mib: 512,
         network: None,
         start_timeout_ms: 0,
+        mounts: vec![],
     }
 }
 
@@ -1685,6 +1700,7 @@ async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_priv
     Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&f.store).unwrap(),
+        VolumeStore::open(&f.store, VolumeLimits::default()).unwrap(),
         vec![],
         1,
     )
@@ -1698,4 +1714,232 @@ async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_priv
         .mode();
     assert_eq!(mode & 0o777, 0o700);
     assert!(f.store.join("disks/base.qcow2").is_file());
+}
+
+const MIB: u64 = 1 << 20;
+
+impl Fixture {
+    async fn create_volume(&self, name: &str, size: u64) -> Result<wire::Volume, Status> {
+        Machines::create_volume(
+            &self.service,
+            Request::new(wire::CreateVolumeRequest {
+                name: name.into(),
+                size_bytes: size,
+            }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+
+    async fn volume(&self, name: &str) -> Result<wire::Volume, Status> {
+        Machines::open_volume(
+            &self.service,
+            Request::new(wire::VolumeRef { name: name.into() }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<wire::Volume, Status> {
+        Machines::remove_volume(
+            &self.service,
+            Request::new(wire::VolumeRef { name: name.into() }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+
+    async fn start_mounting(
+        &self,
+        request_id: &str,
+        mounts: &[(&str, &str)],
+    ) -> Result<wire::Machine, Status> {
+        self.start_with(wire::StartRequest {
+            request_id: request_id.into(),
+            mounts: mounts
+                .iter()
+                .map(|(volume, path)| wire::Mount {
+                    volume: (*volume).into(),
+                    path: (*path).into(),
+                })
+                .collect(),
+            ..request()
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
+    let f = fixture(&[], 4);
+    let created = f.create_volume("data", 32 * MIB).await.unwrap();
+    assert_eq!((created.size_bytes, created.mounted), (32 * MIB, false));
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    assert_eq!(
+        a.mounts,
+        [wire::Mount {
+            volume: "data".into(),
+            path: "/data".into()
+        }]
+    );
+    assert_eq!(
+        f.probe.mounts.lock().unwrap().last().unwrap(),
+        &[("data.img".to_owned(), "/data".to_owned())]
+    );
+    assert!(f.volume("data").await.unwrap().mounted);
+    // A second owner and a removal are refused, naming the volume and nothing else.
+    for refused in [
+        f.start_mounting("b", &[("data", "/mnt")])
+            .await
+            .unwrap_err(),
+        f.remove_volume("data").await.unwrap_err(),
+    ] {
+        assert_eq!(refused.code(), Code::FailedPrecondition);
+        assert_eq!(refused.message(), "volume in use: data");
+    }
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+    // The failed start left no machine and no reservation: capacity is intact.
+    for n in 0..2 {
+        f.start(&format!("plain{n}"), "").await.unwrap();
+    }
+    let stopped = f.stop(&a.machine_id).await.unwrap();
+    assert!(stopped.mounts.is_empty());
+    assert!(!f.volume("data").await.unwrap().mounted);
+    // The stopped machine still exists, and a new one takes over the volume.
+    let b = f.start_mounting("b", &[("data", "/srv")]).await.unwrap();
+    assert_eq!(b.mounts.len(), 1);
+    assert!(f.volume("data").await.unwrap().mounted);
+}
+
+#[tokio::test]
+async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
+    let f = fixture(&[], 2);
+    f.create_volume("data", 16 * MIB).await.unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    f.destroy(&a.machine_id).await.unwrap();
+    assert!(!f.volume("data").await.unwrap().mounted);
+    assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
+    assert_eq!(f.volume("data").await.unwrap_err().code(), Code::NotFound);
+    assert_eq!(
+        f.start_mounting("b", &[("data", "/data")])
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+}
+
+#[tokio::test]
+async fn a_failed_boot_or_mount_set_releases_every_volume() {
+    let f = fixture(&[], 2);
+    f.create_volume("one", 16 * MIB).await.unwrap();
+    f.create_volume("two", 16 * MIB).await.unwrap();
+    // The second volume is missing: the first lease taken is dropped again.
+    let missing = f
+        .start_mounting("a", &[("one", "/one"), ("absent", "/absent")])
+        .await;
+    assert_eq!(missing.unwrap_err().code(), Code::NotFound);
+    assert!(!f.volume("one").await.unwrap().mounted);
+    // The boot itself fails.
+    *f.probe.boot_failure.lock().unwrap() = Some(false);
+    let failed = f
+        .start_mounting("b", &[("one", "/one"), ("two", "/two")])
+        .await;
+    assert_eq!(failed.unwrap_err().code(), Code::Internal);
+    for name in ["one", "two"] {
+        assert!(
+            !f.volume(name).await.unwrap().mounted,
+            "{name} stayed locked"
+        );
+    }
+    // A boot whose cleanup fails keeps its machine, and the volumes with it.
+    *f.probe.boot_failure.lock().unwrap() = Some(true);
+    assert!(f.start_mounting("c", &[("one", "/one")]).await.is_err());
+    assert!(f.volume("one").await.unwrap().mounted);
+    assert_eq!(
+        f.remove_volume("one").await.unwrap_err().message(),
+        "volume in use: one"
+    );
+}
+
+#[tokio::test]
+async fn mount_lists_are_validated_before_anything_is_reserved() {
+    let f = fixture(&[], 2);
+    f.create_volume("a", 16 * MIB).await.unwrap();
+    f.create_volume("b", 16 * MIB).await.unwrap();
+    let bad: [&[(&str, &str)]; 6] = [
+        &[("a", "data")],
+        &[("a", "/data/../x")],
+        &[("a", "/data"), ("b", "/data")],
+        &[("a", "/data"), ("b", "/data/sub")],
+        &[("a", "/x"), ("a", "/y")],
+        &[("a", "/")],
+    ];
+    for (n, mounts) in bad.iter().enumerate() {
+        let error = f
+            .start_mounting(&format!("bad{n}"), mounts)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{mounts:?}");
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    // Nothing was reserved: both slots are free.
+    f.start("ok1", "").await.unwrap();
+    f.start("ok2", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
+    let f = fixture(&[], 4);
+    f.create_volume("data", 16 * MIB).await.unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    let fork = f.fork("f1", &a.machine_id, "child").await.unwrap_err();
+    let snapshot = f.snapshot("s1", &a.machine_id, "snap").await.unwrap_err();
+    for error in [fork, snapshot] {
+        assert_eq!(error.code(), Code::FailedPrecondition);
+        assert!(
+            error.message().starts_with("unsupported with volumes"),
+            "{}",
+            error.message()
+        );
+    }
+    // Nothing was captured or created, and the machine keeps running with its volume.
+    assert_eq!(f.probe.captures.load(Ordering::SeqCst), 0);
+    assert_eq!(f.views(), 0);
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+    assert!(f.volume("data").await.unwrap().mounted);
+    assert_eq!(f.start("plain", "").await.unwrap().mounts.len(), 0);
+}
+
+#[tokio::test]
+async fn volume_creation_reports_duplicates_quota_and_bad_input() {
+    let f = fixture(&[], 1);
+    f.create_volume("data", 16 * MIB).await.unwrap();
+    assert_eq!(
+        f.create_volume("data", 16 * MIB).await.unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    assert_eq!(
+        f.create_volume(".x", 16 * MIB).await.unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    assert_eq!(
+        f.create_volume("tiny", 10).await.unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    let limits = VolumeLimits::default();
+    assert_eq!(
+        f.create_volume("huge", limits.max_volume_bytes + 1)
+            .await
+            .unwrap_err()
+            .code(),
+        Code::ResourceExhausted
+    );
+    assert_eq!(f.volume("data").await.unwrap().size_bytes, 16 * MIB);
+    let negotiated = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(negotiated.volumes);
+    assert_eq!(negotiated.max_volume_bytes, limits.max_volume_bytes);
 }

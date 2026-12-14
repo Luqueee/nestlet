@@ -2,10 +2,12 @@ import type {
   ExecOptions,
   ExecResult,
   HostCapabilities,
+  MachineMount,
   MachineState,
   RestoreReport,
   Snapshot,
   SystemDisk,
+  Volume,
   WorkspaceOptions,
   WorkspaceStatus,
 } from '../model.js';
@@ -14,6 +16,7 @@ export interface MachineReply {
   readonly id: string;
   readonly name?: string;
   readonly state: MachineState;
+  readonly mounts: readonly MachineMount[];
 }
 
 /** The host's machines service. Failures reject with `HostRpcError`. */
@@ -28,6 +31,7 @@ export interface MachinesApi {
       readonly cpus: number;
       readonly memoryMiB: number;
       readonly bridge?: string;
+      readonly mounts: readonly MachineMount[];
     },
     signal: AbortSignal,
   ): Promise<MachineReply>;
@@ -70,6 +74,9 @@ export interface MachinesApi {
     },
     signal: AbortSignal,
   ): Promise<{ readonly machine: MachineReply; readonly report: RestoreReport }>;
+  createVolume(name: string, sizeBytes: bigint, signal: AbortSignal): Promise<Volume>;
+  openVolume(name: string, signal: AbortSignal): Promise<Volume>;
+  removeVolume(name: string, signal: AbortSignal): Promise<Volume>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
 }

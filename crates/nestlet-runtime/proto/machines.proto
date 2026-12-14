@@ -32,6 +32,12 @@ service Machines {
   rpc RemoveSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot);
   // Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
   rpc Restore(RestoreRequest) returns (RestoreResult);
+  // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
+  // the size is above the host's per-volume limit or the total quota.
+  rpc CreateVolume(CreateVolumeRequest) returns (Volume);
+  rpc OpenVolume(VolumeRef) returns (Volume);
+  // Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
+  rpc RemoveVolume(VolumeRef) returns (Volume);
 }
 
 message NegotiateRequest {}
@@ -45,6 +51,30 @@ message NegotiateResponse {
   // A running machine's memory can be saved and restored, so Snapshot and Restore are
   // available. Implies live_disk_capture.
   bool memory_checkpoint = 5;
+  // CreateVolume and mounts in Start are available.
+  bool volumes = 6;
+  // Largest single volume, in bytes. Zero when volumes are unavailable.
+  uint64 max_volume_bytes = 7;
+}
+
+message CreateVolumeRequest {
+  // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
+  string name = 1;
+  uint64 size_bytes = 2;
+}
+message VolumeRef {
+  string name = 1;
+}
+message Volume {
+  string name = 1;
+  uint64 size_bytes = 2;
+  // Some running machine currently owns the volume.
+  bool mounted = 3;
+}
+message Mount {
+  string volume = 1;
+  // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
+  string path = 2;
 }
 
 message DiskRef {
@@ -70,6 +100,9 @@ message StartRequest {
   optional BridgeNetwork network = 6;
   // Bounds on boot and guest control readiness. Zero selects the host default.
   uint32 start_timeout_ms = 7;
+  // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
+  // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
+  repeated Mount mounts = 8;
 }
 message BridgeNetwork {
   // Must be one of the bridges reported by Negotiate.
@@ -97,6 +130,8 @@ message Machine {
   string mac = 5;
   // Host diagnostic of a failed cleanup; never guest output.
   string cleanup_failure = 6;
+  // Effective mounts of a running machine; empty once it has stopped.
+  repeated Mount mounts = 7;
 }
 
 message ExecRequest {

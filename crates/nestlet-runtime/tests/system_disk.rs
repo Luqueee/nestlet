@@ -50,6 +50,7 @@ fn config_at(disk: PathBuf, disk_root: PathBuf, network: bool) -> SystemWorkspac
         disk_root,
         system_disk: disk,
         network: network.then(NetworkConfig::default),
+        volumes: Vec::new(),
         startup_timeout: Duration::from_secs(180),
         shutdown_timeout: Duration::from_secs(30),
     }

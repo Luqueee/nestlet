@@ -18,10 +18,11 @@ use std::{
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 
+use crate::volumes::check_mount_paths;
 use crate::{
     Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk,
     LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback, ProcessOutcome,
-    ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, Workspace,
+    ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -67,14 +68,37 @@ pub(super) struct BootFailure {
     pub(super) retained: Option<Box<dyn Instance>>,
 }
 
+/// A volume image to attach and the guest path to mount it at.
+pub(super) struct VolumeMount {
+    pub(super) image: PathBuf,
+    pub(super) guest_path: String,
+}
+
+/// Wait for each volume's device (udev names it after the disk serial) and mount it.
+/// Paths were validated to the characters `[A-Za-z0-9_./-]`, so single quotes are safe.
+fn mount_script(volumes: &[VolumeMount]) -> String {
+    let mut script = String::from("set -e\n");
+    for (index, volume) in volumes.iter().enumerate() {
+        let device = format!("/dev/disk/by-id/virtio-nstvol{index}");
+        script += &format!(
+            "for i in $(seq 100); do [ -b {device} ] && break; sleep 0.1; done\n\
+             mkdir -p '{path}'\nmount -o noatime {device} '{path}'\n",
+            path = volume.guest_path
+        );
+    }
+    script
+}
+
 /// The QEMU-facing part, replaceable in tests.
 pub(super) trait Runtime: Send + Sync + 'static {
-    /// Boot `disk` and return once the guest accepts control, within `timeout`.
+    /// Boot `disk` with `volumes` mounted and return once the guest accepts control, within
+    /// `timeout`.
     fn boot(
         &self,
         disk: &Path,
         resources: MachineResources,
         bridge: Option<BridgeAttachment>,
+        volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Whether instances can freeze their running disk (see [`Instance::capture`]).
@@ -172,14 +196,23 @@ impl QemuRuntime {
     }
 }
 
+/// What a launch continues from, besides the disk.
+#[derive(Default)]
+struct Origin {
+    /// The captured view the disk is, kept alive by the machine.
+    pin: Option<Arc<FrozenDisk>>,
+    /// The memory to resume instead of booting.
+    restore: Option<MemoryImage>,
+}
+
 impl QemuRuntime {
     fn launch(
         &self,
         disk: &Path,
-        pin: Option<Arc<FrozenDisk>>,
-        restore: Option<MemoryImage>,
+        Origin { pin, restore }: Origin,
         resources: MachineResources,
         bridge: Option<BridgeAttachment>,
+        volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let guest =
@@ -200,6 +233,7 @@ impl QemuRuntime {
                 bridge: Some(bridge),
                 ..NetworkConfig::default()
             }),
+            volumes: volumes.iter().map(|volume| volume.image.clone()).collect(),
             startup_timeout: timeout,
             shutdown_timeout: SHUTDOWN_TIMEOUT,
         })
@@ -213,7 +247,21 @@ impl QemuRuntime {
                 ),
             });
         }
-        Ok(guest(workspace))
+        let mut instance = guest(workspace);
+        if !volumes.is_empty()
+            && let Err(status) =
+                guest_succeeds(&*instance, &["/bin/sh", "-c", &mount_script(volumes)])
+        {
+            let message = format!("mount volumes: {}", status.message());
+            return Err(match instance.stop() {
+                Ok(()) => failure(message, None),
+                Err(cleanup) => BootFailure {
+                    message: format!("{message}; cleanup failed: {cleanup}"),
+                    retained: Some(instance),
+                },
+            });
+        }
+        Ok(instance)
     }
 }
 
@@ -223,9 +271,10 @@ impl Runtime for QemuRuntime {
         disk: &Path,
         resources: MachineResources,
         bridge: Option<BridgeAttachment>,
+        volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
-        self.launch(disk, None, None, resources, bridge, timeout)
+        self.launch(disk, Origin::default(), resources, bridge, volumes, timeout)
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -240,7 +289,11 @@ impl Runtime for QemuRuntime {
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
-        self.launch(&path, Some(view), None, resources, bridge, timeout)
+        let origin = Origin {
+            pin: Some(view),
+            restore: None,
+        };
+        self.launch(&path, origin, resources, bridge, &[], timeout)
     }
 
     fn memory_checkpoint(&self) -> bool {
@@ -259,7 +312,11 @@ impl Runtime for QemuRuntime {
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
-        self.launch(&path, Some(view), Some(image), resources, None, timeout)
+        let origin = Origin {
+            pin: Some(view),
+            restore: Some(image),
+        };
+        self.launch(&path, origin, resources, None, &[], timeout)
     }
 }
 
@@ -369,8 +426,11 @@ struct Info {
 }
 
 /// What a machine owns. The instance drops before the lease that pins its disk.
+#[derive(Default)]
 struct Resources {
     instance: Option<Box<dyn Instance>>,
+    /// Owned until the machine has stopped; after the instance, which must be gone first.
+    volumes: Vec<VolumeLease>,
     _lease: Option<DiskLease>,
 }
 
@@ -389,6 +449,8 @@ struct Slot {
     /// The guest confirmed its clock after a restore.
     clock_refreshed: AtomicBool,
     info: Mutex<Info>,
+    /// The volume mounts of a running machine, as requested; empty once it has stopped.
+    mounts: Mutex<Vec<wire::Mount>>,
     /// Held for the whole of any blocking operation on the machine.
     resources: Mutex<Resources>,
 }
@@ -414,10 +476,8 @@ impl Slot {
                 state: MachineState::Unspecified,
                 cleanup_failure: String::new(),
             }),
-            resources: Mutex::new(Resources {
-                instance: None,
-                _lease: None,
-            }),
+            mounts: Mutex::default(),
+            resources: Mutex::new(Resources::default()),
         }))
     }
 
@@ -441,7 +501,25 @@ impl Slot {
             state: info.state as i32,
             mac: self.mac.clone(),
             cleanup_failure: info.cleanup_failure.clone(),
+            mounts: self.mounts.lock().unwrap().clone(),
         }
+    }
+
+    /// End the machine's ownership of its volumes. Only after its VM has exited.
+    fn release_volumes(&self, owned: &mut Resources) {
+        owned.volumes.clear();
+        self.mounts.lock().unwrap().clear();
+    }
+
+    /// Checkpoints and clones copy the disk and memory but not volumes, and sharing or
+    /// copying one implicitly would be wrong, so a machine that has one is refused.
+    fn require_no_volumes(&self, action: &str) -> Result<(), Status> {
+        if self.mounts.lock().unwrap().is_empty() {
+            return Ok(());
+        }
+        Err(Status::failed_precondition(format!(
+            "unsupported with volumes: a machine with a mounted volume cannot be {action}"
+        )))
     }
 
     fn require(&self, wanted: MachineState) -> Result<(), Status> {
@@ -586,6 +664,7 @@ struct Registry {
 struct Inner {
     runtime: Box<dyn Runtime>,
     store: SystemDiskStore,
+    volumes: VolumeStore,
     bridges: Vec<String>,
     max_machines: usize,
     registry: Mutex<Registry>,
@@ -605,6 +684,7 @@ impl Service {
     pub(super) fn new(
         runtime: Box<dyn Runtime>,
         store: SystemDiskStore,
+        volumes: VolumeStore,
         bridges: Vec<String>,
         max_machines: usize,
     ) -> io::Result<Self> {
@@ -622,6 +702,7 @@ impl Service {
             inner: Some(Arc::new(Inner {
                 runtime,
                 store,
+                volumes,
                 bridges,
                 max_machines,
                 registry: Mutex::default(),
@@ -644,7 +725,8 @@ fn status_of(error: io::Error) -> Status {
         InvalidInput => Status::invalid_argument(text),
         AlreadyExists => Status::already_exists(text),
         TimedOut => Status::deadline_exceeded(text),
-        WouldBlock | InvalidData => Status::failed_precondition(text),
+        WouldBlock | InvalidData | ResourceBusy => Status::failed_precondition(text),
+        StorageFull => Status::resource_exhausted(text),
         ConnectionAborted | BrokenPipe => Status::unavailable(text),
         _ => Status::internal(text),
     }
@@ -694,6 +776,14 @@ fn chain_digest(store: &SystemDiskStore, id: &str) -> io::Result<String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+fn volume(manifest: &crate::VolumeManifest, mounted: bool) -> wire::Volume {
+    wire::Volume {
+        name: manifest.name.clone(),
+        size_bytes: manifest.bytes,
+        mounted,
+    }
 }
 
 fn disk(store: &SystemDiskStore, id: &str) -> io::Result<wire::Disk> {
@@ -884,6 +974,13 @@ impl Inner {
             "start_timeout_ms",
         )?;
         let bridge = self.bridge(request.network.as_ref())?;
+        check_mount_paths(request.mounts.iter().map(|mount| mount.path.as_str()))
+            .map_err(status_of)?;
+        let mut names: Vec<&str> = request.mounts.iter().map(|m| m.volume.as_str()).collect();
+        names.sort_unstable();
+        if names.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(Status::invalid_argument("a volume is mounted twice"));
+        }
         let slot = Slot::new(
             request.name.clone(),
             request.disk_id.clone(),
@@ -912,12 +1009,36 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
-        match self.runtime.boot(lease.path(), resources, bridge, timeout) {
+        // All or nothing: a lease that fails drops the ones already taken.
+        let mut volumes = Vec::with_capacity(request.mounts.len());
+        for mount in &request.mounts {
+            match self.volumes.lease(&mount.volume) {
+                Ok(volume) => volumes.push(volume),
+                Err(error) => {
+                    discard();
+                    return Err(status_of(error));
+                }
+            }
+        }
+        let attach: Vec<VolumeMount> = volumes
+            .iter()
+            .zip(&request.mounts)
+            .map(|(lease, mount)| VolumeMount {
+                image: lease.path().to_owned(),
+                guest_path: mount.path.clone(),
+            })
+            .collect();
+        match self
+            .runtime
+            .boot(lease.path(), resources, bridge, &attach, timeout)
+        {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    volumes,
                     _lease: Some(lease),
                 };
+                *slot.mounts.lock().unwrap() = request.mounts.clone();
                 slot.set(MachineState::Running, String::new());
                 Ok(slot.machine())
             }
@@ -934,6 +1055,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    volumes,
                     _lease: Some(lease),
                 };
                 slot.set(MachineState::CleanupFailed, message.clone());
@@ -1014,6 +1136,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     _lease: Some(lease),
+                    ..Resources::default()
                 };
                 slot.set(MachineState::Running, String::new());
                 Ok(slot.machine())
@@ -1032,6 +1155,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     _lease: Some(lease),
+                    ..Resources::default()
                 };
                 slot.set(MachineState::CleanupFailed, status.message().to_owned());
                 Err(Status::internal(format!(
@@ -1061,6 +1185,7 @@ impl Inner {
                 )
                 .into());
             }
+            source.require_no_volumes("forked")?;
             if !self.runtime.live_disk_capture() {
                 return Err(Status::failed_precondition(
                     "live disk capture is unavailable on this host",
@@ -1238,6 +1363,7 @@ impl Inner {
                 "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
             ));
         }
+        source.require_no_volumes("snapshotted")?;
         let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
         let directory = self.store.root().join("snapshots").join(&request.name);
         let instance = owned
@@ -1358,6 +1484,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     _lease: Some(lease),
+                    ..Resources::default()
                 };
                 slot.set(MachineState::Running, String::new());
                 let instance = owned.instance.as_deref().expect("just stored");
@@ -1379,6 +1506,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     _lease: Some(lease),
+                    ..Resources::default()
                 };
                 slot.set(MachineState::CleanupFailed, message.clone());
                 Err(Status::internal(format!(
@@ -1442,6 +1570,8 @@ impl Inner {
                     .expect("a running machine has its instance")
                     .shutdown(STOP_TIMEOUT)
                     .map_err(status_of)?;
+                // The VM has exited, so the volumes are no longer written.
+                slot.release_volumes(&mut owned);
                 slot.set(MachineState::Stopped, String::new());
             }
             state => {
@@ -1475,6 +1605,7 @@ impl Inner {
         let sealed = instance.seal(&self.store, &request.disk_id, &slot.disk_id, timeout);
         // A seal that fails before power off leaves the guest running; otherwise it is stopped.
         if sealed.is_ok() || !instance.running() {
+            slot.release_volumes(&mut owned);
             slot.set(MachineState::Stopped, String::new());
         }
         let manifest = sealed.map_err(status_of)?;
@@ -1493,10 +1624,8 @@ impl Inner {
             slot.set(MachineState::CleanupFailed, error.to_string());
             return Ok(slot.machine());
         }
-        *owned = Resources {
-            instance: None,
-            _lease: None,
-        };
+        *owned = Resources::default();
+        slot.mounts.lock().unwrap().clear();
         slot.set(MachineState::Destroyed, String::new());
         let mut registry = self.registry.lock().unwrap();
         registry.destroyed.push_back(slot.id.clone());
@@ -1521,7 +1650,51 @@ impl Machines for Service {
             bridges: inner.bridges.clone(),
             live_disk_capture: inner.runtime.live_disk_capture(),
             memory_checkpoint: inner.checkpoints_available().is_ok(),
+            volumes: true,
+            max_volume_bytes: inner.volumes.limits().max_volume_bytes,
         }))
+    }
+
+    async fn create_volume(
+        &self,
+        request: Request<wire::CreateVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        blocking(move || {
+            let manifest = inner
+                .volumes
+                .create(&request.name, request.size_bytes)
+                .map_err(status_of)?;
+            Ok(volume(&manifest, false))
+        })
+        .await
+    }
+
+    async fn open_volume(
+        &self,
+        request: Request<wire::VolumeRef>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        let name = request.into_inner().name;
+        blocking(move || {
+            let (manifest, mounted) = inner.volumes.open_volume(&name).map_err(status_of)?;
+            Ok(volume(&manifest, mounted))
+        })
+        .await
+    }
+
+    async fn remove_volume(
+        &self,
+        request: Request<wire::VolumeRef>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        let name = request.into_inner().name;
+        blocking(move || {
+            let manifest = inner.volumes.remove(&name).map_err(status_of)?;
+            Ok(volume(&manifest, false))
+        })
+        .await
     }
 
     async fn open_disk(

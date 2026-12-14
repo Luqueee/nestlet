@@ -11,16 +11,20 @@ import {
   type ExecResultSchema,
   type Disk,
   type Machine as WireMachine,
+  type NegotiateResponse,
   type Snapshot as WireSnapshot,
 } from '../generated/machines_pb.js';
 import type {
   ExecOptions,
   ExecResult,
+  HostCapabilities,
   MachineState as State,
   Snapshot,
   SystemDisk,
 } from '../model.js';
 import type { MachineReply, MachinesApi } from './connection.js';
+import { shortMs, type Call } from './call.js';
+import { mounts, volumeApi } from './volumes.js';
 
 export type Rpc = <Request, Response>(
   path: string,
@@ -29,7 +33,6 @@ export type Rpc = <Request, Response>(
   options: { signal: AbortSignal; timeout?: number | undefined },
 ) => Promise<Response>;
 
-const shortMs = 5_000;
 // The host hashes the whole backing chain to resolve a disk, which takes seconds for a real image.
 const openDiskMs = 120_000;
 const startMs = 180_000;
@@ -61,6 +64,18 @@ function disk(value: Disk): SystemDisk {
   });
 }
 
+function capabilities(reply: NegotiateResponse): HostCapabilities {
+  return {
+    systemDisks: reply.systemDisks,
+    bridgeNetwork: reply.bridgeNetwork,
+    bridges: [...reply.bridges],
+    liveDiskCapture: reply.liveDiskCapture,
+    memoryCheckpoint: reply.memoryCheckpoint,
+    volumes: reply.volumes,
+    maxVolumeBytes: reply.maxVolumeBytes,
+  };
+}
+
 function snapshot(value: WireSnapshot): Snapshot {
   if (!value.name || !value.sourceMachineId || !value.containsMemory)
     throw new Error('Invalid Nestlet snapshot');
@@ -83,7 +98,12 @@ function machine(value: WireMachine, id?: string): MachineReply {
   const state = states.get(value.state);
   if (!value.machineId || (id !== undefined && value.machineId !== id) || !state)
     throw new Error('Invalid Nestlet machine');
-  return { id: value.machineId, state, ...(value.name ? { name: value.name } : {}) };
+  return {
+    id: value.machineId,
+    state,
+    mounts: mounts(value.mounts),
+    ...(value.name ? { name: value.name } : {}),
+  };
 }
 
 function unary<I extends DescMessage, O extends DescMessage>(
@@ -144,13 +164,6 @@ function execResult(reply: MessageShape<typeof ExecResultSchema>): ExecResult {
   };
 }
 
-type Call = <I extends DescMessage, O extends DescMessage>(
-  m: DescMethodUnary<I, O>,
-  request: MessageInitShape<I>,
-  signal: AbortSignal,
-  timeout: number,
-) => Promise<MessageShape<O>>;
-
 function snapshotApi(
   call: Call,
 ): Pick<MachinesApi, 'snapshot' | 'openSnapshot' | 'removeSnapshot' | 'restore'> {
@@ -188,20 +201,14 @@ export function machinesApi(rpc: Rpc): MachinesApi {
   ) => unary(rpc, m, request, { signal, timeout });
   return {
     async negotiate(signal) {
-      const reply = await call(method.negotiate, {}, signal, shortMs);
-      return {
-        systemDisks: reply.systemDisks,
-        bridgeNetwork: reply.bridgeNetwork,
-        bridges: [...reply.bridges],
-        liveDiskCapture: reply.liveDiskCapture,
-        memoryCheckpoint: reply.memoryCheckpoint,
-      };
+      return capabilities(await call(method.negotiate, {}, signal, shortMs));
     },
     async openDisk(id, signal) {
       return disk(await call(method.openDisk, { diskId: id }, signal, openDiskMs));
     },
     async start(request, signal) {
-      return machine(await call(method.start, networked(request), signal, startMs));
+      const wire = { ...networked(request), mounts: request.mounts.map((m) => ({ ...m })) };
+      return machine(await call(method.start, wire, signal, startMs));
     },
     async inspect(id, signal) {
       return machine(await call(method.inspect, ref(id), signal, shortMs), id);
@@ -218,6 +225,7 @@ export function machinesApi(rpc: Rpc): MachinesApi {
       return machine(await call(method.fork, networked(request), signal, forkMs));
     },
     ...snapshotApi(call),
+    ...volumeApi(call),
     async seal(id, diskId, signal) {
       return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));
     },

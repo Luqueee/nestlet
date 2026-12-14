@@ -687,6 +687,7 @@ fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceCon
         system_disk: fixture.0.join("base"),
         disk_root: fixture.0.clone(),
         network: None,
+        volumes: Vec::new(),
         startup_timeout: Duration::from_secs(2),
         shutdown_timeout: Duration::from_secs(2),
     }

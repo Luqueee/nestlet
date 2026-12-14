@@ -91,7 +91,24 @@ Snapshot and restore need `negotiate().memoryCheckpoint`; without it, or with a 
 
 `snapshot` needs a guest agent that can resume a control session after a restore. A system disk sealed with an older agent is refused at snapshot time with `failed-precondition`, before the machine is paused; rebuild the disk with a current agent.
 
-This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore and destroy. It has no volumes, images, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+### Volumes
+
+```ts
+const volume = await client.machines.createVolume('data', 64 * 1024 * 1024); // bytes, number or bigint
+await using machine = await client.machines
+  .builder()
+  .system(disk)
+  .cpus(2)
+  .memoryMiB(1024)
+  .mount(volume, '/data') // a Volume or its name; repeatable
+  .start();
+machine.mounts; // [{ volume: 'data', path: '/data' }]; [] once it has stopped
+await client.machines.removeVolume(volume); // after the machine is stopped or destroyed
+```
+
+A volume is a durable named ext4 disk, created empty and scoped to the host. Its name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `sizeBytes: bigint`, `mounted`), not tied to a client: the host resolves it by name. A running machine owns each volume it mounts exclusively; starting another machine with it, or removing it, rejects with `kind: 'volume-in-use'`. Data written and synced survives the machine and is there when the volume is mounted again. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names, sizes and paths reject with `MachineConfigError` before any request. Snapshot and fork of a machine with mounts reject with `kind: 'unsupported-with-volumes'` and leave it running. A size above `negotiate().maxVolumeBytes` or the host quota gives `resource-exhausted`, a taken name `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
+
+This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes and destroy. It has no images, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## Source layout
 

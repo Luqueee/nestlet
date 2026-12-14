@@ -100,6 +100,9 @@ pub struct SystemWorkspaceConfig {
     pub restore: Option<crate::MemoryImage>,
     /// None leaves the guest disconnected.
     pub network: Option<NetworkConfig>,
+    /// Raw data volume files, attached writable after the system disk in this order. The
+    /// caller owns them and keeps them exclusively locked while the machine lives.
+    pub volumes: Vec<PathBuf>,
     /// Deadline for preparation and readiness.
     pub startup_timeout: Duration,
     /// Deadline for process termination and each cleanup attempt.
@@ -616,12 +619,18 @@ impl Workspace {
             platform: Platform::LINUX_X86_64,
             initialize_dns: None,
         };
-        let disks = [DiskAttach {
+        let mut disks = vec![DiskAttach {
             path: &overlay,
             role: DiskRole::Root,
             format,
             read_only: false,
         }];
+        disks.extend(config.volumes.iter().map(|path| DiskAttach {
+            path,
+            role: DiskRole::Volume,
+            format: DiskFormat::Raw,
+            read_only: false,
+        }));
         let spec = MachineSpec {
             platform: Platform::LINUX_X86_64,
             resources: config.resources,

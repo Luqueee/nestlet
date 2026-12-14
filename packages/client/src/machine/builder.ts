@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import type { Machine, MachineBuilder, NetworkPlan, SystemDisk } from '../model.js';
+import type { Machine, MachineBuilder, MachineMount, NetworkPlan, SystemDisk } from '../model.js';
 import { MachineConfigError, replayed } from './errors.js';
 import type { MachineReply } from '../rpc/connection.js';
 import type { Transport } from './machine.js';
+import { addMount } from './volume.js';
 
 const u32 = 0xffff_ffff;
 
@@ -12,6 +13,7 @@ interface Spec {
   readonly cpus?: number;
   readonly memoryMiB?: number;
   readonly network?: NetworkPlan;
+  readonly mounts?: readonly MachineMount[];
 }
 
 export function positive(field: string, value: unknown): number {
@@ -42,6 +44,7 @@ export function builder(
     cpus: (count) => next({ cpus: positive('cpus', count) }),
     memoryMiB: (mebibytes) => next({ memoryMiB: positive('memoryMiB', mebibytes) }),
     network: (plan: NetworkPlan) => next({ network: networkPlan(plan) }),
+    mount: (volume, path) => next({ mounts: addMount(spec.mounts ?? [], volume, path) }),
     async start() {
       if (spec.system === undefined) throw new MachineConfigError('system', 'is required');
       if (spec.cpus === undefined) throw new MachineConfigError('cpus', 'is required');
@@ -53,6 +56,7 @@ export function builder(
         cpus: spec.cpus,
         memoryMiB: spec.memoryMiB,
         ...(spec.network ? { bridge: spec.network.bridge } : {}),
+        mounts: spec.mounts ?? [],
       };
       await ready();
       return adopt(

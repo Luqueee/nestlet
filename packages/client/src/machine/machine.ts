@@ -2,13 +2,14 @@ import type {
   ExecOptions,
   ForkOptions,
   Machine,
+  MachineMount,
   MachineState,
   RestoreReport,
   Snapshot,
   SnapshotOptions,
   SystemDisk,
 } from '../model.js';
-import type { MachinesApi } from '../rpc/connection.js';
+import type { MachineReply, MachinesApi } from '../rpc/connection.js';
 import { MachineConfigError, mapped } from './errors.js';
 
 const u32 = 0xffff_ffff;
@@ -60,7 +61,7 @@ async function seal(
   { machines, signal }: Transport,
   id: string,
   diskId: string,
-): Promise<{ disk: SystemDisk; state?: MachineState }> {
+): Promise<{ disk: SystemDisk; state?: MachineState; mounts?: readonly MachineMount[] }> {
   if (typeof diskId !== 'string' || !diskId)
     throw new MachineConfigError('diskId', 'must be a non-empty string');
   const disk = await mapped('seal', async () => (await machines()).seal(id, diskId, signal));
@@ -68,24 +69,21 @@ async function seal(
   const refreshed = await machines()
     .then((api) => api.inspect(id, signal))
     .catch(() => undefined);
-  return { disk, ...(refreshed ? { state: refreshed.state } : {}) };
+  return { disk, ...(refreshed ? { state: refreshed.state, mounts: refreshed.mounts } : {}) };
 }
 
 /** Destroys at most once at a time; a failure allows another attempt. */
-function destroyer(transport: Transport, id: string, done: (state: MachineState) => void) {
+function destroyer(transport: Transport, id: string, done: (reply: MachineReply) => void) {
   let pending: Promise<void> | undefined;
   return () => {
     // Not the client's closing signal: closing the client is when machines get destroyed.
     const uncancelled = new AbortController().signal;
     pending ??= mapped('destroy', async () =>
       (await transport.machines()).destroy(id, uncancelled),
-    ).then(
-      (reply) => done(reply.state),
-      (error: unknown) => {
-        pending = undefined;
-        throw error;
-      },
-    );
+    ).then(done, (error: unknown) => {
+      pending = undefined;
+      throw error;
+    });
     return pending;
   };
 }
@@ -102,7 +100,7 @@ const report = (restored: RestoreReport | undefined) =>
 
 export function machineHandle(
   transport: Transport,
-  initial: { id: string; state: MachineState; name?: string; restored?: RestoreReport },
+  initial: MachineReply & { restored?: RestoreReport },
   onDestroyed: (machine: Machine) => void,
   ops: {
     readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
@@ -115,10 +113,10 @@ export function machineHandle(
 ): Machine {
   const { signal } = transport;
   const { id } = initial;
-  let state = initial.state;
+  let { state, mounts } = initial;
   const api = () => transport.machines();
   const destroyOnce = destroyer(transport, id, (done) => {
-    state = done;
+    ({ state, mounts } = done);
     if (state === 'destroyed') onDestroyed(result);
   });
   const result: Machine = {
@@ -127,9 +125,12 @@ export function machineHandle(
     get state() {
       return state;
     },
+    get mounts() {
+      return mounts;
+    },
     exec: (value, options) => exec(transport, id, value, options),
     async stop() {
-      state = (await mapped('stop', async () => (await api()).stop(id, signal))).state;
+      ({ state, mounts } = await mapped('stop', async () => (await api()).stop(id, signal)));
     },
     fork: (options) => ops.fork(result, options),
     snapshot: (name, options) => ops.snapshot(result, name, options),
@@ -137,6 +138,7 @@ export function machineHandle(
     async seal(diskId) {
       const sealed = await seal(transport, id, diskId);
       state = sealed.state ?? state;
+      mounts = sealed.mounts ?? mounts;
       return sealed.disk;
     },
     destroy: () => (state === 'destroyed' ? Promise.resolve() : destroyOnce()),

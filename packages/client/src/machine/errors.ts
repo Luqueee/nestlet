@@ -26,7 +26,14 @@ export type MachineFailureKind =
   | 'deadline-exceeded'
   | 'unavailable'
   | 'incompatible-snapshot'
+  | 'volume-in-use'
+  | 'unsupported-with-volumes'
   | 'internal';
+
+/** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
+type Refinement =
+  | { readonly kind: 'incompatible-snapshot'; readonly property: string }
+  | { readonly kind: 'volume-in-use' | 'unsupported-with-volumes' };
 
 const kinds = new Map<number, MachineFailureKind>([
   [3, 'invalid-argument'],
@@ -48,17 +55,19 @@ export class MachineError extends Error {
   constructor(
     readonly operation: string,
     readonly code: number,
-    property?: string,
+    refined?: Refinement,
   ) {
-    const kind = property === undefined ? (kinds.get(code) ?? 'internal') : 'incompatible-snapshot';
+    const kind = refined?.kind ?? kinds.get(code) ?? 'internal';
     super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
     this.kind = kind;
-    if (property !== undefined) this.property = property;
+    if (refined && 'property' in refined) this.property = refined.property;
   }
 }
 
 // The only host text that is interpreted, and only the captured property name leaves.
 const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
+const inUse = /^volume in use\b/;
+const unsupportedWithVolumes = /^unsupported with volumes\b/;
 
 const unimplemented = 12;
 
@@ -72,12 +81,29 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
-    const property =
-      operation === 'restore' && error.code === failedPrecondition
-        ? incompatible.exec(error.detail)?.[1]
-        : undefined;
-    throw new MachineError(operation, error.code, property);
+    throw new MachineError(operation, error.code, refine(operation, error));
   }
+}
+
+// The operations whose FAILED_PRECONDITION text names a volume refusal.
+const volumeRefusals = new Map<
+  string,
+  readonly [RegExp, 'volume-in-use' | 'unsupported-with-volumes']
+>([
+  ['start', [inUse, 'volume-in-use']],
+  ['removeVolume', [inUse, 'volume-in-use']],
+  ['snapshot', [unsupportedWithVolumes, 'unsupported-with-volumes']],
+  ['fork', [unsupportedWithVolumes, 'unsupported-with-volumes']],
+]);
+
+function refine(operation: string, error: HostRpcError): Refinement | undefined {
+  if (error.code !== failedPrecondition) return undefined;
+  if (operation === 'restore') {
+    const property = incompatible.exec(error.detail)?.[1];
+    return property === undefined ? undefined : { kind: 'incompatible-snapshot', property };
+  }
+  const refusal = volumeRefusals.get(operation);
+  return refusal?.[0].test(error.detail) ? { kind: refusal[1] } : undefined;
 }
 
 /** Runs `send` once more after a lost connection; the same request id makes the retry a replay. */

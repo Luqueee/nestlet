@@ -60,14 +60,14 @@ function entry(method, handler, record) {
   return { definition, implementation };
 }
 
-const wire = (/** @type {string} */ id, /** @type {MachineState} */ state, name = '') => ({
+export const wire = (/** @type {string} */ id, /** @type {MachineState} */ state, name = '') => ({
   machineId: id,
   name,
   diskId: 'base',
   state,
 });
 
-const stored = (/** @type {string} */ name, source = 'm-1') => ({
+export const stored = (/** @type {string} */ name, source = 'm-1') => ({
   name,
   sourceMachineId: source,
   diskId: 'base',
@@ -81,6 +81,13 @@ const stored = (/** @type {string} */ name, source = 'm-1') => ({
   containsMemory: true,
 });
 
+export const mib = 1n << 20n;
+export const volumeReply = (/** @type {string} */ name, size = 64n * mib, mounted = false) => ({
+  name,
+  sizeBytes: size,
+  mounted,
+});
+
 /** @type {Handlers} */
 const defaults = {
   negotiate: () => ({
@@ -89,7 +96,12 @@ const defaults = {
     bridges: ['br0'],
     liveDiskCapture: true,
     memoryCheckpoint: true,
+    volumes: true,
+    maxVolumeBytes: 1024n * mib,
   }),
+  createVolume: (r) => volumeReply(r.name, r.sizeBytes),
+  openVolume: (r) => volumeReply(r.name),
+  removeVolume: (r) => volumeReply(r.name),
   openDisk: (r) => ({ diskId: r.diskId, parentId: 'root', digest: 'ab12' }),
   start: (r) => wire('m-1', MachineState.RUNNING, r.name),
   inspect: (r) => wire(r.machineId, MachineState.STOPPED),
@@ -143,6 +155,13 @@ function serve(h, requests, order) {
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
+    CreateVolume: entry(Machines.method.createVolume, h.createVolume, (r) =>
+      requests.createVolume.push(r),
+    ),
+    OpenVolume: entry(Machines.method.openVolume, h.openVolume, (r) => requests.openVolume.push(r)),
+    RemoveVolume: entry(Machines.method.removeVolume, h.removeVolume, (r) =>
+      requests.removeVolume.push(r),
+    ),
   };
   const server = new Server();
   server.addService(
@@ -174,6 +193,9 @@ export async function fakeHost(handlers = {}) {
     stop: [],
     seal: [],
     destroy: [],
+    createVolume: [],
+    openVolume: [],
+    removeVolume: [],
   };
   /** @type {string[]} */
   const order = [];

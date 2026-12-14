@@ -4,6 +4,7 @@ import { builder } from './builder.js';
 import { owned } from './fork.js';
 import { MachineConfigError, mapped } from './errors.js';
 import { restorer, snapshotOps } from './snapshot.js';
+import { volumeOps } from './volume.js';
 
 export { MachineConfigError, MachineError, UnsupportedHostError } from './errors.js';
 export type { MachineFailureKind } from './errors.js';
@@ -40,6 +41,7 @@ export function machineClient(
       },
       fork,
       ...snapshots,
+      ...volumeOps(transport, negotiate),
       restore: restorer(transport, negotiate, adopt),
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))

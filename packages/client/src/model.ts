@@ -97,6 +97,25 @@ export interface HostCapabilities {
   readonly liveDiskCapture: boolean;
   /** A running machine can be snapshotted and restored, memory included. */
   readonly memoryCheckpoint: boolean;
+  /** Volumes can be created and mounted. */
+  readonly volumes: boolean;
+  /** Largest single volume; zero when volumes are unavailable. */
+  readonly maxVolumeBytes: bigint;
+}
+
+/** A durable host-scoped data disk (ext4), mounted by at most one running machine at a time. */
+export interface Volume {
+  readonly kind: 'volume';
+  /** 1-64 of `[A-Za-z0-9_.-]`, not starting with a dot. */
+  readonly name: string;
+  readonly sizeBytes: bigint;
+  /** Owned by a running machine when the host last reported it. */
+  readonly mounted: boolean;
+}
+
+export interface MachineMount {
+  readonly volume: string;
+  readonly path: string;
 }
 
 /**
@@ -161,6 +180,12 @@ export interface MachineBuilder {
   cpus(count: number): MachineBuilder;
   memoryMiB(mebibytes: number): MachineBuilder;
   network(plan: NetworkPlan): MachineBuilder;
+  /**
+   * Mounts a volume, or the volume the host knows by that name, at an absolute normalized guest
+   * path of at most 255 characters from `[A-Za-z0-9_./-]`, not `/`. Repeatable; no two mounts
+   * of one machine may be equal or nested.
+   */
+  mount(volume: Volume | string, path: string): MachineBuilder;
   /** Retries once after a lost connection; the host replays the original machine. */
   start(): Promise<Machine>;
 }
@@ -201,6 +226,8 @@ export interface Machine extends AsyncDisposable {
   readonly name?: string;
   /** The last state the host reported. */
   readonly state: MachineState;
+  /** The volumes mounted while it runs; empty once it has stopped. */
+  readonly mounts: readonly MachineMount[];
   /** A string runs through the guest shell. A nonzero exit resolves; transport failures reject. */
   exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
   stop(): Promise<void>;
@@ -239,4 +266,9 @@ export interface MachineClient {
    * network. Never cold boots. Retries once after a lost connection with the same request id.
    */
   restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine>;
+  /** Needs `negotiate().volumes`. Not retried after a lost connection. */
+  createVolume(name: string, sizeBytes: number | bigint): Promise<Volume>;
+  openVolume(name: string): Promise<Volume>;
+  /** Deletes the volume's data. Resolves with the removed volume. */
+  removeVolume(volume: Volume | string): Promise<Volume>;
 }

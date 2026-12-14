@@ -53,6 +53,10 @@ struct System {
     bridges: Vec<String>,
     #[serde(default = "default_max_machines")]
     max_machines: usize,
+    /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
+    max_volume_bytes: Option<u64>,
+    /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
+    volume_quota_bytes: Option<u64>,
 }
 
 fn default_max_machines() -> usize {
@@ -160,7 +164,21 @@ impl System {
         )
         .with_firmware(firmware);
         let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned());
-        machines::Service::new(Box::new(runtime), store, self.bridges, self.max_machines)
+        let defaults = crate::VolumeLimits::default();
+        let volumes = crate::VolumeStore::open(
+            store.root(),
+            crate::VolumeLimits {
+                max_volume_bytes: self.max_volume_bytes.unwrap_or(defaults.max_volume_bytes),
+                total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
+            },
+        )?;
+        machines::Service::new(
+            Box::new(runtime),
+            store,
+            volumes,
+            self.bridges,
+            self.max_machines,
+        )
     }
 }
 

@@ -13,6 +13,7 @@ mod readiness;
 mod resources;
 mod run;
 mod system_disks;
+mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
@@ -43,6 +44,7 @@ pub use process::{
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
+pub use volumes::{VolumeLease, VolumeLimits, VolumeManifest, VolumeStore};
 
 #[cfg(test)]
 #[path = "../tests/unit/resources.rs"]

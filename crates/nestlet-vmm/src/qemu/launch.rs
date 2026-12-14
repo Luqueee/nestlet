@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 
 use super::QemuMachine;
 use crate::diagnostics::Diagnostics;
-use crate::{Boot, DiskFormat, MachineSpec};
+use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
@@ -92,7 +92,29 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
             ",server=on,wait=off",
         ));
     }
+    let mut volumes = 0;
     for (index, disk) in spec.disks.iter().enumerate() {
+        if disk.role == DiskRole::Volume {
+            if disk.format != DiskFormat::Raw || disk.read_only {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "volumes are writable raw disks",
+                ));
+            }
+            command
+                .arg("-drive")
+                .arg(path_option(
+                    "if=none,format=raw,file=",
+                    disk.path,
+                    &format!(",id=nstvol{volumes}"),
+                ))
+                .args([
+                    "-device",
+                    &format!("virtio-blk-pci,drive=nstvol{volumes},serial=nstvol{volumes}"),
+                ]);
+            volumes += 1;
+            continue;
+        }
         // The root disk of a system machine is named so a live capture can address it.
         let name = if index == 0 && matches!(spec.boot, Boot::SystemDisk(_)) {
             ",id=system"
