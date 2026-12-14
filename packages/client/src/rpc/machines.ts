@@ -227,6 +227,11 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     async stop(id, signal) {
       return machine(await call(method.stop, ref(id), signal, stopMs), id);
     },
+    async restart(id, startTimeoutMs, signal) {
+      const timeout = Math.max(startMs, startTimeoutMs + graceMs);
+      const request = { machineId: id, startTimeoutMs };
+      return machine(await call(method.restart, request, signal, timeout), id);
+    },
     async fork(request, signal) {
       return machine(await call(method.fork, networked(request), signal, forkMs));
     },

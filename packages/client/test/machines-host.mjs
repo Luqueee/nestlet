@@ -126,6 +126,7 @@ const defaults = {
     sharedIdentity: ['machine-id', 'boot-id'],
   }),
   stop: (r) => wire(r.machineId, MachineState.STOPPED),
+  restart: (r) => wire(r.machineId, MachineState.RUNNING),
   seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
 };
@@ -162,6 +163,7 @@ function serve(h, requests, order, extra) {
       requests.restore.push(r);
     }),
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
+    Restart: entry(Machines.method.restart, h.restart, (r) => requests.restart.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
     CreateVolume: entry(Machines.method.createVolume, h.createVolume, (r) =>
@@ -173,15 +175,14 @@ function serve(h, requests, order, extra) {
     ),
   };
   const server = new Server();
+  /** @param {'definition' | 'implementation'} key @param {Record<string, object>} more */
+  const merged = (key, more) => ({
+    ...Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item[key]])),
+    ...more,
+  });
   server.addService(
-    {
-      ...Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.definition])),
-      ...extra.definitions,
-    },
-    {
-      ...Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.implementation])),
-      ...extra.implementations,
-    },
+    merged('definition', extra.definitions),
+    merged('implementation', extra.implementations),
   );
   return server;
 }
@@ -207,6 +208,7 @@ export async function fakeHost(handlers = {}, extra = { definitions: {}, impleme
     removeSnapshot: [],
     restore: [],
     stop: [],
+    restart: [],
     seal: [],
     destroy: [],
     createVolume: [],

@@ -4,16 +4,19 @@
     "src/host/index.ts",
     "src/image-model.ts",
     "src/machine/index.ts",
-    "src/model.ts"
+    "src/model.ts",
+    "src/restart-model.ts"
   ],
   "src/entry.ts": [
     "src/image-model.ts",
     "src/index.ts",
     "src/machine/index.ts",
     "src/model.ts",
+    "src/restart-model.ts",
     "node:path"
   ],
-  "src/model.ts": ["src/image-model.ts"],
+  "src/model.ts": ["src/image-model.ts", "src/restart-model.ts"],
+  "src/restart-model.ts": [],
   "src/client/index.ts": [
     "src/machine/index.ts",
     "src/model.ts",
@@ -122,7 +125,12 @@
     "src/rpc/connection.ts",
     "node:crypto"
   ],
-  "src/machine/machine.ts": ["src/machine/errors.ts", "src/model.ts", "src/rpc/connection.ts"],
+  "src/machine/machine.ts": [
+    "src/machine/errors.ts",
+    "src/model.ts",
+    "src/restart-model.ts",
+    "src/rpc/connection.ts"
+  ],
   "src/machine/errors.ts": ["src/rpc/connection.ts"],
   "src/machine/size.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/machine/network.ts": ["src/machine/errors.ts", "src/model.ts"],

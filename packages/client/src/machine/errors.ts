@@ -29,6 +29,7 @@ export type MachineFailureKind =
   | 'volume-in-use'
   | 'unsupported-with-volumes'
   | 'unsupported-for-image-machines'
+  | 'restart-unsupported'
   | 'image-verification-failed'
   | 'image-in-use'
   | 'internal';
@@ -38,6 +39,7 @@ type Refusal =
   | 'volume-in-use'
   | 'unsupported-with-volumes'
   | 'unsupported-for-image-machines'
+  | 'restart-unsupported'
   | 'image-in-use'
   | 'image-verification-failed';
 type Refinement =
@@ -78,6 +80,7 @@ const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
 const inUse = /^volume in use\b/;
 const unsupportedWithVolumes = /^unsupported with volumes\b/;
 const unsupportedForImageMachines = /^unsupported for image machines\b/;
+const restartRefused = /^a machine that had a network or a volume cannot restart/;
 const imageInUse = /^image in use\b/;
 const verificationFailed = /^image verification failed:/;
 
@@ -112,6 +115,7 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['seal', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
   ['fork', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
   ['snapshot', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['restart', failedPrecondition, restartRefused, 'restart-unsupported'],
   ['removeImage', failedPrecondition, imageInUse, 'image-in-use'],
   ['loadImage', invalidArgument, verificationFailed, 'image-verification-failed'],
 ];

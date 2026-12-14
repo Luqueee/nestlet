@@ -9,6 +9,7 @@ import type {
   SnapshotOptions,
   SystemDisk,
 } from '../model.js';
+import type { RestartOptions } from '../restart-model.js';
 import type { MachineReply, MachinesApi } from '../rpc/connection.js';
 import { MachineConfigError, mapped } from './errors.js';
 
@@ -72,6 +73,18 @@ async function seal(
   return { disk, ...(refreshed ? { state: refreshed.state, mounts: refreshed.mounts } : {}) };
 }
 
+async function restart(
+  { machines, signal }: Transport,
+  id: string,
+  options: RestartOptions = {},
+  done: (reply: MachineReply) => void,
+) {
+  // Zero selects the host default.
+  const timeout = bound('startTimeoutMs', options.startTimeoutMs) ?? 0;
+  const cancel = options.signal ? AbortSignal.any([signal, options.signal]) : signal;
+  done(await mapped('restart', async () => (await machines()).restart(id, timeout, cancel)));
+}
+
 /** Destroys at most once at a time; a failure allows another attempt. */
 function destroyer(transport: Transport, id: string, done: (reply: MachineReply) => void) {
   let pending: Promise<void> | undefined;
@@ -111,10 +124,8 @@ export function machineHandle(
     ) => Promise<Snapshot>;
   },
 ): Machine {
-  const { signal } = transport;
   const { id } = initial;
   let { state, mounts } = initial;
-  const api = () => transport.machines();
   const destroyOnce = destroyer(transport, id, (done) => {
     ({ state, mounts } = done);
     if (state === 'destroyed') onDestroyed(result);
@@ -131,8 +142,11 @@ export function machineHandle(
     },
     exec: (value, options) => exec(transport, id, value, options),
     async stop() {
-      ({ state, mounts } = await mapped('stop', async () => (await api()).stop(id, signal)));
+      ({ state, mounts } = await mapped('stop', async () =>
+        (await transport.machines()).stop(id, transport.signal),
+      ));
     },
+    restart: (options) => restart(transport, id, options, (done) => ({ state, mounts } = done)),
     fork: (options) => ops.fork(result, options),
     snapshot: (name, options) => ops.snapshot(result, name, options),
     ...report(initial.restored),

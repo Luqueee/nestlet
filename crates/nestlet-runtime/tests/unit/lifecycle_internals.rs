@@ -52,6 +52,7 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -93,6 +94,7 @@ fn stop_retries_after_replaced_directory_is_restored() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
 
     assert!(workspace.stop().is_err());
@@ -208,6 +210,7 @@ fn transition_in_caller_context() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
@@ -254,6 +257,7 @@ fn control_deadline_consumes_readiness_only_channel() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     let error = workspace
         .enable_control(Duration::from_millis(100))

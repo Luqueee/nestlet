@@ -166,6 +166,11 @@ pub(super) trait Instance: Send {
     fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint>;
     /// After `shutdown`, keep the final disk as a view.
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>>;
+    /// Whether a stopped instance can boot its disks again.
+    fn restartable(&self) -> bool;
+    /// After `shutdown`, cold-boot the retained disks and return once the guest accepts
+    /// control. On failure the new VM is gone again and the disks are still retained.
+    fn restart(&mut self, timeout: Duration) -> io::Result<()>;
     /// Release everything; idempotent once it has succeeded.
     fn stop(&mut self) -> io::Result<()>;
     fn running(&mut self) -> bool;
@@ -472,6 +477,14 @@ impl Instance for Guest {
 
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>> {
         self.0.freeze_stopped_disk(&self.1)
+    }
+
+    fn restartable(&self) -> bool {
+        self.0.can_restart()
+    }
+
+    fn restart(&mut self, timeout: Duration) -> io::Result<()> {
+        self.0.restart(timeout)
     }
 
     fn stop(&mut self) -> io::Result<()> {
@@ -1802,6 +1815,40 @@ impl Inner {
         disk(&self.store, &manifest.id).map_err(status_of)
     }
 
+    fn restart(&self, request: wire::RestartRequest) -> Result<wire::Machine, Status> {
+        let timeout = bounded(
+            request.start_timeout_ms,
+            DEFAULT_START,
+            MAX_START,
+            "start_timeout_ms",
+        )?;
+        let slot = self.slot(&request.machine_id)?;
+        let mut owned = slot.resources.lock().unwrap();
+        slot.require(MachineState::Stopped)?;
+        let instance = owned
+            .instance
+            .as_mut()
+            .expect("a stopped machine keeps its instance");
+        if !instance.restartable() {
+            return Err(Status::failed_precondition(
+                "a machine that had a network or a volume cannot restart",
+            ));
+        }
+        match instance.restart(timeout) {
+            Ok(()) => {
+                slot.set(MachineState::Running, String::new());
+                Ok(slot.machine())
+            }
+            Err(error) => {
+                // The disks are retained unless the new VM could not be terminated.
+                if instance.running() {
+                    slot.set(MachineState::CleanupFailed, error.to_string());
+                }
+                Err(status_of(error))
+            }
+        }
+    }
+
     fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
         let slot = self.slot(id)?;
         let mut owned = slot.resources.lock().unwrap();
@@ -2130,6 +2177,14 @@ impl Machines for Service {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.seal(request)).await
+    }
+
+    async fn restart(
+        &self,
+        request: Request<wire::RestartRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.restart(request.into_inner())).await
     }
 
     async fn destroy(

@@ -50,6 +50,7 @@ export interface MachinesApi {
     signal: AbortSignal,
   ): Promise<ExecResult>;
   stop(id: string, signal: AbortSignal): Promise<MachineReply>;
+  restart(id: string, startTimeoutMs: number, signal: AbortSignal): Promise<MachineReply>;
   fork(
     request: {
       readonly requestId: string;

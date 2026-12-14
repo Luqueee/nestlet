@@ -210,6 +210,26 @@ pub struct Workspace {
     proxy: Option<ProxyConfig>,
     platform: Platform,
     initialize_dns: Option<Ipv4Addr>,
+    /// How to boot the same disks again; `None` for a guest that cannot restart.
+    plan: Option<Plan>,
+}
+
+/// What a cold boot of an existing instance needs besides its retained disks.
+#[derive(Debug, Clone)]
+struct Plan {
+    resources: MachineResources,
+    boot: PlanBoot,
+    volumes: Vec<PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+enum PlanBoot {
+    Direct {
+        kernel: PathBuf,
+        initramfs: PathBuf,
+        cmdline: String,
+    },
+    System,
 }
 
 impl Workspace {
@@ -345,6 +365,15 @@ impl Workspace {
             proxy: config.proxy,
             platform: config.platform,
             initialize_dns: resolver,
+            plan: (config.network.is_none() && input_disk.is_none()).then(|| Plan {
+                resources: config.resources,
+                boot: PlanBoot::Direct {
+                    kernel: config.kernel.clone(),
+                    initramfs: config.initramfs.clone(),
+                    cmdline: cmdline.clone(),
+                },
+                volumes: Vec::new(),
+            }),
         };
         let resources = workspace.resources.as_ref().unwrap();
         let root = resources.overlay_path();
@@ -502,6 +531,7 @@ impl Workspace {
             proxy: None,
             platform: Platform::MACOS_AARCH64,
             initialize_dns: None,
+            plan: None,
         };
         let hardware_model = bundle.hardware_model();
         let disks = [DiskAttach {
@@ -618,6 +648,12 @@ impl Workspace {
             proxy: None,
             platform: Platform::LINUX_X86_64,
             initialize_dns: None,
+            // A NIC or a volume belongs to the running machine, not to the retained disks.
+            plan: (config.network.is_none() && config.volumes.is_empty()).then(|| Plan {
+                resources: config.resources,
+                boot: PlanBoot::System,
+                volumes: Vec::new(),
+            }),
         };
         let mut disks = vec![DiskAttach {
             path: &overlay,
@@ -848,6 +884,124 @@ impl Workspace {
         crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())
     }
 
+    /// Whether [`Self::restart`] can boot this instance's retained disks again.
+    pub fn can_restart(&self) -> bool {
+        self.plan.is_some() && !self.cleaned && self.cleanup.is_none()
+    }
+
+    /// Cold-boot the retained disks of a gracefully stopped machine and wait for guest
+    /// control, within `timeout`. Memory and processes do not survive; the disk does.
+    ///
+    /// On failure the new VM is terminated again and the disks stay retained, so the call
+    /// may be repeated; an error from that termination is reported in the message and
+    /// [`Self::is_running`] then tells whether a VM is left.
+    pub fn restart(&mut self, timeout: Duration) -> io::Result<()> {
+        let plan = match &self.plan {
+            Some(plan) if self.can_restart() && self.machine_stopped => plan.clone(),
+            _ => {
+                return Err(io::Error::other(
+                    "only a gracefully stopped machine that has no network can restart",
+                ));
+            }
+        };
+        if let Some(worker) = self.guest_control.as_mut() {
+            worker.stop(self.timeout)?;
+            if !worker.is_finished() {
+                return Err(io::Error::other("the old control worker did not finish"));
+            }
+            self.guest_control = None;
+        }
+        let resources = self
+            .resources
+            .as_ref()
+            .ok_or_else(|| io::Error::other("resources are gone"))?;
+        let top = resources.current_top();
+        let data = resources.workspace_overlay().map(Path::to_owned);
+        let vars = resources.firmware_vars().map(Path::to_owned);
+        let socket = resources.socket_path();
+        let format = self.backend.disks().overlay_format();
+        let mut disks = vec![DiskAttach {
+            path: &top,
+            role: DiskRole::Root,
+            format,
+            read_only: false,
+        }];
+        if let Some(path) = &data {
+            disks.push(DiskAttach {
+                path,
+                role: DiskRole::Workspace,
+                format,
+                read_only: false,
+            });
+        }
+        disks.extend(plan.volumes.iter().map(|path| DiskAttach {
+            path,
+            role: DiskRole::Volume,
+            format: DiskFormat::Raw,
+            read_only: false,
+        }));
+        let code = self
+            .backend
+            .firmware()
+            .map(|firmware| firmware.code.clone());
+        let boot = match &plan.boot {
+            PlanBoot::Direct {
+                kernel,
+                initramfs,
+                cmdline,
+            } => Boot::Direct(DirectBoot {
+                kernel,
+                initramfs,
+                cmdline,
+            }),
+            PlanBoot::System => Boot::SystemDisk(SystemDiskBoot {
+                code: code
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("the backend lost its firmware"))?,
+                vars: vars
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("the firmware variables are gone"))?,
+            }),
+        };
+        let spec = MachineSpec {
+            platform: self.platform,
+            resources: plan.resources,
+            boot,
+            disks: &disks,
+            network: None,
+            restore: false,
+        };
+        // The old machine object is dropped first so that it cannot remove the new one's files.
+        self.machine = None;
+        self.machine = Some(self.backend.launch(&spec, &socket).map_err(|error| {
+            io::Error::other(format!("launch {}: {error}", self.backend.name()))
+        })?);
+        self.machine_stopped = false;
+        let ready = readiness::wait(
+            self.resources
+                .as_ref()
+                .and_then(Resources::listener)
+                .ok_or_else(|| io::Error::other("the readiness listener is gone"))?,
+            self.machine.as_deref_mut().expect("just launched"),
+            timeout,
+            self.backend.name(),
+        );
+        let outcome = match ready {
+            Ok(control) => {
+                self.control = Some(control);
+                self.enable_control(timeout)
+            }
+            Err(error) => Err(io::Error::other(format!("readiness: {error}"))),
+        };
+        if let Err(error) = outcome {
+            return Err(match self.stop_child() {
+                Ok(()) => error,
+                Err(cleanup) => io::Error::other(format!("{error}; terminate failed: {cleanup}")),
+            });
+        }
+        Ok(())
+    }
+
     /// Ask the guest's init to power off and wait for the VM process to exit on its own.
     /// Ask the guest's init to power off and wait for the VM process to exit on its own.
     ///
@@ -863,7 +1017,11 @@ impl Workspace {
         let process = crate::process::start_with_proxy(
             control,
             crate::process::ProcessRequest {
-                argv: vec!["/bin/systemctl".into(), "poweroff".into()],
+                // A system disk runs its own init; the controlled guest has only the agent.
+                argv: match self.plan.as_ref().map(|plan| &plan.boot) {
+                    Some(PlanBoot::Direct { .. }) => vec!["/agent".into(), "poweroff".into()],
+                    _ => vec!["/bin/systemctl".into(), "poweroff".into()],
+                },
                 cwd: "/".into(),
                 env: Vec::new(),
                 use_proxy: false,

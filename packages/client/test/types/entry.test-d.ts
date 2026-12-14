@@ -65,6 +65,8 @@ export async function accepted(): Promise<void> {
   const images: readonly Image[] = await Image.list();
   const sizes: bigint = (await Image.prune()).reclaimedBytes;
   [images, sizes].length.toFixed();
+  await machine.restart();
+  await machine.restart({ startTimeoutMs: 1000, signal: AbortSignal.abort() });
   [asValue, asType, MachineConfigError].length.toFixed();
 }
 

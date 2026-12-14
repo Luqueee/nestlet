@@ -37,6 +37,10 @@ struct Probe {
     restore_failure: Mutex<Option<bool>>,
     /// Sizes the restores were booted with.
     restore_args: Mutex<Vec<MachineResources>>,
+    restarts: AtomicUsize,
+    /// Restarts fail while this is set, leaving the retained disks.
+    restart_fails: AtomicBool,
+    unrestartable: AtomicBool,
     /// Seconds the guest clock reads ahead of the host after being set.
     clock_skew: AtomicI64,
 }
@@ -270,6 +274,18 @@ impl Instance for FakeInstance {
 
     fn running(&mut self) -> bool {
         self.probe.seal_fails.load(Ordering::SeqCst)
+    }
+
+    fn restartable(&self) -> bool {
+        !self.probe.unrestartable.load(Ordering::SeqCst)
+    }
+
+    fn restart(&mut self, _: Duration) -> io::Result<()> {
+        if self.probe.restart_fails.load(Ordering::SeqCst) {
+            return Err(io::Error::other("guest control did not come up"));
+        }
+        self.probe.restarts.fetch_add(1, Ordering::SeqCst);
+        Ok(())
     }
 }
 
@@ -2068,4 +2084,72 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .await
         .unwrap();
     catalog.remove(&digest).unwrap();
+}
+
+#[tokio::test]
+async fn a_stopped_machine_restarts_from_its_retained_disks() {
+    let f = fixture(&[], 4);
+    let machine = f.start("r1", "web").await.unwrap();
+    let restart = |id: &str| {
+        Machines::restart(
+            &f.service,
+            Request::new(wire::RestartRequest {
+                machine_id: id.into(),
+                start_timeout_ms: 0,
+            }),
+        )
+    };
+    // Only a stopped machine restarts.
+    let error = restart(&machine.machine_id).await.unwrap_err();
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    f.stop(&machine.machine_id).await.unwrap();
+    // A failed boot keeps the machine stopped and the disks, so another try works.
+    f.probe.restart_fails.store(true, Ordering::SeqCst);
+    assert_eq!(
+        restart(&machine.machine_id).await.unwrap_err().code(),
+        tonic::Code::Internal
+    );
+    let state = Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)))
+        .await
+        .unwrap()
+        .into_inner()
+        .state;
+    assert_eq!(state, wire::MachineState::Stopped as i32);
+    f.probe.restart_fails.store(false, Ordering::SeqCst);
+    let again = restart(&machine.machine_id).await.unwrap().into_inner();
+    assert_eq!(again.machine_id, machine.machine_id);
+    assert_eq!(again.name, "web");
+    assert_eq!(again.state, wire::MachineState::Running as i32);
+    assert_eq!(f.probe.restarts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        f.probe.boots.load(Ordering::SeqCst),
+        1,
+        "a restart is not a new boot"
+    );
+    // It can be stopped and restarted again, and runs commands.
+    f.stop(&machine.machine_id).await.unwrap();
+    restart(&machine.machine_id).await.unwrap();
+    Machines::exec(
+        &f.service,
+        Request::new(wire::ExecRequest {
+            machine_id: machine.machine_id.clone(),
+            ..argv(&["true"])
+        }),
+    )
+    .await
+    .unwrap();
+    // A guest that cannot restart is refused up front; a destroyed machine cannot restart.
+    f.stop(&machine.machine_id).await.unwrap();
+    f.probe.unrestartable.store(true, Ordering::SeqCst);
+    assert_eq!(
+        restart(&machine.machine_id).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
+    Machines::destroy(&f.service, Request::new(machine_ref(&machine.machine_id)))
+        .await
+        .unwrap();
+    assert_eq!(
+        restart(&machine.machine_id).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
 }

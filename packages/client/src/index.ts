@@ -20,6 +20,8 @@ export type {
   RemoveReport,
 } from './image-model.js';
 
+export type { RestartOptions } from './restart-model.js';
+
 export type {
   HostAssets,
   ExecOptions,

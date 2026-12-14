@@ -1,5 +1,5 @@
+import type { Restartable } from './restart-model.js';
 import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
-
 export interface HostAssets {
   readonly kernel: string;
   readonly initramfs: string;
@@ -229,7 +229,7 @@ export interface ExecResult {
   readonly stderrTruncated: boolean;
 }
 
-export interface Machine extends AsyncDisposable, ImageBooted {
+export interface Machine extends AsyncDisposable, ImageBooted, Restartable {
   /** Assigned by the host. */
   readonly id: string;
   readonly name?: string;
@@ -243,9 +243,8 @@ export interface Machine extends AsyncDisposable, ImageBooted {
   /** Shuts the machine down and publishes its disk as the new generation `diskId`. */
   seal(diskId: string): Promise<SystemDisk>;
   /**
-   * Boots a running clone from a live capture of this machine's disk: files are kept, processes
-   * and memory are not. The source keeps running and a captured source can no longer be sealed.
-   * Retries once after a lost connection; the host replays the original fork.
+   * Boots a running clone from a live capture of the disk (files kept, processes and memory not).
+   * The source keeps running, can no longer be sealed; retries once after a lost connection.
    */
   fork(options?: ForkOptions): Promise<Machine>;
   /** Saves this running machine's disk and memory as `name`; retries once after a lost connection. */

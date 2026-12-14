@@ -31,6 +31,14 @@ await test(
       // Each machine writes to a private layer.
       assert.equal((await first.exec(['/workload', 'write-private'])).exitCode, 0);
       assert.equal((await second.exec(['/workload', 'check-original'])).exitCode, 0);
+      // A stopped image machine keeps its private layer and boots it again.
+      assert.notEqual((await first.exec(['/workload', 'check-original'])).exitCode, 0);
+      await first.stop();
+      assert.equal(first.state, 'stopped');
+      await first.restart();
+      assert.equal(first.state, 'running');
+      assert.notEqual((await first.exec(['/workload', 'check-original'])).exitCode, 0);
+      assert.equal((await first.exec(['/workload', 'check-no-entrypoint'])).exitCode, 0);
       // The image cannot be deleted while a machine runs it.
       await assert.rejects(machines.removeImage(image.digest), { kind: 'image-in-use' });
       await assert.rejects(first.seal('nope'), { kind: 'unsupported-for-image-machines' });

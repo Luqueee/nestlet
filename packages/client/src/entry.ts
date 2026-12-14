@@ -45,6 +45,7 @@ export type {
   RestoreReport,
   SnapshotOptions,
 } from './model.js';
+export type { RestartOptions } from './restart-model.js';
 
 export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;
