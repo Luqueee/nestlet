@@ -1,9 +1,13 @@
 import test from 'node:test';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { Machine, Network, Snapshot, SystemDisk, Volume } from '../dist/entry.js';
+import { Image, Machine, Network, Snapshot, SystemDisk, Volume } from '../dist/entry.js';
 import { parseSize } from '../dist/machine/size.js';
 import { MachineState } from '../dist/generated/machines_pb.js';
 import { fakeHost, field, wire } from './machines-host.mjs';
+import { archive, imageHost } from './machines-images-host.mjs';
 
 /**
  * Runs `body` with NESTLET_SOCKET pointing at a fresh fake host, then restores the environment.
@@ -36,6 +40,9 @@ async function withSocket(value, body) {
   }
 }
 
+/** Passes a value of the wrong type where the SDK expects a handle. @param {unknown} value */
+const loose = (value) => value;
+
 /** @param {import('../dist/entry.js').Machine} machine */
 const stopAfter = (machine) => machine.destroy();
 
@@ -52,6 +59,13 @@ await test('the first operation fails without a usable NESTLET_SOCKET and create
       await assert.rejects(Volume.create('v', 1), field('NESTLET_SOCKET'));
       await assert.rejects(Volume.open('v'), field('NESTLET_SOCKET'));
       await assert.rejects(Volume.remove('v'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.load('/x.tar'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.save('a', '/x.tar'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.list(), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.inspect('a'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.tag('a', 'b'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.remove('a'), field('NESTLET_SOCKET'));
+      await assert.rejects(Image.prune(), field('NESTLET_SOCKET'));
     });
   }
 });
@@ -319,4 +333,34 @@ await test('clients are keyed by the NESTLET_SOCKET value and are independent', 
       ['one', 'three'],
     );
   });
+});
+
+await test('Image drives the catalog of the NESTLET_SOCKET host and is not a boot disk', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nestlet-entry-images-'));
+  const host = await imageHost();
+  const saved = process.env.NESTLET_SOCKET;
+  process.env.NESTLET_SOCKET = host.socket;
+  try {
+    const path = join(dir, 'a.tar');
+    await writeFile(path, archive(1000));
+    const image = await Image.load(path, { tag: 'app' });
+    assert.equal(image.kind, 'image');
+    assert.deepEqual(await Image.list(), [image]);
+    assert.deepEqual((await Image.inspect('app')).image, image);
+    const tagged = await Image.tag(image, 'web');
+    assert.deepEqual(tagged.tags, ['app:latest', 'web:latest']);
+    await Image.save(image, join(dir, 'b.tar'));
+    assert.ok((await readFile(join(dir, 'b.tar'))).equals(archive(1000)));
+    assert.equal((await Image.remove('web')).contentDeleted, false);
+    assert.deepEqual(await Image.prune(), { removedDigests: [], reclaimedBytes: 0n });
+    await assert.rejects(Machine.start(loose(image)), field('system'));
+    assert.equal((await Image.remove(image)).contentDeleted, true);
+    assert.deepEqual(await Image.list(), []);
+    assert.equal(host.requests.start.length, 0);
+  } finally {
+    if (saved === undefined) delete process.env.NESTLET_SOCKET;
+    else process.env.NESTLET_SOCKET = saved;
+    await host.close();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

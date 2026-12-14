@@ -21,8 +21,9 @@ use tonic::{Request, Response, Status};
 use crate::volumes::check_mount_paths;
 use crate::{
     Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk,
-    LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback, ProcessOutcome,
-    ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace,
+    ImageCatalog, ImageInfo, LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback,
+    ProcessOutcome, ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, VolumeLease,
+    VolumeStore, Workspace,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -665,6 +666,7 @@ struct Inner {
     runtime: Box<dyn Runtime>,
     store: SystemDiskStore,
     volumes: VolumeStore,
+    images: ImageCatalog,
     bridges: Vec<String>,
     max_machines: usize,
     registry: Mutex<Registry>,
@@ -685,6 +687,7 @@ impl Service {
         runtime: Box<dyn Runtime>,
         store: SystemDiskStore,
         volumes: VolumeStore,
+        images: ImageCatalog,
         bridges: Vec<String>,
         max_machines: usize,
     ) -> io::Result<Self> {
@@ -703,6 +706,7 @@ impl Service {
                 runtime,
                 store,
                 volumes,
+                images,
                 bridges,
                 max_machines,
                 registry: Mutex::default(),
@@ -776,6 +780,78 @@ fn chain_digest(store: &SystemDiskStore, id: &str) -> io::Result<String> {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
+}
+
+fn image(info: &ImageInfo, host_id: &str) -> wire::Image {
+    wire::Image {
+        host_id: host_id.to_owned(),
+        digest: info.digest.clone(),
+        tags: info.tags.clone(),
+        size_bytes: info.size_bytes,
+        created_unix_ms: info.created_unix_ms,
+        os: info.os.clone(),
+        architecture: info.architecture.clone(),
+    }
+}
+
+/// Removes a staged upload however the request ends.
+struct Staged(PathBuf);
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Sends what `save` writes as stream chunks of at most 1 MiB, in order.
+struct ChunkWriter {
+    sender: tokio::sync::mpsc::Sender<Result<wire::ImageChunk, Status>>,
+    buffer: Vec<u8>,
+}
+
+const IMAGE_CHUNK: usize = 1 << 20;
+
+impl ChunkWriter {
+    fn send(&mut self) -> io::Result<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let data = std::mem::take(&mut self.buffer);
+        let part = wire::image_chunk::Part::Data(data);
+        self.sender
+            .blocking_send(Ok(wire::ImageChunk { part: Some(part) }))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the caller went away"))
+    }
+}
+
+impl io::Write for ChunkWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.buffer.extend_from_slice(bytes);
+        if self.buffer.len() >= IMAGE_CHUNK {
+            self.send()?;
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.send()
+    }
+}
+
+impl Inner {
+    /// The reference a caller named, after checking that a handle came from this host.
+    fn image_reference(&self, image: Option<wire::ImageRef>) -> Result<String, Status> {
+        let image =
+            image.ok_or_else(|| Status::invalid_argument("an image reference is required"))?;
+        if !image.host_id.is_empty() && image.host_id != self.images.host_id() {
+            return Err(Status::not_found("unknown image"));
+        }
+        Ok(image.reference)
+    }
+
+    fn image_message(&self, info: &ImageInfo) -> wire::Image {
+        image(info, self.images.host_id())
+    }
 }
 
 fn volume(manifest: &crate::VolumeManifest, mounted: bool) -> wire::Volume {
@@ -1652,7 +1728,185 @@ impl Machines for Service {
             memory_checkpoint: inner.checkpoints_available().is_ok(),
             volumes: true,
             max_volume_bytes: inner.volumes.limits().max_volume_bytes,
+            images: true,
+            host_id: inner.images.host_id().to_owned(),
+            max_archive_bytes: inner.images.limits().max_archive_bytes,
         }))
+    }
+
+    async fn load_image(
+        &self,
+        request: Request<tonic::Streaming<wire::ImageChunk>>,
+    ) -> Result<Response<wire::Image>, Status> {
+        use wire::image_chunk::Part;
+        let inner = self.inner()?;
+        let mut stream = request.into_inner();
+        let tag = match stream.message().await?.and_then(|chunk| chunk.part) {
+            Some(Part::Header(header)) => header.tag,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        let path = inner.images.staging_file().map_err(status_of)?;
+        let _staged = Staged(path.clone());
+        let max = inner.images.limits().max_archive_bytes;
+        let mut file = Some(std::fs::File::create(&path).map_err(status_of)?);
+        let mut written = 0u64;
+        while let Some(chunk) = stream.message().await? {
+            let Some(Part::Data(data)) = chunk.part else {
+                return Err(Status::invalid_argument(
+                    "expected archive data after the header",
+                ));
+            };
+            written += data.len() as u64;
+            if written > max {
+                return Err(Status::resource_exhausted(
+                    "the archive is larger than the host accepts",
+                ));
+            }
+            let mut out = file.take().expect("the file is put back after every write");
+            file = Some(
+                tokio::task::spawn_blocking(move || {
+                    io::Write::write_all(&mut out, &data).map(|()| out)
+                })
+                .await
+                .map_err(|_| Status::internal("machine task failed"))?
+                .map_err(status_of)?,
+            );
+        }
+        drop(file);
+        blocking(move || {
+            let tag = (!tag.is_empty()).then_some(tag);
+            let info = inner
+                .images
+                .load(&path, tag.as_deref())
+                .map_err(status_of)?;
+            Ok(inner.image_message(&info))
+        })
+        .await
+    }
+
+    type SaveImageStream = tokio_stream::wrappers::ReceiverStream<Result<wire::ImageChunk, Status>>;
+
+    async fn save_image(
+        &self,
+        request: Request<wire::ImageRef>,
+    ) -> Result<Response<Self::SaveImageStream>, Status> {
+        let inner = self.inner()?;
+        let reference = inner.image_reference(Some(request.into_inner()))?;
+        // Resolve now so that an unknown image is an RPC error, not a broken stream.
+        let known = reference.clone();
+        let lookup = inner.clone();
+        blocking(move || lookup.images.inspect(&known).map(|_| ()).map_err(status_of)).await?;
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        tokio::task::spawn_blocking(move || {
+            let mut writer = ChunkWriter {
+                sender: sender.clone(),
+                buffer: Vec::new(),
+            };
+            let result = inner
+                .images
+                .save(&reference, &mut writer)
+                .and_then(|()| io::Write::flush(&mut writer));
+            if let Err(error) = result {
+                let _ = sender.blocking_send(Err(status_of(error)));
+            }
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
+    async fn list_images(
+        &self,
+        _: Request<wire::ListImagesRequest>,
+    ) -> Result<Response<wire::ListImagesResponse>, Status> {
+        let inner = self.inner()?;
+        blocking(move || {
+            let images = inner.images.list().map_err(status_of)?;
+            Ok(wire::ListImagesResponse {
+                images: images
+                    .iter()
+                    .map(|info| inner.image_message(info))
+                    .collect(),
+            })
+        })
+        .await
+    }
+
+    async fn inspect_image(
+        &self,
+        request: Request<wire::ImageRef>,
+    ) -> Result<Response<wire::ImageDetail>, Status> {
+        let inner = self.inner()?;
+        let reference = inner.image_reference(Some(request.into_inner()))?;
+        blocking(move || {
+            let detail = inner.images.inspect(&reference).map_err(status_of)?;
+            Ok(wire::ImageDetail {
+                image: Some(inner.image_message(&detail.info)),
+                layers: detail
+                    .layers
+                    .iter()
+                    .map(|layer| wire::ImageLayer {
+                        digest: layer.digest.clone(),
+                        size_bytes: layer.size,
+                        media_type: layer.media_type.clone(),
+                    })
+                    .collect(),
+                config_json: detail.config_json,
+            })
+        })
+        .await
+    }
+
+    async fn tag_image(
+        &self,
+        request: Request<wire::TagImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        let reference = inner.image_reference(request.image)?;
+        blocking(move || {
+            let info = inner
+                .images
+                .tag(&reference, &request.tag)
+                .map_err(status_of)?;
+            Ok(inner.image_message(&info))
+        })
+        .await
+    }
+
+    async fn remove_image(
+        &self,
+        request: Request<wire::ImageRef>,
+    ) -> Result<Response<wire::RemoveImageResponse>, Status> {
+        let inner = self.inner()?;
+        let reference = inner.image_reference(Some(request.into_inner()))?;
+        blocking(move || {
+            let (info, content_deleted) = inner.images.remove(&reference).map_err(status_of)?;
+            Ok(wire::RemoveImageResponse {
+                image: Some(inner.image_message(&info)),
+                content_deleted,
+            })
+        })
+        .await
+    }
+
+    async fn prune_images(
+        &self,
+        _: Request<wire::PruneImagesRequest>,
+    ) -> Result<Response<wire::PruneImagesResponse>, Status> {
+        let inner = self.inner()?;
+        blocking(move || {
+            let pruned = inner.images.prune().map_err(status_of)?;
+            Ok(wire::PruneImagesResponse {
+                removed_digests: pruned.removed,
+                reclaimed_bytes: pruned.reclaimed_bytes,
+            })
+        })
+        .await
     }
 
     async fn create_volume(

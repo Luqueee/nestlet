@@ -57,6 +57,8 @@ struct System {
     max_volume_bytes: Option<u64>,
     /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
     volume_quota_bytes: Option<u64>,
+    /// Largest image archive in bytes; the default of `ImageLimits` when absent.
+    max_archive_bytes: Option<u64>,
 }
 
 fn default_max_machines() -> usize {
@@ -172,10 +174,21 @@ impl System {
                 total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
             },
         )?;
+        let image_defaults = crate::ImageLimits::default();
+        let images = crate::ImageCatalog::open(
+            store.root(),
+            crate::ImageLimits {
+                max_archive_bytes: self
+                    .max_archive_bytes
+                    .unwrap_or(image_defaults.max_archive_bytes),
+                ..image_defaults
+            },
+        )?;
         machines::Service::new(
             Box::new(runtime),
             store,
             volumes,
+            images,
             self.bridges,
             self.max_machines,
         )
@@ -308,6 +321,8 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         None => machines::Service::unconfigured(),
     };
     let host = config.assets.into_host(config.backend)?;
+    /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
+    const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
     let listener = bind(&config.socket)?;
     let ttl = Duration::from_millis(config.lease_ms.into());
     let service = state::Service::new(
@@ -325,7 +340,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         )
         .add_service(
             machines::wire::machines_server::MachinesServer::new(machines)
-                .max_decoding_message_size(MAX_MESSAGE_BYTES),
+                .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
         .serve_with_incoming(UnixListenerStream::new(listener));
     tokio::pin!(server);

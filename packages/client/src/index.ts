@@ -11,6 +11,16 @@ export {
 } from './machine/index.js';
 
 export type {
+  Image,
+  ImageDetail,
+  ImageLayer,
+  ImageOptions,
+  LoadImageOptions,
+  PruneReport,
+  RemoveReport,
+} from './image-model.js';
+
+export type {
   HostAssets,
   ExecOptions,
   ExecResult,

@@ -281,6 +281,7 @@ fn fixture(bridges: &[&str], max_machines: usize) -> Fixture {
         Box::new(runtime),
         SystemDiskStore::open(&root).unwrap(),
         VolumeStore::open(&root, VolumeLimits::default()).unwrap(),
+        ImageCatalog::open(&root, crate::ImageLimits::default()).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
     )
@@ -1701,6 +1702,7 @@ async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_priv
         Box::new(runtime),
         SystemDiskStore::open(&f.store).unwrap(),
         VolumeStore::open(&f.store, VolumeLimits::default()).unwrap(),
+        ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap(),
         vec![],
         1,
     )

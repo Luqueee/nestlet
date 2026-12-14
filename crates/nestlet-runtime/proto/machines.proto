@@ -38,6 +38,82 @@ service Machines {
   rpc OpenVolume(VolumeRef) returns (Volume);
   // Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
   rpc RemoveVolume(VolumeRef) returns (Volume);
+  // Verifies an OCI layout archive (a tar) and adds the image to the host's catalog, optionally
+  // tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
+  // added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
+  rpc LoadImage(stream ImageChunk) returns (Image);
+  // Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
+  rpc SaveImage(ImageRef) returns (stream ImageChunk);
+  rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
+  rpc InspectImage(ImageRef) returns (ImageDetail);
+  // Points a tag at the image; a moved tag leaves the old content in place.
+  rpc TagImage(TagImageRequest) returns (Image);
+  // A tag reference only removes that tag. A digest reference deletes the content and every tag
+  // on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
+  rpc RemoveImage(ImageRef) returns (RemoveImageResponse);
+  // Deletes untagged, unused images and reports what was freed.
+  rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse);
+}
+
+// An image reference: a tag ("name:tag", or "name" meaning ":latest") or a manifest digest
+// ("sha256:" and 64 lowercase hex digits). `host_id` is empty for a caller-typed string and set
+// to a handle's `Image.host_id`; a host that did not issue it answers NOT_FOUND "unknown image"
+// whether or not the digest exists here.
+message ImageRef {
+  string host_id = 1;
+  string reference = 2;
+}
+message ImageChunk {
+  oneof part {
+    LoadHeader header = 1;
+    bytes data = 2;
+  }
+}
+message LoadHeader {
+  // Optional tag to apply once the image is verified.
+  string tag = 1;
+}
+message Image {
+  // Identity of the host that issued this handle.
+  string host_id = 1;
+  // "sha256:<hex>" of the image manifest.
+  string digest = 2;
+  repeated string tags = 3;
+  // Sum of the manifest's config and layer sizes.
+  uint64 size_bytes = 4;
+  // Zero when the config records no creation time.
+  int64 created_unix_ms = 5;
+  string os = 6;
+  string architecture = 7;
+}
+message ImageLayer {
+  string digest = 1;
+  uint64 size_bytes = 2;
+  string media_type = 3;
+}
+message ImageDetail {
+  Image image = 1;
+  repeated ImageLayer layers = 2;
+  // The image config as JSON; it is never executed.
+  string config_json = 3;
+}
+message ListImagesRequest {}
+message ListImagesResponse {
+  repeated Image images = 1;
+}
+message TagImageRequest {
+  ImageRef image = 1;
+  string tag = 2;
+}
+message RemoveImageResponse {
+  Image image = 1;
+  // False when only a tag was removed.
+  bool content_deleted = 2;
+}
+message PruneImagesRequest {}
+message PruneImagesResponse {
+  repeated string removed_digests = 1;
+  uint64 reclaimed_bytes = 2;
 }
 
 message NegotiateRequest {}
@@ -55,6 +131,12 @@ message NegotiateResponse {
   bool volumes = 6;
   // Largest single volume, in bytes. Zero when volumes are unavailable.
   uint64 max_volume_bytes = 7;
+  // The image catalog RPCs are available.
+  bool images = 8;
+  // Identity of this host's catalog; image handles carry it.
+  string host_id = 9;
+  // Largest archive LoadImage accepts, in bytes. Zero when images are unavailable.
+  uint64 max_archive_bytes = 10;
 }
 
 message CreateVolumeRequest {

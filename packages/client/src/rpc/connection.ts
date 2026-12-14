@@ -1,3 +1,4 @@
+import type { Image, ImageDetail, PruneReport, RemoveReport } from '../image-model.js';
 import type {
   ExecOptions,
   ExecResult,
@@ -11,6 +12,12 @@ import type {
   WorkspaceOptions,
   WorkspaceStatus,
 } from '../model.js';
+
+/** An image as the host names it; `hostId` is empty for a caller-typed string. */
+export interface ImageTarget {
+  readonly hostId: string;
+  readonly reference: string;
+}
 
 export interface MachineReply {
   readonly id: string;
@@ -77,6 +84,14 @@ export interface MachinesApi {
   createVolume(name: string, sizeBytes: bigint, signal: AbortSignal): Promise<Volume>;
   openVolume(name: string, signal: AbortSignal): Promise<Volume>;
   removeVolume(name: string, signal: AbortSignal): Promise<Volume>;
+  /** Sends the first chunk as the header with `tag`, then `chunks` as data. */
+  loadImage(chunks: AsyncIterable<Uint8Array>, tag: string, signal: AbortSignal): Promise<Image>;
+  saveImage(image: ImageTarget, signal: AbortSignal): AsyncIterable<Uint8Array>;
+  listImages(signal: AbortSignal): Promise<readonly Image[]>;
+  inspectImage(image: ImageTarget, signal: AbortSignal): Promise<ImageDetail>;
+  tagImage(image: ImageTarget, tag: string, signal: AbortSignal): Promise<Image>;
+  removeImage(image: ImageTarget, signal: AbortSignal): Promise<RemoveReport>;
+  pruneImages(signal: AbortSignal): Promise<PruneReport>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
 }

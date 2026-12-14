@@ -108,11 +108,30 @@ await client.machines.removeVolume(volume); // after the machine is stopped or d
 
 A volume is a durable named ext4 disk, created empty and scoped to the host. Its name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `sizeBytes: bigint`, `mounted`), not tied to a client: the host resolves it by name. A running machine owns each volume it mounts exclusively; starting another machine with it, or removing it, rejects with `kind: 'volume-in-use'`. Data written and synced survives the machine and is there when the volume is mounted again. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names, sizes and paths reject with `MachineConfigError` before any request. Snapshot and fork of a machine with mounts reject with `kind: 'unsupported-with-volumes'` and leave it running. A size above `negotiate().maxVolumeBytes` or the host quota gives `resource-exhausted`, a taken name `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
 
-This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes and destroy. It has no images, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+### Images
+
+A host with `negotiate().images` keeps a verified local catalog of OCI images. This is the catalog only: building, pulling and starting a machine from an image are not available yet, and an `Image` is not a boot disk (`builder().system(image)` throws `MachineConfigError`).
+
+```ts
+const image = await client.machines.loadImage('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
+image.digest; // 'sha256:<64 hex>', the manifest digest; image.tags is ['app:1']
+await client.machines.tagImage(image, 'app'); // 'app' means 'app:latest'
+const detail = await client.machines.inspectImage('app:1'); // a tag or a digest; detail.layers, detail.config
+await client.machines.saveImage(image, '/tmp/copy.tar');
+await client.machines.removeImage('app'); // a tag removes only that tag; a digest deletes the content
+await client.machines.pruneImages(); // { removedDigests, reclaimedBytes }
+await client.machines.listImages();
+```
+
+Archives are OCI layout tars. `loadImage` streams the file in chunks of at most 1 MiB; the path must be an existing regular file no larger than `negotiate().maxArchiveBytes`, both checked before anything is sent. The host verifies the archive and adds nothing when it fails (`kind: 'image-verification-failed'`; the host's text is not exposed). `saveImage` writes the exact archive to a temporary file beside the destination and moves it into place only on success; it refuses an existing path and leaves no file when it fails or is aborted. Both take `{ signal }` to cancel the transfer, and `loadImage` takes `{ tag }`. Nothing is retried after a lost connection.
+
+An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to the host that issued it: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
+
+This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog and destroy. It cannot build, pull or start from an image, and has no files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## High-level entry point (`@nestlet/client/machines`)
 
-A second entry point for scripts that talk to an already running host. It is a subpath of this package (the package name is not settled), lazy and bound to the environment instead of a client object: importing it, or calling `Machine.builder()`, performs no I/O and starts nothing, and it never launches a host or any other process. `Machine`, `SystemDisk`, `Snapshot` and `Volume` are each both the handle type and an object of statics.
+A second entry point for scripts that talk to an already running host. It is a subpath of this package (the package name is not settled), lazy and bound to the environment instead of a client object: importing it, or calling `Machine.builder()`, performs no I/O and starts nothing, and it never launches a host or any other process. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are each both the handle type and an object of statics.
 
 `NESTLET_SOCKET` must be the absolute path of the host's Unix socket. The first operation, including `Machine.builder()`, throws `MachineConfigError` with `field === 'NESTLET_SOCKET'` when it is unset or relative. One lazy client is shared per distinct value of the variable (a changed value gets a new client); the connection opens on the first request. Nothing is cleaned up at process exit: you own the machines, so use `await using` or `destroy()`.
 
@@ -160,9 +179,20 @@ await machine.stop();
 await Volume.remove(volume); // or Volume.remove('data'), once nothing has it mounted
 ```
 
-A string is resolved only as the kind the parameter expects (a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.
+```ts
+import { Image } from '@nestlet/client/machines';
 
-Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). `Image` and OCI builds are not part of this slice.
+const image = await Image.load('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
+const { layers, config } = await Image.inspect(image); // or Image.inspect('app:1')
+await Image.save(image, '/tmp/copy.tar'); // never overwrites; no partial file on failure
+await Image.tag(image, 'app'); // 'app' means 'app:latest'
+await Image.remove('app'); // a tag removes only the tag; remove(image) deletes the content
+console.log(layers.length, config, await Image.list(), await Image.prune());
+```
+
+A string is resolved only as the kind the parameter expects (an image tag or digest to `Image.*`, a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.
+
+Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). See Images for `Image`.
 
 ## Source layout
 

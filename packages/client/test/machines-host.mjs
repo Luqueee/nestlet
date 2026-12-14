@@ -9,7 +9,9 @@ import { MachineState, Machines } from '../dist/generated/machines_pb.js';
 /** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { StatusObject } from '@grpc/grpc-js' */
 
-/** @typedef {typeof Machines.method} Methods */
+/** The image catalog RPCs are streaming or served by `machines-images-host.mjs`. */
+/** @typedef {'loadImage' | 'saveImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages'} ImageMethod */
+/** @typedef {Omit<typeof Machines.method, ImageMethod>} Methods */
 /**
  * @template {keyof Methods} K
  * @typedef {(request: MessageShape<Methods[K]['input']>) => MessageInitShape<Methods[K]['output']>} Handler
@@ -98,6 +100,9 @@ const defaults = {
     memoryCheckpoint: true,
     volumes: true,
     maxVolumeBytes: 1024n * mib,
+    images: false,
+    hostId: '',
+    maxArchiveBytes: 0n,
   }),
   createVolume: (r) => volumeReply(r.name, r.sizeBytes),
   openVolume: (r) => volumeReply(r.name),
@@ -125,8 +130,12 @@ const defaults = {
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
 };
 
-/** @param {Handlers} h @param {Requests} requests @param {string[]} order */
-function serve(h, requests, order) {
+/**
+ * @typedef {{ definitions: Record<string, object>, implementations: Record<string, Function> }} Extra
+ */
+
+/** @param {Handlers} h @param {Requests} requests @param {string[]} order @param {Extra} extra */
+function serve(h, requests, order, extra) {
   const rec = (/** @type {string} */ name) => () => order.push(name);
   const e = {
     Negotiate: entry(Machines.method.negotiate, h.negotiate, (r) => {
@@ -165,8 +174,14 @@ function serve(h, requests, order) {
   };
   const server = new Server();
   server.addService(
-    Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.definition])),
-    Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.implementation])),
+    {
+      ...Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.definition])),
+      ...extra.definitions,
+    },
+    {
+      ...Object.fromEntries(Object.entries(e).map(([name, item]) => [name, item.implementation])),
+      ...extra.implementations,
+    },
   );
   return server;
 }
@@ -174,8 +189,9 @@ function serve(h, requests, order) {
 /**
  * An in-process Machines service over a Unix socket. `handlers` override the defaults.
  * @param {Partial<Handlers>} [handlers]
+ * @param {Extra} [extra] more service methods, e.g. the streaming image catalog
  */
-export async function fakeHost(handlers = {}) {
+export async function fakeHost(handlers = {}, extra = { definitions: {}, implementations: {} }) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-machines-'));
   const socket = join(directory, 'host.sock');
   /** @type {Requests} */
@@ -199,7 +215,7 @@ export async function fakeHost(handlers = {}) {
   };
   /** @type {string[]} */
   const order = [];
-  const server = serve({ ...defaults, ...handlers }, requests, order);
+  const server = serve({ ...defaults, ...handlers }, requests, order, extra);
   await new Promise((resolve, reject) =>
     server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
       error ? reject(error) : resolve(undefined),

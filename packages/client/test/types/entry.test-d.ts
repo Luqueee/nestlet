@@ -1,4 +1,5 @@
 import {
+  Image,
   Machine,
   MachineConfigError,
   Network,
@@ -12,6 +13,7 @@ declare const machine: Machine;
 declare const disk: SystemDisk;
 declare const snapshot: Snapshot;
 declare const volume: Volume;
+declare const image: Image;
 declare const imageLike: { readonly kind: 'image'; readonly name: string };
 
 // `Machine` is a type and a value.
@@ -46,6 +48,17 @@ export async function accepted(): Promise<void> {
   await SystemDisk.open('base');
   await Snapshot.open('s');
   await Volume.open('v');
+  await Image.load('/a.tar', { tag: 'app', signal: AbortSignal.abort() });
+  await Image.save(image, '/b.tar', { signal: AbortSignal.abort() });
+  await Image.save('app:latest', '/b.tar');
+  await Image.inspect(image);
+  await Image.inspect('sha256:abc');
+  await Image.tag(image, 'web');
+  await Image.remove(image);
+  await Image.remove('app');
+  const images: readonly Image[] = await Image.list();
+  const sizes: bigint = (await Image.prune()).reclaimedBytes;
+  [images, sizes].length.toFixed();
   [asValue, asType, MachineConfigError].length.toFixed();
 }
 
@@ -74,4 +87,26 @@ export async function rejected(): Promise<void> {
   await Machine.start('base', { mounts: [{ volume: disk, path: '/a' }] });
   // @ts-expect-error a size is a number, bigint or string
   await Volume.create('v', true);
+  // @ts-expect-error a SystemDisk is not an Image
+  await Image.inspect(disk);
+  // @ts-expect-error a Snapshot is not an Image
+  await Image.remove(snapshot);
+  // @ts-expect-error a Volume is not an Image
+  await Image.tag(volume, 'x');
+  // @ts-expect-error a Machine is not an Image
+  await Image.save(machine, '/x.tar');
+  // @ts-expect-error an Image is not a SystemDisk, boot disk or machine
+  await Machine.start(image);
+  // @ts-expect-error an Image is not a Snapshot
+  await Machine.restore(image);
+  // @ts-expect-error an Image is not a Volume
+  await Volume.remove(image);
+  // @ts-expect-error an Image is not a boot disk for the builder
+  Machine.builder().system(image);
+  // @ts-expect-error a path is a string
+  await Image.load(5);
+  // @ts-expect-error a tag is a string
+  await Image.load('/a.tar', { tag: 5 });
+  // @ts-expect-error pulling or building images does not exist yet
+  await Image.pull('alpine');
 }

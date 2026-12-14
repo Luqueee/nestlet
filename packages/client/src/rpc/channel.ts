@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
 import { machinesApi } from './machines.js';
+import { createStreams } from './streams.js';
 import { HostRpcError, type HostConnection } from './connection.js';
 import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model.js';
 import {
@@ -148,7 +149,7 @@ export function channel(socketPath: string): HostConnection {
   }
   return {
     socketPath,
-    machines: machinesApi(rpc),
+    machines: machinesApi(rpc, createStreams(client)),
     start: (id, options, signal) => start(rpc, id, options, signal),
     inspect: (id, signal) =>
       get(Workspaces.method.inspect.name, id, signal, id === probeId ? 250 : undefined),

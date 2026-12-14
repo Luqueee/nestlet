@@ -24,6 +24,8 @@ import type {
 } from '../model.js';
 import type { MachineReply, MachinesApi } from './connection.js';
 import { shortMs, type Call } from './call.js';
+import { imageApi } from './images.js';
+import type { Streams } from './streams.js';
 import { mounts, volumeApi } from './volumes.js';
 
 export type Rpc = <Request, Response>(
@@ -73,6 +75,9 @@ function capabilities(reply: NegotiateResponse): HostCapabilities {
     memoryCheckpoint: reply.memoryCheckpoint,
     volumes: reply.volumes,
     maxVolumeBytes: reply.maxVolumeBytes,
+    images: reply.images,
+    hostId: reply.hostId,
+    maxArchiveBytes: reply.maxArchiveBytes,
   };
 }
 
@@ -191,7 +196,7 @@ function snapshotApi(
   };
 }
 
-export function machinesApi(rpc: Rpc): MachinesApi {
+export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
   const { method } = Machines;
   const call = <I extends DescMessage, O extends DescMessage>(
     m: DescMethodUnary<I, O>,
@@ -226,6 +231,7 @@ export function machinesApi(rpc: Rpc): MachinesApi {
     },
     ...snapshotApi(call),
     ...volumeApi(call),
+    ...imageApi(call, streams),
     async seal(id, diskId, signal) {
       return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));
     },

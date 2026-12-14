@@ -3,6 +3,7 @@ import type { HostConnection } from '../rpc/connection.js';
 import { builder } from './builder.js';
 import { owned } from './fork.js';
 import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
+import { imageOps } from './images.js';
 import { restorer, snapshotOps } from './snapshot.js';
 import { volumeOps } from './volume.js';
 
@@ -46,6 +47,7 @@ export function machineClient(
       fork,
       ...snapshots,
       ...volumeOps(transport, negotiate),
+      ...imageOps(transport, negotiate),
       restore: restorer(transport, negotiate, adopt),
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))

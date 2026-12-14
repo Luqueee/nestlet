@@ -6,6 +6,7 @@ import {
   Network,
   UnsupportedHostError,
 } from './machine/index.js';
+import type { Image as ImageHandle, ImageOptions, LoadImageOptions } from './image-model.js';
 import type {
   ByteSize,
   ForkOptions,
@@ -22,6 +23,14 @@ import type {
 
 export { MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index.js';
+export type {
+  ImageDetail,
+  ImageLayer,
+  ImageOptions,
+  LoadImageOptions,
+  PruneReport,
+  RemoveReport,
+} from './image-model.js';
 export type {
   ByteSize,
   ExecOptions,
@@ -41,6 +50,7 @@ export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;
 export type Snapshot = SnapshotHandle;
 export type Volume = VolumeHandle;
+export type Image = ImageHandle;
 
 /** What `Machine.start` accepts; the same defaults and checks as the builder. */
 export interface StartOptions {
@@ -100,6 +110,20 @@ export const Snapshot = {
   open: async (name: string): Promise<Snapshot> => machines().openSnapshot(name),
   remove: async (snapshot: Snapshot | string): Promise<Snapshot> =>
     machines().removeSnapshot(snapshot),
+};
+
+/** The host's verified local OCI image catalog. Handles are host-scoped; images cannot be started yet. */
+export const Image = {
+  /** Streams an OCI layout tar into the catalog, optionally tagging it. */
+  load: async (path: string, options?: LoadImageOptions) => machines().loadImage(path, options),
+  /** Writes the image to a new file at `path`; never overwrites. */
+  save: async (image: Image | string, path: string, options?: ImageOptions): Promise<void> =>
+    machines().saveImage(image, path, options),
+  list: async () => machines().listImages(),
+  inspect: async (image: Image | string) => machines().inspectImage(image),
+  tag: async (image: Image | string, tag: string) => machines().tagImage(image, tag),
+  remove: async (image: Image | string) => machines().removeImage(image),
+  prune: async () => machines().pruneImages(),
 };
 
 export const Volume = {

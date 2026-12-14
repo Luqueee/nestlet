@@ -1,3 +1,5 @@
+import type { ImageCapabilities, ImageClient } from './image-model.js';
+
 export interface HostAssets {
   readonly kernel: string;
   readonly initramfs: string;
@@ -89,7 +91,7 @@ export interface NestletClient {
 }
 
 /** What the host reports it can do. */
-export interface HostCapabilities {
+export interface HostCapabilities extends ImageCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
@@ -180,7 +182,6 @@ export type ByteSize = number | bigint | string;
 export interface MachineBuilder {
   /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
-  /** Default 1. */
   cpus(count: number): MachineBuilder;
   memoryMiB(mebibytes: number): MachineBuilder;
   /** Memory in bytes or as a size string, rounded up to whole MiB. Default 512 MiB. */
@@ -255,7 +256,7 @@ export interface Machine extends AsyncDisposable {
   destroy(): Promise<void>;
 }
 
-export interface MachineClient {
+export interface MachineClient extends ImageClient {
   negotiate(): Promise<HostCapabilities>;
   openDisk(id: string): Promise<SystemDisk>;
   builder(name?: string): MachineBuilder;
