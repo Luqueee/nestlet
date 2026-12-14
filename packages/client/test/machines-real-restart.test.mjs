@@ -27,3 +27,27 @@ await test('a stopped machine keeps its disk and boots it again', { skip }, asyn
   }
   assert.equal(qemus(), 0);
 });
+
+await test(
+  'a machine whose owner goes silent is reclaimed by the host, stopped or not',
+  { skip },
+  async () => {
+    const client = realClient(2);
+    try {
+      const { machines } = client;
+      const disk = await machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const running = await machines.builder().system(disk).start();
+      const stopped = await machines.builder().system(disk).start();
+      await stopped.stop();
+      // Blocking the event loop silences every renewal for longer than the 3 s host lease.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+      await assert.rejects(running.exec(['true']));
+      await assert.rejects(stopped.restart());
+      const after = await machines.builder().system(disk).start();
+      await after.destroy();
+    } finally {
+      await client.close();
+    }
+    assert.equal(qemus(), 0);
+  },
+);

@@ -95,6 +95,8 @@ export interface MachinesApi {
   pruneImages(signal: AbortSignal): Promise<PruneReport>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
+  /** Extends the machine's lease; a machine the host reclaimed comes back `destroyed`. */
+  renew(id: string, signal: AbortSignal): Promise<MachineReply>;
 }
 
 export interface HostConnection {

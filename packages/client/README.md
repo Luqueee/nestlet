@@ -66,6 +66,10 @@ const next = await machine.seal('base-2'); // a new generation, parent 'base'
 
 A builder that sets no `cpus` or memory uses 1 CPU and 512 MiB; `system` is required. Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
 
+### Leases
+
+The host reclaims (destroys) a machine whose owner stops renewing, running or stopped, once its lease (`machineLeaseMs` from `negotiate()`) runs out. The SDK renews every machine it returns automatically, also while stopped, until the machine is destroyed or the client closes; a machine the host reclaimed has `state` `'destroyed'` and later calls reject with `MachineError`. A stopped machine retains its disk only while it is renewed.
+
 ### Restart
 
 `await machine.restart({ startTimeoutMs?, signal? })` boots a stopped machine again from the disks it kept: a cold boot, so memory and processes are gone and the disk is as the guest left it. It keeps the same `id` and `name` and `state` becomes `'running'`. It is not available for a machine that had a network or volumes (`kind: 'restart-unsupported'`), and a machine that is not stopped rejects with `failed-precondition`. A failed boot leaves the machine stopped with its disk, so it can be retried. A stopped machine keeps its disk until `destroy()`.

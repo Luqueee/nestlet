@@ -127,11 +127,13 @@
   ],
   "src/machine/machine.ts": [
     "src/machine/errors.ts",
+    "src/machine/renewal.ts",
     "src/model.ts",
     "src/restart-model.ts",
     "src/rpc/connection.ts"
   ],
   "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/renewal.ts": ["src/rpc/connection.ts"],
   "src/machine/size.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/machine/network.ts": ["src/machine/errors.ts", "src/model.ts"],
   "src/rpc/machines.ts": [

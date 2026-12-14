@@ -148,7 +148,12 @@ impl System {
         Ok(())
     }
 
-    fn into_service(self, backend: &Backend, host: Arc<Host>) -> io::Result<machines::Service> {
+    fn into_service(
+        self,
+        backend: &Backend,
+        host: Arc<Host>,
+        ttl: Duration,
+    ) -> io::Result<machines::Service> {
         let Backend::Qemu { qemu, qemu_img } = backend else {
             return Err(invalid("system disks need the qemu backend"));
         };
@@ -191,6 +196,7 @@ impl System {
             images,
             self.bridges,
             self.max_machines,
+            ttl,
         )
     }
 }
@@ -317,14 +323,14 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     let config = Config::load(config_file)?;
     config.validate_host()?;
     let host = Arc::new(config.assets.into_host(config.backend.clone())?);
+    let ttl = Duration::from_millis(config.lease_ms.into());
     let machines = match config.system {
-        Some(system) => system.into_service(&config.backend, host.clone())?,
+        Some(system) => system.into_service(&config.backend, host.clone(), ttl)?,
         None => machines::Service::unconfigured(),
     };
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
     const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
     let listener = bind(&config.socket)?;
-    let ttl = Duration::from_millis(config.lease_ms.into());
     let service = state::Service::new(
         Arc::new(driver::RuntimeDriver(host)),
         config.images,
@@ -339,7 +345,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
         )
         .add_service(
-            machines::wire::machines_server::MachinesServer::new(machines)
+            machines::wire::machines_server::MachinesServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
         .serve_with_incoming(UnixListenerStream::new(listener));
@@ -348,7 +354,10 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     loop {
         tokio::select! {
             result = &mut server => return result.map_err(Into::into),
-            _ = timer.tick() => service.expire(),
+            _ = timer.tick() => {
+                service.expire();
+                machines.expire();
+            }
         }
     }
 }

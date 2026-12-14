@@ -12,6 +12,7 @@ import type {
 import type { RestartOptions } from '../restart-model.js';
 import type { MachineReply, MachinesApi } from '../rpc/connection.js';
 import { MachineConfigError, mapped } from './errors.js';
+import { renewal } from './renewal.js';
 
 const u32 = 0xffff_ffff;
 
@@ -73,6 +74,10 @@ async function seal(
   return { disk, ...(refreshed ? { state: refreshed.state, mounts: refreshed.mounts } : {}) };
 }
 
+async function stop({ machines, signal }: Transport, id: string, done: (r: MachineReply) => void) {
+  done(await mapped('stop', async () => (await machines()).stop(id, signal)));
+}
+
 async function restart(
   { machines, signal }: Transport,
   id: string,
@@ -111,25 +116,32 @@ const report = (restored: RestoreReport | undefined) =>
       }
     : {};
 
+interface Ops {
+  readonly leaseMs: () => Promise<number>;
+  readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
+  readonly snapshot: (
+    source: Machine,
+    name: string,
+    options?: SnapshotOptions,
+  ) => Promise<Snapshot>;
+}
+
 export function machineHandle(
   transport: Transport,
   initial: MachineReply & { restored?: RestoreReport },
   onDestroyed: (machine: Machine) => void,
-  ops: {
-    readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
-    readonly snapshot: (
-      source: Machine,
-      name: string,
-      options?: SnapshotOptions,
-    ) => Promise<Snapshot>;
-  },
+  ops: Ops,
 ): Machine {
   const { id } = initial;
   let { state, mounts } = initial;
-  const destroyOnce = destroyer(transport, id, (done) => {
+  const gone = (done: MachineReply) => {
     ({ state, mounts } = done);
-    if (state === 'destroyed') onDestroyed(result);
-  });
+    if (state !== 'destroyed') return;
+    stopRenewal();
+    onDestroyed(result);
+  };
+  const stopRenewal = renewal(transport, id, ops.leaseMs, gone);
+  const destroyOnce = destroyer(transport, id, gone);
   const result: Machine = {
     id,
     ...(initial.name ? { name: initial.name } : {}),
@@ -141,11 +153,7 @@ export function machineHandle(
       return mounts;
     },
     exec: (value, options) => exec(transport, id, value, options),
-    async stop() {
-      ({ state, mounts } = await mapped('stop', async () =>
-        (await transport.machines()).stop(id, transport.signal),
-      ));
-    },
+    stop: () => stop(transport, id, (done) => ({ state, mounts } = done)),
     restart: (options) => restart(transport, id, options, (done) => ({ state, mounts } = done)),
     fork: (options) => ops.fork(result, options),
     snapshot: (name, options) => ops.snapshot(result, name, options),

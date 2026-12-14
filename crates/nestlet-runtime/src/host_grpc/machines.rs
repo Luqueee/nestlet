@@ -531,6 +531,9 @@ struct Slot {
     info: Mutex<Info>,
     /// The volume mounts of a running machine, as requested; empty once it has stopped.
     mounts: Mutex<Vec<wire::Mount>>,
+    /// How long the owner may stay silent before the host reclaims the machine.
+    ttl: Duration,
+    deadline: Mutex<Instant>,
     /// Held for the whole of any blocking operation on the machine.
     resources: Mutex<Resources>,
 }
@@ -543,6 +546,7 @@ impl Slot {
         bridge: Option<&BridgeAttachment>,
         shape: MachineResources,
         frozen: bool,
+        ttl: Duration,
     ) -> io::Result<Arc<Self>> {
         Ok(Arc::new(Self {
             id: new_id()?,
@@ -559,6 +563,8 @@ impl Slot {
                 cleanup_failure: String::new(),
             }),
             mounts: Mutex::default(),
+            ttl,
+            deadline: Mutex::new(Instant::now() + ttl),
             resources: Mutex::new(Resources::default()),
         }))
     }
@@ -567,7 +573,13 @@ impl Slot {
         self.info.lock().unwrap().state
     }
 
+    /// Push the expiry a full lease away.
+    fn renew(&self) {
+        *self.deadline.lock().unwrap() = Instant::now() + self.ttl;
+    }
+
     fn set(&self, state: MachineState, cleanup_failure: String) {
+        self.renew();
         *self.info.lock().unwrap() = Info {
             state,
             cleanup_failure,
@@ -761,6 +773,8 @@ struct Inner {
     images: ImageCatalog,
     bridges: Vec<String>,
     max_machines: usize,
+    /// Lease of every machine; renewing is the owner's job.
+    ttl: Duration,
     registry: Mutex<Registry>,
 }
 
@@ -771,6 +785,13 @@ pub(super) struct Service {
 }
 
 impl Service {
+    /// Called on a timer by the host.
+    pub(super) fn expire(&self) {
+        if let Some(inner) = &self.inner {
+            inner.expire();
+        }
+    }
+
     pub(super) fn unconfigured() -> Self {
         Self { inner: None }
     }
@@ -782,6 +803,7 @@ impl Service {
         images: ImageCatalog,
         bridges: Vec<String>,
         max_machines: usize,
+        ttl: Duration,
     ) -> io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         // Snapshots, frozen views and run files only live for the host session, but a host
@@ -801,6 +823,7 @@ impl Service {
                 images,
                 bridges,
                 max_machines,
+                ttl,
                 registry: Mutex::default(),
             })),
         })
@@ -1174,6 +1197,7 @@ impl Inner {
             bridge.as_ref(),
             resources,
             false,
+            self.ttl,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
@@ -1303,6 +1327,7 @@ impl Inner {
             bridge.as_ref(),
             shape,
             true,
+            self.ttl,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boots, so a replay waits for the outcome.
@@ -1640,6 +1665,7 @@ impl Inner {
             None,
             saved.shape,
             true,
+            self.ttl,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
@@ -1852,14 +1878,54 @@ impl Inner {
     fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
         let slot = self.slot(id)?;
         let mut owned = slot.resources.lock().unwrap();
+        Ok(self.destroy_locked(&slot, &mut owned))
+    }
+
+    /// An owner is alive as long as it renews; a destroyed machine reports so.
+    fn renew(&self, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id)?;
+        if slot.state() != MachineState::Destroyed {
+            slot.renew();
+        }
+        Ok(slot.machine())
+    }
+
+    /// Reclaim every machine whose owner stopped renewing, running or stopped. A machine in
+    /// the middle of an operation is skipped, and one whose cleanup failed is tried again
+    /// after another lease.
+    fn expire(&self) {
+        let now = Instant::now();
+        let lapsed: Vec<_> = self
+            .registry
+            .lock()
+            .unwrap()
+            .machines
+            .values()
+            .filter(|slot| *slot.deadline.lock().unwrap() <= now)
+            .cloned()
+            .collect();
+        for slot in lapsed {
+            if matches!(
+                slot.state(),
+                MachineState::Unspecified | MachineState::Destroyed
+            ) {
+                continue;
+            }
+            if let Ok(mut owned) = slot.resources.try_lock() {
+                self.destroy_locked(&slot, &mut owned);
+            }
+        }
+    }
+
+    fn destroy_locked(&self, slot: &Slot, owned: &mut Resources) -> wire::Machine {
         if slot.state() == MachineState::Destroyed {
-            return Ok(slot.machine());
+            return slot.machine();
         }
         if let Some(instance) = owned.instance.as_mut()
             && let Err(error) = instance.stop()
         {
             slot.set(MachineState::CleanupFailed, error.to_string());
-            return Ok(slot.machine());
+            return slot.machine();
         }
         *owned = Resources::default();
         slot.mounts.lock().unwrap().clear();
@@ -1870,7 +1936,7 @@ impl Inner {
             let oldest = registry.destroyed.pop_front().unwrap();
             registry.machines.remove(&oldest);
         }
-        Ok(slot.machine())
+        slot.machine()
     }
 }
 
@@ -1892,6 +1958,7 @@ impl Machines for Service {
             images: true,
             host_id: inner.images.host_id().to_owned(),
             max_archive_bytes: inner.images.limits().max_archive_bytes,
+            machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
         }))
     }
 
@@ -2185,6 +2252,16 @@ impl Machines for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         blocking(move || inner.restart(request.into_inner())).await
+    }
+
+    async fn renew(
+        &self,
+        request: Request<wire::MachineRef>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        Ok(Response::new(
+            inner.renew(&request.into_inner().machine_id)?,
+        ))
     }
 
     async fn destroy(

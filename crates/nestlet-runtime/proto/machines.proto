@@ -19,6 +19,8 @@ service Machines {
   // Gracefully shuts down and publishes the machine's overlay as a new generation.
   rpc Seal(SealRequest) returns (Disk);
   // Stops the machine if needed and discards everything it owns. Idempotent.
+  // Push a machine's expiry a full lease away. A destroyed machine is reported as such.
+  rpc Renew(MachineRef) returns (Machine);
   rpc Destroy(MachineRef) returns (Machine);
   // Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
   // are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
@@ -142,6 +144,9 @@ message NegotiateResponse {
   string host_id = 9;
   // Largest archive LoadImage accepts, in bytes. Zero when images are unavailable.
   uint64 max_archive_bytes = 10;
+  // How long an owner may stay silent before the host destroys a running or stopped
+  // machine. Renew keeps it alive.
+  uint32 machine_lease_ms = 11;
 }
 
 message CreateVolumeRequest {

@@ -297,6 +297,10 @@ struct Fixture {
 }
 
 fn fixture(bridges: &[&str], max_machines: usize) -> Fixture {
+    fixture_with_lease(bridges, max_machines, Duration::from_secs(3600))
+}
+
+fn fixture_with_lease(bridges: &[&str], max_machines: usize, lease: Duration) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.qcow2");
     // A qcow2 header without a backing file is all the store checks of a base.
@@ -316,6 +320,7 @@ fn fixture(bridges: &[&str], max_machines: usize) -> Fixture {
         ImageCatalog::open(&root, crate::ImageLimits::default()).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
+        lease,
     )
     .unwrap();
     Fixture {
@@ -1738,6 +1743,7 @@ async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_priv
         ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap(),
         vec![],
         1,
+        Duration::from_secs(3600),
     )
     .unwrap();
     for dir in ["snapshots", "captures", "run"] {
@@ -2151,5 +2157,72 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     assert_eq!(
         restart(&machine.machine_id).await.unwrap_err().code(),
         tonic::Code::FailedPrecondition
+    );
+}
+
+#[tokio::test]
+async fn an_owner_that_stops_renewing_loses_running_and_stopped_machines() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(400));
+    let kept = f.start("e1", "kept").await.unwrap();
+    let running = f.start("e2", "running").await.unwrap();
+    let stopped = f.start("e3", "stopped").await.unwrap();
+    f.stop(&stopped.machine_id).await.unwrap();
+    let state = |id: &str| {
+        let id = id.to_owned();
+        let service = f.service.clone();
+        async move {
+            Machines::inspect(&service, Request::new(machine_ref(&id)))
+                .await
+                .unwrap()
+                .into_inner()
+                .state
+        }
+    };
+    let renew = |id: &str| Machines::renew(&f.service, Request::new(machine_ref(id)));
+    // Nothing is reclaimed inside the lease, whatever the sweep does.
+    f.service.expire();
+    assert_eq!(
+        state(&running.machine_id).await,
+        wire::MachineState::Running as i32
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    renew(&kept.machine_id).await.unwrap();
+    std::thread::sleep(Duration::from_millis(250));
+    f.service.expire();
+    assert_eq!(
+        state(&kept.machine_id).await,
+        wire::MachineState::Running as i32
+    );
+    assert_eq!(
+        state(&running.machine_id).await,
+        wire::MachineState::Destroyed as i32
+    );
+    assert_eq!(
+        state(&stopped.machine_id).await,
+        wire::MachineState::Destroyed as i32
+    );
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    // A reclaimed machine reports so on renewal instead of coming back.
+    let late = renew(&running.machine_id).await.unwrap().into_inner();
+    assert_eq!(late.state, wire::MachineState::Destroyed as i32);
+}
+
+#[tokio::test]
+async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(200));
+    let machine = f.start("x1", "stuck").await.unwrap();
+    f.probe.stop_fails.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(250));
+    f.service.expire();
+    let inspect = || Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)));
+    let stuck = inspect().await.unwrap().into_inner();
+    assert_eq!(stuck.state, wire::MachineState::CleanupFailed as i32);
+    assert!(stuck.cleanup_failure.contains("qemu did not exit"));
+    f.probe.stop_fails.store(false, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(250));
+    f.service.expire();
+    assert_eq!(
+        inspect().await.unwrap().into_inner().state,
+        wire::MachineState::Destroyed as i32
     );
 }

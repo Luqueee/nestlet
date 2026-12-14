@@ -103,6 +103,7 @@ const defaults = {
     images: false,
     hostId: '',
     maxArchiveBytes: 0n,
+    machineLeaseMs: 0,
   }),
   createVolume: (r) => volumeReply(r.name, r.sizeBytes),
   openVolume: (r) => volumeReply(r.name),
@@ -128,12 +129,24 @@ const defaults = {
   stop: (r) => wire(r.machineId, MachineState.STOPPED),
   restart: (r) => wire(r.machineId, MachineState.RUNNING),
   seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
+  renew: (r) => wire(r.machineId, MachineState.RUNNING),
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
 };
 
 /**
  * @typedef {{ definitions: Record<string, object>, implementations: Record<string, Function> }} Extra
  */
+
+/** @param {Handlers} h @param {Requests} requests */
+const volumeEntries = (h, requests) => ({
+  CreateVolume: entry(Machines.method.createVolume, h.createVolume, (r) =>
+    requests.createVolume.push(r),
+  ),
+  OpenVolume: entry(Machines.method.openVolume, h.openVolume, (r) => requests.openVolume.push(r)),
+  RemoveVolume: entry(Machines.method.removeVolume, h.removeVolume, (r) =>
+    requests.removeVolume.push(r),
+  ),
+});
 
 /** @param {Handlers} h @param {Requests} requests @param {string[]} order @param {Extra} extra */
 function serve(h, requests, order, extra) {
@@ -165,14 +178,9 @@ function serve(h, requests, order, extra) {
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
     Restart: entry(Machines.method.restart, h.restart, (r) => requests.restart.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
+    Renew: entry(Machines.method.renew, h.renew, (r) => requests.renew.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
-    CreateVolume: entry(Machines.method.createVolume, h.createVolume, (r) =>
-      requests.createVolume.push(r),
-    ),
-    OpenVolume: entry(Machines.method.openVolume, h.openVolume, (r) => requests.openVolume.push(r)),
-    RemoveVolume: entry(Machines.method.removeVolume, h.removeVolume, (r) =>
-      requests.removeVolume.push(r),
-    ),
+    ...volumeEntries(h, requests),
   };
   const server = new Server();
   /** @param {'definition' | 'implementation'} key @param {Record<string, object>} more */
@@ -211,6 +219,7 @@ export async function fakeHost(handlers = {}, extra = { definitions: {}, impleme
     restart: [],
     seal: [],
     destroy: [],
+    renew: [],
     createVolume: [],
     openVolume: [],
     removeVolume: [],

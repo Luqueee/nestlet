@@ -78,6 +78,7 @@ function capabilities(reply: NegotiateResponse): HostCapabilities {
     images: reply.images,
     hostId: reply.hostId,
     maxArchiveBytes: reply.maxArchiveBytes,
+    machineLeaseMs: reply.machineLeaseMs,
   };
 }
 
@@ -197,6 +198,18 @@ function snapshotApi(
   };
 }
 
+function leaseApi(call: Call): Pick<MachinesApi, 'renew' | 'destroy'> {
+  const { method } = Machines;
+  return {
+    async renew(id, signal) {
+      return machine(await call(method.renew, ref(id), signal, shortMs), id);
+    },
+    async destroy(id, signal) {
+      return machine(await call(method.destroy, ref(id), signal, stopMs), id);
+    },
+  };
+}
+
 export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
   const { method } = Machines;
   const call = <I extends DescMessage, O extends DescMessage>(
@@ -241,8 +254,6 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     async seal(id, diskId, signal) {
       return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));
     },
-    async destroy(id, signal) {
-      return machine(await call(method.destroy, ref(id), signal, stopMs), id);
-    },
+    ...leaseApi(call),
   };
 }

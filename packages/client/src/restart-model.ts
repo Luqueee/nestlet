@@ -1,3 +1,8 @@
+export interface LeaseCapabilities {
+  /** How long the host keeps a machine its owner stopped renewing; the SDK renews. Zero when unstated. */
+  readonly machineLeaseMs: number;
+}
+
 export interface RestartOptions {
   /** Bounds the boot; absent selects the host default. */
   readonly startTimeoutMs?: number;

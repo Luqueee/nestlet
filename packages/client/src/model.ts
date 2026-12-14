@@ -1,4 +1,4 @@
-import type { Restartable } from './restart-model.js';
+import type { LeaseCapabilities, Restartable } from './restart-model.js';
 import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
 export interface HostAssets {
   readonly kernel: string;
@@ -91,7 +91,7 @@ export interface NestletClient {
 }
 
 /** What the host reports it can do. */
-export interface HostCapabilities extends ImageCapabilities {
+export interface HostCapabilities extends ImageCapabilities, LeaseCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];

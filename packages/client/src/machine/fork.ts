@@ -58,7 +58,7 @@ export function owned(
       transport,
       { ...reply, ...(restored ? { restored } : {}) },
       (done) => live.delete(done),
-      { fork, snapshot },
+      { fork, snapshot, leaseMs: async () => (await negotiate()).machineLeaseMs },
     );
     live.add(machine);
     return machine;
