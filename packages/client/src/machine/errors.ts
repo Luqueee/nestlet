@@ -25,6 +25,7 @@ export type MachineFailureKind =
   | 'resource-exhausted'
   | 'deadline-exceeded'
   | 'unavailable'
+  | 'incompatible-snapshot'
   | 'internal';
 
 const kinds = new Map<number, MachineFailureKind>([
@@ -37,18 +38,27 @@ const kinds = new Map<number, MachineFailureKind>([
   [14, 'unavailable'],
 ]);
 
-/** The host refused or failed a machine operation. The host's own diagnostic is never exposed. */
+/**
+ * The host refused or failed a machine operation. The host's own diagnostic is never exposed.
+ * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
+ */
 export class MachineError extends Error {
   readonly kind: MachineFailureKind;
+  readonly property?: string;
   constructor(
     readonly operation: string,
     readonly code: number,
+    property?: string,
   ) {
-    const kind = kinds.get(code) ?? 'internal';
+    const kind = property === undefined ? (kinds.get(code) ?? 'internal') : 'incompatible-snapshot';
     super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
     this.kind = kind;
+    if (property !== undefined) this.property = property;
   }
 }
+
+// The only host text that is interpreted, and only the captured property name leaves.
+const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
 
 const unimplemented = 12;
 
@@ -62,7 +72,11 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
-    throw new MachineError(operation, error.code);
+    const property =
+      operation === 'restore' && error.code === failedPrecondition
+        ? incompatible.exec(error.detail)?.[1]
+        : undefined;
+    throw new MachineError(operation, error.code, property);
   }
 }
 

@@ -1,4 +1,3 @@
-use std::io;
 use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
@@ -12,11 +11,9 @@ use nestlet_protocol::{
         control_server::{Control, ControlServer},
     },
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_stream::StreamExt;
-use tonic::{Request, Response, Status, transport::Server};
+use tonic::{Request, Response, Status};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ControlService {
     processes: Arc<process::Processes>,
 }
@@ -176,7 +173,152 @@ impl Control for ControlService {
     }
 }
 
+/// The control port shared by consecutive control sessions.
+///
+/// A machine restored from a memory image wakes up in the middle of a session whose other
+/// end, in the host, no longer exists. The new host connection first sends garbage that
+/// ends that session with a protocol error; the agent then drains the port and announces
+/// readiness again, as at boot, keeping its processes.
+#[cfg(target_os = "linux")]
+mod resumable {
+    use std::io;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+    use tokio::sync::oneshot;
+    use tokio_stream::StreamExt;
+    use tonic::transport::{Server, server::Connected};
+
+    use super::{ControlServer, ControlService, READY, TRANSITION};
+    use crate::platform::linux::Port;
+
+    /// How long the port must stay silent before a new session may start.
+    const QUIET: Duration = Duration::from_millis(300);
+
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<Port>>);
+
+    impl AsyncRead for Shared {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Shared {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_write(cx, buf)
+        }
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_flush(cx)
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_shutdown(cx)
+        }
+    }
+
+    /// One connection's view of the port. Dropping it ends the session.
+    struct Session {
+        port: Shared,
+        _ended: oneshot::Sender<()>,
+    }
+
+    impl Connected for Session {
+        type ConnectInfo = ();
+        fn connect_info(&self) {}
+    }
+
+    impl AsyncRead for Session {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Session {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut self.port).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_flush(cx)
+        }
+        // A session ending must not close the port's write half: that stops the bridge thread
+        // for good and the next session could not talk.
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_flush(cx)
+        }
+    }
+
+    pub(super) async fn run(
+        port: Port,
+        service: ControlService,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let port = Shared(Arc::new(Mutex::new(port)));
+        loop {
+            let mut handshake = port.clone();
+            handshake.write_all(READY).await?;
+            let mut transition = [0; TRANSITION.len()];
+            handshake.read_exact(&mut transition).await?;
+            if transition != TRANSITION {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid control transition",
+                )
+                .into());
+            }
+            let (ended, wait) = oneshot::channel::<()>();
+            let session = Session {
+                port: port.clone(),
+                _ended: ended,
+            };
+            let incoming =
+                tokio_stream::once(Ok::<_, io::Error>(session)).chain(tokio_stream::pending());
+            Server::builder()
+                .add_service(ControlServer::new(service.clone()))
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = wait.await;
+                })
+                .await?;
+            // Discard what the host sent to end the session, until the port is quiet.
+            let mut sink = [0u8; 4096];
+            let mut reader = port.clone();
+            while let Ok(Ok(count)) = tokio::time::timeout(QUIET, reader.read(&mut sink)).await {
+                if count == 0 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    resumable::run(current::open_port().await?, ControlService::default()).await
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_stream::StreamExt;
+    use tonic::transport::Server;
     let mut port = current::open_port().await?;
     port.write_all(READY).await?;
     let mut transition = [0; TRANSITION.len()];

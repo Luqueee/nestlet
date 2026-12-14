@@ -185,6 +185,8 @@ pub struct MachineSpec<'a> {
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+    /// Start paused, waiting for [`Machine::load_memory`], instead of booting the guest.
+    pub restore: bool,
 }
 
 /// How a machine starts, one description per guest kind.
@@ -362,6 +364,19 @@ pub trait Backend: Debug + Send + Sync {
     fn live_disk_capture(&self) -> bool {
         false
     }
+    /// Whether a running system machine can save its memory and be restored from it. Needs
+    /// [`Self::live_disk_capture`] for the disk half of a checkpoint.
+    fn memory_checkpoint(&self) -> bool {
+        false
+    }
+    /// Facts a saved memory image depends on, as sorted `(property, value)` pairs. A restore
+    /// is only attempted when every pair equals the one recorded at capture.
+    fn checkpoint_compatibility(&self) -> io::Result<Vec<(String, String)>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this backend has no memory checkpoints",
+        ))
+    }
     /// Launch with prevalidated options. The guest control stream connects to the supplied socket.
     fn launch(&self, spec: &MachineSpec<'_>, control_socket: &Path)
     -> io::Result<Box<dyn Machine>>;
@@ -383,6 +398,31 @@ pub trait Machine: Debug + Send {
             "this machine cannot capture its disk while running",
         ))
     }
+    /// Stop the guest's CPUs without ending the machine.
+    fn pause(&mut self, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// Let a paused machine run again, including after [`Self::save_memory`].
+    fn resume(&mut self, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// Write the machine's memory and device state to `file` and wait until it is complete.
+    /// The machine is left paused; call [`Self::resume`] to continue it.
+    fn save_memory(&mut self, _file: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// For a machine launched with `restore`: load `file` and wait until the state is in
+    /// place. The machine is left paused; call [`Self::resume`] to run it.
+    fn load_memory(&mut self, _file: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+}
+
+fn unsupported_checkpoint() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this machine has no memory checkpoints",
+    )
 }
 
 pub trait DiskStore {

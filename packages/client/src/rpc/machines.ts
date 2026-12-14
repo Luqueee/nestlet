@@ -11,8 +11,15 @@ import {
   type ExecResultSchema,
   type Disk,
   type Machine as WireMachine,
+  type Snapshot as WireSnapshot,
 } from '../generated/machines_pb.js';
-import type { ExecOptions, ExecResult, MachineState as State, SystemDisk } from '../model.js';
+import type {
+  ExecOptions,
+  ExecResult,
+  MachineState as State,
+  Snapshot,
+  SystemDisk,
+} from '../model.js';
 import type { MachineReply, MachinesApi } from './connection.js';
 
 export type Rpc = <Request, Response>(
@@ -30,6 +37,9 @@ const stopMs = 60_000;
 // Two boots: one from the captured disk and one more after the identity is regenerated.
 const forkMs = 400_000;
 const sealMs = 300_000;
+const snapshotMs = 300_000;
+// One boot of the restored machine, with room for loading its memory.
+const restoreMs = 360_000;
 // The host's own default bound is unknown to the client; this only keeps the call from hanging.
 const execDefaultMs = 600_000;
 const graceMs = 30_000;
@@ -48,6 +58,24 @@ function disk(value: Disk): SystemDisk {
     id: value.diskId,
     ...(value.parentId ? { parentId: value.parentId } : {}),
     digest: value.digest,
+  });
+}
+
+function snapshot(value: WireSnapshot): Snapshot {
+  if (!value.name || !value.sourceMachineId || !value.containsMemory)
+    throw new Error('Invalid Nestlet snapshot');
+  return Object.freeze({
+    kind: 'snapshot',
+    name: value.name,
+    sourceMachineId: value.sourceMachineId,
+    ...(value.diskId ? { diskId: value.diskId } : {}),
+    createdAt: new Date(Number(value.createdUnixMs)),
+    cpus: value.cpus,
+    memoryMiB: value.memoryMib,
+    compatibility: Object.freeze(
+      Object.fromEntries(value.compatibility.map((fact) => [fact.property, fact.value])),
+    ),
+    containsMemory: true,
   });
 }
 
@@ -116,6 +144,40 @@ function execResult(reply: MessageShape<typeof ExecResultSchema>): ExecResult {
   };
 }
 
+type Call = <I extends DescMessage, O extends DescMessage>(
+  m: DescMethodUnary<I, O>,
+  request: MessageInitShape<I>,
+  signal: AbortSignal,
+  timeout: number,
+) => Promise<MessageShape<O>>;
+
+function snapshotApi(
+  call: Call,
+): Pick<MachinesApi, 'snapshot' | 'openSnapshot' | 'removeSnapshot' | 'restore'> {
+  const { method } = Machines;
+  return {
+    async snapshot({ timeoutMs, ...request }, signal) {
+      const timeout = Math.max(snapshotMs, timeoutMs + graceMs);
+      return snapshot(await call(method.snapshot, { ...request, timeoutMs }, signal, timeout));
+    },
+    async openSnapshot(name, signal) {
+      return snapshot(await call(method.openSnapshot, { name }, signal, shortMs));
+    },
+    async removeSnapshot(name, signal) {
+      return snapshot(await call(method.removeSnapshot, { name }, signal, shortMs));
+    },
+    async restore({ name, ...request }, signal) {
+      const timeout = Math.max(restoreMs, request.startTimeoutMs + graceMs);
+      const reply = await call(method.restore, { ...request, name: name ?? '' }, signal, timeout);
+      if (!reply.machine) throw new Error('Invalid Nestlet restore result');
+      return {
+        machine: machine(reply.machine),
+        report: { clockRefreshed: reply.clockRefreshed, sharedIdentity: [...reply.sharedIdentity] },
+      };
+    },
+  };
+}
+
 export function machinesApi(rpc: Rpc): MachinesApi {
   const { method } = Machines;
   const call = <I extends DescMessage, O extends DescMessage>(
@@ -132,6 +194,7 @@ export function machinesApi(rpc: Rpc): MachinesApi {
         bridgeNetwork: reply.bridgeNetwork,
         bridges: [...reply.bridges],
         liveDiskCapture: reply.liveDiskCapture,
+        memoryCheckpoint: reply.memoryCheckpoint,
       };
     },
     async openDisk(id, signal) {
@@ -154,6 +217,7 @@ export function machinesApi(rpc: Rpc): MachinesApi {
     async fork(request, signal) {
       return machine(await call(method.fork, networked(request), signal, forkMs));
     },
+    ...snapshotApi(call),
     async seal(id, diskId, signal) {
       return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));
     },

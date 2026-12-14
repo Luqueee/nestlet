@@ -42,6 +42,7 @@ fn config_at(disk: PathBuf, disk_root: PathBuf, network: bool) -> SystemWorkspac
         backend: backend(),
         run_root: Some(disk_root.join("run")),
         pin: None,
+        restore: None,
         resources: MachineResources {
             cpus: 2,
             memory_mib: 1024,
@@ -227,6 +228,78 @@ fn a_captured_disk_boots_children_that_keep_files_not_processes_and_outlive_the_
     assert!(left.is_empty(), "captures left behind: {left:?}");
     let run: Vec<_> = std::fs::read_dir(root.join("run")).unwrap().collect();
     assert!(run.is_empty(), "instance directories left behind");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+#[ignore = "requires KVM, QEMU, OVMF and NESTLET_SYSTEM_DISK"]
+fn a_checkpoint_restores_memory_and_processes_into_independent_machines() {
+    let root = base_disk()
+        .parent()
+        .unwrap()
+        .join(format!("checkpoint-{}", std::process::id()));
+    let store = SystemDiskStore::open(&root).unwrap();
+    store.import_base("a0", "node", &base_disk()).unwrap();
+    let (mut parent, lease) = from_store(&store, "a0");
+    // Disk state, RAM-only state (tmpfs) and a live process.
+    ok(&parent, "echo disk > /root/disk-marker; sync");
+    ok(&parent, "echo ram-before > /dev/shm/ram-marker");
+    ok(&parent, "setsid sleep 3604 </dev/null >/dev/null 2>&1 &");
+    let pid = ok(&parent, "sleep 1; pgrep -f '[s]leep 3604'");
+    let boot = ok(&parent, "cat /proc/sys/kernel/random/boot_id");
+
+    let checkpoint = parent
+        .checkpoint(&root, &root.join("checkpoint-1"), Duration::from_secs(60))
+        .unwrap();
+    // The source keeps running and diverges.
+    ok(&parent, "echo ram-after > /dev/shm/ram-marker");
+    assert_eq!(ok(&parent, "echo still-controlled"), "still-controlled");
+
+    let restore = || {
+        let mut config = config_at(checkpoint.view.path().to_owned(), root.clone(), false);
+        config.pin = Some(checkpoint.view.clone());
+        config.restore = Some(nestlet_runtime::MemoryImage {
+            memory: checkpoint.memory.clone(),
+            vars: checkpoint.vars.clone(),
+        });
+        let mut workspace = Workspace::start_system(config).unwrap();
+        workspace.enable_control(Duration::from_secs(60)).unwrap();
+        workspace
+    };
+    let mut first = restore();
+    // Same boot, same process, the RAM-only value from the checkpoint, the disk marker.
+    assert_eq!(ok(&first, "cat /proc/sys/kernel/random/boot_id"), boot);
+    assert_eq!(ok(&first, "pgrep -f '[s]leep 3604'"), pid);
+    assert_eq!(ok(&first, "cat /dev/shm/ram-marker"), "ram-before");
+    assert_eq!(ok(&first, "cat /root/disk-marker"), "disk");
+
+    // A second restore is independent of the first and of the source.
+    let mut second = restore();
+    ok(
+        &first,
+        "echo first > /dev/shm/ram-marker; echo first > /root/only-first; sync",
+    );
+    assert_eq!(ok(&second, "cat /dev/shm/ram-marker"), "ram-before");
+    assert_eq!(
+        sh(&second, "ls /root/only-first").0,
+        ProcessOutcome::Exited(ExitStatus::Code(2))
+    );
+    assert_eq!(ok(&parent, "cat /dev/shm/ram-marker"), "ram-after");
+
+    // The checkpoint outlives its source.
+    parent.stop().unwrap();
+    drop(lease);
+    let mut third = restore();
+    assert_eq!(ok(&third, "cat /dev/shm/ram-marker"), "ram-before");
+    for workspace in [&mut first, &mut second, &mut third] {
+        workspace.stop().unwrap();
+    }
+    drop((first, second, third, parent, checkpoint));
+    let left: Vec<_> = std::fs::read_dir(root.join("captures"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "captures left behind: {left:?}");
     std::fs::remove_dir_all(root).unwrap();
 }
 

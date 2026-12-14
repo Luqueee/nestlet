@@ -3,6 +3,8 @@ import type {
   ExecResult,
   HostCapabilities,
   MachineState,
+  RestoreReport,
+  Snapshot,
   SystemDisk,
   WorkspaceOptions,
   WorkspaceStatus,
@@ -48,6 +50,26 @@ export interface MachinesApi {
     },
     signal: AbortSignal,
   ): Promise<MachineReply>;
+  snapshot(
+    request: {
+      readonly requestId: string;
+      readonly source: string;
+      readonly name: string;
+      readonly timeoutMs: number;
+    },
+    signal: AbortSignal,
+  ): Promise<Snapshot>;
+  openSnapshot(name: string, signal: AbortSignal): Promise<Snapshot>;
+  removeSnapshot(name: string, signal: AbortSignal): Promise<Snapshot>;
+  restore(
+    request: {
+      readonly requestId: string;
+      readonly snapshot: string;
+      readonly name?: string;
+      readonly startTimeoutMs: number;
+    },
+    signal: AbortSignal,
+  ): Promise<{ readonly machine: MachineReply; readonly report: RestoreReport }>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
 }
@@ -65,7 +87,11 @@ export interface HostConnection {
 export type HostConnector = (signal: AbortSignal) => Promise<HostConnection>;
 
 export class HostRpcError extends Error {
-  constructor(readonly code: number) {
+  constructor(
+    readonly code: number,
+    /** The host's own text; only the machine layer may interpret it, never expose it. */
+    readonly detail = '',
+  ) {
     super(`Nestlet host RPC failed (gRPC ${code})`);
   }
 }

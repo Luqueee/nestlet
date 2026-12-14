@@ -53,6 +53,32 @@ impl Qmp {
         serde_json::from_str(&line).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
     }
 
+    /// Poll `query-migrate` until the migration (outgoing or incoming) completes.
+    pub(super) fn wait_migration(&mut self, timeout: Duration) -> io::Result<()> {
+        let started = Instant::now();
+        loop {
+            let reply = self.execute("query-migrate", json!({}))?;
+            match reply.get("status").and_then(Value::as_str) {
+                Some("completed") => return Ok(()),
+                Some(status @ ("failed" | "cancelled")) => {
+                    let detail = reply
+                        .get("error-desc")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    return Err(io::Error::other(format!("migration {status}: {detail}")));
+                }
+                _ => {}
+            }
+            if started.elapsed() >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "migration did not finish in time",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     /// Run one command and return its `return` value; asynchronous events are skipped.
     pub(super) fn execute(&mut self, command: &str, arguments: Value) -> io::Result<Value> {
         let request = json!({ "execute": command, "arguments": arguments });

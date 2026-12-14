@@ -1,6 +1,6 @@
 use super::*;
 use std::fs;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
 
 #[derive(Default)]
@@ -23,6 +23,18 @@ struct Probe {
     view_boot_failure: Mutex<Option<(usize, bool)>>,
     /// Bridges and sizes the views were booted with.
     view_boot_args: Mutex<Vec<(MachineResources, bool)>>,
+    no_memory: AtomicBool,
+    checkpoint_fails: AtomicBool,
+    checkpoints: AtomicUsize,
+    /// What the host reports as snapshot compatibility.
+    facts: Mutex<Vec<(String, String)>>,
+    restores: AtomicUsize,
+    /// `Some(retain)` makes the next restore fail, keeping the machine when `retain`.
+    restore_failure: Mutex<Option<bool>>,
+    /// Sizes the restores were booted with.
+    restore_args: Mutex<Vec<MachineResources>>,
+    /// Seconds the guest clock reads ahead of the host after being set.
+    clock_skew: AtomicI64,
 }
 
 struct FakeRuntime(Arc<Probe>, PathBuf);
@@ -80,6 +92,41 @@ impl Runtime for FakeRuntime {
         !self.0.no_capture.load(Ordering::SeqCst)
     }
 
+    fn memory_checkpoint(&self) -> bool {
+        !self.0.no_memory.load(Ordering::SeqCst)
+    }
+
+    fn compatibility(&self) -> io::Result<Vec<(String, String)>> {
+        Ok(self.0.facts.lock().unwrap().clone())
+    }
+
+    fn restore(
+        &self,
+        view: Arc<FrozenDisk>,
+        image: MemoryImage,
+        resources: MachineResources,
+        _: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0.restores.fetch_add(1, Ordering::SeqCst);
+        self.0.restore_args.lock().unwrap().push(resources);
+        let path = view.path().to_owned();
+        let failure = self.0.restore_failure.lock().unwrap().take();
+        // The files must still be there when the machine boots.
+        let present = image.memory.is_file() && image.vars.is_file();
+        match failure {
+            None if present => Ok(FakeInstance::boxed(self, &path, Some(view))),
+            None => Err(BootFailure {
+                message: "memory image is missing".into(),
+                retained: None,
+            }),
+            Some(retain) => Err(BootFailure {
+                message: "restore failed".into(),
+                retained: retain.then(|| FakeInstance::boxed(self, &path, Some(view))),
+            }),
+        }
+    }
+
     fn boot_view(
         &self,
         view: Arc<FrozenDisk>,
@@ -116,12 +163,20 @@ impl Instance for FakeInstance {
     fn exec(&self, argv: Vec<String>, _: Duration, max_output: usize) -> io::Result<Execution> {
         let mut stdout = Capture::new(max_output);
         let line = argv.join(" ");
-        stdout.push(line.as_bytes());
+        let clock = line == "date +%s";
+        match clock {
+            true => {
+                let skew = self.probe.clock_skew.load(Ordering::SeqCst);
+                stdout.push((host_seconds() + skew).to_string().as_bytes());
+            }
+            false => stdout.push(line.as_bytes()),
+        }
         self.probe.commands.lock().unwrap().push(line.clone());
         let failing = *self.probe.failing.lock().unwrap();
         let code = match line {
             _ if failing.is_some_and(|text| line.contains(text)) => 1,
             _ if line == "sync" || line.contains("machine-id") => 0,
+            _ if clock || line.starts_with("date -u -s @") => 0,
             _ => argv.len() as i32,
         };
         Ok(Execution {
@@ -153,6 +208,22 @@ impl Instance for FakeInstance {
     fn capture(&mut self, _: Duration) -> io::Result<Arc<FrozenDisk>> {
         self.probe.captures.fetch_add(1, Ordering::SeqCst);
         self.freeze_stopped()
+    }
+
+    fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint> {
+        self.probe.checkpoints.fetch_add(1, Ordering::SeqCst);
+        fs::create_dir(directory)?;
+        let memory = directory.join("memory.img");
+        let vars = directory.join("vars.fd");
+        fs::write(&memory, b"ram")?;
+        fs::write(&vars, b"vars")?;
+        let view = self.capture(timeout)?;
+        if self.probe.checkpoint_fails.load(Ordering::SeqCst) {
+            // The real checkpoint removes its directory, and the view goes with its handle.
+            fs::remove_dir_all(directory)?;
+            return Err(io::Error::other("the memory did not save"));
+        }
+        Ok(Checkpoint { view, memory, vars })
     }
 
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>> {
@@ -192,12 +263,14 @@ fn fixture(bridges: &[&str], max_machines: usize) -> Fixture {
     let root = store.root().to_owned();
     let probe = Arc::new(Probe::default());
     let runtime = FakeRuntime(probe.clone(), root.clone());
+    *probe.facts.lock().unwrap() = facts(&[("cpu", "host"), ("qemu", "11.0")]);
     let service = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&root).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
-    );
+    )
+    .unwrap();
     Fixture {
         _dir: dir,
         store: root,
@@ -241,6 +314,61 @@ impl Fixture {
         Machines::fork(&self.service, Request::new(request))
             .await
             .map(Response::into_inner)
+    }
+
+    async fn snapshot(
+        &self,
+        request_id: &str,
+        source: &str,
+        name: &str,
+    ) -> Result<wire::Snapshot, Status> {
+        Machines::snapshot(
+            &self.service,
+            Request::new(wire::SnapshotRequest {
+                request_id: request_id.into(),
+                source: source.into(),
+                name: name.into(),
+                timeout_ms: 0,
+            }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+
+    async fn restore(
+        &self,
+        request_id: &str,
+        snapshot: &str,
+        name: &str,
+    ) -> Result<wire::RestoreResult, Status> {
+        Machines::restore(
+            &self.service,
+            Request::new(wire::RestoreRequest {
+                request_id: request_id.into(),
+                snapshot: snapshot.into(),
+                name: name.into(),
+                start_timeout_ms: 0,
+            }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+
+    async fn open_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
+        Machines::open_snapshot(&self.service, Request::new(snapshot_ref(name)))
+            .await
+            .map(Response::into_inner)
+    }
+
+    async fn remove_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
+        Machines::remove_snapshot(&self.service, Request::new(snapshot_ref(name)))
+            .await
+            .map(Response::into_inner)
+    }
+
+    /// Entries left under the snapshot directory.
+    fn saved(&self) -> usize {
+        fs::read_dir(self.store.join("snapshots")).unwrap().count()
     }
 
     /// Frozen views whose names still exist.
@@ -306,6 +434,17 @@ impl Fixture {
     }
 }
 
+fn snapshot_ref(name: &str) -> wire::SnapshotRef {
+    wire::SnapshotRef { name: name.into() }
+}
+
+fn facts(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(property, value)| ((*property).to_owned(), (*value).to_owned()))
+        .collect()
+}
+
 fn machine_ref(id: &str) -> wire::MachineRef {
     wire::MachineRef {
         machine_id: id.into(),
@@ -362,9 +501,21 @@ async fn a_host_without_system_disks_answers_every_call_unimplemented() {
         Machines::fork(&service, Request::new(wire::ForkRequest::default()))
             .await
             .unwrap_err(),
+        Machines::snapshot(&service, Request::new(wire::SnapshotRequest::default()))
+            .await
+            .unwrap_err(),
+        Machines::open_snapshot(&service, Request::new(wire::SnapshotRef::default()))
+            .await
+            .unwrap_err(),
+        Machines::remove_snapshot(&service, Request::new(wire::SnapshotRef::default()))
+            .await
+            .unwrap_err(),
+        Machines::restore(&service, Request::new(wire::RestoreRequest::default()))
+            .await
+            .unwrap_err(),
     ]
     .map(|status| status.code());
-    assert_eq!(codes, [Code::Unimplemented; 9]);
+    assert_eq!(codes, [Code::Unimplemented; 13]);
 }
 
 #[tokio::test]
@@ -1121,4 +1272,430 @@ async fn a_captured_source_and_a_fork_cannot_be_sealed() {
     }
     assert!(f.probe.parents.lock().unwrap().is_empty());
     f.seal(&sealable.machine_id, "next").await.unwrap();
+}
+
+fn restart_facts(f: &Fixture, pairs: &[(&str, &str)]) {
+    *f.probe.facts.lock().unwrap() = facts(pairs);
+}
+
+#[tokio::test]
+async fn negotiate_reports_memory_checkpoints_only_with_both_capabilities() {
+    let report = |f: &Fixture| {
+        let service = f.service.clone();
+        async move {
+            Machines::negotiate(&service, Request::new(wire::NegotiateRequest {}))
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    };
+    let f = fixture(&[], 1);
+    assert!(report(&f).await.memory_checkpoint);
+    f.probe.no_memory.store(true, Ordering::SeqCst);
+    assert!(!report(&f).await.memory_checkpoint);
+    f.probe.no_memory.store(false, Ordering::SeqCst);
+    f.probe.no_capture.store(true, Ordering::SeqCst);
+    assert!(!report(&f).await.memory_checkpoint);
+}
+
+#[tokio::test]
+async fn unavailable_memory_checkpoints_fail_snapshot_and_restore() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    f.probe.no_memory.store(true, Ordering::SeqCst);
+    for error in [
+        f.snapshot("s2", "web", "other").await.unwrap_err(),
+        f.restore("x1", "snap", "").await.map(|_| ()).unwrap_err(),
+    ] {
+        assert_eq!(error.code(), Code::FailedPrecondition);
+        assert!(error.message().contains("unavailable"), "{error}");
+    }
+    assert_eq!(f.saved(), 1);
+}
+
+#[tokio::test]
+async fn a_snapshot_records_the_machine_and_keeps_it_running() {
+    let f = fixture(&[], 4);
+    let web = f.start("r1", "web").await.unwrap();
+    let snap = f.snapshot("s1", "web", "snap").await.unwrap();
+    assert_eq!(
+        (
+            snap.name.as_str(),
+            snap.source_machine_id.as_str(),
+            snap.disk_id.as_str(),
+            snap.cpus,
+            snap.memory_mib,
+            snap.contains_memory
+        ),
+        ("snap", web.machine_id.as_str(), "base", 2, 512, true)
+    );
+    assert!(snap.created_unix_ms > 0);
+    let recorded: Vec<_> = snap
+        .compatibility
+        .iter()
+        .map(|fact| (fact.property.as_str(), fact.value.as_str()))
+        .collect();
+    assert_eq!(recorded, [("cpu", "host"), ("qemu", "11.0")]);
+    assert_eq!(f.open_snapshot("snap").await.unwrap(), snap);
+    assert!(f.store.join("snapshots/snap/memory.img").is_file());
+    assert_eq!(f.probe.commands.lock().unwrap()[0], "sync");
+    assert_eq!(f.state(&web.machine_id).await, MachineState::Running as i32);
+    // The machine moved onto a new layer, so it can no longer be sealed.
+    assert_eq!(
+        code_of(f.seal(&web.machine_id, "next").await),
+        Code::FailedPrecondition
+    );
+    assert_eq!(
+        code_of(f.snapshot("s2", "nobody", "x").await),
+        Code::NotFound
+    );
+}
+
+#[tokio::test]
+async fn a_snapshot_of_a_fork_reports_no_disk() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    let child = f.fork("f1", "web", "child").await.unwrap();
+    let snap = f.snapshot("s1", &child.machine_id, "snap").await.unwrap();
+    assert_eq!(snap.disk_id, "");
+    // The chain still runs through the base, which stays pinned.
+    f.destroy(&child.machine_id).await.unwrap();
+    assert!(f.base_is_pinned());
+}
+
+#[tokio::test]
+async fn a_bridged_or_stopped_source_cannot_be_snapshotted_and_leaves_nothing() {
+    let f = fixture(&["br0"], 4);
+    let bridged = f
+        .start_with(wire::StartRequest {
+            name: "net".into(),
+            network: Some(wire::BridgeNetwork {
+                bridge: "br0".into(),
+            }),
+            ..request()
+        })
+        .await
+        .unwrap();
+    let error = f
+        .snapshot("s1", &bridged.machine_id, "snap")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("bridge"), "{error}");
+    let stopped = f.start("r2", "idle").await.unwrap();
+    f.stop(&stopped.machine_id).await.unwrap();
+    assert_eq!(
+        code_of(f.snapshot("s2", "idle", "snap").await),
+        Code::FailedPrecondition
+    );
+    assert_eq!((f.saved(), f.views()), (0, 0));
+    assert_eq!(f.probe.checkpoints.load(Ordering::SeqCst), 0);
+    // The name was released.
+    f.start("r3", "plain").await.unwrap();
+    f.snapshot("s3", "plain", "snap").await.unwrap();
+}
+
+#[tokio::test]
+async fn snapshot_names_are_valid_and_unique() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    for name in ["", "../x", "a/b", ".hidden"] {
+        assert_eq!(
+            code_of(f.snapshot("s0", "web", name).await),
+            Code::InvalidArgument,
+            "{name:?}"
+        );
+    }
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    assert_eq!(
+        code_of(f.snapshot("s2", "web", "snap").await),
+        Code::AlreadyExists
+    );
+    assert_eq!(f.saved(), 1);
+}
+
+#[tokio::test]
+async fn concurrent_snapshots_of_one_name_admit_one() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    f.start("r2", "db").await.unwrap();
+    let (a, b) = tokio::join!(
+        f.snapshot("s1", "web", "snap"),
+        f.snapshot("s2", "db", "snap")
+    );
+    let codes = [a.map(|_| ()), b.map(|_| ())].map(|r| r.err().map(|e| e.code()));
+    assert_eq!(codes.iter().filter(|code| code.is_none()).count(), 1);
+    assert!(codes.contains(&Some(Code::AlreadyExists)));
+    assert_eq!(f.saved(), 1);
+    assert_eq!(f.probe.checkpoints.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_replayed_snapshot_returns_the_original_and_a_changed_one_conflicts() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    let first = f.snapshot("s1", "web", "snap").await.unwrap();
+    assert_eq!(f.snapshot("s1", "web", "snap").await.unwrap(), first);
+    assert_eq!(f.probe.checkpoints.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        code_of(f.snapshot("s1", "web", "other").await),
+        Code::AlreadyExists
+    );
+    assert_eq!(f.saved(), 1);
+}
+
+#[tokio::test]
+async fn a_failed_sync_or_checkpoint_leaves_nothing_and_the_source_running() {
+    let f = fixture(&[], 4);
+    let web = f.start("r1", "web").await.unwrap();
+    *f.probe.failing.lock().unwrap() = Some("sync");
+    assert_eq!(
+        code_of(f.snapshot("s1", "web", "snap").await),
+        Code::Internal
+    );
+    *f.probe.failing.lock().unwrap() = None;
+    assert_eq!(f.probe.checkpoints.load(Ordering::SeqCst), 0);
+    f.probe.checkpoint_fails.store(true, Ordering::SeqCst);
+    assert_eq!(
+        code_of(f.snapshot("s2", "web", "snap").await),
+        Code::Internal
+    );
+    assert_eq!(f.saved(), 0);
+    assert_eq!(f.state(&web.machine_id).await, MachineState::Running as i32);
+    assert_eq!(code_of(f.open_snapshot("snap").await), Code::NotFound);
+    f.probe.checkpoint_fails.store(false, Ordering::SeqCst);
+    // Neither the name nor the request ids stayed reserved.
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    // Only the source's own layer chain keeps a view; the failed snapshot holds none.
+    f.remove_snapshot("snap").await.unwrap();
+    f.destroy(&web.machine_id).await.unwrap();
+    assert_eq!(f.views(), 0);
+}
+
+#[tokio::test]
+async fn removing_a_snapshot_deletes_its_files_but_not_the_restored_machines() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let a = f.restore("x1", "snap", "a").await.unwrap().machine.unwrap();
+    let b = f.restore("x2", "snap", "b").await.unwrap().machine.unwrap();
+    assert_eq!(f.remove_snapshot("snap").await.unwrap().name, "snap");
+    assert_eq!(f.saved(), 0);
+    assert_eq!(code_of(f.open_snapshot("snap").await), Code::NotFound);
+    assert_eq!(code_of(f.remove_snapshot("snap").await), Code::NotFound);
+    assert_eq!(
+        code_of(f.restore("x3", "snap", "").await.map(|_| ())),
+        Code::NotFound
+    );
+    for id in [&a.machine_id, &b.machine_id] {
+        assert_eq!(f.state(id).await, MachineState::Running as i32);
+        let run = f
+            .exec(wire::ExecRequest {
+                machine_id: id.clone(),
+                ..argv(&["true"])
+            })
+            .await
+            .unwrap();
+        assert!(run.outcome.is_some());
+    }
+    assert!(f.views() > 0 && f.base_is_pinned());
+    // The name is free for a new snapshot.
+    f.snapshot("s9", "web", "snap").await.unwrap();
+}
+
+#[tokio::test]
+async fn nothing_remains_once_snapshot_source_and_restores_are_gone() {
+    let f = fixture(&[], 4);
+    let web = f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let a = f.restore("x1", "snap", "").await.unwrap().machine.unwrap();
+    // The snapshot outlives its source.
+    f.destroy(&web.machine_id).await.unwrap();
+    assert_eq!(f.open_snapshot("snap").await.unwrap().name, "snap");
+    let b = f.restore("x2", "snap", "").await.unwrap().machine.unwrap();
+    f.remove_snapshot("snap").await.unwrap();
+    assert!(f.views() > 0);
+    f.destroy(&a.machine_id).await.unwrap();
+    assert!(f.views() > 0);
+    f.destroy(&b.machine_id).await.unwrap();
+    assert_eq!((f.views(), f.saved()), (0, 0));
+    assert!(f.wait_unpinned());
+}
+
+#[tokio::test]
+async fn a_restore_names_the_first_incompatible_property_and_starts_nothing() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    for (now, property) in [
+        (vec![("cpu", "host"), ("qemu", "12.0")], "qemu"),
+        (vec![("cpu", "other"), ("qemu", "12.0")], "cpu"),
+        (vec![("cpu", "host")], "qemu"),
+        (
+            vec![("cpu", "host"), ("machine", "q35"), ("qemu", "11.0")],
+            "machine",
+        ),
+    ] {
+        restart_facts(&f, &now);
+        let error = f.restore("x1", "snap", "r").await.map(|_| ()).unwrap_err();
+        assert_eq!(error.code(), Code::FailedPrecondition);
+        assert_eq!(
+            error.message(),
+            format!("incompatible snapshot: {property}")
+        );
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots);
+    assert_eq!(f.probe.restores.load(Ordering::SeqCst), 0);
+    // The name and the request id were never reserved.
+    restart_facts(&f, &[("cpu", "host"), ("qemu", "11.0")]);
+    f.restore("x1", "snap", "r").await.unwrap();
+}
+
+#[tokio::test]
+async fn two_restores_are_independent_machines_that_can_be_forked_and_snapshotted() {
+    let f = fixture(&[], 8);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let a = f.restore("x1", "snap", "a").await.unwrap();
+    let b = f.restore("x2", "snap", "b").await.unwrap();
+    let (ma, mb) = (a.machine.unwrap(), b.machine.unwrap());
+    assert_ne!(ma.machine_id, mb.machine_id);
+    assert_eq!(
+        (ma.name.as_str(), ma.disk_id.as_str(), ma.mac.as_str()),
+        ("a", "base", "")
+    );
+    assert_eq!(ma.state, MachineState::Running as i32);
+    assert_eq!(
+        a.shared_identity,
+        [
+            "machine-id",
+            "ssh-host-keys",
+            "hostname",
+            "boot-id",
+            "entropy"
+        ]
+    );
+    let shape = MachineResources {
+        cpus: 2,
+        memory_mib: 512,
+    };
+    assert_eq!(*f.probe.restore_args.lock().unwrap(), [shape, shape]);
+    assert_eq!(
+        code_of(f.seal(&ma.machine_id, "next").await),
+        Code::FailedPrecondition
+    );
+    f.destroy(&ma.machine_id).await.unwrap();
+    assert_eq!(f.state(&mb.machine_id).await, MachineState::Running as i32);
+    f.fork("f1", &mb.machine_id, "child").await.unwrap();
+    let again = f.snapshot("s2", &mb.machine_id, "second").await.unwrap();
+    assert_eq!(again.disk_id, "");
+    f.restore("x3", "second", "c").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_replayed_restore_returns_the_original_machine_and_names_are_unique() {
+    let f = fixture(&[], 8);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let first = f.restore("x1", "snap", "a").await.unwrap();
+    let boots = f.probe.restores.load(Ordering::SeqCst);
+    let replay = f.restore("x1", "snap", "a").await.unwrap();
+    assert_eq!(replay, first);
+    assert_eq!(f.probe.restores.load(Ordering::SeqCst), boots);
+    assert_eq!(
+        code_of(f.restore("x1", "snap", "b").await.map(|_| ())),
+        Code::AlreadyExists
+    );
+    assert_eq!(
+        code_of(f.restore("x2", "snap", "a").await.map(|_| ())),
+        Code::AlreadyExists
+    );
+    assert_eq!(
+        code_of(f.restore("x3", "snap", "web").await.map(|_| ())),
+        Code::AlreadyExists
+    );
+}
+
+#[tokio::test]
+async fn a_failed_restore_registers_nothing_and_releases_its_name() {
+    let f = fixture(&[], 2);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    *f.probe.restore_failure.lock().unwrap() = Some(false);
+    assert_eq!(
+        code_of(f.restore("x1", "snap", "a").await.map(|_| ())),
+        Code::Internal
+    );
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    // A slot is free again, and the same name and request id work.
+    f.restore("x1", "snap", "a").await.unwrap();
+    assert_eq!(f.probe.restores.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_restore_respects_max_machines() {
+    let f = fixture(&[], 1);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    assert_eq!(
+        code_of(f.restore("x1", "snap", "").await.map(|_| ())),
+        Code::ResourceExhausted
+    );
+    assert_eq!(f.probe.restores.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn the_restore_reports_whether_the_clock_was_confirmed() {
+    let f = fixture(&[], 8);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "snap").await.unwrap();
+    let ok = f.restore("x1", "snap", "").await.unwrap();
+    assert!(ok.clock_refreshed);
+    assert!(
+        f.probe
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("date -u -s @"))
+    );
+    f.probe.clock_skew.store(60, Ordering::SeqCst);
+    assert!(!f.restore("x2", "snap", "").await.unwrap().clock_refreshed);
+    f.probe.clock_skew.store(0, Ordering::SeqCst);
+    *f.probe.failing.lock().unwrap() = Some("date -u");
+    let failed = f.restore("x3", "snap", "").await.unwrap();
+    assert!(!failed.clock_refreshed);
+    assert_eq!(failed.machine.unwrap().state, MachineState::Running as i32);
+    // A replay keeps the original outcome.
+    assert!(f.restore("x1", "snap", "").await.unwrap().clock_refreshed);
+}
+
+#[tokio::test]
+async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(&[], 1);
+    for stale in ["snapshots/old", "captures/old", "run/old"] {
+        fs::create_dir_all(f.store.join(stale)).unwrap();
+        fs::write(f.store.join(stale).join("memory.img"), b"secret").unwrap();
+    }
+    fs::write(f.store.join("captures/1-0.frozen"), b"x").unwrap();
+    let runtime = FakeRuntime(f.probe.clone(), f.store.clone());
+    Service::new(
+        Box::new(runtime),
+        SystemDiskStore::open(&f.store).unwrap(),
+        vec![],
+        1,
+    )
+    .unwrap();
+    for dir in ["snapshots", "captures", "run"] {
+        assert_eq!(fs::read_dir(f.store.join(dir)).unwrap().count(), 0, "{dir}");
+    }
+    let mode = fs::metadata(f.store.join("snapshots"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o700);
+    assert!(f.store.join("disks/base.qcow2").is_file());
 }

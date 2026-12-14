@@ -82,6 +82,9 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
             ));
         }
     }
+    if spec.restore {
+        command.args(["-incoming", "defer"]);
+    }
     if matches!(spec.boot, Boot::SystemDisk(_)) {
         command.arg("-qmp").arg(path_option(
             "unix:",

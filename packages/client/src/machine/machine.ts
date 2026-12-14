@@ -1,4 +1,13 @@
-import type { ExecOptions, ForkOptions, Machine, MachineState, SystemDisk } from '../model.js';
+import type {
+  ExecOptions,
+  ForkOptions,
+  Machine,
+  MachineState,
+  RestoreReport,
+  Snapshot,
+  SnapshotOptions,
+  SystemDisk,
+} from '../model.js';
 import type { MachinesApi } from '../rpc/connection.js';
 import { MachineConfigError, mapped } from './errors.js';
 
@@ -62,17 +71,56 @@ async function seal(
   return { disk, ...(refreshed ? { state: refreshed.state } : {}) };
 }
 
+/** Destroys at most once at a time; a failure allows another attempt. */
+function destroyer(transport: Transport, id: string, done: (state: MachineState) => void) {
+  let pending: Promise<void> | undefined;
+  return () => {
+    // Not the client's closing signal: closing the client is when machines get destroyed.
+    const uncancelled = new AbortController().signal;
+    pending ??= mapped('destroy', async () =>
+      (await transport.machines()).destroy(id, uncancelled),
+    ).then(
+      (reply) => done(reply.state),
+      (error: unknown) => {
+        pending = undefined;
+        throw error;
+      },
+    );
+    return pending;
+  };
+}
+
+const report = (restored: RestoreReport | undefined) =>
+  restored
+    ? {
+        restored: Object.freeze({
+          clockRefreshed: restored.clockRefreshed,
+          sharedIdentity: Object.freeze([...restored.sharedIdentity]),
+        }),
+      }
+    : {};
+
 export function machineHandle(
   transport: Transport,
-  initial: { id: string; state: MachineState; name?: string },
+  initial: { id: string; state: MachineState; name?: string; restored?: RestoreReport },
   onDestroyed: (machine: Machine) => void,
-  fork: (source: Machine, options?: ForkOptions) => Promise<Machine>,
+  ops: {
+    readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
+    readonly snapshot: (
+      source: Machine,
+      name: string,
+      options?: SnapshotOptions,
+    ) => Promise<Snapshot>;
+  },
 ): Machine {
   const { signal } = transport;
   const { id } = initial;
   let state = initial.state;
-  let destroying: Promise<void> | undefined;
   const api = () => transport.machines();
+  const destroyOnce = destroyer(transport, id, (done) => {
+    state = done;
+    if (state === 'destroyed') onDestroyed(result);
+  });
   const result: Machine = {
     id,
     ...(initial.name ? { name: initial.name } : {}),
@@ -83,28 +131,15 @@ export function machineHandle(
     async stop() {
       state = (await mapped('stop', async () => (await api()).stop(id, signal))).state;
     },
-    fork: (options) => fork(result, options),
+    fork: (options) => ops.fork(result, options),
+    snapshot: (name, options) => ops.snapshot(result, name, options),
+    ...report(initial.restored),
     async seal(diskId) {
       const sealed = await seal(transport, id, diskId);
       state = sealed.state ?? state;
       return sealed.disk;
     },
-    destroy() {
-      if (state === 'destroyed') return Promise.resolve();
-      // Not the client's closing signal: closing the client is when machines get destroyed.
-      const uncancelled = new AbortController().signal;
-      destroying ??= mapped('destroy', async () => (await api()).destroy(id, uncancelled)).then(
-        (reply) => {
-          state = reply.state;
-          if (state === 'destroyed') onDestroyed(result);
-        },
-        (error: unknown) => {
-          destroying = undefined;
-          throw error;
-        },
-      );
-      return destroying;
-    },
+    destroy: () => (state === 'destroyed' ? Promise.resolve() : destroyOnce()),
     [Symbol.asyncDispose]: () => result.destroy(),
   };
   return result;

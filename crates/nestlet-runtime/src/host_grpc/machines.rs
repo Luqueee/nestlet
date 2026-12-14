@@ -9,19 +9,19 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 
 use crate::{
-    Backend, BridgeAttachment, DiskLease, DiskManifest, ExitStatus, FrozenDisk, LogMode,
-    MachineResources, NetworkConfig, OutputCallback, ProcessOutcome, ProcessRequest,
-    SystemDiskStore, SystemWorkspaceConfig, Workspace,
+    Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk,
+    LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback, ProcessOutcome,
+    ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, Workspace,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -39,6 +39,20 @@ const DEFAULT_SEAL: Duration = Duration::from_secs(120);
 const MAX_SEAL: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+const DEFAULT_SNAPSHOT: Duration = Duration::from_secs(120);
+const MAX_SNAPSHOT: Duration = Duration::from_secs(600);
+const CLOCK_TIMEOUT: Duration = Duration::from_secs(10);
+/// The largest difference between guest and host clock that counts as refreshed.
+const CLOCK_TOLERANCE_SECS: i64 = 5;
+/// What a restored machine still shares with its source and with other restores: the host
+/// refreshes nothing but the clock.
+const SHARED_IDENTITY: [&str; 5] = [
+    "machine-id",
+    "ssh-host-keys",
+    "hostname",
+    "boot-id",
+    "entropy",
+];
 const DEFAULT_OUTPUT: usize = 64 * 1024;
 /// Both streams fit in one gRPC message under the common 4 MiB client limit.
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -73,6 +87,19 @@ pub(super) trait Runtime: Send + Sync + 'static {
         bridge: Option<BridgeAttachment>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
+    /// Whether instances can save and restore their memory (see [`Instance::checkpoint`]).
+    fn memory_checkpoint(&self) -> bool;
+    /// What a restore must find unchanged on this host, as sorted property and value pairs.
+    fn compatibility(&self) -> io::Result<Vec<(String, String)>>;
+    /// Boot a machine that continues from `view` and the memory in `image`, with the
+    /// `resources` of the snapshot and no network. Never a cold boot.
+    fn restore(
+        &self,
+        view: Arc<FrozenDisk>,
+        image: MemoryImage,
+        resources: MachineResources,
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure>;
 }
 
 pub(super) struct Execution {
@@ -101,6 +128,9 @@ pub(super) trait Instance: Send {
     /// Freeze the running disk as a view and keep running on a new layer. The caller quiesces
     /// the guest first.
     fn capture(&mut self, timeout: Duration) -> io::Result<Arc<FrozenDisk>>;
+    /// Save the running disk and memory under `directory`, which must not exist, and keep
+    /// running. The caller quiesces the guest first.
+    fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint>;
     /// After `shutdown`, keep the final disk as a view.
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>>;
     /// Release everything; idempotent once it has succeeded.
@@ -147,6 +177,7 @@ impl QemuRuntime {
         &self,
         disk: &Path,
         pin: Option<Arc<FrozenDisk>>,
+        restore: Option<MemoryImage>,
         resources: MachineResources,
         bridge: Option<BridgeAttachment>,
         timeout: Duration,
@@ -164,6 +195,7 @@ impl QemuRuntime {
             disk_root: self.disk_root.clone(),
             run_root: Some(self.disk_root.join("run")),
             pin,
+            restore,
             network: bridge.map(|bridge| NetworkConfig {
                 bridge: Some(bridge),
                 ..NetworkConfig::default()
@@ -193,7 +225,7 @@ impl Runtime for QemuRuntime {
         bridge: Option<BridgeAttachment>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
-        self.launch(disk, None, resources, bridge, timeout)
+        self.launch(disk, None, None, resources, bridge, timeout)
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -208,7 +240,26 @@ impl Runtime for QemuRuntime {
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
-        self.launch(&path, Some(view), resources, bridge, timeout)
+        self.launch(&path, Some(view), None, resources, bridge, timeout)
+    }
+
+    fn memory_checkpoint(&self) -> bool {
+        self.backend.memory_checkpoint()
+    }
+
+    fn compatibility(&self) -> io::Result<Vec<(String, String)>> {
+        self.backend.checkpoint_compatibility()
+    }
+
+    fn restore(
+        &self,
+        view: Arc<FrozenDisk>,
+        image: MemoryImage,
+        resources: MachineResources,
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        let path = view.path().to_owned();
+        self.launch(&path, Some(view), Some(image), resources, None, timeout)
     }
 }
 
@@ -295,6 +346,10 @@ impl Instance for Guest {
         self.0.capture_disk(&self.1, timeout)
     }
 
+    fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint> {
+        self.0.checkpoint(&self.1, directory, timeout)
+    }
+
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>> {
         self.0.freeze_stopped_disk(&self.1)
     }
@@ -326,9 +381,13 @@ struct Slot {
     mac: String,
     /// What the machine was started with; a fork inherits it.
     shape: MachineResources,
-    /// The disk was captured for a fork, or the machine booted from a captured view: it can
-    /// no longer be sealed.
+    /// The disk was captured for a fork or a snapshot, or the machine booted from a captured
+    /// view: it can no longer be sealed.
     frozen: AtomicBool,
+    /// Booted from a captured view (a fork or a restore) rather than from a sealed disk.
+    derived: bool,
+    /// The guest confirmed its clock after a restore.
+    clock_refreshed: AtomicBool,
     info: Mutex<Info>,
     /// Held for the whole of any blocking operation on the machine.
     resources: Mutex<Resources>,
@@ -349,6 +408,8 @@ impl Slot {
             mac: bridge.map(BridgeAttachment::mac_string).unwrap_or_default(),
             shape,
             frozen: AtomicBool::new(frozen),
+            derived: frozen,
+            clock_refreshed: AtomicBool::new(false),
             info: Mutex::new(Info {
                 state: MachineState::Unspecified,
                 cleanup_failure: String::new(),
@@ -391,9 +452,131 @@ impl Slot {
     }
 }
 
+/// A saved disk and memory. Dropping the last handle deletes the files and releases the
+/// view and the disk lease, so a restore in progress outlives a removal of its snapshot.
+struct Saved {
+    id: String,
+    name: String,
+    source_machine_id: String,
+    /// What the snapshot reports: empty when the source was itself a fork or a restore.
+    disk_id: String,
+    /// The sealed disk the view's chain runs through, leased for as long as the snapshot lives.
+    base_disk: String,
+    created_unix_ms: i64,
+    shape: MachineResources,
+    compatibility: Vec<(String, String)>,
+    directory: PathBuf,
+    image: MemoryImage,
+    view: Arc<FrozenDisk>,
+    _lease: DiskLease,
+}
+
+impl Drop for Saved {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+impl Saved {
+    fn wire(&self) -> wire::Snapshot {
+        wire::Snapshot {
+            name: self.name.clone(),
+            source_machine_id: self.source_machine_id.clone(),
+            disk_id: self.disk_id.clone(),
+            created_unix_ms: self.created_unix_ms,
+            cpus: self.shape.cpus,
+            memory_mib: self.shape.memory_mib,
+            compatibility: self
+                .compatibility
+                .iter()
+                .map(|(property, value)| wire::Fact {
+                    property: property.clone(),
+                    value: value.clone(),
+                })
+                .collect(),
+            contains_memory: true,
+        }
+    }
+}
+
+/// A snapshot name's reservation. Locked from admission to the end of the checkpoint, so a
+/// replay waits for the outcome; `None` once that failed, and while it runs.
+#[derive(Default)]
+struct SnapshotSlot {
+    saved: Mutex<Option<Arc<Saved>>>,
+}
+
+/// The first property that differs between what a snapshot recorded and this host.
+fn incompatibility(recorded: &[(String, String)], current: &[(String, String)]) -> Option<String> {
+    let find = |facts: &[(String, String)], property: &str| {
+        facts
+            .iter()
+            .find(|(name, _)| name == property)
+            .map(|(_, value)| value.clone())
+    };
+    let mut properties: Vec<&String> = recorded.iter().chain(current).map(|(p, _)| p).collect();
+    properties.sort();
+    properties.dedup();
+    properties
+        .into_iter()
+        .find(|property| find(recorded, property) != find(current, property))
+        .cloned()
+}
+
+fn host_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs() as i64)
+}
+
+/// Set the guest clock to the host's and read it back; false unless both steps agree.
+fn refresh_clock(instance: &dyn Instance) -> bool {
+    let run = |argv: &[&str]| {
+        instance
+            .exec(
+                argv.iter().map(|arg| (*arg).to_owned()).collect(),
+                CLOCK_TIMEOUT,
+                64,
+            )
+            .ok()
+            .filter(|run| matches!(run.status, ExitStatus::Code(0)))
+    };
+    run(&["date", "-u", "-s", &format!("@{}", host_seconds())]).is_some()
+        && run(&["date", "+%s"])
+            .and_then(|run| {
+                String::from_utf8(run.stdout.bytes)
+                    .ok()?
+                    .trim()
+                    .parse::<i64>()
+                    .ok()
+            })
+            .is_some_and(|guest| (guest - host_seconds()).abs() < CLOCK_TOLERANCE_SECS)
+}
+
+/// Delete what is inside `directory`, keeping it.
+fn clear(directory: &Path) -> io::Result<()> {
+    let entries = match std::fs::read_dir(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct Registry {
     machines: BTreeMap<String, Arc<Slot>>,
+    snapshots: BTreeMap<String, Arc<SnapshotSlot>>,
+    /// request_id to a fingerprint of its input and the snapshot it created.
+    snapshot_replays: BTreeMap<String, (String, Weak<SnapshotSlot>)>,
+    snapshot_replay_order: VecDeque<String>,
     /// request_id to a fingerprint of its input and the machine it created.
     replays: BTreeMap<String, (String, String)>,
     replay_order: VecDeque<String>,
@@ -424,8 +607,18 @@ impl Service {
         store: SystemDiskStore,
         bridges: Vec<String>,
         max_machines: usize,
-    ) -> Self {
-        Self {
+    ) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        // Snapshots, frozen views and run files only live for the host session, but a host
+        // that was killed leaves them behind, holding disk and secrets nobody can name.
+        for stale in ["snapshots", "captures", "run"] {
+            clear(&store.root().join(stale))?;
+        }
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(store.root().join("snapshots"))?;
+        Ok(Self {
             inner: Some(Arc::new(Inner {
                 runtime,
                 store,
@@ -433,7 +626,7 @@ impl Service {
                 max_machines,
                 registry: Mutex::default(),
             })),
-        }
+        })
     }
 
     fn inner(&self) -> Result<Arc<Inner>, Status> {
@@ -910,6 +1103,292 @@ impl Inner {
             .map_err(boot)
     }
 
+    fn checkpoints_available(&self) -> Result<(), Status> {
+        (self.runtime.memory_checkpoint() && self.runtime.live_disk_capture())
+            .then_some(())
+            .ok_or_else(|| {
+                Status::failed_precondition("memory checkpoints are unavailable on this host")
+            })
+    }
+
+    fn snapshot_ready(&self, name: &str) -> Result<Arc<Saved>, Status> {
+        self.registry
+            .lock()
+            .unwrap()
+            .snapshots
+            .get(name)
+            .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
+            .ok_or_else(|| Status::not_found("unknown snapshot"))
+    }
+
+    /// Reserve a snapshot name, or return the snapshot a request_id seen before created.
+    fn admit_snapshot(
+        &self,
+        registry: &mut Registry,
+        slot: &Arc<SnapshotSlot>,
+        name: &str,
+        request_id: &str,
+        fingerprint: String,
+    ) -> Result<Option<Arc<SnapshotSlot>>, Status> {
+        if let Some((previous, original)) = registry.snapshot_replays.get(request_id) {
+            if *previous != fingerprint {
+                return Err(Status::already_exists(
+                    "request_id was used with different input",
+                ));
+            }
+            return original.upgrade().map(Some).ok_or_else(|| {
+                Status::failed_precondition("the snapshot of this request is not retained")
+            });
+        }
+        if registry.snapshots.contains_key(name) {
+            return Err(Status::already_exists("snapshot name is in use"));
+        }
+        registry.snapshots.insert(name.to_owned(), slot.clone());
+        registry
+            .snapshot_replays
+            .insert(request_id.to_owned(), (fingerprint, Arc::downgrade(slot)));
+        registry
+            .snapshot_replay_order
+            .push_back(request_id.to_owned());
+        if registry.snapshot_replay_order.len() > RETAINED {
+            let oldest = registry.snapshot_replay_order.pop_front().unwrap();
+            registry.snapshot_replays.remove(&oldest);
+        }
+        Ok(None)
+    }
+
+    fn discard_snapshot(&self, name: &str, request_id: &str) {
+        let mut registry = self.registry.lock().unwrap();
+        registry.snapshots.remove(name);
+        registry.snapshot_replays.remove(request_id);
+        registry.snapshot_replay_order.retain(|id| id != request_id);
+    }
+
+    fn snapshot(&self, request: wire::SnapshotRequest) -> Result<wire::Snapshot, Status> {
+        if request.request_id.is_empty() || request.request_id.len() > 128 {
+            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+        }
+        crate::system_disks::valid_name(&request.name).map_err(status_of)?;
+        if request.source.is_empty() {
+            return Err(Status::invalid_argument("source is required"));
+        }
+        let timeout = bounded(
+            request.timeout_ms,
+            DEFAULT_SNAPSHOT,
+            MAX_SNAPSHOT,
+            "timeout_ms",
+        )?;
+        self.checkpoints_available()?;
+        let mut registry = self.registry.lock().unwrap();
+        let source = resolve(&registry, &request.source)?;
+        let slot = Arc::new(SnapshotSlot::default());
+        // Held from reservation to the end of the checkpoint, so a replay waits for it.
+        let mut saved = slot.saved.lock().unwrap();
+        // The source is part of the input by identity, so a name that moved is a new request.
+        let fingerprint = format!(
+            "snapshot {} {:?}",
+            source.id,
+            wire::SnapshotRequest {
+                source: String::new(),
+                ..request.clone()
+            }
+        );
+        let admitted = self.admit_snapshot(
+            &mut registry,
+            &slot,
+            &request.name,
+            &request.request_id,
+            fingerprint,
+        )?;
+        drop(registry);
+        if let Some(original) = admitted {
+            drop(saved);
+            let original = original.saved.lock().unwrap();
+            return original
+                .as_ref()
+                .map(|saved| saved.wire())
+                .ok_or_else(|| Status::aborted("the original snapshot of this request failed"));
+        }
+        match self.save(&source, &request, timeout) {
+            Ok(done) => {
+                let snapshot = done.wire();
+                *saved = Some(Arc::new(done));
+                Ok(snapshot)
+            }
+            Err(status) => {
+                drop(saved);
+                self.discard_snapshot(&request.name, &request.request_id);
+                Err(status)
+            }
+        }
+    }
+
+    /// Quiesce the source and save its disk and memory, locking it for the checkpoint only.
+    fn save(
+        &self,
+        source: &Slot,
+        request: &wire::SnapshotRequest,
+        timeout: Duration,
+    ) -> Result<Saved, Status> {
+        let compatibility = self.runtime.compatibility().map_err(status_of)?;
+        let mut owned = source.resources.lock().unwrap();
+        source.require(MachineState::Running)?;
+        if !source.mac.is_empty() {
+            return Err(Status::failed_precondition(
+                "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
+            ));
+        }
+        let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
+        let directory = self.store.root().join("snapshots").join(&request.name);
+        let instance = owned
+            .instance
+            .as_mut()
+            .expect("a running machine has its instance");
+        guest_succeeds(&**instance, &["sync"])?;
+        // The capture moves the machine onto a new layer even when the save fails after it,
+        // and a seal would publish that layer without its backing view.
+        source.frozen.store(true, Ordering::SeqCst);
+        let checkpoint = instance
+            .checkpoint(&directory, timeout)
+            .map_err(status_of)?;
+        Ok(Saved {
+            id: new_id().map_err(status_of)?,
+            name: request.name.clone(),
+            source_machine_id: source.id.clone(),
+            disk_id: if source.derived {
+                String::new()
+            } else {
+                source.disk_id.clone()
+            },
+            base_disk: source.disk_id.clone(),
+            created_unix_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_millis() as i64),
+            shape: source.shape,
+            compatibility,
+            directory,
+            image: MemoryImage {
+                memory: checkpoint.memory,
+                vars: checkpoint.vars,
+            },
+            view: checkpoint.view,
+            _lease: lease,
+        })
+    }
+
+    fn remove_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
+        let saved = self.snapshot_ready(name)?;
+        self.registry.lock().unwrap().snapshots.remove(name);
+        Ok(saved.wire())
+    }
+
+    fn restore(&self, request: wire::RestoreRequest) -> Result<wire::RestoreResult, Status> {
+        if request.request_id.is_empty() || request.request_id.len() > 128 {
+            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+        }
+        if request.name.len() > 128 || request.name.chars().any(char::is_control) {
+            return Err(Status::invalid_argument("invalid machine name"));
+        }
+        if request.snapshot.is_empty() {
+            return Err(Status::invalid_argument("snapshot is required"));
+        }
+        let timeout = bounded(
+            request.start_timeout_ms,
+            DEFAULT_START,
+            MAX_START,
+            "start_timeout_ms",
+        )?;
+        self.checkpoints_available()?;
+        let saved = self.snapshot_ready(&request.snapshot)?;
+        let current = self.runtime.compatibility().map_err(status_of)?;
+        if let Some(property) = incompatibility(&saved.compatibility, &current) {
+            return Err(Status::failed_precondition(format!(
+                "incompatible snapshot: {property}"
+            )));
+        }
+        let slot = Slot::new(
+            request.name.clone(),
+            saved.base_disk.clone(),
+            None,
+            saved.shape,
+            true,
+        )
+        .map_err(status_of)?;
+        // Held from reservation to the end of the boot, so a replay waits for the outcome.
+        let mut owned = slot.resources.lock().unwrap();
+        let fingerprint = format!(
+            "restore {} {:?}",
+            saved.id,
+            wire::RestoreRequest {
+                snapshot: String::new(),
+                ..request.clone()
+            }
+        );
+        let admitted = self.admit(
+            &mut self.registry.lock().unwrap(),
+            &slot,
+            &request.request_id,
+            fingerprint,
+        )?;
+        let result = |slot: &Slot| wire::RestoreResult {
+            machine: Some(slot.machine()),
+            clock_refreshed: slot.clock_refreshed.load(Ordering::SeqCst),
+            shared_identity: SHARED_IDENTITY.map(str::to_owned).to_vec(),
+        };
+        if let Some(original) = admitted {
+            drop(owned);
+            replayed(&original)?;
+            return Ok(result(&original));
+        }
+        let discard = || self.discard(&slot, &request.request_id);
+        let lease = match self.store.lease(&saved.base_disk) {
+            Ok(lease) => lease,
+            Err(error) => {
+                discard();
+                return Err(status_of(error));
+            }
+        };
+        match self.runtime.restore(
+            saved.view.clone(),
+            saved.image.clone(),
+            saved.shape,
+            timeout,
+        ) {
+            Ok(instance) => {
+                *owned = Resources {
+                    instance: Some(instance),
+                    _lease: Some(lease),
+                };
+                slot.set(MachineState::Running, String::new());
+                let instance = owned.instance.as_deref().expect("just stored");
+                slot.clock_refreshed
+                    .store(refresh_clock(instance), Ordering::SeqCst);
+                Ok(result(&slot))
+            }
+            Err(BootFailure {
+                message,
+                retained: None,
+            }) => {
+                discard();
+                Err(Status::internal(message))
+            }
+            Err(BootFailure {
+                message,
+                retained: Some(instance),
+            }) => {
+                *owned = Resources {
+                    instance: Some(instance),
+                    _lease: Some(lease),
+                };
+                slot.set(MachineState::CleanupFailed, message.clone());
+                Err(Status::internal(format!(
+                    "{message}; machine {} keeps its resources until it is destroyed",
+                    slot.id
+                )))
+            }
+        }
+    }
+
     fn exec(&self, request: wire::ExecRequest) -> Result<wire::ExecResult, Status> {
         let argv = match (request.argv.is_empty(), request.shell.is_empty()) {
             (false, true) if !request.argv[0].is_empty() => request.argv,
@@ -1041,6 +1520,7 @@ impl Machines for Service {
             bridge_network: !inner.bridges.is_empty(),
             bridges: inner.bridges.clone(),
             live_disk_capture: inner.runtime.live_disk_capture(),
+            memory_checkpoint: inner.checkpoints_available().is_ok(),
         }))
     }
 
@@ -1118,6 +1598,42 @@ impl Machines for Service {
         let inner = self.inner()?;
         let id = request.into_inner().machine_id;
         blocking(move || inner.destroy(&id)).await
+    }
+
+    async fn snapshot(
+        &self,
+        request: Request<wire::SnapshotRequest>,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        blocking(move || inner.snapshot(request)).await
+    }
+
+    async fn open_snapshot(
+        &self,
+        request: Request<wire::SnapshotRef>,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        let saved = inner.snapshot_ready(&request.into_inner().name)?;
+        Ok(Response::new(saved.wire()))
+    }
+
+    async fn remove_snapshot(
+        &self,
+        request: Request<wire::SnapshotRef>,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        let name = request.into_inner().name;
+        blocking(move || inner.remove_snapshot(&name)).await
+    }
+
+    async fn restore(
+        &self,
+        request: Request<wire::RestoreRequest>,
+    ) -> Result<Response<wire::RestoreResult>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        blocking(move || inner.restore(request)).await
     }
 }
 

@@ -71,8 +71,18 @@
     "src/machine/fork.ts",
     "src/machine/machine.ts",
     "src/machine/network.ts",
+    "src/machine/snapshot.ts",
     "src/model.ts",
     "src/rpc/connection.ts"
+  ],
+  "src/machine/snapshot.ts": [
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/fork.ts",
+    "src/machine/machine.ts",
+    "src/model.ts",
+    "src/rpc/connection.ts",
+    "node:crypto"
   ],
   "src/machine/builder.ts": [
     "src/machine/errors.ts",

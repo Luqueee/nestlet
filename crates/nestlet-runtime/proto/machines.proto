@@ -24,6 +24,14 @@ service Machines {
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
   // Replay rules are those of Start.
   rpc Fork(ForkRequest) returns (Machine);
+  // Saves a running machine's disk and memory at one paused instant under a host-scoped name
+  // and keeps the machine running. Snapshots live for the host session, not beyond it.
+  rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot);
+  rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot);
+  // Deletes the snapshot. Machines already restored from it keep running.
+  rpc RemoveSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot);
+  // Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
+  rpc Restore(RestoreRequest) returns (RestoreResult);
 }
 
 message NegotiateRequest {}
@@ -34,6 +42,9 @@ message NegotiateResponse {
   repeated string bridges = 3;
   // A running machine's disk can be captured live, so Fork is available.
   bool live_disk_capture = 4;
+  // A running machine's memory can be saved and restored, so Snapshot and Restore are
+  // available. Implies live_disk_capture.
+  bool memory_checkpoint = 5;
 }
 
 message DiskRef {
@@ -127,6 +138,55 @@ message ForkRequest {
   optional BridgeNetwork network = 6;
   // Bounds each of the child's two boots. Zero selects the host default.
   uint32 start_timeout_ms = 7;
+}
+
+message SnapshotRequest {
+  // Caller-generated UUID, unique within the host session. Scopes replay.
+  string request_id = 1;
+  // Machine ID or name of a RUNNING machine, resolved as in Fork.
+  string source = 2;
+  // Required, unique among live snapshots: ALREADY_EXISTS otherwise.
+  string name = 3;
+  // Bounds the pause, disk capture and memory save. Zero selects the host default.
+  uint32 timeout_ms = 4;
+}
+message SnapshotRef {
+  string name = 1;
+}
+message Fact {
+  string property = 1;
+  string value = 2;
+}
+message Snapshot {
+  string name = 1;
+  string source_machine_id = 2;
+  // The sealed generation the source was started from, empty for a fork or a restore.
+  string disk_id = 3;
+  int64 created_unix_ms = 4;
+  uint32 cpus = 5;
+  uint32 memory_mib = 6;
+  // What a restore must find unchanged on the host: backend, machine type, CPU, versions.
+  repeated Fact compatibility = 7;
+  // Always true: guest memory can contain credentials. The files are private to the host user.
+  bool contains_memory = 8;
+}
+message RestoreRequest {
+  // Caller-generated UUID, unique within the host session. Scopes replay.
+  string request_id = 1;
+  string snapshot = 2;
+  // Optional name of the new machine; unique among live machines.
+  string name = 3;
+  // Bounds the boot of the restored machine. Zero selects the host default.
+  uint32 start_timeout_ms = 4;
+}
+message RestoreResult {
+  Machine machine = 1;
+  // True only when the guest confirmed that its clock was set to the host's current time.
+  bool clock_refreshed = 2;
+  // Identity attributes the restored machine still shares with the source and with other
+  // restores of the same snapshot, for example machine-id, ssh-host-keys, hostname,
+  // entropy and boot-id. Only guest-confirmed changes are ever left out.
+  repeated string shared_identity = 3;
 }
 
 message SealRequest {

@@ -72,6 +72,7 @@ fn spec<'a>(cmdline: &'a str, disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
         }),
         disks,
         network: None,
+        restore: false,
     }
 }
 

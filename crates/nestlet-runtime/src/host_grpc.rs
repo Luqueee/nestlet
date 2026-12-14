@@ -160,12 +160,7 @@ impl System {
         )
         .with_firmware(firmware);
         let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned());
-        Ok(machines::Service::new(
-            Box::new(runtime),
-            store,
-            self.bridges,
-            self.max_machines,
-        ))
+        machines::Service::new(Box::new(runtime), store, self.bridges, self.max_machines)
     }
 }
 

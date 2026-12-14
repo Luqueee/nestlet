@@ -1,5 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { ForkOptions, HostCapabilities, Machine } from '../model.js';
+import type {
+  ForkOptions,
+  HostCapabilities,
+  Machine,
+  RestoreReport,
+  Snapshot,
+  SnapshotOptions,
+} from '../model.js';
 import type { MachineReply } from '../rpc/connection.js';
 import { networkPlan, positive } from './builder.js';
 import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors.js';
@@ -20,7 +27,7 @@ function request(source: string, options: ForkOptions) {
   };
 }
 
-function sourceId(source: Machine | string): string {
+export function sourceId(source: Machine | string): string {
   const id = typeof source === 'string' ? source : source?.id;
   if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
     throw new MachineConfigError('source', 'must be a Machine or a machine ID or name');
@@ -35,9 +42,15 @@ export function owned(
   transport: Transport,
   negotiate: () => Promise<HostCapabilities>,
   live: Set<Machine>,
+  snapshot: (source: Machine, name: string, options?: SnapshotOptions) => Promise<Snapshot>,
 ) {
-  const adopt = (reply: MachineReply): Machine => {
-    const machine = machineHandle(transport, reply, (done) => live.delete(done), fork);
+  const adopt = (reply: MachineReply, restored?: RestoreReport): Machine => {
+    const machine = machineHandle(
+      transport,
+      { ...reply, ...(restored ? { restored } : {}) },
+      (done) => live.delete(done),
+      { fork, snapshot },
+    );
     live.add(machine);
     return machine;
   };

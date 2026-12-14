@@ -95,6 +95,9 @@ pub struct SystemWorkspaceConfig {
     pub run_root: Option<PathBuf>,
     /// The frozen view `system_disk` is, when it is one. The machine keeps it alive.
     pub pin: Option<Arc<crate::FrozenDisk>>,
+    /// Resume from a saved memory image instead of booting. `system_disk` must be the
+    /// checkpoint's disk and the resources, network (none) and backend those it was taken with.
+    pub restore: Option<crate::MemoryImage>,
     /// None leaves the guest disconnected.
     pub network: Option<NetworkConfig>,
     /// Deadline for preparation and readiness.
@@ -378,6 +381,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: config.network.as_ref(),
+            restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
     }
@@ -513,6 +517,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: None,
+            restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, None)
     }
@@ -626,8 +631,145 @@ impl Workspace {
             }),
             disks: &disks,
             network: config.network.as_ref(),
+            restore: config.restore.is_some(),
         };
-        workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
+        match &config.restore {
+            Some(image) => workspace.launch_restored(&spec, image, config.startup_timeout),
+            None => {
+                workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
+            }
+        }
+    }
+
+    /// Launch paused, load `image` and resume, then wait for the agent to announce a new
+    /// control session.
+    fn launch_restored(
+        mut self,
+        spec: &MachineSpec<'_>,
+        image: &crate::MemoryImage,
+        timeout: Duration,
+    ) -> Result<Self, StartError> {
+        // The pflash store is outside the memory image: put back the checkpoint's copy.
+        let vars = self
+            .resources
+            .as_ref()
+            .and_then(Resources::firmware_vars)
+            .expect("system preparation records its variable store")
+            .to_owned();
+        if let Err(error) = std::fs::copy(&image.vars, &vars) {
+            let cause = format!(
+                "restore firmware variables from {}: {error}",
+                image.vars.display()
+            );
+            return Err(self.failed(cause));
+        }
+        let socket = self.resources.as_ref().unwrap().socket_path();
+        self.machine = Some(match self.backend.launch(spec, &socket) {
+            Ok(machine) => machine,
+            Err(error) => {
+                let cause = format!("launch {}: {error}", self.backend.name());
+                return Err(self.failed(cause));
+            }
+        });
+        let backend = self.backend.name().to_owned();
+        let machine = self.machine.as_deref_mut().unwrap();
+        let result = (|| {
+            let mut control = readiness::accept_resync(
+                self.resources.as_ref().unwrap().listener().unwrap(),
+                machine,
+                timeout,
+                &backend,
+            )?;
+            machine.load_memory(&image.memory, timeout)?;
+            machine.resume(timeout)?;
+            readiness::wait_ready_after_resync(&mut control, machine, timeout, &backend)?;
+            Ok::<_, io::Error>(control)
+        })();
+        match result {
+            Ok(control) => {
+                self.control = Some(control);
+                Ok(self)
+            }
+            Err(error) => Err(self.failed(format!("restore: {error}"))),
+        }
+    }
+
+    /// Save this running system machine's disk and memory at one paused instant under
+    /// `directory` (created private) and keep it running. The guest should be quiesced
+    /// first by the caller. The disk view is linked inside `root` as for
+    /// [`Self::capture_disk`]; the returned files are secrets.
+    pub fn checkpoint(
+        &mut self,
+        root: &Path,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<crate::Checkpoint> {
+        use std::os::unix::fs::DirBuilderExt;
+        if !self.backend.memory_checkpoint() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("backend {} has no memory checkpoints", self.backend.name()),
+            ));
+        }
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        std::fs::DirBuilder::new().mode(0o700).create(directory)?;
+        if let Err(error) = machine.pause(timeout) {
+            let _ = std::fs::remove_dir_all(directory);
+            return Err(error);
+        }
+        let outcome = self.checkpoint_paused(root, directory, timeout);
+        let resumed = self
+            .machine
+            .as_mut()
+            .expect("checked above")
+            .resume(timeout);
+        match (outcome, resumed) {
+            (Ok(checkpoint), Ok(())) => Ok(checkpoint),
+            (Err(error), _) => {
+                let _ = std::fs::remove_dir_all(directory);
+                Err(error)
+            }
+            (Ok(_), Err(error)) => {
+                let _ = std::fs::remove_dir_all(directory);
+                Err(io::Error::other(format!(
+                    "the checkpoint was taken but the machine did not resume: {error}"
+                )))
+            }
+        }
+    }
+
+    fn checkpoint_paused(
+        &mut self,
+        root: &Path,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<crate::Checkpoint> {
+        let view = self.capture_disk(root, timeout)?;
+        let vars_source = self
+            .resources
+            .as_ref()
+            .and_then(Resources::firmware_vars)
+            .ok_or_else(|| io::Error::other("only a system disk workspace can be checkpointed"))?
+            .to_owned();
+        let vars = directory.join("vars.fd");
+        let memory = directory.join("memory.img");
+        for path in [&vars, &memory] {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+        }
+        std::fs::copy(&vars_source, &vars)?;
+        self.machine
+            .as_mut()
+            .expect("checked by the caller")
+            .save_memory(&memory, timeout)?;
+        Ok(crate::Checkpoint { view, memory, vars })
     }
 
     /// Freeze the running system machine's disk as an immutable view and keep the machine

@@ -92,7 +92,7 @@ function createRpc(client: Client) {
           (error: ServiceError | null, response?: Response) => {
             signal.removeEventListener('abort', abort);
             if (signal.aborted) reject(signal.reason);
-            else if (error) reject(new HostRpcError(error.code));
+            else if (error) reject(new HostRpcError(error.code, error.details));
             else if (response === undefined) reject(new Error('Invalid Nestlet RPC response'));
             else resolve(response);
           },

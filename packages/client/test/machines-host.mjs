@@ -19,9 +19,9 @@ import { MachineState, Machines } from '../dist/generated/machines_pb.js';
 
 /** A failure the fake host answers with; the message is host detail the client must not expose. */
 export class Fail extends Error {
-  /** @param {StatusObject['code']} code */
-  constructor(code) {
-    super('secret host detail');
+  /** @param {StatusObject['code']} code @param {string} [message] */
+  constructor(code, message = 'secret host detail') {
+    super(message);
     this.code = code;
   }
 }
@@ -67,6 +67,20 @@ const wire = (/** @type {string} */ id, /** @type {MachineState} */ state, name 
   state,
 });
 
+const stored = (/** @type {string} */ name, source = 'm-1') => ({
+  name,
+  sourceMachineId: source,
+  diskId: 'base',
+  createdUnixMs: 1_700_000_000_000n,
+  cpus: 2,
+  memoryMib: 512,
+  compatibility: [
+    { property: 'qemu', value: '11.0' },
+    { property: 'cpu', value: 'host' },
+  ],
+  containsMemory: true,
+});
+
 /** @type {Handlers} */
 const defaults = {
   negotiate: () => ({
@@ -74,6 +88,7 @@ const defaults = {
     bridgeNetwork: true,
     bridges: ['br0'],
     liveDiskCapture: true,
+    memoryCheckpoint: true,
   }),
   openDisk: (r) => ({ diskId: r.diskId, parentId: 'root', digest: 'ab12' }),
   start: (r) => wire('m-1', MachineState.RUNNING, r.name),
@@ -85,6 +100,14 @@ const defaults = {
     stdoutTruncated: true,
   }),
   fork: (r) => wire('m-fork', MachineState.RUNNING, r.name),
+  snapshot: (r) => stored(r.name, r.source),
+  openSnapshot: (r) => stored(r.name),
+  removeSnapshot: (r) => stored(r.name),
+  restore: (r) => ({
+    machine: wire('m-restored', MachineState.RUNNING, r.name),
+    clockRefreshed: true,
+    sharedIdentity: ['machine-id', 'boot-id'],
+  }),
   stop: (r) => wire(r.machineId, MachineState.STOPPED),
   seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
@@ -106,6 +129,17 @@ function serve(h, requests, order) {
     Inspect: entry(Machines.method.inspect, h.inspect, (r) => requests.inspect.push(r)),
     Exec: entry(Machines.method.exec, h.exec, (r) => requests.exec.push(r)),
     Fork: entry(Machines.method.fork, h.fork, (r) => requests.fork.push(r)),
+    Snapshot: entry(Machines.method.snapshot, h.snapshot, (r) => requests.snapshot.push(r)),
+    OpenSnapshot: entry(Machines.method.openSnapshot, h.openSnapshot, (r) =>
+      requests.openSnapshot.push(r),
+    ),
+    RemoveSnapshot: entry(Machines.method.removeSnapshot, h.removeSnapshot, (r) =>
+      requests.removeSnapshot.push(r),
+    ),
+    Restore: entry(Machines.method.restore, h.restore, (r) => {
+      rec('Restore')();
+      requests.restore.push(r);
+    }),
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
@@ -133,6 +167,10 @@ export async function fakeHost(handlers = {}) {
     inspect: [],
     exec: [],
     fork: [],
+    snapshot: [],
+    openSnapshot: [],
+    removeSnapshot: [],
+    restore: [],
     stop: [],
     seal: [],
     destroy: [],

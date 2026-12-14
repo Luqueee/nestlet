@@ -3,6 +3,7 @@ import type { HostConnection } from '../rpc/connection.js';
 import { builder } from './builder.js';
 import { owned } from './fork.js';
 import { MachineConfigError, mapped } from './errors.js';
+import { restorer, snapshotOps } from './snapshot.js';
 
 export { MachineConfigError, MachineError, UnsupportedHostError } from './errors.js';
 export type { MachineFailureKind } from './errors.js';
@@ -27,7 +28,8 @@ export function machineClient(
         throw error;
       },
     ));
-  const { adopt, fork } = owned(transport, negotiate, live);
+  const snapshots = snapshotOps(transport, negotiate);
+  const { adopt, fork } = owned(transport, negotiate, live, snapshots.snapshot);
   return {
     client: {
       negotiate,
@@ -37,6 +39,8 @@ export function machineClient(
         return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
       },
       fork,
+      ...snapshots,
+      restore: restorer(transport, negotiate, adopt),
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))
           throw new MachineConfigError('name', 'must be a non-empty string when given');

@@ -13,6 +13,26 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
+/// A running machine's disk and memory at one paused instant.
+///
+/// Holds secrets: guest memory can contain credentials. Files are private to the owner.
+#[derive(Debug)]
+pub struct Checkpoint {
+    /// The disk at the pause; a valid system disk for a machine restored from this checkpoint.
+    pub view: Arc<FrozenDisk>,
+    /// Memory and device state.
+    pub memory: PathBuf,
+    /// Firmware variable store at the pause.
+    pub vars: PathBuf,
+}
+
+/// Where a restored machine's memory and firmware variables come from.
+#[derive(Clone, Debug)]
+pub struct MemoryImage {
+    pub memory: PathBuf,
+    pub vars: PathBuf,
+}
+
 #[derive(Debug)]
 pub struct FrozenDisk {
     path: PathBuf,

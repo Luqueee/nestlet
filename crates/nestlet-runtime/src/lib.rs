@@ -14,7 +14,7 @@ mod resources;
 mod run;
 mod system_disks;
 
-pub use captures::FrozenDisk;
+pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
 pub use guest_oci::{

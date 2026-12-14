@@ -80,6 +80,39 @@ impl Backend for QemuBackend {
         true
     }
 
+    fn memory_checkpoint(&self) -> bool {
+        true
+    }
+
+    fn checkpoint_compatibility(&self) -> io::Result<Vec<(String, String)>> {
+        use sha2::{Digest, Sha256};
+        let version = std::process::Command::new(&self.executable)
+            .arg("--version")
+            .output()?;
+        let cpuinfo = std::fs::read_to_string("/proc/cpuinfo")?;
+        let field = |name: &str| {
+            cpuinfo
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.split_once(':'))
+                .map(|(_, value)| value.trim().to_owned())
+                .unwrap_or_default()
+        };
+        let flags = Sha256::digest(field("flags").as_bytes());
+        Ok(vec![
+            ("cpu".into(), field("model name")),
+            ("cpu-flags-sha256".into(), format!("{flags:x}")),
+            ("machine".into(), "q35".into()),
+            (
+                "qemu".into(),
+                String::from_utf8_lossy(&version.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+        ])
+    }
+
     fn launch(
         &self,
         spec: &MachineSpec<'_>,
@@ -119,6 +152,15 @@ impl DiskStore for QemuBackend {
     }
 }
 
+impl QemuMachine {
+    fn monitor(&self, timeout: Duration) -> io::Result<qmp::Qmp> {
+        let socket = self.qmp.as_deref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "this machine has no monitor")
+        })?;
+        qmp::Qmp::connect(socket, timeout)
+    }
+}
+
 #[derive(Debug)]
 struct QemuMachine {
     child: Child,
@@ -141,6 +183,36 @@ impl Machine for QemuMachine {
     fn guest_network_failed(&self) -> bool {
         self.network.as_ref().is_some_and(Diagnostics::has_output)
     }
+    fn pause(&mut self, timeout: Duration) -> io::Result<()> {
+        self.monitor(timeout)?
+            .execute("stop", serde_json::json!({}))
+            .map(drop)
+    }
+
+    fn resume(&mut self, timeout: Duration) -> io::Result<()> {
+        self.monitor(timeout)?
+            .execute("cont", serde_json::json!({}))
+            .map(drop)
+    }
+
+    fn save_memory(&mut self, file: &Path, timeout: Duration) -> io::Result<()> {
+        let mut qmp = self.monitor(timeout)?;
+        qmp.execute(
+            "migrate",
+            serde_json::json!({ "uri": format!("file:{}", file.display()) }),
+        )?;
+        qmp.wait_migration(timeout)
+    }
+
+    fn load_memory(&mut self, file: &Path, timeout: Duration) -> io::Result<()> {
+        let mut qmp = self.monitor(timeout)?;
+        qmp.execute(
+            "migrate-incoming",
+            serde_json::json!({ "uri": format!("file:{}", file.display()) }),
+        )?;
+        qmp.wait_migration(timeout)
+    }
+
     fn capture_disk(&mut self, new_top: &Path, timeout: Duration) -> io::Result<()> {
         let socket = self.qmp.as_deref().ok_or_else(|| {
             io::Error::new(io::ErrorKind::Unsupported, "this machine has no monitor")

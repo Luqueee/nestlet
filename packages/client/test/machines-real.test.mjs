@@ -116,3 +116,60 @@ await test('forks a running machine: files survive, processes do not', { skip },
     await client.close();
   }
 });
+
+await test(
+  'restores a snapshot: memory and processes survive, restores are independent',
+  { skip },
+  async () => {
+    const client = createNestletClient({
+      host: {
+        executable: need('NESTLET_HOST_BIN'),
+        assets: {
+          kernel: need('NESTLET_KERNEL'),
+          initramfs: need('NESTLET_INITRAMFS'),
+          bootImage: need('NESTLET_BOOT_IMAGE'),
+          blankDisk: need('NESTLET_BLANK_DISK'),
+          cacheDir: need('NESTLET_CACHE_DIR'),
+        },
+        backend: { kind: 'qemu' },
+        images: { image: need('NESTLET_IMAGE_DIR') },
+        system: {
+          store: need('NESTLET_SYSTEM_DISK_STORE'),
+          firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
+          maxMachines: 3,
+        },
+      },
+    });
+    try {
+      assert.equal((await client.machines.negotiate()).memoryCheckpoint, true);
+      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      await using source = await client.machines
+        .builder()
+        .system(disk)
+        .cpus(2)
+        .memoryMiB(1024)
+        .start();
+      await run(source, 'echo before > /dev/shm/value && sync');
+      const pid = await run(source, 'nohup sleep 3600 >/dev/null 2>&1 & echo $!');
+      const bootId = await run(source, 'cat /proc/sys/kernel/random/boot_id');
+      const snapshot = await source.snapshot(`sdk-snapshot-${Date.now()}`);
+      assert.equal(snapshot.containsMemory, true);
+      await run(source, 'echo after > /dev/shm/value');
+      await using first = await client.machines.restore(snapshot);
+      await using second = await client.machines.restore(snapshot);
+      assert.equal(typeof first.restored?.clockRefreshed, 'boolean');
+      for (const machine of [first, second]) {
+        assert.equal(await run(machine, 'cat /dev/shm/value'), 'before');
+        assert.equal(await run(machine, `test -d /proc/${pid} && echo alive`), 'alive');
+        assert.equal(await run(machine, 'cat /proc/sys/kernel/random/boot_id'), bootId);
+      }
+      await run(first, 'echo first > /dev/shm/value');
+      assert.equal(await run(second, 'cat /dev/shm/value'), 'before');
+      assert.equal(await run(source, 'cat /dev/shm/value'), 'after');
+      await client.machines.removeSnapshot(snapshot);
+      assert.equal(first.state, 'running');
+    } finally {
+      await client.close();
+    }
+  },
+);

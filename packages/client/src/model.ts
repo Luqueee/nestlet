@@ -95,6 +95,47 @@ export interface HostCapabilities {
   readonly bridges: readonly string[];
   /** A running machine can be forked. */
   readonly liveDiskCapture: boolean;
+  /** A running machine can be snapshotted and restored, memory included. */
+  readonly memoryCheckpoint: boolean;
+}
+
+/**
+ * A running machine's disk and memory saved at one instant. Plain data: the files stay under the
+ * host and live only for its session. Its memory can hold credentials.
+ */
+export interface Snapshot {
+  readonly kind: 'snapshot';
+  readonly name: string;
+  readonly sourceMachineId: string;
+  /** The sealed generation the source started from; absent for a fork or a restore. */
+  readonly diskId?: string;
+  readonly createdAt: Date;
+  /** A restore takes these. */
+  readonly cpus: number;
+  readonly memoryMiB: number;
+  /** What a restore needs to find unchanged on the host. */
+  readonly compatibility: Readonly<Record<string, string>>;
+  readonly containsMemory: true;
+}
+
+export interface SnapshotOptions {
+  /** Bounds the pause, disk capture and memory save; absent selects the host default. */
+  readonly timeoutMs?: number;
+}
+
+export interface RestoreOptions {
+  /** Unique among live machines. */
+  readonly name?: string;
+  /** Bounds the boot of the restored machine; absent selects the host default. */
+  readonly startTimeoutMs?: number;
+}
+
+/** What a restored machine still shares with its source. */
+export interface RestoreReport {
+  /** True only when the guest confirmed that its clock was set to the host's time. */
+  readonly clockRefreshed: boolean;
+  /** Identity attributes still shared with the source and other restores, e.g. `machine-id`. */
+  readonly sharedIdentity: readonly string[];
 }
 
 /** One sealed generation of a system disk. */
@@ -171,6 +212,13 @@ export interface Machine extends AsyncDisposable {
    * Retries once after a lost connection; the host replays the original fork.
    */
   fork(options?: ForkOptions): Promise<Machine>;
+  /**
+   * Saves this running machine's disk and memory under `name` and keeps it running. Retries once
+   * after a lost connection; the host replays the original snapshot.
+   */
+  snapshot(name: string, options?: SnapshotOptions): Promise<Snapshot>;
+  /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
+  readonly restored?: RestoreReport;
   /** Idempotent. */
   destroy(): Promise<void>;
 }
@@ -181,4 +229,14 @@ export interface MachineClient {
   builder(name?: string): MachineBuilder;
   /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
   fork(source: Machine | string, options?: ForkOptions): Promise<Machine>;
+  /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
+  snapshot(source: Machine | string, name: string, options?: SnapshotOptions): Promise<Snapshot>;
+  openSnapshot(name: string): Promise<Snapshot>;
+  /** Machines already restored from it keep running. Resolves with the removed snapshot. */
+  removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
+  /**
+   * Starts a new machine from the snapshot's disk and memory with its CPU count and memory and no
+   * network. Never cold boots. Retries once after a lost connection with the same request id.
+   */
+  restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine>;
 }

@@ -681,6 +681,7 @@ fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceCon
     crate::SystemWorkspaceConfig {
         run_root: None,
         pin: None,
+        restore: None,
         backend: std::sync::Arc::new(backend),
         resources: crate::MachineResources::default(),
         system_disk: fixture.0.join("base"),
