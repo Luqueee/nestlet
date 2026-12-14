@@ -89,6 +89,8 @@ await client.machines.removeSnapshot(snapshot); // resolves with the removed sna
 
 Snapshot and restore need `negotiate().memoryCheckpoint`; without it, or with a stopped or destroyed handle, they reject with `failed-precondition` before any request. A source attached to a bridge, or one that is not running, is also rejected by the host with `failed-precondition`; an unknown name gives `not-found`, a duplicate snapshot or machine name `already-exists` and an ambiguous source `invalid-argument`. A restore refused because the host changed since the snapshot (QEMU version, CPU or machine type) rejects with `kind: 'incompatible-snapshot'` and `property` naming what changed. `snapshot` and `restore` are retried once after a lost connection with the same `request_id`; `openSnapshot` and `removeSnapshot` are never retried.
 
+`snapshot` needs a guest agent that can resume a control session after a restore. A system disk sealed with an older agent is refused at snapshot time with `failed-precondition`, before the machine is paused; rebuild the disk with a current agent.
+
 This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore and destroy. It has no volumes, images, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## Source layout

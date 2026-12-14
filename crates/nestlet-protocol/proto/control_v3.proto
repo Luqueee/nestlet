@@ -35,6 +35,9 @@ enum Capability {
   CAPABILITY_FOREGROUND = 3;
   CAPABILITY_GUEST_STATISTICS = 4;
   CAPABILITY_WORKSPACE_DNS = 5;
+  // The agent ends a control session that a restored memory image resumed mid-flight, then
+  // announces readiness again; without it a memory snapshot cannot be restored.
+  CAPABILITY_RESUMABLE_SESSION = 6;
 }
 message ConfigureNetworkRequest { string workspace_dns_ipv4 = 1; }
 message ConfigureNetworkResponse {}

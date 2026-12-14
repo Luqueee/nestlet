@@ -24,6 +24,18 @@ const run = async (machine, command) => {
   return new TextDecoder().decode(result.stdout).trim();
 };
 
+/** The SSH host key appears when ssh.service starts, which may be after the agent is ready. */
+/** @param {import('../dist/index.js').Machine} machine */
+const hostKey = (machine) =>
+  run(
+    machine,
+    'for i in $(seq 60); do [ -s /etc/ssh/ssh_host_ed25519_key.pub ] && break; sleep 1; done; cat /etc/ssh/ssh_host_ed25519_key.pub',
+  );
+
+/** @param {import('../dist/index.js').Machine} machine */
+const identity = async (machine) =>
+  `${await run(machine, 'cat /etc/machine-id')} ${await hostKey(machine)}`;
+
 await test('starts, runs a command, seals and destroys a machine', { skip }, async () => {
   const client = createNestletClient({
     host: {
@@ -95,7 +107,7 @@ await test('forks a running machine: files survive, processes do not', { skip },
       .memoryMiB(1024)
       .start();
     await run(source, 'echo kept > /var/tmp/fork-marker && sync');
-    await run(source, 'nohup sleep 3600 >/dev/null 2>&1 & echo started');
+    await run(source, 'setsid sleep 3600 </dev/null >/dev/null 2>&1 &');
     await using child = await source.fork({ name: 'child' });
     assert.notEqual(child.id, source.id);
     assert.equal(child.name, 'child');
@@ -107,10 +119,10 @@ await test('forks a running machine: files survive, processes do not', { skip },
       await run(source, 'cat /proc/sys/kernel/random/boot_id'),
     );
     // Fresh identities: neither the machine ID nor the SSH host keys are the source's.
-    for (const identity of ['cat /etc/machine-id', 'cat /etc/ssh/ssh_host_ed25519_key.pub']) {
-      const [fromSource, fromChild] = [await run(source, identity), await run(child, identity)];
-      assert.ok(fromSource && fromChild, identity);
-      assert.notEqual(fromChild, fromSource, identity);
+    for (const read of [identity, hostKey]) {
+      const [fromSource, fromChild] = [await read(source), await read(child)];
+      assert.ok(fromSource && fromChild, String(read));
+      assert.notEqual(fromChild, fromSource, String(read));
     }
   } finally {
     await client.close();
@@ -168,6 +180,73 @@ await test(
       assert.equal(await run(source, 'cat /dev/shm/value'), 'after');
       await client.machines.removeSnapshot(snapshot);
       assert.equal(first.state, 'running');
+    } finally {
+      await client.close();
+    }
+  },
+);
+
+await test(
+  'forks three children concurrently: independent disks and identities, parent may go away',
+  { skip },
+  async () => {
+    const client = createNestletClient({
+      host: {
+        executable: need('NESTLET_HOST_BIN'),
+        assets: {
+          kernel: need('NESTLET_KERNEL'),
+          initramfs: need('NESTLET_INITRAMFS'),
+          bootImage: need('NESTLET_BOOT_IMAGE'),
+          blankDisk: need('NESTLET_BLANK_DISK'),
+          cacheDir: need('NESTLET_CACHE_DIR'),
+        },
+        backend: { kind: 'qemu' },
+        images: { image: need('NESTLET_IMAGE_DIR') },
+        system: {
+          store: need('NESTLET_SYSTEM_DISK_STORE'),
+          firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
+          maxMachines: 4,
+        },
+      },
+    });
+    try {
+      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
+      await run(source, 'echo before > /root/marker && sync');
+      await run(source, 'setsid sleep 3605 </dev/null >/dev/null 2>&1 &');
+      const children = await Promise.all([
+        source.fork({ name: 'fork-a' }),
+        source.fork({ name: 'fork-b', cpus: 1, memoryMiB: 512 }),
+        source.fork(),
+      ]);
+      assert.equal(await run(children[1], 'nproc'), '1');
+      // Disk state is inherited; processes are not.
+      for (const child of children) {
+        assert.equal(await run(child, 'cat /root/marker'), 'before');
+        assert.equal(await run(child, "pgrep -f '[s]leep 3605' || echo none"), 'none');
+      }
+      // Writes diverge in every direction.
+      await Promise.all(
+        children.map((child, i) => run(child, `echo child-${i} > /root/marker && sync`)),
+      );
+      await run(source, 'echo source > /root/marker && sync');
+      for (const [i, child] of children.entries()) {
+        assert.equal(await run(child, 'cat /root/marker'), `child-${i}`);
+      }
+      assert.equal(await run(source, 'cat /root/marker'), 'source');
+      // Each machine has its own machine-id and SSH host key.
+      const ids = await Promise.all([source, ...children].map(identity));
+      assert.equal(new Set(ids).size, 4, `identities collide: ${ids.join(' | ')}`);
+      // A taken name is refused and nothing stays reserved; the host is at its limit.
+      await assert.rejects(source.fork({ name: 'fork-a' }), { kind: 'already-exists' });
+      await assert.rejects(source.fork(), { kind: 'resource-exhausted' });
+      await children[2].destroy();
+      const replacement = await source.fork({ name: 'fork-c' });
+      assert.equal(await run(replacement, 'cat /root/marker'), 'source');
+      // Children keep working after the parent is destroyed.
+      await source.destroy();
+      assert.equal(await run(children[0], 'cat /root/marker'), 'child-0');
+      assert.equal(await run(replacement, 'cat /root/marker'), 'source');
     } finally {
       await client.close();
     }

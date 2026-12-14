@@ -160,5 +160,6 @@ pub(crate) fn capabilities() -> Vec<i32> {
         Capability::Foreground as i32,
         Capability::GuestStatistics as i32,
         Capability::WorkspaceDns as i32,
+        Capability::ResumableSession as i32,
     ]
 }

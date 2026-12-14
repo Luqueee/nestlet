@@ -711,6 +711,16 @@ impl Workspace {
                 format!("backend {} has no memory checkpoints", self.backend.name()),
             ));
         }
+        // Checked before pausing: a snapshot the agent cannot resume would only fail at restore.
+        if !self
+            .foreground_session()?
+            .supports(nestlet_protocol::v3::Capability::ResumableSession)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the guest agent cannot resume a restored session; rebuild the system disk with a current agent",
+            ));
+        }
         let machine = self
             .machine
             .as_mut()

@@ -231,6 +231,31 @@ fn a_captured_disk_boots_children_that_keep_files_not_processes_and_outlive_the_
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// Needs a disk sealed with an agent that predates `ResumableSession`.
+#[test]
+#[ignore = "requires KVM, QEMU, OVMF and NESTLET_OLD_AGENT_DISK"]
+fn an_agent_that_cannot_resume_refuses_a_checkpoint_and_keeps_running() {
+    let disk = PathBuf::from(
+        std::env::var_os("NESTLET_OLD_AGENT_DISK").expect("set NESTLET_OLD_AGENT_DISK"),
+    );
+    let root = disk
+        .parent()
+        .unwrap()
+        .join(format!("noresume-{}", std::process::id()));
+    let store = SystemDiskStore::open(&root).unwrap();
+    store.import_base("a0", "node", &disk).unwrap();
+    let (mut parent, _lease) = from_store(&store, "a0");
+    let error = parent
+        .checkpoint(&root, &root.join("checkpoint-1"), Duration::from_secs(60))
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("cannot resume"), "{error}");
+    assert!(!root.join("checkpoint-1").exists());
+    assert_eq!(ok(&parent, "echo alive"), "alive");
+    drop(parent);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 #[ignore = "requires KVM, QEMU, OVMF and NESTLET_SYSTEM_DISK"]
 fn a_checkpoint_restores_memory_and_processes_into_independent_machines() {
