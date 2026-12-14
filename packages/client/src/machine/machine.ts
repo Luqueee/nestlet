@@ -122,6 +122,7 @@ export function machineHandle(
   const result: Machine = {
     id,
     ...(initial.name ? { name: initial.name } : {}),
+    ...(initial.imageDigest ? { imageDigest: initial.imageDigest } : {}),
     get state() {
       return state;
     },

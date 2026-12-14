@@ -108,6 +108,7 @@ function machine(value: WireMachine, id?: string): MachineReply {
     state,
     mounts: mounts(value.mounts),
     ...(value.name ? { name: value.name } : {}),
+    ...(value.imageDigest ? { imageDigest: value.imageDigest } : {}),
   };
 }
 

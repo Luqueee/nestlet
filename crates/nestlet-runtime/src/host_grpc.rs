@@ -83,7 +83,7 @@ struct Assets {
     mkfs_ext4: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Backend {
     Qemu {
@@ -148,7 +148,7 @@ impl System {
         Ok(())
     }
 
-    fn into_service(self, backend: &Backend) -> io::Result<machines::Service> {
+    fn into_service(self, backend: &Backend, host: Arc<Host>) -> io::Result<machines::Service> {
         let Backend::Qemu { qemu, qemu_img } = backend else {
             return Err(invalid("system disks need the qemu backend"));
         };
@@ -165,7 +165,7 @@ impl System {
             tool("qemu-img", qemu_img.clone())?,
         )
         .with_firmware(firmware);
-        let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned());
+        let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned(), host);
         let defaults = crate::VolumeLimits::default();
         let volumes = crate::VolumeStore::open(
             store.root(),
@@ -316,11 +316,11 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
     config.validate_host()?;
+    let host = Arc::new(config.assets.into_host(config.backend.clone())?);
     let machines = match config.system {
-        Some(system) => system.into_service(&config.backend)?,
+        Some(system) => system.into_service(&config.backend, host.clone())?,
         None => machines::Service::unconfigured(),
     };
-    let host = config.assets.into_host(config.backend)?;
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
     const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
     let listener = bind(&config.socket)?;

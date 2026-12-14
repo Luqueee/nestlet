@@ -103,7 +103,9 @@
     "node:crypto"
   ],
   "src/machine/builder.ts": [
+    "src/image-model.ts",
     "src/machine/errors.ts",
+    "src/machine/images.ts",
     "src/machine/machine.ts",
     "src/machine/volume.ts",
     "src/machine/size.ts",

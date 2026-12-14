@@ -1,7 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
-import { Machines } from '../dist/generated/machines_pb.js';
-import { Fail, fakeHost } from './machines-host.mjs';
+import { MachineState, Machines } from '../dist/generated/machines_pb.js';
+import { Fail, fakeHost, stored, wire } from './machines-host.mjs';
 import {
   Catalog,
   chunkBytes,
@@ -182,17 +182,67 @@ export function imageCatalog(hooks = {}) {
   };
 }
 
+const refuse = (/** @type {string} */ what) => {
+  throw new Fail(
+    status.FAILED_PRECONDITION,
+    `unsupported for image machines: a machine booted from an image cannot be ${what}`,
+  );
+};
+
+/**
+ * Start from an image with the host's codes: exactly one of disk and image, an unknown image is
+ * NOT_FOUND, an image machine takes no network or mounts and cannot be sealed, forked or snapshotted.
+ * @param {Catalog} catalog
+ * @returns {Partial<import('./machines-host.mjs').Handlers>}
+ */
+export function imageMachineHandlers(catalog) {
+  /** @type {Set<string>} */
+  const fromImage = new Set();
+  return {
+    negotiate: () => ({
+      systemDisks: true,
+      images: true,
+      hostId,
+      maxArchiveBytes,
+      liveDiskCapture: true,
+      memoryCheckpoint: true,
+    }),
+    start: (r) => {
+      if ((r.diskId !== '') === (r.image !== undefined))
+        throw new Fail(status.INVALID_ARGUMENT, 'exactly one of disk_id and image');
+      if (!r.image) return wire('m-disk', MachineState.RUNNING, r.name);
+      const digest = catalog.resolve(r.image);
+      if (r.network || r.mounts.length > 0)
+        throw new Fail(
+          status.FAILED_PRECONDITION,
+          'unsupported for image machines: network, mounts',
+        );
+      const id = `m-image-${fromImage.size + 1}`;
+      fromImage.add(id);
+      catalog.markInUse(digest);
+      return { ...wire(id, MachineState.RUNNING, r.name), diskId: '', imageDigest: digest };
+    },
+    seal: (r) =>
+      fromImage.has(r.machineId)
+        ? refuse('sealed')
+        : { diskId: r.diskId, parentId: 'base', digest: 'cd34' },
+    fork: (r) =>
+      fromImage.has(r.source) ? refuse('forked') : wire('m-fork', MachineState.RUNNING, r.name),
+    snapshot: (r) => (fromImage.has(r.source) ? refuse('snapshotted') : stored(r.name, r.source)),
+  };
+}
+
 /**
  * A fake host that serves the image catalog.
  * @param {Hooks} [hooks]
- * @param {Partial<import('./machines-host.mjs').Handlers>} [handlers]
+ * @param {Partial<import('./machines-host.mjs').Handlers> | ((catalog: Catalog) => Partial<import('./machines-host.mjs').Handlers>)} [handlers]
  */
 export async function imageHost(hooks, handlers = {}) {
   const served = imageCatalog(hooks);
   const host = await fakeHost(
     {
       negotiate: () => ({ systemDisks: true, images: true, hostId, maxArchiveBytes }),
-      ...handlers,
+      ...(typeof handlers === 'function' ? handlers(served.catalog) : handlers),
     },
     served.extra,
   );

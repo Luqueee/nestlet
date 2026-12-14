@@ -20,10 +20,10 @@ use tonic::{Request, Response, Status};
 
 use crate::volumes::check_mount_paths;
 use crate::{
-    Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk,
-    ImageCatalog, ImageInfo, LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback,
-    ProcessOutcome, ProcessRequest, SystemDiskStore, SystemWorkspaceConfig, VolumeLease,
-    VolumeStore, Workspace,
+    Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host,
+    ImageCatalog, ImageInfo, ImagePin, LogMode, MachineResources, MemoryImage, NetworkConfig,
+    OutputCallback, ProcessOutcome, ProcessRequest, SystemDiskStore, SystemWorkspaceConfig,
+    VolumeLease, VolumeStore, Workspace, WorkspaceProcessRequest,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -100,6 +100,14 @@ pub(super) trait Runtime: Send + Sync + 'static {
         resources: MachineResources,
         bridge: Option<BridgeAttachment>,
         volumes: &[VolumeMount],
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure>;
+    /// Boot the prepared root filesystem of the local OCI image at `layout`, offline, and
+    /// return once the guest accepts control, within `timeout`. Commands run inside the image.
+    fn boot_image(
+        &self,
+        layout: &Path,
+        resources: MachineResources,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Whether instances can freeze their running disk (see [`Instance::capture`]).
@@ -189,11 +197,17 @@ impl Capture {
 pub(super) struct QemuRuntime {
     backend: Arc<dyn Backend>,
     disk_root: PathBuf,
+    /// Prepares images and boots them with the controlled kernel.
+    host: Arc<Host>,
 }
 
 impl QemuRuntime {
-    pub(super) fn new(backend: Arc<dyn Backend>, disk_root: PathBuf) -> Self {
-        Self { backend, disk_root }
+    pub(super) fn new(backend: Arc<dyn Backend>, disk_root: PathBuf, host: Arc<Host>) -> Self {
+        Self {
+            backend,
+            disk_root,
+            host,
+        }
     }
 }
 
@@ -216,8 +230,9 @@ impl QemuRuntime {
         volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
-        let guest =
-            |workspace| Box::new(Guest(workspace, self.disk_root.clone())) as Box<dyn Instance>;
+        let guest = |workspace| {
+            Box::new(Guest(workspace, self.disk_root.clone(), false)) as Box<dyn Instance>
+        };
         let failure = |message: String, retained: Option<Workspace>| BootFailure {
             message,
             retained: retained.map(guest),
@@ -267,6 +282,36 @@ impl QemuRuntime {
 }
 
 impl Runtime for QemuRuntime {
+    fn boot_image(
+        &self,
+        layout: &Path,
+        resources: MachineResources,
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        let gone = |message: String| BootFailure {
+            message,
+            retained: None,
+        };
+        // A miss boots a preparation guest first; `timeout` bounds only the machine's own boot.
+        let prepared = self
+            .host
+            .prepare(layout)
+            .map_err(|error| gone(format!("prepare image: {error}")))?;
+        let config = crate::WorkspaceConfig {
+            resources,
+            startup_timeout: timeout,
+            ..self.host.workspace_config()
+        };
+        let retain = |cause: String, pending: Option<Box<Workspace>>| BootFailure {
+            message: cause,
+            retained: pending
+                .map(|w| Box::new(Guest(*w, self.disk_root.clone(), true)) as Box<dyn Instance>),
+        };
+        crate::host::start_workspace(config, prepared.disk())
+            .map(|w| Box::new(Guest(w, self.disk_root.clone(), true)) as Box<dyn Instance>)
+            .map_err(|error| retain(error.to_string(), error.pending))
+    }
+
     fn boot(
         &self,
         disk: &Path,
@@ -322,7 +367,8 @@ impl Runtime for QemuRuntime {
 }
 
 /// A booted workspace and the store root its frozen views live in.
-struct Guest(Workspace, PathBuf);
+/// A booted workspace, the store root its frozen views live in, and whether it runs an image.
+struct Guest(Workspace, PathBuf, bool);
 
 impl Instance for Guest {
     fn exec(
@@ -341,19 +387,35 @@ impl Instance for Guest {
             })
         };
         let deadline = Instant::now() + timeout;
-        let mut process = self.0.spawn(
-            ProcessRequest {
-                argv,
-                cwd: "/".into(),
-                env: vec![("PATH".into(), GUEST_PATH.into())],
-                use_proxy: false,
-            },
-            LogMode::Callbacks {
-                stdout: sink(&stdout),
-                stderr: sink(&stderr),
-            },
-            timeout,
-        )?;
+        let logs = LogMode::Callbacks {
+            stdout: sink(&stdout),
+            stderr: sink(&stderr),
+        };
+        let mut process = if self.2 {
+            // The image's own environment, directory and user apply.
+            self.0.spawn_workspace(
+                WorkspaceProcessRequest {
+                    argv,
+                    cwd: None,
+                    env: Vec::new(),
+                    user: None,
+                    use_proxy: false,
+                },
+                logs,
+                timeout,
+            )?
+        } else {
+            self.0.spawn(
+                ProcessRequest {
+                    argv,
+                    cwd: "/".into(),
+                    env: vec![("PATH".into(), GUEST_PATH.into())],
+                    use_proxy: false,
+                },
+                logs,
+                timeout,
+            )?
+        };
         let outcome = process.wait_deadline(deadline.saturating_duration_since(Instant::now()));
         let status = match outcome {
             Some(ProcessOutcome::Exited(status)) => status,
@@ -433,12 +495,16 @@ struct Resources {
     /// Owned until the machine has stopped; after the instance, which must be gone first.
     volumes: Vec<VolumeLease>,
     _lease: Option<DiskLease>,
+    /// Keeps the booted image from being deleted; after the instance, like the lease.
+    _image: Option<ImagePin>,
 }
 
 struct Slot {
     id: String,
     name: String,
     disk_id: String,
+    /// Digest of the image it booted; empty for a system disk.
+    image_digest: String,
     mac: String,
     /// What the machine was started with; a fork inherits it.
     shape: MachineResources,
@@ -460,6 +526,7 @@ impl Slot {
     fn new(
         name: String,
         disk_id: String,
+        image_digest: String,
         bridge: Option<&BridgeAttachment>,
         shape: MachineResources,
         frozen: bool,
@@ -468,6 +535,7 @@ impl Slot {
             id: new_id()?,
             name,
             disk_id,
+            image_digest,
             mac: bridge.map(BridgeAttachment::mac_string).unwrap_or_default(),
             shape,
             frozen: AtomicBool::new(frozen),
@@ -499,6 +567,7 @@ impl Slot {
             machine_id: self.id.clone(),
             name: self.name.clone(),
             disk_id: self.disk_id.clone(),
+            image_digest: self.image_digest.clone(),
             state: info.state as i32,
             mac: self.mac.clone(),
             cleanup_failure: info.cleanup_failure.clone(),
@@ -510,6 +579,16 @@ impl Slot {
     fn release_volumes(&self, owned: &mut Resources) {
         owned.volumes.clear();
         self.mounts.lock().unwrap().clear();
+    }
+
+    /// Seals, checkpoints and clones work on a sealed system disk, which an image machine lacks.
+    fn require_system_disk(&self, action: &str) -> Result<(), Status> {
+        if self.image_digest.is_empty() {
+            return Ok(());
+        }
+        Err(Status::failed_precondition(format!(
+            "unsupported for image machines: a machine booted from an image cannot be {action}"
+        )))
     }
 
     /// Checkpoints and clones copy the disk and memory but not volumes, and sharing or
@@ -1035,9 +1114,20 @@ impl Inner {
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
             return Err(Status::invalid_argument("invalid machine name"));
         }
-        if request.disk_id.is_empty() {
-            return Err(Status::invalid_argument("disk_id is required"));
+        if request.disk_id.is_empty() == request.image.is_none() {
+            return Err(Status::invalid_argument(
+                "exactly one of disk_id and image is required",
+            ));
         }
+        if request.image.is_some() && (request.network.is_some() || !request.mounts.is_empty()) {
+            return Err(Status::failed_precondition(
+                "unsupported for image machines: network and volumes",
+            ));
+        }
+        let image = match &request.image {
+            Some(image) => Some(self.image_reference(Some(image.clone()))?),
+            None => None,
+        };
         let resources = MachineResources {
             cpus: request.cpus,
             memory_mib: request.memory_mib,
@@ -1057,9 +1147,17 @@ impl Inner {
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Status::invalid_argument("a volume is mounted twice"));
         }
+        // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
+        let pin = match image {
+            Some(reference) => Some(self.images.pin(&reference).map_err(status_of)?),
+            None => None,
+        };
         let slot = Slot::new(
             request.name.clone(),
             request.disk_id.clone(),
+            pin.as_ref()
+                .map(|pin| pin.digest().to_owned())
+                .unwrap_or_default(),
             bridge.as_ref(),
             resources,
             false,
@@ -1078,11 +1176,15 @@ impl Inner {
             return replayed(&original);
         }
         let discard = || self.discard(&slot, &request.request_id);
-        let lease = match self.store.lease(&request.disk_id) {
-            Ok(lease) => lease,
-            Err(error) => {
-                discard();
-                return Err(status_of(error));
+        let lease = if pin.is_some() {
+            None
+        } else {
+            match self.store.lease(&request.disk_id) {
+                Ok(lease) => Some(lease),
+                Err(error) => {
+                    discard();
+                    return Err(status_of(error));
+                }
             }
         };
         // All or nothing: a lease that fails drops the ones already taken.
@@ -1104,15 +1206,21 @@ impl Inner {
                 guest_path: mount.path.clone(),
             })
             .collect();
-        match self
-            .runtime
-            .boot(lease.path(), resources, bridge, &attach, timeout)
-        {
+        let booted = match (&pin, &lease) {
+            (Some(pin), _) => self.runtime.boot_image(pin.layout(), resources, timeout),
+            (None, Some(lease)) => {
+                self.runtime
+                    .boot(lease.path(), resources, bridge, &attach, timeout)
+            }
+            (None, None) => unreachable!("a start has an image or a disk"),
+        };
+        match booted {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
                     volumes,
-                    _lease: Some(lease),
+                    _lease: lease,
+                    _image: pin,
                 };
                 *slot.mounts.lock().unwrap() = request.mounts.clone();
                 slot.set(MachineState::Running, String::new());
@@ -1132,7 +1240,8 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     volumes,
-                    _lease: Some(lease),
+                    _lease: lease,
+                    _image: pin,
                 };
                 slot.set(MachineState::CleanupFailed, message.clone());
                 Err(Status::internal(format!(
@@ -1162,6 +1271,7 @@ impl Inner {
         let bridge = self.bridge(request.network.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source)?;
+        source.require_system_disk("forked")?;
         let shape = MachineResources {
             cpus: match request.cpus {
                 0 => source.shape.cpus,
@@ -1176,6 +1286,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             source.disk_id.clone(),
+            String::new(),
             bridge.as_ref(),
             shape,
             true,
@@ -1382,6 +1493,7 @@ impl Inner {
         self.checkpoints_available()?;
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source)?;
+        source.require_system_disk("snapshotted")?;
         let slot = Arc::new(SnapshotSlot::default());
         // Held from reservation to the end of the checkpoint, so a replay waits for it.
         let mut saved = slot.saved.lock().unwrap();
@@ -1511,6 +1623,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             saved.base_disk.clone(),
+            String::new(),
             None,
             saved.shape,
             true,
@@ -1666,6 +1779,7 @@ impl Inner {
         let slot = self.slot(&request.machine_id)?;
         let mut owned = slot.resources.lock().unwrap();
         slot.require(MachineState::Running)?;
+        slot.require_system_disk("sealed")?;
         if slot.frozen.load(Ordering::SeqCst) {
             return Err(Status::failed_precondition(
                 "a machine that was forked from, or is a fork, cannot be sealed",

@@ -28,6 +28,7 @@ export type MachineFailureKind =
   | 'incompatible-snapshot'
   | 'volume-in-use'
   | 'unsupported-with-volumes'
+  | 'unsupported-for-image-machines'
   | 'image-verification-failed'
   | 'image-in-use'
   | 'internal';
@@ -36,6 +37,7 @@ export type MachineFailureKind =
 type Refusal =
   | 'volume-in-use'
   | 'unsupported-with-volumes'
+  | 'unsupported-for-image-machines'
   | 'image-in-use'
   | 'image-verification-failed';
 type Refinement =
@@ -75,6 +77,7 @@ export class MachineError extends Error {
 const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
 const inUse = /^volume in use\b/;
 const unsupportedWithVolumes = /^unsupported with volumes\b/;
+const unsupportedForImageMachines = /^unsupported for image machines\b/;
 const imageInUse = /^image in use\b/;
 const verificationFailed = /^image verification failed:/;
 
@@ -100,24 +103,28 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
 }
 
 // The operations whose refusal text, with its gRPC code, names a more specific kind.
-const refusals = new Map<string, readonly [number, RegExp, Refusal]>([
-  ['start', [failedPrecondition, inUse, 'volume-in-use']],
-  ['removeVolume', [failedPrecondition, inUse, 'volume-in-use']],
-  ['snapshot', [failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes']],
-  ['fork', [failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes']],
-  ['removeImage', [failedPrecondition, imageInUse, 'image-in-use']],
-  ['loadImage', [invalidArgument, verificationFailed, 'image-verification-failed']],
-]);
+const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
+  ['start', failedPrecondition, inUse, 'volume-in-use'],
+  ['start', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['removeVolume', failedPrecondition, inUse, 'volume-in-use'],
+  ['snapshot', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],
+  ['fork', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],
+  ['seal', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['fork', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['snapshot', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['removeImage', failedPrecondition, imageInUse, 'image-in-use'],
+  ['loadImage', invalidArgument, verificationFailed, 'image-verification-failed'],
+];
 
 function refine(operation: string, error: HostRpcError): Refinement | undefined {
   if (operation === 'restore' && error.code === failedPrecondition) {
     const property = incompatible.exec(error.detail)?.[1];
     return property === undefined ? undefined : { kind: 'incompatible-snapshot', property };
   }
-  const refusal = refusals.get(operation);
-  return refusal?.[0] === error.code && refusal[1].test(error.detail)
-    ? { kind: refusal[2] }
-    : undefined;
+  const refusal = refusals.find(
+    ([op, code, text]) => op === operation && code === error.code && text.test(error.detail),
+  );
+  return refusal && { kind: refusal[3] };
 }
 
 /** Runs `send` once more after a lost connection; the same request id makes the retry a replay. */

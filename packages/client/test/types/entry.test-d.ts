@@ -24,6 +24,12 @@ export async function accepted(): Promise<void> {
   // A handle or its string, in the kind each parameter expects.
   await Machine.start(disk);
   await Machine.start('base');
+  // An Image handle or `{ image }` boots an image; a bare string is a disk id.
+  await Machine.start(image);
+  await Machine.start({ image: 'app:1' }, { cpus: 2, memory: '1GiB', name: 'a' });
+  const imageMachine: MachineBuilder = Machine.builder().image(image).image('sha256:abc');
+  const digest: string | undefined = machine.imageDigest;
+  [imageMachine, digest].length.toFixed();
   await Machine.fork(machine);
   await Machine.fork('m-1', { memory: '1GiB', cpus: 1 });
   await Machine.restore(snapshot);
@@ -95,8 +101,16 @@ export async function rejected(): Promise<void> {
   await Image.tag(volume, 'x');
   // @ts-expect-error a Machine is not an Image
   await Image.save(machine, '/x.tar');
-  // @ts-expect-error an Image is not a SystemDisk, boot disk or machine
-  await Machine.start(image);
+  // @ts-expect-error a Machine is not an Image
+  await Machine.start({ image: machine });
+  // @ts-expect-error a Machine is not an Image
+  Machine.builder().image(machine);
+  // @ts-expect-error a SystemDisk is not an Image
+  Machine.builder().image(disk);
+  // @ts-expect-error an image reference is a string
+  await Machine.start({ image: 5 });
+  // @ts-expect-error imageDigest is read-only
+  machine.imageDigest = 'sha256:x';
   // @ts-expect-error an Image is not a Snapshot
   await Machine.restore(image);
   // @ts-expect-error an Image is not a Volume

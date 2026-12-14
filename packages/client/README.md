@@ -110,7 +110,7 @@ A volume is a durable named ext4 disk, created empty and scoped to the host. Its
 
 ### Images
 
-A host with `negotiate().images` keeps a verified local catalog of OCI images. This is the catalog only: building, pulling and starting a machine from an image are not available yet, and an `Image` is not a boot disk (`builder().system(image)` throws `MachineConfigError`).
+A host with `negotiate().images` keeps a verified local catalog of OCI images. Building and pulling are not available; an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
 
 ```ts
 const image = await client.machines.loadImage('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
@@ -127,7 +127,24 @@ Archives are OCI layout tars. `loadImage` streams the file in chunks of at most 
 
 An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to the host that issued it: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
 
-This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog and destroy. It cannot build, pull or start from an image, and has no files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+### Machines from an image
+
+`builder().image(imageOrReference)` boots a machine from the local catalog instead of a system disk; it takes an `Image` handle (its digest is sent, so the machine pins exactly that digest) or a tag or digest string the host resolves. It shares the defaults (1 CPU, 512 MiB) and validation of the system form.
+
+```ts
+const machine = await client.machines.builder('app').image('app:1').cpus(2).start();
+machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
+```
+
+- Exactly one of `.system()` and `.image()`: both, or neither, reject `start()` with `MachineConfigError` before any request. `.network()` or `.mount()` with an image rejects the same way (`field === 'network'` / `'mounts'`); the host refuses them too (`kind: 'unsupported-for-image-machines'`). There is no network or volume support for image machines yet.
+- An `Image` handle from another host rejects with `field === 'image'` before any request; an image the host does not know fails with `kind: 'not-found'`. Starting needs `negotiate().images`.
+- The machine pins the image's digest until it is destroyed, so removing that image fails with `kind: 'image-in-use'`.
+- `seal`, `fork` and `snapshot` of an image machine fail with `kind: 'unsupported-for-image-machines'`.
+- `exec` runs inside the image's root with the image's environment and user. The image's entrypoint and commands are never run.
+- The first start of an image can take noticeably longer while the host prepares its filesystem.
+- Preparation publishes its cached filesystem by hard link, so the host's `cacheDir` must be on the same filesystem as its temporary directory (`TMPDIR`); otherwise the first start fails with `internal`.
+
+This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog and destroy. It cannot build or pull images, and has no files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## High-level entry point (`@nestlet/client/machines`)
 
@@ -144,7 +161,16 @@ const { exitCode, stdout } = await machine.exec('uname -a');
 console.log(exitCode, new TextDecoder().decode(stdout));
 ```
 
-`Machine.start(system, options)` is the builder underneath, so both forms share defaults and validation. Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
+`Machine.start(source, options)` is the builder underneath, so both forms share defaults and validation. `source` is a `SystemDisk`, a disk id string, an `Image` handle, or `{ image: 'app:1' }` (a local tag or digest). A bare string is always a disk id; wrap an image tag or digest as `{ image: tag }` (type `ImageReference`) to boot it. Image machines take no `network` or `mounts` (see "Machines from an image").
+
+````ts
+import { Image, Machine } from '@nestlet/client/machines';
+
+const image = await Image.load('/tmp/app.tar', { tag: 'app:1' });
+await using fromHandle = await Machine.start(image); // pins image.digest
+await using fromTag = await Machine.start({ image: 'app:1' }); // or Machine.builder().image('app:1')
+console.log(fromHandle.imageDigest === image.digest);
+``` Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
 
 ```ts
 import { Machine, Network, SystemDisk } from '@nestlet/client/machines';
@@ -156,7 +182,7 @@ await using machine = await Machine.builder('web')
   .memory('2GB') // 1908 MiB: rounded up to whole MiB
   .network(Network.bridge('br0').dhcp())
   .start();
-```
+````
 
 ```ts
 import { Machine, Snapshot } from '@nestlet/client/machines';

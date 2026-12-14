@@ -1,4 +1,4 @@
-import type { ImageCapabilities, ImageClient } from './image-model.js';
+import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
 
 export interface HostAssets {
   readonly kernel: string;
@@ -179,7 +179,7 @@ export interface NetworkPlan {
 /** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
 export type ByteSize = number | bigint | string;
 
-export interface MachineBuilder {
+export interface MachineBuilder extends ImageBoot<MachineBuilder> {
   /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
   cpus(count: number): MachineBuilder;
@@ -229,7 +229,7 @@ export interface ExecResult {
   readonly stderrTruncated: boolean;
 }
 
-export interface Machine extends AsyncDisposable {
+export interface Machine extends AsyncDisposable, ImageBooted {
   /** Assigned by the host. */
   readonly id: string;
   readonly name?: string;

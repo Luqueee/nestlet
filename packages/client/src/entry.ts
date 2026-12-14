@@ -52,6 +52,14 @@ export type Snapshot = SnapshotHandle;
 export type Volume = VolumeHandle;
 export type Image = ImageHandle;
 
+/**
+ * A local image named by tag or digest, as `Machine.start({ image: 'app:latest' })`. A bare
+ * string given to `Machine.start` is always a system disk id.
+ */
+export interface ImageReference {
+  readonly image: string;
+}
+
 /** What `Machine.start` accepts; the same defaults and checks as the builder. */
 export interface StartOptions {
   readonly name?: string;
@@ -82,18 +90,38 @@ function machines(): MachineClient {
 
 const builder = (name?: string): MachineBuilder => machines().builder(name);
 
+function bootFrom(
+  plan: MachineBuilder,
+  source: SystemDisk | Image | ImageReference | string,
+): MachineBuilder {
+  if (typeof source !== 'object' || source === null) return plan.system(source);
+  if ('image' in source) return plan.image(source.image);
+  return source.kind === 'image' ? plan.image(source) : plan.system(source);
+}
+
+function configured(plan: MachineBuilder, options: StartOptions): MachineBuilder {
+  const { cpus, memory, network, mounts = [] } = options;
+  let result = plan;
+  if (cpus !== undefined) result = result.cpus(cpus);
+  if (memory !== undefined) result = result.memory(memory);
+  if (network !== undefined) result = result.network(network);
+  for (const mount of mounts) result = result.mount(mount.volume, mount.path);
+  return result;
+}
+
 /** Machines booted from system disks, bound to the host named by `NESTLET_SOCKET`. */
 export const Machine = {
   /** Nothing starts until `.start()`. */
   builder,
-  async start(system: SystemDisk | string, options: StartOptions = {}): Promise<Machine> {
-    const { name, cpus, memory, network, mounts = [] } = options;
-    let plan = builder(name).system(system);
-    if (cpus !== undefined) plan = plan.cpus(cpus);
-    if (memory !== undefined) plan = plan.memory(memory);
-    if (network !== undefined) plan = plan.network(network);
-    for (const mount of mounts) plan = plan.mount(mount.volume, mount.path);
-    return plan.start();
+  /**
+   * Boots a system disk (a handle or id string) or a local image (an `Image` handle, which pins
+   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take no network or mounts.
+   */
+  async start(
+    source: SystemDisk | Image | ImageReference | string,
+    options: StartOptions = {},
+  ): Promise<Machine> {
+    return configured(bootFrom(builder(options.name), source), options).start();
   },
   /** `source` is a machine or the id or name of a running machine on the host. */
   fork: async (source: Machine | string, options?: ForkOptions): Promise<Machine> =>
@@ -112,7 +140,7 @@ export const Snapshot = {
     machines().removeSnapshot(snapshot),
 };
 
-/** The host's verified local OCI image catalog. Handles are host-scoped; images cannot be started yet. */
+/** The host's verified local OCI image catalog. Handles are host-scoped; `Machine.start` boots one. */
 export const Image = {
   /** Streams an OCI layout tar into the catalog, optionally tagging it. */
   load: async (path: string, options?: LoadImageOptions) => machines().loadImage(path, options),

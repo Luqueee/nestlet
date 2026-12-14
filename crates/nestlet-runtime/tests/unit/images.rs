@@ -83,7 +83,7 @@ fn blob(name: &str, body: &[u8]) -> (String, Vec<u8>) {
 }
 
 /// An OCI layout archive of uncompressed layers, with its manifest digest.
-fn archive(layers: &[Vec<u8>], created: &str) -> (Vec<u8>, String) {
+pub(crate) fn archive(layers: &[Vec<u8>], created: &str) -> (Vec<u8>, String) {
     let diff_ids: Vec<String> = layers
         .iter()
         .map(|l| format!("sha256:{}", sha(l)))
@@ -127,7 +127,7 @@ fn archive(layers: &[Vec<u8>], created: &str) -> (Vec<u8>, String) {
     )
 }
 
-fn rootfs() -> Vec<u8> {
+pub(crate) fn rootfs() -> Vec<u8> {
     tar_bytes(&[
         Entry::Dir("etc/"),
         Entry::File("etc/hostname", b"nestlet\n"),
@@ -137,7 +137,7 @@ fn rootfs() -> Vec<u8> {
     ])
 }
 
-const CREATED: &str = "2024-01-02T03:04:05Z";
+pub(crate) const CREATED: &str = "2024-01-02T03:04:05Z";
 
 #[test]
 fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {

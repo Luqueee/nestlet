@@ -24,6 +24,7 @@ export interface MachineReply {
   readonly name?: string;
   readonly state: MachineState;
   readonly mounts: readonly MachineMount[];
+  readonly imageDigest?: string;
 }
 
 /** The host's machines service. Failures reject with `HostRpcError`. */
@@ -34,12 +35,11 @@ export interface MachinesApi {
     request: {
       readonly requestId: string;
       readonly name?: string;
-      readonly diskId: string;
       readonly cpus: number;
       readonly memoryMiB: number;
       readonly bridge?: string;
       readonly mounts: readonly MachineMount[];
-    },
+    } & ({ readonly diskId: string } | { readonly image: ImageTarget }),
     signal: AbortSignal,
   ): Promise<MachineReply>;
   inspect(id: string, signal: AbortSignal): Promise<MachineReply>;

@@ -26,6 +26,7 @@ struct Probe {
     view_boot_failure: Mutex<Option<(usize, bool)>>,
     /// Bridges and sizes the views were booted with.
     view_boot_args: Mutex<Vec<(MachineResources, bool)>>,
+    image_boots: Mutex<Vec<(PathBuf, MachineResources)>>,
     no_memory: AtomicBool,
     checkpoint_fails: AtomicBool,
     checkpoints: AtomicUsize,
@@ -99,6 +100,21 @@ impl Runtime for FakeRuntime {
                 retained: retain.then(|| FakeInstance::boxed(self, disk, None)),
             }),
         }
+    }
+
+    fn boot_image(
+        &self,
+        layout: &Path,
+        resources: MachineResources,
+        _: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .image_boots
+            .lock()
+            .unwrap()
+            .push((layout.to_owned(), resources));
+        Ok(FakeInstance::boxed(self, layout, None))
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -476,6 +492,7 @@ fn request() -> wire::StartRequest {
         network: None,
         start_timeout_ms: 0,
         mounts: vec![],
+        image: None,
     }
 }
 
@@ -1944,4 +1961,111 @@ async fn volume_creation_reports_duplicates_quota_and_bad_input() {
         .into_inner();
     assert!(negotiated.volumes);
     assert_eq!(negotiated.max_volume_bytes, limits.max_volume_bytes);
+}
+
+#[tokio::test]
+async fn a_machine_boots_a_local_image_and_pins_it() {
+    let f = fixture(&[], 4);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, digest) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
+    );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog.load(&file, Some("app")).unwrap();
+    let image = |reference: &str| wire::ImageRef {
+        host_id: String::new(),
+        reference: reference.into(),
+    };
+    let started = |request_id: &str, reference: &str| {
+        f.start_with(wire::StartRequest {
+            request_id: request_id.into(),
+            disk_id: String::new(),
+            image: Some(image(reference)),
+            ..request()
+        })
+    };
+    // A tag and the digest select the same content, which stays pinned while it runs.
+    let machine = started("r1", "app").await.unwrap();
+    assert_eq!(machine.image_digest, digest);
+    assert!(machine.disk_id.is_empty());
+    assert_eq!(f.probe.image_boots.lock().unwrap()[0].1.cpus, 2);
+    let second = started("r2", &digest).await.unwrap();
+    assert_eq!(second.image_digest, digest);
+    let error = catalog.remove(&digest).unwrap_err();
+    assert_eq!(error.to_string(), format!("image in use: {digest}"));
+    // Neither a disk and an image together nor neither, and nothing unknown, boots.
+    for (disk, reference, code) in [
+        ("base", Some("app"), tonic::Code::InvalidArgument),
+        ("", None, tonic::Code::InvalidArgument),
+        ("", Some("absent"), tonic::Code::NotFound),
+    ] {
+        let error = f
+            .start_with(wire::StartRequest {
+                request_id: "bad".into(),
+                disk_id: disk.into(),
+                image: reference.map(image),
+                ..request()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), code, "{disk:?} {reference:?}");
+    }
+    // An image machine has no network, volumes, seal, snapshot or fork.
+    let error = f
+        .start_with(wire::StartRequest {
+            request_id: "net".into(),
+            disk_id: String::new(),
+            image: Some(image("app")),
+            mounts: vec![wire::Mount {
+                volume: "v".into(),
+                path: "/data".into(),
+            }],
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    for error in [
+        Machines::seal(
+            &f.service,
+            Request::new(wire::SealRequest {
+                machine_id: machine.machine_id.clone(),
+                disk_id: "new".into(),
+                timeout_ms: 0,
+            }),
+        )
+        .await
+        .map(|_| ())
+        .unwrap_err(),
+        Machines::fork(
+            &f.service,
+            Request::new(wire::ForkRequest {
+                request_id: "f".into(),
+                source: machine.machine_id.clone(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .map(|_| ())
+        .unwrap_err(),
+    ] {
+        assert_eq!(error.code(), tonic::Code::FailedPrecondition, "{error}");
+        assert!(
+            error
+                .message()
+                .starts_with("unsupported for image machines"),
+            "{error}"
+        );
+    }
+    // The pin is held until the last machine is destroyed.
+    Machines::destroy(&f.service, Request::new(machine_ref(&machine.machine_id)))
+        .await
+        .unwrap();
+    assert!(catalog.remove(&digest).is_err());
+    Machines::destroy(&f.service, Request::new(machine_ref(&second.machine_id)))
+        .await
+        .unwrap();
+    catalog.remove(&digest).unwrap();
 }

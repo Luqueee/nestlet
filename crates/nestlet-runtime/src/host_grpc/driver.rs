@@ -14,7 +14,7 @@ use super::wire::{self, FailureKind};
 const START_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(super) struct RuntimeDriver(pub(super) Host);
+pub(super) struct RuntimeDriver(pub(super) std::sync::Arc<Host>);
 
 impl Driver for RuntimeDriver {
     fn attach(

@@ -28,7 +28,7 @@ const isImage = (value: unknown): value is { hostId: string; digest: string } =>
   value.digest !== '';
 
 /** The handle's host (empty for a string) and the reference to send, checked before any request. */
-function target(value: unknown): ImageTarget {
+export function target(value: unknown): ImageTarget {
   if (typeof value === 'string' && value) return { hostId: '', reference: value };
   if (isImage(value)) return { hostId: value.hostId, reference: value.digest };
   throw new MachineConfigError('image', 'must be an Image or a tag or digest string');
@@ -77,17 +77,13 @@ async function writeNew(path: string, chunks: AsyncIterable<Uint8Array>): Promis
   }
 }
 
-/** Image catalog operations. A handle is plain data; the host owns the content it names. */
-export function imageOps(
-  transport: Transport,
-  negotiate: () => Promise<HostCapabilities>,
-): ImageClient {
+/** Needs the images capability; `bound` also checks that a handle came from this host. */
+export function imageBinding(negotiate: () => Promise<HostCapabilities>) {
   const gate = async (operation: string): Promise<HostCapabilities> => {
     const capabilities = await negotiate();
     if (!capabilities.images) throw new MachineError(operation, failedPrecondition);
     return capabilities;
   };
-  /** Checks the handle's host once the host's identity is known. */
   const bound = async (operation: string, image: unknown) => {
     const ref = target(image);
     const { hostId } = await gate(operation);
@@ -95,6 +91,15 @@ export function imageOps(
       throw new MachineConfigError('image', 'was issued by another host');
     return ref;
   };
+  return { gate, bound };
+}
+
+/** Image catalog operations. A handle is plain data; the host owns the content it names. */
+export function imageOps(
+  transport: Transport,
+  negotiate: () => Promise<HostCapabilities>,
+): ImageClient {
+  const { gate, bound } = imageBinding(negotiate);
   const run = async <T>(operation: string, send: (api: MachinesApi) => Promise<T>): Promise<T> => {
     await gate(operation);
     return mapped(operation, async () => send(await transport.machines()));

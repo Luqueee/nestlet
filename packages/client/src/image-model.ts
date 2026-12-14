@@ -9,7 +9,7 @@ export interface ImageCapabilities {
 
 /**
  * An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
- * accepts it. It is not a boot disk.
+ * accepts it. It is not a system disk; boot it with `image`.
  */
 export interface Image {
   readonly kind: 'image';
@@ -25,6 +25,23 @@ export interface Image {
   readonly createdAt: Date | undefined;
   readonly os: string;
   readonly architecture: string;
+}
+
+/** Builders that can boot a local image instead of a system disk. */
+export interface ImageBoot<Builder> {
+  /**
+   * An `Image` handle (its digest is pinned) or a tag or digest string the host resolves. Use
+   * exactly one of `system` and `image`; an image machine takes no `network` or `mount` and cannot
+   * be sealed, forked or snapshotted. The image's commands never run; exec runs inside the image
+   * root with its environment and user.
+   */
+  image(image: Image | string): Builder;
+}
+
+/** A machine that may have booted from an image. */
+export interface ImageBooted {
+  /** Digest of the image the machine booted; absent for a system-disk machine. */
+  readonly imageDigest?: string;
 }
 
 export interface ImageLayer {

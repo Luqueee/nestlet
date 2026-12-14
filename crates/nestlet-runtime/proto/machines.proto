@@ -185,6 +185,10 @@ message StartRequest {
   // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
   // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
   repeated Mount mounts = 8;
+  // Boot a local image instead of a system disk: exactly one of disk_id and image. The
+  // machine pins the image's digest until it is destroyed. No network or mounts, and the
+  // machine cannot be sealed, snapshotted or forked. Image commands are never run.
+  optional ImageRef image = 9;
 }
 message BridgeNetwork {
   // Must be one of the bridges reported by Negotiate.
@@ -214,6 +218,8 @@ message Machine {
   string cleanup_failure = 6;
   // Effective mounts of a running machine; empty once it has stopped.
   repeated Mount mounts = 7;
+  // Digest of the image the machine booted, empty for a system disk.
+  string image_digest = 8;
 }
 
 message ExecRequest {

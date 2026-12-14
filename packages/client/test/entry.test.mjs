@@ -40,9 +40,6 @@ async function withSocket(value, body) {
   }
 }
 
-/** Passes a value of the wrong type where the SDK expects a handle. @param {unknown} value */
-const loose = (value) => value;
-
 /** @param {import('../dist/entry.js').Machine} machine */
 const stopAfter = (machine) => machine.destroy();
 
@@ -335,7 +332,7 @@ await test('clients are keyed by the NESTLET_SOCKET value and are independent', 
   });
 });
 
-await test('Image drives the catalog of the NESTLET_SOCKET host and is not a boot disk', async () => {
+await test('Image drives the catalog of the NESTLET_SOCKET host', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'nestlet-entry-images-'));
   const host = await imageHost();
   const saved = process.env.NESTLET_SOCKET;
@@ -353,7 +350,6 @@ await test('Image drives the catalog of the NESTLET_SOCKET host and is not a boo
     assert.ok((await readFile(join(dir, 'b.tar'))).equals(archive(1000)));
     assert.equal((await Image.remove('web')).contentDeleted, false);
     assert.deepEqual(await Image.prune(), { removedDigests: [], reclaimedBytes: 0n });
-    await assert.rejects(Machine.start(loose(image)), field('system'));
     assert.equal((await Image.remove(image)).contentDeleted, true);
     assert.deepEqual(await Image.list(), []);
     assert.equal(host.requests.start.length, 0);

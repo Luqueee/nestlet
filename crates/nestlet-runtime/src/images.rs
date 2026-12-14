@@ -652,4 +652,4 @@ impl ImageCatalog {
 
 #[cfg(test)]
 #[path = "../tests/unit/images.rs"]
-mod tests;
+pub(crate) mod tests;
