@@ -2,7 +2,8 @@
 // Opt in with NESTLET_SYSTEM_DISK_STORE and NESTLET_SYSTEM_DISK_ID; the host needs the rest.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNestletClient } from '../dist/index.js';
+import { execFileSync } from 'node:child_process';
+import { createNestletClient, Network } from '../dist/index.js';
 
 const env = process.env;
 const skip =
@@ -24,8 +25,10 @@ const run = async (machine, command) => {
   return new TextDecoder().decode(result.stdout).trim();
 };
 
-/** The SSH host key appears when ssh.service starts, which may be after the agent is ready. */
-/** @param {import('../dist/index.js').Machine} machine */
+/**
+ * The SSH host key appears when ssh.service starts, which may be after the agent is ready.
+ * @param {import('../dist/index.js').Machine} machine
+ */
 const hostKey = (machine) =>
   run(
     machine,
@@ -35,6 +38,15 @@ const hostKey = (machine) =>
 /** @param {import('../dist/index.js').Machine} machine */
 const identity = async (machine) =>
   `${await run(machine, 'cat /etc/machine-id')} ${await hostKey(machine)}`;
+
+/** QEMU processes on this host; the suite assumes it owns them. */
+const qemus = () => {
+  try {
+    return Number(execFileSync('pgrep', ['-c', 'qemu-system'], { encoding: 'utf8' }));
+  } catch {
+    return 0; // pgrep exits 1 when nothing matches
+  }
+};
 
 await test('starts, runs a command, seals and destroys a machine', { skip }, async () => {
   const client = createNestletClient({
@@ -250,5 +262,55 @@ await test(
     } finally {
       await client.close();
     }
+  },
+);
+
+await test(
+  'a fork whose second boot fails leaves nothing behind and the source untouched',
+  { skip },
+  async () => {
+    const client = createNestletClient({
+      host: {
+        executable: need('NESTLET_HOST_BIN'),
+        assets: {
+          kernel: need('NESTLET_KERNEL'),
+          initramfs: need('NESTLET_INITRAMFS'),
+          bootImage: need('NESTLET_BOOT_IMAGE'),
+          blankDisk: need('NESTLET_BLANK_DISK'),
+          cacheDir: need('NESTLET_CACHE_DIR'),
+        },
+        backend: { kind: 'qemu' },
+        images: { image: need('NESTLET_IMAGE_DIR') },
+        // The bridge is approved but does not exist: the first, network-less boot of a fork
+        // and its identity reset succeed, and the second boot cannot attach.
+        system: {
+          store: need('NESTLET_SYSTEM_DISK_STORE'),
+          firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
+          bridges: ['nst-missing0'],
+          maxMachines: 3,
+        },
+      },
+    });
+    try {
+      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
+      await run(source, 'echo kept > /root/marker && sync');
+      const running = qemus();
+      await assert.rejects(
+        source.fork({ name: 'doomed', network: Network.bridge('nst-missing0').dhcp() }),
+        { kind: 'internal' },
+      );
+      assert.equal(qemus(), running, 'a QEMU process outlived the failed fork');
+      // The source still works, and neither the name nor a place under the limit stayed reserved.
+      assert.equal(await run(source, 'cat /root/marker'), 'kept');
+      const named = await source.fork({ name: 'doomed' });
+      const other = await source.fork();
+      assert.equal(await run(named, 'cat /root/marker'), 'kept');
+      assert.equal(await run(other, 'cat /root/marker'), 'kept');
+      await assert.rejects(source.fork(), { kind: 'resource-exhausted' });
+    } finally {
+      await client.close();
+    }
+    assert.equal(qemus(), 0, 'machines outlived the client');
   },
 );
