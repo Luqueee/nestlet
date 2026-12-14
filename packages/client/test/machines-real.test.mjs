@@ -1,52 +1,9 @@
-// Boots one machine from a sealed system disk on a real host and seals a generation from it.
+// Boots machines from a sealed system disk on a real host: start, seal, fork, volumes.
 // Opt in with NESTLET_SYSTEM_DISK_STORE and NESTLET_SYSTEM_DISK_ID; the host needs the rest.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createNestletClient, Network } from '../dist/index.js';
-
-const env = process.env;
-const skip =
-  env.NESTLET_SYSTEM_DISK_STORE && env.NESTLET_SYSTEM_DISK_ID
-    ? false
-    : 'NESTLET_SYSTEM_DISK_STORE and NESTLET_SYSTEM_DISK_ID are not set';
-
-/** @param {string} name */
-function need(name) {
-  const value = env[name];
-  if (!value) throw new Error(`${name} must be set`);
-  return value;
-}
-
-/** @param {import('../dist/index.js').Machine} machine @param {string} command */
-const run = async (machine, command) => {
-  const result = await machine.exec(command);
-  assert.equal(result.exitCode, 0);
-  return new TextDecoder().decode(result.stdout).trim();
-};
-
-/**
- * The SSH host key appears when ssh.service starts, which may be after the agent is ready.
- * @param {import('../dist/index.js').Machine} machine
- */
-const hostKey = (machine) =>
-  run(
-    machine,
-    'for i in $(seq 60); do [ -s /etc/ssh/ssh_host_ed25519_key.pub ] && break; sleep 1; done; cat /etc/ssh/ssh_host_ed25519_key.pub',
-  );
-
-/** @param {import('../dist/index.js').Machine} machine */
-const identity = async (machine) =>
-  `${await run(machine, 'cat /etc/machine-id')} ${await hostKey(machine)}`;
-
-/** QEMU processes on this host; the suite assumes it owns them. */
-const qemus = () => {
-  try {
-    return Number(execFileSync('pgrep', ['-c', 'qemu-system'], { encoding: 'utf8' }));
-  } catch {
-    return 0; // pgrep exits 1 when nothing matches
-  }
-};
+import { hostKey, identity, need, qemus, run, skip } from './real-support.mjs';
 
 await test('starts, runs a command, seals and destroys a machine', { skip }, async () => {
   const client = createNestletClient({
@@ -140,63 +97,6 @@ await test('forks a running machine: files survive, processes do not', { skip },
     await client.close();
   }
 });
-
-await test(
-  'restores a snapshot: memory and processes survive, restores are independent',
-  { skip },
-  async () => {
-    const client = createNestletClient({
-      host: {
-        executable: need('NESTLET_HOST_BIN'),
-        assets: {
-          kernel: need('NESTLET_KERNEL'),
-          initramfs: need('NESTLET_INITRAMFS'),
-          bootImage: need('NESTLET_BOOT_IMAGE'),
-          blankDisk: need('NESTLET_BLANK_DISK'),
-          cacheDir: need('NESTLET_CACHE_DIR'),
-        },
-        backend: { kind: 'qemu' },
-        images: { image: need('NESTLET_IMAGE_DIR') },
-        system: {
-          store: need('NESTLET_SYSTEM_DISK_STORE'),
-          firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
-          maxMachines: 3,
-        },
-      },
-    });
-    try {
-      assert.equal((await client.machines.negotiate()).memoryCheckpoint, true);
-      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
-      await using source = await client.machines
-        .builder()
-        .system(disk)
-        .cpus(2)
-        .memoryMiB(1024)
-        .start();
-      await run(source, 'echo before > /dev/shm/value && sync');
-      const pid = await run(source, 'nohup sleep 3600 >/dev/null 2>&1 & echo $!');
-      const bootId = await run(source, 'cat /proc/sys/kernel/random/boot_id');
-      const snapshot = await source.snapshot(`sdk-snapshot-${Date.now()}`);
-      assert.equal(snapshot.containsMemory, true);
-      await run(source, 'echo after > /dev/shm/value');
-      await using first = await client.machines.restore(snapshot);
-      await using second = await client.machines.restore(snapshot);
-      assert.equal(typeof first.restored?.clockRefreshed, 'boolean');
-      for (const machine of [first, second]) {
-        assert.equal(await run(machine, 'cat /dev/shm/value'), 'before');
-        assert.equal(await run(machine, `test -d /proc/${pid} && echo alive`), 'alive');
-        assert.equal(await run(machine, 'cat /proc/sys/kernel/random/boot_id'), bootId);
-      }
-      await run(first, 'echo first > /dev/shm/value');
-      assert.equal(await run(second, 'cat /dev/shm/value'), 'before');
-      assert.equal(await run(source, 'cat /dev/shm/value'), 'after');
-      await client.machines.removeSnapshot(snapshot);
-      assert.equal(first.state, 'running');
-    } finally {
-      await client.close();
-    }
-  },
-);
 
 await test(
   'forks three children concurrently: independent disks and identities, parent may go away',
