@@ -1,5 +1,6 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
+mod captures;
 mod cli;
 mod control;
 mod foreground;
@@ -13,6 +14,7 @@ mod resources;
 mod run;
 mod system_disks;
 
+pub use captures::FrozenDisk;
 #[doc(hidden)]
 pub use cli::cli;
 pub use guest_oci::{

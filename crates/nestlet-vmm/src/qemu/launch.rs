@@ -82,7 +82,20 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
             ));
         }
     }
-    for disk in spec.disks {
+    if matches!(spec.boot, Boot::SystemDisk(_)) {
+        command.arg("-qmp").arg(path_option(
+            "unix:",
+            &socket.with_extension("qmp"),
+            ",server=on,wait=off",
+        ));
+    }
+    for (index, disk) in spec.disks.iter().enumerate() {
+        // The root disk of a system machine is named so a live capture can address it.
+        let name = if index == 0 && matches!(spec.boot, Boot::SystemDisk(_)) {
+            ",id=system"
+        } else {
+            ""
+        };
         let suffix = match (disk.format, disk.read_only) {
             (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
             (DiskFormat::Qcow2, true) => ",if=virtio,format=qcow2,readonly=on",
@@ -91,7 +104,7 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
         };
         command
             .arg("-drive")
-            .arg(path_option("file=", disk.path, suffix));
+            .arg(path_option("file=", disk.path, &format!("{suffix}{name}")));
     }
     command
         .args(["-device", "virtio-serial-pci"])
@@ -130,5 +143,7 @@ pub(super) fn launch(
         child,
         stderr,
         network,
+        qmp: matches!(spec.boot, Boot::SystemDisk(_)).then(|| socket.with_extension("qmp")),
+        captures: 0,
     })
 }

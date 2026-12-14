@@ -1,6 +1,7 @@
 import type { HostCapabilities, Machine, MachineClient } from '../model.js';
 import type { HostConnection } from '../rpc/connection.js';
 import { builder } from './builder.js';
+import { owned } from './fork.js';
 import { MachineConfigError, mapped } from './errors.js';
 
 export { MachineConfigError, MachineError, UnsupportedHostError } from './errors.js';
@@ -26,6 +27,7 @@ export function machineClient(
         throw error;
       },
     ));
+  const { adopt, fork } = owned(transport, negotiate, live);
   return {
     client: {
       negotiate,
@@ -34,6 +36,7 @@ export function machineClient(
           throw new MachineConfigError('diskId', 'must be a non-empty string');
         return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
       },
+      fork,
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))
           throw new MachineConfigError('name', 'must be a non-empty string when given');
@@ -42,7 +45,7 @@ export function machineClient(
           async () => {
             await negotiate();
           },
-          live,
+          adopt,
           name === undefined ? {} : { name },
         );
       },

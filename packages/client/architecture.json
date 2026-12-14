@@ -68,6 +68,8 @@
   "src/machine/index.ts": [
     "src/machine/builder.ts",
     "src/machine/errors.ts",
+    "src/machine/fork.ts",
+    "src/machine/machine.ts",
     "src/machine/network.ts",
     "src/model.ts",
     "src/rpc/connection.ts"
@@ -76,6 +78,15 @@
     "src/machine/errors.ts",
     "src/machine/machine.ts",
     "src/model.ts",
+    "src/rpc/connection.ts",
+    "node:crypto"
+  ],
+  "src/machine/fork.ts": [
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model.ts",
+    "src/rpc/connection.ts",
     "node:crypto"
   ],
   "src/machine/machine.ts": ["src/machine/errors.ts", "src/model.ts", "src/rpc/connection.ts"],

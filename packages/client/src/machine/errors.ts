@@ -52,6 +52,9 @@ export class MachineError extends Error {
 
 const unimplemented = 12;
 
+/** gRPC FAILED_PRECONDITION. */
+export const failedPrecondition = 9;
+
 /** Runs one machines RPC and gives its failures their typed form. */
 export async function mapped<T>(operation: string, run: () => Promise<T>): Promise<T> {
   try {
@@ -61,4 +64,13 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
     if (error.code === unimplemented) throw new UnsupportedHostError();
     throw new MachineError(operation, error.code);
   }
+}
+
+/** Runs `send` once more after a lost connection; the same request id makes the retry a replay. */
+export async function replayed<T>(operation: string, send: () => Promise<T>): Promise<T> {
+  const attempt = () => mapped(operation, send);
+  return attempt().catch((error: unknown) => {
+    if (error instanceof MachineError && error.kind === 'unavailable') return attempt();
+    throw error;
+  });
 }

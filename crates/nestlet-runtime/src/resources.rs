@@ -166,6 +166,11 @@ pub struct Resources {
     firmware_vars: Option<PathBuf>,
     /// Extension of the disk files, from the backend's overlay format.
     disk_extension: &'static str,
+    /// Where the machine now writes after a live capture; the overlay otherwise.
+    top: Option<PathBuf>,
+    /// Frozen views the live disk chain depends on. Declared last so the names outlive the
+    /// directory cleanup of a stopped machine.
+    pins: Vec<Arc<crate::FrozenDisk>>,
     cleaned: bool,
 }
 
@@ -210,7 +215,7 @@ impl Resources {
             removal: None,
         })?;
         let extension = disks.overlay_format().extension();
-        Self::prepare_in_new_directory(extension, timeout, |resources| {
+        Self::prepare_in_new_directory(extension, None, timeout, |resources| {
             resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout)
         })
     }
@@ -223,7 +228,7 @@ impl Resources {
         bundle: &Bundle,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
-        Self::prepare_in_new_directory("img", timeout, |resources| {
+        Self::prepare_in_new_directory("img", None, timeout, |resources| {
             resources.bind_control_socket()?;
             let instance = backend.prepare_macos_instance(bundle, resources.directory())?;
             resources.macos = Some(instance);
@@ -236,10 +241,11 @@ impl Resources {
     pub(crate) fn prepare_system(
         backend: &dyn Backend,
         disk: &Path,
+        run_root: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
         let extension = backend.disks().overlay_format().extension();
-        Self::prepare_in_new_directory(extension, timeout, |resources| {
+        Self::prepare_in_new_directory(extension, run_root, timeout, |resources| {
             let firmware = backend.firmware().ok_or_else(|| ImageError {
                 stage: "locate firmware",
                 path: disk.to_owned(),
@@ -278,21 +284,51 @@ impl Resources {
         self.firmware_vars.as_deref()
     }
 
+    /// The file the running machine currently writes to.
+    pub(crate) fn current_top(&self) -> PathBuf {
+        self.top.clone().unwrap_or_else(|| self.overlay_path())
+    }
+
+    pub(crate) fn captured(&self) -> bool {
+        !self.pins.is_empty()
+    }
+
+    pub(crate) fn last_pin(&self) -> Option<Arc<crate::FrozenDisk>> {
+        self.pins.last().cloned()
+    }
+
+    /// Keep a frozen view alive for as long as this machine's disk chain passes through it.
+    pub(crate) fn hold(&mut self, frozen: Arc<crate::FrozenDisk>) {
+        self.pins.push(frozen);
+    }
+
+    pub(crate) fn pin(&mut self, top: PathBuf, frozen: Arc<crate::FrozenDisk>) {
+        self.top = Some(top);
+        self.pins.push(frozen);
+    }
+
     /// Create the instance directory, run `populate` in it and, on failure, remove it again.
     fn prepare_in_new_directory(
         disk_extension: &'static str,
+        run_root: Option<&Path>,
         timeout: Duration,
         populate: impl FnOnce(&mut Resources) -> Result<(), ImageError>,
     ) -> Result<Self, PreparationError> {
-        let root = fs::canonicalize(std::env::temp_dir()).map_err(|source| PreparationError {
-            stage: "resolve temporary directory",
-            path: std::env::temp_dir(),
-            source,
-            cleanup: None,
-            unverified: false,
-            pending: None,
-            removal: None,
-        })?;
+        let base = run_root.map_or_else(std::env::temp_dir, Path::to_owned);
+        let root = fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&base)
+            .and_then(|()| fs::canonicalize(&base))
+            .map_err(|source| PreparationError {
+                stage: "resolve instance root",
+                path: base.clone(),
+                source,
+                cleanup: None,
+                unverified: false,
+                pending: None,
+                removal: None,
+            })?;
         let directory = loop {
             let id = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("nestlet-{}-{id}", std::process::id()));
@@ -333,6 +369,8 @@ impl Resources {
             disk_extension,
             macos: None,
             firmware_vars: None,
+            top: None,
+            pins: Vec::new(),
             cleaned: false,
         };
         match populate(&mut resources) {

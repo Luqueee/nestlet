@@ -18,6 +18,7 @@ export type {
   HostCapabilities,
   Machine,
   MachineBuilder,
+  ForkOptions,
   MachineClient,
   MachineState,
   NestletClient,

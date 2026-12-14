@@ -27,6 +27,8 @@ const shortMs = 5_000;
 const openDiskMs = 120_000;
 const startMs = 180_000;
 const stopMs = 60_000;
+// Two boots: one from the captured disk and one more after the identity is regenerated.
+const forkMs = 400_000;
 const sealMs = 300_000;
 // The host's own default bound is unknown to the client; this only keeps the call from hanging.
 const execDefaultMs = 600_000;
@@ -74,7 +76,9 @@ function unary<I extends DescMessage, O extends DescMessage>(
   );
 }
 
-function startRequest(request: Parameters<MachinesApi['start']>[0]) {
+function networked<
+  T extends { readonly name?: string; readonly memoryMiB: number; readonly bridge?: string },
+>(request: T) {
   const { bridge, memoryMiB, ...rest } = request;
   return {
     ...rest,
@@ -127,13 +131,14 @@ export function machinesApi(rpc: Rpc): MachinesApi {
         systemDisks: reply.systemDisks,
         bridgeNetwork: reply.bridgeNetwork,
         bridges: [...reply.bridges],
+        liveDiskCapture: reply.liveDiskCapture,
       };
     },
     async openDisk(id, signal) {
       return disk(await call(method.openDisk, { diskId: id }, signal, openDiskMs));
     },
     async start(request, signal) {
-      return machine(await call(method.start, startRequest(request), signal, startMs));
+      return machine(await call(method.start, networked(request), signal, startMs));
     },
     async inspect(id, signal) {
       return machine(await call(method.inspect, ref(id), signal, shortMs), id);
@@ -145,6 +150,9 @@ export function machinesApi(rpc: Rpc): MachinesApi {
     },
     async stop(id, signal) {
       return machine(await call(method.stop, ref(id), signal, stopMs), id);
+    },
+    async fork(request, signal) {
+      return machine(await call(method.fork, networked(request), signal, forkMs));
     },
     async seal(id, diskId, signal) {
       return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));

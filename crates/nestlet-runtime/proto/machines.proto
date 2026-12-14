@@ -20,6 +20,10 @@ service Machines {
   rpc Seal(SealRequest) returns (Disk);
   // Stops the machine if needed and discards everything it owns. Idempotent.
   rpc Destroy(MachineRef) returns (Machine);
+  // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
+  // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
+  // Replay rules are those of Start.
+  rpc Fork(ForkRequest) returns (Machine);
 }
 
 message NegotiateRequest {}
@@ -28,6 +32,8 @@ message NegotiateResponse {
   bool bridge_network = 2;
   // Bridges the administrator approved. Empty when bridge networking is off.
   repeated string bridges = 3;
+  // A running machine's disk can be captured live, so Fork is available.
+  bool live_disk_capture = 4;
 }
 
 message DiskRef {
@@ -102,6 +108,25 @@ message ExecResult {
   bytes stderr = 4;
   bool stdout_truncated = 5;
   bool stderr_truncated = 6;
+}
+
+message ForkRequest {
+  // Caller-generated UUID, unique within the host session. Scopes replay.
+  string request_id = 1;
+  // Machine ID or name of a RUNNING machine. A string that is the ID of one machine and the
+  // name of another is ambiguous: INVALID_ARGUMENT.
+  string source = 2;
+  // Optional name of the child; the child never inherits the source's name.
+  string name = 3;
+  // Zero inherits the source's CPU count.
+  uint32 cpus = 4;
+  // Zero inherits the source's memory.
+  uint32 memory_mib = 5;
+  // Absent means no network. The source's network is never inherited and a source attached
+  // to a bridge is rejected with FAILED_PRECONDITION.
+  optional BridgeNetwork network = 6;
+  // Bounds each of the child's two boots. Zero selects the host default.
+  uint32 start_timeout_ms = 7;
 }
 
 message SealRequest {

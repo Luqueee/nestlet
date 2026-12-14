@@ -1,4 +1,4 @@
-import type { ExecOptions, Machine, MachineState, SystemDisk } from '../model.js';
+import type { ExecOptions, ForkOptions, Machine, MachineState, SystemDisk } from '../model.js';
 import type { MachinesApi } from '../rpc/connection.js';
 import { MachineConfigError, mapped } from './errors.js';
 
@@ -36,6 +36,17 @@ function execOptions(options: ExecOptions): ExecOptions {
   };
 }
 
+async function exec(
+  { machines, signal }: Transport,
+  id: string,
+  value: readonly string[] | string,
+  options: ExecOptions = {},
+) {
+  const request = command(value);
+  const bounds = execOptions(options);
+  return mapped('exec', async () => (await machines()).exec(id, request, bounds, signal));
+}
+
 async function seal(
   { machines, signal }: Transport,
   id: string,
@@ -55,6 +66,7 @@ export function machineHandle(
   transport: Transport,
   initial: { id: string; state: MachineState; name?: string },
   onDestroyed: (machine: Machine) => void,
+  fork: (source: Machine, options?: ForkOptions) => Promise<Machine>,
 ): Machine {
   const { signal } = transport;
   const { id } = initial;
@@ -67,14 +79,11 @@ export function machineHandle(
     get state() {
       return state;
     },
-    async exec(value, options = {}) {
-      const request = command(value);
-      const bounds = execOptions(options);
-      return mapped('exec', async () => (await api()).exec(id, request, bounds, signal));
-    },
+    exec: (value, options) => exec(transport, id, value, options),
     async stop() {
       state = (await mapped('stop', async () => (await api()).stop(id, signal))).state;
     },
+    fork: (options) => fork(result, options),
     async seal(diskId) {
       const sealed = await seal(transport, id, diskId);
       state = sealed.state ?? state;

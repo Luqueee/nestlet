@@ -37,6 +37,17 @@ export interface MachinesApi {
     signal: AbortSignal,
   ): Promise<ExecResult>;
   stop(id: string, signal: AbortSignal): Promise<MachineReply>;
+  fork(
+    request: {
+      readonly requestId: string;
+      readonly source: string;
+      readonly name?: string;
+      readonly cpus: number;
+      readonly memoryMiB: number;
+      readonly bridge?: string;
+    },
+    signal: AbortSignal,
+  ): Promise<MachineReply>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
 }

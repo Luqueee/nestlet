@@ -69,7 +69,12 @@ const wire = (/** @type {string} */ id, /** @type {MachineState} */ state, name 
 
 /** @type {Handlers} */
 const defaults = {
-  negotiate: () => ({ systemDisks: true, bridgeNetwork: true, bridges: ['br0'] }),
+  negotiate: () => ({
+    systemDisks: true,
+    bridgeNetwork: true,
+    bridges: ['br0'],
+    liveDiskCapture: true,
+  }),
   openDisk: (r) => ({ diskId: r.diskId, parentId: 'root', digest: 'ab12' }),
   start: (r) => wire('m-1', MachineState.RUNNING, r.name),
   inspect: (r) => wire(r.machineId, MachineState.STOPPED),
@@ -79,6 +84,7 @@ const defaults = {
     stderr: new Uint8Array(),
     stdoutTruncated: true,
   }),
+  fork: (r) => wire('m-fork', MachineState.RUNNING, r.name),
   stop: (r) => wire(r.machineId, MachineState.STOPPED),
   seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
@@ -99,6 +105,7 @@ function serve(h, requests, order) {
     }),
     Inspect: entry(Machines.method.inspect, h.inspect, (r) => requests.inspect.push(r)),
     Exec: entry(Machines.method.exec, h.exec, (r) => requests.exec.push(r)),
+    Fork: entry(Machines.method.fork, h.fork, (r) => requests.fork.push(r)),
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
@@ -125,6 +132,7 @@ export async function fakeHost(handlers = {}) {
     start: [],
     inspect: [],
     exec: [],
+    fork: [],
     stop: [],
     seal: [],
     destroy: [],

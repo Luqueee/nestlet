@@ -93,6 +93,8 @@ export interface HostCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
+  /** A running machine can be forked. */
+  readonly liveDiskCapture: boolean;
 }
 
 /** One sealed generation of a system disk. */
@@ -120,6 +122,17 @@ export interface MachineBuilder {
   network(plan: NetworkPlan): MachineBuilder;
   /** Retries once after a lost connection; the host replays the original machine. */
   start(): Promise<Machine>;
+}
+
+export interface ForkOptions {
+  /** The child never inherits the source's name. */
+  readonly name?: string;
+  /** Absent inherits the source's CPU count. */
+  readonly cpus?: number;
+  /** Absent inherits the source's memory. */
+  readonly memoryMiB?: number;
+  /** Absent means no network; the source's attachment is never inherited. */
+  readonly network?: NetworkPlan;
 }
 
 export type MachineState = 'running' | 'stopped' | 'destroyed' | 'cleanup-failed';
@@ -152,6 +165,12 @@ export interface Machine extends AsyncDisposable {
   stop(): Promise<void>;
   /** Shuts the machine down and publishes its disk as the new generation `diskId`. */
   seal(diskId: string): Promise<SystemDisk>;
+  /**
+   * Boots a running clone from a live capture of this machine's disk: files are kept, processes
+   * and memory are not. The source keeps running and a captured source can no longer be sealed.
+   * Retries once after a lost connection; the host replays the original fork.
+   */
+  fork(options?: ForkOptions): Promise<Machine>;
   /** Idempotent. */
   destroy(): Promise<void>;
 }
@@ -160,4 +179,6 @@ export interface MachineClient {
   negotiate(): Promise<HostCapabilities>;
   openDisk(id: string): Promise<SystemDisk>;
   builder(name?: string): MachineBuilder;
+  /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
+  fork(source: Machine | string, options?: ForkOptions): Promise<Machine>;
 }

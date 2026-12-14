@@ -357,6 +357,11 @@ pub trait Backend: Debug + Send + Sync {
             cleanup: None,
         })
     }
+    /// Whether a running system machine can freeze its disk view and keep running on a new
+    /// overlay (see [`Machine::capture_disk`]). Independent of memory checkpoints.
+    fn live_disk_capture(&self) -> bool {
+        false
+    }
     /// Launch with prevalidated options. The guest control stream connects to the supplied socket.
     fn launch(&self, spec: &MachineSpec<'_>, control_socket: &Path)
     -> io::Result<Box<dyn Machine>>;
@@ -369,6 +374,15 @@ pub trait Machine: Debug + Send {
     fn terminate(&mut self) -> io::Result<()>;
     fn diagnostics(&self, exited: bool) -> String;
     fn guest_network_failed(&self) -> bool;
+    /// Make the running machine continue on `new_top`, an existing qcow2 overlay whose
+    /// backing file is the frozen view of the current top of the root disk, and freeze that
+    /// current top. Atomic for the guest. Only for backends reporting `live_disk_capture`.
+    fn capture_disk(&mut self, _new_top: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this machine cannot capture its disk while running",
+        ))
+    }
 }
 
 pub trait DiskStore {

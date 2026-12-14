@@ -90,6 +90,11 @@ pub struct SystemWorkspaceConfig {
     pub system_disk: PathBuf,
     /// Directory that must contain the disk and every backing file.
     pub disk_root: PathBuf,
+    /// Where the instance directory is created; the system temporary directory if `None`.
+    /// A machine whose disk may be captured needs it on the same file system as `disk_root`.
+    pub run_root: Option<PathBuf>,
+    /// The frozen view `system_disk` is, when it is one. The machine keeps it alive.
+    pub pin: Option<Arc<crate::FrozenDisk>>,
     /// None leaves the guest disconnected.
     pub network: Option<NetworkConfig>,
     /// Deadline for preparation and readiness.
@@ -560,14 +565,22 @@ impl Workspace {
                 config.startup_timeout,
             )
             .map_err(|error| invalid(format!("{}: {}", error.stage, error.source)))?;
-        let resources =
-            Resources::prepare_system(config.backend.as_ref(), &disk, config.startup_timeout)
-                .map_err(|error| StartError {
-                    cause: format!("preparation: {error}"),
-                    cleanup: None,
-                    pending: None,
-                    preparation: Some(Box::new(error)),
-                })?;
+        let resources = Resources::prepare_system(
+            config.backend.as_ref(),
+            &disk,
+            config.run_root.as_deref(),
+            config.startup_timeout,
+        )
+        .map_err(|error| StartError {
+            cause: format!("preparation: {error}"),
+            cleanup: None,
+            pending: None,
+            preparation: Some(Box::new(error)),
+        })?;
+        let mut resources = resources;
+        if let Some(frozen) = config.pin.clone() {
+            resources.hold(frozen);
+        }
         let directory = resources.directory().to_owned();
         let overlay = resources.overlay_path();
         let vars = resources
@@ -617,6 +630,64 @@ impl Workspace {
         workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
     }
 
+    /// Freeze the running system machine's disk as an immutable view and keep the machine
+    /// running on a new overlay. The view is a hard link inside `root`, so it needs to be on
+    /// the machine's file system, and it lives as long as the returned handle or this machine
+    /// uses it. Quiescing the guest first is the caller's job; without it the view is only
+    /// crash-consistent.
+    pub fn capture_disk(
+        &mut self,
+        root: &Path,
+        timeout: Duration,
+    ) -> io::Result<Arc<crate::FrozenDisk>> {
+        if !self.backend.live_disk_capture() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "backend {} cannot capture a running disk",
+                    self.backend.name()
+                ),
+            ));
+        }
+        let resources = self
+            .resources
+            .as_mut()
+            .filter(|resources| resources.firmware_vars().is_some())
+            .ok_or_else(|| io::Error::other("only a system disk workspace can be captured"))?;
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        let frozen = crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())?;
+        let new_top = frozen.top_path();
+        self.backend
+            .disks()
+            .create_overlay(frozen.path(), new_top.clone(), timeout)
+            .map_err(|error| io::Error::other(format!("{}: {}", error.stage, error.source)))?;
+        if let Err(error) = machine.capture_disk(&new_top, timeout) {
+            let _ = std::fs::remove_file(&new_top);
+            return Err(error);
+        }
+        resources.pin(new_top, frozen.clone());
+        Ok(frozen)
+    }
+
+    /// After a graceful shutdown, keep the machine's final disk as an immutable view in
+    /// `root` that new machines can start from. The machine must be stopped afterwards as
+    /// usual; the view outlives it for as long as the returned handle does.
+    pub fn freeze_stopped_disk(&mut self, root: &Path) -> io::Result<Arc<crate::FrozenDisk>> {
+        if self.is_running()? {
+            return Err(io::Error::other("the machine is still running"));
+        }
+        let resources = self
+            .resources
+            .as_ref()
+            .filter(|resources| resources.firmware_vars().is_some())
+            .ok_or_else(|| io::Error::other("only a system disk workspace has a disk to freeze"))?;
+        crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())
+    }
+
+    /// Ask the guest's init to power off and wait for the VM process to exit on its own.
     /// Ask the guest's init to power off and wait for the VM process to exit on its own.
     ///
     /// Requires enabled control. Nothing is killed: if the guest has not powered off within
@@ -681,6 +752,11 @@ impl Workspace {
         timeout: Duration,
     ) -> io::Result<crate::DiskManifest> {
         let overlay = match &self.resources {
+            Some(resources) if resources.firmware_vars().is_some() && resources.captured() => {
+                return Err(io::Error::other(
+                    "a machine whose disk was captured for a fork cannot be sealed",
+                ));
+            }
             Some(resources) if resources.firmware_vars().is_some() => resources.overlay_path(),
             _ => {
                 return Err(io::Error::other(

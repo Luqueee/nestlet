@@ -31,7 +31,7 @@ pub(crate) fn create_overlay(
     )
 }
 
-const MAX_CHAIN_DEPTH: usize = 8;
+const MAX_CHAIN_DEPTH: usize = 16;
 
 /// Inspect `disk` with `qemu-img info --backing-chain` and apply the system disk rules.
 pub(crate) fn verify_chain(
@@ -292,12 +292,12 @@ mod tests {
         }
         let deep = format!(
             "[{}]",
-            (0..9)
+            (0..17)
                 .map(|n| format!(r#"{{"filename":"/{n}","format":"qcow2"}}"#))
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        assert!(check(&deep).unwrap_err().contains("at most 8"));
+        assert!(check(&deep).unwrap_err().contains("at most 16"));
         let outside =
             r#"[{"filename":"/a","format":"qcow2","full-backing-filename":"/etc/hostname"}]"#;
         assert!(

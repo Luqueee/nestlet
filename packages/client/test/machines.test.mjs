@@ -15,6 +15,7 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       systemDisks: true,
       bridgeNetwork: true,
       bridges: ['br0'],
+      liveDiskCapture: true,
     });
     const disk = await machines.openDisk('base');
     assert.deepEqual(disk, { kind: 'system-disk', id: 'base', parentId: 'root', digest: 'ab12' });
@@ -222,4 +223,183 @@ await test('closing the client destroys machines that are still live', async () 
   assert.equal(machine.state, 'destroyed');
   assert.equal(host.requests.destroy.length, 1);
   await host.close();
+});
+
+/** @param {import('../dist/index.js').NestletClient} client */
+const started = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
+
+await test('forks by object, name and id into independent machines', async () => {
+  let n = 0;
+  const host = await fakeHost({
+    fork: (r) => ({ machineId: `c-${++n}`, name: r.name, state: MachineState.RUNNING }),
+  });
+  try {
+    const { machines } = host.client;
+    const source = await started(host.client);
+    const a = await source.fork();
+    const b = await machines.fork(source, { name: 'b' });
+    const c = await machines.fork('src');
+    const d = await machines.fork('m-1');
+    assert.deepEqual([a.id, b.id, c.id, d.id], ['c-1', 'c-2', 'c-3', 'c-4']);
+    assert.equal(a.name, undefined);
+    assert.equal(b.name, 'b');
+    assert.ok([a, b, c, d].every((m) => m.state === 'running' && m !== source));
+    assert.deepEqual(
+      host.requests.fork.map((r) => r.source),
+      ['m-1', 'm-1', 'src', 'm-1'],
+    );
+    assert.equal(new Set(host.requests.fork.map((r) => r.requestId)).size, 4);
+    // Destroying one side never reaches the other.
+    await source.destroy();
+    await a.destroy();
+    assert.deepEqual(
+      host.requests.destroy.map((r) => r.machineId),
+      ['m-1', 'c-1'],
+    );
+    assert.equal(b.state, 'running');
+  } finally {
+    await host.close();
+  }
+});
+
+await test('fork inherits by sending zero and sends overrides and the network plan', async () => {
+  const host = await fakeHost();
+  try {
+    const source = await started(host.client);
+    await source.fork();
+    await source.fork({
+      name: 'c',
+      cpus: 4,
+      memoryMiB: 2048,
+      network: Network.bridge('br0').dhcp(),
+    });
+    const [plain, full] = host.requests.fork;
+    assert.ok(plain && full);
+    assert.equal(plain.cpus, 0);
+    assert.equal(plain.memoryMib, 0);
+    assert.equal(plain.name, '');
+    assert.equal(plain.network, undefined);
+    assert.equal(full.name, 'c');
+    assert.equal(full.cpus, 4);
+    assert.equal(full.memoryMib, 2048);
+    assert.equal(full.network?.bridge, 'br0');
+  } finally {
+    await host.close();
+  }
+});
+
+await test('fork rejects wrong sources and options before sending anything', async () => {
+  const host = await fakeHost();
+  try {
+    const { machines } = host.client;
+    const source = await started(host.client);
+    const disk = await machines.openDisk('base');
+    // @ts-expect-error a SystemDisk is not a machine
+    await assert.rejects(machines.fork(disk), field('source'));
+    // @ts-expect-error neither is a number
+    await assert.rejects(machines.fork(7), field('source'));
+    await assert.rejects(machines.fork(''), field('source'));
+    await assert.rejects(source.fork({ name: '' }), field('name'));
+    await assert.rejects(source.fork({ cpus: 0 }), field('cpus'));
+    await assert.rejects(source.fork({ memoryMiB: 1.5 }), field('memoryMiB'));
+    // @ts-expect-error only plans from Network.bridge(..).dhcp() are accepted
+    await assert.rejects(source.fork({ network: { bridge: 'br0' } }), field('network'));
+    assert.equal(host.requests.fork.length, 0);
+  } finally {
+    await host.close();
+  }
+});
+
+for (const [code, name] of [
+  [status.FAILED_PRECONDITION, 'failed-precondition'],
+  [status.INVALID_ARGUMENT, 'invalid-argument'],
+  [status.NOT_FOUND, 'not-found'],
+  [status.ALREADY_EXISTS, 'already-exists'],
+]) {
+  await test(`maps fork ${name} without exposing the host text`, async () => {
+    const host = await fakeHost({
+      fork: () => {
+        throw new Fail(code);
+      },
+    });
+    try {
+      await assert.rejects(host.client.machines.fork('x'), (error) => {
+        assert.ok(kind(name)(error));
+        assert.ok(!String(error.message).includes('secret'));
+        return true;
+      });
+      assert.equal(host.requests.fork.length, 1);
+    } finally {
+      await host.close();
+    }
+  });
+}
+
+await test('retries fork once on UNAVAILABLE with the same request id and never otherwise', async () => {
+  let attempts = 0;
+  const host = await fakeHost({
+    fork: (r) => {
+      if (r.source === 'down' || ++attempts === 1) throw new Fail(UNAVAILABLE);
+      return { machineId: 'c-1', state: MachineState.RUNNING };
+    },
+  });
+  try {
+    const { machines } = host.client;
+    assert.equal((await machines.fork('src')).id, 'c-1');
+    const [first, second] = host.requests.fork;
+    assert.equal(host.requests.fork.length, 2);
+    assert.equal(first?.requestId, second?.requestId);
+    await assert.rejects(machines.fork('down'), kind('unavailable'));
+    assert.equal(host.requests.fork.length, 4);
+  } finally {
+    await host.close();
+  }
+});
+
+await test('fork sends no request when live capture is unsupported or the handle is terminal', async () => {
+  const unsupported = await fakeHost({
+    negotiate: () => ({ systemDisks: true, liveDiskCapture: false }),
+  });
+  try {
+    const source = await started(unsupported.client);
+    await assert.rejects(source.fork(), kind('failed-precondition'));
+    await assert.rejects(unsupported.client.machines.fork('src'), kind('failed-precondition'));
+    assert.equal(unsupported.requests.fork.length, 0);
+  } finally {
+    await unsupported.close();
+  }
+  const host = await fakeHost();
+  try {
+    const stopped = await started(host.client);
+    await stopped.stop();
+    await assert.rejects(stopped.fork(), kind('failed-precondition'));
+    await assert.rejects(host.client.machines.fork(stopped), kind('failed-precondition'));
+    const gone = await started(host.client);
+    await gone.destroy();
+    await assert.rejects(gone.fork(), kind('failed-precondition'));
+    assert.equal(host.requests.fork.length, 0);
+  } finally {
+    await host.close();
+  }
+});
+
+await test('await using destroys the child and closing the client destroys children', async () => {
+  const host = await fakeHost();
+  try {
+    const source = await started(host.client);
+    {
+      await using child = await source.fork();
+      assert.equal(child.state, 'running');
+    }
+    assert.deepEqual(
+      host.requests.destroy.map((r) => r.machineId),
+      ['m-fork'],
+    );
+    const kept = await source.fork();
+    await host.client.close();
+    assert.equal(kept.state, 'destroyed');
+    assert.equal(source.state, 'destroyed');
+  } finally {
+    await host.close();
+  }
 });

@@ -40,6 +40,8 @@ fn backend() -> Arc<QemuBackend> {
 fn config_at(disk: PathBuf, disk_root: PathBuf, network: bool) -> SystemWorkspaceConfig {
     SystemWorkspaceConfig {
         backend: backend(),
+        run_root: Some(disk_root.join("run")),
+        pin: None,
         resources: MachineResources {
             cpus: 2,
             memory_mib: 1024,
@@ -148,6 +150,84 @@ fn debian_boots_its_own_kernel_with_systemd_and_a_managed_agent() {
     ok(&workspace, &format!("ip link set dev {link} down"));
     assert_eq!(ok(&workspace, "echo still-controlled"), "still-controlled");
     workspace.stop().unwrap();
+}
+
+#[test]
+#[ignore = "requires KVM, QEMU, OVMF and NESTLET_SYSTEM_DISK"]
+fn a_captured_disk_boots_children_that_keep_files_not_processes_and_outlive_the_parent() {
+    let root = base_disk()
+        .parent()
+        .unwrap()
+        .join(format!("capture-{}", std::process::id()));
+    let store = SystemDiskStore::open(&root).unwrap();
+    store.import_base("a0", "node", &base_disk()).unwrap();
+    let (mut parent, lease) = from_store(&store, "a0");
+    ok(
+        &parent,
+        "echo before > /root/marker; setsid sleep 3602 </dev/null >/dev/null 2>&1 & sync",
+    );
+    let parent_boot = ok(&parent, "cat /proc/sys/kernel/random/boot_id");
+    let child_of = |frozen: &std::sync::Arc<nestlet_runtime::FrozenDisk>| {
+        let mut config = config_at(frozen.path().to_owned(), root.clone(), false);
+        config.pin = Some(frozen.clone());
+        boot(config)
+    };
+
+    let first = parent.capture_disk(&root, Duration::from_secs(30)).unwrap();
+    ok(&parent, "echo after > /root/after; sync");
+    let mut child = child_of(&first);
+    assert_eq!(ok(&child, "cat /root/marker"), "before");
+    assert_ne!(
+        ok(&child, "cat /proc/sys/kernel/random/boot_id"),
+        parent_boot
+    );
+    assert_eq!(
+        sh(&child, "ls /root/after").0,
+        ProcessOutcome::Exited(ExitStatus::Code(2))
+    );
+    assert_eq!(
+        sh(&child, "pgrep -f '[s]leep 3602'").0,
+        ProcessOutcome::Exited(ExitStatus::Code(1))
+    );
+    // The source keeps running, with its process and its later write.
+    assert_eq!(ok(&parent, "cat /root/after"), "after");
+    ok(&parent, "pgrep -f '[s]leep 3602'");
+
+    // A second capture chains on the first and sees the later write.
+    ok(&parent, "echo third > /root/after; sync");
+    let second = parent.capture_disk(&root, Duration::from_secs(30)).unwrap();
+    let mut grandchild = child_of(&second);
+    assert_eq!(ok(&grandchild, "cat /root/after"), "third");
+    assert_eq!(ok(&child, "ls /root | tr '\\n' ' '").trim(), "marker");
+
+    // Writes in a child never reach the source or the other child.
+    ok(&child, "echo only-child > /root/child; sync");
+    assert_eq!(
+        ok(&parent, "ls /root | tr '\\n' ' '").trim(),
+        "after marker"
+    );
+    assert_eq!(
+        ok(&grandchild, "ls /root | tr '\\n' ' '").trim(),
+        "after marker"
+    );
+
+    // Children survive the source: its names are gone but their chain is not.
+    parent.stop().unwrap();
+    drop(lease);
+    assert_eq!(ok(&child, "cat /root/child"), "only-child");
+    assert_eq!(ok(&grandchild, "cat /root/after"), "third");
+    child.stop().unwrap();
+    grandchild.stop().unwrap();
+    // Every machine and handle that used the views is gone, so their names must be too.
+    drop((first, second, child, grandchild, parent));
+    let left: Vec<_> = std::fs::read_dir(root.join("captures"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert!(left.is_empty(), "captures left behind: {left:?}");
+    let run: Vec<_> = std::fs::read_dir(root.join("run")).unwrap().collect();
+    assert!(run.is_empty(), "instance directories left behind");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 const SEAL: Duration = Duration::from_secs(90);

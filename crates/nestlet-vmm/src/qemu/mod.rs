@@ -1,5 +1,6 @@
 mod image;
 mod launch;
+mod qmp;
 
 use std::io;
 use std::net::Ipv4Addr;
@@ -75,6 +76,10 @@ impl Backend for QemuBackend {
         image::verify_chain(&self.image_tool, disk, root, timeout)
     }
 
+    fn live_disk_capture(&self) -> bool {
+        true
+    }
+
     fn launch(
         &self,
         spec: &MachineSpec<'_>,
@@ -119,6 +124,8 @@ struct QemuMachine {
     child: Child,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
+    qmp: Option<PathBuf>,
+    captures: u32,
 }
 
 impl Machine for QemuMachine {
@@ -133,6 +140,41 @@ impl Machine for QemuMachine {
     }
     fn guest_network_failed(&self) -> bool {
         self.network.as_ref().is_some_and(Diagnostics::has_output)
+    }
+    fn capture_disk(&mut self, new_top: &Path, timeout: Duration) -> io::Result<()> {
+        let socket = self.qmp.as_deref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "this machine has no monitor")
+        })?;
+        let mut qmp = qmp::Qmp::connect(socket, timeout)?;
+        let node = qmp
+            .execute("query-block", serde_json::json!({}))?
+            .as_array()
+            .and_then(|devices| {
+                devices
+                    .iter()
+                    .find(|device| device["device"] == "system")
+                    .and_then(|device| device["inserted"]["node-name"].as_str())
+            })
+            .map(str::to_owned)
+            .ok_or_else(|| io::Error::other("QMP query-block: the system disk is not attached"))?;
+        self.captures += 1;
+        let overlay = format!("capture{}", self.captures);
+        // `new_top` already exists with the frozen view recorded as its backing file, so the
+        // chain on disk is the one the caller linked, whatever name the running node used.
+        qmp.execute(
+            "blockdev-add",
+            serde_json::json!({
+                "driver": "qcow2",
+                "node-name": overlay,
+                "file": { "driver": "file", "filename": new_top },
+                "backing": null,
+            }),
+        )?;
+        qmp.execute(
+            "blockdev-snapshot",
+            serde_json::json!({ "node": node, "overlay": overlay }),
+        )?;
+        Ok(())
     }
 }
 

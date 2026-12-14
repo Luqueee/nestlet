@@ -66,7 +66,15 @@ const next = await machine.seal('base-2'); // a new generation, parent 'base'
 
 Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
 
-This slice covers negotiate, open a disk, start, exec, stop, seal and destroy. It has no volumes, images, snapshots, forks, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+### Fork
+
+```ts
+const child = await machine.fork({ name: 'worker', cpus: 1, memoryMiB: 512 }); // or client.machines.fork(machine | id | name, options)
+```
+
+`fork` boots a new running machine from a live capture of the source's disk. Files written before the call are in the child; processes, memory and the source's network are not: the child cold-boots with no network unless `network` is given, and its CPU count and memory default to the source's. The child never takes the source's name. The host regenerates the child's identity, which costs a second boot, so a fork takes about two boots. The source keeps running and fork never touches it afterwards: destroying either leaves the other alone, and children keep working after the source is destroyed. A source that has been captured can no longer be sealed (`seal` fails with `failed-precondition`). Fork needs `negotiate().liveDiskCapture`; otherwise, a stopped or destroyed handle, a source on a bridge, or a source that is not running reject with `MachineError` `failed-precondition` (the first two without a request), an ambiguous source with `invalid-argument`, an unknown one with `not-found` and a duplicate child name with `already-exists`. A Fork request is retried once after a lost connection with the same `request_id`. The child belongs to the client like any machine: `await using` and closing the client destroy it.
+
+This slice covers negotiate, open a disk, start, exec, stop, seal, fork and destroy. It has no volumes, images, snapshots, files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## Source layout
 

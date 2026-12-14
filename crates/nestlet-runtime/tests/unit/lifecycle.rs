@@ -679,6 +679,8 @@ fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceCon
         });
     }
     crate::SystemWorkspaceConfig {
+        run_root: None,
+        pin: None,
         backend: std::sync::Arc::new(backend),
         resources: crate::MachineResources::default(),
         system_disk: fixture.0.join("base"),
@@ -724,8 +726,12 @@ fn system_disk_boots_through_firmware_without_a_kernel() {
         "the template is never the instance store"
     );
     assert!(argv.contains(&format!(
-        "file={},if=virtio,format=qcow2\n",
+        "file={},if=virtio,format=qcow2,id=system\n",
         directory.join("overlay.qcow2").display()
+    )));
+    assert!(argv.contains(&format!(
+        "unix:{},server=on,wait=off\n",
+        directory.join("control.qmp").display()
     )));
     assert!(argv.contains("bridge,id=net0,br=br0"));
     workspace.stop().unwrap();
