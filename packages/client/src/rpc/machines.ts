@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import type {
   DescMessage,
@@ -242,7 +243,7 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     },
     async restart(id, startTimeoutMs, signal) {
       const timeout = Math.max(startMs, startTimeoutMs + graceMs);
-      const request = { machineId: id, startTimeoutMs };
+      const request = { machineId: id, startTimeoutMs, requestId: randomUUID() };
       return machine(await call(method.restart, request, signal, timeout), id);
     },
     async fork(request, signal) {
@@ -252,7 +253,9 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     ...volumeApi(call),
     ...imageApi(call, streams),
     async seal(id, diskId, signal) {
-      return disk(await call(method.seal, { machineId: id, diskId }, signal, sealMs));
+      return disk(
+        await call(method.seal, { machineId: id, diskId, requestId: randomUUID() }, signal, sealMs),
+      );
     },
     ...leaseApi(call),
   };

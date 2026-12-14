@@ -1216,7 +1216,16 @@ impl Workspace {
     /// reaping the child fails.
     pub fn is_running(&mut self) -> io::Result<bool> {
         match self.machine.as_mut() {
-            Some(machine) if !self.machine_stopped => Ok(machine.exited()?.is_none()),
+            Some(machine) if !self.machine_stopped => {
+                let alive = machine.exited()?.is_none();
+                if !alive {
+                    // The guest powered off or crashed by itself: the machine is stopped and
+                    // its retained disks can boot again.
+                    self.machine_stopped = true;
+                    self.control.take();
+                }
+                Ok(alive)
+            }
             _ => Ok(false),
         }
     }

@@ -11,6 +11,8 @@ struct Probe {
     /// `Some(retain)` makes the next boot fail, keeping the machine when `retain`.
     boot_failure: Mutex<Option<bool>>,
     stop_fails: AtomicBool,
+    /// Every running instance has exited on its own.
+    exited: AtomicBool,
     seal_fails: AtomicBool,
     parents: Mutex<Vec<String>>,
     /// The volume mounts of each boot as (image file name, guest path).
@@ -276,6 +278,10 @@ impl Instance for FakeInstance {
         self.probe.seal_fails.load(Ordering::SeqCst)
     }
 
+    fn exited(&mut self) -> bool {
+        self.probe.exited.load(Ordering::SeqCst)
+    }
+
     fn restartable(&self) -> bool {
         !self.probe.unrestartable.load(Ordering::SeqCst)
     }
@@ -461,6 +467,7 @@ impl Fixture {
                 machine_id: id.into(),
                 disk_id: disk_id.into(),
                 timeout_ms: 0,
+                request_id: format!("seal-{id}-{disk_id}"),
             }),
         )
         .await
@@ -2056,6 +2063,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
                 machine_id: machine.machine_id.clone(),
                 disk_id: "new".into(),
                 timeout_ms: 0,
+                request_id: "seal-image".into(),
             }),
         )
         .await
@@ -2096,12 +2104,14 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
 async fn a_stopped_machine_restarts_from_its_retained_disks() {
     let f = fixture(&[], 4);
     let machine = f.start("r1", "web").await.unwrap();
+    let attempts = AtomicUsize::new(0);
     let restart = |id: &str| {
         Machines::restart(
             &f.service,
             Request::new(wire::RestartRequest {
                 machine_id: id.into(),
                 start_timeout_ms: 0,
+                request_id: format!("restart-{}", attempts.fetch_add(1, Ordering::SeqCst)),
             }),
         )
     };
@@ -2223,6 +2233,123 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
     f.service.expire();
     assert_eq!(
         inspect().await.unwrap().into_inner().state,
+        wire::MachineState::Destroyed as i32
+    );
+}
+
+#[tokio::test]
+async fn a_repeated_restart_or_seal_returns_the_first_outcome_and_a_changed_one_is_refused() {
+    let f = fixture(&[], 4);
+    let machine = f.start("p1", "web").await.unwrap();
+    let seal = |disk: &str, request: &str| {
+        Machines::seal(
+            &f.service,
+            Request::new(wire::SealRequest {
+                machine_id: machine.machine_id.clone(),
+                disk_id: disk.into(),
+                timeout_ms: 0,
+                request_id: request.into(),
+            }),
+        )
+    };
+    let first = seal("gen1", "s1").await.unwrap().into_inner();
+    // The reply was lost: the retry gets the same disk although the machine has stopped.
+    assert_eq!(seal("gen1", "s1").await.unwrap().into_inner(), first);
+    assert_eq!(
+        seal("gen2", "s1").await.unwrap_err().code(),
+        tonic::Code::AlreadyExists
+    );
+    assert_eq!(
+        seal("gen1", "").await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+    let restart = |request: &str, timeout: u32| {
+        Machines::restart(
+            &f.service,
+            Request::new(wire::RestartRequest {
+                machine_id: machine.machine_id.clone(),
+                start_timeout_ms: timeout,
+                request_id: request.into(),
+            }),
+        )
+    };
+    let up = restart("r1", 0).await.unwrap().into_inner();
+    assert_eq!(up.state, wire::MachineState::Running as i32);
+    // Running now, yet the repeat is not an error and boots nothing.
+    assert_eq!(restart("r1", 0).await.unwrap().into_inner(), up);
+    assert_eq!(f.probe.restarts.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        restart("r1", 5000).await.unwrap_err().code(),
+        tonic::Code::AlreadyExists
+    );
+    // A new request on a running machine is still a precondition failure.
+    assert_eq!(
+        restart("r2", 0).await.unwrap_err().code(),
+        tonic::Code::FailedPrecondition
+    );
+}
+
+#[tokio::test]
+async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() {
+    let f = fixture(&[], 4);
+    let machine = f.start("g1", "web").await.unwrap();
+    let state = |id: &str| {
+        let id = id.to_owned();
+        let service = f.service.clone();
+        async move {
+            Machines::inspect(&service, Request::new(machine_ref(&id)))
+                .await
+                .unwrap()
+                .into_inner()
+                .state
+        }
+    };
+    f.probe.exited.store(true, Ordering::SeqCst);
+    // Operations on the dead guest say so instead of failing inside the host.
+    let error = f
+        .exec(wire::ExecRequest {
+            machine_id: machine.machine_id.clone(),
+            argv: vec!["true".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(error.message(), "the guest exited");
+    assert_eq!(
+        state(&machine.machine_id).await,
+        wire::MachineState::Stopped as i32
+    );
+    // Nothing is stuck: it restarts from its retained disks and runs again.
+    f.probe.exited.store(false, Ordering::SeqCst);
+    let restarted = Machines::restart(
+        &f.service,
+        Request::new(wire::RestartRequest {
+            machine_id: machine.machine_id.clone(),
+            start_timeout_ms: 0,
+            request_id: "g-restart".into(),
+        }),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert_eq!(restarted.state, wire::MachineState::Running as i32);
+    // Inspect notices an exit nobody has operated on yet; stop then succeeds and destroy cleans.
+    f.probe.exited.store(true, Ordering::SeqCst);
+    assert_eq!(
+        state(&machine.machine_id).await,
+        wire::MachineState::Stopped as i32
+    );
+    f.probe.exited.store(false, Ordering::SeqCst);
+    let again = f.start("g2", "other").await.unwrap();
+    f.probe.exited.store(true, Ordering::SeqCst);
+    assert_eq!(
+        f.stop(&again.machine_id).await.unwrap().state,
+        wire::MachineState::Stopped as i32
+    );
+    f.probe.exited.store(false, Ordering::SeqCst);
+    assert_eq!(
+        f.destroy(&machine.machine_id).await.unwrap().state,
         wire::MachineState::Destroyed as i32
     );
 }

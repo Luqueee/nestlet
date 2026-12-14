@@ -236,6 +236,9 @@ message RestartRequest {
   string machine_id = 1;
   // Zero selects the host default.
   uint32 start_timeout_ms = 2;
+  // 1-128 bytes. A repeat with the same input returns the first outcome without restarting
+  // again; different input is ALREADY_EXISTS.
+  string request_id = 3;
 }
 
 message ExecRequest {
@@ -333,4 +336,7 @@ message SealRequest {
   // New generation ID. It must not exist yet.
   string disk_id = 2;
   uint32 timeout_ms = 3;
+  // 1-128 bytes. A repeat with the same input returns the sealed disk without sealing again;
+  // different input is ALREADY_EXISTS.
+  string request_id = 4;
 }

@@ -29,6 +29,10 @@ await test('restart boots a stopped machine again with the same id and name', as
     await machine.stop();
     await machine.restart();
     assert.equal(machine.state, 'running');
+    // Each restart is its own request, so a host that replays by request id repeats nothing.
+    const ids = host.requests.restart.map((r) => r.requestId);
+    assert.ok(ids.every(Boolean));
+    assert.equal(new Set(ids).size, ids.length);
   } finally {
     await host.close();
   }

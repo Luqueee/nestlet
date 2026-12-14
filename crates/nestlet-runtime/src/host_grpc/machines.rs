@@ -33,6 +33,8 @@ pub(super) mod wire {
 
 /// Replay ids and destroyed machines remembered per host session.
 const RETAINED: usize = 1024;
+/// How long a failed command waits to learn whether its guest exited.
+const EXIT_GRACE: Duration = Duration::from_secs(3);
 const DEFAULT_START: Duration = Duration::from_secs(120);
 const MAX_START: Duration = Duration::from_secs(600);
 const DEFAULT_EXEC: Duration = Duration::from_secs(60);
@@ -174,6 +176,9 @@ pub(super) trait Instance: Send {
     /// Release everything; idempotent once it has succeeded.
     fn stop(&mut self) -> io::Result<()>;
     fn running(&mut self) -> bool;
+    /// The VM exited without being asked to: a guest that powered off or crashed. Its retained
+    /// disks can boot again.
+    fn exited(&mut self) -> bool;
 }
 
 /// Bytes of one output stream up to a cap; the rest is dropped and flagged.
@@ -494,6 +499,10 @@ impl Instance for Guest {
     fn running(&mut self) -> bool {
         self.0.is_running().unwrap_or(true)
     }
+
+    fn exited(&mut self) -> bool {
+        matches!(self.0.is_running(), Ok(false))
+    }
 }
 
 struct Info {
@@ -571,6 +580,22 @@ impl Slot {
 
     fn state(&self) -> MachineState {
         self.info.lock().unwrap().state
+    }
+
+    /// A running machine whose VM is gone becomes stopped, so that it can be restarted or
+    /// destroyed; the caller's operation then fails. The call holds the machine's lock.
+    fn reconcile(&self, owned: &mut Resources) -> Result<(), Status> {
+        let gone = self.state() == MachineState::Running
+            && owned
+                .instance
+                .as_mut()
+                .is_some_and(|instance| instance.exited());
+        if gone {
+            self.release_volumes(owned);
+            self.set(MachineState::Stopped, String::new());
+            return Err(Status::failed_precondition("the guest exited"));
+        }
+        self.require(MachineState::Running)
     }
 
     /// Push the expiry a full lease away.
@@ -753,6 +778,12 @@ fn clear(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[derive(Clone)]
+enum Outcome {
+    Machine(wire::Machine),
+    Disk(wire::Disk),
+}
+
 #[derive(Default)]
 struct Registry {
     machines: BTreeMap<String, Arc<Slot>>,
@@ -763,6 +794,9 @@ struct Registry {
     /// request_id to a fingerprint of its input and the machine it created.
     replays: BTreeMap<String, (String, String)>,
     replay_order: VecDeque<String>,
+    /// request_id to a fingerprint of its input and the outcome of a finished Seal or Restart.
+    outcomes: BTreeMap<String, (String, Outcome)>,
+    outcome_order: VecDeque<String>,
     destroyed: VecDeque<String>,
 }
 
@@ -1135,6 +1169,35 @@ impl Inner {
         Ok(None)
     }
 
+    /// The recorded outcome of a Seal or Restart seen before, or ALREADY_EXISTS when the
+    /// request_id came with different input. Call with the machine locked, so a concurrent
+    /// retry waits for the first run instead of repeating it.
+    fn recorded(&self, request_id: &str, fingerprint: &str) -> Result<Option<Outcome>, Status> {
+        if request_id.is_empty() || request_id.len() > 128 {
+            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+        }
+        match self.registry.lock().unwrap().outcomes.get(request_id) {
+            Some((previous, _)) if previous != fingerprint => Err(Status::already_exists(
+                "request_id was used with different input",
+            )),
+            Some((_, outcome)) => Ok(Some(outcome.clone())),
+            None => Ok(None),
+        }
+    }
+
+    /// Remember a successful outcome, within the same bound as creations.
+    fn record(&self, request_id: &str, fingerprint: String, outcome: Outcome) {
+        let mut registry = self.registry.lock().unwrap();
+        registry
+            .outcomes
+            .insert(request_id.to_owned(), (fingerprint, outcome));
+        registry.outcome_order.push_back(request_id.to_owned());
+        if registry.outcome_order.len() > RETAINED {
+            let oldest = registry.outcome_order.pop_front().unwrap();
+            registry.outcomes.remove(&oldest);
+        }
+    }
+
     /// Release the reservation of a machine that never came up.
     fn discard(&self, slot: &Slot, request_id: &str) {
         let mut registry = self.registry.lock().unwrap();
@@ -1403,7 +1466,7 @@ impl Inner {
     ) -> Result<Box<dyn Instance>, Failed> {
         let view = {
             let mut owned = source.resources.lock().unwrap();
-            source.require(MachineState::Running)?;
+            source.reconcile(&mut owned)?;
             if !source.mac.is_empty() {
                 return Err(Status::failed_precondition(
                     "a machine attached to a bridge cannot be forked",
@@ -1583,7 +1646,7 @@ impl Inner {
     ) -> Result<Saved, Status> {
         let compatibility = self.runtime.compatibility().map_err(status_of)?;
         let mut owned = source.resources.lock().unwrap();
-        source.require(MachineState::Running)?;
+        source.reconcile(&mut owned)?;
         if !source.mac.is_empty() {
             return Err(Status::failed_precondition(
                 "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
@@ -1766,14 +1829,37 @@ impl Inner {
             n => n,
         };
         let slot = self.slot(&request.machine_id)?;
-        let owned = slot.resources.lock().unwrap();
-        slot.require(MachineState::Running)?;
-        let run = owned
+        let mut owned = slot.resources.lock().unwrap();
+        slot.reconcile(&mut owned)?;
+        let instance = owned
             .instance
-            .as_ref()
-            .expect("a running machine has its instance")
-            .exec(argv, timeout, max_output)
-            .map_err(status_of)?;
+            .as_mut()
+            .expect("a running machine has its instance");
+        let run = match instance.exec(argv, timeout, max_output) {
+            Ok(run) => run,
+            Err(error) => {
+                // A guest that died during the command is stopped, not a host fault. Its
+                // control connection drops a moment before the VM process is reaped.
+                let mut exited = instance.exited();
+                let grace = Instant::now() + EXIT_GRACE;
+                while !exited
+                    && !matches!(
+                        error.kind(),
+                        io::ErrorKind::TimedOut | io::ErrorKind::InvalidInput
+                    )
+                    && Instant::now() < grace
+                {
+                    std::thread::sleep(Duration::from_millis(100));
+                    exited = instance.exited();
+                }
+                if exited {
+                    slot.release_volumes(&mut owned);
+                    slot.set(MachineState::Stopped, String::new());
+                    return Err(Status::failed_precondition("the guest exited"));
+                }
+                return Err(status_of(error));
+            }
+        };
         Ok(wire::ExecResult {
             outcome: Some(match run.status {
                 ExitStatus::Code(code) => wire::exec_result::Outcome::Code(code),
@@ -1792,12 +1878,14 @@ impl Inner {
         match slot.state() {
             MachineState::Stopped => {}
             MachineState::Running => {
-                owned
+                let instance = owned
                     .instance
                     .as_mut()
-                    .expect("a running machine has its instance")
-                    .shutdown(STOP_TIMEOUT)
-                    .map_err(status_of)?;
+                    .expect("a running machine has its instance");
+                // One that already exited on its own has nothing left to shut down.
+                if !instance.exited() {
+                    instance.shutdown(STOP_TIMEOUT).map_err(status_of)?;
+                }
                 // The VM has exited, so the volumes are no longer written.
                 slot.release_volumes(&mut owned);
                 slot.set(MachineState::Stopped, String::new());
@@ -1815,9 +1903,16 @@ impl Inner {
     fn seal(&self, request: wire::SealRequest) -> Result<wire::Disk, Status> {
         crate::system_disks::valid_name(&request.disk_id).map_err(status_of)?;
         let timeout = bounded(request.timeout_ms, DEFAULT_SEAL, MAX_SEAL, "timeout_ms")?;
+        let fingerprint = format!(
+            "seal\0{}\0{}\0{}",
+            request.machine_id, request.disk_id, request.timeout_ms
+        );
         let slot = self.slot(&request.machine_id)?;
         let mut owned = slot.resources.lock().unwrap();
-        slot.require(MachineState::Running)?;
+        if let Some(Outcome::Disk(done)) = self.recorded(&request.request_id, &fingerprint)? {
+            return Ok(done);
+        }
+        slot.reconcile(&mut owned)?;
         slot.require_system_disk("sealed")?;
         if slot.frozen.load(Ordering::SeqCst) {
             return Err(Status::failed_precondition(
@@ -1838,7 +1933,13 @@ impl Inner {
             slot.set(MachineState::Stopped, String::new());
         }
         let manifest = sealed.map_err(status_of)?;
-        disk(&self.store, &manifest.id).map_err(status_of)
+        let done = disk(&self.store, &manifest.id).map_err(status_of)?;
+        self.record(
+            &request.request_id,
+            fingerprint,
+            Outcome::Disk(done.clone()),
+        );
+        Ok(done)
     }
 
     fn restart(&self, request: wire::RestartRequest) -> Result<wire::Machine, Status> {
@@ -1848,8 +1949,15 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
+        let fingerprint = format!(
+            "restart\0{}\0{}",
+            request.machine_id, request.start_timeout_ms
+        );
         let slot = self.slot(&request.machine_id)?;
         let mut owned = slot.resources.lock().unwrap();
+        if let Some(Outcome::Machine(done)) = self.recorded(&request.request_id, &fingerprint)? {
+            return Ok(done);
+        }
         slot.require(MachineState::Stopped)?;
         let instance = owned
             .instance
@@ -1863,7 +1971,13 @@ impl Inner {
         match instance.restart(timeout) {
             Ok(()) => {
                 slot.set(MachineState::Running, String::new());
-                Ok(slot.machine())
+                let done = slot.machine();
+                self.record(
+                    &request.request_id,
+                    fingerprint,
+                    Outcome::Machine(done.clone()),
+                );
+                Ok(done)
             }
             Err(error) => {
                 // The disks are retained unless the new VM could not be terminated.
@@ -2216,6 +2330,10 @@ impl Machines for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let slot = inner.slot(&request.into_inner().machine_id)?;
+        // A machine busy with an operation is judged by that operation.
+        if let Ok(mut owned) = slot.resources.try_lock() {
+            let _ = slot.reconcile(&mut owned);
+        }
         Ok(Response::new(slot.machine()))
     }
 
