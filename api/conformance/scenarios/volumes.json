@@ -1,0 +1,219 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "volumes.create",
+      "title": "A new volume is empty, durable and reports its name and size",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume creation", "scenario": "Create a volume"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume", "expect": {"name": {"$var": "volume.name"}, "sizeBytes": 33554432, "mounted": false, "id": {"$matches": "^.+$"}}}
+      ]
+    },
+    {
+      "id": "volumes.create-duplicate",
+      "title": "A duplicate name fails and leaves the existing volume unchanged",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume creation", "scenario": "Duplicate name"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "first"},
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 50331648}, "error": {"reason": "already_exists"}},
+        {"call": "openVolume", "args": {"volume": {"$unique": "vol"}}, "expect": {"id": {"$var": "first.id"}, "sizeBytes": 33554432}}
+      ]
+    },
+    {
+      "id": "volumes.size-above-policy",
+      "title": "A size above the host limit fails and allocates nothing",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume creation", "scenario": "Size above host policy"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "negotiate", "capture": "host"},
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": {"$add": [{"$var": "host.maxVolumeBytes"}, 1]}}, "error": {"reason": "resource_exhausted"}},
+        {"call": "openVolume", "args": {"volume": {"$unique": "vol"}}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "volumes.open-existing",
+      "title": "Opening an existing volume reports its name, size and whether it is mounted",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume lookup and removal", "scenario": "Open existing volume"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "created"},
+        {"call": "openVolume", "args": {"volume": {"$unique": "vol"}}, "expect": {"name": {"$var": "created.name"}, "sizeBytes": 33554432, "mounted": false, "id": {"$var": "created.id"}}}
+      ]
+    },
+    {
+      "id": "volumes.open-missing",
+      "title": "Opening a name that does not exist is not-found",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume lookup and removal", "scenario": "Open missing volume"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "openVolume", "args": {"volume": {"$unique": "vol"}}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "volumes.remove-unmounted",
+      "title": "Removing an unmounted volume deletes it; a recreated name is another volume",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume lookup and removal", "scenario": "Remove an unmounted volume"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "old"},
+        {"call": "removeVolume", "args": {"volume": {"$var": "old"}}, "expect": {"id": {"$var": "old.id"}}},
+        {"call": "openVolume", "args": {"volume": {"$unique": "vol"}}, "error": {"reason": "not_found"}},
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "again", "expect": {"id": {"$ne": {"$var": "old.id"}}}},
+        {"call": "openVolume", "args": {"volume": {"$var": "old"}}, "error": {"reason": "not_found"}},
+        {"call": "openVolume", "args": {"volume": {"$var": "again"}}, "expect": {"id": {"$var": "again.id"}}}
+      ]
+    },
+    {
+      "id": "volumes.relative-mount-path",
+      "title": "A mount path that is relative or has a traversal segment fails the start",
+      "verifies": {"capability": "machine-volumes", "requirement": "Mounting at an absolute path", "scenario": "Relative path rejected"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "data", "path": "relative"}]}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "data", "path": "/data/../etc"}]}, "error": {"reason": "invalid_argument"}}
+      ]
+    },
+    {
+      "id": "volumes.overlapping-mounts",
+      "title": "Two mounts of one machine at the same or at nested paths are refused",
+      "verifies": {"capability": "machine-volumes", "requirement": "Mounting at an absolute path", "scenario": "Overlapping mounts"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "a", "path": "/data"}, {"volume": "b", "path": "/data"}]}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "a", "path": "/data"}, {"volume": "b", "path": "/data/inner"}]}, "error": {"reason": "invalid_argument"}}
+      ]
+    },
+    {
+      "id": "volumes.second-machine-denied",
+      "title": "A machine requesting a volume another running machine owns fails to start; the owner is unaffected",
+      "verifies": {"capability": "machine-volumes", "requirement": "Exclusive ownership until stop", "scenario": "Second machine denied"},
+      "requires": ["volumes", "system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a", "expect": {"state": "running", "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "echo kept > /data/marker && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/other"}]}, "error": {"reason": "volume_in_use"}},
+        {"call": "inspect", "on": "a", "expect": {"state": "running"}},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "cat /data/marker"]}, "expect": {"exitCode": 0, "stdout": {"$text": "kept\n"}}},
+        {"call": "destroy", "on": "a"}
+      ]
+    },
+    {
+      "id": "volumes.remove-mounted",
+      "title": "Removing a volume a running machine has mounted fails and keeps its data",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume lookup and removal", "scenario": "Remove a mounted volume"},
+      "requires": ["volumes", "system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "echo kept > /data/marker && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "removeVolume", "args": {"volume": {"$var": "volume"}}, "error": {"reason": "volume_in_use"}},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "cat /data/marker"]}, "expect": {"exitCode": 0, "stdout": {"$text": "kept\n"}}},
+        {"call": "destroy", "on": "a"}
+      ]
+    },
+    {
+      "id": "volumes.reuse-after-stop",
+      "title": "After a confirmed stop a new machine mounts the volume and sees what the first wrote",
+      "verifies": {"capability": "machine-volumes", "requirement": "Exclusive ownership until stop", "scenario": "Reuse after stop"},
+      "requires": ["volumes", "system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "echo kept > /data/marker && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "openVolume", "args": {"volume": {"$var": "volume"}}, "expect": {"mounted": true}},
+        {"call": "stop", "on": "a", "expect": {"state": "stopped"}},
+        {"call": "openVolume", "args": {"volume": {"$var": "volume"}}, "expect": {"mounted": false}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "b", "expect": {"mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}},
+        {"call": "exec", "on": "b", "args": {"command": ["/bin/sh", "-c", "cat /data/marker"]}, "expect": {"exitCode": 0, "stdout": {"$text": "kept\n"}}},
+        {"call": "destroy", "on": "b"}
+      ]
+    },
+    {
+      "id": "volumes.persist-after-destroy",
+      "title": "A volume and its data remain after its machine is destroyed, until explicitly removed",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volume data isolation and cleanup", "scenario": "Data persists across machine lifetime"},
+      "requires": ["volumes", "system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "exec", "on": "a", "args": {"command": ["/bin/sh", "-c", "echo kept > /data/marker && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "destroy", "on": "a", "expect": {"state": "destroyed"}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "b"},
+        {"call": "exec", "on": "b", "args": {"command": ["/bin/sh", "-c", "cat /data/marker"]}, "expect": {"exitCode": 0, "stdout": {"$text": "kept\n"}}},
+        {"call": "destroy", "on": "b"},
+        {"call": "removeVolume", "args": {"volume": {"$var": "volume"}}},
+        {"call": "openVolume", "args": {"volume": {"$var": "volume"}}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "volumes.snapshot-rejected",
+      "title": "Snapshotting a machine with a mounted volume is unsupported and leaves the machine running",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volumes and checkpoints", "scenario": "Snapshot rejected"},
+      "requires": ["volumes", "system_disks", "memory_checkpoint"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "snap"}}, "error": {"reason": "unsupported_with_volumes"}},
+        {"call": "inspect", "on": "a", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "a"}
+      ]
+    },
+    {
+      "id": "volumes.fork-rejected",
+      "title": "Forking a machine with a mounted volume is unsupported and creates no clone",
+      "verifies": {"capability": "machine-volumes", "requirement": "Volumes and checkpoints", "scenario": "Fork rejected"},
+      "requires": ["volumes", "system_disks", "live_disk_capture"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "fork", "on": "a", "error": {"reason": "unsupported_with_volumes"}},
+        {"call": "inspect", "on": "a", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "a"}
+      ]
+    },
+    {
+      "id": "errors.volume-in-use",
+      "title": "A start refused for a volume another machine owns carries the reason volume_in_use and the volume name",
+      "verifies": {"capability": "error-reasons", "requirement": "Reason codes on the wire", "scenario": "Volume in use"},
+      "requires": ["volumes", "system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/other"}]}, "error": {"reason": "volume_in_use", "metadata": {"volume": {"$var": "volume.name"}}}},
+        {"call": "destroy", "on": "a"}
+      ]
+    }
+  ]
+}

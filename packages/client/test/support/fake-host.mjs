@@ -18,7 +18,7 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
  * A valid single-layer linux/amd64 OCI layout whose layer is an empty tar.
  * @param {string} root
  */
-async function ociLayout(root) {
+export async function ociLayout(root) {
   const blobs = join(root, 'blobs', 'sha256');
   await mkdir(blobs, { recursive: true });
   const put = async (/** @type {Buffer} */ bytes) => {
@@ -80,11 +80,13 @@ async function socketAppears(child, socket) {
 /**
  * @param {string} bin the built nestlet-host
  * @param {string} tool shell body of the QEMU stand-in
+ * @param {Record<string, unknown>} [system] the host's `system` section beyond its store and placeholder
+ *   firmware (bridges, limits, registries); absent: the host serves no machines
  * @returns {Promise<FakeHost>}
  */
-export async function startFakeHost(bin, tool) {
+export async function startFakeHost(bin, tool, system) {
   const dir = await mkdtemp(join(tmpdir(), 'nh-'));
-  for (const name of ['kernel', 'initramfs', 'boot', 'blank'])
+  for (const name of ['kernel', 'initramfs', 'boot', 'blank', 'ovmf-code', 'ovmf-vars'])
     await writeFile(join(dir, name), 'x');
   await mkdir(join(dir, 'cache'));
   await mkdir(join(dir, 'empty'));
@@ -92,27 +94,10 @@ export async function startFakeHost(bin, tool) {
   const fake = join(dir, 'tool');
   await writeFile(fake, `#!/bin/sh\n${tool}\n`);
   await chmod(fake, 0o755);
-  const socket = join(dir, 'h.sock');
   const config = join(dir, 'host.json');
-  await writeFile(
-    config,
-    JSON.stringify({
-      socket,
-      assets: {
-        kernel: join(dir, 'kernel'),
-        initramfs: join(dir, 'initramfs'),
-        boot_image: join(dir, 'boot'),
-        blank_disk: join(dir, 'blank'),
-        cache_dir: join(dir, 'cache'),
-      },
-      backend: { kind: 'qemu', qemu: fake, qemu_img: fake },
-      images: { img: join(dir, 'image'), empty: join(dir, 'empty') },
-      lease_ms: 1000,
-      max_records: 8,
-      max_active: 2,
-    }),
-  );
+  await writeFile(config, JSON.stringify(hostJson(dir, fake, system)));
   const child = spawn(bin, [config], { stdio: 'ignore', detached: true });
+  const socket = join(dir, 'h.sock');
   await socketAppears(child, socket);
   return {
     socket,
@@ -125,5 +110,31 @@ export async function startFakeHost(bin, tool) {
       }
       await rm(dir, { recursive: true, force: true });
     },
+  };
+}
+
+/** The host's JSON over the placeholder files of `dir`. @param {string} dir @param {string} tool @param {Record<string, unknown> | undefined} system */
+function hostJson(dir, tool, system) {
+  return {
+    socket: join(dir, 'h.sock'),
+    assets: {
+      kernel: join(dir, 'kernel'),
+      initramfs: join(dir, 'initramfs'),
+      boot_image: join(dir, 'boot'),
+      blank_disk: join(dir, 'blank'),
+      cache_dir: join(dir, 'cache'),
+    },
+    backend: { kind: 'qemu', qemu: tool, qemu_img: tool },
+    images: { img: join(dir, 'image'), empty: join(dir, 'empty') },
+    ...(system && {
+      system: {
+        store: join(dir, 'system-disks'),
+        firmware: { code: join(dir, 'ovmf-code'), vars_template: join(dir, 'ovmf-vars') },
+        ...system,
+      },
+    }),
+    lease_ms: 1000,
+    max_records: 8,
+    max_active: 2,
   };
 }

@@ -1,0 +1,92 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "checkpoints.restore-twice",
+      "title": "Two restores of one snapshot are independent machines that keep memory and processes",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Restore into a new machine", "scenario": "Restore twice"},
+      "requires": ["system_disks", "memory_checkpoint"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 3}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo before > /dev/shm/value && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "capture": "boot"},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "snapshot", "expect": {"containsMemory": true}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo after > /dev/shm/value"]}, "expect": {"exitCode": 0}},
+        {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "first", "expect": {"state": "running"}},
+        {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "second", "expect": {"state": "running"}},
+        {"call": "exec", "on": "first", "args": {"command": ["/bin/sh", "-c", "cat /dev/shm/value"]}, "expect": {"stdout": {"$text": "before\n"}}},
+        {"call": "exec", "on": "second", "args": {"command": ["/bin/sh", "-c", "cat /dev/shm/value"]}, "expect": {"stdout": {"$text": "before\n"}}},
+        {"call": "exec", "on": "first", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "expect": {"stdout": {"$var": "boot.stdout"}}},
+        {"call": "exec", "on": "first", "args": {"command": ["/bin/sh", "-c", "echo first > /dev/shm/value"]}, "expect": {"exitCode": 0}},
+        {"call": "exec", "on": "second", "args": {"command": ["/bin/sh", "-c", "cat /dev/shm/value"]}, "expect": {"stdout": {"$text": "before\n"}}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "cat /dev/shm/value"]}, "expect": {"stdout": {"$text": "after\n"}}},
+        {"call": "destroy", "on": "first"},
+        {"call": "destroy", "on": "second"},
+        {"call": "destroy", "on": "source"}
+      ]
+    },
+    {
+      "id": "checkpoints.duplicate-name",
+      "title": "A second snapshot under an existing name fails and the first is unchanged",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Snapshot capture", "scenario": "Duplicate name"},
+      "requires": ["system_disks", "memory_checkpoint"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "first"},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "error": {"reason": "already_exists"}},
+        {"call": "openSnapshot", "args": {"snapshot": {"$unique": "snap"}}, "expect": {"id": {"$var": "first.id"}}},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "first"}}},
+        {"call": "destroy", "on": "source"}
+      ]
+    },
+    {
+      "id": "checkpoints.remove-with-clones",
+      "title": "Removing a snapshot keeps the machines restored from it running and the name free",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Snapshot lookup and removal", "scenario": "Remove with live clones"},
+      "requires": ["system_disks", "memory_checkpoint"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo before > /dev/shm/value && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "snapshot"},
+        {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "restored"},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "snapshot"}}},
+        {"call": "openSnapshot", "args": {"snapshot": {"$unique": "snap"}}, "error": {"reason": "not_found"}},
+        {"call": "restore", "args": {"snapshot": {"$unique": "snap"}}, "error": {"reason": "not_found"}},
+        {"call": "exec", "on": "restored", "args": {"command": ["/bin/sh", "-c", "cat /dev/shm/value"]}, "expect": {"stdout": {"$text": "before\n"}}},
+        {"call": "destroy", "on": "restored"},
+        {"call": "destroy", "on": "source"}
+      ]
+    },
+    {
+      "id": "forks.disk-without-runtime-state",
+      "title": "A fork has the source's files and a fresh boot, but not its processes; the source keeps running",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Fork into independent clones", "scenario": "Disk changes without runtime state"},
+      "requires": ["system_disks", "live_disk_capture"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo kept > /var/tmp/fork-marker && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "setsid sleep 3600 </dev/null >/dev/null 2>&1 &"]}, "expect": {"exitCode": 0}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "capture": "sourceBoot"},
+        {"call": "fork", "on": "source", "args": {"options": {"name": "child"}}, "capture": "child", "expect": {"name": "child", "id": {"$ne": {"$var": "source.id"}}}},
+        {"call": "exec", "on": "child", "args": {"command": ["/bin/sh", "-c", "cat /var/tmp/fork-marker"]}, "expect": {"stdout": {"$text": "kept\n"}}},
+        {"call": "exec", "on": "child", "args": {"command": ["/bin/sh", "-c", "pgrep -c -x sleep || true"]}, "expect": {"stdout": {"$text": "0\n"}}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "pgrep -c -x sleep"]}, "expect": {"stdout": {"$text": "1\n"}}},
+        {"call": "exec", "on": "child", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "expect": {"stdout": {"$ne": {"$var": "sourceBoot.stdout"}}}},
+        {"call": "destroy", "on": "child"},
+        {"call": "destroy", "on": "source"}
+      ]
+    }
+  ]
+}

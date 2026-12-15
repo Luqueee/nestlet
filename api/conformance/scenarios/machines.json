@@ -1,0 +1,142 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "commands.literal-argument-status",
+      "title": "An argv command is not evaluated by a shell and both streams and the exit status come back",
+      "verifies": {"capability": "typescript-workspace-client", "requirement": "Commands and workspace files", "scenario": "Literal argument and exit status"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": ["echo", "$HOME; $(id) `id` *"]}, "expect": {"exitCode": 0, "stdout": {"$text": "$HOME; $(id) `id` *\n"}}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "echo out; echo err >&2; exit 7"]}, "expect": {"exitCode": 7, "stdout": {"$text": "out\n"}, "stderr": {"$text": "err\n"}}},
+        {"call": "exec", "on": "m", "args": {"command": "kill -9 $$"}, "expect": {"signal": 9}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "commands.output-bound",
+      "title": "Output beyond the collection limit is cut and flagged, per stream",
+      "verifies": {"capability": "guest-processes", "requirement": "Binary output and bounded streaming", "scenario": "Output exceeds a collection limit"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": "head -c 100000 /dev/zero | tr \"\\0\" a; echo done >&2", "options": {"maxOutputBytes": 1000}}, "expect": {"stdout": {"$length": 1000}, "stdoutTruncated": true, "stderrTruncated": false, "stderr": {"$text": "done\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "commands.timeout",
+      "title": "A command past its timeout is stopped, reported as a deadline and leaves the machine usable",
+      "verifies": {"capability": "workspace-consumer-api", "requirement": "Bounded run duration", "scenario": "Command exceeds deadline"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": "sleep 300", "options": {"timeoutMs": 1500}}, "error": {"reason": "deadline_exceeded"}},
+        {"call": "exec", "on": "m", "args": {"command": ["pgrep", "-x", "sleep"]}, "expect": {"exitCode": 1}},
+        {"call": "exec", "on": "m", "args": {"command": "echo alive"}, "expect": {"stdout": {"$text": "alive\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "files.round-trip",
+      "title": "Binary data larger than one chunk written to a machine reads back identical and the guest sees the same bytes",
+      "verifies": {"capability": "typescript-workspace-client", "requirement": "Commands and workspace files", "scenario": "File round trip"},
+      "requires": ["system_disks", "files"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "files.write", "on": "m", "args": {"path": "/root/blob", "data": {"$bytes": {"length": 1048583}}, "options": {"mode": 384}}, "expect": {"sizeBytes": 1048583}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "wc -c < /root/blob; stat -c %a /root/blob"]}, "expect": {"stdout": {"$text": "1048583\n600\n"}}},
+        {"call": "files.read", "on": "m", "args": {"path": "/root/blob"}, "expect": {".": {"$bytes": {"length": 1048583}}}},
+        {"call": "files.write", "on": "m", "args": {"path": "/root/text", "data": "héllo\n"}},
+        {"call": "files.read", "on": "m", "args": {"path": "/root/text"}, "expect": {".": {"$text": "héllo\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "files.escaping-link",
+      "title": "A read or write through a link that leaves the root fails and changes nothing",
+      "verifies": {"capability": "typescript-workspace-client", "requirement": "Commands and workspace files", "scenario": "File round trip"},
+      "requires": ["system_disks", "files"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "cat /etc/hostname"]}, "capture": "before"},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "ln -s /etc/hostname /root/abs; ln -s /etc /root/etc-link"]}, "expect": {"exitCode": 0}},
+        {"call": "files.read", "on": "m", "args": {"path": "/root/abs"}, "error": {"reason": "path_escape"}},
+        {"call": "files.write", "on": "m", "args": {"path": "/root/abs", "data": "overwritten"}, "error": {"reason": "path_escape"}},
+        {"call": "files.write", "on": "m", "args": {"path": "/root/etc-link/new", "data": "x"}, "error": {"reason": "path_escape"}},
+        {"call": "files.read", "on": "m", "args": {"path": "/root/../../etc/hostname"}, "error": {"reason": "path_escape"}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "cat /etc/hostname; test ! -e /etc/new"]}, "expect": {"exitCode": 0, "stdout": {"$var": "before.stdout"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "lifecycle.restart-keeps-disk",
+      "title": "A stopped machine keeps its disk and boots it again with the same identity",
+      "verifies": {"capability": "typescript-workspace-client", "requirement": "Owned machine lifecycle", "scenario": "Restart and dispose"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "echo kept > /root/marker; sync"]}, "expect": {"exitCode": 0}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "capture": "boot"},
+        {"call": "stop", "on": "m", "expect": {"state": "stopped"}},
+        {"call": "restart", "on": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "cat /root/marker"]}, "expect": {"stdout": {"$text": "kept\n"}}},
+        {"call": "exec", "on": "m", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "expect": {"stdout": {"$ne": {"$var": "boot.stdout"}}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "references.reused-name",
+      "title": "A destroyed machine's handle fails once another machine has its name, and its bare id selects nothing",
+      "verifies": {"capability": "host-workspace-api", "requirement": "Scoped resource resolution", "scenario": "Reused name"},
+      "requires": ["system_disks", "live_disk_capture"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 3}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "capture": "old"},
+        {"call": "destroy", "on": "old", "expect": {"state": "destroyed"}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "capture": "web"},
+        {"call": "fork", "args": {"source": {"$var": "old"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "fork", "args": {"source": {"$var": "old.id"}}, "error": {"reason": "not_found"}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "error": {"reason": "already_exists"}},
+        {"call": "destroy", "on": "web"}
+      ]
+    },
+    {
+      "id": "system-disks.seal",
+      "title": "A running machine is sealed into a new disk generation whose parent is the disk it booted",
+      "verifies": {"capability": "system-disks", "requirement": "Sealed disk generations", "scenario": "Seal a stage"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "openDisk", "args": {"id": {"$fixture": "system_disk"}}, "capture": "base"},
+        {"call": "start", "args": {"system": {"$var": "base"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": "echo nestlet"}, "expect": {"exitCode": 0, "stdout": {"$text": "nestlet\n"}}},
+        {"call": "seal", "on": "m", "args": {"diskId": {"$unique": "gen"}}, "expect": {"id": {"$unique": "gen"}, "parentId": {"$var": "base.id"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    }
+  ]
+}

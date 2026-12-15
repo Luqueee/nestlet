@@ -1,0 +1,217 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://nestlet.dev/conformance/scenario.schema.json",
+  "title": "Nestlet conformance suite",
+  "description": "A suite file of api/conformance/scenarios: language-neutral scenarios every SDK runs against a fake or a real host. The README of this directory is the vocabulary reference.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "scenarios"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/scenario"
+      }
+    }
+  },
+  "definitions": {
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "verifies",
+        "requires",
+        "host",
+        "steps"
+      ],
+      "properties": {
+        "id": {
+          "description": "Unique across all suites: <area>.<kebab-case name>.",
+          "type": "string",
+          "pattern": "^[a-z]+(-[a-z]+)*\\.[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "verifies": {
+          "$ref": "#/definitions/verifies"
+        },
+        "requires": {
+          "description": "Capabilities (NegotiateResponse field names) the host must report; a scenario whose host lacks one is skipped naming it.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*$"
+          }
+        },
+        "host": {
+          "description": "The host kinds the scenario runs on; the others list it as skipped.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "fake",
+              "real"
+            ]
+          }
+        },
+        "fixtures": {
+          "description": "Inputs only the host's environment provides (`$fixture`); a host kind without one skips the scenario naming it.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "system_disk",
+              "oci_archive"
+            ]
+          }
+        },
+        "setup": {
+          "$ref": "#/definitions/setup"
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/step"
+          }
+        }
+      }
+    },
+    "verifies": {
+      "description": "The OpenSpec scenario this one makes executable: `#### Scenario: <scenario>` under `### Requirement: <requirement>` of `<capability>`'s spec (openspec/specs/<capability>/spec.md or an open change's specs).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability",
+        "requirement",
+        "scenario"
+      ],
+      "properties": {
+        "capability": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+        },
+        "requirement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenario": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "system": {
+          "description": "Fields of the host's `system` section the scenario needs; a fresh host starts with them.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_machines": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "max_volume_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_archive_bytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "call"
+      ],
+      "properties": {
+        "call": {
+          "description": "An operation name of the API annotations (`(nestlet.method).operation`).",
+          "type": "string",
+          "pattern": "^[a-zA-Z]+(\\.[a-zA-Z]+)?$"
+        },
+        "on": {
+          "description": "The captured machine an operation of a machine handle runs on.",
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+        },
+        "args": {
+          "type": "object"
+        },
+        "capture": {
+          "description": "Binds the result to a name later steps read with `$var`.",
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+        },
+        "expect": {
+          "description": "The call succeeds and its result matches: an object of result path to matcher.",
+          "type": "object"
+        },
+        "error": {
+          "$ref": "#/definitions/error"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "not": {
+        "required": [
+          "expect",
+          "error"
+        ]
+      }
+    },
+    "error": {
+      "description": "The call fails with this reason (an ErrorReason name of errors.proto, lowercase without the prefix).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "metadata": {
+          "description": "The structured details of the reason; a runner whose SDK cannot observe a key reports it as unobserved.",
+          "type": "object",
+          "additionalProperties": {
+            "type": [
+              "string",
+              "object"
+            ]
+          }
+        },
+        "detail": {
+          "description": "A matcher on the host text an SDK exposes (build and commit diagnostics only).",
+          "type": [
+            "string",
+            "object"
+          ]
+        }
+      }
+    }
+  }
+}

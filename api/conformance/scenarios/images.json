@@ -1,0 +1,114 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "images.save-load-round-trip",
+      "title": "A loaded image is verified and tagged; a saved archive loads back to the same digest",
+      "verifies": {"capability": "machine-images", "requirement": "Catalog operations", "scenario": "Save and load round trip"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "negotiate", "capture": "host"},
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}, "capture": "image", "expect": {"digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df", "tags": ["app:1"], "hostId": {"$var": "host.hostId"}, "createdAt": "2024-01-02T03:04:05.000Z", "os": "linux", "architecture": "amd64"}},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df", "layers": {"$length": 1}}},
+        {"call": "images.save", "args": {"image": {"$var": "image"}, "path": {"$scratch": "saved.tar"}}},
+        {"call": "images.load", "args": {"path": {"$scratch": "saved.tar"}}, "expect": {"digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}}
+      ]
+    },
+    {
+      "id": "images.damaged-archive-refused",
+      "title": "An archive whose layer does not match its digest is refused and the catalog is unchanged",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Digest mismatch"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.list", "capture": "before"},
+        {"call": "images.load", "args": {"path": {"$file": "images/damaged-layer.tar"}, "tag": "bad:1"}, "error": {"reason": "image_verification_failed"}},
+        {"call": "images.inspect", "args": {"image": "bad:1"}, "error": {"reason": "not_found"}},
+        {"call": "images.list", "expect": {"length": {"$var": "before.length"}}}
+      ]
+    },
+    {
+      "id": "images.unsafe-entries-refused",
+      "title": "An archive with a link or a path that leaves the root is refused and the catalog is unchanged",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Unsafe archive entry"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.list", "capture": "before"},
+        {"call": "images.load", "args": {"path": {"$file": "images/escaping-link.tar"}, "tag": "bad:1"}, "error": {"reason": "image_verification_failed"}},
+        {"call": "images.load", "args": {"path": {"$file": "images/escaping-path.tar"}, "tag": "bad:1"}, "error": {"reason": "image_verification_failed"}},
+        {"call": "images.inspect", "args": {"image": "bad:1"}, "error": {"reason": "not_found"}},
+        {"call": "images.list", "expect": {"length": {"$var": "before.length"}}}
+      ]
+    },
+    {
+      "id": "images.moved-tag",
+      "title": "A tag that moves to a new digest leaves the old content in the catalog, untagged",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Moved tag"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}},
+        {"call": "images.load", "args": {"path": {"$file": "images/v2.tar"}, "tag": "app:1"}, "capture": "second"},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": "sha256:c4de90d0af90f3b72c4a1e923b3d2b62fa1fcabeb4719475daf91f2c8186323b"}},
+        {"call": "images.inspect", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "expect": {"image.digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df", "image.tags": []}}
+      ]
+    },
+    {
+      "id": "images.prune",
+      "title": "Prune removes unreferenced content, keeps tagged content and reports the reclaimed size",
+      "verifies": {"capability": "machine-images", "requirement": "Catalog operations", "scenario": "Prune"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}},
+        {"call": "images.load", "args": {"path": {"$file": "images/v2.tar"}, "tag": "app:1"}, "capture": "second"},
+        {"call": "images.prune", "expect": {"removedDigests": ["sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"], "reclaimedBytes": {"$gt": 0}}},
+        {"call": "images.inspect", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "error": {"reason": "not_found"}},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": "sha256:c4de90d0af90f3b72c4a1e923b3d2b62fa1fcabeb4719475daf91f2c8186323b"}}
+      ]
+    },
+    {
+      "id": "images.pinned-reference",
+      "title": "A digest selects its content whatever the tags; untagging keeps it and removing by digest deletes it",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Pinned reference"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}},
+        {"call": "images.remove", "args": {"image": "app:1"}, "expect": {"contentDeleted": false}},
+        {"call": "images.inspect", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "expect": {"image.digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df", "image.tags": []}},
+        {"call": "images.remove", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "expect": {"contentDeleted": true}},
+        {"call": "images.inspect", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "images.pull-unpermitted-registry",
+      "title": "A pull from a registry the host policy does not name is refused",
+      "verifies": {"capability": "machine-images", "requirement": "Catalog operations", "scenario": "Pull from unpermitted registry"},
+      "requires": ["image_pull"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "registry.invalid/library/busybox:1.37"}, "error": {"reason": "registry_not_permitted"}}
+      ]
+    },
+    {
+      "id": "images.remove-in-use",
+      "title": "Removing an image a running machine uses fails and the image remains",
+      "verifies": {"capability": "machine-images", "requirement": "Catalog operations", "scenario": "Remove referenced image"},
+      "requires": ["images"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "fixture:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "images.remove", "args": {"image": {"$var": "image.digest"}}, "error": {"reason": "image_in_use"}},
+        {"call": "images.inspect", "args": {"image": {"$var": "image.digest"}}, "expect": {"image.digest": {"$var": "image.digest"}}},
+        {"call": "destroy", "on": "m"},
+        {"call": "images.remove", "args": {"image": {"$var": "image.digest"}}, "expect": {"contentDeleted": true}}
+      ]
+    }
+  ]
+}

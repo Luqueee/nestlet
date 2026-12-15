@@ -1,0 +1,131 @@
+// The two host kinds a run can use. Both are the real `nestlet-host` binary and both start fresh
+// for every scenario, so a scenario never sees what another left:
+//   fake: placeholder assets and a stand-in for QEMU that exits at once. Nothing boots, so only
+//         what the host decides on its own (catalog, volumes, refusals) is served; it approves
+//         the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
+//   real: the lab of `npm run test:real` (same NESTLET_* variables); guests boot under QEMU/KVM.
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { startFakeHost } from '../support/fake-host.mjs';
+import { hostConfig } from '../support/real-support.mjs';
+
+/** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void> }} RunningHost */
+
+const MiB = 1024 * 1024;
+
+/** The built host: NESTLET_HOST_BIN, or the debug build of this repository. @returns {string} */
+export function hostBinary() {
+  const bin =
+    process.env.NESTLET_HOST_BIN ||
+    resolve(import.meta.dirname, '../../../../target/debug/nestlet-host');
+  if (!existsSync(bin))
+    throw new Error(
+      `nestlet-host not found at ${bin}: build it (cargo build -p nestlet-runtime --bin nestlet-host) or set NESTLET_HOST_BIN`,
+    );
+  return bin;
+}
+
+/** @param {string} bin @param {Record<string, number>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
+export async function startFake(bin, limits = {}) {
+  const host = await startFakeHost(bin, 'exit 1', {
+    bridges: ['br0'],
+    nat: true,
+    max_volume_bytes: 64 * MiB,
+    ...limits,
+  });
+  return { socket: host.socket, fixtures: {}, stop: () => host.stop() };
+}
+
+/** The lab of the real tests, read once. @returns {import('../support/real-support.mjs').Lab} */
+function readLab() {
+  const names = /** @type {const} */ ({
+    hostBin: 'NESTLET_HOST_BIN',
+    kernel: 'NESTLET_KERNEL',
+    initramfs: 'NESTLET_INITRAMFS',
+    bootImage: 'NESTLET_BOOT_IMAGE',
+    blankDisk: 'NESTLET_BLANK_DISK',
+    cacheDir: 'NESTLET_CACHE_DIR',
+    imageDir: 'NESTLET_IMAGE_DIR',
+    systemDiskStore: 'NESTLET_SYSTEM_DISK_STORE',
+    systemDiskId: 'NESTLET_SYSTEM_DISK_ID',
+    ovmfCode: 'NESTLET_OVMF_CODE',
+    ovmfVars: 'NESTLET_OVMF_VARS',
+  });
+  const missing = Object.values(names).filter((name) => !process.env[name]);
+  if (missing.length > 0)
+    throw new Error(`the real host needs ${missing.join(', ')} (README, "Real-host tests")`);
+  return /** @type {any} */ (
+    Object.fromEntries(Object.entries(names).map(([key, name]) => [key, process.env[name]]))
+  );
+}
+
+/** Whatever the host left running (its QEMU stand-ins or guests). @param {number} pid */
+function killGroup(pid) {
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // The group is already gone.
+  }
+}
+
+/** @param {import('node:child_process').ChildProcess} child @param {string} socket */
+async function listening(child, socket) {
+  for (let waited = 0; waited < 20_000; waited += 50) {
+    if (
+      await access(socket).then(
+        () => true,
+        () => false,
+      )
+    )
+      return;
+    if (child.exitCode !== null) throw new Error('nestlet-host exited during startup');
+    await sleep(50);
+  }
+  throw new Error('nestlet-host did not create its socket');
+}
+
+/**
+ * A real host: Docker Hub as the one registry, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
+ * @param {Record<string, number>} [limits] the scenario's `setup.system`
+ * @returns {Promise<RunningHost>}
+ */
+export async function startReal(limits = {}) {
+  const lab = readLab();
+  const dir = await mkdtemp(join(tmpdir(), 'nc-'));
+  const socket = join(dir, 'host.sock');
+  const { max_machines: maxMachines = 4, ...rest } = limits;
+  const registries = [
+    { name: 'docker.io', endpoint: 'registry-1.docker.io', token_hosts: ['auth.docker.io'] },
+  ];
+  const build = process.env.NESTLET_BUILD_DISK_ID
+    ? { build: { disk_id: process.env.NESTLET_BUILD_DISK_ID, memory_mib: 2048 } }
+    : {};
+  await writeFile(
+    join(dir, 'host.json'),
+    JSON.stringify(hostConfig(lab, socket, maxMachines, { registries, ...build, ...rest })),
+  );
+  const child = spawn(lab.hostBin, [join(dir, 'host.json')], { stdio: 'inherit', detached: true });
+  try {
+    await listening(child, socket);
+  } catch (error) {
+    if (child.pid) killGroup(child.pid);
+    throw error;
+  }
+  return {
+    socket,
+    fixtures: { system_disk: lab.systemDiskId, oci_archive: process.env.NESTLET_OCI_ARCHIVE },
+    async stop() {
+      if (child.pid && child.exitCode === null) {
+        process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits
+        await Promise.race([once(child, 'exit'), sleep(10_000)]);
+      }
+      if (child.pid) killGroup(child.pid);
+      await rm(dir, { recursive: true, force: true });
+    },
+  };
+}

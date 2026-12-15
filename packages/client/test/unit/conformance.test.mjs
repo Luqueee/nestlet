@@ -1,0 +1,94 @@
+// The conformance scenarios of api/conformance: the checker that guards them and the value language
+// the runner reads them with. The run itself is `npm run conformance:fake`.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { conformanceDir, conformanceProblems } from '../../scripts/check-conformance.mjs';
+import { mismatches, resolve } from '../conformance/values.mjs';
+
+/** @param {Record<string, unknown>} scenario @returns {string[]} */
+function problemsOf(scenario) {
+  const directory = mkdtempSync(join(tmpdir(), 'conformance-check-'));
+  try {
+    cpSync(join(conformanceDir, 'scenario.schema.json'), join(directory, 'scenario.schema.json'));
+    mkdirSync(join(directory, 'scenarios'));
+    writeFileSync(
+      join(directory, 'scenarios', 'one.json'),
+      JSON.stringify({ scenarios: [scenario] }),
+    );
+    return conformanceProblems(directory);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const valid = {
+  id: 'volumes.sample',
+  title: 'sample',
+  verifies: {
+    capability: 'machine-volumes',
+    requirement: 'Volume creation',
+    scenario: 'Create a volume',
+  },
+  requires: ['volumes'],
+  host: ['fake'],
+  steps: [{ call: 'openVolume', args: { volume: 'x' }, error: { reason: 'not_found' } }],
+};
+
+await test('every scenario of the repository is valid and names an OpenSpec scenario that exists', () => {
+  assert.deepEqual(conformanceProblems(), []);
+  assert.deepEqual(problemsOf(valid), []);
+});
+
+await test('a scenario that names no OpenSpec scenario, operation, capability or reason is refused', () => {
+  const verifies = { ...valid.verifies, scenario: 'No such scenario' };
+  assert.match(
+    problemsOf({ ...valid, verifies }).join('\n'),
+    /no "#### Scenario: No such scenario"/,
+  );
+  assert.match(
+    problemsOf({ ...valid, steps: [{ call: 'nope', error: { reason: 'not_found' } }] }).join('\n'),
+    /unknown operation nope/,
+  );
+  assert.match(
+    problemsOf({ ...valid, requires: ['teleport'] }).join('\n'),
+    /unknown capability teleport/,
+  );
+  const bad = [{ call: 'openVolume', error: { reason: 'sad' } }];
+  assert.match(problemsOf({ ...valid, steps: bad }).join('\n'), /unknown reason sad/);
+  const unbound = [{ call: 'inspect', on: 'm' }];
+  assert.match(problemsOf({ ...valid, steps: unbound }).join('\n'), /m is not captured yet/);
+});
+
+await test('values resolve and match as the README defines', () => {
+  const context = { vars: new Map(), unique: new Map(), scratch: tmpdir(), fixtures: {} };
+  context.vars.set('volume', { name: 'data', sizeBytes: 5n, tags: ['a', 'b'] });
+  assert.equal(resolve({ $var: 'volume.sizeBytes' }, context), 5);
+  assert.equal(resolve({ $add: [{ $var: 'volume.sizeBytes' }, 1] }, context), 6);
+  assert.equal(resolve({ $unique: 'v' }, context), resolve({ $unique: 'v' }, context));
+  assert.deepEqual(
+    resolve({ $bytes: { length: 258 } }, context).subarray(255),
+    Uint8Array.of(255, 0, 1),
+  );
+  const result = { name: 'data', stdout: new TextEncoder().encode('hi\n'), tags: ['a', 'b'] };
+  assert.deepEqual(
+    mismatches(
+      result,
+      {
+        name: { $var: 'volume.name' },
+        stdout: { $text: 'hi\n' },
+        tags: { $length: { $var: 'volume.tags.length' } },
+        missing: { $exists: false },
+        '.': { $ne: {} },
+      },
+      context,
+    ),
+    [],
+  );
+  assert.equal(
+    mismatches(result, { name: { $ne: 'data' }, stdout: { $text: 'ho' } }, context).length,
+    2,
+  );
+});

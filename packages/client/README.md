@@ -455,6 +455,16 @@ console.log(machine.ip); // check the service itself; a confirmed address is not
 
 Effect manages asynchronous lifetimes internally. The public entry point only exposes plain TypeScript, Promises and cancellation signals. `architecture.json` records permitted imports; the checker also rejects leaked Effect, gRPC and protobuf types in the public declarations.
 
+## Conformance scenarios
+
+`api/conformance` holds language-neutral scenarios (JSON, validated by a schema) that name the OpenSpec scenario they verify; every SDK runs them with a runner of its own. This package's runner is in `test/conformance` and uses only the public API:
+
+- `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
+- `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with placeholder assets and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
+- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT]`) go after `--`.
+
+Both write `conformance-report.<host>.json` and print a summary: per scenario passed, failed or skipped, and the host kind. A scenario is skipped, never silently, when it is for the other host kind, when a fixture is missing, or when the host does not report a capability it needs (named). Run `npm run build` first. The format and what it cannot express: `api/conformance/README.md`.
+
 ## Real-host tests
 
 The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness and `files` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, `fakeHost`, ...); a test that leaves a QEMU process behind fails.

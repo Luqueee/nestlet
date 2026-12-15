@@ -1,0 +1,43 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "builds.failing-step",
+      "title": "A run step that exits non-zero fails the build naming its status and tags nothing",
+      "verifies": {"capability": "machine-images", "requirement": "Build failure and cleanup", "scenario": "Failing step"},
+      "requires": ["build", "image_pull"],
+      "host": ["fake", "real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "base"},
+        {"call": "buildImage", "args": {"tag": "bad:1", "plan": {"base": {"$var": "base"}, "steps": [{"run": "exit 3"}]}, "context": {"$tree": {"hello.txt": "hello\n"}}}, "error": {"reason": "build_failed", "detail": {"$matches": "exit code: 3"}}},
+        {"call": "images.inspect", "args": {"image": "bad:1"}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "builds.escaping-copy-path",
+      "title": "A copy whose source sits behind a link that leaves the build context is refused before any step runs",
+      "verifies": {"capability": "build-plans", "requirement": "Host-applied context rules", "scenario": "Escaping path"},
+      "requires": ["build", "image_pull"],
+      "host": ["fake", "real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "base"},
+        {"call": "buildImage", "args": {"tag": "escape:1", "plan": {"base": {"$var": "base"}, "steps": [{"copy": {"source": "link/secret.txt", "destination": "/secret.txt"}}]}, "context": {"$tree": {"hello.txt": "hello\n", "link": {"link": "../outside"}}}}, "error": {"reason": "build_context_invalid"}},
+        {"call": "images.inspect", "args": {"image": "escape:1"}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "builds.unsupported-instruction",
+      "title": "A Dockerfile instruction the engine does not support is rejected naming its line and nothing is tagged",
+      "verifies": {"capability": "machine-images", "requirement": "Dockerfile builds", "scenario": "Unsupported instruction"},
+      "requires": ["build"],
+      "host": ["fake", "real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "buildImage", "args": {"tag": "add:1", "dockerfile": "FROM busybox\nADD x /y\n", "context": {"$tree": {"hello.txt": "hello\n"}}}, "error": {"reason": "invalid_argument", "detail": {"$matches": "line 2"}}},
+        {"call": "images.inspect", "args": {"image": "add:1"}, "error": {"reason": "not_found"}}
+      ]
+    }
+  ]
+}
