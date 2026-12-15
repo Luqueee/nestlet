@@ -33,8 +33,8 @@ export function tracked(initial: MachineReply) {
       ({ state, mounts } = reply);
       take(reply.network, true);
     },
-    /** A lease renewal: carries the observation only. */
-    renewed(reply: MachineReply) {
+    /** A message of the owner stream: carries the observation only. */
+    observed(reply: MachineReply) {
       take(reply.network, false);
     },
   };

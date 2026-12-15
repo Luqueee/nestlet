@@ -6,11 +6,13 @@ import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
 import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
 import { Fail, statusOf } from './fail.mjs';
+import { withOwner } from './owner-host.mjs';
 
 export { Fail, statusOf };
 
 /** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { StatusObject } from '@grpc/grpc-js' */
+/** @import { Owner } from './owner-host.mjs' */
 
 /** The image catalog, file and build RPCs are served by `machines-images-host.mjs`, `machines-files-host.mjs` and `machines-build-host.mjs`. */
 /** @typedef {'loadImage' | 'saveImage' | 'pullImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages' | 'readFile' | 'writeFile' | 'buildImage' | 'commitMachine'} ImageMethod */
@@ -132,7 +134,7 @@ const defaults = {
   stop: (r) => wire(r.machineId, MachineState.STOPPED),
   restart: (r) => wire(r.machineId, MachineState.RUNNING),
   seal: (r) => ({ diskId: r.diskId, parentId: 'base', digest: 'cd34' }),
-  renew: (r) => wire(r.machineId, MachineState.RUNNING),
+  own: (r) => wire(r.machineId, MachineState.RUNNING),
   destroy: (r) => wire(r.machineId, MachineState.DESTROYED),
 };
 
@@ -181,7 +183,6 @@ function serve(h, requests, order, extra) {
     Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
     Restart: entry(Machines.method.restart, h.restart, (r) => requests.restart.push(r)),
     Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
-    Renew: entry(Machines.method.renew, h.renew, (r) => requests.renew.push(r)),
     Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
     ...volumeEntries(h, requests),
   };
@@ -199,7 +200,8 @@ function serve(h, requests, order, extra) {
 }
 
 /**
- * An in-process Machines service over a Unix socket. `handlers` override the defaults.
+ * An in-process Machines service over a Unix socket. `handlers` override the defaults; the owner
+ * streams clients opened are in `owners`.
  * @param {Partial<Handlers>} [handlers]
  * @param {Extra} [extra] more service methods, e.g. the streaming image catalog
  */
@@ -222,14 +224,17 @@ export async function fakeHost(handlers = {}, extra = { definitions: {}, impleme
     restart: [],
     seal: [],
     destroy: [],
-    renew: [],
+    own: [],
     createVolume: [],
     openVolume: [],
     removeVolume: [],
   };
+  /** @type {Owner[]} */
+  const owners = [];
   /** @type {string[]} */
   const order = [];
-  const server = serve({ ...defaults, ...handlers }, requests, order, extra);
+  const all = { ...defaults, ...handlers };
+  const server = serve(all, requests, order, withOwner(all.own, requests.own, owners, extra));
   await new Promise((resolve, reject) =>
     server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
       error ? reject(error) : resolve(undefined),
@@ -239,6 +244,7 @@ export async function fakeHost(handlers = {}, extra = { definitions: {}, impleme
   return {
     socket,
     requests,
+    owners,
     order,
     client,
     async close() {

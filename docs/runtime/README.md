@@ -165,7 +165,7 @@ JSON object with these fields:
 | `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
 | `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md); `guest` defaults to `linux` and a bundle is only valid with `macos`). Unknown fields are rejected. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
-| `lease_ms` | Lease lifetime, 1,000–300,000 ms. |
+| `lease_ms` | Workspace lease lifetime, 1,000–300,000 ms. For machines it is the grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
 | `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
 | `max_active` | Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
 | `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop`. Does not affect unary workspaces or enable network access. |
@@ -760,6 +760,18 @@ default); every machine read carries the guest's latest observation, and the gue
 needs `CAPABILITY_LAN_NETWORK`. See the
 [system disk fixture](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)
 for the guest side and the checks run against real guests.
+
+A machine of that service lives while its owner holds a `Machines.Own` stream open; there
+is no renew call. The stream sends the machine at once and after each change of its state.
+When it ends (the caller cancelled, the process died, or the connection went silent beyond
+the HTTP/2 keepalive of the host) the host reclaims the machine like `Destroy`, after the
+`lease_ms` grace and the next sweep: it stops the VM first and releases volumes, TAPs,
+addresses and disks only once the exit is confirmed, and a termination that fails keeps
+them held, reports `CLEANUP_FAILED` and is retried after another grace. A machine nobody
+attached to within that grace is reclaimed the same way, so an owner must open the stream
+right after `Start`, `Fork` or `Restore`. A newer `Own` call for the same machine replaces
+the previous owner, whose stream fails with `ABORTED`. Keepalive is HTTP/2 PING on the
+host's Unix socket; `tcp_keepalive` does not apply to it.
 
 The controlled fixture reports detected network setup failures using a fixed
 serial marker. During startup the runtime discards other serial data and

@@ -24,8 +24,9 @@ export interface HostCapabilities {
   /** Largest archive LoadImage accepts, in bytes. Zero when images are unavailable. */
   readonly maxArchiveBytes: bigint;
   /**
-   * How long an owner may stay silent before the host destroys a running or stopped
-   * machine. Renew keeps it alive.
+   * Upper bound, in milliseconds, between the loss of a machine's owner (its `Own` stream
+   * ending or the connection going silent) and the host starting to destroy the running or
+   * stopped machine; it also bounds how long a new machine waits for its first owner.
    */
   readonly machineLeaseMs: number;
   /** PullImage is available. */

@@ -45,8 +45,11 @@ test(
       const running = await machines.builder().system(disk).start();
       const stopped = await machines.builder().system(disk).start();
       await stopped.stop();
-      // Blocking the event loop silences every renewal for longer than the 3 s host lease.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+      // Blocking the event loop leaves the host's keepalive pings unanswered, so it drops the
+      // connection and the owner streams on it; the machines are reclaimed within the bound the
+      // host advertises (a margin is added for QEMU's exit).
+      const { machineLeaseMs } = await machines.negotiate();
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, machineLeaseMs + 2000);
       await assert.rejects(running.exec(['true']));
       await assert.rejects(stopped.restart());
       const after = await machines.builder().system(disk).start();
