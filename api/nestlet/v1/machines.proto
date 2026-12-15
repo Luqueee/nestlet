@@ -1,75 +1,235 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
+import "nestlet/options.proto";
+
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.
 service Machines {
   // Reports what this host can do. Must be called before Start.
-  rpc Negotiate(NegotiateRequest) returns (NegotiateResponse);
+  rpc Negotiate(NegotiateRequest) returns (NegotiateResponse) {
+    option (nestlet.method) = {
+      operation: "negotiate"
+    };
+  }
   // Resolves a system disk generation in the host's store.
-  rpc OpenDisk(DiskRef) returns (Disk);
+  rpc OpenDisk(DiskRef) returns (Disk) {
+    option (nestlet.method) = {
+      operation: "openDisk"
+      requires: "system_disks"
+    };
+  }
   // Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
   // identical input returns the original machine; with different input, ALREADY_EXISTS.
-  rpc Start(StartRequest) returns (Machine);
-  rpc Inspect(MachineRef) returns (Machine);
+  rpc Start(StartRequest) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "start"
+      idempotent: true
+      reasons: "ALREADY_EXISTS"
+      reasons: "FAILED_PRECONDITION"
+      reasons: "INVALID_ARGUMENT"
+      reasons: "DEADLINE_EXCEEDED"
+    };
+  }
+  rpc Inspect(MachineRef) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "inspect"
+    };
+  }
   // Runs one command as guest root and returns when it ends or a bound is hit.
-  rpc Exec(ExecRequest) returns (ExecResult);
+  rpc Exec(ExecRequest) returns (ExecResult) {
+    option (nestlet.method) = {
+      operation: "exec"
+    };
+  }
   // Reads one regular file of the running machine, confined beneath its file root: a link or
   // `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
-  rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  rpc ReadFile(ReadFileRequest) returns (stream FileChunk) {
+    option (nestlet.method) = {
+      operation: "files.read"
+      requires: "files"
+      reasons: "PERMISSION_DENIED"
+      reasons: "RESOURCE_EXHAUSTED"
+      reasons: "INVALID_ARGUMENT"
+    };
+  }
   // Creates or replaces one regular file; the parent directory must exist and a link at the
   // final component is refused. The first message carries the header, the rest the bytes.
   // Nothing is left behind when any step fails.
-  rpc WriteFile(stream WriteFileChunk) returns (WriteFileResult);
+  rpc WriteFile(stream WriteFileChunk) returns (WriteFileResult) {
+    option (nestlet.method) = {
+      operation: "files.write"
+      requires: "files"
+      reasons: "PERMISSION_DENIED"
+      reasons: "INVALID_ARGUMENT"
+    };
+  }
   // Powers the guest off gracefully and keeps the machine's disk under the host.
-  rpc Stop(MachineRef) returns (Machine);
+  rpc Stop(MachineRef) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "stop"
+    };
+  }
   // Gracefully shuts down and publishes the machine's overlay as a new generation.
-  rpc Seal(SealRequest) returns (Disk);
+  rpc Seal(SealRequest) returns (Disk) {
+    option (nestlet.method) = {
+      operation: "seal"
+      idempotent: true
+      requires: "system_disks"
+      reasons: "ALREADY_EXISTS"
+    };
+  }
   // Stops the machine if needed and discards everything it owns. Idempotent.
   // Push a machine's expiry a full lease away. A destroyed machine is reported as such.
-  rpc Renew(MachineRef) returns (Machine);
-  rpc Destroy(MachineRef) returns (Machine);
+  rpc Renew(MachineRef) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "renew"
+    };
+  }
+  rpc Destroy(MachineRef) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "destroy"
+      idempotent: true
+    };
+  }
   // Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
   // are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
   // machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
   // A failed boot leaves the machine STOPPED with its disks, ready for another try.
-  rpc Restart(RestartRequest) returns (Machine);
+  rpc Restart(RestartRequest) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "restart"
+      idempotent: true
+      reasons: "ALREADY_EXISTS"
+      reasons: "FAILED_PRECONDITION"
+    };
+  }
   // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
   // Replay rules are those of Start.
-  rpc Fork(ForkRequest) returns (Machine);
+  rpc Fork(ForkRequest) returns (Machine) {
+    option (nestlet.method) = {
+      operation: "fork"
+      idempotent: true
+      requires: "live_disk_capture"
+      reasons: "ALREADY_EXISTS"
+      reasons: "FAILED_PRECONDITION"
+      reasons: "INVALID_ARGUMENT"
+    };
+  }
   // Saves a running machine's disk and memory at one paused instant under a host-scoped name
   // and keeps the machine running. Snapshots live for the host session, not beyond it.
-  rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot);
-  rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot);
+  rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
+    option (nestlet.method) = {
+      operation: "snapshot"
+      idempotent: true
+      requires: "memory_checkpoint"
+      reasons: "ALREADY_EXISTS"
+    };
+  }
+  rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
+    option (nestlet.method) = {
+      operation: "openSnapshot"
+    };
+  }
   // Deletes the snapshot. Machines already restored from it keep running.
-  rpc RemoveSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot);
+  rpc RemoveSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
+    option (nestlet.method) = {
+      operation: "removeSnapshot"
+    };
+  }
   // Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
-  rpc Restore(RestoreRequest) returns (RestoreResult);
+  rpc Restore(RestoreRequest) returns (RestoreResult) {
+    option (nestlet.method) = {
+      operation: "restore"
+      idempotent: true
+      requires: "memory_checkpoint"
+    };
+  }
   // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
   // the size is above the host's per-volume limit or the total quota.
-  rpc CreateVolume(CreateVolumeRequest) returns (Volume);
-  rpc OpenVolume(VolumeRef) returns (Volume);
+  rpc CreateVolume(CreateVolumeRequest) returns (Volume) {
+    option (nestlet.method) = {
+      operation: "createVolume"
+      requires: "volumes"
+      reasons: "ALREADY_EXISTS"
+      reasons: "RESOURCE_EXHAUSTED"
+    };
+  }
+  rpc OpenVolume(VolumeRef) returns (Volume) {
+    option (nestlet.method) = {
+      operation: "openVolume"
+      requires: "volumes"
+    };
+  }
   // Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
-  rpc RemoveVolume(VolumeRef) returns (Volume);
+  rpc RemoveVolume(VolumeRef) returns (Volume) {
+    option (nestlet.method) = {
+      operation: "removeVolume"
+      requires: "volumes"
+      reasons: "FAILED_PRECONDITION"
+    };
+  }
   // Verifies an OCI layout archive (a tar) and adds the image to the host's catalog, optionally
   // tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
   // added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
-  rpc LoadImage(stream ImageChunk) returns (Image);
+  rpc LoadImage(stream ImageChunk) returns (Image) {
+    option (nestlet.method) = {
+      operation: "images.load"
+      requires: "images"
+      reasons: "INVALID_ARGUMENT"
+    };
+  }
   // Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
-  rpc SaveImage(ImageRef) returns (stream ImageChunk);
-  rpc ListImages(ListImagesRequest) returns (ListImagesResponse);
-  rpc InspectImage(ImageRef) returns (ImageDetail);
+  rpc SaveImage(ImageRef) returns (stream ImageChunk) {
+    option (nestlet.method) = {
+      operation: "images.save"
+      requires: "images"
+    };
+  }
+  rpc ListImages(ListImagesRequest) returns (ListImagesResponse) {
+    option (nestlet.method) = {
+      operation: "images.list"
+      requires: "images"
+    };
+  }
+  rpc InspectImage(ImageRef) returns (ImageDetail) {
+    option (nestlet.method) = {
+      operation: "images.inspect"
+      requires: "images"
+    };
+  }
   // Points a tag at the image; a moved tag leaves the old content in place.
-  rpc TagImage(TagImageRequest) returns (Image);
+  rpc TagImage(TagImageRequest) returns (Image) {
+    option (nestlet.method) = {
+      operation: "images.tag"
+      requires: "images"
+    };
+  }
   // A tag reference only removes that tag. A digest reference deletes the content and every tag
   // on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
-  rpc RemoveImage(ImageRef) returns (RemoveImageResponse);
+  rpc RemoveImage(ImageRef) returns (RemoveImageResponse) {
+    option (nestlet.method) = {
+      operation: "images.remove"
+      requires: "images"
+      reasons: "FAILED_PRECONDITION"
+    };
+  }
   // Deletes untagged, unused images and reports what was freed.
   // Download an image from a registry the host's policy names, verify every digest and add
   // it to the catalog under its reference as a tag (none for a reference by digest).
-  rpc PullImage(PullImageRequest) returns (Image);
-  rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse);
+  rpc PullImage(PullImageRequest) returns (Image) {
+    option (nestlet.method) = {
+      operation: "images.pull"
+      requires: "image_pull"
+    };
+  }
+  rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse) {
+    option (nestlet.method) = {
+      operation: "images.prune"
+      requires: "images"
+    };
+  }
   // Builds an image from a Dockerfile and a build context inside a throwaway build VM that is
   // separate from every machine: no NIC unless an approved network was named, no host path but
   // the context, a fresh boot per build. The first message carries the header, the rest the
@@ -80,7 +240,19 @@ service Machines {
   //   pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
   //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
   //   RESOURCE_EXHAUSTED when the context or the result is too large.
-  rpc BuildImage(stream BuildChunk) returns (BuildResult);
+  rpc BuildImage(stream BuildChunk) returns (BuildResult) {
+    option (nestlet.method) = {
+      operation: "images.build"
+      requires: "build"
+      reasons: "FAILED_PRECONDITION"
+      reasons: "INVALID_ARGUMENT"
+      reasons: "NOT_FOUND"
+      reasons: "ABORTED"
+      reasons: "DEADLINE_EXCEEDED"
+      reasons: "CANCELLED"
+      reasons: "RESOURCE_EXHAUSTED"
+    };
+  }
   // Publishes the filesystem of a running image machine as a new local image: one layer over
   // the image the machine booted, holding what it added, changed and deleted, taken from one
   // crash-consistent view of its disk (the guest is told to sync and its CPUs pause while the
@@ -91,32 +263,53 @@ service Machines {
   //   disk machine is sealed, not committed); INVALID_ARGUMENT for a bad tag; NOT_FOUND for an
   //   unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
   //   RESOURCE_EXHAUSTED when storage runs out.
-  rpc CommitMachine(CommitRequest) returns (Image);
+  rpc CommitMachine(CommitRequest) returns (Image) {
+    option (nestlet.method) = {
+      operation: "commit"
+      requires: "commit"
+      reasons: "FAILED_PRECONDITION"
+      reasons: "INVALID_ARGUMENT"
+      reasons: "NOT_FOUND"
+      reasons: "ABORTED"
+      reasons: "DEADLINE_EXCEEDED"
+      reasons: "RESOURCE_EXHAUSTED"
+    };
+  }
 }
 
 message CommitRequest {
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Local tag to publish ("name:tag"); required.
-  string tag = 2;
+  string tag = 2 [(nestlet.field) = { validate: { required: true } }];
 }
 
 message BuildChunk {
   oneof part {
-    BuildHeader header = 1;
-    bytes data = 2;
+    BuildHeader header = 1 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
+    bytes data = 2 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
   }
 }
 message BuildHeader {
   // Local tag to publish ("name:tag"); required.
-  string tag = 1;
+  string tag = 1 [(nestlet.field) = { validate: { required: true } }];
   // The Dockerfile text. It is validated by the host and need not be inside the context.
-  string dockerfile = 2;
+  string dockerfile = 2 [(nestlet.field) = { validate: { required: true } }];
   // Empty means no network. Otherwise the name of a network the host approved for builds.
-  string network = 3;
+  string network = 3 [(nestlet.field) = {}];
   // Execute every step even when an identical one was built before.
-  bool no_cache = 4;
+  bool no_cache = 4 [(nestlet.field) = {}];
   // Zero selects the host default; above the host maximum is INVALID_ARGUMENT.
-  uint32 timeout_ms = 5;
+  uint32 timeout_ms = 5 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
 }
 message BuildResult {
   Image image = 1;
@@ -132,20 +325,27 @@ message BuildResult {
 // to a handle's `Image.host_id`; a host that did not issue it answers NOT_FOUND "unknown image"
 // whether or not the digest exists here.
 message ImageRef {
-  string host_id = 1;
-  string reference = 2;
+  string host_id = 1 [(nestlet.field) = {
+    internal: "set from the Image handle when one is given"
+  }];
+  string reference = 2 [(nestlet.field) = { validate: { required: true } }];
 }
 message ImageChunk {
   oneof part {
-    LoadHeader header = 1;
-    bytes data = 2;
+    LoadHeader header = 1 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
+    bytes data = 2 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
   }
 }
 message LoadHeader {
   // Optional tag to apply once the image is verified.
-  string tag = 1;
+  string tag = 1 [(nestlet.field) = {}];
 }
 message Image {
+  option (nestlet.handle) = { kind: "image" id_field: "digest" };
   // Identity of the host that issued this handle.
   string host_id = 1;
   // "sha256:<hex>" of the image manifest.
@@ -174,8 +374,8 @@ message ListImagesResponse {
   repeated Image images = 1;
 }
 message TagImageRequest {
-  ImageRef image = 1;
-  string tag = 2;
+  ImageRef image = 1 [(nestlet.field) = { validate: { required: true } }];
+  string tag = 2 [(nestlet.field) = { validate: { required: true } }];
 }
 message RemoveImageResponse {
   Image image = 1;
@@ -235,47 +435,58 @@ message NegotiateResponse {
 }
 
 message ReadFileRequest {
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Absolute path. The file root is `/` of a machine booted from a system disk and the image's
   // root filesystem of a machine booted from an image.
-  string path = 2;
+  string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Zero selects the host default; above the host's maximum is INVALID_ARGUMENT.
-  uint64 max_bytes = 3;
+  uint64 max_bytes = 3 [(nestlet.field) = { unit: "bytes" default_value: "host default" }];
 }
 message FileChunk { bytes data = 1; }
 message WriteFileHeader {
-  string machine_id = 1;
-  string path = 2;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
+  string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Permission bits; zero means 0644.
-  uint32 mode = 3;
+  uint32 mode = 3 [(nestlet.field) = { default_value: "0644" }];
 }
 message WriteFileChunk {
   oneof part {
-    WriteFileHeader header = 1;
-    bytes data = 2;
+    WriteFileHeader header = 1 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
+    bytes data = 2 [(nestlet.field) = {
+      internal: "stream framing; the SDK builds the messages from its own arguments"
+    }];
   }
 }
 message WriteFileResult { uint64 size_bytes = 1; }
 
 message PullImageRequest {
   // `[registry/]repository[:tag][@sha256:digest]`; the registry must be one the host permits.
-  string reference = 1;
+  string reference = 1 [(nestlet.field) = { validate: { required: true } }];
   // Optional `linux/<arch>`; the host runs only its own architecture.
-  string platform = 2;
+  string platform = 2 [(nestlet.field) = {}];
 }
 
 message CreateVolumeRequest {
   // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
-  string name = 1;
-  uint64 size_bytes = 2;
+  string name = 1 [(nestlet.field) = {
+    validate: { required: true pattern: "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$" }
+  }];
+  uint64 size_bytes = 2 [(nestlet.field) = { unit: "bytes" validate: { required: true min: 1 } }];
 }
 message VolumeRef {
-  string name = 1;
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
   // Optional. When set, the volume named `name` must be the one this id was issued for;
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
-  string id = 2;
+  string id = 2 [(nestlet.field) = { internal: "set from the Volume handle when one is given" }];
 }
 message Volume {
+  option (nestlet.handle) = { kind: "volume" id_field: "id" name_field: "name" };
   string name = 1;
   uint64 size_bytes = 2;
   // Some running machine currently owns the volume.
@@ -284,15 +495,17 @@ message Volume {
   string id = 4;
 }
 message Mount {
-  string volume = 1;
+  string volume = 1 [(nestlet.field) = { validate: { required: true } }];
   // Optional, as VolumeRef.id.
-  string volume_id = 3;
+  string volume_id = 3 [(nestlet.field) = {
+    internal: "set from the Volume handle when one is given"
+  }];
   // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
-  string path = 2;
+  string path = 2 [(nestlet.field) = { validate: { required: true } }];
 }
 
 message DiskRef {
-  string disk_id = 1;
+  string disk_id = 1 [(nestlet.field) = { validate: { required: true } }];
 }
 message Disk {
   string disk_id = 1;
@@ -303,31 +516,46 @@ message Disk {
 }
 
 message StartRequest {
+  option (nestlet.builder) = { name: "machines.builder" };
   // Caller-generated UUID, unique within the host session. Scopes replay.
-  string request_id = 1;
+  string request_id = 1 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
   // Optional; unique among live machines. The host always assigns a distinct machine_id.
-  string name = 2;
-  string disk_id = 3;
-  uint32 cpus = 4;
-  uint32 memory_mib = 5;
+  string name = 2 [(nestlet.field) = {}];
+  string disk_id = 3 [(nestlet.field) = { requires: "system_disks" }];
+  uint32 cpus = 4 [(nestlet.field) = { default_value: "1" validate: { min: 1 max: 4294967295 } }];
+  uint32 memory_mib = 5 [(nestlet.field) = {
+    default_value: "512"
+    unit: "MiB"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Absent means no network.
-  optional BridgeNetwork network = 6;
+  optional BridgeNetwork network = 6 [(nestlet.field) = { requires: "bridge_network" }];
   // Absent means no NAT. Exclusive with network (INVALID_ARGUMENT).
-  optional NatNetwork nat = 10;
+  optional NatNetwork nat = 10 [(nestlet.field) = { requires: "nat_network" }];
   // Bounds on boot and guest control readiness. Zero selects the host default.
-  uint32 start_timeout_ms = 7;
+  uint32 start_timeout_ms = 7 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
   // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
-  repeated Mount mounts = 8;
+  repeated Mount mounts = 8 [(nestlet.field) = { requires: "volumes" }];
   // Boot a local image instead of a system disk: exactly one of disk_id and image. The
   // machine pins the image's digest until it is destroyed. No network or mounts, and the
   // machine cannot be sealed, snapshotted or forked. Image commands are never run.
-  optional ImageRef image = 9;
+  optional ImageRef image = 9 [(nestlet.field) = { requires: "images" }];
   // How long start waits for the guest to confirm its network when one was requested.
   // Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED
   // "network not configured: <detail>" and the machine is torn down; no other address, port
   // forward or network is substituted.
-  uint32 network_timeout_ms = 11;
+  uint32 network_timeout_ms = 11 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "30000"
+    validate: { min: 1 max: 600000 }
+  }];
 }
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
@@ -362,11 +590,11 @@ message NetworkStatus {
 message BridgeNetwork {
   // One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
   // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
-  string bridge = 1;
+  string bridge = 1 [(nestlet.field) = { default_value: "Negotiate.default_bridge" }];
   // Exactly one is required (INVALID_ARGUMENT otherwise).
   oneof addressing {
-    DhcpAddressing dhcp = 2;
-    StaticIpv4 static_ipv4 = 3;
+    DhcpAddressing dhcp = 2 [(nestlet.field) = {}];
+    StaticIpv4 static_ipv4 = 3 [(nestlet.field) = {}];
   }
 }
 // The guest acquires and renews its address from the DHCP service already on the bridge.
@@ -374,11 +602,11 @@ message DhcpAddressing {}
 // The guest applies this configuration without DHCP.
 message StaticIpv4 {
   // IPv4 address in CIDR form, a usable host address of its subnet (prefix 1..=30).
-  string address = 1;
+  string address = 1 [(nestlet.field) = { validate: { required: true } }];
   // IPv4 gateway, on the address's subnet and different from it.
-  string gateway = 2;
+  string gateway = 2 [(nestlet.field) = { validate: { required: true } }];
   // IPv4 resolvers, at most three.
-  repeated string dns = 3;
+  repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 } }];
 }
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
 // never a fallback and is only offered when Negotiate.nat_network is true.
@@ -386,7 +614,9 @@ message NatNetwork {}
 
 message MachineRef {
   // The machine_id assigned by the host, never a name.
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
 }
 enum MachineState {
   MACHINE_STATE_UNSPECIFIED = 0;
@@ -397,6 +627,7 @@ enum MachineState {
   MACHINE_STATE_CLEANUP_FAILED = 4;
 }
 message Machine {
+  option (nestlet.handle) = { kind: "machine" id_field: "machine_id" name_field: "name" };
   string machine_id = 1;
   string name = 2;
   string disk_id = 3;
@@ -416,24 +647,42 @@ message Machine {
 }
 
 message RestartRequest {
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Zero selects the host default.
-  uint32 start_timeout_ms = 2;
+  uint32 start_timeout_ms = 2 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // 1-128 bytes. A repeat with the same input returns the first outcome without restarting
   // again; different input is ALREADY_EXISTS.
-  string request_id = 3;
+  string request_id = 3 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
 }
 
 message ExecRequest {
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Literal arguments, no shell. Mutually exclusive with shell.
-  repeated string argv = 2;
+  repeated string argv = 2 [(nestlet.field) = {}];
   // Run through the guest's /bin/sh -c.
-  string shell = 3;
+  string shell = 3 [(nestlet.field) = {}];
   // Zero selects the host default.
-  uint32 timeout_ms = 4;
+  uint32 timeout_ms = 4 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Per-stream cap; zero selects the host default. Excess is dropped and reported.
-  uint32 max_output_bytes = 5;
+  uint32 max_output_bytes = 5 [(nestlet.field) = {
+    unit: "bytes"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
 }
 message ExecResult {
   oneof outcome {
@@ -447,46 +696,71 @@ message ExecResult {
 }
 
 message ForkRequest {
+  option (nestlet.builder) = { name: "machines.fork" };
   // Caller-generated UUID, unique within the host session. Scopes replay.
-  string request_id = 1;
+  string request_id = 1 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
   // Machine ID or name of a RUNNING machine. A string that is the ID of one machine and the
   // name of another is ambiguous: INVALID_ARGUMENT.
-  string source = 2;
+  string source = 2 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Optional name of the child; the child never inherits the source's name.
-  string name = 3;
+  string name = 3 [(nestlet.field) = {}];
   // Zero inherits the source's CPU count.
-  uint32 cpus = 4;
+  uint32 cpus = 4 [(nestlet.field) = {
+    default_value: "the source machine's"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Zero inherits the source's memory.
-  uint32 memory_mib = 5;
+  uint32 memory_mib = 5 [(nestlet.field) = {
+    default_value: "the source machine's"
+    unit: "MiB"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Absent means no network. The source's network is never inherited and a source attached
   // to a bridge is rejected with FAILED_PRECONDITION.
-  optional BridgeNetwork network = 6;
+  optional BridgeNetwork network = 6 [(nestlet.field) = { requires: "bridge_network" }];
   // Absent means no NAT. Exclusive with network (INVALID_ARGUMENT).
-  optional NatNetwork nat = 8;
+  optional NatNetwork nat = 8 [(nestlet.field) = { requires: "nat_network" }];
   // Bounds each of the child's two boots. Zero selects the host default.
-  uint32 start_timeout_ms = 7;
+  uint32 start_timeout_ms = 7 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
 }
 
 message SnapshotRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
-  string request_id = 1;
+  string request_id = 1 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
   // Machine ID or name of a RUNNING machine, resolved as in Fork.
-  string source = 2;
+  string source = 2 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // Required, unique among live snapshots: ALREADY_EXISTS otherwise.
-  string name = 3;
+  string name = 3 [(nestlet.field) = { validate: { required: true } }];
   // Bounds the pause, disk capture and memory save. Zero selects the host default.
-  uint32 timeout_ms = 4;
+  uint32 timeout_ms = 4 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
 }
 message SnapshotRef {
-  string name = 1;
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
   // Optional. When set, the snapshot named `name` must be the one this id was issued for.
-  string id = 2;
+  string id = 2 [(nestlet.field) = { internal: "set from the Snapshot handle when one is given" }];
 }
 message Fact {
   string property = 1;
   string value = 2;
 }
 message Snapshot {
+  option (nestlet.handle) = { kind: "snapshot" id_field: "id" name_field: "name" };
   string name = 1;
   string source_machine_id = 2;
   // The sealed generation the source was started from, empty for a fork or a restore.
@@ -503,14 +777,22 @@ message Snapshot {
 }
 message RestoreRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
-  string request_id = 1;
-  string snapshot = 2;
+  string request_id = 1 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
+  string snapshot = 2 [(nestlet.field) = { validate: { required: true } }];
   // Optional name of the new machine; unique among live machines.
-  string name = 3;
+  string name = 3 [(nestlet.field) = {}];
   // Bounds the boot of the restored machine. Zero selects the host default.
-  uint32 start_timeout_ms = 4;
+  uint32 start_timeout_ms = 4 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // Optional, as SnapshotRef.id.
-  string snapshot_id = 5;
+  string snapshot_id = 5 [(nestlet.field) = {
+    internal: "set from the Snapshot handle when one is given"
+  }];
 }
 message RestoreResult {
   Machine machine = 1;
@@ -523,11 +805,19 @@ message RestoreResult {
 }
 
 message SealRequest {
-  string machine_id = 1;
+  string machine_id = 1 [(nestlet.field) = {
+    internal: "bound by the machine handle the operation is called on"
+  }];
   // New generation ID. It must not exist yet.
-  string disk_id = 2;
-  uint32 timeout_ms = 3;
+  string disk_id = 2 [(nestlet.field) = { validate: { required: true } }];
+  uint32 timeout_ms = 3 [(nestlet.field) = {
+    unit: "ms"
+    default_value: "host default"
+    validate: { min: 1 max: 4294967295 }
+  }];
   // 1-128 bytes. A repeat with the same input returns the sealed disk without sealing again;
   // different input is ALREADY_EXISTS.
-  string request_id = 4;
+  string request_id = 4 [(nestlet.field) = {
+    internal: "generated by the SDK for every call and reused when the call is replayed"
+  }];
 }

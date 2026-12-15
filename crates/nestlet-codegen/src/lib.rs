@@ -1,0 +1,135 @@
+//! protoc plugin that renders the Nestlet API description (`api/`) as SDK source.
+//!
+//! The plugin reads a `CodeGeneratorRequest`, resolves the options of `nestlet/options.proto`
+//! with `prost-reflect` and renders the templates in `templates/`.
+
+mod model;
+
+use std::path::Path;
+
+use minijinja::Environment;
+use prost::Message;
+use prost_reflect::DescriptorPool;
+use prost_reflect::prost_types::compiler::{CodeGeneratorResponse, code_generator_response};
+
+const TEMPLATES: [(&str, &str); 6] = [
+    ("file.ts.j2", include_str!("../templates/file.ts.j2")),
+    (
+        "preamble.ts.j2",
+        include_str!("../templates/preamble.ts.j2"),
+    ),
+    (
+        "interface.ts.j2",
+        include_str!("../templates/interface.ts.j2"),
+    ),
+    ("handle.ts.j2", include_str!("../templates/handle.ts.j2")),
+    ("builder.ts.j2", include_str!("../templates/builder.ts.j2")),
+    (
+        "operations.ts.j2",
+        include_str!("../templates/operations.ts.j2"),
+    ),
+];
+
+/// protoc feature bit for proto3 `optional` fields, which the annotation vocabulary uses.
+const FEATURE_PROTO3_OPTIONAL: u64 = 1;
+
+/// A generated file: its path below the output directory and its content.
+pub type Output = (String, String);
+
+fn render(pool: &DescriptorPool, files: &[String]) -> Result<Vec<Output>, String> {
+    let mut env = Environment::new();
+    env.set_trim_blocks(true);
+    env.set_lstrip_blocks(true);
+    for (name, source) in TEMPLATES {
+        env.add_template(name, source).map_err(|e| e.to_string())?;
+    }
+    let template = env.get_template("file.ts.j2").map_err(|e| e.to_string())?;
+    files
+        .iter()
+        .map(|name| {
+            let file = pool
+                .get_file_by_name(name)
+                .ok_or_else(|| format!("{name} is not in the request"))?;
+            let content = template
+                .render(model::file(pool, &file)?)
+                .map_err(|e| format!("{name}: {e:#}"))?;
+            Ok((
+                name.strip_suffix(".proto").unwrap_or(name).to_owned() + ".ts",
+                content,
+            ))
+        })
+        .collect()
+}
+
+/// The parts of protoc's `CodeGeneratorRequest` the plugin needs. The files stay raw bytes
+/// because `prost_types` drops the extension fields that carry the `nestlet.*` options.
+#[derive(Message)]
+struct Request {
+    #[prost(string, repeated, tag = "1")]
+    file_to_generate: Vec<String>,
+    #[prost(bytes = "vec", repeated, tag = "15")]
+    proto_file: Vec<Vec<u8>>,
+}
+
+/// A `FileDescriptorSet` over raw file descriptors.
+#[derive(Message)]
+struct RawSet {
+    #[prost(bytes = "vec", repeated, tag = "1")]
+    file: Vec<Vec<u8>>,
+}
+
+/// Answers a protoc request; failures are reported in the response, as protoc expects.
+fn generate(request: Request) -> CodeGeneratorResponse {
+    let set = RawSet {
+        file: request.proto_file,
+    }
+    .encode_to_vec();
+    let outputs = DescriptorPool::decode(set.as_slice())
+        .map_err(|e| e.to_string())
+        .and_then(|pool| render(&pool, &request.file_to_generate));
+    let mut response = CodeGeneratorResponse {
+        supported_features: Some(FEATURE_PROTO3_OPTIONAL),
+        ..Default::default()
+    };
+    match outputs {
+        Ok(outputs) => {
+            response.file = outputs
+                .into_iter()
+                .map(|(name, content)| code_generator_response::File {
+                    name: Some(name),
+                    content: Some(content),
+                    ..Default::default()
+                })
+                .collect();
+        }
+        Err(e) => response.error = Some(e),
+    }
+    response
+}
+
+/// Regenerates from a descriptor set (`protoc --include_imports --descriptor_set_out`) and
+/// returns the files under `out_dir` that are missing or differ.
+pub fn check(descriptor_set: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+    let bytes =
+        std::fs::read(descriptor_set).map_err(|e| format!("{}: {e}", descriptor_set.display()))?;
+    let pool = DescriptorPool::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
+    // Imports are in the set so options resolve; only the API's own files are generated.
+    let files: Vec<String> = pool
+        .files()
+        .map(|f| f.name().to_owned())
+        .filter(|n| !n.starts_with("google/") && n != "nestlet/options.proto")
+        .collect();
+    let drifted = render(&pool, &files)?
+        .into_iter()
+        .filter(|(name, content)| {
+            std::fs::read_to_string(out_dir.join(name)).ok().as_ref() != Some(content)
+        })
+        .map(|(name, _)| name)
+        .collect();
+    Ok(drifted)
+}
+
+/// Decodes a request from stdin bytes and encodes the response.
+pub fn run_plugin(input: &[u8]) -> Result<Vec<u8>, prost::DecodeError> {
+    Ok(generate(Request::decode(input)?).encode_to_vec())
+}

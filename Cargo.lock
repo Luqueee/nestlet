@@ -601,6 +601,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "minijinja"
+version = "2.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a9f264d75233323f4b7d2f03aefe8a990690cdebfbfe26ea86bcbaec5e9ac990"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -640,6 +650,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "nestlet-codegen"
+version = "0.1.0"
+dependencies = [
+ "minijinja",
+ "prost",
+ "prost-reflect",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "nestlet-images"
 version = "0.1.0"
 dependencies = [
@@ -674,6 +695,7 @@ dependencies = [
  "nestlet-protocol",
  "nestlet-vmm",
  "prost",
+ "prost-reflect",
  "rustix",
  "rustls",
  "rustls-pki-types",
@@ -825,6 +847,17 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "prost-reflect"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b5edd582b62f5cde844716e66d92565d7faf7ab1445c8cebce6e00fba83ddb2"
+dependencies = [
+ "once_cell",
+ "prost",
+ "prost-types",
 ]
 
 [[package]]

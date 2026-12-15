@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+// Fixture API for the generator tests; it is not part of the Nestlet API.
+package nestlet.fixture.v1;
+
+import "nestlet/options.proto";
+
+message Widget {
+  option (nestlet.handle) = {
+    kind: "widget"
+    id_field: "id"
+    name_field: "name"
+  };
+  string id = 1;
+  string name = 2;
+  uint64 memory_mib = 3;
+  map<string, string> labels = 4;
+}
+
+message CreateWidgetRequest {
+  option (nestlet.builder) = {name: "widgets.builder"};
+  string name = 1 [(nestlet.field) = {
+    validate: {min: 1 max: 63 pattern: "[a-z][a-z0-9-]*" required: true}
+  }];
+  uint64 memory_mib = 2 [(nestlet.field) = {
+    setter: "memory"
+    unit: "MiB"
+    default_value: "256"
+    validate: {min: 64 max: 65536}
+  }];
+  bool gpu = 3 [(nestlet.field) = {requires: "gpu"}];
+  repeated string tags = 4;
+  string request_id = 5 [(nestlet.field) = {internal: "set by the transport"}];
+}
+
+message SnapshotWidgetRequest {
+  string id = 1;
+}
+
+message DeleteWidgetRequest {
+  string id = 1;
+}
+
+message DeleteWidgetResponse {}
+
+service Widgets {
+  rpc Create(CreateWidgetRequest) returns (Widget) {
+    option (nestlet.method) = {
+      operation: "create"
+      idempotent: true
+      reasons: ["INVALID_ARGUMENT", "ALREADY_EXISTS"]
+    };
+  }
+  rpc Snapshot(SnapshotWidgetRequest) returns (Widget) {
+    option (nestlet.method) = {operation: "snapshot" requires: "snapshots"};
+  }
+  rpc Delete(DeleteWidgetRequest) returns (DeleteWidgetResponse) {
+    option (nestlet.method) = {operation: "delete" idempotent: true};
+  }
+}

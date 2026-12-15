@@ -1,0 +1,14 @@
+[package]
+name = "nestlet-codegen"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+prost = "=0.13.5"
+prost-reflect = "=0.14.7"
+minijinja = { version = "=2.12.0", features = ["json"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

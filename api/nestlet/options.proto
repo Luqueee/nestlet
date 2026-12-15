@@ -25,7 +25,7 @@ message MethodOptions {
   bool idempotent = 2;
   // Capability of `NegotiateResponse` the host must advertise; empty when none is needed.
   string requires = 3;
-  // Reasons the call is documented to fail with (names of `Reason` values).
+  // gRPC status codes the call is documented to fail with, by name (e.g. "FAILED_PRECONDITION").
   repeated string reasons = 4;
 }
 

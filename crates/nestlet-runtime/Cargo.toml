@@ -28,5 +28,8 @@ rustix = { version = "=1.1.6", features = ["fs", "process"] }
 tempfile = "=3.27.0"
 tar = { version = "=0.4.46", default-features = false }
 
+[dev-dependencies]
+prost-reflect = "=0.14.7"
+
 [build-dependencies]
 tonic-build = "=0.12.3"

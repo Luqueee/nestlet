@@ -3,6 +3,7 @@ use std::{env, path::PathBuf};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=../../api/nestlet/v1/workspaces.proto");
     println!("cargo:rerun-if-changed=../../api/nestlet/v1/machines.proto");
+    println!("cargo:rerun-if-changed=../../api/nestlet/options.proto");
     println!("cargo:rerun-if-env-changed=PROTOC");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing Cargo OUT_DIR")?);
     tonic_build::configure()
@@ -13,7 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "../../api/nestlet/v1/workspaces.proto",
                 "../../api/nestlet/v1/machines.proto",
             ],
-            &["../../api/nestlet/v1"],
+            &["../../api"],
         )?;
     Ok(())
 }

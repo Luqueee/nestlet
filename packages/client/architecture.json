@@ -216,7 +216,16 @@
     "src/rpc/call.ts",
     "src/rpc/connection.ts"
   ],
-  "src/generated/machines_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"],
+  "src/generated/machines_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "src/generated/nestlet/options_pb.ts"
+  ],
+  "src/generated/nestlet/options_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt"
+  ],
   "src/model/images.ts": [],
   "src/machine/images.ts": [
     "src/model/images.ts",
