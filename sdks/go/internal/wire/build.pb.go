@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: build.proto
+// source: nestlet/machines/v1/build.proto
 
 package wire
 
@@ -63,11 +63,11 @@ func (x BuildEntryKind) String() string {
 }
 
 func (BuildEntryKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_build_proto_enumTypes[0].Descriptor()
+	return file_nestlet_machines_v1_build_proto_enumTypes[0].Descriptor()
 }
 
 func (BuildEntryKind) Type() protoreflect.EnumType {
-	return &file_build_proto_enumTypes[0]
+	return &file_nestlet_machines_v1_build_proto_enumTypes[0]
 }
 
 func (x BuildEntryKind) Number() protoreflect.EnumNumber {
@@ -76,7 +76,7 @@ func (x BuildEntryKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use BuildEntryKind.Descriptor instead.
 func (BuildEntryKind) EnumDescriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{0}
 }
 
 // One message of a build upload: the header first, then context entries, each file entry followed
@@ -95,7 +95,7 @@ type BuildImageRequest struct {
 
 func (x *BuildImageRequest) Reset() {
 	*x = BuildImageRequest{}
-	mi := &file_build_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -107,7 +107,7 @@ func (x *BuildImageRequest) String() string {
 func (*BuildImageRequest) ProtoMessage() {}
 
 func (x *BuildImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -120,7 +120,7 @@ func (x *BuildImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildImageRequest.ProtoReflect.Descriptor instead.
 func (*BuildImageRequest) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *BuildImageRequest) GetPart() isBuildImageRequest_Part {
@@ -213,7 +213,7 @@ type BuildHeader struct {
 
 func (x *BuildHeader) Reset() {
 	*x = BuildHeader{}
-	mi := &file_build_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -225,7 +225,7 @@ func (x *BuildHeader) String() string {
 func (*BuildHeader) ProtoMessage() {}
 
 func (x *BuildHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -238,7 +238,7 @@ func (x *BuildHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildHeader.ProtoReflect.Descriptor instead.
 func (*BuildHeader) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *BuildHeader) GetTag() string {
@@ -335,7 +335,7 @@ type BuildPlan struct {
 
 func (x *BuildPlan) Reset() {
 	*x = BuildPlan{}
-	mi := &file_build_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -347,7 +347,7 @@ func (x *BuildPlan) String() string {
 func (*BuildPlan) ProtoMessage() {}
 
 func (x *BuildPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -360,7 +360,7 @@ func (x *BuildPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildPlan.ProtoReflect.Descriptor instead.
 func (*BuildPlan) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *BuildPlan) GetBase() string {
@@ -404,7 +404,7 @@ type BuildStep struct {
 
 func (x *BuildStep) Reset() {
 	*x = BuildStep{}
-	mi := &file_build_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -416,7 +416,7 @@ func (x *BuildStep) String() string {
 func (*BuildStep) ProtoMessage() {}
 
 func (x *BuildStep) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -429,7 +429,7 @@ func (x *BuildStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildStep.ProtoReflect.Descriptor instead.
 func (*BuildStep) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *BuildStep) GetStep() isBuildStep_Step {
@@ -585,7 +585,7 @@ type BuildRun struct {
 
 func (x *BuildRun) Reset() {
 	*x = BuildRun{}
-	mi := &file_build_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -597,7 +597,7 @@ func (x *BuildRun) String() string {
 func (*BuildRun) ProtoMessage() {}
 
 func (x *BuildRun) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -610,7 +610,7 @@ func (x *BuildRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildRun.ProtoReflect.Descriptor instead.
 func (*BuildRun) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *BuildRun) GetForm() isBuildRun_Form {
@@ -667,7 +667,7 @@ type BuildExec struct {
 
 func (x *BuildExec) Reset() {
 	*x = BuildExec{}
-	mi := &file_build_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -679,7 +679,7 @@ func (x *BuildExec) String() string {
 func (*BuildExec) ProtoMessage() {}
 
 func (x *BuildExec) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -692,7 +692,7 @@ func (x *BuildExec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildExec.ProtoReflect.Descriptor instead.
 func (*BuildExec) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{5}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *BuildExec) GetArgv() []string {
@@ -715,7 +715,7 @@ type BuildCopy struct {
 
 func (x *BuildCopy) Reset() {
 	*x = BuildCopy{}
-	mi := &file_build_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -727,7 +727,7 @@ func (x *BuildCopy) String() string {
 func (*BuildCopy) ProtoMessage() {}
 
 func (x *BuildCopy) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -740,7 +740,7 @@ func (x *BuildCopy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildCopy.ProtoReflect.Descriptor instead.
 func (*BuildCopy) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{6}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *BuildCopy) GetSource() string {
@@ -768,7 +768,7 @@ type BuildVars struct {
 
 func (x *BuildVars) Reset() {
 	*x = BuildVars{}
-	mi := &file_build_proto_msgTypes[7]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -780,7 +780,7 @@ func (x *BuildVars) String() string {
 func (*BuildVars) ProtoMessage() {}
 
 func (x *BuildVars) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[7]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -793,7 +793,7 @@ func (x *BuildVars) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildVars.ProtoReflect.Descriptor instead.
 func (*BuildVars) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{7}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *BuildVars) GetVars() []*BuildVar {
@@ -816,7 +816,7 @@ type BuildVar struct {
 
 func (x *BuildVar) Reset() {
 	*x = BuildVar{}
-	mi := &file_build_proto_msgTypes[8]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -828,7 +828,7 @@ func (x *BuildVar) String() string {
 func (*BuildVar) ProtoMessage() {}
 
 func (x *BuildVar) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[8]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -841,7 +841,7 @@ func (x *BuildVar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildVar.ProtoReflect.Descriptor instead.
 func (*BuildVar) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{8}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *BuildVar) GetName() string {
@@ -880,7 +880,7 @@ type BuildEntry struct {
 
 func (x *BuildEntry) Reset() {
 	*x = BuildEntry{}
-	mi := &file_build_proto_msgTypes[9]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -892,7 +892,7 @@ func (x *BuildEntry) String() string {
 func (*BuildEntry) ProtoMessage() {}
 
 func (x *BuildEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[9]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -905,7 +905,7 @@ func (x *BuildEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEntry.ProtoReflect.Descriptor instead.
 func (*BuildEntry) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{9}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *BuildEntry) GetPath() string {
@@ -960,7 +960,7 @@ type BuildImageResponse struct {
 
 func (x *BuildImageResponse) Reset() {
 	*x = BuildImageResponse{}
-	mi := &file_build_proto_msgTypes[10]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -972,7 +972,7 @@ func (x *BuildImageResponse) String() string {
 func (*BuildImageResponse) ProtoMessage() {}
 
 func (x *BuildImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_build_proto_msgTypes[10]
+	mi := &file_nestlet_machines_v1_build_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -985,7 +985,7 @@ func (x *BuildImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildImageResponse.ProtoReflect.Descriptor instead.
 func (*BuildImageResponse) Descriptor() ([]byte, []int) {
-	return file_build_proto_rawDescGZIP(), []int{10}
+	return file_nestlet_machines_v1_build_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *BuildImageResponse) GetImage() *Image {
@@ -1016,11 +1016,11 @@ func (x *BuildImageResponse) GetTotalSteps() uint32 {
 	return 0
 }
 
-var File_build_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_build_proto protoreflect.FileDescriptor
 
-const file_build_proto_rawDesc = "" +
+const file_nestlet_machines_v1_build_proto_rawDesc = "" +
 	"\n" +
-	"\vbuild.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\vimage.proto\"\x86\x03\n" +
+	"\x1fnestlet/machines/v1/build.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\x1fnestlet/machines/v1/image.proto\"\x86\x03\n" +
 	"\x11BuildImageRequest\x12\x84\x01\n" +
 	"\x06header\x18\x01 \x01(\v2 .nestlet.machines.v1.BuildHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12\x81\x01\n" +
 	"\x05entry\x18\x02 \x01(\v2\x1f.nestlet.machines.v1.BuildEntryBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x05entry\x12^\n" +
@@ -1091,20 +1091,20 @@ const file_build_proto_rawDesc = "" +
 	"\x18BUILD_ENTRY_KIND_SYMLINK\x10\x03b\x06proto3"
 
 var (
-	file_build_proto_rawDescOnce sync.Once
-	file_build_proto_rawDescData []byte
+	file_nestlet_machines_v1_build_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_build_proto_rawDescData []byte
 )
 
-func file_build_proto_rawDescGZIP() []byte {
-	file_build_proto_rawDescOnce.Do(func() {
-		file_build_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_build_proto_rawDesc), len(file_build_proto_rawDesc)))
+func file_nestlet_machines_v1_build_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_build_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_build_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_build_proto_rawDesc), len(file_nestlet_machines_v1_build_proto_rawDesc)))
 	})
-	return file_build_proto_rawDescData
+	return file_nestlet_machines_v1_build_proto_rawDescData
 }
 
-var file_build_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_build_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
-var file_build_proto_goTypes = []any{
+var file_nestlet_machines_v1_build_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_nestlet_machines_v1_build_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
+var file_nestlet_machines_v1_build_proto_goTypes = []any{
 	(BuildEntryKind)(0),        // 0: nestlet.machines.v1.BuildEntryKind
 	(*BuildImageRequest)(nil),  // 1: nestlet.machines.v1.BuildImageRequest
 	(*BuildHeader)(nil),        // 2: nestlet.machines.v1.BuildHeader
@@ -1119,7 +1119,7 @@ var file_build_proto_goTypes = []any{
 	(*BuildImageResponse)(nil), // 11: nestlet.machines.v1.BuildImageResponse
 	(*Image)(nil),              // 12: nestlet.machines.v1.Image
 }
-var file_build_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_build_proto_depIdxs = []int32{
 	2,  // 0: nestlet.machines.v1.BuildImageRequest.header:type_name -> nestlet.machines.v1.BuildHeader
 	10, // 1: nestlet.machines.v1.BuildImageRequest.entry:type_name -> nestlet.machines.v1.BuildEntry
 	3,  // 2: nestlet.machines.v1.BuildHeader.plan:type_name -> nestlet.machines.v1.BuildPlan
@@ -1142,22 +1142,22 @@ var file_build_proto_depIdxs = []int32{
 	0,  // [0:15] is the sub-list for field type_name
 }
 
-func init() { file_build_proto_init() }
-func file_build_proto_init() {
-	if File_build_proto != nil {
+func init() { file_nestlet_machines_v1_build_proto_init() }
+func file_nestlet_machines_v1_build_proto_init() {
+	if File_nestlet_machines_v1_build_proto != nil {
 		return
 	}
-	file_image_proto_init()
-	file_build_proto_msgTypes[0].OneofWrappers = []any{
+	file_nestlet_machines_v1_image_proto_init()
+	file_nestlet_machines_v1_build_proto_msgTypes[0].OneofWrappers = []any{
 		(*BuildImageRequest_Header)(nil),
 		(*BuildImageRequest_Entry)(nil),
 		(*BuildImageRequest_Data)(nil),
 	}
-	file_build_proto_msgTypes[1].OneofWrappers = []any{
+	file_nestlet_machines_v1_build_proto_msgTypes[1].OneofWrappers = []any{
 		(*BuildHeader_Dockerfile)(nil),
 		(*BuildHeader_Plan)(nil),
 	}
-	file_build_proto_msgTypes[3].OneofWrappers = []any{
+	file_nestlet_machines_v1_build_proto_msgTypes[3].OneofWrappers = []any{
 		(*BuildStep_Run)(nil),
 		(*BuildStep_Copy)(nil),
 		(*BuildStep_Env)(nil),
@@ -1167,7 +1167,7 @@ func file_build_proto_init() {
 		(*BuildStep_Command)(nil),
 		(*BuildStep_Labels)(nil),
 	}
-	file_build_proto_msgTypes[4].OneofWrappers = []any{
+	file_nestlet_machines_v1_build_proto_msgTypes[4].OneofWrappers = []any{
 		(*BuildRun_Shell)(nil),
 		(*BuildRun_Exec)(nil),
 	}
@@ -1175,18 +1175,18 @@ func file_build_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_build_proto_rawDesc), len(file_build_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_build_proto_rawDesc), len(file_nestlet_machines_v1_build_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_build_proto_goTypes,
-		DependencyIndexes: file_build_proto_depIdxs,
-		EnumInfos:         file_build_proto_enumTypes,
-		MessageInfos:      file_build_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_build_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_build_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_build_proto_enumTypes,
+		MessageInfos:      file_nestlet_machines_v1_build_proto_msgTypes,
 	}.Build()
-	File_build_proto = out.File
-	file_build_proto_goTypes = nil
-	file_build_proto_depIdxs = nil
+	File_nestlet_machines_v1_build_proto = out.File
+	file_nestlet_machines_v1_build_proto_goTypes = nil
+	file_nestlet_machines_v1_build_proto_depIdxs = nil
 }

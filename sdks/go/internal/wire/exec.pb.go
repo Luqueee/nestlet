@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: exec.proto
+// source: nestlet/machines/v1/exec.proto
 
 package wire
 
@@ -41,7 +41,7 @@ type ExecMachineCommandRequest struct {
 
 func (x *ExecMachineCommandRequest) Reset() {
 	*x = ExecMachineCommandRequest{}
-	mi := &file_exec_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_exec_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -53,7 +53,7 @@ func (x *ExecMachineCommandRequest) String() string {
 func (*ExecMachineCommandRequest) ProtoMessage() {}
 
 func (x *ExecMachineCommandRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_exec_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_exec_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -66,7 +66,7 @@ func (x *ExecMachineCommandRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecMachineCommandRequest.ProtoReflect.Descriptor instead.
 func (*ExecMachineCommandRequest) Descriptor() ([]byte, []int) {
-	return file_exec_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_exec_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ExecMachineCommandRequest) GetMachineId() string {
@@ -126,7 +126,7 @@ type ExecMachineCommandResponse struct {
 
 func (x *ExecMachineCommandResponse) Reset() {
 	*x = ExecMachineCommandResponse{}
-	mi := &file_exec_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_exec_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -138,7 +138,7 @@ func (x *ExecMachineCommandResponse) String() string {
 func (*ExecMachineCommandResponse) ProtoMessage() {}
 
 func (x *ExecMachineCommandResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_exec_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_exec_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -151,7 +151,7 @@ func (x *ExecMachineCommandResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecMachineCommandResponse.ProtoReflect.Descriptor instead.
 func (*ExecMachineCommandResponse) Descriptor() ([]byte, []int) {
-	return file_exec_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_exec_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ExecMachineCommandResponse) GetOutcome() isExecMachineCommandResponse_Outcome {
@@ -225,12 +225,11 @@ func (*ExecMachineCommandResponse_Code) isExecMachineCommandResponse_Outcome() {
 
 func (*ExecMachineCommandResponse_Signal) isExecMachineCommandResponse_Outcome() {}
 
-var File_exec_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_exec_proto protoreflect.FileDescriptor
 
-const file_exec_proto_rawDesc = "" +
+const file_nestlet_machines_v1_exec_proto_rawDesc = "" +
 	"\n" +
-	"\n" +
-	"exec.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x8a\x03\n" +
+	"\x1enestlet/machines/v1/exec.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x8a\x03\n" +
 	"\x19ExecMachineCommandRequest\x12_\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\x12&\n" +
@@ -252,23 +251,23 @@ const file_exec_proto_rawDesc = "" +
 	"\aoutcomeb\x06proto3"
 
 var (
-	file_exec_proto_rawDescOnce sync.Once
-	file_exec_proto_rawDescData []byte
+	file_nestlet_machines_v1_exec_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_exec_proto_rawDescData []byte
 )
 
-func file_exec_proto_rawDescGZIP() []byte {
-	file_exec_proto_rawDescOnce.Do(func() {
-		file_exec_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_exec_proto_rawDesc), len(file_exec_proto_rawDesc)))
+func file_nestlet_machines_v1_exec_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_exec_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_exec_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_exec_proto_rawDesc), len(file_nestlet_machines_v1_exec_proto_rawDesc)))
 	})
-	return file_exec_proto_rawDescData
+	return file_nestlet_machines_v1_exec_proto_rawDescData
 }
 
-var file_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
-var file_exec_proto_goTypes = []any{
+var file_nestlet_machines_v1_exec_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_nestlet_machines_v1_exec_proto_goTypes = []any{
 	(*ExecMachineCommandRequest)(nil),  // 0: nestlet.machines.v1.ExecMachineCommandRequest
 	(*ExecMachineCommandResponse)(nil), // 1: nestlet.machines.v1.ExecMachineCommandResponse
 }
-var file_exec_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_exec_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
 	0, // [0:0] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
@@ -276,12 +275,12 @@ var file_exec_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_exec_proto_init() }
-func file_exec_proto_init() {
-	if File_exec_proto != nil {
+func init() { file_nestlet_machines_v1_exec_proto_init() }
+func file_nestlet_machines_v1_exec_proto_init() {
+	if File_nestlet_machines_v1_exec_proto != nil {
 		return
 	}
-	file_exec_proto_msgTypes[1].OneofWrappers = []any{
+	file_nestlet_machines_v1_exec_proto_msgTypes[1].OneofWrappers = []any{
 		(*ExecMachineCommandResponse_Code)(nil),
 		(*ExecMachineCommandResponse_Signal)(nil),
 	}
@@ -289,17 +288,17 @@ func file_exec_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_exec_proto_rawDesc), len(file_exec_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_exec_proto_rawDesc), len(file_nestlet_machines_v1_exec_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_exec_proto_goTypes,
-		DependencyIndexes: file_exec_proto_depIdxs,
-		MessageInfos:      file_exec_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_exec_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_exec_proto_depIdxs,
+		MessageInfos:      file_nestlet_machines_v1_exec_proto_msgTypes,
 	}.Build()
-	File_exec_proto = out.File
-	file_exec_proto_goTypes = nil
-	file_exec_proto_depIdxs = nil
+	File_nestlet_machines_v1_exec_proto = out.File
+	file_nestlet_machines_v1_exec_proto_goTypes = nil
+	file_nestlet_machines_v1_exec_proto_depIdxs = nil
 }

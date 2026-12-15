@@ -15,8 +15,8 @@ check=0
 [[ ${1:-} == --check ]] && check=1
 [[ -n ${NESTLET_GO_BIN:-} ]] && PATH=$NESTLET_GO_BIN:$PATH
 protoc=${PROTOC:-protoc}
-# workspaces.proto is the lease service, which has no SDK surface here.
-files=$(cd "$api/nestlet/v1" && ls ./*.proto | sed 's|^\./||' | grep -v '^workspaces.proto$')
+# nestlet/host/v1 is the lease service, which has no SDK surface here.
+files=$(cd "$api" && ls nestlet/machines/v1/*.proto)
 
 codegen=${NESTLET_CODEGEN:-}
 if [[ -z $codegen ]]; then
@@ -26,7 +26,7 @@ fi
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-include=(-I "$api/nestlet/v1" -I "$api")
+include=(-I "$api")
 
 # Wire bindings. Every file of the package lands in one Go package; the options of the
 # description (package nestlet) in their own.

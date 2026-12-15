@@ -4,7 +4,7 @@ package nestlet.machines.v1;
 import "google/protobuf/timestamp.proto";
 import "google/api/field_info.proto";
 import "nestlet/options.proto";
-import "machine.proto";
+import "nestlet/machines/v1/machine.proto";
 
 // Captures a running machine's disk and memory as a named snapshot.
 message CreateSnapshotRequest {

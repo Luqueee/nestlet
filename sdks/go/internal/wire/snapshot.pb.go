@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: snapshot.proto
+// source: nestlet/machines/v1/snapshot.proto
 
 package wire
 
@@ -41,7 +41,7 @@ type CreateSnapshotRequest struct {
 
 func (x *CreateSnapshotRequest) Reset() {
 	*x = CreateSnapshotRequest{}
-	mi := &file_snapshot_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -53,7 +53,7 @@ func (x *CreateSnapshotRequest) String() string {
 func (*CreateSnapshotRequest) ProtoMessage() {}
 
 func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -66,7 +66,7 @@ func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*CreateSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *CreateSnapshotRequest) GetRequestId() string {
@@ -110,7 +110,7 @@ type GetSnapshotRequest struct {
 
 func (x *GetSnapshotRequest) Reset() {
 	*x = GetSnapshotRequest{}
-	mi := &file_snapshot_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -122,7 +122,7 @@ func (x *GetSnapshotRequest) String() string {
 func (*GetSnapshotRequest) ProtoMessage() {}
 
 func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -135,7 +135,7 @@ func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*GetSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetSnapshotRequest) GetName() string {
@@ -165,7 +165,7 @@ type DeleteSnapshotRequest struct {
 
 func (x *DeleteSnapshotRequest) Reset() {
 	*x = DeleteSnapshotRequest{}
-	mi := &file_snapshot_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -177,7 +177,7 @@ func (x *DeleteSnapshotRequest) String() string {
 func (*DeleteSnapshotRequest) ProtoMessage() {}
 
 func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -190,7 +190,7 @@ func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DeleteSnapshotRequest) GetName() string {
@@ -220,7 +220,7 @@ type Fact struct {
 
 func (x *Fact) Reset() {
 	*x = Fact{}
-	mi := &file_snapshot_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -232,7 +232,7 @@ func (x *Fact) String() string {
 func (*Fact) ProtoMessage() {}
 
 func (x *Fact) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -245,7 +245,7 @@ func (x *Fact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fact.ProtoReflect.Descriptor instead.
 func (*Fact) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Fact) GetProperty() string {
@@ -289,7 +289,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_snapshot_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -301,7 +301,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -314,7 +314,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Snapshot) GetName() string {
@@ -399,7 +399,7 @@ type RestoreSnapshotRequest struct {
 
 func (x *RestoreSnapshotRequest) Reset() {
 	*x = RestoreSnapshotRequest{}
-	mi := &file_snapshot_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -411,7 +411,7 @@ func (x *RestoreSnapshotRequest) String() string {
 func (*RestoreSnapshotRequest) ProtoMessage() {}
 
 func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -424,7 +424,7 @@ func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{5}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *RestoreSnapshotRequest) GetRequestId() string {
@@ -479,7 +479,7 @@ type RestoreSnapshotResponse struct {
 
 func (x *RestoreSnapshotResponse) Reset() {
 	*x = RestoreSnapshotResponse{}
-	mi := &file_snapshot_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -491,7 +491,7 @@ func (x *RestoreSnapshotResponse) String() string {
 func (*RestoreSnapshotResponse) ProtoMessage() {}
 
 func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -504,7 +504,7 @@ func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{6}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RestoreSnapshotResponse) GetMachine() *Machine {
@@ -528,11 +528,11 @@ func (x *RestoreSnapshotResponse) GetSharedIdentity() []string {
 	return nil
 }
 
-var File_snapshot_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_snapshot_proto protoreflect.FileDescriptor
 
-const file_snapshot_proto_rawDesc = "" +
+const file_nestlet_machines_v1_snapshot_proto_rawDesc = "" +
 	"\n" +
-	"\x0esnapshot.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x15nestlet/options.proto\x1a\rmachine.proto\"\xea\x02\n" +
+	"\"nestlet/machines/v1/snapshot.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1bgoogle/api/field_info.proto\x1a\x15nestlet/options.proto\x1a!nestlet/machines/v1/machine.proto\"\xea\x02\n" +
 	"\x15CreateSnapshotRequest\x12{\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tB\\\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuid\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\x12\\\n" +
@@ -579,19 +579,19 @@ const file_snapshot_proto_rawDesc = "" +
 	"\rRestoreReportb\x06proto3"
 
 var (
-	file_snapshot_proto_rawDescOnce sync.Once
-	file_snapshot_proto_rawDescData []byte
+	file_nestlet_machines_v1_snapshot_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_snapshot_proto_rawDescData []byte
 )
 
-func file_snapshot_proto_rawDescGZIP() []byte {
-	file_snapshot_proto_rawDescOnce.Do(func() {
-		file_snapshot_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_snapshot_proto_rawDesc), len(file_snapshot_proto_rawDesc)))
+func file_nestlet_machines_v1_snapshot_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_snapshot_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_snapshot_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_snapshot_proto_rawDesc), len(file_nestlet_machines_v1_snapshot_proto_rawDesc)))
 	})
-	return file_snapshot_proto_rawDescData
+	return file_nestlet_machines_v1_snapshot_proto_rawDescData
 }
 
-var file_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
-var file_snapshot_proto_goTypes = []any{
+var file_nestlet_machines_v1_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_nestlet_machines_v1_snapshot_proto_goTypes = []any{
 	(*CreateSnapshotRequest)(nil),   // 0: nestlet.machines.v1.CreateSnapshotRequest
 	(*GetSnapshotRequest)(nil),      // 1: nestlet.machines.v1.GetSnapshotRequest
 	(*DeleteSnapshotRequest)(nil),   // 2: nestlet.machines.v1.DeleteSnapshotRequest
@@ -602,7 +602,7 @@ var file_snapshot_proto_goTypes = []any{
 	(*timestamppb.Timestamp)(nil),   // 7: google.protobuf.Timestamp
 	(*Machine)(nil),                 // 8: nestlet.machines.v1.Machine
 }
-var file_snapshot_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_snapshot_proto_depIdxs = []int32{
 	7, // 0: nestlet.machines.v1.Snapshot.create_time:type_name -> google.protobuf.Timestamp
 	3, // 1: nestlet.machines.v1.Snapshot.compatibility:type_name -> nestlet.machines.v1.Fact
 	8, // 2: nestlet.machines.v1.RestoreSnapshotResponse.machine:type_name -> nestlet.machines.v1.Machine
@@ -613,27 +613,27 @@ var file_snapshot_proto_depIdxs = []int32{
 	0, // [0:3] is the sub-list for field type_name
 }
 
-func init() { file_snapshot_proto_init() }
-func file_snapshot_proto_init() {
-	if File_snapshot_proto != nil {
+func init() { file_nestlet_machines_v1_snapshot_proto_init() }
+func file_nestlet_machines_v1_snapshot_proto_init() {
+	if File_nestlet_machines_v1_snapshot_proto != nil {
 		return
 	}
-	file_machine_proto_init()
+	file_nestlet_machines_v1_machine_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_snapshot_proto_rawDesc), len(file_snapshot_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_snapshot_proto_rawDesc), len(file_nestlet_machines_v1_snapshot_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_snapshot_proto_goTypes,
-		DependencyIndexes: file_snapshot_proto_depIdxs,
-		MessageInfos:      file_snapshot_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_snapshot_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_snapshot_proto_depIdxs,
+		MessageInfos:      file_nestlet_machines_v1_snapshot_proto_msgTypes,
 	}.Build()
-	File_snapshot_proto = out.File
-	file_snapshot_proto_goTypes = nil
-	file_snapshot_proto_depIdxs = nil
+	File_nestlet_machines_v1_snapshot_proto = out.File
+	file_nestlet_machines_v1_snapshot_proto_goTypes = nil
+	file_nestlet_machines_v1_snapshot_proto_depIdxs = nil
 }

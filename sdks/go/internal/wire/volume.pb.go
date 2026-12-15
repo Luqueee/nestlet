@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: volume.proto
+// source: nestlet/machines/v1/volume.proto
 
 package wire
 
@@ -35,7 +35,7 @@ type CreateVolumeRequest struct {
 
 func (x *CreateVolumeRequest) Reset() {
 	*x = CreateVolumeRequest{}
-	mi := &file_volume_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -47,7 +47,7 @@ func (x *CreateVolumeRequest) String() string {
 func (*CreateVolumeRequest) ProtoMessage() {}
 
 func (x *CreateVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -60,7 +60,7 @@ func (x *CreateVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateVolumeRequest.ProtoReflect.Descriptor instead.
 func (*CreateVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *CreateVolumeRequest) GetName() string {
@@ -91,7 +91,7 @@ type GetVolumeRequest struct {
 
 func (x *GetVolumeRequest) Reset() {
 	*x = GetVolumeRequest{}
-	mi := &file_volume_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -103,7 +103,7 @@ func (x *GetVolumeRequest) String() string {
 func (*GetVolumeRequest) ProtoMessage() {}
 
 func (x *GetVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -116,7 +116,7 @@ func (x *GetVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetVolumeRequest.ProtoReflect.Descriptor instead.
 func (*GetVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetVolumeRequest) GetName() string {
@@ -147,7 +147,7 @@ type DeleteVolumeRequest struct {
 
 func (x *DeleteVolumeRequest) Reset() {
 	*x = DeleteVolumeRequest{}
-	mi := &file_volume_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -159,7 +159,7 @@ func (x *DeleteVolumeRequest) String() string {
 func (*DeleteVolumeRequest) ProtoMessage() {}
 
 func (x *DeleteVolumeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -172,7 +172,7 @@ func (x *DeleteVolumeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteVolumeRequest.ProtoReflect.Descriptor instead.
 func (*DeleteVolumeRequest) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *DeleteVolumeRequest) GetName() string {
@@ -206,7 +206,7 @@ type Volume struct {
 
 func (x *Volume) Reset() {
 	*x = Volume{}
-	mi := &file_volume_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -218,7 +218,7 @@ func (x *Volume) String() string {
 func (*Volume) ProtoMessage() {}
 
 func (x *Volume) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -231,7 +231,7 @@ func (x *Volume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Volume.ProtoReflect.Descriptor instead.
 func (*Volume) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Volume) GetName() string {
@@ -277,7 +277,7 @@ type Mount struct {
 
 func (x *Mount) Reset() {
 	*x = Mount{}
-	mi := &file_volume_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -289,7 +289,7 @@ func (x *Mount) String() string {
 func (*Mount) ProtoMessage() {}
 
 func (x *Mount) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_volume_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -302,7 +302,7 @@ func (x *Mount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Mount.ProtoReflect.Descriptor instead.
 func (*Mount) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Mount) GetVolume() string {
@@ -326,11 +326,11 @@ func (x *Mount) GetPath() string {
 	return ""
 }
 
-var File_volume_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_volume_proto protoreflect.FileDescriptor
 
-const file_volume_proto_rawDesc = "" +
+const file_nestlet_machines_v1_volume_proto_rawDesc = "" +
 	"\n" +
-	"\fvolume.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xd1\x01\n" +
+	" nestlet/machines/v1/volume.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xd1\x01\n" +
 	"\x13CreateVolumeRequest\x12}\n" +
 	"\x04name\x18\x01 \x01(\tBi\xa2\xb5\x18e*]\x1a [A-Za-z0-9_][A-Za-z0-9_.-]{0,63} \x0127must be 1-64 of [A-Za-z0-9_.-], not starting with a dotR\x04nameR\x04name\x12;\n" +
 	"\n" +
@@ -355,26 +355,26 @@ const file_volume_proto_rawDesc = "" +
 	"\fMachineMountb\x06proto3"
 
 var (
-	file_volume_proto_rawDescOnce sync.Once
-	file_volume_proto_rawDescData []byte
+	file_nestlet_machines_v1_volume_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_volume_proto_rawDescData []byte
 )
 
-func file_volume_proto_rawDescGZIP() []byte {
-	file_volume_proto_rawDescOnce.Do(func() {
-		file_volume_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_volume_proto_rawDesc), len(file_volume_proto_rawDesc)))
+func file_nestlet_machines_v1_volume_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_volume_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_volume_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_volume_proto_rawDesc), len(file_nestlet_machines_v1_volume_proto_rawDesc)))
 	})
-	return file_volume_proto_rawDescData
+	return file_nestlet_machines_v1_volume_proto_rawDescData
 }
 
-var file_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
-var file_volume_proto_goTypes = []any{
+var file_nestlet_machines_v1_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_nestlet_machines_v1_volume_proto_goTypes = []any{
 	(*CreateVolumeRequest)(nil), // 0: nestlet.machines.v1.CreateVolumeRequest
 	(*GetVolumeRequest)(nil),    // 1: nestlet.machines.v1.GetVolumeRequest
 	(*DeleteVolumeRequest)(nil), // 2: nestlet.machines.v1.DeleteVolumeRequest
 	(*Volume)(nil),              // 3: nestlet.machines.v1.Volume
 	(*Mount)(nil),               // 4: nestlet.machines.v1.Mount
 }
-var file_volume_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_volume_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
 	0, // [0:0] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
@@ -382,26 +382,26 @@ var file_volume_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_volume_proto_init() }
-func file_volume_proto_init() {
-	if File_volume_proto != nil {
+func init() { file_nestlet_machines_v1_volume_proto_init() }
+func file_nestlet_machines_v1_volume_proto_init() {
+	if File_nestlet_machines_v1_volume_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_volume_proto_rawDesc), len(file_volume_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_volume_proto_rawDesc), len(file_nestlet_machines_v1_volume_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_volume_proto_goTypes,
-		DependencyIndexes: file_volume_proto_depIdxs,
-		MessageInfos:      file_volume_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_volume_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_volume_proto_depIdxs,
+		MessageInfos:      file_nestlet_machines_v1_volume_proto_msgTypes,
 	}.Build()
-	File_volume_proto = out.File
-	file_volume_proto_goTypes = nil
-	file_volume_proto_depIdxs = nil
+	File_nestlet_machines_v1_volume_proto = out.File
+	file_nestlet_machines_v1_volume_proto_goTypes = nil
+	file_nestlet_machines_v1_volume_proto_depIdxs = nil
 }

@@ -59,7 +59,7 @@ const host = spawn(env('NESTLET_HOST_BIN'), [path.join(work, 'host.json')], {
 });
 for (let i = 0; i < 200 && !fs.existsSync(config.socket); i++) await sleep(100);
 
-const definition = loader.loadSync('machines.proto', {
+const definition = loader.loadSync('nestlet/machines/v1/machines.proto', {
   includeDirs: [path.resolve(env('NESTLET_PROTO_DIR'))],
   keepCase: true, longs: String, enums: String, defaults: true, oneofs: true,
 });

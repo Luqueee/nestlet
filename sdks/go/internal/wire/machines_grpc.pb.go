@@ -2,7 +2,7 @@
 // versions:
 // - protoc-gen-go-grpc v1.5.1
 // - protoc             v7.36.2
-// source: machines.proto
+// source: nestlet/machines/v1/machines.proto
 
 package wire
 
@@ -1368,5 +1368,5 @@ var MachinesService_ServiceDesc = grpc.ServiceDesc{
 			ClientStreams: true,
 		},
 	},
-	Metadata: "machines.proto",
+	Metadata: "nestlet/machines/v1/machines.proto",
 }

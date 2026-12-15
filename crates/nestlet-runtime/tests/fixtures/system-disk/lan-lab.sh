@@ -10,7 +10,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../../.." && pwd)
 export NESTLET_CLIENT_PACKAGE=${NESTLET_CLIENT_PACKAGE:-$root/sdks/typescript/package.json}
-export NESTLET_PROTO_DIR=${NESTLET_PROTO_DIR:-$root/api/nestlet/v1}
+export NESTLET_PROTO_DIR=${NESTLET_PROTO_DIR:-$root/api}
 shim=$(mktemp -d "${TMPDIR:-/tmp}/lan-lab-shim.XXXXXX")
 trap 'rm -rf "$shim"' EXIT
 printf '#define _GNU_SOURCE\n#include <grp.h>\nint setgroups(size_t n, const gid_t *l) { return 0; }\n' > "$shim/s.c"

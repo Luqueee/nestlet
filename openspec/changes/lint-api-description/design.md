@@ -88,5 +88,5 @@ Rollback: remove the CI step; the files and generated output are unaffected.
 
 ## Open Questions
 
-- Move the files to `api/nestlet/machines/v1/` (satisfies `PACKAGE_DIRECTORY_MATCH`) or keep `api/nestlet/v1/` and turn the rule off?
+- Resolved (task 4.5): the files moved to `api/nestlet/machines/v1/` and `api/nestlet/host/v1/`, and `PACKAGE_DIRECTORY_MATCH` and `DIRECTORY_SAME_PACKAGE` are on.
 - Should `control_v3.proto` be linted too, with its own breaking-change policy?

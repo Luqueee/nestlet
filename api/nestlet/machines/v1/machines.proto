@@ -2,15 +2,15 @@ syntax = "proto3";
 package nestlet.machines.v1;
 
 import "nestlet/method.proto";
-import "build.proto";
-import "capabilities.proto";
-import "exec.proto";
-import "files.proto";
-import "image.proto";
-import "machine.proto";
-import "snapshot.proto";
-import "system_disk.proto";
-import "volume.proto";
+import "nestlet/machines/v1/build.proto";
+import "nestlet/machines/v1/capabilities.proto";
+import "nestlet/machines/v1/exec.proto";
+import "nestlet/machines/v1/files.proto";
+import "nestlet/machines/v1/image.proto";
+import "nestlet/machines/v1/machine.proto";
+import "nestlet/machines/v1/snapshot.proto";
+import "nestlet/machines/v1/system_disk.proto";
+import "nestlet/machines/v1/volume.proto";
 
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.

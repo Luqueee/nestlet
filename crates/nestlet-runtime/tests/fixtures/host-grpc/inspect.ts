@@ -4,12 +4,12 @@ import { connect as connectSocket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const [, , socket, workspaceId] = process.argv;
-const protoDir = fileURLToPath(new URL('../../../../../api/nestlet/v1/', import.meta.url));
+const protoDir = fileURLToPath(new URL('../../../../../api/', import.meta.url));
 const descriptor = process.env.PROTOC ?? 'protoc';
 
 function transcode(mode: string, type: string, input: Buffer): Buffer {
   const result = Bun.spawnSync({
-    cmd: [descriptor, `-I${protoDir}`, `--${mode}=nestlet.host.v1.${type}`, 'workspaces.proto'],
+    cmd: [descriptor, `-I${protoDir}`, `--${mode}=nestlet.host.v1.${type}`, 'nestlet/host/v1/workspaces.proto'],
     stdin: input,
   });
   assert.equal(result.exitCode, 0, result.stderr.toString());

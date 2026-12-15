@@ -26,22 +26,22 @@ run 'reasons check fixtures' bash scripts/test-check-api-reasons.sh
 # messages, which puts machines.proto and machine.proto over the 250-line ceiling (task 1.2). Drop
 # a file from this list once it is formatted; a new file is checked from the start.
 format_pending=(
-  api/nestlet/v1/build.proto api/nestlet/v1/capabilities.proto api/nestlet/v1/errors.proto
-  api/nestlet/v1/files.proto api/nestlet/v1/image.proto api/nestlet/v1/machine.proto
-  api/nestlet/v1/machines.proto api/nestlet/v1/network.proto api/nestlet/v1/snapshot.proto
-  api/nestlet/v1/system_disk.proto api/nestlet/v1/volume.proto
+  api/nestlet/machines/v1/build.proto api/nestlet/machines/v1/capabilities.proto
+  api/nestlet/machines/v1/errors.proto api/nestlet/machines/v1/files.proto
+  api/nestlet/machines/v1/image.proto api/nestlet/machines/v1/machine.proto
+  api/nestlet/machines/v1/machines.proto api/nestlet/machines/v1/network.proto
+  api/nestlet/machines/v1/snapshot.proto api/nestlet/machines/v1/system_disk.proto
+  api/nestlet/machines/v1/volume.proto
 )
 format_args=()
 for file in "${format_pending[@]}"; do format_args+=(--exclude-path "$file"); done
 run 'buf format' buf format --diff --exit-code "${format_args[@]}"
 run 'buf lint' buf lint
 
-# Same proto roots as protoc: domain files import each other by bare name.
+# Same proto root as protoc (`-I api`): every import is a path from api/.
 step='api-linter'; echo "==> $step"
-domain=$(cd api/nestlet/v1 && ls ./*.proto | sed 's|^\./||')
-# shellcheck disable=SC2086
-(cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . -I nestlet/v1 \
-  nestlet/*.proto $domain) > /tmp/check-api-linter.$$ 2>&1 || {
+(cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . \
+  nestlet/*.proto nestlet/*/v1/*.proto) > /tmp/check-api-linter.$$ 2>&1 || {
   grep -v 'problems: \[\]$' /tmp/check-api-linter.$$ | grep -v '^- file_path:' >&2 || cat /tmp/check-api-linter.$$ >&2
   rm -f /tmp/check-api-linter.$$; exit 1
 }
@@ -53,8 +53,19 @@ else
   step='buf breaking'; echo "==> $step"
   base=${API_BASE:-origin/main}
   git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "Unknown revision $base for buf breaking (fetch it, or set API_BASE)" >&2; exit 1; }
+  against=".git#ref=$base"
+  # shortcut: a base from before the move to nestlet/{machines,host}/v1 was two buf modules,
+  # which buf cannot compare with one; its image is built with protoc the way it was compiled.
+  # Delete this branch once origin/main has the new layout.
+  if git cat-file -e "$base:api/nestlet/v1/machine.proto" 2>/dev/null; then
+    old=$(mktemp -d); trap 'rm -rf "$old"' EXIT
+    git archive "$base" api | tar -x -C "$old"
+    (cd "$old/api" && "${PROTOC:-protoc}" -I . -I nestlet/v1 --include_imports --include_source_info \
+      -o "$old/base.binpb" $(cd nestlet/v1 && ls ./*.proto | sed 's|^\./||') nestlet/*.proto)
+    against="$old/base.binpb"
+  fi
   # The base may predate buf.yaml, so the config is given for both sides.
-  if ! buf breaking --against ".git#ref=$base" --against-config buf.yaml; then
+  if ! buf breaking --against "$against" --against-config buf.yaml; then
     ack=$(git log --format=%B "$base..HEAD" | grep -E '^Breaking-API: .+' || true)
     if [[ -z $ack ]]; then
       echo "Breaking changes against $base. A deliberate break is acknowledged by a commit trailer 'Breaking-API: <reason>' in $base..HEAD (api/README.md)." >&2

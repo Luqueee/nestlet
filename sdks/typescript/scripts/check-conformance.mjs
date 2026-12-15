@@ -47,9 +47,11 @@ export function specScenarios() {
 
 /** The names the API description defines: operations, capabilities and error reasons. */
 export function apiVocabulary() {
-  const protos = join(root, 'api', 'nestlet', 'v1');
-  const read = (/** @type {string} */ name) => readFileSync(join(protos, name), 'utf8');
-  const all = filesUnder(protos, (name) => name.endsWith('.proto'))
+  const protos = join(root, 'api', 'nestlet');
+  const read = (/** @type {string} */ name) =>
+    readFileSync(join(protos, 'machines', 'v1', name), 'utf8');
+  const all = ['machines', 'host']
+    .flatMap((p) => filesUnder(join(protos, p, 'v1'), (name) => name.endsWith('.proto')))
     .map((file) => readFileSync(file, 'utf8'))
     .join('\n');
   const operations = new Set([...all.matchAll(/operation: "([A-Za-z.]+)"/g)].map((m) => m[1]));

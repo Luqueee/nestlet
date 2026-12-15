@@ -1,6 +1,6 @@
 # Conformance evidence
 
-Which test proves each capability that `MachinesService.NegotiateCapabilities` advertises (`api/nestlet/v1/machines.proto`). This file maps capabilities to tests. It records no results, and nothing in it was run when it was written: for what actually ran, see the evidence tables in [the runtime guide](README.md) and [macOS guests](../macos/README.md).
+Which test proves each capability that `MachinesService.NegotiateCapabilities` advertises (`api/nestlet/machines/v1/machines.proto`). This file maps capabilities to tests. It records no results, and nothing in it was run when it was written: for what actually ran, see the evidence tables in [the runtime guide](README.md) and [macOS guests](../macos/README.md).
 
 Levels:
 

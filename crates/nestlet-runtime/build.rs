@@ -4,12 +4,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=../../api");
     println!("cargo:rerun-if-env-changed=PROTOC");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing Cargo OUT_DIR")?);
-    // Every file of the package is compiled; the files import each other by bare name.
+    // Every file of every package is compiled; imports are paths from `api/`.
     let mut files = Vec::new();
-    for entry in fs::read_dir("../../api/nestlet/v1")? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|e| e == "proto") {
-            files.push(path);
+    for package in ["machines", "host"] {
+        for entry in fs::read_dir(format!("../../api/nestlet/{package}/v1"))? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "proto") {
+                files.push(path);
+            }
         }
     }
     files.sort();
@@ -19,6 +21,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tonic_build::configure()
         .build_client(false)
         .file_descriptor_set_path(out.join("nestlet.host.v1.bin"))
-        .compile_protos(&files, &["../../api/nestlet/v1", "../../api"])?;
+        .compile_protos(&files, &["../../api"])?;
     Ok(())
 }
