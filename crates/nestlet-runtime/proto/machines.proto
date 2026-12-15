@@ -31,7 +31,7 @@ service Machines {
   rpc Destroy(MachineRef) returns (Machine);
   // Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
   // are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
-  // machine started without network or volumes can restart (FAILED_PRECONDITION otherwise).
+  // machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
   // A failed boot leaves the machine STOPPED with its disks, ready for another try.
   rpc Restart(RestartRequest) returns (Machine);
   // Cold boots a new machine from a consistent view of a running machine's disk. Never copies

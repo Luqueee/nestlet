@@ -133,7 +133,7 @@ test(
       const running = qemus.count();
       await assert.rejects(
         source.fork({ name: 'doomed', network: Network.bridge('nst-missing0').dhcp() }),
-        { kind: 'internal' },
+        { kind: 'network-unavailable' },
       );
       assert.equal(qemus.count(), running, 'a QEMU process outlived the failed fork');
       // The source still works, and neither the name nor a place under the limit stayed reserved.

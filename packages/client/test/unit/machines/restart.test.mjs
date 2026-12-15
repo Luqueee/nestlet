@@ -38,17 +38,21 @@ await test('restart boots a stopped machine again with the same id and name', as
   }
 });
 
-await test('a machine that had a network or a volume cannot restart', async () => {
+await test('a machine that had a volume cannot restart', async () => {
   const host = await fakeHost(lifecycleHandlers());
   try {
+    const mounted = await host.client.machines.builder().system('b').mount('data', '/data').start();
+    await mounted.stop();
+    await assert.rejects(mounted.restart(), kind('restart-unsupported'));
+    assert.equal(mounted.state, 'stopped');
     const net = await host.client.machines
       .builder()
       .system('b')
       .network(Network.bridge('br0').dhcp())
       .start();
     await net.stop();
-    await assert.rejects(net.restart(), kind('restart-unsupported'));
-    assert.equal(net.state, 'stopped');
+    await net.restart();
+    assert.equal(net.state, 'running');
     await assert.rejects(
       host.client.machines
         .builder()

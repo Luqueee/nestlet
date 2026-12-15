@@ -12,7 +12,7 @@ import {
   WorkspaceState,
   WorkspaceStatusSchema,
 } from '../../dist/generated/workspaces_pb.js';
-import { MachineState } from '../../dist/generated/machines_pb.js';
+import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, kind, stored, wire } from '../support/machines-host.mjs';
 
 const inspect = {
@@ -237,5 +237,70 @@ await test('a changed request under a reused id is already-exists and never retr
     );
   } finally {
     await host.close();
+  }
+});
+
+/** Serves only `Negotiate`, under the given service name, answering with `reply`. */
+async function negotiateOnly(/** @type {string} */ service, /** @type {object} */ reply) {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-version-'));
+  const socket = join(directory, 'host.sock');
+  const server = new Server();
+  const { input, output } = Machines.method.negotiate;
+  server.addService(
+    {
+      Negotiate: {
+        path: `/${service}/Negotiate`,
+        requestStream: false,
+        responseStream: false,
+        requestSerialize: (/** @type {object} */ v) => Buffer.from(toBinary(input, v)),
+        requestDeserialize: (/** @type {Buffer} */ b) => fromBinary(input, b),
+        responseSerialize: (/** @type {object} */ v) => Buffer.from(toBinary(output, v)),
+        responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(output, b),
+      },
+    },
+    {
+      Negotiate: (_call, callback) => {
+        callback(null, create(output, reply));
+      },
+    },
+  );
+  await new Promise((resolve, reject) =>
+    server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
+      error ? reject(error) : resolve(undefined),
+    ),
+  );
+  return {
+    client: createNestletClient({ socketPath: socket }),
+    async close() {
+      await this.client.close();
+      server.forceShutdown();
+      await rm(directory, { recursive: true, force: true });
+    },
+  };
+}
+
+await test('a peer serving only another contract version is an unsupported host', async () => {
+  const peer = await negotiateOnly('nestlet.host.v2.Machines', {
+    systemDisks: true,
+  });
+  try {
+    await assert.rejects(peer.client.machines.negotiate(), UnsupportedHostError);
+    await assert.rejects(peer.client.machines.openDisk('base'), UnsupportedHostError);
+  } finally {
+    await peer.close();
+  }
+});
+
+await test('a capability the peer advertises but does not implement is an unsupported host', async () => {
+  const peer = await negotiateOnly(Machines.typeName, {
+    systemDisks: true,
+    volumes: true,
+  });
+  try {
+    assert.equal((await peer.client.machines.negotiate()).volumes, true);
+    await assert.rejects(peer.client.machines.createVolume('v', 1), UnsupportedHostError);
+    await assert.rejects(peer.client.machines.openDisk('base'), UnsupportedHostError);
+  } finally {
+    await peer.close();
   }
 });

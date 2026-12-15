@@ -642,7 +642,12 @@ impl ImageCatalog {
         for entry in fs::read_dir(self.root.join("layouts"))? {
             let name = entry?.file_name().to_string_lossy().into_owned();
             if let Some(hex) = name.strip_suffix(".json") {
-                images.push(self.info(&self.meta(hex)?, &tags));
+                match self.meta(hex) {
+                    Ok(meta) => images.push(self.info(&meta, &tags)),
+                    // Removed since the directory was read.
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
             }
         }
         images.sort_by(|a, b| a.digest.cmp(&b.digest));
@@ -680,6 +685,9 @@ impl ImageCatalog {
 
     /// Take a shared hold on an image for a machine; removal and pruning respect it.
     pub fn pin(&self, reference: &str) -> io::Result<ImagePin> {
+        // Under the catalog lock, so a removal cannot delete the image between finding it and
+        // holding it.
+        let _guard = self.guard()?;
         let tags = self.tags()?;
         let hex = self.resolve(reference, &tags)?;
         let lock = fs::OpenOptions::new()

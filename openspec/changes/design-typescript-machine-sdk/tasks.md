@@ -3,10 +3,10 @@
 ## 1. Review and contracts
 - [ ] 1.1 Review the proposed TypeScript examples, failure scenarios, package naming and compatibility with maintainers before implementation. Record unresolved decisions; do not infer approval from validation.
 - [ ] 1.2 Review isolation, storage, privilege and dependency requirements for the builder, TAP allocator and checkpoint backend against architecture policy. Resolve any required exceptions through human review.
-- [ ] 1.3 Define the separate resource service, guest capabilities, typed errors, quotas, operation replay and handle scope. Test v1-only peers, mismatched versions, foreign handles, lost replies and replay conflicts.
+- [x] 1.3 Define the separate resource service, guest capabilities, typed errors, quotas, operation replay and handle scope. Test v1-only peers, mismatched versions, foreign handles, lost replies and replay conflicts.
 
 ## 2. Local images and machine lifecycle
-- [ ] 2.1 Implement verified OCI archive load/save, local list/inspect, digest pinning, remove and prune. Test corrupted layers, traversal, tag replacement, concurrent pins, interrupted transfers and exhausted storage.
+- [x] 2.1 Implement verified OCI archive load/save, local list/inspect, digest pinning, remove and prune. Test corrupted layers, traversal, tag replacement, concurrent pins, interrupted transfers and exhausted storage.
 - [x] 2.2 Implement leased machine creation from a local image, retained stopped disks, restart, destroy and expiry. Exercise cancellation, premature guest exit and uncertain cleanup against the real host with a test backend.
 - [x] 2.3 Expose the lazy TypeScript entry point, quick start, fluent plan, typed resource sizes and async disposal. Type-check examples and test the packed package in Node and Bun alongside the unchanged lease client.
 - [x] 2.4 Add bounded command and file operations across SDK, host and guest. Test argv versus shell, nonzero exits, interruption, output limits, binary round trips and escaping links.
@@ -24,15 +24,15 @@
 - [x] 4.3 Implement durable volume create/open/remove, quotas, exclusive mounts and release on confirmed stop. Test remount after destruction, conflicting owners, stale handles, failed mount and exclusion from commits.
 
 ## 5. Checkpoints and clones
-- [ ] 5.1 Implement capability-gated capture, compatibility metadata, protected storage, open/remove and atomic cleanup. Test rejection of bridges and volumes, interrupted capture and source recovery.
-- [ ] 5.2 Implement restore with independent writable disks, control rebinding, identity reporting and NAT reset. Verify memory continuity, incompatible inputs, repeated restore and deletion with live restores.
-- [ ] 5.3 Implement `Machine.fork(source, options?)` with independent live disk capture, cold boot and fresh identities. Exercise object, name and ID sources on a backend without RAM checkpoints. Verify markers survive, transient processes do not and the parent stays running.
+- [x] 5.1 Implement capability-gated capture, compatibility metadata, protected storage, open/remove and atomic cleanup. Test rejection of bridges and volumes, interrupted capture and source recovery.
+- [x] 5.2 Implement restore with independent writable disks, control rebinding, identity reporting and NAT reset. Verify memory continuity, incompatible inputs, repeated restore and deletion with live restores.
+- [x] 5.3 Implement `Machine.fork(source, options?)` with independent live disk capture, cold boot and fresh identities. Exercise object, name and ID sources on a backend without RAM checkpoints. Verify markers survive, transient processes do not and the parent stays running.
 - [ ] 5.4 Fork three children concurrently with optional names, CPU, memory and DHCP overrides. Verify independent writes, leases, MACs and server SSH keys, partial failure cleanup, backing retention after parent destruction and rejection of bridged or mounted sources.
 
 ## 6. System disks (after resource contracts and bridge attachment, independent of OCI builds and RAM checkpoints)
-- [ ] 6.1 Add the system disk boot kind and capability checks, authorized offline QCOW2 import, firmware handling and TypeScript SystemDisk source. Test conflicting sources, unsupported backend, unsafe chains and unchanged direct boot.
+- [x] 6.1 Add the system disk boot kind and capability checks, authorized offline QCOW2 import, firmware handling and TypeScript SystemDisk source. Test conflicting sources, unsupported backend, unsafe chains and unchanged direct boot.
 - [ ] 6.2 Prepare a Debian 13 fixture with a systemd-managed agent and per-instance identities. Verify own-kernel boot, PID 1, unit health and control during network loss.
-- [ ] 6.3 Implement shutdown-only seal, parent pinning and atomic stage selection. Exercise failure, force-stop, second seal failure, cancellation, rollback and removal of referenced layers.
+- [x] 6.3 Implement shutdown-only seal, parent pinning and atomic stage selection. Exercise failure, force-stop, second seal failure, cancellation, rollback and removal of referenced layers.
 
 ## 7. Delivery evidence
 - [ ] 7.1 Extend backend conformance and opt-in real-guest tests for each advertised capability. Record host, guest, dependencies and unsupported combinations. Run an end-to-end build, start, commit and reuse with independently cleaned machines.
