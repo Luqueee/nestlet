@@ -166,7 +166,7 @@ jobs:
         with:
           go-version-file: sdks/go/go.mod
           cache: false
-      - run: bash scripts/ci-tools.sh protoc buf api-linter
+      - run: bash scripts/ci-tools.sh buf api-linter
       - run: bash scripts/check-api.sh
         env:
           API_BASE: origin/${{ github.base_ref }}

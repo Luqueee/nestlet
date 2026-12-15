@@ -54,16 +54,6 @@ else
   base=${API_BASE:-origin/main}
   git rev-parse --verify --quiet "$base^{commit}" >/dev/null || { echo "Unknown revision $base for buf breaking (fetch it, or set API_BASE)" >&2; exit 1; }
   against=".git#ref=$base"
-  # shortcut: a base from before the move to nestlet/{machines,host}/v1 was two buf modules,
-  # which buf cannot compare with one; its image is built with protoc the way it was compiled.
-  # Delete this branch once origin/main has the new layout.
-  if git cat-file -e "$base:api/nestlet/v1/machine.proto" 2>/dev/null; then
-    old=$(mktemp -d); trap 'rm -rf "$old"' EXIT
-    git archive "$base" api | tar -x -C "$old"
-    (cd "$old/api" && "${PROTOC:-protoc}" -I . -I nestlet/v1 --include_imports --include_source_info \
-      -o "$old/base.binpb" $(cd nestlet/v1 && ls ./*.proto | sed 's|^\./||') nestlet/*.proto)
-    against="$old/base.binpb"
-  fi
   # The base may predate buf.yaml, so the config is given for both sides.
   if ! buf breaking --against "$against" --against-config buf.yaml; then
     ack=$(git log --format=%B "$base..HEAD" | grep -E '^Breaking-API: .+' || true)
