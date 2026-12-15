@@ -215,6 +215,8 @@ struct Plan {
     resources: MachineResources,
     boot: PlanBoot,
     volumes: Vec<PathBuf>,
+    /// The NIC every boot attaches, with the same MAC and a TAP of its own.
+    network: Option<NetworkConfig>,
 }
 
 #[derive(Debug, Clone)]
@@ -368,6 +370,7 @@ impl Workspace {
                     cmdline: cmdline.clone(),
                 },
                 volumes: Vec::new(),
+                network: None,
             }),
         };
         let resources = workspace.resources.as_ref().unwrap();
@@ -643,11 +646,13 @@ impl Workspace {
             proxy: None,
             platform: Platform::LINUX_X86_64,
             initialize_dns: None,
-            // A NIC or a volume belongs to the running machine, not to the retained disks.
-            plan: (config.network.is_none() && config.volumes.is_empty()).then(|| Plan {
+            // A volume belongs to the running machine, not to the retained disks; a NIC is
+            // attached again by every boot.
+            plan: config.volumes.is_empty().then(|| Plan {
                 resources: config.resources,
                 boot: PlanBoot::System,
                 volumes: Vec::new(),
+                network: config.network.clone(),
             }),
         };
         let mut disks = vec![DiskAttach {
@@ -942,7 +947,7 @@ impl Workspace {
             Some(plan) if self.can_restart() && self.machine_stopped => plan.clone(),
             _ => {
                 return Err(io::Error::other(
-                    "only a gracefully stopped machine that has no network can restart",
+                    "only a gracefully stopped machine can restart",
                 ));
             }
         };
@@ -1010,7 +1015,7 @@ impl Workspace {
             resources: plan.resources,
             boot,
             disks: &disks,
-            network: None,
+            network: plan.network.as_ref(),
             restore: false,
         };
         // The old machine object is dropped first so that it cannot remove the new one's files.

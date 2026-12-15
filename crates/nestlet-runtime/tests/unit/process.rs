@@ -76,6 +76,20 @@ impl Control for TestControl {
     ) -> Result<Response<v3::ConfigureNetworkResponse>, Status> {
         panic!("no DNS configuration expected")
     }
+
+    async fn configure_lan(
+        &self,
+        _: Request<v3::ConfigureLanRequest>,
+    ) -> Result<Response<v3::LanObservation>, Status> {
+        panic!("no LAN configuration expected")
+    }
+
+    async fn observe_lan(
+        &self,
+        _: Request<v3::ObserveLanRequest>,
+    ) -> Result<Response<v3::LanObservation>, Status> {
+        panic!("no LAN observation expected")
+    }
     async fn negotiate(
         &self,
         request: Request<v3::NegotiateRequest>,

@@ -31,7 +31,13 @@ import type {
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index';
-export type { NetworkInput, NetworkPlan, StaticIpv4 } from './model/network';
+export type {
+  MachineNetwork,
+  NetworkInput,
+  NetworkPlan,
+  NetworkState,
+  StaticIpv4,
+} from './model/network';
 export type {
   BuildOptions,
   BuiltImage,
@@ -93,6 +99,8 @@ export interface StartOptions {
   /** Bytes or a size string like `"2GB"`; default 512 MiB. */
   readonly memory?: ByteSize;
   readonly network?: NetworkInput;
+  /** Wait for the guest's network, 1 to 600000 ms; default 30 s. */
+  readonly networkTimeoutMs?: number;
   readonly mounts?: readonly { readonly volume: Volume | string; readonly path: string }[];
 }
 
@@ -125,11 +133,12 @@ function bootFrom(
 }
 
 function configured(plan: MachineBuilder, options: StartOptions): MachineBuilder {
-  const { cpus, memory, network, mounts = [] } = options;
+  const { cpus, memory, network, networkTimeoutMs, mounts = [] } = options;
   let result = plan;
   if (cpus !== undefined) result = result.cpus(cpus);
   if (memory !== undefined) result = result.memory(memory);
   if (network !== undefined) result = result.network(network);
+  if (networkTimeoutMs !== undefined) result = result.networkTimeoutMs(networkTimeoutMs);
   for (const mount of mounts) result = result.mount(mount.volume, mount.path);
   return result;
 }

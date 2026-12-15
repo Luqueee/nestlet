@@ -11,7 +11,7 @@ import type {
   WorkspaceOptions,
   WorkspaceStatus,
 } from '../model/core';
-import type { NetworkPlan } from '../model/network';
+import type { MachineNetwork, NetworkPlan } from '../model/network';
 import type { ExecOptions, ExecResult } from '../model/exec';
 
 /** What a request sends to select a volume or snapshot; an empty `id` selects by name alone. */
@@ -37,6 +37,7 @@ export interface MachineReply {
   readonly state: MachineState;
   readonly mounts: readonly MachineMount[];
   readonly imageDigest?: string;
+  readonly network?: MachineNetwork;
 }
 
 /** The host's machines service. Failures reject with `HostRpcError`. */
@@ -50,6 +51,8 @@ export interface MachinesApi {
       readonly cpus: number;
       readonly memoryMiB: number;
       readonly network?: NetworkPlan;
+      /** Zero selects the host default. */
+      readonly networkTimeoutMs: number;
       readonly mounts: readonly MachineMountRequest[];
     } & ({ readonly diskId: string } | { readonly image: ImageTarget }),
     signal: AbortSignal,

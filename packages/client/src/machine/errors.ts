@@ -34,6 +34,7 @@ export type MachineFailureKind =
   | 'incompatible-snapshot'
   | 'volume-in-use'
   | 'network-unavailable'
+  | 'network-timeout'
   | 'address-in-use'
   | 'bridge-not-approved'
   | 'unsupported-with-volumes'
@@ -56,6 +57,7 @@ export type MachineFailureKind =
 type Refusal =
   | 'volume-in-use'
   | 'network-unavailable'
+  | 'network-timeout'
   | 'address-in-use'
   | 'bridge-not-approved'
   | 'unsupported-with-volumes'
@@ -90,6 +92,8 @@ const kinds = new Map<number, MachineFailureKind>([
  * The host refused or failed a machine operation. The host's own diagnostic is never exposed,
  * except for `buildImage` and `commitMachine`, whose `detail` is the host's diagnostics: Dockerfile
  * line errors, the failing step or layer computation and its bounded output. That text is not sanitized and can contain secrets.
+ * For `network-timeout`, `detail` is the guest's reason after "network not configured:", such as
+ * `duplicate address`, bounded and with control characters replaced.
  * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
  */
 export class MachineError extends Error {
@@ -115,6 +119,7 @@ const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
 const inUse = /^volume in use\b/;
 const networkUnavailable =
   /^(no default bridge is configured|nat network is not available|cannot attach the network)/;
+const networkNotConfigured = /^network not configured\b/;
 const addressInUse = /^address already in use\b/;
 const bridgeNotApproved = /^bridge is not approved/;
 const unsupportedWithVolumes = /^unsupported with volumes\b/;
@@ -129,6 +134,7 @@ const commitUnsupported = /^unsupported capability: commit/;
 
 const maxDetail = 64 * 1024;
 const aborted = 10;
+const deadlineExceeded = 4;
 
 /** Host text for the caller, bounded, with control characters other than newline and tab replaced. */
 function diagnostics(text: string): string {
@@ -156,11 +162,14 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
+    const refined = refine(operation, error);
     const detail =
       operation === 'buildImage' || operation === 'commitMachine'
         ? diagnostics(error.detail)
-        : undefined;
-    throw new MachineError(operation, error.code, refine(operation, error), detail);
+        : refined?.kind === 'network-timeout'
+          ? diagnostics(error.detail.replace(/^network not configured:?\s*/, ''))
+          : undefined;
+    throw new MachineError(operation, error.code, refined, detail);
   }
 }
 
@@ -170,6 +179,8 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['start', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
   ['start', failedPrecondition, networkUnavailable, 'network-unavailable'],
   ['fork', failedPrecondition, networkUnavailable, 'network-unavailable'],
+  ['start', deadlineExceeded, networkNotConfigured, 'network-timeout'],
+  ['fork', deadlineExceeded, networkNotConfigured, 'network-timeout'],
   ['start', failedPrecondition, addressInUse, 'address-in-use'],
   ['fork', failedPrecondition, addressInUse, 'address-in-use'],
   ['start', invalidArgument, bridgeNotApproved, 'bridge-not-approved'],

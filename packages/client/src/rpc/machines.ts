@@ -23,7 +23,7 @@ import { shortMs, type Call } from './call';
 import { buildApi } from './build';
 import { fileApi } from './files';
 import { image, imageApi } from './images';
-import { attachment } from './network';
+import { attachment, observedNetwork } from './network';
 import type { Streams } from './streams';
 import { mounts, volumeApi } from './volumes';
 
@@ -94,6 +94,7 @@ function machine(value: WireMachine, id?: string): MachineReply {
     mounts: mounts(value.mounts),
     ...(value.name ? { name: value.name } : {}),
     ...(value.imageDigest ? { imageDigest: value.imageDigest } : {}),
+    ...(value.network ? { network: observedNetwork(value.network) } : {}),
   };
 }
 

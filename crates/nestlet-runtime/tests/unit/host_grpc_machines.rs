@@ -1,5 +1,6 @@
 use super::*;
 use crate::VolumeLimits;
+use nestlet_protocol::v3::{ConfigureLanRequest, LanObservation, lan_observation::State as Guest};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
@@ -29,8 +30,78 @@ fn tap_is_open(name: &str) -> bool {
     !matches!((&peers[name]).read(&mut [0u8; 1]), Ok(0))
 }
 
+/// What the fake guest says about its NIC: `current` is the truth the guest reports, and
+/// every configuration request it received is kept.
+struct FakeLan {
+    requests: Mutex<Vec<ConfigureLanRequest>>,
+    observations: AtomicUsize,
+    current: Mutex<LanObservation>,
+    /// The guest cannot be reached.
+    unreachable: AtomicBool,
+    /// The guest agent predates LAN networking.
+    old_agent: AtomicBool,
+}
+
+fn guest_says(state: Guest, address: &str, detail: &str) -> LanObservation {
+    LanObservation {
+        state: state as i32,
+        address: address.into(),
+        prefix: if address.is_empty() { 0 } else { 24 },
+        gateway: if address.is_empty() {
+            ""
+        } else {
+            "192.168.77.1"
+        }
+        .into(),
+        dns: if address.is_empty() {
+            vec![]
+        } else {
+            vec!["192.168.77.1".into()]
+        },
+        detail: detail.into(),
+        mac: String::new(),
+    }
+}
+
+impl Default for FakeLan {
+    fn default() -> Self {
+        Self {
+            requests: Mutex::default(),
+            observations: AtomicUsize::new(0),
+            current: Mutex::new(guest_says(Guest::Configured, "192.168.77.20", "")),
+            unreachable: AtomicBool::new(false),
+            old_agent: AtomicBool::new(false),
+        }
+    }
+}
+
+impl FakeLan {
+    fn say(&self, state: Guest, address: &str, detail: &str) {
+        *self.current.lock().unwrap() = guest_says(state, address, detail);
+    }
+}
+
+impl network::Lan for FakeLan {
+    fn configure(&self, request: ConfigureLanRequest, _: Duration) -> io::Result<LanObservation> {
+        self.requests.lock().unwrap().push(request);
+        self.observe("", Duration::ZERO)
+    }
+
+    fn observe(&self, _: &str, _: Duration) -> io::Result<LanObservation> {
+        self.observations.fetch_add(1, Ordering::SeqCst);
+        if self.unreachable.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the guest did not answer",
+            ));
+        }
+        Ok(self.current.lock().unwrap().clone())
+    }
+}
+
 #[derive(Default)]
 struct Probe {
+    lan: Arc<FakeLan>,
     /// The network of each `boot`, and the TAPs it created.
     networks: Mutex<Vec<Option<NetworkConfig>>>,
     taps: Mutex<Vec<String>>,
@@ -279,6 +350,16 @@ impl Runtime for FakeRuntime {
 }
 
 impl Instance for FakeInstance {
+    fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
+        if self.probe.lan.old_agent.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the guest agent has no LAN networking; rebuild the system disk with a current agent",
+            ));
+        }
+        Ok(self.probe.lan.clone())
+    }
+
     fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
         let files = self.probe.files.lock().unwrap();
         let data = files
@@ -679,6 +760,7 @@ fn request() -> wire::StartRequest {
         start_timeout_ms: 0,
         mounts: vec![],
         image: None,
+        network_timeout_ms: 0,
     }
 }
 
@@ -3551,4 +3633,289 @@ async fn negotiate_reports_the_default_bridge_and_whether_nat_is_offered() {
         .unwrap()
         .into_inner();
     assert!(report.default_bridge.is_empty() && !report.nat_network);
+}
+
+fn on_bridge(request_id: &str, network: wire::BridgeNetwork) -> wire::StartRequest {
+    wire::StartRequest {
+        request_id: request_id.into(),
+        network: Some(network),
+        ..request()
+    }
+}
+
+async fn inspect(f: &Fixture, id: &str) -> wire::Machine {
+    Machines::inspect(&f.service, Request::new(machine_ref(id)))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+fn status_of_machine(machine: &wire::Machine) -> &wire::NetworkStatus {
+    machine
+        .network
+        .as_ref()
+        .expect("a machine with a network reports it")
+}
+
+use wire::network_status::State as Net;
+
+#[tokio::test]
+async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
+    let f = networked(&["br0"], None, true);
+    let dhcp_machine = f.start_with(on_bridge("a", dhcp("br0"))).await.unwrap();
+    let network = status_of_machine(&dhcp_machine);
+    assert_eq!(network.state, Net::Configured as i32);
+    assert_eq!(
+        (
+            network.mode.as_str(),
+            network.address.as_str(),
+            network.prefix
+        ),
+        ("dhcp", "192.168.77.20", 24)
+    );
+    assert_eq!(
+        (network.gateway.as_str(), network.dns.as_slice()),
+        ("192.168.77.1", ["192.168.77.1".to_owned()].as_slice())
+    );
+    assert_eq!(network.mac, dhcp_machine.mac);
+    assert!(network.observed_unix_ms > 0);
+    let sent = f.probe.lan.requests.lock().unwrap().clone();
+    assert_eq!(sent[0].mac, dhcp_machine.mac);
+    assert!(matches!(
+        sent[0].addressing,
+        Some(nestlet_protocol::v3::configure_lan_request::Addressing::Dhcp(_))
+    ));
+
+    let fixed = f
+        .start_with(on_bridge(
+            "b",
+            static_on("br0", "192.168.77.30/24", "192.168.77.1", &["192.168.77.1"]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(status_of_machine(&fixed).mode, "static");
+    let sent = f.probe.lan.requests.lock().unwrap().clone();
+    match &sent[1].addressing {
+        Some(nestlet_protocol::v3::configure_lan_request::Addressing::StaticIpv4(plan)) => {
+            assert_eq!(plan.address, "192.168.77.30/24");
+            assert_eq!(plan.gateway, "192.168.77.1");
+            assert_eq!(plan.dns, ["192.168.77.1"]);
+        }
+        other => panic!("static plan expected, got {other:?}"),
+    }
+
+    let nat = f
+        .start_with(wire::StartRequest {
+            request_id: "c".into(),
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert_eq!(status_of_machine(&nat).mode, "nat");
+    assert!(status_of_machine(&nat).mac.is_empty());
+    assert!(inspect(&f, &fixed.machine_id).await.network.is_some());
+    let none = f
+        .start_with(wire::StartRequest {
+            request_id: "d".into(),
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert!(none.network.is_none());
+}
+
+#[tokio::test]
+async fn a_start_whose_network_never_comes_up_fails_within_the_bound_and_releases_everything() {
+    let f = networked(&["br0"], None, false);
+    f.probe.lan.say(Guest::Configuring, "", "no lease");
+    let begun = Instant::now();
+    let error = f
+        .start_with(wire::StartRequest {
+            network_timeout_ms: 500,
+            ..on_bridge(
+                "a",
+                static_on("br0", "192.168.77.30/24", "192.168.77.1", &[]),
+            )
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::DeadlineExceeded);
+    assert_eq!(error.message(), "network not configured: no lease");
+    assert!(
+        begun.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        begun.elapsed()
+    );
+    // Nothing is left: no VM, no TAP, no reserved address, no machine.
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    let taps = f.probe.taps.lock().unwrap().clone();
+    assert!(taps.iter().all(|tap| !tap_is_open(tap)));
+    assert_eq!(held(&f), 0);
+    // The address and the name are free again, and nothing was substituted.
+    f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
+    let again = f
+        .start_with(on_bridge(
+            "b",
+            static_on("br0", "192.168.77.30/24", "192.168.77.1", &[]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(status_of_machine(&again).address, "192.168.77.30");
+}
+
+#[tokio::test]
+async fn a_duplicate_address_fails_the_start_at_once_and_leaves_the_first_machine_alone() {
+    let f = networked(&["br0"], None, false);
+    f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
+    let first = f
+        .start_with(on_bridge(
+            "a",
+            static_on("br0", "192.168.77.30/24", "192.168.77.1", &[]),
+        ))
+        .await
+        .unwrap();
+    f.probe.lan.say(Guest::Failed, "", "duplicate address");
+    let begun = Instant::now();
+    let error = f.start_with(on_bridge("b", dhcp("br0"))).await.unwrap_err();
+    assert_eq!(error.code(), Code::DeadlineExceeded);
+    assert_eq!(error.message(), "network not configured: duplicate address");
+    assert!(begun.elapsed() < Duration::from_secs(1));
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
+    let still = inspect(&f, &first.machine_id).await;
+    assert_eq!(still.state, wire::MachineState::Running as i32);
+    assert_eq!(status_of_machine(&still).address, "192.168.77.30");
+    assert_eq!(held(&f), 1);
+}
+
+#[tokio::test]
+async fn an_agent_without_lan_networking_is_refused_for_a_bridge_and_unobserved_under_nat() {
+    let f = networked(&["br0"], None, true);
+    f.probe.lan.old_agent.store(true, Ordering::SeqCst);
+    let error = f.start_with(on_bridge("a", dhcp("br0"))).await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(
+        error.message().contains("rebuild the system disk"),
+        "{error}"
+    );
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    assert!(f.probe.lan.requests.lock().unwrap().is_empty());
+    // NAT has always worked without the agent's help: nothing to wait for, nothing claimed.
+    let nat = f
+        .start_with(wire::StartRequest {
+            request_id: "b".into(),
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap();
+    let network = status_of_machine(&nat);
+    assert_eq!(network.state, Net::Unknown as i32);
+    assert!(network.address.is_empty() && network.detail.contains("rebuild"));
+}
+
+#[tokio::test]
+async fn a_read_reports_the_guest_now_and_never_an_old_address() {
+    let f = networked(&["br0"], None, false);
+    let machine = f.start_with(on_bridge("a", dhcp("br0"))).await.unwrap();
+    let id = machine.machine_id.clone();
+    // A lease change shows on the next read.
+    f.probe.lan.say(Guest::Configured, "192.168.77.99", "");
+    assert_eq!(
+        status_of_machine(&inspect(&f, &id).await).address,
+        "192.168.77.99"
+    );
+    // A lost lease is LOST with no address, with the guest's reason.
+    f.probe.lan.say(Guest::Lost, "", "no lease");
+    let lost = inspect(&f, &id).await;
+    let network = status_of_machine(&lost);
+    assert_eq!(network.state, Net::Lost as i32);
+    assert!(network.address.is_empty() && network.gateway.is_empty() && network.dns.is_empty());
+    assert_eq!(network.detail, "no lease");
+    // A guest that cannot be asked is UNKNOWN, not what it last said.
+    f.probe.lan.say(Guest::Configured, "192.168.77.99", "");
+    f.probe.lan.unreachable.store(true, Ordering::SeqCst);
+    let unknown = inspect(&f, &id).await;
+    let network = status_of_machine(&unknown);
+    assert_eq!(network.state, Net::Unknown as i32);
+    assert!(network.address.is_empty() && network.detail.contains("cannot be asked"));
+    // A stopped machine cannot be asked either.
+    f.probe.lan.unreachable.store(false, Ordering::SeqCst);
+    let stopped = f.stop(&id).await.unwrap();
+    let network = status_of_machine(&stopped);
+    assert_eq!(network.state, Net::Unknown as i32);
+    assert!(network.address.is_empty());
+    assert_eq!(network.mac, machine.mac, "the MAC is always known");
+}
+
+#[tokio::test]
+async fn a_restart_applies_the_same_network_again_and_cleans_up_when_it_does_not_come_up() {
+    let f = networked(&["br0"], None, false);
+    f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
+    let machine = f
+        .start_with(on_bridge(
+            "a",
+            static_on("br0", "192.168.77.30/24", "192.168.77.1", &[]),
+        ))
+        .await
+        .unwrap();
+    let id = machine.machine_id.clone();
+    let attempts = AtomicUsize::new(0);
+    let restart = || {
+        Machines::restart(
+            &f.service,
+            Request::new(wire::RestartRequest {
+                machine_id: id.clone(),
+                start_timeout_ms: 0,
+                request_id: format!("restart-{}", attempts.fetch_add(1, Ordering::SeqCst)),
+            }),
+        )
+    };
+    f.stop(&id).await.unwrap();
+    assert_eq!(held(&f), 0, "a stopped machine gives its address up");
+    // Another machine takes the address meanwhile: the restart is refused, nothing boots.
+    let taker = f
+        .start_with(on_bridge(
+            "b",
+            static_on("br0", "192.168.77.30/24", "192.168.77.1", &[]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        restart().await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    f.destroy(&taker.machine_id).await.unwrap();
+    // Free again: the restart sends the same configuration, with the same MAC.
+    let again = restart().await.unwrap().into_inner();
+    let network = status_of_machine(&again);
+    assert_eq!(
+        (network.state, network.address.as_str()),
+        (Net::Configured as i32, "192.168.77.30")
+    );
+    assert_eq!(again.mac, machine.mac);
+    let sent = f.probe.lan.requests.lock().unwrap().clone();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        (&sent[0].mac, &sent[0].addressing),
+        (&sent[2].mac, &sent[2].addressing)
+    );
+    assert_eq!(held(&f), 1);
+    // A guest whose network does not come up is shut down again and stays restartable.
+    f.stop(&id).await.unwrap();
+    f.probe.lan.say(Guest::Failed, "", "duplicate address");
+    let error = restart().await.unwrap_err();
+    assert_eq!(error.code(), Code::DeadlineExceeded);
+    assert_eq!(error.message(), "network not configured: duplicate address");
+    assert_eq!(
+        inspect(&f, &id).await.state,
+        wire::MachineState::Stopped as i32
+    );
+    assert_eq!(held(&f), 0);
+    f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
+    assert_eq!(
+        restart().await.unwrap().into_inner().state,
+        wire::MachineState::Running as i32
+    );
 }

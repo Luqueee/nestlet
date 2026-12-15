@@ -147,6 +147,20 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
         Err(tonic::Status::unimplemented("DNS"))
     }
 
+    async fn configure_lan(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ConfigureLanRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::LanObservation>, tonic::Status> {
+        Err(tonic::Status::unimplemented("LAN"))
+    }
+
+    async fn observe_lan(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ObserveLanRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::LanObservation>, tonic::Status> {
+        Err(tonic::Status::unimplemented("LAN"))
+    }
+
     async fn start(
         &self,
         _: tonic::Request<nestlet_protocol::v3::StartRequest>,

@@ -11,6 +11,7 @@ import { mebibytes as toMebibytes } from './size';
 import { addMount } from './volume';
 
 const u32 = 0xffff_ffff;
+const maxNetworkTimeoutMs = 600_000;
 
 /** Used when a machine sets no CPU count or memory. */
 export const defaultCpus = 1;
@@ -23,6 +24,7 @@ interface Spec {
   readonly cpus?: number;
   readonly memoryMiB?: number;
   readonly network?: NetworkPlan;
+  readonly networkTimeoutMs?: number;
   readonly mounts?: readonly MachineMountRequest[];
 }
 
@@ -73,6 +75,14 @@ export function builder(context: BuilderContext, spec: Spec): MachineBuilder {
     memoryMiB: (mebibytes) => next({ memoryMiB: positive('memoryMiB', mebibytes) }),
     memory: (size) => next({ memoryMiB: toMebibytes('memory', size) }),
     network: (plan: NetworkInput) => next({ network: networkPlan(plan) }),
+    networkTimeoutMs(ms) {
+      if (typeof ms !== 'number' || !Number.isInteger(ms) || ms < 1 || ms > maxNetworkTimeoutMs)
+        throw new MachineConfigError(
+          'networkTimeoutMs',
+          'must be a positive integer of at most 600000',
+        );
+      return next({ networkTimeoutMs: ms });
+    },
     mount: (volume, path) => next({ mounts: addMount(spec.mounts ?? [], volume, path) }),
     async start() {
       const boot = bootSource(spec);
@@ -82,6 +92,7 @@ export function builder(context: BuilderContext, spec: Spec): MachineBuilder {
         cpus: spec.cpus ?? defaultCpus,
         memoryMiB: spec.memoryMiB ?? defaultMemoryMiB,
         ...(spec.network ? { network: spec.network } : {}),
+        networkTimeoutMs: spec.networkTimeoutMs ?? 0,
         mounts: spec.mounts ?? [],
       };
       requireNetwork('start', spec.network, await ready());

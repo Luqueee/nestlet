@@ -8,6 +8,9 @@ import {
   SystemDisk,
   Volume,
   type BuiltImage,
+  type MachineFailureKind,
+  type MachineNetwork,
+  type NetworkState,
   type MachineBuilder,
 } from '@nestlet/client/machines';
 
@@ -36,6 +39,13 @@ export async function accepted(): Promise<void> {
   await Machine.fork('m-1', { memory: '1GiB', cpus: 1 });
   await Machine.restore(snapshot);
   await Machine.restore('s', { name: 'copy' });
+  await Machine.start(disk, { network: 'dhcp', networkTimeoutMs: 45_000 });
+  await machine.refresh();
+  const ip: string | undefined = machine.ip;
+  const observed: MachineNetwork | undefined = machine.network;
+  const netState: NetworkState | undefined = observed?.state;
+  const timeout: MachineFailureKind = 'network-timeout';
+  [ip, netState, timeout, Machine.builder().networkTimeoutMs(1)].length.toFixed();
   await Snapshot.remove(snapshot);
   await Snapshot.remove('s');
   await Volume.remove(volume);

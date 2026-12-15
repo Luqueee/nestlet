@@ -23,7 +23,7 @@ disable_root: true
 runcmd:
   - rm -f /etc/network/interfaces.d/50-cloud-init /etc/netplan/50-cloud-init.yaml /etc/systemd/network/10-cloud-init-*.network
   - mkdir -p /etc/systemd/network
-  - printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=ipv4\n\n[DHCPv4]\nUseDNS=yes\n' > /etc/systemd/network/10-nestlet-dhcp.network
+  - printf '[Match]\nName=en* eth*\n\n[Network]\nDHCP=no\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n' > /etc/systemd/network/10-nestlet-lan.network
   - systemctl enable systemd-networkd.service
   - mkdir -p /mnt/seed
   - mount -o ro /dev/disk/by-label/cidata /mnt/seed

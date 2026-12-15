@@ -1,7 +1,7 @@
 import type { BuildCapabilities, BuildClient } from './build';
 import type { FileCapabilities, MachineFiles } from './files';
 import type { LeaseCapabilities, Restartable } from './restart';
-import type { NetworkInput } from './network';
+import type { MachineNetwork, NetworkInput } from './network';
 import type { SystemOptions } from './system';
 import type { ExecOptions, ExecResult } from './exec';
 import type { CommitCapabilities, CommitClient, Committable } from './commit';
@@ -188,6 +188,8 @@ export interface MachineBuilder extends ImageBoot<MachineBuilder> {
   /** Memory in bytes or as a size string, rounded up to whole MiB. Default 512 MiB. */
   memory(size: ByteSize): MachineBuilder;
   network(plan: NetworkInput): MachineBuilder;
+  /** How long `start()` waits for the guest's network, 1 to 600000 ms; default 30 s. Expiry is `network-timeout`. */
+  networkTimeoutMs(ms: number): MachineBuilder;
   /**
    * Mounts a volume, or the volume the host knows by that name, at an absolute normalized guest
    * path of at most 255 characters from `[A-Za-z0-9_./-]`, not `/`. Repeatable; no two mounts
@@ -221,6 +223,12 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Comm
   readonly state: MachineState;
   /** The volumes mounted while it runs; empty once it has stopped. */
   readonly mounts: readonly MachineMount[];
+  /** The guest's IPv4 address without prefix; set only while the last observation is `configured`. */
+  readonly ip: string | undefined;
+  /** The last observation of the guest's network; absent for a machine without one. */
+  readonly network: MachineNetwork | undefined;
+  /** Reads the host's current state, mounts and network observation. */
+  refresh(): Promise<void>;
   /** A string runs through the guest shell. A nonzero exit resolves; transport failures reject. */
   exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
   /** Bounded file transfer in the machine's guest root. */

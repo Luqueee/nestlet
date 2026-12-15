@@ -28,6 +28,9 @@ use crate::{
     ProcessOutcome, ProcessRequest, PullLimits, Reference, Registries, SystemDiskStore,
     SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace, WorkspaceProcessRequest,
 };
+use nestlet_protocol::v3::{
+    ConfigureLanRequest, DhcpLan, StaticLan, configure_lan_request as lan_request,
+};
 use wire::{MachineState, machines_server::Machines};
 
 pub(super) mod wire {
@@ -39,6 +42,7 @@ const RETAINED: usize = 1024;
 /// How long a failed command waits to learn whether its guest exited.
 const EXIT_GRACE: Duration = Duration::from_secs(3);
 const DEFAULT_START: Duration = Duration::from_secs(120);
+const DEFAULT_NETWORK: Duration = Duration::from_secs(30);
 const MAX_START: Duration = Duration::from_secs(600);
 const DEFAULT_EXEC: Duration = Duration::from_secs(60);
 const MAX_EXEC: Duration = Duration::from_secs(600);
@@ -210,6 +214,14 @@ pub(super) trait Instance: Send {
     /// The VM exited without being asked to: a guest that powered off or crashed. Its retained
     /// disks can boot again.
     fn exited(&mut self) -> bool;
+    /// The guest's LAN protocol, or why it cannot be spoken: no guest control, or an agent
+    /// too old for it.
+    fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the guest cannot report its network",
+        ))
+    }
 }
 
 /// Bytes of one output stream up to a cap; the rest is dropped and flagged.
@@ -627,6 +639,10 @@ impl Instance for Guest {
     fn exited(&mut self) -> bool {
         matches!(self.0.is_running(), Ok(false))
     }
+
+    fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
+        network::GuestLan::of(self.0.foreground_session()?)
+    }
 }
 
 struct Info {
@@ -647,6 +663,13 @@ struct Resources {
     _image: Option<ImagePin>,
 }
 
+/// A machine's network as requested.
+struct LanSlot {
+    plan: network::Plan,
+    /// The static address held on a bridge while the machine runs.
+    address: Option<(String, Ipv4Addr)>,
+}
+
 struct Slot {
     id: String,
     name: String,
@@ -656,6 +679,10 @@ struct Slot {
     mac: String,
     /// Attached to user-mode NAT, which a memory snapshot cannot restore.
     nat: bool,
+    /// What the guest is told about its NIC at every boot; `None` without a network.
+    lan: Option<LanSlot>,
+    /// The latest observation of that NIC.
+    net: Mutex<network::Cell>,
     /// What the machine was started with; a fork inherits it.
     shape: MachineResources,
     /// The disk was captured for a fork or a snapshot, or the machine booted from a captured
@@ -680,11 +707,12 @@ impl Slot {
         name: String,
         disk_id: String,
         image_digest: String,
-        network: Option<&NetworkConfig>,
+        planned: Option<&Planned>,
         shape: MachineResources,
         frozen: bool,
         ttl: Duration,
     ) -> io::Result<Arc<Self>> {
+        let network = planned.and_then(|planned| planned.config.as_ref());
         let bridge = network.and_then(|network| network.bridge.as_ref());
         Ok(Arc::new(Self {
             id: new_id()?,
@@ -695,6 +723,13 @@ impl Slot {
                 .map(crate::BridgeAttachment::mac_string)
                 .unwrap_or_default(),
             nat: network.is_some_and(|network| network.bridge.is_none()),
+            lan: planned.and_then(|planned| {
+                planned.lan.clone().map(|plan| LanSlot {
+                    plan,
+                    address: planned.address.clone(),
+                })
+            }),
+            net: Mutex::default(),
             shape,
             frozen: AtomicBool::new(frozen),
             derived: frozen,
@@ -754,11 +789,51 @@ impl Slot {
             mac: self.mac.clone(),
             cleanup_failure: info.cleanup_failure.clone(),
             mounts: self.mounts.lock().unwrap().clone(),
+            network: self
+                .lan
+                .as_ref()
+                .map(|lan| self.net.lock().unwrap().status(&lan.plan)),
         }
+    }
+
+    /// Ask the guest about its NIC now and keep the answer.
+    fn refresh_network(&self) {
+        let Some(lan) = &self.lan else { return };
+        let Some(link) = self.net.lock().unwrap().link() else {
+            return;
+        };
+        let outcome = link.observe(&lan.plan.mac, network::ASK);
+        let mut cell = self.net.lock().unwrap();
+        // A machine that stopped meanwhile has nobody to ask any more.
+        if cell.link().is_some() {
+            cell.record(outcome);
+        }
+    }
+
+    /// Keep observing the machine's NIC for as long as the machine exists. The thread holds
+    /// the machine only while it asks.
+    fn watch(slot: &Arc<Self>) {
+        if slot.lan.is_none() {
+            return;
+        }
+        let slot = Arc::downgrade(slot);
+        let _ = std::thread::Builder::new()
+            .name("nestlet-network".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(network::WATCH_POLL);
+                    let Some(slot) = slot.upgrade() else { return };
+                    if slot.state() == MachineState::Destroyed {
+                        return;
+                    }
+                    slot.refresh_network();
+                }
+            });
     }
 
     /// End the machine's ownership of its volumes and address. Only after its VM has exited.
     fn release_stopped(&self, owned: &mut Resources) {
+        self.net.lock().unwrap().detach();
         owned.volumes.clear();
         owned.address = None;
         self.mounts.lock().unwrap().clear();
@@ -915,7 +990,7 @@ fn clear(directory: &Path) -> io::Result<()> {
 
 #[derive(Clone)]
 enum Outcome {
-    Machine(wire::Machine),
+    Machine(Box<wire::Machine>),
     Disk(wire::Disk),
 }
 
@@ -977,6 +1052,8 @@ impl Drop for Reservation {
 struct Planned {
     config: Option<NetworkConfig>,
     address: Option<(String, Ipv4Addr)>,
+    /// What the guest is told about the NIC.
+    lan: Option<network::Plan>,
 }
 
 fn invalid_network(reason: impl std::fmt::Display) -> Status {
@@ -1304,6 +1381,42 @@ fn disk(store: &SystemDiskStore, id: &str) -> io::Result<wire::Disk> {
     })
 }
 
+/// Send the machine's network plan to the guest and wait for its confirmation. A guest agent
+/// too old for LAN networking is refused, except under NAT, whose address it has always
+/// obtained on its own: there nothing is awaited and the status stays UNKNOWN.
+fn bring_up(slot: &Slot, instance: &dyn Instance, timeout: Duration) -> Result<(), Status> {
+    let Some(lan) = &slot.lan else {
+        return Ok(());
+    };
+    let link = match instance.lan() {
+        Ok(link) => link,
+        Err(error)
+            if lan.plan.mode == network::Mode::Nat
+                && error.kind() == io::ErrorKind::Unsupported =>
+        {
+            slot.net.lock().unwrap().unobservable(error.to_string());
+            return Ok(());
+        }
+        Err(error) => return Err(Status::failed_precondition(error.to_string())),
+    };
+    let seen = network::settle(&*link, &lan.plan, timeout)?;
+    slot.net.lock().unwrap().attach(link, Some(seen));
+    Ok(())
+}
+
+/// `instance` once its network is up; a machine whose network cannot be confirmed is
+/// stopped, keeping it only when that cannot be confirmed.
+fn settled(
+    slot: &Slot,
+    instance: Box<dyn Instance>,
+    timeout: Duration,
+) -> Result<Box<dyn Instance>, Failed> {
+    match bring_up(slot, &*instance, timeout) {
+        Ok(()) => Ok(instance),
+        Err(status) => Err(abandon(instance, status)),
+    }
+}
+
 /// A fork that failed. `retained` holds a machine whose cleanup could not be confirmed.
 struct Failed {
     status: Status,
@@ -1422,6 +1535,7 @@ impl Inner {
                 return Ok(Planned {
                     config: None,
                     address: None,
+                    lan: None,
                 });
             }
             (Some(_), Some(_)) => {
@@ -1433,6 +1547,14 @@ impl Inner {
                 return Ok(Planned {
                     config: Some(NetworkConfig::default()),
                     address: None,
+                    lan: Some(network::Plan {
+                        mode: network::Mode::Nat,
+                        mac: String::new(),
+                        request: ConfigureLanRequest {
+                            mac: String::new(),
+                            addressing: Some(lan_request::Addressing::Dhcp(DhcpLan {})),
+                        },
+                    }),
                 });
             }
             (None, Some(_)) => {
@@ -1454,20 +1576,44 @@ impl Inner {
                 "bridge is not approved: {name}"
             )));
         }
-        let address = match addressing {
-            Some(wire::bridge_network::Addressing::Dhcp(_)) => None,
-            Some(wire::bridge_network::Addressing::StaticIpv4(config)) => {
-                Some((name.clone(), static_ipv4(config)?))
-            }
+        let (address, mode, addressing) = match addressing {
+            Some(wire::bridge_network::Addressing::Dhcp(_)) => (
+                None,
+                network::Mode::Dhcp,
+                lan_request::Addressing::Dhcp(DhcpLan {}),
+            ),
+            Some(wire::bridge_network::Addressing::StaticIpv4(config)) => (
+                Some((name.clone(), static_ipv4(config)?)),
+                network::Mode::Static,
+                lan_request::Addressing::StaticIpv4(StaticLan {
+                    address: config.address.clone(),
+                    gateway: config.gateway.clone(),
+                    dns: config.dns.clone(),
+                }),
+            ),
             None => {
                 return Err(invalid_network(
                     "choose exactly one of dhcp and static_ipv4",
                 ));
             }
         };
+        let config = self.attach(name)?;
+        let mac = config
+            .bridge
+            .as_ref()
+            .map(crate::BridgeAttachment::mac_string)
+            .unwrap_or_default();
         Ok(Planned {
-            config: Some(self.attach(name)?),
+            config: Some(config),
             address,
+            lan: Some(network::Plan {
+                mode,
+                request: ConfigureLanRequest {
+                    mac: mac.clone(),
+                    addressing: Some(addressing),
+                },
+                mac,
+            }),
         })
     }
 
@@ -1603,6 +1749,12 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
+        let settle = bounded(
+            request.network_timeout_ms,
+            DEFAULT_NETWORK,
+            MAX_START,
+            "network_timeout_ms",
+        )?;
         let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         check_mount_paths(request.mounts.iter().map(|mount| mount.path.as_str()))
             .map_err(status_of)?;
@@ -1641,7 +1793,7 @@ impl Inner {
             pin.as_ref()
                 .map(|pin| pin.digest().to_owned())
                 .unwrap_or_default(),
-            planned.config.as_ref(),
+            Some(&planned),
             resources,
             false,
             self.ttl,
@@ -1705,7 +1857,12 @@ impl Inner {
                     .boot(lease.path(), resources, planned.config, &attach, timeout)
             }
             (None, None) => unreachable!("a start has an image or a disk"),
-        };
+        }
+        .map_err(|failure| Failed {
+            status: boot_status(failure.message),
+            retained: failure.retained,
+        })
+        .and_then(|instance| settled(&slot, instance, settle));
         match booted {
             Ok(instance) => {
                 *owned = Resources {
@@ -1717,17 +1874,18 @@ impl Inner {
                 };
                 *slot.mounts.lock().unwrap() = request.mounts.clone();
                 slot.set(MachineState::Running, String::new());
+                Slot::watch(&slot);
                 Ok(slot.machine())
             }
-            Err(BootFailure {
-                message,
+            Err(Failed {
+                status,
                 retained: None,
             }) => {
                 discard();
-                Err(boot_status(message))
+                Err(status)
             }
-            Err(BootFailure {
-                message,
+            Err(Failed {
+                status,
                 retained: Some(instance),
             }) => {
                 *owned = Resources {
@@ -1737,6 +1895,7 @@ impl Inner {
                     _lease: lease,
                     _image: pin,
                 };
+                let message = status.message().to_owned();
                 slot.set(MachineState::CleanupFailed, message.clone());
                 Err(Status::internal(format!(
                     "{message}; machine {} keeps its resources until it is destroyed",
@@ -1781,7 +1940,7 @@ impl Inner {
             request.name.clone(),
             source.disk_id.clone(),
             String::new(),
-            planned.config.as_ref(),
+            Some(&planned),
             shape,
             true,
             self.ttl,
@@ -1820,7 +1979,10 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
-        match self.fork_child(&source, shape, planned.config, timeout) {
+        let forked = self
+            .fork_child(&source, shape, planned.config, timeout)
+            .and_then(|instance| settled(&slot, instance, DEFAULT_NETWORK));
+        match forked {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
@@ -1829,6 +1991,7 @@ impl Inner {
                     ..Resources::default()
                 };
                 slot.set(MachineState::Running, String::new());
+                Slot::watch(&slot);
                 Ok(slot.machine())
             }
             Err(Failed {
@@ -2382,7 +2545,11 @@ impl Inner {
         let slot = self.slot(&request.machine_id)?;
         let mut owned = slot.resources.lock().unwrap();
         if let Some(Outcome::Machine(done)) = self.recorded(&request.request_id, &fingerprint)? {
-            return Ok(done);
+            // The network is what the guest says now, not what it said then.
+            return Ok(wire::Machine {
+                network: slot.machine().network,
+                ..*done
+            });
         }
         slot.require(MachineState::Stopped)?;
         let instance = owned
@@ -2391,26 +2558,40 @@ impl Inner {
             .expect("a stopped machine keeps its instance");
         if !instance.restartable() {
             return Err(Status::failed_precondition(
-                "a machine that had a network or a volume cannot restart",
+                "a machine that had a volume cannot restart",
             ));
         }
-        match instance.restart(timeout) {
+        // The address was released when the machine stopped; another may hold it now.
+        let address = self.reserve(slot.lan.as_ref().and_then(|lan| lan.address.clone()))?;
+        let restarted = instance.restart(timeout).map_err(status_of);
+        // A network that does not come up ends the new VM again, leaving the disks.
+        let restarted = restarted.and_then(|()| {
+            bring_up(&slot, &**instance, DEFAULT_NETWORK).inspect_err(|_| {
+                if instance.shutdown(STOP_TIMEOUT).is_err() {
+                    slot.net.lock().unwrap().detach();
+                }
+            })
+        });
+        match restarted {
             Ok(()) => {
+                owned.address = address;
                 slot.set(MachineState::Running, String::new());
+                Slot::watch(&slot);
                 let done = slot.machine();
                 self.record(
                     &request.request_id,
                     fingerprint,
-                    Outcome::Machine(done.clone()),
+                    Outcome::Machine(Box::new(done.clone())),
                 );
                 Ok(done)
             }
-            Err(error) => {
+            Err(status) => {
                 // The disks are retained unless the new VM could not be terminated.
                 if instance.running() {
-                    slot.set(MachineState::CleanupFailed, error.to_string());
+                    owned.address = address;
+                    slot.set(MachineState::CleanupFailed, status.message().to_owned());
                 }
-                Err(status_of(error))
+                Err(status)
             }
         }
     }
@@ -2468,6 +2649,7 @@ impl Inner {
             return slot.machine();
         }
         *owned = Resources::default();
+        slot.net.lock().unwrap().detach();
         slot.mounts.lock().unwrap().clear();
         slot.set(MachineState::Destroyed, String::new());
         let mut registry = self.registry.lock().unwrap();
@@ -2837,10 +3019,14 @@ impl Machines for Service {
         let inner = self.inner()?;
         let slot = inner.slot(&request.into_inner().machine_id)?;
         // A machine busy with an operation is judged by that operation.
-        if let Ok(mut owned) = slot.resources.try_lock() {
-            let _ = slot.reconcile(&mut owned);
-        }
-        Ok(Response::new(slot.machine()))
+        blocking(move || {
+            if let Ok(mut owned) = slot.resources.try_lock() {
+                let _ = slot.reconcile(&mut owned);
+            }
+            slot.refresh_network();
+            Ok(slot.machine())
+        })
+        .await
     }
 
     async fn exec(
@@ -3092,6 +3278,7 @@ impl Machines for Service {
 mod build;
 mod commit;
 mod files;
+mod network;
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_grpc_machines.rs"]

@@ -323,9 +323,42 @@ message StartRequest {
   // machine pins the image's digest until it is destroyed. No network or mounts, and the
   // machine cannot be sealed, snapshotted or forked. Image commands are never run.
   optional ImageRef image = 9;
+  // How long start waits for the guest to confirm its network when one was requested.
+  // Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED
+  // "network not configured: <detail>" and the machine is torn down; no other address, port
+  // forward or network is substituted.
+  uint32 network_timeout_ms = 11;
 }
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
+message NetworkStatus {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // The guest has not reported an address yet (the DHCP exchange is running).
+    STATE_CONFIGURING = 1;
+    // The guest confirmed the address below.
+    STATE_CONFIGURED = 2;
+    // The guest had an address and lost it (lease expired, link down, conflict).
+    STATE_LOST = 3;
+    // The guest cannot be asked right now.
+    STATE_UNKNOWN = 4;
+  }
+  State state = 1;
+  // The requested mode: "dhcp", "static" or "nat".
+  string mode = 2;
+  // IPv4 address without prefix; empty unless CONFIGURED.
+  string address = 3;
+  uint32 prefix = 4;
+  string gateway = 5;
+  repeated string dns = 6;
+  // MAC of the guest NIC, always known.
+  string mac = 7;
+  // Short reason when the state is not CONFIGURED (for example "duplicate address").
+  string detail = 8;
+  // When the host last heard from the guest, milliseconds since the Unix epoch.
+  int64 observed_unix_ms = 9;
+}
+
 message BridgeNetwork {
   // One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
   // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
@@ -376,6 +409,10 @@ message Machine {
   repeated Mount mounts = 7;
   // Digest of the image the machine booted, empty for a system disk.
   string image_digest = 8;
+  // What the guest reports about its network, observed by the host while the machine runs;
+  // absent for a machine without a network. Never a stale address: when the guest cannot be
+  // asked, the state says so and the address is empty.
+  optional NetworkStatus network = 9;
 }
 
 message RestartRequest {

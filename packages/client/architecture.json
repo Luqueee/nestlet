@@ -175,6 +175,7 @@
   "src/machine/machine.ts": [
     "src/model/files.ts",
     "src/machine/errors.ts",
+    "src/machine/observation.ts",
     "src/machine/renewal.ts",
     "src/model/core.ts",
     "src/model/restart.ts",
@@ -183,6 +184,11 @@
     "src/model/images.ts"
   ],
   "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/observation.ts": [
+    "src/model/core.ts",
+    "src/model/network.ts",
+    "src/rpc/connection.ts"
+  ],
   "src/machine/renewal.ts": ["src/rpc/connection.ts"],
   "src/machine/size.ts": ["src/machine/errors.ts", "src/model/core.ts"],
   "src/machine/network.ts": ["src/machine/errors.ts", "src/model/core.ts", "src/model/network.ts"],

@@ -2,9 +2,7 @@
 // with QEMU/KVM) is declared here, and `npm run test:real` runs them through Tinfra.
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-// The default export is the same object as the named `tinfra`; the rule objects to the shared name.
-// oxlint-disable-next-line import/no-named-as-default
-import tinfra, { service } from 'tinfra';
+import { service, tinfra } from 'tinfra';
 import { startFakeHost } from './test/support/fake-host.mjs';
 import { hostConfig, realClient } from './test/support/real-support.mjs';
 import type { FakeHost } from './test/support/fake-host.mjs';

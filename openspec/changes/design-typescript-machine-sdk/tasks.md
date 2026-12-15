@@ -20,7 +20,7 @@
 
 ## 4. Networking and volumes
 - [x] 4.1 Add Network plans and authorized per-instance TAP attachment. Verify offline and NAT defaults, missing bridge, concurrent machine isolation, address reservation and partial-start cleanup.
-- [ ] 4.2 Implement guest DHCP, renewal and static configuration with observed network status. On a disposable isolated bridge test timeout, lease change, duplicate IP, gateway, DNS and inbound connectivity from a peer without forwarding.
+- [x] 4.2 Implement guest DHCP, renewal and static configuration with observed network status. On a disposable isolated bridge test timeout, lease change, duplicate IP, gateway, DNS and inbound connectivity from a peer without forwarding.
 - [x] 4.3 Implement durable volume create/open/remove, quotas, exclusive mounts and release on confirmed stop. Test remount after destruction, conflicting owners, stale handles, failed mount and exclusion from commits.
 
 ## 5. Checkpoints and clones

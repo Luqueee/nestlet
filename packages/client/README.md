@@ -68,7 +68,7 @@ A builder that sets no `cpus` or memory uses 1 CPU and 512 MiB; `system` is requ
 
 ### Networks
 
-A machine has no network unless a plan says otherwise. `.network()` (also `network` in `StartOptions` and in fork options) takes one of:
+A machine has no network unless a plan says otherwise. `.network()` (also `network` in `StartOptions` and in fork options) takes one of (`.networkTimeoutMs(ms)` bounds `start()`'s wait for the guest, see below):
 
 ```ts
 Network.bridge('br0').dhcp(); // an approved bridge, DHCP requested
@@ -90,10 +90,24 @@ The host attaches a per-machine TAP to the bridge and reserves a static address 
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `bridge-not-approved` | the bridge is not in the approved list                                                                                                |
 | `network-unavailable` | no default bridge is configured, NAT is not offered, or the host cannot create or attach the TAP (the host network is left unchanged) |
+| `network-timeout`     | the guest did not confirm its network in time or found a duplicate address; no machine remains (`error.detail` has the reason)        |
 | `address-in-use`      | another machine holds that static address on that bridge                                                                              |
 | `invalid-argument`    | the plan is malformed (the host repeats the checks above)                                                                             |
 
-What this does not do yet: the addressing is requested and carried to the host, but nothing applies it inside the guest or reports it back. There is no `vm.ip` or `vm.network`, so a machine's actual address is not observable through this SDK.
+### Observed network
+
+`machine.ip` and `machine.network` report what the guest confirmed, not what was requested. A bridge or NAT machine's guest agent applies the plan (DHCP, or the static address, gateway and DNS written to its network configuration) and reports what the kernel then shows. `start()` waits for that confirmation, up to `networkTimeoutMs` (1 to 600000, default 30 s; also in `StartOptions`), and returns the machine with `network` filled. If the guest does not confirm in time, or detects a duplicate address, the start fails with `MachineError` `kind: 'network-timeout'` (`error.detail` is the guest's reason, such as `duplicate address`), the machine is torn down and its TAP and reservation are released; nothing is substituted.
+
+```ts
+machine.ip; // '192.168.77.20', or undefined unless the last observation is `configured`
+machine.network; // frozen, or undefined for a machine without a network
+// { state, mode: 'dhcp' | 'static' | 'nat', address?, prefix?, gateway?, dns, mac, detail?, observedAt: Date }
+await machine.refresh(); // reads the host's current observation (also `state` and `mounts`)
+```
+
+`state` is `configuring` (no address yet), `configured`, `lost` (it had an address and lost it) or `unknown` (the guest cannot be asked right now). `address`, `prefix`, `gateway` and `dns` are present only in `configured`; in any other state they are absent, never the previous values, and a stopped or destroyed machine has none. `observedAt` is when the host last heard from the guest. The observation is refreshed by the lease renewal, `stop`, `restart`, `seal` and `refresh()`; between those it is the last one received, so check `observedAt` or call `refresh()` before relying on it, and an older observation never replaces a newer one. A lease change shows as the new address on the next refresh.
+
+What this does not promise: a confirmed address does not mean a service on the machine is ready or reachable (check the service itself), and `machine.network` does not change by itself without one of the reads above. Static configuration is confirmed only when the guest's kernel shows the address, route and resolvers; DHCP lease and duplicate-address behaviour are those of the guest image.
 
 ### Leases
 

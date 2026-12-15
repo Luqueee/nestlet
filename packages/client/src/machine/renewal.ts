@@ -12,7 +12,7 @@ export function renewal(
   transport: { readonly machines: () => Promise<MachinesApi>; readonly signal: AbortSignal },
   id: string,
   leaseMs: () => Promise<number>,
-  destroyed: (reply: MachineReply) => void,
+  observed: (reply: MachineReply) => void,
 ): () => void {
   let timer: NodeJS.Timeout | undefined;
   let stopped = false;
@@ -29,9 +29,9 @@ export function renewal(
     try {
       const reply = await (await transport.machines()).renew(id, transport.signal);
       if (stopped) return;
+      observed(reply);
       if (reply.state === 'destroyed') {
         stop();
-        destroyed(reply);
         return;
       }
     } catch {

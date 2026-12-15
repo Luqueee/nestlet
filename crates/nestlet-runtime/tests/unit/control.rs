@@ -104,6 +104,20 @@ impl Control for Stub {
         }
     }
 
+    async fn configure_lan(
+        &self,
+        _: Request<v3::ConfigureLanRequest>,
+    ) -> Result<Response<v3::LanObservation>, Status> {
+        panic!("no LAN configuration expected")
+    }
+
+    async fn observe_lan(
+        &self,
+        _: Request<v3::ObserveLanRequest>,
+    ) -> Result<Response<v3::LanObservation>, Status> {
+        panic!("no LAN observation expected")
+    }
+
     async fn start(
         &self,
         _: Request<v3::StartRequest>,

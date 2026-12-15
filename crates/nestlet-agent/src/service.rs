@@ -7,8 +7,9 @@ use crate::{platform::current, process};
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
     v3::{
-        FileData, NegotiateRequest, NegotiateResponse, ReadFileRequest, StartRequest, StopRequest,
-        StopResponse, WriteFileInput, WriteFileResponse,
+        ConfigureLanRequest, FileData, LanObservation, NegotiateRequest, NegotiateResponse,
+        ObserveLanRequest, ReadFileRequest, StartRequest, StopRequest, StopResponse,
+        WriteFileInput, WriteFileResponse,
         control_server::{Control, ControlServer},
     },
 };
@@ -17,6 +18,8 @@ use tonic::{Request, Response, Status};
 #[derive(Default, Clone)]
 struct ControlService {
     processes: Arc<process::Processes>,
+    #[cfg(target_os = "linux")]
+    lan: Arc<linux::network::Lan>,
 }
 
 fn validate_root(request: &StartRequest, workspace_only: bool) -> Result<(), &'static str> {
@@ -55,6 +58,17 @@ fn file_status(error: &std::io::Error) -> Status {
         }
         ErrorKind::FileTooLarge | ErrorKind::StorageFull => Status::resource_exhausted(message),
         _ => Status::internal(message),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lan_status(error: std::io::Error) -> Status {
+    use std::io::ErrorKind;
+    let message = error.to_string();
+    match error.kind() {
+        ErrorKind::InvalidInput => Status::invalid_argument(message),
+        ErrorKind::NotFound => Status::not_found(message),
+        _ => Status::failed_precondition(message),
     }
 }
 
@@ -100,6 +114,60 @@ impl Control for ControlService {
             Ok(Response::new(
                 nestlet_protocol::v3::ConfigureNetworkResponse {},
             ))
+        }
+    }
+
+    async fn configure_lan(
+        &self,
+        request: Request<ConfigureLanRequest>,
+    ) -> Result<Response<LanObservation>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "LAN networking is not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let lan = self.lan.clone();
+            let request = request.into_inner();
+            tokio::task::spawn_blocking(move || lan.configure(&request))
+                .await
+                .map_err(|e| Status::internal(format!("LAN configuration task: {e}")))?
+                .map(Response::new)
+                .map_err(lan_status)
+        }
+    }
+
+    async fn observe_lan(
+        &self,
+        request: Request<ObserveLanRequest>,
+    ) -> Result<Response<LanObservation>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "LAN networking is not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let lan = self.lan.clone();
+            let mac = request.into_inner().mac;
+            tokio::task::spawn_blocking(move || {
+                let mac = match mac.as_str() {
+                    "" => None,
+                    text => Some(linux::network::parse_mac(text).ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid MAC address")
+                    })?),
+                };
+                lan.observe(mac)
+            })
+            .await
+            .map_err(|e| Status::internal(format!("LAN observation task: {e}")))?
+            .map(Response::new)
+            .map_err(lan_status)
         }
     }
 

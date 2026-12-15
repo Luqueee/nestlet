@@ -2,8 +2,6 @@ import type { MachineFiles } from '../model/files';
 import type {
   ForkOptions,
   Machine,
-  MachineMount,
-  MachineState,
   RestoreReport,
   Snapshot,
   SnapshotOptions,
@@ -14,6 +12,7 @@ import type { Image, ImageOptions } from '../model/images';
 import type { RestartOptions } from '../model/restart';
 import type { MachineReply, MachinesApi } from '../rpc/connection';
 import { MachineConfigError, mapped } from './errors';
+import { tracked } from './observation';
 import { renewal } from './renewal';
 
 const u32 = 0xffff_ffff;
@@ -65,7 +64,8 @@ async function seal(
   { machines, signal }: Transport,
   id: string,
   diskId: string,
-): Promise<{ disk: SystemDisk; state?: MachineState; mounts?: readonly MachineMount[] }> {
+  done: (reply: MachineReply) => void,
+): Promise<SystemDisk> {
   if (typeof diskId !== 'string' || !diskId)
     throw new MachineConfigError('diskId', 'must be a non-empty string');
   const disk = await mapped('seal', async () => (await machines()).seal(id, diskId, signal));
@@ -73,7 +73,16 @@ async function seal(
   const refreshed = await machines()
     .then((api) => api.inspect(id, signal))
     .catch(() => undefined);
-  return { disk, ...(refreshed ? { state: refreshed.state, mounts: refreshed.mounts } : {}) };
+  if (refreshed) done(refreshed);
+  return disk;
+}
+
+async function refresh(
+  { machines, signal }: Transport,
+  id: string,
+  done: (reply: MachineReply) => void,
+) {
+  done(await mapped('inspect', async () => (await machines()).inspect(id, signal)));
 }
 
 async function stop({ machines, signal }: Transport, id: string, done: (r: MachineReply) => void) {
@@ -118,6 +127,11 @@ const report = (restored: RestoreReport | undefined) =>
       }
     : {};
 
+const identity = ({ name, imageDigest }: MachineReply) => ({
+  ...(name ? { name } : {}),
+  ...(imageDigest ? { imageDigest } : {}),
+});
+
 interface Ops {
   readonly files: (id: string) => MachineFiles;
   readonly leaseMs: () => Promise<number>;
@@ -137,40 +151,43 @@ export function machineHandle(
   ops: Ops,
 ): Machine {
   const { id } = initial;
-  let { state, mounts } = initial;
-  const gone = (done: MachineReply) => {
-    ({ state, mounts } = done);
-    if (state !== 'destroyed') return;
+  const view = tracked(initial);
+  const adopt = (done: MachineReply) => {
+    view.adopt(done);
+    if (view.state !== 'destroyed') return;
     stopRenewal();
     onDestroyed(result);
   };
-  const stopRenewal = renewal(transport, id, ops.leaseMs, gone);
-  const destroyOnce = destroyer(transport, id, gone);
+  const stopRenewal = renewal(transport, id, ops.leaseMs, (reply) =>
+    reply.state === 'destroyed' ? adopt(reply) : view.renewed(reply),
+  );
+  const destroyOnce = destroyer(transport, id, adopt);
   const result: Machine = {
     id,
-    ...(initial.name ? { name: initial.name } : {}),
-    ...(initial.imageDigest ? { imageDigest: initial.imageDigest } : {}),
+    ...identity(initial),
     get state() {
-      return state;
+      return view.state;
     },
     get mounts() {
-      return mounts;
+      return view.mounts;
     },
+    get ip() {
+      return view.network?.address;
+    },
+    get network() {
+      return view.network;
+    },
+    refresh: () => refresh(transport, id, adopt),
     exec: (value, options) => exec(transport, id, value, options),
     files: ops.files(id),
-    stop: () => stop(transport, id, (done) => ({ state, mounts } = done)),
-    restart: (options) => restart(transport, id, options, (done) => ({ state, mounts } = done)),
+    stop: () => stop(transport, id, adopt),
+    restart: (options) => restart(transport, id, options, adopt),
     fork: (options) => ops.fork(result, options),
     snapshot: (name, options) => ops.snapshot(result, name, options),
     commit: (tag, options) => ops.commit(result, tag, options),
     ...report(initial.restored),
-    async seal(diskId) {
-      const sealed = await seal(transport, id, diskId);
-      state = sealed.state ?? state;
-      mounts = sealed.mounts ?? mounts;
-      return sealed.disk;
-    },
-    destroy: () => (state === 'destroyed' ? Promise.resolve() : destroyOnce()),
+    seal: (diskId) => seal(transport, id, diskId, adopt),
+    destroy: () => (view.state === 'destroyed' ? Promise.resolve() : destroyOnce()),
     [Symbol.asyncDispose]: () => result.destroy(),
   };
   return result;
