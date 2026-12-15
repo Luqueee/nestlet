@@ -60,6 +60,14 @@ const SHARED_IDENTITY: [&str; 5] = [
     "entropy",
 ];
 const DEFAULT_OUTPUT: usize = 64 * 1024;
+/// How often a running command looks at whether its caller is still there.
+const CANCEL_POLL: Duration = Duration::from_millis(100);
+/// For commands nobody can cancel.
+static NEVER: AtomicBool = AtomicBool::new(false);
+/// A file is held whole in the host while it moves; this is what ReadFile and WriteFile accept.
+const MAX_FILE: u64 = 64 * 1024 * 1024;
+const DEFAULT_FILE: u64 = 16 * 1024 * 1024;
+const FILE_CHUNK: usize = 1024 * 1024;
 /// Both streams fit in one gRPC message under the common 4 MiB client limit.
 const MAX_OUTPUT: usize = 1024 * 1024;
 /// What a fork's child runs, as guest root, before it first touches a network: a fresh
@@ -147,12 +155,19 @@ pub(super) struct Execution {
 
 /// One booted machine.
 pub(super) trait Instance: Send {
+    /// Runs `argv` as guest root. Once `cancel` is set the command is stopped and the call
+    /// ends with `ErrorKind::Interrupted`.
     fn exec(
         &self,
         argv: Vec<String>,
         timeout: Duration,
         max_output: usize,
+        cancel: &AtomicBool,
     ) -> io::Result<Execution>;
+    /// The bytes of a regular file of at most `max` bytes under the machine's file root.
+    fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>>;
+    /// Creates or replaces a regular file under the machine's file root.
+    fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64>;
     /// Graceful power off; the machine keeps its resources until `stop`.
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()>;
     fn seal(
@@ -388,6 +403,7 @@ impl Instance for Guest {
         argv: Vec<String>,
         timeout: Duration,
         max_output: usize,
+        cancel: &AtomicBool,
     ) -> io::Result<Execution> {
         let stdout = Arc::new(Mutex::new(Capture::new(max_output)));
         let stderr = Arc::new(Mutex::new(Capture::new(max_output)));
@@ -428,7 +444,22 @@ impl Instance for Guest {
                 timeout,
             )?
         };
-        let outcome = process.wait_deadline(deadline.saturating_duration_since(Instant::now()));
+        let outcome = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if let Some(outcome) = process.wait_deadline(left.min(CANCEL_POLL)) {
+                break Some(outcome);
+            }
+            if cancel.load(Ordering::SeqCst) {
+                let _ = process.stop(Duration::from_secs(5));
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "the caller went away",
+                ));
+            }
+            if left <= CANCEL_POLL {
+                break None;
+            }
+        };
         let status = match outcome {
             Some(ProcessOutcome::Exited(status)) => status,
             Some(ProcessOutcome::OutputFailure(message)) => {
@@ -458,6 +489,16 @@ impl Instance for Guest {
             stdout: take(stdout),
             stderr: take(stderr),
         })
+    }
+
+    fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
+        let session = self.0.foreground_session()?;
+        files::read(&session, self.2, path, max)
+    }
+
+    fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64> {
+        let session = self.0.foreground_session()?;
+        files::write(&session, self.2, path, mode, data)
     }
 
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
@@ -747,6 +788,7 @@ fn refresh_clock(instance: &dyn Instance) -> bool {
                 argv.iter().map(|arg| (*arg).to_owned()).collect(),
                 CLOCK_TIMEOUT,
                 64,
+                &NEVER,
             )
             .ok()
             .filter(|run| matches!(run.status, ExitStatus::Code(0)))
@@ -894,8 +936,9 @@ fn status_of(error: io::Error) -> Status {
         AlreadyExists => Status::already_exists(text),
         TimedOut => Status::deadline_exceeded(text),
         PermissionDenied => Status::permission_denied(text),
-        WouldBlock | InvalidData | ResourceBusy => Status::failed_precondition(text),
-        StorageFull => Status::resource_exhausted(text),
+        Interrupted => Status::cancelled(text),
+        WouldBlock | InvalidData | ResourceBusy | Unsupported => Status::failed_precondition(text),
+        StorageFull | FileTooLarge => Status::resource_exhausted(text),
         ConnectionAborted | BrokenPipe => Status::unavailable(text),
         _ => Status::internal(text),
     }
@@ -1068,6 +1111,7 @@ fn guest_succeeds(instance: &dyn Instance, argv: &[&str]) -> Result<(), Status> 
             argv.iter().map(|arg| (*arg).to_owned()).collect(),
             DEFAULT_EXEC,
             DEFAULT_OUTPUT,
+            &NEVER,
         )
         .map_err(status_of)?;
     match run.status {
@@ -1824,7 +1868,11 @@ impl Inner {
         }
     }
 
-    fn exec(&self, request: wire::ExecRequest) -> Result<wire::ExecResult, Status> {
+    fn exec(
+        &self,
+        request: wire::ExecRequest,
+        cancel: &AtomicBool,
+    ) -> Result<wire::ExecResult, Status> {
         let argv = match (request.argv.is_empty(), request.shell.is_empty()) {
             (false, true) if !request.argv[0].is_empty() => request.argv,
             (true, false) => vec!["/bin/sh".into(), "-c".into(), request.shell],
@@ -1851,7 +1899,7 @@ impl Inner {
             .instance
             .as_mut()
             .expect("a running machine has its instance");
-        let run = match instance.exec(argv, timeout, max_output) {
+        let run = match instance.exec(argv, timeout, max_output, cancel) {
             Ok(run) => run,
             Err(error) => {
                 // A guest that died during the command is stopped, not a host fault. Its
@@ -1861,7 +1909,9 @@ impl Inner {
                 while !exited
                     && !matches!(
                         error.kind(),
-                        io::ErrorKind::TimedOut | io::ErrorKind::InvalidInput
+                        io::ErrorKind::TimedOut
+                            | io::ErrorKind::InvalidInput
+                            | io::ErrorKind::Interrupted
                     )
                     && Instant::now() < grace
                 {
@@ -2091,6 +2141,8 @@ impl Machines for Service {
             image_pull: !inner.registries.names().is_empty(),
             registries: inner.registries.names(),
             machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
+            files: true,
+            max_file_bytes: MAX_FILE,
         }))
     }
 
@@ -2418,7 +2470,80 @@ impl Machines for Service {
     ) -> Result<Response<wire::ExecResult>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.exec(request)).await
+        // A caller that goes away drops this future; the command is then stopped and the
+        // machine freed instead of staying busy until the command's own timeout.
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.exec(request, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<wire::FileChunk, Status>>;
+
+    async fn read_file(
+        &self,
+        request: Request<wire::ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        let data = blocking(move || inner.read_file(request))
+            .await?
+            .into_inner();
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            for chunk in data.chunks(FILE_CHUNK) {
+                let chunk = wire::FileChunk {
+                    data: chunk.to_vec(),
+                };
+                if sender.send(Ok(chunk)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
+    async fn write_file(
+        &self,
+        request: Request<tonic::Streaming<wire::WriteFileChunk>>,
+    ) -> Result<Response<wire::WriteFileResult>, Status> {
+        use wire::write_file_chunk::Part;
+        let inner = self.inner()?;
+        let mut stream = request.into_inner();
+        let header = match stream.message().await?.and_then(|chunk| chunk.part) {
+            Some(Part::Header(header)) => header,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        let mut data = Vec::new();
+        while let Some(chunk) = stream.message().await? {
+            let Some(Part::Data(bytes)) = chunk.part else {
+                return Err(Status::invalid_argument(
+                    "expected file data after the header",
+                ));
+            };
+            if (data.len() + bytes.len()) as u64 > MAX_FILE {
+                return Err(Status::resource_exhausted(format!(
+                    "the file exceeds {MAX_FILE} bytes"
+                )));
+            }
+            data.extend_from_slice(&bytes);
+        }
+        blocking(move || inner.write_file(header, data)).await
     }
 
     async fn stop(
@@ -2502,6 +2627,8 @@ impl Machines for Service {
         blocking(move || inner.restore(request)).await
     }
 }
+
+mod files;
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_grpc_machines.rs"]

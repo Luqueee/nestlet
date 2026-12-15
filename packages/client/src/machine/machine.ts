@@ -1,3 +1,4 @@
+import type { MachineFiles } from '../file-model.js';
 import type {
   ExecOptions,
   ForkOptions,
@@ -117,6 +118,7 @@ const report = (restored: RestoreReport | undefined) =>
     : {};
 
 interface Ops {
+  readonly files: (id: string) => MachineFiles;
   readonly leaseMs: () => Promise<number>;
   readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
   readonly snapshot: (
@@ -153,6 +155,7 @@ export function machineHandle(
       return mounts;
     },
     exec: (value, options) => exec(transport, id, value, options),
+    files: ops.files(id),
     stop: () => stop(transport, id, (done) => ({ state, mounts } = done)),
     restart: (options) => restart(transport, id, options, (done) => ({ state, mounts } = done)),
     fork: (options) => ops.fork(result, options),

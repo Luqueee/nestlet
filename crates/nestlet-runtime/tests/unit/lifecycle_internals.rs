@@ -114,6 +114,23 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
         Result<nestlet_protocol::v3::ProcessEvent, tonic::Status>,
     >;
     type RunStream = Self::StartStream;
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<
+        Result<nestlet_protocol::v3::FileData, tonic::Status>,
+    >;
+
+    async fn read_file(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ReadFileRequest>,
+    ) -> Result<tonic::Response<Self::ReadFileStream>, tonic::Status> {
+        Err(tonic::Status::unimplemented("files"))
+    }
+
+    async fn write_file(
+        &self,
+        _: tonic::Request<tonic::Streaming<nestlet_protocol::v3::WriteFileInput>>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::WriteFileResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("files"))
+    }
 
     async fn run(
         &self,

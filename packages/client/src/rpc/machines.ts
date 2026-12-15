@@ -12,19 +12,19 @@ import {
   type ExecResultSchema,
   type Disk,
   type Machine as WireMachine,
-  type NegotiateResponse,
   type Snapshot as WireSnapshot,
 } from '../generated/machines_pb.js';
 import type {
   ExecOptions,
   ExecResult,
-  HostCapabilities,
   MachineState as State,
   Snapshot,
   SystemDisk,
 } from '../model.js';
 import type { MachineReply, MachinesApi } from './connection.js';
+import { capabilities } from './capabilities.js';
 import { shortMs, type Call } from './call.js';
+import { fileApi } from './files.js';
 import { imageApi } from './images.js';
 import type { Streams } from './streams.js';
 import { mounts, volumeApi } from './volumes.js';
@@ -65,24 +65,6 @@ function disk(value: Disk): SystemDisk {
     ...(value.parentId ? { parentId: value.parentId } : {}),
     digest: value.digest,
   });
-}
-
-function capabilities(reply: NegotiateResponse): HostCapabilities {
-  return {
-    systemDisks: reply.systemDisks,
-    bridgeNetwork: reply.bridgeNetwork,
-    bridges: [...reply.bridges],
-    liveDiskCapture: reply.liveDiskCapture,
-    memoryCheckpoint: reply.memoryCheckpoint,
-    volumes: reply.volumes,
-    maxVolumeBytes: reply.maxVolumeBytes,
-    images: reply.images,
-    hostId: reply.hostId,
-    maxArchiveBytes: reply.maxArchiveBytes,
-    imagePull: reply.imagePull,
-    registries: [...reply.registries],
-    machineLeaseMs: reply.machineLeaseMs,
-  };
 }
 
 function snapshot(value: WireSnapshot): Snapshot {
@@ -254,6 +236,7 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     ...snapshotApi(call),
     ...volumeApi(call),
     ...imageApi(call, streams),
+    ...fileApi(streams),
     async seal(id, diskId, signal) {
       return disk(
         await call(method.seal, { machineId: id, diskId, requestId: randomUUID() }, signal, sealMs),

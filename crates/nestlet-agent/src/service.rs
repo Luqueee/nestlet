@@ -7,7 +7,8 @@ use crate::{platform::current, process};
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
     v3::{
-        NegotiateRequest, NegotiateResponse, StartRequest, StopRequest, StopResponse,
+        FileData, NegotiateRequest, NegotiateResponse, ReadFileRequest, StartRequest, StopRequest,
+        StopResponse, WriteFileInput, WriteFileResponse,
         control_server::{Control, ControlServer},
     },
 };
@@ -33,10 +34,35 @@ fn validate_root(request: &StartRequest, workspace_only: bool) -> Result<(), &'s
     }
 }
 
+#[cfg(target_os = "linux")]
+fn file_root(root: i32) -> Option<nestlet_protocol::v3::ProcessRoot> {
+    use nestlet_protocol::v3::ProcessRoot;
+    match ProcessRoot::try_from(root) {
+        Ok(root @ (ProcessRoot::Guest | ProcessRoot::Workspace)) => Some(root),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn file_status(error: &std::io::Error) -> Status {
+    use std::io::ErrorKind;
+    let message = error.to_string();
+    match error.kind() {
+        ErrorKind::NotFound => Status::not_found(message),
+        ErrorKind::PermissionDenied => Status::permission_denied(message),
+        ErrorKind::InvalidInput | ErrorKind::NotADirectory | ErrorKind::IsADirectory => {
+            Status::invalid_argument(message)
+        }
+        ErrorKind::FileTooLarge | ErrorKind::StorageFull => Status::resource_exhausted(message),
+        _ => Status::internal(message),
+    }
+}
+
 #[tonic::async_trait]
 impl Control for ControlService {
     type StartStream = process::ProcessStream;
     type RunStream = process::ProcessStream;
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<FileData, Status>>;
 
     async fn negotiate(
         &self,
@@ -160,6 +186,112 @@ impl Control for ControlService {
                 .await
                 .map_err(|e| *e)?;
             Ok(Response::new(stream))
+        }
+    }
+
+    async fn read_file(
+        &self,
+        request: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "files are not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let request = request.into_inner();
+            let root = file_root(request.root)
+                .ok_or_else(|| Status::invalid_argument("a valid root is required"))?;
+            let (sender, receiver) = tokio::sync::mpsc::channel(4);
+            tokio::task::spawn_blocking(move || {
+                let result = linux::files::read(root, &request.path, request.max_bytes, |data| {
+                    sender.blocking_send(Ok(FileData { data })).is_ok()
+                });
+                if let Err(error) = result {
+                    let _ = sender.blocking_send(Err(file_status(&error)));
+                }
+            });
+            Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+                receiver,
+            )))
+        }
+    }
+
+    async fn write_file(
+        &self,
+        request: Request<tonic::Streaming<WriteFileInput>>,
+    ) -> Result<Response<WriteFileResponse>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "files are not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use nestlet_protocol::v3::write_file_input::Input;
+            let mut input = request.into_inner();
+            let header = match input.message().await? {
+                Some(WriteFileInput {
+                    input: Some(Input::Header(header)),
+                }) => header,
+                _ => return Err(Status::invalid_argument("first input must be the header")),
+            };
+            let root = file_root(header.root)
+                .ok_or_else(|| Status::invalid_argument("a valid root is required"))?;
+            let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+            let writer = tokio::task::spawn_blocking(move || {
+                let mut writer = linux::files::Writer::create(
+                    root,
+                    &header.path,
+                    header.mode,
+                    header.max_bytes,
+                )?;
+                while let Some(data) = receiver.blocking_recv() {
+                    writer.write(&data)?;
+                }
+                Ok::<_, std::io::Error>(writer)
+            });
+            // The writer is committed only when the whole stream arrived; a failure or a dropped
+            // caller drops it, which removes the temporary file.
+            let mut failure = None;
+            loop {
+                match input.message().await {
+                    Ok(Some(WriteFileInput {
+                        input: Some(Input::Data(data)),
+                    })) => {
+                        if sender.send(data).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Ok(Some(_)) => {
+                        failure = Some(Status::invalid_argument("only data may follow the header"));
+                        break;
+                    }
+                    Err(status) => {
+                        failure = Some(status);
+                        break;
+                    }
+                }
+            }
+            drop(sender);
+            let writer = writer
+                .await
+                .map_err(|_| Status::internal("file write task failed"))?
+                .map_err(|error| file_status(&error))?;
+            if let Some(status) = failure {
+                return Err(status);
+            }
+            let size = tokio::task::spawn_blocking(move || writer.commit())
+                .await
+                .map_err(|_| Status::internal("file write task failed"))?
+                .map_err(|error| file_status(&error))?;
+            Ok(Response::new(WriteFileResponse { size_bytes: size }))
         }
     }
 

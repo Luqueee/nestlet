@@ -35,6 +35,9 @@ export type MachineFailureKind =
   | 'registry-not-permitted'
   | 'registry-denied'
   | 'image-not-found-in-registry'
+  | 'file-not-found'
+  | 'path-escape'
+  | 'file-too-large'
   | 'internal';
 
 /** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
@@ -47,7 +50,10 @@ type Refusal =
   | 'image-verification-failed'
   | 'registry-not-permitted'
   | 'registry-denied'
-  | 'image-not-found-in-registry';
+  | 'image-not-found-in-registry'
+  | 'file-not-found'
+  | 'path-escape'
+  | 'file-too-large';
 type Refinement =
   | { readonly kind: 'incompatible-snapshot'; readonly property: string }
   | { readonly kind: Refusal };
@@ -90,6 +96,7 @@ const restartRefused = /^a machine that had a network or a volume cannot restart
 const imageInUse = /^image in use\b/;
 const verificationFailed = /^image verification failed:/;
 const notPermitted = /^this host does not permit/;
+const fileNotFound = /^file not found\b/;
 
 const unimplemented = 12;
 
@@ -132,6 +139,12 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['pullImage', permissionDenied, notPermitted, 'registry-not-permitted'],
   ['pullImage', permissionDenied, /^/, 'registry-denied'],
   ['pullImage', notFound, /^/, 'image-not-found-in-registry'],
+  ['readFile', notFound, fileNotFound, 'file-not-found'],
+  ['writeFile', notFound, fileNotFound, 'file-not-found'],
+  ['readFile', permissionDenied, /^/, 'path-escape'],
+  ['writeFile', permissionDenied, /^/, 'path-escape'],
+  ['readFile', resourceExhausted, /^/, 'file-too-large'],
+  ['writeFile', resourceExhausted, /^/, 'file-too-large'],
 ];
 
 function refine(operation: string, error: HostRpcError): Refinement | undefined {

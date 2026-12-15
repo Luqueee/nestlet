@@ -1,3 +1,4 @@
+import type { FileCapabilities, MachineFiles } from './file-model.js';
 import type { LeaseCapabilities, Restartable } from './restart-model.js';
 import type { SystemOptions } from './system-model.js';
 import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
@@ -83,7 +84,7 @@ export interface NestletClient {
 }
 
 /** What the host reports it can do. */
-export interface HostCapabilities extends ImageCapabilities, LeaseCapabilities {
+export interface HostCapabilities extends ImageCapabilities, LeaseCapabilities, FileCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
@@ -231,6 +232,8 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable {
   readonly mounts: readonly MachineMount[];
   /** A string runs through the guest shell. A nonzero exit resolves; transport failures reject. */
   exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
+  /** Bounded file transfer in the machine's guest root. */
+  readonly files: MachineFiles;
   stop(): Promise<void>;
   /** Shuts the machine down and publishes its disk as the new generation `diskId`. */
   seal(diskId: string): Promise<SystemDisk>;

@@ -72,10 +72,24 @@ export async function accepted(): Promise<void> {
   [images, sizes].length.toFixed();
   await machine.restart();
   await machine.restart({ startTimeoutMs: 1000, signal: AbortSignal.abort() });
+  const content: Uint8Array = await machine.files.read('/etc/hostname', { maxBytes: 64 });
+  const stored: { readonly sizeBytes: number } = await machine.files.write('/a', 'text', {
+    mode: 0o600,
+  });
+  await machine.files.write('/a', new Uint8Array(1));
+  await machine.files.upload('/tmp/a', '/a', { mode: 0o644 });
+  [content, stored].length.toFixed();
   [asValue, asType, MachineConfigError].length.toFixed();
 }
 
 export async function rejected(): Promise<void> {
+  // @ts-expect-error file data is bytes or a string
+  await machine.files.write('/a', 1);
+  // @ts-expect-error a file read has a byte bound, not a mode
+  await machine.files.read('/a', { mode: 0o600 });
+  const files = machine.files;
+  // @ts-expect-error files cannot be replaced
+  machine.files = files;
   // @ts-expect-error a Snapshot is not a SystemDisk
   await Machine.start(snapshot);
   // @ts-expect-error a Machine is not a SystemDisk

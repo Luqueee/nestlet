@@ -47,6 +47,21 @@ struct TestControl(Arc<Fake>, &'static [v3::Capability]);
 impl Control for TestControl {
     type StartStream = tokio_stream::wrappers::ReceiverStream<Result<v3::ProcessEvent, Status>>;
     type RunStream = Self::StartStream;
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<v3::FileData, Status>>;
+
+    async fn read_file(
+        &self,
+        _: Request<v3::ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        Err(Status::unimplemented("files"))
+    }
+
+    async fn write_file(
+        &self,
+        _: Request<tonic::Streaming<v3::WriteFileInput>>,
+    ) -> Result<Response<v3::WriteFileResponse>, Status> {
+        Err(Status::unimplemented("files"))
+    }
 
     async fn run(
         &self,

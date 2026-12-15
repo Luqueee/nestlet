@@ -25,6 +25,8 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       imagePull: false,
       registries: [],
       machineLeaseMs: 0,
+      files: false,
+      maxFileBytes: 0,
     });
     const disk = await machines.openDisk('base');
     assert.deepEqual(disk, { kind: 'system-disk', id: 'base', parentId: 'root', digest: 'ab12' });

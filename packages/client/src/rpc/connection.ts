@@ -95,6 +95,14 @@ export interface MachinesApi {
   tagImage(image: ImageTarget, tag: string, signal: AbortSignal): Promise<Image>;
   removeImage(image: ImageTarget, signal: AbortSignal): Promise<RemoveReport>;
   pruneImages(signal: AbortSignal): Promise<PruneReport>;
+  /** Resolves with the whole file; `maxBytes` zero selects the host default. */
+  readFile(id: string, path: string, maxBytes: number, signal: AbortSignal): Promise<Uint8Array>;
+  /** Sends the header, then `chunks` as data, and resolves with the stored size. */
+  writeFile(
+    header: { readonly machineId: string; readonly path: string; readonly mode: number },
+    chunks: AsyncIterable<Uint8Array>,
+    signal: AbortSignal,
+  ): Promise<number>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
   /** Extends the machine's lease; a machine the host reclaimed comes back `destroyed`. */

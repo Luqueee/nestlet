@@ -11,6 +11,7 @@ import type { MachineReply } from '../rpc/connection.js';
 import { networkPlan, positive } from './builder.js';
 import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors.js';
 import { mebibytes } from './size.js';
+import { machineFiles } from './files.js';
 import { machineHandle, type Transport } from './machine.js';
 
 // Zero inherits the source's value on the host.
@@ -58,7 +59,12 @@ export function owned(
       transport,
       { ...reply, ...(restored ? { restored } : {}) },
       (done) => live.delete(done),
-      { fork, snapshot, leaseMs: async () => (await negotiate()).machineLeaseMs },
+      {
+        fork,
+        snapshot,
+        files: (machineId) => machineFiles(transport, machineId, negotiate),
+        leaseMs: async () => (await negotiate()).machineLeaseMs,
+      },
     );
     live.add(machine);
     return machine;

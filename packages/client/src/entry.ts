@@ -51,6 +51,14 @@ export type {
   RestoreReport,
   SnapshotOptions,
 } from './model.js';
+export type {
+  FileCapabilities,
+  FileReadOptions,
+  FileWriteOptions,
+  FileWriteResult,
+  MachineFiles,
+} from './file-model.js';
+
 export type { RestartOptions } from './restart-model.js';
 export type { RegistryPolicy } from './system-model.js';
 

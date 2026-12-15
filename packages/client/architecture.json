@@ -1,6 +1,7 @@
 {
   "src/index.ts": [
     "src/client/index.ts",
+    "src/file-model.ts",
     "src/host/index.ts",
     "src/image-model.ts",
     "src/machine/index.ts",
@@ -9,15 +10,21 @@
     "src/system-model.ts"
   ],
   "src/entry.ts": [
+    "node:path",
+    "src/file-model.ts",
     "src/image-model.ts",
     "src/index.ts",
     "src/machine/index.ts",
     "src/model.ts",
     "src/restart-model.ts",
-    "src/system-model.ts",
-    "node:path"
+    "src/system-model.ts"
   ],
-  "src/model.ts": ["src/image-model.ts", "src/restart-model.ts", "src/system-model.ts"],
+  "src/model.ts": [
+    "src/file-model.ts",
+    "src/image-model.ts",
+    "src/restart-model.ts",
+    "src/system-model.ts"
+  ],
   "src/system-model.ts": [],
   "src/restart-model.ts": [],
   "src/client/index.ts": [
@@ -128,15 +135,17 @@
     "node:crypto"
   ],
   "src/machine/fork.ts": [
+    "node:crypto",
     "src/machine/builder.ts",
     "src/machine/errors.ts",
+    "src/machine/files.ts",
     "src/machine/machine.ts",
     "src/machine/size.ts",
     "src/model.ts",
-    "src/rpc/connection.ts",
-    "node:crypto"
+    "src/rpc/connection.ts"
   ],
   "src/machine/machine.ts": [
+    "src/file-model.ts",
     "src/machine/errors.ts",
     "src/machine/renewal.ts",
     "src/model.ts",
@@ -153,7 +162,9 @@
     "src/generated/machines_pb.ts",
     "src/model.ts",
     "src/rpc/call.ts",
+    "src/rpc/capabilities.ts",
     "src/rpc/connection.ts",
+    "src/rpc/files.ts",
     "src/rpc/images.ts",
     "src/rpc/streams.ts",
     "src/rpc/volumes.ts"
@@ -184,5 +195,21 @@
     "src/rpc/streams.ts",
     "@bufbuild/protobuf"
   ],
-  "src/rpc/streams.ts": ["src/rpc/connection.ts", "@bufbuild/protobuf", "@grpc/grpc-js"]
+  "src/rpc/streams.ts": ["src/rpc/connection.ts", "@bufbuild/protobuf", "@grpc/grpc-js"],
+  "src/file-model.ts": [],
+  "src/machine/files.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "src/file-model.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model.ts"
+  ],
+  "src/rpc/files.ts": [
+    "@bufbuild/protobuf",
+    "src/generated/machines_pb.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/streams.ts"
+  ],
+  "src/rpc/capabilities.ts": ["src/generated/machines_pb.ts", "src/model.ts"]
 }

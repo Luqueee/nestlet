@@ -21,6 +21,10 @@ struct Probe {
     commands: Mutex<Vec<String>>,
     /// Guest commands containing this text exit with code 1.
     failing: Mutex<Option<&'static str>>,
+    /// Commands stopped because their caller went away.
+    cancelled: AtomicUsize,
+    /// The guest's files by absolute path.
+    files: Mutex<BTreeMap<String, Vec<u8>>>,
     no_capture: AtomicBool,
     captures: AtomicUsize,
     view_boots: AtomicUsize,
@@ -195,9 +199,45 @@ impl Runtime for FakeRuntime {
 }
 
 impl Instance for FakeInstance {
-    fn exec(&self, argv: Vec<String>, _: Duration, max_output: usize) -> io::Result<Execution> {
+    fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
+        let files = self.probe.files.lock().unwrap();
+        let data = files
+            .get(path)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such file"))?;
+        if data.len() as u64 > max {
+            return Err(io::Error::new(io::ErrorKind::FileTooLarge, "too large"));
+        }
+        Ok(data.clone())
+    }
+
+    fn write_file(&self, path: &str, _: u32, data: Vec<u8>) -> io::Result<u64> {
+        let size = data.len() as u64;
+        self.probe.files.lock().unwrap().insert(path.into(), data);
+        Ok(size)
+    }
+
+    fn exec(
+        &self,
+        argv: Vec<String>,
+        _: Duration,
+        max_output: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Execution> {
         let mut stdout = Capture::new(max_output);
         let line = argv.join(" ");
+        if line == "hang" {
+            let until = Instant::now() + Duration::from_secs(10);
+            while !cancel.load(Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if cancel.load(Ordering::SeqCst) {
+                self.probe.cancelled.fetch_add(1, Ordering::SeqCst);
+                return Err(io::Error::new(
+                    io::ErrorKind::Interrupted,
+                    "caller went away",
+                ));
+            }
+        }
         let clock = line == "date +%s";
         match clock {
             true => {
@@ -801,6 +841,102 @@ async fn exec_takes_argv_or_shell_and_bounds_output() {
         .await
         .unwrap_err();
     assert_eq!(unknown.code(), Code::NotFound);
+}
+
+#[tokio::test]
+async fn a_command_whose_caller_went_away_is_stopped_and_frees_the_machine() {
+    let f = fixture(&[], 1);
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    let gone = tokio::time::timeout(
+        Duration::from_millis(200),
+        f.exec(wire::ExecRequest {
+            machine_id: id.clone(),
+            ..argv(&["hang"])
+        }),
+    )
+    .await;
+    assert!(gone.is_err(), "the command was still running");
+    // The next command would wait for the lock for the full ten seconds otherwise.
+    let started = Instant::now();
+    let next = f
+        .exec(wire::ExecRequest {
+            machine_id: id.clone(),
+            ..argv(&["true"])
+        })
+        .await
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(next.stdout, b"true");
+    assert_eq!(f.probe.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        f.stop(&id).await.unwrap().state,
+        MachineState::Stopped as i32
+    );
+}
+
+#[tokio::test]
+async fn files_are_bounded_and_need_a_running_machine() {
+    let f = fixture(&[], 1);
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    let inner = f.service.inner().unwrap();
+    let header = |machine_id: &str, path: &str, mode: u32| wire::WriteFileHeader {
+        machine_id: machine_id.into(),
+        path: path.into(),
+        mode,
+    };
+    let read = |machine_id: &str, path: &str, max_bytes: u64| {
+        inner.read_file(wire::ReadFileRequest {
+            machine_id: machine_id.into(),
+            path: path.into(),
+            max_bytes,
+        })
+    };
+    let blob: Vec<u8> = (0..=255).collect();
+    let written = inner.write_file(header(&id, "/tmp/blob", 0o600), blob.clone());
+    assert_eq!(written.unwrap().size_bytes, 256);
+    assert_eq!(read(&id, "/tmp/blob", 0).unwrap(), blob);
+    assert_eq!(
+        read(&id, "/tmp/blob", 255).unwrap_err().code(),
+        Code::ResourceExhausted
+    );
+    assert_eq!(
+        read(&id, "/tmp/none", 0).unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        read("nope", "/tmp/blob", 0).unwrap_err().code(),
+        Code::NotFound
+    );
+    for path in ["", "relative", "/a\0b"] {
+        assert_eq!(
+            read(&id, path, 0).unwrap_err().code(),
+            Code::InvalidArgument,
+            "{path:?}"
+        );
+    }
+    assert_eq!(
+        read(&id, "/tmp/blob", MAX_FILE + 1).unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    assert_eq!(
+        inner
+            .write_file(header(&id, "/tmp/blob", 0o40000), Vec::new())
+            .unwrap_err()
+            .code(),
+        Code::InvalidArgument
+    );
+    f.stop(&id).await.unwrap();
+    assert_eq!(
+        read(&id, "/tmp/blob", 0).unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    assert_eq!(
+        inner
+            .write_file(header(&id, "/tmp/blob", 0), Vec::new())
+            .unwrap_err()
+            .code(),
+        Code::FailedPrecondition
+    );
 }
 
 #[tokio::test]

@@ -116,6 +116,16 @@ await client.machines.removeVolume(volume); // after the machine is stopped or d
 
 A volume is a durable named ext4 disk, created empty and scoped to the host. Its name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `sizeBytes: bigint`, `mounted`), not tied to a client: the host resolves it by name. A running machine owns each volume it mounts exclusively; starting another machine with it, or removing it, rejects with `kind: 'volume-in-use'`. Data written and synced survives the machine and is there when the volume is mounted again. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names, sizes and paths reject with `MachineConfigError` before any request. Snapshot and fork of a machine with mounts reject with `kind: 'unsupported-with-volumes'` and leave it running. A size above `negotiate().maxVolumeBytes` or the host quota gives `resource-exhausted`, a taken name `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
 
+### Files
+
+```ts
+await machine.files.write('/etc/motd', 'hello\n', { mode: 0o644 }); // string = UTF-8, or a Uint8Array
+const bytes = await machine.files.read('/etc/motd', { maxBytes: 4096 }); // Uint8Array
+await machine.files.upload('./build/app.tar', '/srv/app.tar'); // streams a local file from disk
+```
+
+Bounded transfer of regular files by absolute path, in the machine's guest root (`/` of a system-disk machine, the image root filesystem of an image machine). It needs `negotiate().files` (otherwise `failed-precondition`) and a running machine; no file is larger than `negotiate().maxFileBytes`. `read` collects the whole file into one `Uint8Array`; `maxBytes` (a positive integer up to `maxFileBytes`) lowers the bound, and a longer file fails with `file-too-large` (the host default applies without it). `write` creates the file or atomically replaces it; the parent directory must exist and a link at the final component is refused. `mode` is 0..0o7777 and defaults to 0o644. `upload` is the only operation that reads a caller-selected local path: it opens it without following links, requires a regular file (a link, directory or pipe is refused with `MachineConfigError` for `localPath`), refuses a file over the bound before sending anything, streams it in 1 MiB chunks and aborts, leaving nothing in the guest, if the file changes size while it is sent. Invalid paths, modes and bounds throw `MachineConfigError` before any request. Host refusals are typed and never carry host text: `file-not-found`, `path-escape` (the path leaves the root or goes through a link) and `file-too-large`; an unknown machine stays `not-found`. Transfers are not retried after a lost connection.
+
 ### Images
 
 A host with `negotiate().images` keeps a verified local catalog of OCI images. Building is not available (images arrive by `loadImage` or `pullImage`); an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
@@ -182,7 +192,7 @@ machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
 - The first start of an image can take noticeably longer while the host prepares its filesystem.
 - Preparation publishes its cached filesystem by hard link, so the host's `cacheDir` must be on the same filesystem as its temporary directory (`TMPDIR`); otherwise the first start fails with `internal`.
 
-This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog and destroy. It cannot build or pull images, and has no files API, static IPs, or lease expiry and renewal: a machine lives as long as the host session. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
+This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog, registry pulls, files and destroy. It cannot build images and has no static IPs. The opt-in real test `test/machines-real.test.mjs` needs `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID` and a host.
 
 ## High-level entry point (`@nestlet/client/machines`)
 

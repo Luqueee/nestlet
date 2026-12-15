@@ -14,6 +14,13 @@ service Machines {
   rpc Inspect(MachineRef) returns (Machine);
   // Runs one command as guest root and returns when it ends or a bound is hit.
   rpc Exec(ExecRequest) returns (ExecResult);
+  // Reads one regular file of the running machine, confined beneath its file root: a link or
+  // `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
+  rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  // Creates or replaces one regular file; the parent directory must exist and a link at the
+  // final component is refused. The first message carries the header, the rest the bytes.
+  // Nothing is left behind when any step fails.
+  rpc WriteFile(stream WriteFileChunk) returns (WriteFileResult);
   // Powers the guest off gracefully and keeps the machine's disk under the host.
   rpc Stop(MachineRef) returns (Machine);
   // Gracefully shuts down and publishes the machine's overlay as a new generation.
@@ -154,7 +161,34 @@ message NegotiateResponse {
   bool image_pull = 12;
   // Registries a pull may contact, as references name them.
   repeated string registries = 13;
+  // ReadFile and WriteFile are available.
+  bool files = 14;
+  // Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.
+  uint64 max_file_bytes = 15;
 }
+
+message ReadFileRequest {
+  string machine_id = 1;
+  // Absolute path. The file root is `/` of a machine booted from a system disk and the image's
+  // root filesystem of a machine booted from an image.
+  string path = 2;
+  // Zero selects the host default; above the host's maximum is INVALID_ARGUMENT.
+  uint64 max_bytes = 3;
+}
+message FileChunk { bytes data = 1; }
+message WriteFileHeader {
+  string machine_id = 1;
+  string path = 2;
+  // Permission bits; zero means 0644.
+  uint32 mode = 3;
+}
+message WriteFileChunk {
+  oneof part {
+    WriteFileHeader header = 1;
+    bytes data = 2;
+  }
+}
+message WriteFileResult { uint64 size_bytes = 1; }
 
 message PullImageRequest {
   // `[registry/]repository[:tag][@sha256:digest]`; the registry must be one the host permits.

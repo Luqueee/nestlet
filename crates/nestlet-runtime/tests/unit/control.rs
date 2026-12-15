@@ -63,6 +63,21 @@ impl Default for Stub {
 impl Control for Stub {
     type StartStream = ReceiverStream<Result<v3::ProcessEvent, Status>>;
     type RunStream = Self::StartStream;
+    type ReadFileStream = ReceiverStream<Result<v3::FileData, Status>>;
+
+    async fn read_file(
+        &self,
+        _: Request<v3::ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        Err(Status::unimplemented("files"))
+    }
+
+    async fn write_file(
+        &self,
+        _: Request<tonic::Streaming<v3::WriteFileInput>>,
+    ) -> Result<Response<v3::WriteFileResponse>, Status> {
+        Err(Status::unimplemented("files"))
+    }
 
     async fn negotiate(
         &self,
