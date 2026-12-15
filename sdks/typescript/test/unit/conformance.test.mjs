@@ -6,6 +6,7 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { conformanceDir, conformanceProblems } from '../../scripts/check-conformance.mjs';
+import { runSteps } from '../conformance/steps.mjs';
 import { mismatches, resolve } from '../conformance/values.mjs';
 
 /** @param {Record<string, unknown>} scenario @returns {string[]} */
@@ -90,5 +91,32 @@ await test('values resolve and match as the README defines', () => {
   assert.equal(
     mismatches(result, { name: { $ne: 'data' }, stdout: { $text: 'ho' } }, context).length,
     2,
+  );
+});
+
+/** @param {number} withinMs */
+const retried = (withinMs) => ({
+  call: 'negotiate',
+  expect: { machineLeaseMs: 2 },
+  retry: { withinMs },
+});
+
+await test('a retried step is repeated until it holds, and its last mismatch is reported when the bound passes', async () => {
+  let calls = 0;
+  // A stub with the one operation the step calls.
+  /* eslint-disable typescript/no-unsafe-type-assertion */
+  const client = /** @type {import('../../dist/index.js').NestletClient} */ (
+    /** @type {unknown} */ ({
+      machines: { negotiate: () => ({ machineLeaseMs: ++calls < 3 ? 1 : 2 }) },
+    })
+  );
+  /* eslint-enable typescript/no-unsafe-type-assertion */
+  const context = { vars: new Map(), unique: new Map(), scratch: '', fixtures: {} };
+  await runSteps({ id: 'x', steps: [retried(5000)] }, client, context);
+  assert.equal(calls, 3);
+  calls = -1000;
+  await assert.rejects(
+    runSteps({ id: 'x', steps: [retried(300)] }, client, context),
+    /machineLeaseMs: 1 is not 2/,
   );
 });

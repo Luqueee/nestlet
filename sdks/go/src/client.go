@@ -102,11 +102,7 @@ func (c *Client) gate(ctx context.Context, operation string, offered func(*HostC
 
 // adopt makes the handle of a machine the host answered with and starts keeping it alive.
 func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
-	m := &Machine{
-		client: c, id: reply.ID, name: reply.Name, imageDigest: reply.ImageDigest, restored: report,
-		state: reply.State, mounts: reply.Mounts,
-	}
-	m.observe(reply.Network, true)
+	m := c.handle(reply, report)
 	if m.state == MachineStateDestroyed {
 		return m
 	}
@@ -116,6 +112,16 @@ func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
 		c.machines[m] = struct{}{}
 		m.keepAlive(c.owners)
 	}
+	return m
+}
+
+// handle is the machine as the host answered, owning nothing yet.
+func (c *Client) handle(reply *MachineReply, report *RestoreReport) *Machine {
+	m := &Machine{
+		client: c, id: reply.ID, name: reply.Name, imageDigest: reply.ImageDigest, restored: report,
+		state: reply.State, mounts: reply.Mounts,
+	}
+	m.observe(reply.Network, true)
 	return m
 }
 

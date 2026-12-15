@@ -72,6 +72,11 @@ The same code is `src/example_test.go`, which `go vet` compiles, so it cannot dr
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
 - `Exec` returns the exit code and output; a nonzero exit is not an error. Transport and host
   failures are `*nestlet.Error` values with a `Kind`.
+- `client.OpenMachine(ctx, id)` returns a read-only `*MachineObserver` (`ID`, `Name`, `State`, `Mounts`,
+  `Network`, `IP`, `ImageDigest`, `Refresh`) with no owner stream: closing the client or the observer never
+  changes the machine, and an unknown or reclaimed ID is a `KindNotFound` error. `machine.Abandon()` stops
+  keeping an owned machine alive without destroying it: `Close` no longer destroys it and the host reclaims
+  it within `MachineLeaseMs`; calls on the handle keep working until the host says otherwise.
 - Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
   `LoadImage` / `PullImage` / `BuildImage`.
 

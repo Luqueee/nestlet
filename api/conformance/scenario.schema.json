@@ -171,6 +171,28 @@
         "error": {
           "$ref": "#/definitions/error"
         },
+        "retry": {
+          "description": "Repeats the step every 200 ms until its `expect` or `error` holds or the bound passes; the last mismatch is reported.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "withinMs"
+          ],
+          "properties": {
+            "withinMs": {
+              "description": "The bound in milliseconds: an integer or a `$var` (`host.machineLeaseMs`).",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "object"
+                }
+              ]
+            }
+          }
+        },
         "note": {
           "type": "string"
         }

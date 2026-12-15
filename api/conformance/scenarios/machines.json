@@ -137,6 +137,47 @@
         {"call": "seal", "on": "m", "args": {"diskId": {"$unique": "gen"}}, "expect": {"id": {"$unique": "gen"}, "parentId": {"$var": "base.id"}}},
         {"call": "destroy", "on": "m"}
       ]
+    },
+    {
+      "id": "machines.open-observes-without-owning",
+      "title": "An observer reports a running machine by id and sees it destroyed once its owner destroys it",
+      "verifies": {"capability": "machine-observation", "requirement": "Observe a machine without owning it", "scenario": "Observe a running machine"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"id": {"$var": "m.id"}, "state": "running"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "destroyed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "machines.open-unknown",
+      "title": "Opening an id no machine has fails with not_found",
+      "verifies": {"capability": "machine-observation", "requirement": "Observe a machine without owning it", "scenario": "Unknown machine"},
+      "requires": [],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "open", "args": {"id": "no-such-machine"}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "machines.abandon-is-reclaimed",
+      "title": "An abandoned machine is reclaimed by the host within its advertised bound, not by the SDK",
+      "verifies": {"capability": "machine-observation", "requirement": "Give up ownership without destroying", "scenario": "Abandoned machine is reclaimed"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "negotiate", "capture": "host"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "abandon", "on": "m"},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}, "note": "the advertised bound plus a margin"}
+      ]
     }
   ]
 }

@@ -17,7 +17,7 @@ An SDK SHALL let the owner of a machine stop keeping it alive without destroying
 
 #### Scenario: Abandoned machine is reclaimed
 - **WHEN** the owner abandons a machine
-- **THEN** an observer of that machine reports `not_found` within the host's advertised reclaim bound
+- **THEN** an observer of that machine reports the state `destroyed` within the host's advertised reclaim bound
 - **AND** the host has destroyed the machine, not the SDK
 
 ### Requirement: Reclaim is verified by conformance

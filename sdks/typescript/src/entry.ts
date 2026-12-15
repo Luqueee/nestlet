@@ -58,6 +58,7 @@ export type {
   ForkOptions,
   HostCapabilities,
   MachineMount,
+  MachineObserver,
   MachineState,
   RestoreOptions,
   RestoreReport,

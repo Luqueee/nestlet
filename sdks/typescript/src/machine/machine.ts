@@ -2,6 +2,7 @@ import type {
   ForkOptions,
   HostCapabilities,
   Machine,
+  MachineObserver,
   RestoreReport,
   Snapshot,
   SnapshotOptions,
@@ -39,26 +40,64 @@ interface Ops {
   ) => Promise<Snapshot>;
 }
 
+/**
+ * A read-only view of a machine the client does not own: one `GetMachine`, no owner stream. The
+ * client does not track it, so closing the client or the observer never changes the machine.
+ */
+export function openObserver(
+  transport: Transport,
+  id: string,
+  negotiate: () => Promise<HostCapabilities>,
+): Promise<MachineObserver> {
+  const observe = (initial: MachineReply): MachineObserver => {
+    const view = tracked(initial);
+    return {
+      id,
+      ...identity(initial),
+      get state() {
+        return view.state;
+      },
+      get mounts() {
+        return view.mounts;
+      },
+      get ip() {
+        return view.network?.address;
+      },
+      get network() {
+        return view.network;
+      },
+      refresh: () => machineCalls(transport, id, (reply) => view.adopt(reply), negotiate).refresh(),
+    };
+  };
+  return new Promise((resolve, reject) => {
+    // `refresh` hands over the reply only when the host answers; a failure rejects instead.
+    machineCalls(transport, id, (reply) => resolve(observe(reply)), negotiate)
+      .refresh()
+      .catch(reject);
+  });
+}
+
 export function machineHandle(
   transport: Transport,
   initial: MachineReply & { restored?: RestoreReport },
-  onDestroyed: (machine: Machine) => void,
+  onRelease: (machine: Machine) => void,
   ops: Ops,
 ): Machine {
-  const { id } = initial;
   const view = tracked(initial);
-  const calls = machineCalls(transport, id, (reply) => adopt(reply), ops.negotiate);
+  const calls = machineCalls(transport, initial.id, (reply) => adopt(reply), ops.negotiate);
   const adopt = (done: MachineReply) => {
     view.adopt(done);
-    if (view.state !== 'destroyed') return;
-    cancelOwner();
-    onDestroyed(result);
+    if (view.state === 'destroyed') release();
   };
   const seen = (reply: MachineReply) =>
     reply.state === 'destroyed' ? adopt(reply) : view.observed(reply);
-  const cancelOwner = ownerStream(transport, id, seen, () => calls.refresh());
+  const cancelOwner = ownerStream(transport, initial.id, seen, () => calls.refresh());
+  const release = () => {
+    cancelOwner();
+    onRelease(result);
+  };
   const result: Machine = {
-    id,
+    id: initial.id,
     ...identity(initial),
     get state() {
       return view.state;
@@ -73,6 +112,7 @@ export function machineHandle(
       return view.network;
     },
     refresh: () => calls.refresh(),
+    abandon: release,
     exec: (value, options) => calls.exec(value, options),
     files: calls.files,
     stop: () => calls.stop(),

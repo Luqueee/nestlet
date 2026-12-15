@@ -92,10 +92,18 @@ function references(value) {
   return { vars, fixtures, files };
 }
 
+/** Steps that act on a handle or an SDK call with no annotated operation. */
+const localCalls = new Set(['abandon', 'open', 'refresh']);
+
 /** The variables, fixtures and files a step reads must exist. @param {any} scenario @param {any} step @param {Set<string>} bound @param {string} at @returns {string[]} */
 function referenceProblems(scenario, step, bound, at) {
   const problems = [];
-  const used = references({ args: step.args, expect: step.expect, error: step.error });
+  const used = references({
+    args: step.args,
+    expect: step.expect,
+    error: step.error,
+    retry: step.retry,
+  });
   for (const name of used.vars)
     if (!bound.has(name)) problems.push(`${at}: $var ${name} is not captured yet`);
   for (const name of used.fixtures)
@@ -113,7 +121,8 @@ function stepProblems(scenario, api) {
   const bound = new Set();
   for (const [index, step] of scenario.steps.entries()) {
     const at = `${scenario.id} step ${index + 1}`;
-    if (!api.operations.has(step.call)) problems.push(`${at}: unknown operation ${step.call}`);
+    if (!api.operations.has(step.call) && !localCalls.has(step.call))
+      problems.push(`${at}: unknown operation ${step.call}`);
     if (step.on && !bound.has(step.on)) problems.push(`${at}: ${step.on} is not captured yet`);
     if (step.error && !api.reasons.has(step.error.reason))
       problems.push(`${at}: unknown reason ${step.error.reason}`);

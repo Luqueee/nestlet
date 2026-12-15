@@ -177,6 +177,14 @@ func operations() map[string]operation {
 		},
 		"start":   func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) { return start(ctx, c, a) },
 		"inspect": settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Refresh(ctx) }),
+		"refresh": func(ctx context.Context, _ *nestlet.Client, _ args, on any) (any, error) {
+			o := on.(*nestlet.MachineObserver)
+			return o, o.Refresh(ctx)
+		},
+		"open": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
+			return c.OpenMachine(ctx, a.str("id"))
+		},
+		"abandon": settled(func(_ context.Context, m *nestlet.Machine, _ args) error { m.Abandon(); return nil }),
 		"stop":    settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Stop(ctx) }),
 		"destroy": settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Destroy(ctx) }),
 		"restart": settled(func(ctx context.Context, m *nestlet.Machine, a args) error {
