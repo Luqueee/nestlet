@@ -11,6 +11,7 @@ message NetworkStatus {
   // lost it. `unknown`: the guest cannot be asked.
   enum State {
     option (nestlet.enum_model) = { name: "NetworkState" };
+    // No state reported; hosts do not send it.
     STATE_UNSPECIFIED = 0;
     // The guest has not reported an address yet (the DHCP exchange is running).
     STATE_CONFIGURING = 1;
@@ -32,13 +33,17 @@ message NetworkStatus {
       fields: ["address", "prefix", "gateway", "dns"]
     }
   };
+  // Where the guest's address configuration stands.
   State state = 1;
   // The requested mode: "dhcp", "static" or "nat".
   string mode = 2 [(nestlet.field) = { validate: { values: ["dhcp", "static", "nat"] } }];
   // IPv4 address without prefix; empty unless CONFIGURED.
   string address = 3 [(nestlet.field) = { omit_empty: true }];
+  // Prefix length of `address`; absent unless CONFIGURED.
   uint32 prefix = 4 [(nestlet.field) = { omit_empty: true }];
+  // IPv4 gateway; empty unless CONFIGURED.
   string gateway = 5 [(nestlet.field) = { omit_empty: true }];
+  // IPv4 resolvers; empty unless CONFIGURED.
   repeated string dns = 6;
   // MAC of the guest NIC, always known.
   string mac = 7 [(nestlet.field) = { validate: { required: true } }];
@@ -69,7 +74,9 @@ message BridgeNetwork {
   }];
   // Exactly one is required (INVALID_ARGUMENT otherwise).
   oneof addressing {
+    // The guest acquires its address from the bridge's DHCP service.
     DhcpAddressing dhcp = 2 [(nestlet.field) = { plan_method: "dhcp" }];
+    // The guest applies the given static configuration.
     StaticIpv4 static_ipv4 = 3 [(nestlet.field) = { plan_method: "static" }];
   }
 }

@@ -65,6 +65,7 @@ type MachinesClient interface {
 	// Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
 	// identical input returns the original machine; with different input, ALREADY_EXISTS.
 	Start(ctx context.Context, in *StartRequest, opts ...grpc.CallOption) (*Machine, error)
+	// Returns a machine as the host last observed it.
 	Inspect(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResult, error)
@@ -103,6 +104,7 @@ type MachinesClient interface {
 	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
 	// and keeps the machine running. Snapshots live for the host session, not beyond it.
 	Snapshot(ctx context.Context, in *SnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
+	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
 	OpenSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error)
 	// Deletes the snapshot. Machines already restored from it keep running.
 	RemoveSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error)
@@ -111,6 +113,7 @@ type MachinesClient interface {
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
 	CreateVolume(ctx context.Context, in *CreateVolumeRequest, opts ...grpc.CallOption) (*Volume, error)
+	// Resolves a volume by name, optionally pinned to the id it was issued for.
 	OpenVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error)
 	// Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
 	RemoveVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error)
@@ -120,7 +123,9 @@ type MachinesClient interface {
 	LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImageChunk, Image], error)
 	// Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
 	SaveImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ImageChunk], error)
+	// Lists the images in the host's catalog.
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
+	// Returns an image with its layers and config.
 	InspectImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (*ImageDetail, error)
 	// Points a tag at the image; a moved tag leaves the old content in place.
 	TagImage(ctx context.Context, in *TagImageRequest, opts ...grpc.CallOption) (*Image, error)
@@ -520,6 +525,7 @@ type MachinesServer interface {
 	// Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
 	// identical input returns the original machine; with different input, ALREADY_EXISTS.
 	Start(context.Context, *StartRequest) (*Machine, error)
+	// Returns a machine as the host last observed it.
 	Inspect(context.Context, *MachineRef) (*Machine, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	Exec(context.Context, *ExecRequest) (*ExecResult, error)
@@ -558,6 +564,7 @@ type MachinesServer interface {
 	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
 	// and keeps the machine running. Snapshots live for the host session, not beyond it.
 	Snapshot(context.Context, *SnapshotRequest) (*Snapshot, error)
+	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
 	OpenSnapshot(context.Context, *SnapshotRef) (*Snapshot, error)
 	// Deletes the snapshot. Machines already restored from it keep running.
 	RemoveSnapshot(context.Context, *SnapshotRef) (*Snapshot, error)
@@ -566,6 +573,7 @@ type MachinesServer interface {
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
 	CreateVolume(context.Context, *CreateVolumeRequest) (*Volume, error)
+	// Resolves a volume by name, optionally pinned to the id it was issued for.
 	OpenVolume(context.Context, *VolumeRef) (*Volume, error)
 	// Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
 	RemoveVolume(context.Context, *VolumeRef) (*Volume, error)
@@ -575,7 +583,9 @@ type MachinesServer interface {
 	LoadImage(grpc.ClientStreamingServer[ImageChunk, Image]) error
 	// Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
 	SaveImage(*ImageRef, grpc.ServerStreamingServer[ImageChunk]) error
+	// Lists the images in the host's catalog.
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
+	// Returns an image with its layers and config.
 	InspectImage(context.Context, *ImageRef) (*ImageDetail, error)
 	// Points a tag at the image; a moved tag leaves the old content in place.
 	TagImage(context.Context, *TagImageRequest) (*Image, error)

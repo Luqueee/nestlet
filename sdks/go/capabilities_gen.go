@@ -8,7 +8,9 @@ import (
 
 // What the host reports it can do.
 type HostCapabilities struct {
-	SystemDisks   bool `json:"systemDisks"`
+	// Machines can be booted from sealed system disks (OpenDisk, Start, Seal).
+	SystemDisks bool `json:"systemDisks"`
+	// Machines can be attached to an approved host bridge; see `bridges`.
 	BridgeNetwork bool `json:"bridgeNetwork"`
 	// Bridges the administrator approved. Empty when bridge networking is off.
 	Bridges []string `json:"bridges"`

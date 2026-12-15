@@ -22,6 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Captures a running machine's disk and memory as a named snapshot.
 type SnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
@@ -94,9 +95,11 @@ func (x *SnapshotRequest) GetTimeoutMs() uint32 {
 	return 0
 }
 
+// Selects a snapshot by name, optionally pinned to the id the host issued for it.
 type SnapshotRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Snapshot name, as given when it was taken.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Optional. When set, the snapshot named `name` must be the one this id was issued for.
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -147,10 +150,13 @@ func (x *SnapshotRef) GetId() string {
 	return ""
 }
 
+// One host property that a restore compares with the host's current value.
 type Fact struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Property      string                 `protobuf:"bytes,1,opt,name=property,proto3" json:"property,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the property.
+	Property string `protobuf:"bytes,1,opt,name=property,proto3" json:"property,omitempty"`
+	// Value the property had when the snapshot was taken.
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,14 +207,19 @@ func (x *Fact) GetValue() string {
 
 // A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
 type Snapshot struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Name            string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	SourceMachineId string                 `protobuf:"bytes,2,opt,name=source_machine_id,json=sourceMachineId,proto3" json:"source_machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name given by the caller; unique among live snapshots.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// ID of the machine the snapshot was taken from.
+	SourceMachineId string `protobuf:"bytes,2,opt,name=source_machine_id,json=sourceMachineId,proto3" json:"source_machine_id,omitempty"`
 	// The sealed generation the source was started from, empty for a fork or a restore.
-	DiskId        string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
-	CreatedUnixMs int64  `protobuf:"varint,4,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
-	Cpus          uint32 `protobuf:"varint,5,opt,name=cpus,proto3" json:"cpus,omitempty"`
-	MemoryMib     uint32 `protobuf:"varint,6,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
+	DiskId string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	// When the snapshot was taken, milliseconds since the Unix epoch.
+	CreatedUnixMs int64 `protobuf:"varint,4,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	// Virtual CPUs of the source machine.
+	Cpus uint32 `protobuf:"varint,5,opt,name=cpus,proto3" json:"cpus,omitempty"`
+	// Memory of the source machine, in MiB.
+	MemoryMib uint32 `protobuf:"varint,6,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
 	// What a restore must find unchanged on the host: backend, machine type, CPU, versions.
 	Compatibility []*Fact `protobuf:"bytes,7,rep,name=compatibility,proto3" json:"compatibility,omitempty"`
 	// Always true: guest memory can contain credentials. The files are private to the host user.
@@ -312,11 +323,13 @@ func (x *Snapshot) GetId() string {
 	return ""
 }
 
+// Boots a new machine from a snapshot's disk and memory.
 type RestoreRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Snapshot  string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	// Name of the snapshot to restore, in the format of SnapshotRef.name.
+	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	// Optional name of the new machine; unique among live machines.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Bounds the boot of the restored machine; absent selects the host default.
@@ -394,8 +407,9 @@ func (x *RestoreRequest) GetSnapshotId() string {
 
 // A machine restored from a snapshot and what it still shares with its source.
 type RestoreResult struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	Machine *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The restored machine.
+	Machine *Machine `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
 	// True only when the guest confirmed that its clock was set to the host's current time.
 	ClockRefreshed bool `protobuf:"varint,2,opt,name=clock_refreshed,json=clockRefreshed,proto3" json:"clock_refreshed,omitempty"`
 	// Identity attributes the restored machine still shares with the source and with other

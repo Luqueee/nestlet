@@ -10,20 +10,35 @@ import "nestlet/options.proto";
 // for people and never a contract; SDKs derive their error kind from the reason alone, through
 // the `error_kind` annotation. No detail carries guest output, credentials or host paths.
 enum ErrorReason {
+  // No reason given; SDKs report it as an internal failure.
   ERROR_REASON_UNSPECIFIED = 0 [(nestlet.error_kind) = "internal"];
 
   // A failure with no more specific reason, named after its gRPC status.
   ERROR_REASON_INVALID_ARGUMENT = 1 [(nestlet.error_kind) = "invalid-argument"];
+  // NOT_FOUND with no more specific reason: the named object does not exist.
   ERROR_REASON_NOT_FOUND = 2 [(nestlet.error_kind) = "not-found"];
+  // ALREADY_EXISTS with no more specific reason: the object or request id was used with different
+  // input.
   ERROR_REASON_ALREADY_EXISTS = 3 [(nestlet.error_kind) = "already-exists"];
+  // FAILED_PRECONDITION with no more specific reason: the object is not in a state that allows the
+  // call.
   ERROR_REASON_FAILED_PRECONDITION = 4 [(nestlet.error_kind) = "failed-precondition"];
+  // RESOURCE_EXHAUSTED with no more specific reason: a host limit or quota is reached.
   ERROR_REASON_RESOURCE_EXHAUSTED = 5 [(nestlet.error_kind) = "resource-exhausted"];
+  // DEADLINE_EXCEEDED with no more specific reason: the operation did not finish in time.
   ERROR_REASON_DEADLINE_EXCEEDED = 6 [(nestlet.error_kind) = "deadline-exceeded"];
+  // UNAVAILABLE with no more specific reason: the host cannot serve the call now; it may be
+  // retried.
   ERROR_REASON_UNAVAILABLE = 7 [(nestlet.error_kind) = "unavailable"];
+  // INTERNAL. An unexpected host failure; the message is for people.
   ERROR_REASON_INTERNAL = 8 [(nestlet.error_kind) = "internal"];
+  // ABORTED with no more specific reason. SDKs report it as an internal failure.
   ERROR_REASON_ABORTED = 9 [(nestlet.error_kind) = "internal"];
+  // CANCELLED. The call was cancelled before it finished. SDKs report it as an internal failure.
   ERROR_REASON_CANCELLED = 10 [(nestlet.error_kind) = "internal"];
+  // PERMISSION_DENIED with no more specific reason. SDKs report it as an internal failure.
   ERROR_REASON_PERMISSION_DENIED = 11 [(nestlet.error_kind) = "internal"];
+  // UNIMPLEMENTED. The host does not serve this call. SDKs report it as an internal failure.
   ERROR_REASON_UNIMPLEMENTED = 12 [(nestlet.error_kind) = "internal"];
 
   // FAILED_PRECONDITION. Metadata: `volume`, the volume's name. Also when removing the volume.

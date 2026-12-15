@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-# Usage: scripts/ci-tools.sh [protoc] [deny] [openspec] [go-plugins]
+# Usage: scripts/ci-tools.sh [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter]
 set -Eeuo pipefail
 tools="${RUNNER_TEMP:-$(mktemp -d)}/tools"
 mkdir -p "$tools/bin"
@@ -25,6 +25,12 @@ for tool in "$@"; do
     go-plugins) # protoc-gen-go 1.36.10, protoc-gen-go-grpc 1.5.1 (needs `go`, from setup-go)
       GOBIN="$tools/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
       GOBIN="$tools/bin" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+      echo "$tools/bin" >> "$path_file" ;;
+    buf) # 1.76.0 (needs `go`, from setup-go)
+      GOBIN="$tools/bin" go install github.com/bufbuild/buf/cmd/buf@v1.76.0
+      echo "$tools/bin" >> "$path_file" ;;
+    api-linter) # 2.4.1 (needs `go`; its go.mod asks for Go 1.26, which the go command downloads)
+      GOBIN="$tools/bin" go install github.com/googleapis/api-linter/v2/cmd/api-linter@v2.4.1
       echo "$tools/bin" >> "$path_file" ;;
     openspec) # 2.3.0
       npm install --prefix "$tools/openspec" --save-exact --no-audit --no-fund @fission-ai/openspec@2.3.0 >/dev/null

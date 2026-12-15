@@ -37,14 +37,18 @@ func networkStateFromWire(v wire.NetworkStatus_State) (NetworkState, bool) {
 // only when the state is `configured`; in every other state they are absent, never the old
 // values. A confirmed address says nothing about whether a service on it is ready.
 type MachineNetwork struct {
+	// Where the guest's address configuration stands.
 	State NetworkState `json:"state"`
 	// The requested mode: "dhcp", "static" or "nat".
 	Mode string `json:"mode"`
 	// IPv4 address without prefix; empty unless CONFIGURED.
-	Address string   `json:"address,omitempty"`
-	Prefix  uint32   `json:"prefix,omitempty"`
-	Gateway string   `json:"gateway,omitempty"`
-	DNS     []string `json:"dns"`
+	Address string `json:"address,omitempty"`
+	// Prefix length of `address`; absent unless CONFIGURED.
+	Prefix uint32 `json:"prefix,omitempty"`
+	// IPv4 gateway; empty unless CONFIGURED.
+	Gateway string `json:"gateway,omitempty"`
+	// IPv4 resolvers; empty unless CONFIGURED.
+	DNS []string `json:"dns"`
 	// MAC of the guest NIC, always known.
 	Mac string `json:"mac"`
 	// Short reason when the state is not CONFIGURED (for example "duplicate address").

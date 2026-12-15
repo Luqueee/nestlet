@@ -30,9 +30,13 @@ func machineStateFromWire(v wire.MachineState) (MachineState, bool) {
 	return "", false
 }
 
+// A machine booted by the host: its identity and the last state the host reported for it.
 type MachineReply struct {
-	ID    string       `json:"id"`
-	Name  string       `json:"name,omitempty"`
+	// Identity the host assigned to the machine; never a name.
+	ID string `json:"id"`
+	// Name given when the machine was started; empty when none was.
+	Name string `json:"name,omitempty"`
+	// The last state the host reported.
 	State MachineState `json:"state"`
 	// Effective mounts of a running machine; empty once it has stopped.
 	Mounts []MachineMount `json:"mounts"`
@@ -80,13 +84,20 @@ func machineReplyFromWire(v *wire.Machine, expected string) (*MachineReply, erro
 	}, nil
 }
 
+// How a command ended and what it wrote.
 type ExecResult struct {
-	Stdout          []byte `json:"stdout"`
-	Stderr          []byte `json:"stderr"`
-	StdoutTruncated bool   `json:"stdoutTruncated"`
-	StderrTruncated bool   `json:"stderrTruncated"`
-	ExitCode        *int32 `json:"exitCode,omitempty"`
-	Signal          *int32 `json:"signal,omitempty"`
+	// Standard output, up to the request's per-stream cap.
+	Stdout []byte `json:"stdout"`
+	// Standard error, up to the request's per-stream cap.
+	Stderr []byte `json:"stderr"`
+	// True when standard output went over the cap and the excess was dropped.
+	StdoutTruncated bool `json:"stdoutTruncated"`
+	// True when standard error went over the cap and the excess was dropped.
+	StderrTruncated bool `json:"stderrTruncated"`
+	// Exit status, set when the process exited by itself.
+	ExitCode *int32 `json:"exitCode,omitempty"`
+	// Number of the signal that ended the process, set when a signal did.
+	Signal *int32 `json:"signal,omitempty"`
 }
 
 func execResultFromWire(v *wire.ExecResult) (*ExecResult, error) {

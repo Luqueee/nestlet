@@ -18,6 +18,7 @@ export interface MachineFiles {
 }
 
 export interface MachineHandleOps<M> {
+  /** Returns a machine as the host last observed it. */
   refresh(): Promise<void>;
   /** Runs one command as guest root and returns when it ends or a bound is hit. */
   exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
@@ -81,6 +82,7 @@ export interface MachineClientOps<M, B> {
      * and keeps the machine running. Snapshots live for the host session, not beyond it.
      */
   snapshot(source: M | string, name: string, options?: SnapshotOptions): Promise<Snapshot>;
+  /** Resolves a snapshot by name, optionally pinned to the id it was issued for. */
   openSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
   /** Deletes the snapshot. Machines already restored from it keep running. */
   removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
@@ -91,6 +93,7 @@ export interface MachineClientOps<M, B> {
      * the size is above the host's per-volume limit or the total quota.
      */
   createVolume(name: string, sizeBytes: ByteSize): Promise<Volume>;
+  /** Resolves a volume by name, optionally pinned to the id it was issued for. */
   openVolume(volume: Volume | string): Promise<Volume>;
   /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
   removeVolume(volume: Volume | string): Promise<Volume>;
@@ -98,7 +101,9 @@ export interface MachineClientOps<M, B> {
   loadImage(path: string, options?: LoadImageOptions): Promise<Image>;
   /** Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file. */
   saveImage(image: Image | string, path: string, options?: ImageOptions): Promise<void>;
+  /** Lists the images in the host's catalog. */
   listImages(): Promise<readonly Image[]>;
+  /** Returns an image with its layers and config. */
   inspectImage(image: Image | string): Promise<ImageDetail>;
   /** Points a tag at the image; a moved tag leaves the old content in place. */
   tagImage(image: Image | string, tag: string): Promise<Image>;

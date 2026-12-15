@@ -22,9 +22,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Publishes the disk of a machine as a local image under a tag.
 type CommitRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to commit.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Local tag to publish ("name:tag"); required.
 	Tag           string `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -80,9 +82,11 @@ func (x *CommitRequest) GetTag() string {
 // to a handle's `Image.host_id`; a host that did not issue it answers NOT_FOUND "unknown image"
 // whether or not the digest exists here.
 type ImageRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HostId        string                 `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
-	Reference     string                 `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identity of the host that issued the image handle; empty for a reference a caller typed.
+	HostId string `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	// The tag or digest, as described on the message.
+	Reference     string `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -131,6 +135,7 @@ func (x *ImageRef) GetReference() string {
 	return ""
 }
 
+// One message of an image archive upload: the header first, then data parts in archive order.
 type ImageChunk struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
@@ -202,10 +207,12 @@ type isImageChunk_Part interface {
 }
 
 type ImageChunk_Header struct {
+	// Must be the first message of the stream and appear only there.
 	Header *LoadHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
 type ImageChunk_Data struct {
+	// Archive bytes; the host concatenates the data parts in order.
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
@@ -213,6 +220,7 @@ func (*ImageChunk_Header) isImageChunk_Part() {}
 
 func (*ImageChunk_Data) isImageChunk_Part() {}
 
+// First message of an image archive upload.
 type LoadHeader struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Optional tag to apply once the image is verified.
@@ -265,13 +273,16 @@ type Image struct {
 	// Identity of the host that issued this handle.
 	HostId string `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
 	// "sha256:<hex>" of the image manifest.
-	Digest string   `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
-	Tags   []string `protobuf:"bytes,3,rep,name=tags,proto3" json:"tags,omitempty"`
+	Digest string `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
+	// Local tags that point at this image; empty for an untagged image.
+	Tags []string `protobuf:"bytes,3,rep,name=tags,proto3" json:"tags,omitempty"`
 	// Sum of the manifest's config and layer sizes.
 	SizeBytes uint64 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// Zero when the config records no creation time.
-	CreatedUnixMs int64  `protobuf:"varint,5,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
-	Os            string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
+	CreatedUnixMs int64 `protobuf:"varint,5,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	// Operating system the image runs on, from its config.
+	Os string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
+	// CPU architecture the image runs on, from its config.
 	Architecture  string `protobuf:"bytes,7,opt,name=architecture,proto3" json:"architecture,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -356,11 +367,15 @@ func (x *Image) GetArchitecture() string {
 	return ""
 }
 
+// One layer of an image.
 type ImageLayer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Digest        string                 `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
-	SizeBytes     uint64                 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	MediaType     string                 `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Digest of the layer blob.
+	Digest string `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+	// Size of the layer blob, in bytes.
+	SizeBytes uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Media type of the layer blob.
+	MediaType     string `protobuf:"bytes,3,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -418,9 +433,11 @@ func (x *ImageLayer) GetMediaType() string {
 
 // An image with its layers and its config.
 type ImageDetail struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Image  *Image                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
-	Layers []*ImageLayer          `protobuf:"bytes,2,rep,name=layers,proto3" json:"layers,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The image this detail describes.
+	Image *Image `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The layers of the image, in manifest order.
+	Layers []*ImageLayer `protobuf:"bytes,2,rep,name=layers,proto3" json:"layers,omitempty"`
 	// The image config as JSON; it is never executed.
 	ConfigJson    string `protobuf:"bytes,3,opt,name=config_json,json=configJson,proto3" json:"config_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -478,6 +495,7 @@ func (x *ImageDetail) GetConfigJson() string {
 	return ""
 }
 
+// Lists the images in the host's catalog; it has no fields.
 type ListImagesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -514,9 +532,11 @@ func (*ListImagesRequest) Descriptor() ([]byte, []int) {
 	return file_image_proto_rawDescGZIP(), []int{7}
 }
 
+// The images in the host's catalog.
 type ListImagesResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Images        []*Image               `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One entry per image, with its tags.
+	Images        []*Image `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -558,10 +578,13 @@ func (x *ListImagesResponse) GetImages() []*Image {
 	return nil
 }
 
+// Adds a tag to an image of the host's catalog.
 type TagImageRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Image         *ImageRef              `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
-	Tag           string                 `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The image to tag.
+	Image *ImageRef `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The new local tag ("name:tag"); a tag that exists already moves to this image.
+	Tag           string `protobuf:"bytes,2,opt,name=tag,proto3" json:"tag,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -613,7 +636,8 @@ func (x *TagImageRequest) GetTag() string {
 // What an image removal deleted.
 type RemoveImageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Image *Image                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The image that was removed or untagged.
+	Image *Image `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
 	// False when only a tag was removed.
 	ContentDeleted bool `protobuf:"varint,2,opt,name=content_deleted,json=contentDeleted,proto3" json:"content_deleted,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -664,6 +688,7 @@ func (x *RemoveImageResponse) GetContentDeleted() bool {
 	return false
 }
 
+// Asks the host to delete the images nothing refers to; it has no fields.
 type PruneImagesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -702,9 +727,11 @@ func (*PruneImagesRequest) Descriptor() ([]byte, []int) {
 
 // What an image prune deleted.
 type PruneImagesResponse struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	RemovedDigests []string               `protobuf:"bytes,1,rep,name=removed_digests,json=removedDigests,proto3" json:"removed_digests,omitempty"`
-	ReclaimedBytes uint64                 `protobuf:"varint,2,opt,name=reclaimed_bytes,json=reclaimedBytes,proto3" json:"reclaimed_bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Digests of the images that were deleted.
+	RemovedDigests []string `protobuf:"bytes,1,rep,name=removed_digests,json=removedDigests,proto3" json:"removed_digests,omitempty"`
+	// Bytes the deletion freed on the host.
+	ReclaimedBytes uint64 `protobuf:"varint,2,opt,name=reclaimed_bytes,json=reclaimedBytes,proto3" json:"reclaimed_bytes,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -753,6 +780,7 @@ func (x *PruneImagesResponse) GetReclaimedBytes() uint64 {
 	return 0
 }
 
+// Fetches an image from a registry into the host's catalog.
 type PullImageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// `[registry/]repository[:tag][@sha256:digest]`; the registry must be one the host permits.

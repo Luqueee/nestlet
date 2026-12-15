@@ -22,6 +22,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Asks what the host can do; it carries no fields.
 type NegotiateRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -60,9 +61,11 @@ func (*NegotiateRequest) Descriptor() ([]byte, []int) {
 
 // What the host reports it can do.
 type NegotiateResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SystemDisks   bool                   `protobuf:"varint,1,opt,name=system_disks,json=systemDisks,proto3" json:"system_disks,omitempty"`
-	BridgeNetwork bool                   `protobuf:"varint,2,opt,name=bridge_network,json=bridgeNetwork,proto3" json:"bridge_network,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Machines can be booted from sealed system disks (OpenDisk, Start, Seal).
+	SystemDisks bool `protobuf:"varint,1,opt,name=system_disks,json=systemDisks,proto3" json:"system_disks,omitempty"`
+	// Machines can be attached to an approved host bridge; see `bridges`.
+	BridgeNetwork bool `protobuf:"varint,2,opt,name=bridge_network,json=bridgeNetwork,proto3" json:"bridge_network,omitempty"`
 	// Bridges the administrator approved. Empty when bridge networking is off.
 	Bridges []string `protobuf:"bytes,3,rep,name=bridges,proto3" json:"bridges,omitempty"`
 	// The bridge a network without a name selects; empty when none is configured.

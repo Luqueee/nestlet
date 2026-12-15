@@ -8,6 +8,7 @@ import (
 
 // What a file write stored.
 type FileWriteResult struct {
+	// Number of bytes stored.
 	SizeBytes uint64 `json:"sizeBytes"`
 }
 

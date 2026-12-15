@@ -31,20 +31,35 @@ const (
 type ErrorReason int32
 
 const (
+	// No reason given; SDKs report it as an internal failure.
 	ErrorReason_ERROR_REASON_UNSPECIFIED ErrorReason = 0
 	// A failure with no more specific reason, named after its gRPC status.
-	ErrorReason_ERROR_REASON_INVALID_ARGUMENT    ErrorReason = 1
-	ErrorReason_ERROR_REASON_NOT_FOUND           ErrorReason = 2
-	ErrorReason_ERROR_REASON_ALREADY_EXISTS      ErrorReason = 3
+	ErrorReason_ERROR_REASON_INVALID_ARGUMENT ErrorReason = 1
+	// NOT_FOUND with no more specific reason: the named object does not exist.
+	ErrorReason_ERROR_REASON_NOT_FOUND ErrorReason = 2
+	// ALREADY_EXISTS with no more specific reason: the object or request id was used with different
+	// input.
+	ErrorReason_ERROR_REASON_ALREADY_EXISTS ErrorReason = 3
+	// FAILED_PRECONDITION with no more specific reason: the object is not in a state that allows the
+	// call.
 	ErrorReason_ERROR_REASON_FAILED_PRECONDITION ErrorReason = 4
-	ErrorReason_ERROR_REASON_RESOURCE_EXHAUSTED  ErrorReason = 5
-	ErrorReason_ERROR_REASON_DEADLINE_EXCEEDED   ErrorReason = 6
-	ErrorReason_ERROR_REASON_UNAVAILABLE         ErrorReason = 7
-	ErrorReason_ERROR_REASON_INTERNAL            ErrorReason = 8
-	ErrorReason_ERROR_REASON_ABORTED             ErrorReason = 9
-	ErrorReason_ERROR_REASON_CANCELLED           ErrorReason = 10
-	ErrorReason_ERROR_REASON_PERMISSION_DENIED   ErrorReason = 11
-	ErrorReason_ERROR_REASON_UNIMPLEMENTED       ErrorReason = 12
+	// RESOURCE_EXHAUSTED with no more specific reason: a host limit or quota is reached.
+	ErrorReason_ERROR_REASON_RESOURCE_EXHAUSTED ErrorReason = 5
+	// DEADLINE_EXCEEDED with no more specific reason: the operation did not finish in time.
+	ErrorReason_ERROR_REASON_DEADLINE_EXCEEDED ErrorReason = 6
+	// UNAVAILABLE with no more specific reason: the host cannot serve the call now; it may be
+	// retried.
+	ErrorReason_ERROR_REASON_UNAVAILABLE ErrorReason = 7
+	// INTERNAL. An unexpected host failure; the message is for people.
+	ErrorReason_ERROR_REASON_INTERNAL ErrorReason = 8
+	// ABORTED with no more specific reason. SDKs report it as an internal failure.
+	ErrorReason_ERROR_REASON_ABORTED ErrorReason = 9
+	// CANCELLED. The call was cancelled before it finished. SDKs report it as an internal failure.
+	ErrorReason_ERROR_REASON_CANCELLED ErrorReason = 10
+	// PERMISSION_DENIED with no more specific reason. SDKs report it as an internal failure.
+	ErrorReason_ERROR_REASON_PERMISSION_DENIED ErrorReason = 11
+	// UNIMPLEMENTED. The host does not serve this call. SDKs report it as an internal failure.
+	ErrorReason_ERROR_REASON_UNIMPLEMENTED ErrorReason = 12
 	// FAILED_PRECONDITION. Metadata: `volume`, the volume's name. Also when removing the volume.
 	ErrorReason_ERROR_REASON_VOLUME_IN_USE ErrorReason = 20
 	// FAILED_PRECONDITION. The bridge or NAT network cannot be attached.

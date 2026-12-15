@@ -22,9 +22,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Selects one system disk generation in the host's store.
 type DiskRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	DiskId        string                 `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the generation to resolve.
+	DiskId        string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -68,8 +70,9 @@ func (x *DiskRef) GetDiskId() string {
 
 // One sealed generation of a system disk.
 type Disk struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	DiskId string                 `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Generation ID, unique in the host's store.
+	DiskId string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	// Empty for an imported base.
 	ParentId string `protobuf:"bytes,2,opt,name=parent_id,json=parentId,proto3" json:"parent_id,omitempty"`
 	// sha256 of the whole backing chain, lowercase hex.
@@ -129,11 +132,14 @@ func (x *Disk) GetDigest() string {
 	return ""
 }
 
+// Powers a machine off and publishes its disk as a new system disk generation.
 type SealRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to seal.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// New generation ID. It must not exist yet.
-	DiskId    string `protobuf:"bytes,2,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	DiskId string `protobuf:"bytes,2,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	// Bounds the whole seal, in milliseconds; absent selects the host default.
 	TimeoutMs uint32 `protobuf:"varint,3,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
 	// 1-128 bytes. A repeat with the same input returns the sealed disk without sealing again;
 	// different input is ALREADY_EXISTS.

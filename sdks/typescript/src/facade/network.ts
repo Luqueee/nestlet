@@ -16,13 +16,17 @@ export type NetworkState =
  * values. A confirmed address says nothing about whether a service on it is ready.
  */
 export interface MachineNetwork {
+  /** Where the guest's address configuration stands. */
   readonly state: NetworkState;
   /** The requested mode: "dhcp", "static" or "nat". */
   readonly mode: "dhcp" | "static" | "nat";
   /** IPv4 address without prefix; empty unless CONFIGURED. */
   readonly address?: string;
+  /** Prefix length of `address`; absent unless CONFIGURED. */
   readonly prefix?: number;
+  /** IPv4 gateway; empty unless CONFIGURED. */
   readonly gateway?: string;
+  /** IPv4 resolvers; empty unless CONFIGURED. */
   readonly dns: readonly string[];
   /** MAC of the guest NIC, always known. */
   readonly mac: string;

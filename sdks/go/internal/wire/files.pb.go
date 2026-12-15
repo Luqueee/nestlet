@@ -22,9 +22,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Reads one file from the guest of a running machine; the host answers with a stream of FileChunk.
 type ReadFileRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to read from.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Absolute path. The file root is `/` of a machine booted from a system disk and the image's
 	// root filesystem of a machine booted from an image.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
@@ -85,9 +87,11 @@ func (x *ReadFileRequest) GetMaxBytes() uint64 {
 	return 0
 }
 
+// A part of a file's contents, in file order.
 type FileChunk struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// File bytes; the parts of a stream concatenate to the file.
+	Data          []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -129,10 +133,13 @@ func (x *FileChunk) GetData() []byte {
 	return nil
 }
 
+// First message of a file write: which file to write and with what permissions.
 type WriteFileHeader struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	Path      string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to write to.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	// Absolute path in the guest, as in ReadFileRequest.path. An existing file is replaced.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// Permission bits; zero means 0644.
 	Mode          uint32 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -190,6 +197,7 @@ func (x *WriteFileHeader) GetMode() uint32 {
 	return 0
 }
 
+// One message of a file write stream: the header first, then data parts in file order.
 type WriteFileChunk struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
@@ -261,10 +269,12 @@ type isWriteFileChunk_Part interface {
 }
 
 type WriteFileChunk_Header struct {
+	// Must be the first message of the stream and appear only there.
 	Header *WriteFileHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
 type WriteFileChunk_Data struct {
+	// File bytes; the host concatenates the data parts in order.
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
@@ -274,8 +284,9 @@ func (*WriteFileChunk_Data) isWriteFileChunk_Part() {}
 
 // What a file write stored.
 type WriteFileResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	SizeBytes     uint64                 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Number of bytes stored.
+	SizeBytes     uint64 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }

@@ -27,6 +27,7 @@ const (
 type NetworkStatus_State int32
 
 const (
+	// No state reported; hosts do not send it.
 	NetworkStatus_STATE_UNSPECIFIED NetworkStatus_State = 0
 	// The guest has not reported an address yet (the DHCP exchange is running).
 	NetworkStatus_STATE_CONFIGURING NetworkStatus_State = 1
@@ -88,14 +89,18 @@ func (NetworkStatus_State) EnumDescriptor() ([]byte, []int) {
 // values. A confirmed address says nothing about whether a service on it is ready.
 type NetworkStatus struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	State NetworkStatus_State    `protobuf:"varint,1,opt,name=state,proto3,enum=nestlet.machines.v1.NetworkStatus_State" json:"state,omitempty"`
+	// Where the guest's address configuration stands.
+	State NetworkStatus_State `protobuf:"varint,1,opt,name=state,proto3,enum=nestlet.machines.v1.NetworkStatus_State" json:"state,omitempty"`
 	// The requested mode: "dhcp", "static" or "nat".
 	Mode string `protobuf:"bytes,2,opt,name=mode,proto3" json:"mode,omitempty"`
 	// IPv4 address without prefix; empty unless CONFIGURED.
-	Address string   `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
-	Prefix  uint32   `protobuf:"varint,4,opt,name=prefix,proto3" json:"prefix,omitempty"`
-	Gateway string   `protobuf:"bytes,5,opt,name=gateway,proto3" json:"gateway,omitempty"`
-	Dns     []string `protobuf:"bytes,6,rep,name=dns,proto3" json:"dns,omitempty"`
+	Address string `protobuf:"bytes,3,opt,name=address,proto3" json:"address,omitempty"`
+	// Prefix length of `address`; absent unless CONFIGURED.
+	Prefix uint32 `protobuf:"varint,4,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	// IPv4 gateway; empty unless CONFIGURED.
+	Gateway string `protobuf:"bytes,5,opt,name=gateway,proto3" json:"gateway,omitempty"`
+	// IPv4 resolvers; empty unless CONFIGURED.
+	Dns []string `protobuf:"bytes,6,rep,name=dns,proto3" json:"dns,omitempty"`
 	// MAC of the guest NIC, always known.
 	Mac string `protobuf:"bytes,7,opt,name=mac,proto3" json:"mac,omitempty"`
 	// Short reason when the state is not CONFIGURED (for example "duplicate address").
@@ -284,10 +289,12 @@ type isBridgeNetwork_Addressing interface {
 }
 
 type BridgeNetwork_Dhcp struct {
+	// The guest acquires its address from the bridge's DHCP service.
 	Dhcp *DhcpAddressing `protobuf:"bytes,2,opt,name=dhcp,proto3,oneof"`
 }
 
 type BridgeNetwork_StaticIpv4 struct {
+	// The guest applies the given static configuration.
 	StaticIpv4 *StaticIpv4 `protobuf:"bytes,3,opt,name=static_ipv4,json=staticIpv4,proto3,oneof"`
 }
 
