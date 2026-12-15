@@ -148,13 +148,13 @@ fn committed_sdk_output_is_current() {
     );
     let stale = nestlet_codegen::check(
         &set,
-        &root().join("../../packages/client/src/facade"),
+        &root().join("../../sdks/typescript/src/facade"),
         "models,client,plans,wire=../generated",
     )
     .unwrap();
     assert!(
         stale.is_empty(),
-        "run `npm run generate` in packages/client: {stale:?}"
+        "run `npm run generate` in sdks/typescript: {stale:?}"
     );
 }
 

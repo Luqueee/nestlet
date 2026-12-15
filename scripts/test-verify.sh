@@ -49,7 +49,7 @@ if verify integration; then echo 'Integration without human review passed' >&2; 
 grep -q 'Integration blocked: no review platform or verifiable human approval' "$tmp/output"
 grep -q 'openspec validate --all --strict --no-interactive' "$LOG"
 grep -q 'cargo run --locked -p workspace-inventory' "$LOG"
-grep -q 'npm --prefix packages/client run verify' "$LOG"
+grep -q 'npm --prefix sdks/typescript run verify' "$LOG"
 if FAIL_TYPESCRIPT=yes verify local; then echo 'Failed TypeScript gate passed' >&2; exit 1; else status=$?; fi
 [[ $status == 8 ]]
 grep -q 'TypeScript client checks' "$tmp/output"

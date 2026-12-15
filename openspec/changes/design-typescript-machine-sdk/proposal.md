@@ -33,4 +33,4 @@ A second use case needs real servers rather than OCI process roots: boot a prepa
 
 ## Impact
 
-Touches `packages/client`, host and guest protocols, runtime, image preparation, guest agent, backend capability checks and conformance fixtures. Registry access, a build engine, persistent storage, privileged network setup and memory snapshots introduce distinct trust boundaries. No registry publication, automatic host network reconfiguration, cloud service, new platform guarantee or change to offline workspace defaults. Review scenarios and dependency choices before implementation.
+Touches `sdks/typescript`, host and guest protocols, runtime, image preparation, guest agent, backend capability checks and conformance fixtures. Registry access, a build engine, persistent storage, privileged network setup and memory snapshots introduce distinct trust boundaries. No registry publication, automatic host network reconfiguration, cloud service, new platform guarantee or change to offline workspace defaults. Review scenarios and dependency choices before implementation.

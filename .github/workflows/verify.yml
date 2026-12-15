@@ -59,7 +59,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: packages/client/package-lock.json
+          cache-dependency-path: sdks/typescript/package-lock.json
       # `verify` runs `nestlet-codegen --check`, so the generator is built from source.
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal
@@ -78,8 +78,8 @@ jobs:
       # `verify` also runs the conformance scenarios against a fake host: the built `nestlet-host`
       # with placeholder assets and a QEMU stand-in (no VM).
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
-      - run: npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
-      - run: npm --prefix packages/client run verify
+      - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix sdks/typescript run verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
@@ -96,7 +96,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: packages/client/package-lock.json
+          cache-dependency-path: sdks/typescript/package-lock.json
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal
       - name: Restore build cache
@@ -111,12 +111,12 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - run: bash scripts/ci-tools.sh protoc
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
-      - run: npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - name: Client against the real host
         env:
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
           NESTLET_REQUIRE_REAL_HOST: '1'
-        run: npm --prefix packages/client test
+        run: npm --prefix sdks/typescript test
 
   openspec:
     if: github.event_name == 'pull_request'
@@ -144,7 +144,7 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: packages/client/package-lock.json
+          cache-dependency-path: sdks/typescript/package-lock.json
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Build cache
@@ -158,7 +158,7 @@ jobs:
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
       - run: bash scripts/ci-tools.sh protoc deny openspec
-      - run: npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - run: bash scripts/test-verify.sh
       - run: bash scripts/test-real-vm-tests.sh
       - run: bash scripts/verify.sh local

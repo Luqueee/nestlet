@@ -9,7 +9,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../../../.." && pwd)
-export NESTLET_CLIENT_PACKAGE=${NESTLET_CLIENT_PACKAGE:-$root/packages/client/package.json}
+export NESTLET_CLIENT_PACKAGE=${NESTLET_CLIENT_PACKAGE:-$root/sdks/typescript/package.json}
 export NESTLET_PROTO_DIR=${NESTLET_PROTO_DIR:-$root/api/nestlet/v1}
 shim=$(mktemp -d "${TMPDIR:-/tmp}/lan-lab-shim.XXXXXX")
 trap 'rm -rf "$shim"' EXIT
