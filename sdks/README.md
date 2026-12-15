@@ -27,6 +27,8 @@ The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conform
 
 The Go SDK needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two; the Go runner checks the exact error `reason` and the `metadata` a scenario lists, where the TypeScript one sees the error kind and only `property`.
 
+Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts, rollback and migration from leases): [`../docs/machines/README.md`](../docs/machines/README.md).
+
 ## The host
 
 - **Fake host**: the real `nestlet-host` binary with the QEMU stand-in. Build it with `cargo build -p nestlet-runtime --bin nestlet-host`; an SDK finds it through `NESTLET_HOST_BIN` or `target/debug/nestlet-host`.
