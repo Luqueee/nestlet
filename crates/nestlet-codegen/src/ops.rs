@@ -10,6 +10,8 @@ use crate::model::number;
 use crate::model::{Extensions, field_options_type, flag, js_regex, option, option_message, text};
 use crate::models::Context;
 
+mod streams;
+
 mod builder;
 
 #[derive(Serialize)]
@@ -25,9 +27,17 @@ pub struct Client {
     /// Operations on one resource of the machines service, bound to a handle.
     pub calls: Vec<Op>,
     pub call_state: Vec<String>,
+    /// Handle operations in named groups, such as `files`.
+    pub call_groups: Vec<(String, Vec<Op>)>,
+    /// An operation of the handle checks a capability.
+    pub call_gate: bool,
+    /// The public types of the operations: the client, the handle and its groups.
+    pub api_file: String,
+    /// Keeps the capabilities the host reported for the connection.
+    pub negotiator: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Op {
     pub doc: String,
     pub name: String,
@@ -38,6 +48,14 @@ pub struct Op {
     pub sync: bool,
     /// Declarations the operation keeps between calls, placed before the operations.
     pub state: Vec<String>,
+    /// Member of a named group of the handle, such as `files`.
+    pub group: Option<String>,
+    /// The operation checks a capability through `gate`.
+    pub gated: bool,
+    /// Name the machine handle offers this client operation under; empty when it does not.
+    pub on_handle: String,
+    /// Not part of the public types.
+    pub hidden: bool,
 }
 
 /// An argument after resolution.
@@ -178,8 +196,129 @@ struct Uses {
     mebibytes: bool,
     command: bool,
     report: bool,
+    stream: bool,
+    file_checks: bool,
+    local_file: bool,
+    archive_file: bool,
+    new_file: bool,
     /// Stem of the file that declares the plan constructors a request uses.
     plan: Option<(String, String)>,
+}
+
+/// The messages of the repeated field `name` of an option.
+fn messages(o: Option<&DynamicMessage>, name: &str) -> Vec<DynamicMessage> {
+    o.and_then(|o| o.get_field_by_name(name))
+        .and_then(|v| v.as_list().map(<[_]>::to_vec))
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_message().cloned())
+        .collect()
+}
+
+/// Renders the imports of the given type names: names, file suffix, name prefix, import kind.
+type Grouper<'a> = dyn Fn(&[String], &str, &str, &str) -> String + 'a;
+
+/// Whole-word replacement of `from` by `to`.
+fn replace_word(text: &str, from: &str, to: &str) -> String {
+    let mut out = String::new();
+    let mut word = String::new();
+    for c in text.chars().chain(std::iter::once('\0')) {
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        out += if word == from { to } else { &word };
+        word.clear();
+        if c != '\0' {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The parameters as an interface declares them: optional ones with `?`, the first one dropped
+/// for a client operation the handle offers for itself.
+fn public_params(params: &str, drop_first: bool) -> String {
+    params
+        .split(", ")
+        .skip(usize::from(drop_first))
+        .map(
+            |p| match p.strip_suffix(" = {}").and_then(|h| h.split_once(": ")) {
+                Some((name, ty)) => format!("{name}?: {ty}"),
+                None => p.to_owned(),
+            },
+        )
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn member(op: &Op, name: &str, drop_first: bool, indent: &str) -> String {
+    let ret = if op.sync {
+        "B".to_owned()
+    } else {
+        format!("Promise<{}>", op.ret)
+    };
+    let doc = if op.doc.is_empty() {
+        String::new()
+    } else {
+        format!("{indent}{}\n", op.doc.trim())
+    };
+    format!(
+        "{doc}{indent}{name}({}): {ret};\n",
+        public_params(&op.params, drop_first)
+    )
+}
+
+/// The public types of the operations: what the client and the machine handle offer, with the
+/// machine and its builder as type parameters because they are the SDK's own types.
+fn api_file(
+    ops: &[Op],
+    calls: &[Op],
+    groups: &[(String, Vec<Op>)],
+    negotiates: bool,
+    types: &[String],
+    group: &Grouper<'_>,
+) -> String {
+    let mut text = String::new();
+    for (name, list) in groups {
+        let title = name[..1].to_uppercase() + &name[1..];
+        text += &format!("export interface Machine{title} {{\n");
+        for op in list.iter().filter(|o| !o.hidden) {
+            text += &member(op, &op.name, false, "  ");
+        }
+        text += "}\n\n";
+    }
+    text += "export interface MachineHandleOps<M> {\n";
+    for op in calls.iter().filter(|o| !o.hidden && o.group.is_none()) {
+        text += &member(op, &op.name, false, "  ");
+    }
+    for (name, _) in groups {
+        text += &format!(
+            "  readonly {name}: Machine{};\n",
+            name[..1].to_uppercase() + &name[1..]
+        );
+    }
+    for op in ops.iter().filter(|o| !o.on_handle.is_empty()) {
+        text += &member(op, &op.on_handle, true, "  ");
+    }
+    text += "}\n\nexport interface MachineClientOps<M, B> {\n";
+    if negotiates {
+        text += "  negotiate(): Promise<HostCapabilities>;\n";
+    }
+    for op in ops.iter().filter(|o| !o.hidden) {
+        text += &member(op, &op.name, false, "  ");
+    }
+    text += "}\n";
+    let text = replace_word(&text, "Machine", "M");
+    let used: Vec<String> = types
+        .iter()
+        .filter(|t| !replace_word(&text, t, "").eq(&text))
+        .cloned()
+        .collect();
+    format!(
+        "// Code generated by nestlet-codegen. DO NOT EDIT.\n{}\n\n{text}",
+        group(&used, "", "", "type ")
+    )
 }
 
 fn lower_first(name: &str) -> String {
@@ -255,7 +394,7 @@ function bounded(field: string, value: number | undefined, min: number, max: num
 "#;
 
 const SUPPORT_IMAGE: &str = r#"
-const isImage = (value: unknown): value is { hostId: string; digest: string } =>
+export const isImage = (value: unknown): value is { hostId: string; digest: string } =>
   typeof value === 'object' &&
   value !== null &&
   'kind' in value &&
@@ -748,6 +887,10 @@ fn op(
         body,
         sync: false,
         state,
+        group: None,
+        gated: false,
+        on_handle: text(o, "on_handle"),
+        hidden: bound.as_ref().is_some_and(|b| flag(b, "internal")),
     })
 }
 
@@ -789,7 +932,7 @@ fn collect_options(
             let ty = match (f.kind(), plan_of(cx, &f)) {
                 (_, Some((_, input, _))) => input,
                 (Kind::String, _) => "string".to_owned(),
-                (Kind::Uint32 | Kind::Int32, _) => "number".to_owned(),
+                (Kind::Uint32 | Kind::Int32 | Kind::Uint64, _) => "number".to_owned(),
                 _ => return Err(format!("{}: unsupported option type", f.full_name())),
             };
             let docs = crate::models::Docs::new(&f.parent_file());
@@ -826,6 +969,10 @@ pub fn option_types(
                 && (!text(&o, "client").is_empty() || option_message(&o, "bound").is_some())
             {
                 op(&cx, &method, &o, &mut uses, &mut found)?;
+            }
+            for s in messages(option(&method.options(), &ext.method).as_ref(), "streams") {
+                let o = option(&method.options(), &ext.method).ok_or("no options")?;
+                streams::build(&cx, &method, &o, &s, &mut uses, &mut found)?;
             }
         }
     }
@@ -866,6 +1013,7 @@ pub fn client(
     let mut uses = Uses::default();
     let mut ops = Vec::new();
     let mut calls = Vec::new();
+    let mut negotiate_info = None;
     let mut prelude = String::new();
     for service in file.services() {
         for method in service.methods() {
@@ -876,6 +1024,20 @@ pub fn client(
                 let built = builder::build(&cx, &method, &o, &mut uses)?;
                 prelude += &built.prelude;
                 ops.push(built.op);
+            }
+            if flag(&o, "memoize") {
+                let model = cx
+                    .model_name(&method.output())
+                    .ok_or("negotiate has no model")?;
+                negotiate_info = Some((model, lower_first(method.name()), deadline(&o)));
+            }
+            for s in messages(Some(&o), "streams") {
+                let built = streams::build(&cx, &method, &o, &s, &mut uses, &mut Vec::new())?;
+                if built.handle {
+                    calls.push(built.op);
+                } else {
+                    ops.push(built.op);
+                }
             }
             if option_message(&o, "bound").is_some() {
                 calls.push(op(&cx, &method, &o, &mut uses, &mut Vec::new())?);
@@ -899,6 +1061,11 @@ pub fn client(
         (uses.mebibytes, SUPPORT_MEBIBYTES),
         (uses.command, SUPPORT_COMMAND),
         (uses.registry, SUPPORT_REGISTRY),
+        (uses.stream, streams::SUPPORT_FRAMES),
+        (uses.file_checks, streams::SUPPORT_FILE_CHECKS),
+        (uses.local_file, streams::SUPPORT_LOCAL_FILE),
+        (uses.archive_file, streams::SUPPORT_ARCHIVE_FILE),
+        (uses.new_file, streams::SUPPORT_NEW_FILE),
     ] {
         if used {
             support += block;
@@ -909,7 +1076,7 @@ pub fn client(
     let mut types: Vec<String> = ops
         .iter()
         .chain(&calls)
-        .filter(|o| o.ret != "Machine" && o.ret != "void" && !o.sync)
+        .filter(|o| o.ret != "Machine" && o.ret != "void" && o.ret != "Uint8Array" && !o.sync)
         .map(|o| {
             o.ret
                 .trim_start_matches("readonly ")
@@ -923,7 +1090,10 @@ pub fn client(
     if uses.report {
         types.push("RestoreReport".into());
     }
-    let wired = types.clone();
+    let mut wired = types.clone();
+    if negotiate_info.is_some() {
+        wired.push("HostCapabilities".into());
+    }
     if ops.iter().any(|o| o.ret == "Machine") && !uses.report {
         types.push("RestoreReport".into());
     }
@@ -977,6 +1147,9 @@ pub fn client(
     if uses.reference || uses.image || uses.machine {
         errors.push("InvalidReferenceError");
     }
+    if uses.stream {
+        errors.push("resourceExhausted");
+    }
     errors.sort_unstable();
     let builders: String = ops
         .iter()
@@ -1012,10 +1185,41 @@ pub fn client(
     if uses.uuid {
         imports += "\nimport { randomUUID } from \"node:crypto\";";
     }
+    if uses.new_file {
+        imports += "\nimport { randomBytes } from \"node:crypto\";";
+    }
+    if uses.new_file || uses.local_file || uses.archive_file {
+        let names = if uses.new_file {
+            "link, lstat, open, unlink"
+        } else {
+            "open"
+        };
+        imports += &format!("\nimport {{ {names} }} from \"node:fs/promises\";");
+    }
+    if uses.local_file || uses.archive_file {
+        imports += "\nimport { constants } from \"node:fs\";\nimport type { FileHandle } from \"node:fs/promises\";";
+    }
     if uses.machine {
         imports += "\nimport type { Machine } from \"../model/core\";";
     }
+    let (grouped, plain): (Vec<_>, Vec<_>) = calls.iter().cloned().partition(|c| c.group.is_some());
+    let mut groups: Vec<(String, Vec<Op>)> = Vec::new();
+    for op in grouped {
+        let name = op.group.clone().unwrap_or_default();
+        match groups.iter_mut().find(|(g, _)| *g == name) {
+            Some((_, list)) => list.push(op),
+            None => groups.push((name, vec![op])),
+        }
+    }
+    let negotiator = negotiate_info.map(|(model, rpc, timeout)| {
+        format!(
+            "/** Asks the host once what it can do and keeps the answer; a failure is not kept. */\nexport function negotiator(t: Transport): () => Promise<HostCapabilities> {{\n  let negotiated: Promise<HostCapabilities> | undefined;\n  return () =>\n    (negotiated ??= mapped('negotiate', async () =>\n      to{model}(await (await t.machines()).call({service}.method.{rpc}, {{}}, t.signal, {timeout})),\n    ).catch((error: unknown) => {{\n      negotiated = undefined;\n      throw error;\n    }}));\n}}"
+        )
+    });
+    let api_file = api_file(&ops, &calls, &groups, negotiator.is_some(), &types, &group);
     Ok(Some(Client {
+        api_file,
+        negotiator,
         adopts: ops.iter().any(|o| o.ret == "Machine"),
         prelude,
         source: file.name().to_owned(),
@@ -1025,7 +1229,9 @@ pub fn client(
             .size
             .then(|| format!("{SIZE_FILE_HEAD}{own}\";\n{SIZE_FILE}",)),
         call_state: calls.iter().flat_map(|c| c.state.clone()).collect(),
-        calls,
+        call_gate: calls.iter().any(|c| c.gated),
+        call_groups: groups,
+        calls: plain,
         ops,
     }))
 }

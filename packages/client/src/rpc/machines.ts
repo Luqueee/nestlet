@@ -5,14 +5,8 @@ import type {
   MessageInitShape,
   MessageShape,
 } from '@bufbuild/protobuf';
-import { Machines } from '../generated/machines_pb';
-import { toHostCapabilities as capabilities } from '../facade/capabilities_wire';
 import type { MachinesApi } from './connection';
-import { shortMs } from './call';
-import { buildApi } from './build';
-import { fileApi } from './files';
-import { imageApi } from './images';
-import type { Streams } from './streams';
+import type { Streams } from './call';
 
 export type Rpc = <Request, Response>(
   path: string,
@@ -40,7 +34,6 @@ function unary<I extends DescMessage, O extends DescMessage>(
 }
 
 export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
-  const { method } = Machines;
   const call = <I extends DescMessage, O extends DescMessage>(
     m: DescMethodUnary<I, O>,
     request: MessageInitShape<I>,
@@ -49,9 +42,7 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
   ) => unary(rpc, m, request, { signal, timeout });
   return {
     call,
-    negotiate: async (signal) => capabilities(await call(method.negotiate, {}, signal, shortMs)),
-    ...imageApi(call, streams),
-    ...fileApi(streams),
-    ...buildApi(streams),
+    upload: (m, requests, signal, timeout) => streams.upload(m, requests, signal, timeout),
+    download: (m, request, signal, timeout) => streams.download(m, request, signal, timeout),
   };
 }

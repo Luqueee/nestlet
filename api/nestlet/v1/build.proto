@@ -31,6 +31,7 @@ message BuildHeader {
   }];
 }
 message BuildResult {
+  option (nestlet.model) = { name: "BuiltImage" invalid: "build result" flatten: "image" };
   Image image = 1;
   // The network mode applied: "none" or the approved network's name.
   string network = 2;

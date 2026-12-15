@@ -1,5 +1,11 @@
-import type { MachineFiles } from '../model/files';
-import type { ForkOptions, Machine, RestoreReport, Snapshot, SnapshotOptions } from '../model/core';
+import type {
+  ForkOptions,
+  HostCapabilities,
+  Machine,
+  RestoreReport,
+  Snapshot,
+  SnapshotOptions,
+} from '../model/core';
 import type { Image, ImageOptions } from '../model/images';
 import type { MachineReply } from '../facade/machine';
 import { machineCalls } from '../facade/machines_ops';
@@ -23,7 +29,7 @@ const identity = ({ name, imageDigest }: MachineReply) => ({
 });
 
 interface Ops {
-  readonly files: (id: string) => MachineFiles;
+  readonly negotiate: () => Promise<HostCapabilities>;
   readonly leaseMs: () => Promise<number>;
   readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
   readonly commit: (source: Machine, tag: string, options?: ImageOptions) => Promise<Image>;
@@ -42,7 +48,7 @@ export function machineHandle(
 ): Machine {
   const { id } = initial;
   const view = tracked(initial);
-  const calls = machineCalls(transport, id, (reply) => adopt(reply));
+  const calls = machineCalls(transport, id, (reply) => adopt(reply), ops.negotiate);
   const adopt = (done: MachineReply) => {
     view.adopt(done);
     if (view.state !== 'destroyed') return;
@@ -69,7 +75,7 @@ export function machineHandle(
     },
     refresh: () => calls.refresh(),
     exec: (value, options) => calls.exec(value, options),
-    files: ops.files(id),
+    files: calls.files,
     stop: () => calls.stop(),
     restart: (options) => calls.restart(options),
     fork: (options) => ops.fork(result, options),

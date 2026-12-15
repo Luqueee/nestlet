@@ -22,6 +22,7 @@ execFileSync(
     `--es_out=${output}`,
     '--es_opt=target=ts,import_extension=none',
     ...files,
+    'nestlet/method.proto',
     'nestlet/options.proto',
   ],
   { stdio: 'inherit' },

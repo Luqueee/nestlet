@@ -198,6 +198,7 @@ fn plans_builder_and_fork_match_golden() {
         names,
         [
             "rigs.ts",
+            "rigs_api.ts",
             "rigs_builder.ts",
             "rigs_ops.ts",
             "rigs_plan.ts",

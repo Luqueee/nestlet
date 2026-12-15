@@ -131,6 +131,7 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
         if params.client {
             let wire_module = format!("{}/{base}_pb", params.wire);
             if let Some(client) = ops::client(pool, &file, &wire_module)? {
+                outputs.push((format!("{stem}_api.ts"), client.api_file.clone()));
                 if let Some(size) = &client.size_file {
                     outputs.push((format!("{stem}_size.ts"), size.clone()));
                 }
@@ -230,7 +231,9 @@ pub fn check(
     let files: Vec<String> = pool
         .files()
         .map(|f| f.name().to_owned())
-        .filter(|n| !n.starts_with("google/") && n != "nestlet/options.proto")
+        .filter(|n| {
+            !n.starts_with("google/") && n != "nestlet/options.proto" && n != "nestlet/method.proto"
+        })
         .collect();
     let drifted = render(&pool, &files, parameter)?
         .into_iter()

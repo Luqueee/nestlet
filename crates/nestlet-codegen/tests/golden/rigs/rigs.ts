@@ -13,6 +13,10 @@ export interface CopyOptions {
   readonly network?: NetInput;
 }
 
+export interface PeekOptions {
+  readonly maxBytes?: number;
+}
+
 /** Offers what a rig can do. */
 export interface HostCapabilities {
   readonly hostId: string;
@@ -21,6 +25,8 @@ export interface HostCapabilities {
   readonly forking: boolean;
   readonly bridges: boolean;
   readonly nat: boolean;
+  readonly files: boolean;
+  readonly maxFileBytes: number;
 }
 
 export interface MachineReply {

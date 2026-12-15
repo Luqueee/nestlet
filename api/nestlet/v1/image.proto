@@ -34,7 +34,7 @@ message ImageChunk {
 }
 message LoadHeader {
   // Optional tag to apply once the image is verified.
-  string tag = 1 [(nestlet.field) = {}];
+  string tag = 1 [(nestlet.field) = { from: "options.tag" }];
 }
 // An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
 // accepts it. It is not a system disk; a machine boots it with `image`.

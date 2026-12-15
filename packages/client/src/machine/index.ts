@@ -1,10 +1,9 @@
-import type { HostCapabilities, Machine } from '../model/core';
+import type { Machine } from '../model/core';
 import type { MachineClient } from '../model/client';
-import type { HostConnection, MachinesApi } from '../rpc/connection';
+import type { HostConnection } from '../rpc/connection';
 import { owned } from './fork';
-import { mapped } from './errors';
-import { imageOps } from './images';
-import { machineOperations } from '../facade/machines_ops';
+import { buildOps } from './build/index';
+import { machineOperations, negotiator } from '../facade/machines_ops';
 
 export {
   InvalidReferenceError,
@@ -14,18 +13,6 @@ export {
 } from './errors';
 export type { MachineFailureKind } from './errors';
 export { Network } from '../facade/network_planner';
-
-/** The host's capabilities, asked once; a failure is not remembered. */
-function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortSignal) {
-  let negotiated: Promise<HostCapabilities> | undefined;
-  return () =>
-    (negotiated ??= mapped('negotiate', async () => (await machines()).negotiate(closing)).catch(
-      (error: unknown) => {
-        negotiated = undefined;
-        throw error;
-      },
-    ));
-}
 
 /**
  * Machine operations over the client's shared host connection, which `host` opens on first use.
@@ -38,8 +25,10 @@ export function machineClient(
   const machines = async () => (await host()).machines;
   const transport = { machines, signal: closing };
   const live = new Set<Machine>();
-  const negotiate = memoizedNegotiate(machines, closing);
-  const operations = machineOperations(transport, negotiate, {
+  const negotiate = negotiator(transport);
+  // The upload is the build's own; the public client does not offer it.
+  // eslint-disable-next-line typescript/unbound-method
+  const { uploadBuild, ...operations } = machineOperations(transport, negotiate, {
     adopt: (reply, report) => owner.adopt(reply, report),
   });
   const owner = owned(transport, negotiate, live, operations);
@@ -47,7 +36,7 @@ export function machineClient(
     client: {
       negotiate,
       ...operations,
-      ...imageOps(transport, negotiate),
+      ...buildOps(transport, negotiate, uploadBuild),
     },
     async close() {
       const results = await Promise.allSettled([...live].map((machine) => machine.destroy()));

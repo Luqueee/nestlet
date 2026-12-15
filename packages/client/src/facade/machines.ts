@@ -11,6 +11,16 @@ export interface ExecOptions {
   readonly maxOutputBytes?: number;
 }
 
+export interface FileReadOptions {
+  /** Zero selects the host default; above the host's maximum is INVALID_ARGUMENT. */
+  readonly maxBytes?: number;
+}
+
+export interface FileWriteOptions {
+  /** Permission bits; zero means 0644. */
+  readonly mode?: number;
+}
+
 export interface ForkOptions {
   /** Optional name of the child; the child never inherits the source's name. */
   readonly name?: string;
@@ -28,6 +38,13 @@ export interface ForkOptions {
 }
 
 export interface ImageOptions {
+  /** Aborting cancels the call. */
+  readonly signal?: AbortSignal;
+}
+
+export interface LoadImageOptions {
+  /** Optional tag to apply once the image is verified. */
+  readonly tag?: string;
   /** Aborting cancels the call. */
   readonly signal?: AbortSignal;
 }

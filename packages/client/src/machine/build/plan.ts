@@ -6,7 +6,7 @@ import type { MachineClient } from '../../model/client';
 import { checkCopy, contextDirectory, ignoreRules } from './context';
 import { checkStep, dockerfileOf, fromReference, type Step } from './render';
 import { MachineConfigError } from '../errors';
-import { isImage } from '../images';
+import { isImage } from '../../facade/machines_ops';
 
 const maxDockerfileBytes = 1 << 20;
 

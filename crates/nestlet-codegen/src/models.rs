@@ -48,6 +48,10 @@ pub struct Model {
     /// The reply must carry the identity the caller passes as the optional second argument.
     pub expect: String,
     pub kind: String,
+    /// The model whose members this one repeats, from a nested message field it flattens.
+    pub extends: String,
+    /// Entry of the mapper's object literal that carries the flattened model.
+    pub spread: String,
     pub fields: Vec<Field>,
 }
 
@@ -588,6 +592,24 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
         checks.extend(field_checks);
     }
     fields.extend(oneof_fields(cx, m, &mut checks)?);
+    let mut extends = String::new();
+    let mut spread = String::new();
+    let flatten = text(&o, "flatten");
+    if !flatten.is_empty() {
+        let at = fields
+            .iter()
+            .position(|f| f.name == flatten)
+            .ok_or_else(|| {
+                format!(
+                    "{}: flatten `{flatten}` is not a model field",
+                    m.full_name()
+                )
+            })?;
+        let merged = fields.remove(at);
+        extends = merged.ts_type;
+        let init = merged.init.replacen(&format!("{flatten}: "), "...", 1);
+        spread = init;
+    }
     if let Some(g) = &gate {
         locals.push(format!(
             "const confirmed = {}Value === {:?} && !!value.{};",
@@ -619,6 +641,8 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
         invalid,
         expect,
         kind,
+        extends,
+        spread,
         fields,
     })
 }

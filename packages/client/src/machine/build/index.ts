@@ -1,7 +1,8 @@
+import type { machineOperations } from '../../facade/machines_ops';
 import type { BuildClient, BuildRequest } from '../../model/build';
 import type { HostCapabilities } from '../../model/core';
 import { contextDirectory, ignoreRules, withContext } from './context';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from '../errors';
+import { MachineConfigError, MachineError, failedPrecondition } from '../errors';
 import type { Transport } from '../transport';
 
 const maxTimeoutMs = 0xffff_ffff;
@@ -37,6 +38,7 @@ function checkRequest(request: BuildRequest): void {
 export function buildOps(
   transport: Transport,
   negotiate: () => Promise<HostCapabilities>,
+  uploadBuild: ReturnType<typeof machineOperations>['uploadBuild'],
 ): BuildClient {
   return {
     async buildImage(request) {
@@ -65,9 +67,7 @@ export function buildOps(
         timeoutMs: timeoutMs ?? 0,
       };
       return withContext(source, maxContextBytes, signal, (chunks) =>
-        mapped('buildImage', async () =>
-          (await transport.machines()).buildImage(header, chunks, signal),
-        ),
+        uploadBuild(header, chunks, signal),
       );
     },
   };

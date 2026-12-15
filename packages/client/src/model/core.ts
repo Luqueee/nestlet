@@ -1,16 +1,12 @@
 import type { ByteSize, ForkOptions, RestoreOptions, SnapshotOptions } from '../facade/machines';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineMount, Volume } from '../facade/volume';
+import type { MachineHandleOps } from '../facade/machines_api';
 import type { MachineState } from '../facade/machine';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
-import type { MachineFiles } from './files';
-import type { Restartable } from './restart';
 import type { MachineNetwork } from './network';
 import type { SystemOptions } from './system';
-import type { ExecOptions, ExecResult } from './exec';
-import type { Committable } from './commit';
-import type { ImageBooted } from './images';
 
 export type {
   ByteSize,
@@ -97,7 +93,7 @@ export interface WorkspaceLease {
   release(): Promise<void>;
 }
 
-export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Committable {
+export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   /** Assigned by the host. */
   readonly id: string;
   readonly name?: string;
@@ -109,24 +105,8 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Comm
   readonly ip: string | undefined;
   /** The last observation of the guest's network; absent for a machine without one. */
   readonly network: MachineNetwork | undefined;
-  /** Reads the host's current state, mounts and network observation. */
-  refresh(): Promise<void>;
-  /** A string runs through the guest shell. A nonzero exit resolves; transport failures reject. */
-  exec(command: readonly string[] | string, options?: ExecOptions): Promise<ExecResult>;
-  /** Bounded file transfer in the machine's guest root. */
-  readonly files: MachineFiles;
-  stop(): Promise<void>;
-  /** Shuts the machine down and publishes its disk as the new generation `diskId`. */
-  seal(diskId: string): Promise<SystemDisk>;
-  /**
-   * Boots a running clone from a live capture of the disk (files kept, processes and memory not).
-   * The source keeps running, can no longer be sealed; retries once after a lost connection.
-   */
-  fork(options?: ForkOptions): Promise<Machine>;
-  /** Saves this running machine's disk and memory as `name`; retries once after a lost connection. */
-  snapshot(name: string, options?: SnapshotOptions): Promise<Snapshot>;
+  /** Digest of the image the machine booted; absent for a system-disk machine. */
+  readonly imageDigest?: string;
   /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
   readonly restored?: RestoreReport;
-  /** Idempotent. */
-  destroy(): Promise<void>;
 }

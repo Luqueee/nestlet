@@ -43,6 +43,9 @@ export function to{{ m.name }}(value: Wire{{ m.wire }}{{ ", expected?: string" i
 {% if m.kind %}
     kind: {{ m.kind|tojson }},
 {% endif %}
+{% if m.spread %}
+    {{ m.spread }},
+{% endif %}
 {% for f in m.fields %}
     {{ f.init }},
 {% endfor %}

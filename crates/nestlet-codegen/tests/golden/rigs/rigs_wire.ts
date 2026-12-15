@@ -14,6 +14,8 @@ export function toHostCapabilities(value: WireFeatures): HostCapabilities {
     forking: value.forking,
     bridges: value.bridges,
     nat: value.nat,
+    files: value.files,
+    maxFileBytes: value.maxFileBytes,
   });
 }
 

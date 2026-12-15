@@ -11,7 +11,7 @@ message ReadFileRequest {
   // root filesystem of a machine booted from an image.
   string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Zero selects the host default; above the host's maximum is INVALID_ARGUMENT.
-  uint64 max_bytes = 3 [(nestlet.field) = { unit: "bytes" default_value: "host default" }];
+  uint64 max_bytes = 3 [(nestlet.field) = { from: "options.maxBytes" unit: "bytes" default_value: "host default" }];
 }
 message FileChunk { bytes data = 1; }
 message WriteFileHeader {
@@ -20,7 +20,7 @@ message WriteFileHeader {
   }];
   string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Permission bits; zero means 0644.
-  uint32 mode = 3 [(nestlet.field) = { default_value: "0644" }];
+  uint32 mode = 3 [(nestlet.field) = { from: "options.mode" default_value: "0644" }];
 }
 message WriteFileChunk {
   oneof part {

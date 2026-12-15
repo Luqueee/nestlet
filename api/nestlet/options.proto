@@ -17,87 +17,6 @@ message HandleOptions {
   string name_field = 3;
 }
 
-// How an RPC maps to an SDK operation.
-message MethodOptions {
-  // Operation name in the SDK, relative to its handle or to the client when no handle applies.
-  string operation = 1;
-  // The call may be repeated with the same request id and returns the first outcome.
-  bool idempotent = 2;
-  // Capability of `NegotiateResponse` the host must advertise; empty when none is needed.
-  string requires = 3;
-  // gRPC status codes the call is documented to fail with, by name (e.g. "FAILED_PRECONDITION").
-  repeated string reasons = 4;
-  // Name of the method on the SDK client; empty when the SDK does not offer the method there.
-  string client = 5;
-  // Its arguments in call order.
-  repeated Arg args = 6;
-  // Time the SDK waits for the host; absent: 5 seconds.
-  Deadline deadline = 7;
-  // What the SDK reports when the capability in `requires` is absent, as the failure kind
-  // ("unsupported-capability"); empty: the plain FAILED_PRECONDITION.
-  string refusal = 8;
-  // The reply wraps a list: the SDK returns the repeated field of this name.
-  string unwrap = 9;
-  // The reply carries a `machine` the SDK client takes over and returns as its machine object,
-  // with the rest of the reply as what the client attaches to it. The value is what the SDK
-  // calls the reply in the error it raises when the machine is missing.
-  string adopt = 10;
-  // The SDK offers a fluent builder of the request, with this name: one setter per request field
-  // that has `FieldOptions.setter`, and a `start` that sends it. Rules between fields are the
-  // `BuilderOptions` of the request.
-  string builder = 11;
-  // The call is made on a machine handle: the SDK offers it as a method of the handle, bound to the
-  // handle's id (`from: "id"`).
-  Bound bound = 12;
-}
-
-// A method of a handle that wraps a call on the resource the handle names.
-message Bound {
-  // Method name on the handle.
-  string name = 1;
-  // The reply is the new state of the resource: the handle takes it over and the method returns
-  // nothing.
-  bool adopt = 2;
-  // At most one call runs at a time and its outcome is shared; a failure allows another attempt.
-  // The call is not cancelled by the SDK client closing.
-  bool once = 3;
-  // After the call succeeds the handle reads the resource again with this method of the service;
-  // a failure of that read is ignored.
-  string refresh_after = 4;
-  // The call is repeated once after a lost connection when the method is `idempotent`.
-  bool replay = 5;
-}
-
-// One argument of an SDK method and how the request's fields take it (`FieldOptions.from`).
-message Arg {
-  string name = 1;
-  // "text" (a non-empty string), "byte_size" (bytes as a number or bigint, or a size string such
-  // as "512MiB"), the kind of a handle the host owns ("volume", "snapshot", "image"): the handle
-  // or its name, as a string; "machine" (a running machine of the client, or its ID or name);
-  // "options" (an object whose members fill request fields `from` "options.<member>"; `type`
-  // names it) and "cancel" (an object `type` with only a cancellation signal).
-  string kind = 2;
-  // Name the argument has in errors; defaults to `name`.
-  string error_field = 3;
-  // "command": a string run by the guest's shell, or an array of literal arguments; the request
-  // fields `<name>.shell` and `<name>.argv` take it.
-  // Name of the options type of an "options" or "cancel" argument.
-  string type = 4;
-  // The options type also has a `signal` that cancels the call.
-  bool cancel = 5;
-}
-
-// The deadline of a call: `base_ms`, or the value of the request field `extend` plus
-// `grace_ms` when that is longer.
-message Deadline {
-  uint32 base_ms = 1;
-  string extend = 2;
-  uint32 grace_ms = 3;
-  // With `extend`: the deadline is the request field when it is not zero, else `base_ms`, plus
-  // `grace_ms`.
-  bool field_or_base = 4;
-}
-
 // How a request message is exposed as a fluent builder.
 message BuilderOptions {
   // Builder entry point, e.g. "machines.builder".
@@ -228,6 +147,9 @@ message ModelOptions {
   string expect = 4;
   // Fields that only hold while a state holds; see StateGate.
   StateGate gate = 5;
+  // A nested message field whose model this one extends: its members are repeated in this one's
+  // reply, so the field itself is not a member.
+  string flatten = 6;
 }
 
 // Fields a model reports only while the host confirmed them. With `state_field` equal to the
@@ -255,10 +177,6 @@ extend google.protobuf.MessageOptions {
 // the zero value `UNSPECIFIED` has none. Only `ModelOptions.name` applies.
 extend google.protobuf.EnumOptions {
   ModelOptions enum_model = 50006;
-}
-
-extend google.protobuf.MethodOptions {
-  nestlet.MethodOptions method = 50003;
 }
 
 extend google.protobuf.FieldOptions {

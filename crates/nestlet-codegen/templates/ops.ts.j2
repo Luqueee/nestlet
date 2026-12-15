@@ -31,10 +31,22 @@ export function machineOperations(
 {% endfor %}
   };
 }
-{% if calls %}
+{% if calls or call_groups %}
 
 /** Operations on one machine, bound to its handle; `done` takes over the state a reply reports. */
-export function machineCalls(t: Transport, id: string, done: (reply: MachineReply) => void) {
+export function machineCalls(
+  t: Transport,
+  id: string,
+  done: (reply: MachineReply) => void,
+  negotiate: () => Promise<HostCapabilities>,
+) {
+{% if call_gate %}
+  const gate = async (operation: string, capability: keyof HostCapabilities) => {
+    const capabilities = await negotiate();
+    if (!capabilities[capability]) throw new MachineError(operation, failedPrecondition);
+    return capabilities;
+  };
+{% endif %}
 {% for l in call_state %}
   {{ l }}
 {% endfor %}
@@ -49,6 +61,24 @@ export function machineCalls(t: Transport, id: string, done: (reply: MachineRepl
 {% endfor %}
     },
 {% endfor %}
+{% for group in call_groups %}
+    {{ group[0] }}: {
+{% for op in group[1] %}
+{% if op.doc %}
+{{ op.doc }}
+{% endif %}
+      async {{ op.name }}({{ op.params }}): Promise<{{ op.ret }}> {
+{% for l in op.body %}
+        {{ l }}
+{% endfor %}
+      },
+{% endfor %}
+    },
+{% endfor %}
   };
 }
+{% endif %}
+{% if negotiator %}
+
+{{ negotiator }}
 {% endif %}

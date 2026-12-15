@@ -1,5 +1,7 @@
 import type { HostCapabilities } from '../facade/capabilities';
-import type { Image } from './images';
+import type { BuiltImage } from '../facade/build';
+
+export type { BuiltImage };
 
 /** What the host reports about builds. */
 export type BuildCapabilities = Pick<
@@ -27,15 +29,6 @@ export interface BuildOptions {
   readonly timeoutMs?: number;
   /** Aborting cancels the build on the host. */
   readonly signal?: AbortSignal;
-}
-
-/** The image a build published, and how the build ran. */
-export interface BuiltImage extends Image {
-  /** The network mode applied: `none` or the approved network's name. */
-  readonly network: string;
-  /** Steps reused from the build cache. */
-  readonly cachedSteps: number;
-  readonly totalSteps: number;
 }
 
 export interface BuildRequest extends BuildOptions {

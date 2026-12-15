@@ -8,24 +8,7 @@ import type {
 } from '@bufbuild/protobuf';
 import type { Client } from '@grpc/grpc-js';
 import { HostRpcError } from './connection';
-
-/** Streaming machines RPCs. Failures reject with `HostRpcError`; an abort rejects with its reason. */
-export interface Streams {
-  /** Sends `requests` with backpressure and resolves with the single reply. */
-  upload<I extends DescMessage, O extends DescMessage>(
-    method: DescMethodClientStreaming<I, O>,
-    requests: AsyncIterable<MessageInitShape<I>>,
-    signal: AbortSignal,
-    timeout: number,
-  ): Promise<MessageShape<O>>;
-  /** Cancelling the iteration, or aborting, cancels the call. */
-  download<I extends DescMessage, O extends DescMessage>(
-    method: DescMethodServerStreaming<I, O>,
-    request: MessageInitShape<I>,
-    signal: AbortSignal,
-    timeout: number,
-  ): AsyncIterable<MessageShape<O>>;
-}
+import type { Streams } from './call';
 
 function serviceError(error: unknown): HostRpcError | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;

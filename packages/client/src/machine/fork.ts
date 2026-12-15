@@ -1,7 +1,6 @@
 import type { HostCapabilities, Machine, RestoreReport } from '../model/core';
 import type { machineOperations } from '../facade/machines_ops';
 import type { MachineReply } from '../facade/machine';
-import { machineFiles } from './files';
 import { machineHandle } from './machine';
 import type { Transport } from './transport';
 
@@ -24,7 +23,7 @@ export function owned(
         fork: operations.fork,
         snapshot: operations.snapshot,
         commit: operations.commitMachine,
-        files: (machineId) => machineFiles(transport, machineId, negotiate),
+        negotiate,
         leaseMs: async () => (await negotiate()).machineLeaseMs,
       },
     );

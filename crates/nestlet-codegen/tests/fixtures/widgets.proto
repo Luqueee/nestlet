@@ -3,6 +3,7 @@ syntax = "proto3";
 // Fixture API for the generator tests; it is not part of the Nestlet API.
 package nestlet.fixture.v1;
 
+import "nestlet/method.proto";
 import "nestlet/options.proto";
 
 message Widget {

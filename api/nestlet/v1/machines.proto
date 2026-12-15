@@ -1,7 +1,7 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
-import "nestlet/options.proto";
+import "nestlet/method.proto";
 import "build.proto";
 import "capabilities.proto";
 import "files.proto";
@@ -16,7 +16,7 @@ import "volume.proto";
 service Machines {
   // Reports what this host can do. Must be called before Start.
   rpc Negotiate(NegotiateRequest) returns (NegotiateResponse) {
-    option (nestlet.method) = { operation: "negotiate" };
+    option (nestlet.method) = { operation: "negotiate" memoize: true };
   }
   // Resolves a system disk generation in the host's store.
   rpc OpenDisk(DiskRef) returns (Disk) {
@@ -37,13 +37,13 @@ service Machines {
   // Reads one regular file of the running machine, confined beneath its file root: a link or
   // `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
   rpc ReadFile(ReadFileRequest) returns (stream FileChunk) {
-    option (nestlet.method) = { operation: "files.read" requires: "files" reasons: "PERMISSION_DENIED" reasons: "RESOURCE_EXHAUSTED" reasons: "INVALID_ARGUMENT" };
+    option (nestlet.method) = { streams: { name: "files.read" via: "bytes_out" handle: true gate: "files" limit: "maxFileBytes" options: "FileReadOptions" operation: "readFile" doc: "Reads the whole file into memory." } operation: "files.read" deadline: { base_ms: 600000 } requires: "files" reasons: "PERMISSION_DENIED" reasons: "RESOURCE_EXHAUSTED" reasons: "INVALID_ARGUMENT" };
   }
   // Creates or replaces one regular file; the parent directory must exist and a link at the
   // final component is refused. The first message carries the header, the rest the bytes.
   // Nothing is left behind when any step fails.
   rpc WriteFile(stream WriteFileChunk) returns (WriteFileResult) {
-    option (nestlet.method) = { operation: "files.write" requires: "files" reasons: "PERMISSION_DENIED" reasons: "INVALID_ARGUMENT" };
+    option (nestlet.method) = { streams: { name: "files.write" via: "bytes_in" handle: true gate: "files" limit: "maxFileBytes" too_large: "file-too-large" options: "FileWriteOptions" operation: "writeFile" doc: "Creates the file or atomically replaces it; the parent directory must exist. A string is UTF-8. A link at the final component is refused." } streams: { name: "files.upload" via: "local_file" handle: true gate: "files" limit: "maxFileBytes" too_large: "file-too-large" options: "FileWriteOptions" operation: "writeFile" doc: "Streams the local regular file `localPath` (never a link, directory or pipe) to `remotePath` like `write`. A file that changes size while it is sent aborts the upload and leaves nothing. The only operation that reads a caller-selected local path." } operation: "files.write" deadline: { base_ms: 600000 } requires: "files" reasons: "PERMISSION_DENIED" reasons: "INVALID_ARGUMENT" };
   }
   // Powers the guest off gracefully and keeps the machine's disk under the host.
   rpc Stop(MachineRef) returns (Machine) {
@@ -55,7 +55,7 @@ service Machines {
   }
   // Push a machine's expiry a full lease away. A destroyed machine is reported as such.
   rpc Renew(MachineRef) returns (Machine) {
-    option (nestlet.method) = { operation: "renew" bound: { name: "renew" } };
+    option (nestlet.method) = { operation: "renew" bound: { name: "renew" internal: true } };
   }
   // Stops the machine if needed and discards everything it owns. Idempotent.
   rpc Destroy(MachineRef) returns (Machine) {
@@ -72,12 +72,12 @@ service Machines {
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
   // Replay rules are those of Start.
   rpc Fork(ForkRequest) returns (Machine) {
-    option (nestlet.method) = { operation: "fork" idempotent: true requires: "live_disk_capture" client: "fork" args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "ForkOptions" } adopt: "fork result" deadline: { base_ms: 400000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" };
+    option (nestlet.method) = { operation: "fork" idempotent: true requires: "live_disk_capture" client: "fork" on_handle: "fork" args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "ForkOptions" } adopt: "fork result" deadline: { base_ms: 400000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" };
   }
   // Saves a running machine's disk and memory at one paused instant under a host-scoped name
   // and keeps the machine running. Snapshots live for the host session, not beyond it.
   rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
-    option (nestlet.method) = { operation: "snapshot" idempotent: true requires: "memory_checkpoint" client: "snapshot" args: { name: "source" kind: "machine" } args: { name: "name" kind: "text" } args: { name: "options" kind: "options" type: "SnapshotOptions" } deadline: { base_ms: 300000 extend: "timeout_ms" grace_ms: 30000 } reasons: "ALREADY_EXISTS" };
+    option (nestlet.method) = { operation: "snapshot" idempotent: true requires: "memory_checkpoint" client: "snapshot" on_handle: "snapshot" args: { name: "source" kind: "machine" } args: { name: "name" kind: "text" } args: { name: "options" kind: "options" type: "SnapshotOptions" } deadline: { base_ms: 300000 extend: "timeout_ms" grace_ms: 30000 } reasons: "ALREADY_EXISTS" };
   }
   rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "openSnapshot" client: "openSnapshot" args: { name: "snapshot" kind: "snapshot" error_field: "name" } };
@@ -106,11 +106,11 @@ service Machines {
   // tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
   // added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
   rpc LoadImage(stream ImageChunk) returns (Image) {
-    option (nestlet.method) = { operation: "images.load" requires: "images" reasons: "INVALID_ARGUMENT" };
+    option (nestlet.method) = { streams: { name: "loadImage" via: "archive_file" gate: "images" limit: "maxArchiveBytes" options: "LoadImageOptions" cancel: true operation: "loadImage" doc: "Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection." } operation: "images.load" deadline: { base_ms: 1800000 } requires: "images" reasons: "INVALID_ARGUMENT" };
   }
   // Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
   rpc SaveImage(ImageRef) returns (stream ImageChunk) {
-    option (nestlet.method) = { operation: "images.save" requires: "images" };
+    option (nestlet.method) = { streams: { name: "saveImage" via: "new_file" gate: "images" options: "ImageOptions" cancel: true operation: "saveImage" doc: "Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file." } operation: "images.save" deadline: { base_ms: 1800000 } requires: "images" };
   }
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse) {
     option (nestlet.method) = { operation: "images.list" requires: "images" client: "listImages" unwrap: "images" };
@@ -127,12 +127,12 @@ service Machines {
   rpc RemoveImage(ImageRef) returns (RemoveImageResponse) {
     option (nestlet.method) = { operation: "images.remove" requires: "images" client: "removeImage" args: { name: "image" kind: "image" } deadline: { base_ms: 120000 } reasons: "FAILED_PRECONDITION" };
   }
-  // Deletes untagged, unused images and reports what was freed.
   // Download an image from a registry the host's policy names, verify every digest and add
   // it to the catalog under its reference as a tag (none for a reference by digest).
   rpc PullImage(PullImageRequest) returns (Image) {
     option (nestlet.method) = { operation: "images.pull" requires: "image_pull" client: "pullImage" args: { name: "reference" kind: "text" } args: { name: "options" kind: "options" type: "PullImageOptions" cancel: true } deadline: { base_ms: 2100000 } };
   }
+  // Deletes untagged, unused images and reports what was freed.
   rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse) {
     option (nestlet.method) = { operation: "images.prune" requires: "images" client: "pruneImages" deadline: { base_ms: 120000 } };
   }
@@ -147,7 +147,7 @@ service Machines {
   //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
   //   RESOURCE_EXHAUSTED when the context or the result is too large.
   rpc BuildImage(stream BuildChunk) returns (BuildResult) {
-    option (nestlet.method) = { operation: "images.build" requires: "build" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "CANCELLED" reasons: "RESOURCE_EXHAUSTED" };
+    option (nestlet.method) = { streams: { name: "uploadBuild" via: "chunks" operation: "buildImage" internal: true doc: "Sends the build header, then the context tar as data; the build runs on the host." } operation: "images.build" deadline: { base_ms: 3600000 extend: "timeout_ms" grace_ms: 120000 field_or_base: true } requires: "build" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "CANCELLED" reasons: "RESOURCE_EXHAUSTED" };
   }
   // Publishes the filesystem of a running image machine as a new local image: one layer over
   // the image the machine booted, holding what it added, changed and deleted, taken from one
@@ -160,6 +160,6 @@ service Machines {
   //   unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
   //   RESOURCE_EXHAUSTED when storage runs out.
   rpc CommitMachine(CommitRequest) returns (Image) {
-    option (nestlet.method) = { operation: "commit" requires: "commit" client: "commitMachine" args: { name: "machine" kind: "machine" error_field: "source" } args: { name: "tag" kind: "text" } args: { name: "options" kind: "cancel" type: "ImageOptions" } refusal: "unsupported-capability" deadline: { base_ms: 600000 } reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "RESOURCE_EXHAUSTED" };
+    option (nestlet.method) = { operation: "commit" requires: "commit" client: "commitMachine" on_handle: "commit" args: { name: "machine" kind: "machine" error_field: "source" } args: { name: "tag" kind: "text" } args: { name: "options" kind: "cancel" type: "ImageOptions" } refusal: "unsupported-capability" deadline: { base_ms: 600000 } reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "RESOURCE_EXHAUSTED" };
   }
 }

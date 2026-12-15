@@ -1,5 +1,5 @@
 import { InvalidReferenceError, MachineConfigError } from '../errors';
-import { isImage } from '../images';
+import { isImage } from '../../facade/machines_ops';
 
 export type Step =
   | { readonly kind: 'run'; readonly command: string | readonly string[] }

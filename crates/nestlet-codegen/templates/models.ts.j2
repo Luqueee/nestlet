@@ -37,7 +37,7 @@ export type {{ e.name }} =
 {% if m.doc %}
 {{ m.doc }}
 {% endif %}
-export interface {{ m.name }} {
+export interface {{ m.name }}{{ " extends " ~ m.extends if m.extends }} {
 {% if m.kind %}
   readonly kind: {{ m.kind|tojson }};
 {% endif %}

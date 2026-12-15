@@ -3,6 +3,7 @@ syntax = "proto3";
 // Fixture API for the generator tests (plans, builders, forks); it is not part of the Nestlet API.
 package nestlet.fixture.v1;
 
+import "nestlet/method.proto";
 import "nestlet/options.proto";
 
 // Offers what a rig can do.
@@ -14,6 +15,8 @@ message Features {
   bool forking = 4;
   bool bridges = 5;
   bool nat = 6;
+  bool files = 7;
+  uint32 max_file_bytes = 8;
 }
 message Rig {
   option (nestlet.model) = { name: "MachineReply" invalid: "rig" };
@@ -108,10 +111,19 @@ message CopyRequest {
   optional Nat nat = 7 [(nestlet.field) = { requires: "nat" }];
 }
 message Nothing {}
+message RigRef {
+  string rig_id = 1 [(nestlet.field) = { from: "id" internal: "bound by the handle" }];
+}
+message PeekRequest {
+  string rig_id = 1 [(nestlet.field) = { from: "id" internal: "bound by the handle" }];
+  string path = 2 [(nestlet.field) = { validate: { required: true } }];
+  uint64 max_bytes = 3 [(nestlet.field) = { from: "options.maxBytes" }];
+}
+message Chunk { bytes data = 1; }
 
 service Rigs {
   rpc Negotiate(Nothing) returns (Features) {
-    option (nestlet.method) = { operation: "negotiate" };
+    option (nestlet.method) = { operation: "negotiate" memoize: true };
   }
   // Starts a rig.
   rpc Start(BuildRequest) returns (Rig) {
@@ -120,9 +132,17 @@ service Rigs {
   // Copies a running rig.
   rpc Copy(CopyRequest) returns (Rig) {
     option (nestlet.method) = {
-      operation: "copy" idempotent: true requires: "forking" client: "copy"
+      operation: "copy" idempotent: true requires: "forking" client: "copy" on_handle: "copy"
       args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "CopyOptions" }
       adopt: "copy result" deadline: { base_ms: 2000 }
     };
+  }
+  // Stops a rig.
+  rpc Poke(RigRef) returns (Rig) {
+    option (nestlet.method) = { operation: "poke" bound: { name: "poke" adopt: true once: true } deadline: { base_ms: 3000 } };
+  }
+  // Reads a file of a rig.
+  rpc Peek(PeekRequest) returns (stream Chunk) {
+    option (nestlet.method) = { streams: { name: "files.peek" via: "bytes_out" handle: true gate: "files" limit: "maxFileBytes" options: "PeekOptions" operation: "peek" doc: "Reads the whole file." } operation: "peek" deadline: { base_ms: 4000 } };
   }
 }
