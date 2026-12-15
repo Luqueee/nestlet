@@ -9,6 +9,7 @@ The API description under `api/` is now the source of every SDK (`generate-sdk-f
 - Split the API description into files by domain, with a size ceiling, so no file is a wall of text. The service stays in one file; messages move to domain files in the same package.
 - Add `buf` (format, lint, breaking-change detection against the base branch) and `api-linter` (AIP design rules) as pinned checks over `api/`, locally and in CI.
 - Keep a small, reviewed configuration for each tool. Every rule that is turned off carries a written reason; every rule that stays on is satisfied or has a dated exception.
+- Name the API by resources and standard methods (`Create`, `Get`, `List`, `Delete`), with AIP custom methods (`VerbNoun`) for the actions that are not standard, instead of switching the naming rules off. SDK-facing names do not change: they come from the `operation` annotation.
 - Make the rules whose fix changes the wire (integer timestamps, unsigned integers, pagination, request id format) explicit decisions, one at a time, instead of side effects of enabling a linter.
 - No change to runtime behavior in the first step.
 
@@ -16,6 +17,7 @@ The API description under `api/` is now the source of every SDK (`generate-sdk-f
 
 ### New Capabilities
 - `api-linting`: which checks run over the API description, how they are configured and justified, and what blocks a change.
+- `api-naming`: the resource-oriented naming of services, methods, requests and responses.
 - `api-layout`: how the description is divided into files and where each kind of definition lives.
 
 ### Modified Capabilities

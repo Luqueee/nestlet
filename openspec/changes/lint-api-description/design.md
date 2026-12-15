@@ -13,7 +13,7 @@
 - Wire-affecting rules decided deliberately.
 
 **Non-Goals:**
-- Turning the API into a resource-oriented (CRUD) API to satisfy AIP naming.
+- Hiding actions behind `Update`. Actions that are not create, read, list or delete stay explicit custom methods.
 - Linting `crates/nestlet-protocol/proto/control_v3.proto` (private host-to-guest protocol) in the first step.
 
 ## Decisions
@@ -27,9 +27,41 @@
 ### `api-linter` for design rules, with a reasoned config
 Pinned 2.4.1 (Go binary, `go install` or the release asset). Starting classification of the measured rules:
 - Keep: `192/has-comments` (comments become SDK documentation), `216/state-field-output-only`, `158/*` where a `List*` can grow, `191/file-layout`.
-- Turn off with reasons: `203/field-behavior-required` (duplicates `nestlet.field`), `127/http-annotation` (gRPC only), `191/java-*` (no Java), the resource-name and verb rules that assume CRUD (`123/*`, `131/*`, `136/verb-noun`) because machine operations are actions.
-- Decide individually, because the fix changes the wire: `141/forbidden-types` (the API uses `uint32`/`uint64`; the generator maps 64-bit values to `bigint`), `142/time-field-type` (`*_unix_ms` integers versus `google.protobuf.Timestamp`), `155/request-id-format`, `136/request-message-name` and `response-message-name`.
+- Turn off with reasons: `203/field-behavior-required` (duplicates `nestlet.field`), `127/http-annotation` (gRPC only), `191/java-*` (no Java). The naming rules (`123/*`, `131/*`, `136/*`) stay on: the API adopts them (see Resource naming).
+- Decide individually, because the fix changes the wire: `141/forbidden-types` (the API uses `uint32`/`uint64`; the generator maps 64-bit values to `bigint`), `142/time-field-type` (`*_unix_ms` integers versus `google.protobuf.Timestamp`), `155/request-id-format`.
 Exceptions are written next to the rule in `api-linter.yaml`, each with a reason. An unexplained disable fails review by a check that rejects config entries without a reason.
+
+### Resource naming: standard methods plus custom methods
+Resources: Machine, Volume, Snapshot, Image (and Workspace in `workspaces.proto`). Standard methods map to today's calls; actions become AIP-136 custom methods named `VerbNoun`, with `VerbNounRequest` and `VerbNounResponse` messages. The SDK keeps its public names because the generator takes them from the `operation` annotation, not from the RPC name. Proposed mapping (names to be confirmed in review; `Machines` service):
+
+| Today | Proposed | Kind |
+|---|---|---|
+| `Start` | `CreateMachine` | standard create |
+| `Inspect` | `GetMachine` | standard get |
+| `Destroy` | `DeleteMachine` | standard delete |
+| `Stop`, `Restart`, `Renew` | `StopMachine`, `RestartMachine`, `RenewMachine` | custom |
+| `Exec` | `ExecMachine` | custom |
+| `Fork` | `ForkMachine` | custom |
+| `Seal` | `SealMachine` | custom |
+| `CommitMachine` | `CommitMachine` | custom (already conforms) |
+| `ReadFile`, `WriteFile` | `ReadMachineFile`, `WriteMachineFile` | custom (streaming) |
+| `OpenDisk` | `GetDisk` | standard get |
+| `Snapshot` | `CreateSnapshot` | standard create |
+| `OpenSnapshot` | `GetSnapshot` | standard get |
+| `RemoveSnapshot` | `DeleteSnapshot` | standard delete |
+| `Restore` | `RestoreSnapshot` | custom |
+| `CreateVolume` | `CreateVolume` | standard create |
+| `OpenVolume` | `GetVolume` | standard get |
+| `RemoveVolume` | `DeleteVolume` | standard delete |
+| `ListImages` | `ListImages` | standard list |
+| `InspectImage` | `GetImage` | standard get |
+| `RemoveImage` | `DeleteImage` | standard delete |
+| `PullImage`, `LoadImage`, `BuildImage` | `PullImage`, `LoadImage`, `BuildImage` | custom (create from a source) |
+| `SaveImage`, `TagImage`, `PruneImages` | `SaveImage`, `TagImage`, `PruneImages` | custom |
+| `Negotiate` | `Negotiate` | custom, not tied to a resource |
+
+Workspace service: `Start`, `Inspect`, `Renew`, `Release`, `Attach`, `List` follow the same rules (`CreateWorkspace`, `GetWorkspace`, `RenewWorkspace`, `ReleaseWorkspace`, `AttachWorkspace`, `ListWorkspaces`).
+Alternatives considered: keep the current verbs and disable the naming rules (rejected: every new method would need its own naming decision and the linter would stop protecting names); reduce actions to `Update` with a field mask (rejected: `Seal` and `Restore` power off a machine or publish a disk, which an `Update` would hide). A message-level rename is a wire break; pre-1.0 and `buf breaking` acknowledged for that one commit.
 
 ### Wire-affecting decisions are changes of their own
 Each of the four decisions above gets an entry in `tasks.md` with options and a recommendation, done after the host and SDKs are green with the previous wire. Pre-1.0 lets us change them now; `buf breaking` makes the cost visible after.

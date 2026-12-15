@@ -13,7 +13,7 @@
 
 ## 3. api-linter
 
-- [ ] 3.1 Add `api-linter.yaml` with the classification of the design, installed by the same script; write the missing comments for `192/has-comments`; verify the run has zero findings and that each disabled rule has a reason.
+- [ ] 3.1 Add `api-linter.yaml` with the classification of the design, installed by the same script; write the missing comments for `192/has-comments`; verify that the only findings left are the naming rules covered by 4.4 and that each disabled rule has a reason.
 - [ ] 3.2 Add a check that rejects a disabled rule or exception without a reason; verify with a fixture.
 - [ ] 3.3 Add the lint job to CI and document how to run both tools locally.
 
@@ -22,4 +22,4 @@
 - [ ] 4.1 Decide and apply integer timestamps versus `google.protobuf.Timestamp` (`142`), with host, generator and SDK changes and `buf breaking` acknowledged for that commit.
 - [ ] 4.2 Decide and apply unsigned versus signed integers (`141`), including the 64-bit mapping in the generators.
 - [ ] 4.3 Decide the request id format (`155`) and pagination for list calls (`158`).
-- [ ] 4.4 Decide request and response message naming (`136`) for non-CRUD operations.
+- [ ] 4.4 Rename services, methods and their request and response messages to the resource-oriented mapping of the design (standard methods plus `VerbNoun` custom methods) across host, generator, `operation` annotations and SDKs; keep every SDK public name; acknowledge `buf breaking` for that commit; verify with the unit tests unedited, the real tests and a clean `api-linter` run with the naming rules on.
