@@ -1,0 +1,74 @@
+# Design
+
+## Shape
+
+One crate, `crates/nestlet-rig`, `publish = false`, binary `nestlet-rig`:
+
+| Command | Does |
+| --- | --- |
+| `doctor` | read-only check of every configured node: reachable, KVM, QEMU, namespaces and overlay, free memory, binaries present and matching; prints what to fix |
+| `sync` | copies to each remote node what its runners need (below) |
+| `run` | runs the scenarios over the nodes: `--sdk go,ts`, `--only TEXT`, `--report-dir DIR` |
+| `agent` | what a remote node runs: reads commands on stdin, writes events on stdout |
+| `sandbox` | internal: the isolation helper a unit runs under |
+
+Modules: `config` (environment), `protocol` (JSON lines), `scheduler`, `transport` (local channel, `ssh`), `agent`, `sandbox`, `artifacts`, `report`.
+
+## Configuration: environment only
+
+`NESTLET_RIG_NODES=local,px` lists node names (letters, digits, `_`). For each name `N` (upper-cased):
+
+| Variable | Meaning |
+| --- | --- |
+| `NESTLET_RIG_NODE_<N>_SSH` | the SSH destination; absent for the node that is this machine |
+| `NESTLET_RIG_NODE_<N>_CPUS` | vCPU the rig may use on the node |
+| `NESTLET_RIG_NODE_<N>_MEMORY_MB` | memory the rig may use |
+| `NESTLET_RIG_NODE_<N>_RUNNERS` | `go`, `ts` or `go,ts` |
+| `NESTLET_RIG_NODE_<N>_ENV_FILE` | a file on the node that exports the lab's `NESTLET_*` variables (the file the real tests already use) |
+| `NESTLET_RIG_NODE_<N>_WORKDIR` | where the rig keeps binaries and scratch on the node |
+
+Unset, unparsable or inconsistent values stop the run before any work starts, naming the variable. There are no defaults that name a machine. `NESTLET_RIG_STATE` (default: the user's state directory) holds the duration history.
+
+## Scheduling
+
+- A unit is `(sdk, scenario id)`, taken from the scenarios of `api/conformance` that declare the `real` host. The runners gain `--id <exact id>` (the existing `--only` is a substring).
+- Units are sorted by the last recorded duration, longest first, unknown ones first; every free slot takes the next unit (a shared queue, not a split decided up front).
+- A node's slots are `min(CPUS / 2, MEMORY_MB / 1536)`: a scenario VM is 2 vCPU and 1 GiB, and its observed resident size is below that, so this is conservative. With 4 vCPU and 8 GB the budget on `px` gives 2 slots.
+- Slots are the guaranteed limit. cgroup v2 limits (`CPUQuota`, `MemoryMax`) are applied on top only where the user has a delegated subtree; the report says whether they were.
+- Scenarios are assumed independent. The sharded runs so far (modulo split, 3 shards per SDK) passed with that assumption; a scenario that needs another's state is a bug in the scenario.
+- A unit that fails is not retried. A unit whose node is lost (SSH dropped, agent died) is put back and runs on another node, at most twice, and is marked `retried` in the report.
+
+## Protocol
+
+JSON lines over the agent's stdin/stdout, versioned with a `hello` that carries the protocol version, the node's `rig` revision and its runner binaries' digests. A mismatch refuses the node. Messages:
+
+- coordinator to agent: `run {unit, sdk, scenario, timeout_ms}`, `cancel {unit}`, `shutdown`;
+- agent to coordinator: `hello`, `started {unit}`, `log {unit, stream, text}` (bounded), `result {unit, outcome}` where `outcome` is the runner's own per-scenario JSON. A unit is *lost* when the stream ends before its `result`; the coordinator records that itself, the agent never sends it.
+
+The local node uses the same agent code through an in-process channel, so there is one path to test. SSH is the system `ssh` with `BatchMode=yes`; host-key and identity handling stay in the user's SSH configuration.
+
+## Isolation in Rust
+
+Each unit runs a child of `nestlet-rig sandbox` which, without privileges: unshares user, mount and PID namespaces and maps the caller to root inside; mounts an overlay of the node's lab store (lower: the store, upper and work: scratch); mounts plain directories for the image catalog, the build directory, and one mount shared by the temporary directory and the cache (a copy of the lab cache), because the host renames between them and a rename across mounts, or of a lower-layer directory inside an overlay, fails; mounts a fresh `/proc`; points `TMPDIR`, `NESTLET_CACHE_DIR` and the image directory inside; runs the runner as PID 1's child; and removes the scratch directory, including the overlay's mode `000` work directory. These are the findings of `real-sandbox.sh`; the Rust version has to reproduce them, and a test that runs a real scenario through it is the acceptance check. As root (as on `px`) the same path works.
+
+Dependencies are the ones the workspace already pins (`tokio`, `serde`, `serde_json`, `libc`, `rustix` with the `mount` and `thread` features added), arguments are parsed by hand like the other binaries, and `cargo deny` applies.
+
+## Artifacts
+
+A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestlet-host`, and the runner binaries it declares (the Go runner is a static binary; the TypeScript runner needs Node and is out of the first version). `sync` copies them with `rsync` into the node's WORKDIR and records their digests; `doctor` and the `hello` compare them with the local build. The lab directory is copied once, explicitly, by `sync --lab`.
+
+Open: building `nestlet-host` for a node with an older glibc than the build machine (static musl needs the C dependencies of `aws-lc-rs` to cross-compile; the alternative is building on the node, which `px` cannot do today). The first version may require that the node already has a compatible host binary and fail with a clear message otherwise.
+
+## Failure handling and cleanup
+
+A cancelled or timed-out unit has its sandbox's PID 1 killed, which takes every QEMU and runner process inside with it; a node that disappears leaves its agent's children to the same mechanism (the agent exits on stdin EOF). `doctor` reports leftover QEMU processes outside any sandbox rather than killing anything.
+
+## Exit status
+
+0: every unit passed or was skipped for a stated reason. 1: at least one scenario failed. 2: the run could not complete for lack of nodes or capacity, or a node was refused.
+
+## Risks
+
+- Namespaces plus overlay in Rust are the riskiest part; the shell script is the oracle, and the acceptance test compares results unit by unit.
+- A shared machine (`px` also runs other VMs): the budget is enforced by slots, so a mistake in the numbers would affect those VMs. The default is to run nothing on a node whose free memory is below its budget.
+- The duration history makes scheduling better, not correct: a stale or missing history only costs time.
