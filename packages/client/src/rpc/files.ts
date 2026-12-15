@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
+import { toFileWriteResult } from '../facade/machines_wire';
 import { Machines, type WriteFileChunkSchema } from '../generated/machines_pb';
 import type { MachinesApi } from './connection';
 import type { Streams } from './streams';
@@ -44,7 +45,7 @@ export function fileApi(streams: Streams): Pick<MachinesApi, 'readFile' | 'write
         signal,
         transferMs,
       );
-      return Number(reply.sizeBytes);
+      return toFileWriteResult(reply);
     },
   };
 }

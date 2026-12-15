@@ -1,11 +1,31 @@
-import type { BuildCapabilities, BuildClient } from './build';
-import type { FileCapabilities, MachineFiles } from './files';
-import type { LeaseCapabilities, Restartable } from './restart';
+import type {
+  HostCapabilities,
+  MachineMount,
+  MachineState,
+  RestoreReport,
+  Snapshot,
+  SystemDisk,
+  Volume,
+} from '../facade/machines';
+import type { BuildClient } from './build';
+import type { MachineFiles } from './files';
+import type { Restartable } from './restart';
 import type { MachineNetwork, NetworkInput } from './network';
 import type { SystemOptions } from './system';
 import type { ExecOptions, ExecResult } from './exec';
-import type { CommitCapabilities, CommitClient, Committable } from './commit';
-import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './images';
+import type { CommitClient, Committable } from './commit';
+import type { ImageBoot, ImageBooted, ImageClient } from './images';
+
+export type {
+  HostCapabilities,
+  MachineMount,
+  MachineState,
+  RestoreReport,
+  Snapshot,
+  SystemDisk,
+  Volume,
+};
+
 export interface HostAssets {
   readonly kernel: string;
   readonly initramfs: string;
@@ -87,66 +107,6 @@ export interface NestletClient {
   close(): Promise<void>;
 }
 
-/** What the host reports it can do. */
-export interface HostCapabilities
-  extends
-    ImageCapabilities,
-    LeaseCapabilities,
-    FileCapabilities,
-    BuildCapabilities,
-    CommitCapabilities {
-  readonly systemDisks: boolean;
-  readonly bridgeNetwork: boolean;
-  readonly bridges: readonly string[];
-  /** The bridge `Network.bridge()` and `'dhcp'` use without a name; absent when none is configured. */
-  readonly defaultBridge?: string;
-  /** `Network.nat()` is offered. */
-  readonly natNetwork: boolean;
-  /** A running machine can be forked. */
-  readonly liveDiskCapture: boolean;
-  /** A running machine can be snapshotted and restored, memory included. */
-  readonly memoryCheckpoint: boolean;
-  /** Volumes can be created and mounted. */
-  readonly volumes: boolean;
-  /** Largest single volume; zero when volumes are unavailable. */
-  readonly maxVolumeBytes: bigint;
-}
-
-/** A durable host-scoped data disk (ext4), mounted by at most one running machine at a time. */
-export interface Volume {
-  readonly kind: 'volume';
-  /** Host-issued at creation, never reused; a handle selects this exact volume, a name any current one. */
-  readonly id: string;
-  /** 1-64 of `[A-Za-z0-9_.-]`, not starting with a dot. */
-  readonly name: string;
-  readonly sizeBytes: bigint;
-  /** Owned by a running machine when the host last reported it. */
-  readonly mounted: boolean;
-}
-
-export interface MachineMount {
-  readonly volume: string;
-  readonly path: string;
-}
-
-/** A running machine's disk and memory at one instant, kept by the host. It can hold credentials. */
-export interface Snapshot {
-  readonly kind: 'snapshot';
-  /** Issued by the host when taken and never reused. */
-  readonly id: string;
-  readonly name: string;
-  readonly sourceMachineId: string;
-  /** The sealed generation the source started from; absent for a fork or a restore. */
-  readonly diskId?: string;
-  readonly createdAt: Date;
-  /** A restore takes these. */
-  readonly cpus: number;
-  readonly memoryMiB: number;
-  /** What a restore needs to find unchanged on the host. */
-  readonly compatibility: Readonly<Record<string, string>>;
-  readonly containsMemory: true;
-}
-
 export interface SnapshotOptions {
   /** Bounds the pause, disk capture and memory save; absent selects the host default. */
   readonly timeoutMs?: number;
@@ -157,24 +117,6 @@ export interface RestoreOptions {
   readonly name?: string;
   /** Bounds the boot of the restored machine; absent selects the host default. */
   readonly startTimeoutMs?: number;
-}
-
-/** What a restored machine still shares with its source. */
-export interface RestoreReport {
-  /** True only when the guest confirmed that its clock was set to the host's time. */
-  readonly clockRefreshed: boolean;
-  /** Identity attributes still shared with the source and other restores, e.g. `machine-id`. */
-  readonly sharedIdentity: readonly string[];
-}
-
-/** One sealed generation of a system disk. */
-export interface SystemDisk {
-  readonly kind: 'system-disk';
-  readonly id: string;
-  /** Absent for an imported base. */
-  readonly parentId?: string;
-  /** sha256 of the whole backing chain. */
-  readonly digest: string;
 }
 
 /** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
@@ -212,8 +154,6 @@ export interface ForkOptions {
   /** Absent means no network; the source's attachment is never inherited. */
   readonly network?: NetworkInput;
 }
-
-export type MachineState = 'running' | 'stopped' | 'destroyed' | 'cleanup-failed';
 
 export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Committable {
   /** Assigned by the host. */

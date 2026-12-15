@@ -59,11 +59,42 @@ message FieldOptions {
   ValidateOptions validate = 5;
   // The field is deliberately not exposed to SDK users, with the reason.
   string internal = 6;
+  // Name of the field in SDK models, in lowerCamelCase; defaults to the field name.
+  string public_name = 7;
+  // How an SDK model presents the value:
+  //   "timestamp": an int64 of milliseconds since the Unix epoch, as the language's date type;
+  //   "number":    a 64-bit integer as the language's ordinary number, for values below 2^53;
+  //   "json":      a string holding one JSON document, as the parsed value;
+  //   "map":       a repeated message whose first two fields are key and value, as a dictionary.
+  string repr = 8;
+  // A model reports an empty or zero value as absent instead of as that value.
+  bool omit_empty = 9;
+}
+
+// How a reply message is exposed as a read-only value of the SDK.
+message ModelOptions {
+  // Name in the SDK when it differs from the message name.
+  string name = 1;
+  // What the SDK calls this reply in the error it raises when the host sends a malformed one
+  // ("Invalid Nestlet <invalid>"). The SDK checks `validate.required` and `validate.pattern` of
+  // the fields and that nested messages are present. Empty: the reply is not checked.
+  string invalid = 2;
+  // Discriminant the value carries as `kind`. Defaults to the kind of the message's handle; a
+  // value with neither has no `kind`.
+  string kind = 3;
 }
 
 extend google.protobuf.MessageOptions {
   HandleOptions handle = 50001;
   BuilderOptions builder = 50002;
+  ModelOptions model = 50005;
+}
+
+// An enum becomes a closed set of strings in the SDK: the value names without the enum's own
+// prefix (`MACHINE_STATE_RUNNING` of `MachineState` is "running"), lowercase and dash-separated;
+// the zero value `UNSPECIFIED` has none. Only `ModelOptions.name` applies.
+extend google.protobuf.EnumOptions {
+  ModelOptions enum_model = 50006;
 }
 
 extend google.protobuf.MethodOptions {

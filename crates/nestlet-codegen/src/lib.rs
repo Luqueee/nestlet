@@ -2,8 +2,16 @@
 //!
 //! The plugin reads a `CodeGeneratorRequest`, resolves the options of `nestlet/options.proto`
 //! with `prost-reflect` and renders the templates in `templates/`.
+//!
+//! Per proto file `<name>` it writes up to three TypeScript files: `<name>.ts` and
+//! `<name>_wire.ts` for the reply messages annotated as models (the read-only values of the SDK
+//! and the functions that build them from the wire messages), and `<name>_requests.ts` for the
+//! request side (builders, handles, the operation table). The plugin parameter, a comma-separated
+//! list, selects what is written: `models`, `requests` (both when neither is given) and
+//! `wire=<dir>`, the directory of the wire bindings (`<name>_pb`) relative to the output file.
 
 mod model;
+mod models;
 
 use std::path::Path;
 
@@ -12,8 +20,13 @@ use prost::Message;
 use prost_reflect::DescriptorPool;
 use prost_reflect::prost_types::compiler::{CodeGeneratorResponse, code_generator_response};
 
-const TEMPLATES: [(&str, &str); 6] = [
-    ("file.ts.j2", include_str!("../templates/file.ts.j2")),
+const TEMPLATES: [(&str, &str); 8] = [
+    ("models.ts.j2", include_str!("../templates/models.ts.j2")),
+    ("wire.ts.j2", include_str!("../templates/wire.ts.j2")),
+    (
+        "requests.ts.j2",
+        include_str!("../templates/requests.ts.j2"),
+    ),
     (
         "preamble.ts.j2",
         include_str!("../templates/preamble.ts.j2"),
@@ -36,29 +49,79 @@ const FEATURE_PROTO3_OPTIONAL: u64 = 1;
 /// A generated file: its path below the output directory and its content.
 pub type Output = (String, String);
 
-fn render(pool: &DescriptorPool, files: &[String]) -> Result<Vec<Output>, String> {
+/// What the plugin parameter selects.
+struct Params {
+    models: bool,
+    requests: bool,
+    wire: String,
+}
+
+impl Params {
+    fn parse(parameter: &str) -> Result<Self, String> {
+        let mut params = Params {
+            models: false,
+            requests: false,
+            wire: ".".into(),
+        };
+        for item in parameter.split(',').filter(|item| !item.is_empty()) {
+            match item {
+                "models" => params.models = true,
+                "requests" => params.requests = true,
+                _ => match item.strip_prefix("wire=") {
+                    Some(dir) => params.wire = dir.trim_end_matches('/').to_owned(),
+                    None => return Err(format!("unknown parameter `{item}`")),
+                },
+            }
+        }
+        if !params.models && !params.requests {
+            params.models = true;
+            params.requests = true;
+        }
+        Ok(params)
+    }
+}
+
+fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Vec<Output>, String> {
+    let params = Params::parse(parameter)?;
     let mut env = Environment::new();
     env.set_trim_blocks(true);
     env.set_lstrip_blocks(true);
     for (name, source) in TEMPLATES {
         env.add_template(name, source).map_err(|e| e.to_string())?;
     }
-    let template = env.get_template("file.ts.j2").map_err(|e| e.to_string())?;
-    files
-        .iter()
-        .map(|name| {
-            let file = pool
-                .get_file_by_name(name)
-                .ok_or_else(|| format!("{name} is not in the request"))?;
-            let content = template
-                .render(model::file(pool, &file)?)
-                .map_err(|e| format!("{name}: {e:#}"))?;
-            Ok((
-                name.strip_suffix(".proto").unwrap_or(name).to_owned() + ".ts",
-                content,
-            ))
-        })
-        .collect()
+    let template = |name: &str| env.get_template(name).map_err(|e| e.to_string());
+    let mut outputs = Vec::new();
+    for name in files {
+        let file = pool
+            .get_file_by_name(name)
+            .ok_or_else(|| format!("{name} is not in the request"))?;
+        let stem = name.strip_suffix(".proto").unwrap_or(name);
+        let base = stem.rsplit('/').next().unwrap_or(stem);
+        let fail = |e: minijinja::Error| format!("{name}: {e:#}");
+        if params.models {
+            let wire_module = format!("{}/{base}_pb", params.wire);
+            let model_module = format!("./{base}");
+            if let Some(models) = models::models(pool, &file, &wire_module, &model_module)? {
+                outputs.push((
+                    format!("{stem}.ts"),
+                    template("models.ts.j2")?.render(&models).map_err(fail)?,
+                ));
+                outputs.push((
+                    format!("{stem}_wire.ts"),
+                    template("wire.ts.j2")?.render(&models).map_err(fail)?,
+                ));
+            }
+        }
+        if params.requests {
+            outputs.push((
+                format!("{stem}_requests.ts"),
+                template("requests.ts.j2")?
+                    .render(model::file(pool, &file)?)
+                    .map_err(fail)?,
+            ));
+        }
+    }
+    Ok(outputs)
 }
 
 /// The parts of protoc's `CodeGeneratorRequest` the plugin needs. The files stay raw bytes
@@ -67,6 +130,8 @@ fn render(pool: &DescriptorPool, files: &[String]) -> Result<Vec<Output>, String
 struct Request {
     #[prost(string, repeated, tag = "1")]
     file_to_generate: Vec<String>,
+    #[prost(string, optional, tag = "2")]
+    parameter: Option<String>,
     #[prost(bytes = "vec", repeated, tag = "15")]
     proto_file: Vec<Vec<u8>>,
 }
@@ -86,7 +151,13 @@ fn generate(request: Request) -> CodeGeneratorResponse {
     .encode_to_vec();
     let outputs = DescriptorPool::decode(set.as_slice())
         .map_err(|e| e.to_string())
-        .and_then(|pool| render(&pool, &request.file_to_generate));
+        .and_then(|pool| {
+            render(
+                &pool,
+                &request.file_to_generate,
+                request.parameter.as_deref().unwrap_or_default(),
+            )
+        });
     let mut response = CodeGeneratorResponse {
         supported_features: Some(FEATURE_PROTO3_OPTIONAL),
         ..Default::default()
@@ -108,8 +179,14 @@ fn generate(request: Request) -> CodeGeneratorResponse {
 }
 
 /// Regenerates from a descriptor set (`protoc --include_imports --descriptor_set_out`) and
-/// returns the files under `out_dir` that are missing or differ.
-pub fn check(descriptor_set: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+/// returns the files under `out_dir` that are missing or differ. `parameter` is the plugin
+/// parameter the output was generated with. Source comments become documentation, so the set
+/// must come from `protoc --include_source_info`.
+pub fn check(
+    descriptor_set: &Path,
+    out_dir: &Path,
+    parameter: &str,
+) -> Result<Vec<String>, String> {
     let bytes =
         std::fs::read(descriptor_set).map_err(|e| format!("{}: {e}", descriptor_set.display()))?;
     let pool = DescriptorPool::decode(bytes.as_slice()).map_err(|e| e.to_string())?;
@@ -119,7 +196,7 @@ pub fn check(descriptor_set: &Path, out_dir: &Path) -> Result<Vec<String>, Strin
         .map(|f| f.name().to_owned())
         .filter(|n| !n.starts_with("google/") && n != "nestlet/options.proto")
         .collect();
-    let drifted = render(&pool, &files)?
+    let drifted = render(&pool, &files, parameter)?
         .into_iter()
         .filter(|(name, content)| {
             std::fs::read_to_string(out_dir.join(name)).ok().as_ref() != Some(content)

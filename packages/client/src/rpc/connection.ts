@@ -1,4 +1,5 @@
 import type { BuiltImage } from '../model/build';
+import type { FileWriteResult } from '../model/files';
 import type { Image, ImageDetail, PruneReport, RemoveReport } from '../model/images';
 import type {
   HostCapabilities,
@@ -123,7 +124,7 @@ export interface MachinesApi {
     header: { readonly machineId: string; readonly path: string; readonly mode: number },
     chunks: AsyncIterable<Uint8Array>,
     signal: AbortSignal,
-  ): Promise<number>;
+  ): Promise<FileWriteResult>;
   /** Sends the header, then `chunks` (one tar) as data; `timeoutMs` zero selects the host default. */
   buildImage(
     header: {

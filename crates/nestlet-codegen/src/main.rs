@@ -11,10 +11,11 @@ fn main() -> ExitCode {
         .as_slice()
     {
         [] => plugin(),
-        ["--check", set, dir] => check(Path::new(set), Path::new(dir)),
+        ["--check", set, dir] => check(Path::new(set), Path::new(dir), ""),
+        ["--check", set, dir, parameter] => check(Path::new(set), Path::new(dir), parameter),
         _ => {
             eprintln!(
-                "usage: nestlet-codegen                         (protoc plugin: request on stdin)\n       nestlet-codegen --check <descriptor_set> <out_dir>"
+                "usage: nestlet-codegen                         (protoc plugin: request on stdin)\n       nestlet-codegen --check <descriptor_set> <out_dir> [parameter]"
             );
             ExitCode::from(2)
         }
@@ -37,8 +38,8 @@ fn plugin() -> ExitCode {
     }
 }
 
-fn check(set: &Path, dir: &Path) -> ExitCode {
-    match nestlet_codegen::check(set, dir) {
+fn check(set: &Path, dir: &Path, parameter: &str) -> ExitCode {
+    match nestlet_codegen::check(set, dir, parameter) {
         Ok(drifted) if drifted.is_empty() => ExitCode::SUCCESS,
         Ok(drifted) => {
             eprintln!(

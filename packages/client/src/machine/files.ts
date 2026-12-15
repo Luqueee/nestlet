@@ -97,10 +97,9 @@ export function machineFiles(
     return capabilities.maxFileBytes;
   };
   const send = async (path: string, wireMode: number, chunks: AsyncIterable<Uint8Array>) => {
-    const sizeBytes = await mapped('writeFile', async () =>
+    return mapped('writeFile', async () =>
       (await machines()).writeFile({ machineId: id, path, mode: wireMode }, chunks, signal),
     );
-    return { sizeBytes };
   };
   return {
     async read(path, options) {

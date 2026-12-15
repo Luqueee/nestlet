@@ -11,10 +11,40 @@ message Widget {
     id_field: "id"
     name_field: "name"
   };
-  string id = 1;
+  option (nestlet.model) = {invalid: "widget"};
+  string id = 1 [(nestlet.field) = {validate: {required: true}}];
   string name = 2;
-  uint64 memory_mib = 3;
+  uint64 memory_mib = 3 [(nestlet.field) = {public_name: "memoryMiB" repr: "number"}];
   map<string, string> labels = 4;
+  // Zero when the widget has no creation time.
+  int64 created_unix_ms = 5 [(nestlet.field) = {
+    public_name: "createdAt"
+    repr: "timestamp"
+    omit_empty: true
+  }];
+  // The widget's parts, in assembly order.
+  repeated Part parts = 6;
+  // Free-form settings as one JSON document.
+  string settings_json = 7 [(nestlet.field) = {public_name: "settings" repr: "json"}];
+  Part main = 8;
+  string request_note = 9 [(nestlet.field) = {internal: "never shown"}];
+}
+
+// How a widget is finished.
+enum Finish {
+  option (nestlet.enum_model) = {};
+  FINISH_UNSPECIFIED = 0;
+  FINISH_MATTE = 1;
+  FINISH_HIGH_GLOSS = 2;
+}
+
+// One part of a widget.
+message Part {
+  option (nestlet.model) = {invalid: "part"};
+  string sku = 1 [(nestlet.field) = {validate: {pattern: "[A-Z]{3}-[0-9]+"}}];
+  // A required flag can only be true.
+  bool certified = 2 [(nestlet.field) = {validate: {required: true}}];
+  string label = 3 [(nestlet.field) = {omit_empty: true}];
 }
 
 message CreateWidgetRequest {

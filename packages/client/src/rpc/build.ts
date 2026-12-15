@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import { Machines, type BuildChunkSchema } from '../generated/machines_pb';
 import type { BuiltImage } from '../model/build';
 import type { MachinesApi } from './connection';
-import { image } from './images';
+import { toImage } from '../facade/machines_wire';
 import type { Streams } from './streams';
 
 // The host bounds the build itself (its default is longer than any caller usually asks for);
@@ -30,7 +30,7 @@ export function buildApi(streams: Streams): Pick<MachinesApi, 'buildImage'> {
       );
       if (!reply.image) throw new Error('Invalid Nestlet build result');
       const result: BuiltImage = {
-        ...image(reply.image),
+        ...toImage(reply.image),
         network: reply.network,
         cachedSteps: reply.cachedSteps,
         totalSteps: reply.totalSteps,

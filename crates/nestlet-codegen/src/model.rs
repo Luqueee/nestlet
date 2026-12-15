@@ -78,15 +78,17 @@ pub struct Operation {
 }
 
 /// The extensions of `nestlet/options.proto`, looked up once per pool.
-struct Extensions {
-    handle: ExtensionDescriptor,
+pub(crate) struct Extensions {
+    pub(crate) handle: ExtensionDescriptor,
     builder: ExtensionDescriptor,
     method: ExtensionDescriptor,
-    field: ExtensionDescriptor,
+    pub(crate) field: ExtensionDescriptor,
+    pub(crate) model: ExtensionDescriptor,
+    pub(crate) enum_model: ExtensionDescriptor,
 }
 
 impl Extensions {
-    fn new(pool: &DescriptorPool) -> Result<Self, String> {
+    pub(crate) fn new(pool: &DescriptorPool) -> Result<Self, String> {
         let get = |name: &str| {
             pool.get_extension_by_name(name).ok_or_else(|| {
                 format!("extension {name} not found; is nestlet/options.proto imported?")
@@ -97,31 +99,36 @@ impl Extensions {
             builder: get("nestlet.builder")?,
             method: get("nestlet.method")?,
             field: get("nestlet.field")?,
+            model: get("nestlet.model")?,
+            enum_model: get("nestlet.enum_model")?,
         })
     }
 }
 
 /// The value of a message-typed extension, `None` when the option is not set.
-fn option(options: &DynamicMessage, ext: &ExtensionDescriptor) -> Option<DynamicMessage> {
+pub(crate) fn option(
+    options: &DynamicMessage,
+    ext: &ExtensionDescriptor,
+) -> Option<DynamicMessage> {
     if !options.has_extension(ext) {
         return None;
     }
     options.get_extension(ext).as_message().cloned()
 }
 
-fn text(m: &DynamicMessage, name: &str) -> String {
+pub(crate) fn text(m: &DynamicMessage, name: &str) -> String {
     m.get_field_by_name(name)
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn flag(m: &DynamicMessage, name: &str) -> bool {
+pub(crate) fn flag(m: &DynamicMessage, name: &str) -> bool {
     m.get_field_by_name(name)
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
 }
 
-fn number(m: &DynamicMessage, name: &str) -> Option<u64> {
+pub(crate) fn number(m: &DynamicMessage, name: &str) -> Option<u64> {
     if m.has_field_by_name(name) {
         m.get_field_by_name(name).and_then(|v| v.as_u64())
     } else {
@@ -130,7 +137,7 @@ fn number(m: &DynamicMessage, name: &str) -> Option<u64> {
 }
 
 /// TypeScript name of a message: its name below the package, nested names joined by `_`.
-fn ts_name(m: &MessageDescriptor) -> String {
+pub(crate) fn ts_name(m: &MessageDescriptor) -> String {
     let package = m.parent_file().package_name().to_owned();
     m.full_name()
         .strip_prefix(&format!("{package}."))
@@ -195,7 +202,7 @@ fn validate(opts: &DynamicMessage, f: &FieldDescriptor, ts_type: &str) -> Option
     })
 }
 
-fn option_message(m: &DynamicMessage, name: &str) -> Option<DynamicMessage> {
+pub(crate) fn option_message(m: &DynamicMessage, name: &str) -> Option<DynamicMessage> {
     if !m.has_field_by_name(name) {
         return None;
     }
@@ -318,7 +325,7 @@ pub fn file(pool: &DescriptorPool, file: &FileDescriptor) -> Result<File, String
     })
 }
 
-fn field_options_type(ext: &Extensions) -> MessageDescriptor {
+pub(crate) fn field_options_type(ext: &Extensions) -> MessageDescriptor {
     match ext.field.kind() {
         Kind::Message(m) => m,
         _ => unreachable!("nestlet.field is a message extension"),

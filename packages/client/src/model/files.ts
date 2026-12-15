@@ -1,10 +1,9 @@
-/** What the host reports about file transfer. */
-export interface FileCapabilities {
-  /** `Machine.files` can be used. */
-  readonly files: boolean;
-  /** Largest file `files` moves, in bytes; zero when files are unavailable. */
-  readonly maxFileBytes: number;
-}
+import type { FileWriteResult, HostCapabilities } from '../facade/machines';
+
+/** What the host reports about file transfer: `MachineFiles` can be used up to `maxFileBytes`. */
+export type FileCapabilities = Pick<HostCapabilities, 'files' | 'maxFileBytes'>;
+
+export type { FileWriteResult };
 
 export interface FileReadOptions {
   /** A positive integer up to `negotiate().maxFileBytes`; absent selects the host default. */
@@ -14,10 +13,6 @@ export interface FileReadOptions {
 export interface FileWriteOptions {
   /** Permission bits, 0..0o7777; absent or 0 means 0o644. */
   readonly mode?: number;
-}
-
-export interface FileWriteResult {
-  readonly sizeBytes: number;
 }
 
 /**

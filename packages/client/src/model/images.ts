@@ -1,35 +1,6 @@
-export interface ImageCapabilities {
-  /** The local OCI image catalog can be used. */
-  readonly images: boolean;
-  /** Identity of this host's image catalog; image handles carry it. */
-  readonly hostId: string;
-  /** Largest archive `loadImage` accepts; zero when images are unavailable. */
-  readonly maxArchiveBytes: bigint;
-  /** `pullImage` can be used: the host policy lists at least one registry. */
-  readonly imagePull: boolean;
-  /** Registries a pull may contact, as references name them (`docker.io`). */
-  readonly registries: readonly string[];
-}
+import type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport } from '../facade/machines';
 
-/**
- * An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
- * accepts it. It is not a system disk; boot it with `image`.
- */
-export interface Image {
-  readonly kind: 'image';
-  /** The host that issued this handle. */
-  readonly hostId: string;
-  /** `sha256:` and 64 lowercase hex digits of the image manifest. */
-  readonly digest: string;
-  /** Normalized tags (`name:tag`) that point at the image. */
-  readonly tags: readonly string[];
-  /** Sum of the manifest's config and layer sizes. */
-  readonly sizeBytes: bigint;
-  /** Absent when the image config records no creation time. */
-  readonly createdAt: Date | undefined;
-  readonly os: string;
-  readonly architecture: string;
-}
+export type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport };
 
 /** Builders that can boot a local image instead of a system disk. */
 export interface ImageBoot<Builder> {
@@ -48,19 +19,6 @@ export interface ImageBooted {
   readonly imageDigest?: string;
 }
 
-export interface ImageLayer {
-  readonly digest: string;
-  readonly sizeBytes: bigint;
-  readonly mediaType: string;
-}
-
-export interface ImageDetail {
-  readonly image: Image;
-  readonly layers: readonly ImageLayer[];
-  /** The image config as parsed JSON. Data only; it is never executed. */
-  readonly config: unknown;
-}
-
 export interface ImageOptions {
   /** Aborting cancels the transfer. */
   readonly signal?: AbortSignal;
@@ -74,18 +32,6 @@ export interface PullImageOptions extends ImageOptions {
 export interface LoadImageOptions extends ImageOptions {
   /** Tag to apply once the image is verified; `name` means `name:latest`. */
   readonly tag?: string;
-}
-
-export interface PruneReport {
-  readonly removedDigests: readonly string[];
-  readonly reclaimedBytes: bigint;
-}
-
-export interface RemoveReport {
-  /** The image as it was before the removal. */
-  readonly image: Image;
-  /** False when only a tag was removed. */
-  readonly contentDeleted: boolean;
 }
 
 /** The image catalog operations of `MachineClient`. */

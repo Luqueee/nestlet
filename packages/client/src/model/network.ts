@@ -1,3 +1,7 @@
+import type { NetworkState } from '../facade/machines';
+
+export type { NetworkState };
+
 /** Static IPv4 settings requested for a bridge attachment. */
 export interface StaticIpv4 {
   /** IPv4 CIDR of the machine, such as `192.168.50.10/24`: a host address, prefix 1 to 30. */
@@ -31,9 +35,6 @@ export type NetworkPlan =
 
 /** A plan, or `'dhcp'`: the default bridge with DHCP, never NAT. */
 export type NetworkInput = NetworkPlan | 'dhcp';
-
-/** `configuring`: no address yet. `lost`: it had one and lost it. `unknown`: the guest cannot be asked. */
-export type NetworkState = 'configuring' | 'configured' | 'lost' | 'unknown';
 
 /**
  * The latest guest observation of a machine's network. Address, prefix, gateway and DNS are set

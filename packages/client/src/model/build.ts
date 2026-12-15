@@ -1,13 +1,11 @@
+import type { HostCapabilities } from '../facade/machines';
 import type { Image } from './images';
 
-export interface BuildCapabilities {
-  /** `buildImage` can be used. */
-  readonly build: boolean;
-  /** Networks a build may ask for, besides none. */
-  readonly buildNetworks: readonly string[];
-  /** Largest build context in bytes; zero when builds are unavailable. */
-  readonly maxContextBytes: number;
-}
+/** What the host reports about builds. */
+export type BuildCapabilities = Pick<
+  HostCapabilities,
+  'build' | 'buildNetworks' | 'maxContextBytes'
+>;
 
 export interface BuildOptions {
   /**

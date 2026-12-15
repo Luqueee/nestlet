@@ -344,30 +344,40 @@ message LoadHeader {
   // Optional tag to apply once the image is verified.
   string tag = 1 [(nestlet.field) = {}];
 }
+// An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
+// accepts it. It is not a system disk; a machine boots it with `image`.
 message Image {
   option (nestlet.handle) = { kind: "image" id_field: "digest" };
+  option (nestlet.model) = { invalid: "image" };
   // Identity of the host that issued this handle.
-  string host_id = 1;
+  string host_id = 1 [(nestlet.field) = { validate: { required: true } }];
   // "sha256:<hex>" of the image manifest.
-  string digest = 2;
+  string digest = 2 [(nestlet.field) = { validate: { pattern: "sha256:[0-9a-f]{64}" } }];
   repeated string tags = 3;
   // Sum of the manifest's config and layer sizes.
   uint64 size_bytes = 4;
   // Zero when the config records no creation time.
-  int64 created_unix_ms = 5;
+  int64 created_unix_ms = 5 [(nestlet.field) = {
+    public_name: "createdAt"
+    repr: "timestamp"
+    omit_empty: true
+  }];
   string os = 6;
   string architecture = 7;
 }
 message ImageLayer {
+  option (nestlet.model) = {};
   string digest = 1;
   uint64 size_bytes = 2;
   string media_type = 3;
 }
+// An image with its layers and its config.
 message ImageDetail {
+  option (nestlet.model) = { invalid: "image detail" };
   Image image = 1;
   repeated ImageLayer layers = 2;
   // The image config as JSON; it is never executed.
-  string config_json = 3;
+  string config_json = 3 [(nestlet.field) = { public_name: "config" repr: "json" }];
 }
 message ListImagesRequest {}
 message ListImagesResponse {
@@ -377,25 +387,31 @@ message TagImageRequest {
   ImageRef image = 1 [(nestlet.field) = { validate: { required: true } }];
   string tag = 2 [(nestlet.field) = { validate: { required: true } }];
 }
+// What an image removal deleted.
 message RemoveImageResponse {
+  option (nestlet.model) = { name: "RemoveReport" invalid: "image removal" };
   Image image = 1;
   // False when only a tag was removed.
   bool content_deleted = 2;
 }
 message PruneImagesRequest {}
+// What an image prune deleted.
 message PruneImagesResponse {
+  option (nestlet.model) = { name: "PruneReport" };
   repeated string removed_digests = 1;
   uint64 reclaimed_bytes = 2;
 }
 
 message NegotiateRequest {}
+// What the host reports it can do.
 message NegotiateResponse {
+  option (nestlet.model) = { name: "HostCapabilities" };
   bool system_disks = 1;
   bool bridge_network = 2;
   // Bridges the administrator approved. Empty when bridge networking is off.
   repeated string bridges = 3;
   // The bridge a network without a name selects; empty when none is configured.
-  string default_bridge = 20;
+  string default_bridge = 20 [(nestlet.field) = { omit_empty: true }];
   // Explicit user-mode NAT is available.
   bool nat_network = 21;
   // A running machine's disk can be captured live, so Fork is available.
@@ -427,11 +443,11 @@ message NegotiateResponse {
   // Networks a build may ask for, besides none.
   repeated string build_networks = 17;
   // Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
-  uint64 max_context_bytes = 18;
+  uint64 max_context_bytes = 18 [(nestlet.field) = { repr: "number" }];
   // ReadFile and WriteFile are available.
   bool files = 14;
   // Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.
-  uint64 max_file_bytes = 15;
+  uint64 max_file_bytes = 15 [(nestlet.field) = { repr: "number" }];
 }
 
 message ReadFileRequest {
@@ -463,7 +479,11 @@ message WriteFileChunk {
     }];
   }
 }
-message WriteFileResult { uint64 size_bytes = 1; }
+// What a file write stored.
+message WriteFileResult {
+  option (nestlet.model) = { name: "FileWriteResult" };
+  uint64 size_bytes = 1 [(nestlet.field) = { repr: "number" }];
+}
 
 message PullImageRequest {
   // `[registry/]repository[:tag][@sha256:digest]`; the registry must be one the host permits.
@@ -485,16 +505,20 @@ message VolumeRef {
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
   string id = 2 [(nestlet.field) = { internal: "set from the Volume handle when one is given" }];
 }
+// A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
 message Volume {
   option (nestlet.handle) = { kind: "volume" id_field: "id" name_field: "name" };
-  string name = 1;
-  uint64 size_bytes = 2;
+  option (nestlet.model) = { invalid: "volume" };
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  uint64 size_bytes = 2 [(nestlet.field) = { validate: { required: true } }];
   // Some running machine currently owns the volume.
   bool mounted = 3;
   // Issued by the host when the volume is created; never reused.
-  string id = 4;
+  string id = 4 [(nestlet.field) = { validate: { required: true } }];
 }
+// A volume mounted in a machine at a guest path.
 message Mount {
+  option (nestlet.model) = { name: "MachineMount" };
   string volume = 1 [(nestlet.field) = { validate: { required: true } }];
   // Optional, as VolumeRef.id.
   string volume_id = 3 [(nestlet.field) = {
@@ -507,12 +531,14 @@ message Mount {
 message DiskRef {
   string disk_id = 1 [(nestlet.field) = { validate: { required: true } }];
 }
+// One sealed generation of a system disk.
 message Disk {
-  string disk_id = 1;
+  option (nestlet.model) = { name: "SystemDisk" invalid: "system disk" kind: "system-disk" };
+  string disk_id = 1 [(nestlet.field) = { public_name: "id" validate: { required: true } }];
   // Empty for an imported base.
-  string parent_id = 2;
+  string parent_id = 2 [(nestlet.field) = { omit_empty: true }];
   // sha256 of the whole backing chain, lowercase hex.
-  string digest = 3;
+  string digest = 3 [(nestlet.field) = { validate: { required: true } }];
 }
 
 message StartRequest {
@@ -560,7 +586,10 @@ message StartRequest {
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
 message NetworkStatus {
+  // `configuring`: no address yet. `configured`: the guest confirmed one. `lost`: it had one and
+  // lost it. `unknown`: the guest cannot be asked.
   enum State {
+    option (nestlet.enum_model) = { name: "NetworkState" };
     STATE_UNSPECIFIED = 0;
     // The guest has not reported an address yet (the DHCP exchange is running).
     STATE_CONFIGURING = 1;
@@ -618,7 +647,9 @@ message MachineRef {
     internal: "bound by the machine handle the operation is called on"
   }];
 }
+// The last state the host reported for a machine.
 enum MachineState {
+  option (nestlet.enum_model) = {};
   MACHINE_STATE_UNSPECIFIED = 0;
   MACHINE_STATE_RUNNING = 1;
   MACHINE_STATE_STOPPED = 2;
@@ -759,21 +790,23 @@ message Fact {
   string property = 1;
   string value = 2;
 }
+// A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
 message Snapshot {
   option (nestlet.handle) = { kind: "snapshot" id_field: "id" name_field: "name" };
-  string name = 1;
-  string source_machine_id = 2;
+  option (nestlet.model) = { invalid: "snapshot" };
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  string source_machine_id = 2 [(nestlet.field) = { validate: { required: true } }];
   // The sealed generation the source was started from, empty for a fork or a restore.
-  string disk_id = 3;
-  int64 created_unix_ms = 4;
+  string disk_id = 3 [(nestlet.field) = { omit_empty: true }];
+  int64 created_unix_ms = 4 [(nestlet.field) = { public_name: "createdAt" repr: "timestamp" }];
   uint32 cpus = 5;
-  uint32 memory_mib = 6;
+  uint32 memory_mib = 6 [(nestlet.field) = { public_name: "memoryMiB" unit: "MiB" }];
   // What a restore must find unchanged on the host: backend, machine type, CPU, versions.
-  repeated Fact compatibility = 7;
+  repeated Fact compatibility = 7 [(nestlet.field) = { repr: "map" }];
   // Always true: guest memory can contain credentials. The files are private to the host user.
-  bool contains_memory = 8;
+  bool contains_memory = 8 [(nestlet.field) = { validate: { required: true } }];
   // Issued by the host when the snapshot is taken; never reused.
-  string id = 9;
+  string id = 9 [(nestlet.field) = { validate: { required: true } }];
 }
 message RestoreRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
@@ -794,8 +827,12 @@ message RestoreRequest {
     internal: "set from the Snapshot handle when one is given"
   }];
 }
+// A machine restored from a snapshot and what it still shares with its source.
 message RestoreResult {
-  Machine machine = 1;
+  option (nestlet.model) = { name: "RestoreReport" };
+  Machine machine = 1 [(nestlet.field) = {
+    internal: "adopted into a Machine by the SDK, not part of the report"
+  }];
   // True only when the guest confirmed that its clock was set to the host's current time.
   bool clock_refreshed = 2;
   // Identity attributes the restored machine still shares with the source and with other

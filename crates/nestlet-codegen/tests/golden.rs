@@ -39,6 +39,7 @@ fn descriptor_set(dir: &Path) -> PathBuf {
     let set = dir.join("set.pb");
     run(protoc()
         .arg("--include_imports")
+        .arg("--include_source_info")
         .arg(format!("--descriptor_set_out={}", set.display()))
         .arg("widgets.proto"));
     set
@@ -50,8 +51,8 @@ fn descriptor_set_matches_golden() {
     let set = descriptor_set(dir.path());
     let pool =
         prost_reflect::DescriptorPool::decode(std::fs::read(set).unwrap().as_slice()).unwrap();
-    let out =
-        nestlet_codegen::check(&dir.path().join("set.pb"), &root().join("tests/golden")).unwrap();
+    let out = nestlet_codegen::check(&dir.path().join("set.pb"), &root().join("tests/golden"), "")
+        .unwrap();
     assert!(out.is_empty(), "stale: {out:?}");
     assert!(pool.get_file_by_name("widgets.proto").is_some());
 }
@@ -64,9 +65,73 @@ fn protoc_plugin_matches_golden() {
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!("--nestlet_out={}", dir.path().display()))
         .arg("widgets.proto"));
-    golden(
-        "widgets.ts",
-        &std::fs::read_to_string(dir.path().join("widgets.ts")).unwrap(),
+    for name in ["widgets.ts", "widgets_wire.ts", "widgets_requests.ts"] {
+        golden(
+            name,
+            &std::fs::read_to_string(dir.path().join(name)).unwrap(),
+        );
+    }
+}
+
+#[test]
+fn parameter_selects_what_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
+    run(protoc()
+        .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
+        .arg(format!(
+            "--nestlet_out=models,wire=../bindings:{}",
+            dir.path().display()
+        ))
+        .arg("widgets.proto"));
+    let mut written: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    written.sort();
+    assert_eq!(written, ["widgets.ts", "widgets_wire.ts"]);
+    let wire = std::fs::read_to_string(dir.path().join("widgets_wire.ts")).unwrap();
+    assert!(wire.contains("from \"../bindings/widgets_pb\""), "{wire}");
+
+    let set = descriptor_set(dir.path());
+    let check = |parameter: &str| {
+        Command::new(env!("CARGO_BIN_EXE_nestlet-codegen"))
+            .args(["--check"])
+            .arg(&set)
+            .arg(dir.path())
+            .arg(parameter)
+            .output()
+            .unwrap()
+    };
+    assert!(check("models,wire=../bindings").status.success());
+    assert!(!check("models").status.success());
+}
+
+/// The files `npm run generate` commits for the TypeScript SDK are what the generator writes now.
+#[test]
+fn committed_sdk_output_is_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = dir.path().join("api.pb");
+    run(
+        Command::new(std::env::var("PROTOC").unwrap_or_else(|_| "protoc".into()))
+            .arg("-I")
+            .arg(root().join("../../api/nestlet/v1"))
+            .arg("-I")
+            .arg(root().join("../../api"))
+            .arg("--include_imports")
+            .arg("--include_source_info")
+            .arg(format!("--descriptor_set_out={}", set.display()))
+            .arg("machines.proto"),
+    );
+    let stale = nestlet_codegen::check(
+        &set,
+        &root().join("../../packages/client/src/facade"),
+        "models,wire=../generated",
+    )
+    .unwrap();
+    assert!(
+        stale.is_empty(),
+        "run `npm run generate` in packages/client: {stale:?}"
     );
 }
 
@@ -92,9 +157,9 @@ fn check_fails_when_output_drifts() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("widgets.ts"));
 
-    let golden = std::fs::read_to_string(root().join("tests/golden/widgets.ts")).unwrap();
+    let golden = std::fs::read_to_string(root().join("tests/golden/widgets_requests.ts")).unwrap();
     std::fs::write(
-        stale.join("widgets.ts"),
+        stale.join("widgets_requests.ts"),
         golden.replace("at least 64", "at least 65"),
     )
     .unwrap();

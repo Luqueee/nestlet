@@ -1,9 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import {
-  NetworkStatus_State,
-  type NetworkStatus,
-  type StartRequestSchema,
-} from '../generated/machines_pb';
+import { toNetworkState } from '../facade/machines_wire';
+import type { NetworkStatus, StartRequestSchema } from '../generated/machines_pb';
 import type { MachineNetwork, NetworkPlan } from '../model/network';
 
 /** The `network` or `nat` fields of a start or fork request. */
@@ -26,16 +23,10 @@ export function attachment(
   };
 }
 
-const states = new Map<NetworkStatus_State, MachineNetwork['state']>([
-  [NetworkStatus_State.CONFIGURING, 'configuring'],
-  [NetworkStatus_State.CONFIGURED, 'configured'],
-  [NetworkStatus_State.LOST, 'lost'],
-  [NetworkStatus_State.UNKNOWN, 'unknown'],
-]);
 const modes: readonly MachineNetwork['mode'][] = ['dhcp', 'static', 'nat'];
 
 function common(value: NetworkStatus) {
-  const state = states.get(value.state);
+  const state = toNetworkState(value.state);
   const mode = modes.find((candidate) => candidate === value.mode);
   if (!state || !mode || !value.mac) throw new Error('Invalid Nestlet machine network');
   return {

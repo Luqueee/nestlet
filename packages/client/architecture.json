@@ -34,7 +34,8 @@
     "src/model/build.ts",
     "src/model/commit.ts",
     "src/model/exec.ts",
-    "src/model/network.ts"
+    "src/model/network.ts",
+    "src/facade/machines.ts"
   ],
   "src/model/system.ts": [],
   "src/model/restart.ts": [],
@@ -100,7 +101,8 @@
     "src/model/core.ts",
     "src/model/build.ts",
     "src/model/exec.ts",
-    "src/model/network.ts"
+    "src/model/network.ts",
+    "src/model/files.ts"
   ],
   "src/rpc/channel.ts": [
     "@bufbuild/protobuf",
@@ -198,7 +200,6 @@
     "src/generated/machines_pb.ts",
     "src/model/core.ts",
     "src/rpc/call.ts",
-    "src/rpc/capabilities.ts",
     "src/rpc/connection.ts",
     "src/rpc/files.ts",
     "src/rpc/images.ts",
@@ -207,14 +208,15 @@
     "src/rpc/build.ts",
     "src/model/exec.ts",
     "src/model/network.ts",
-    "src/rpc/network.ts"
+    "src/rpc/network.ts",
+    "src/facade/machines_wire.ts"
   ],
   "src/rpc/call.ts": ["@bufbuild/protobuf"],
   "src/rpc/volumes.ts": [
     "src/generated/machines_pb.ts",
-    "src/model/core.ts",
     "src/rpc/call.ts",
-    "src/rpc/connection.ts"
+    "src/rpc/connection.ts",
+    "src/facade/machines_wire.ts"
   ],
   "src/generated/machines_pb.ts": [
     "@bufbuild/protobuf",
@@ -226,7 +228,7 @@
     "@bufbuild/protobuf/codegenv2",
     "@bufbuild/protobuf/wkt"
   ],
-  "src/model/images.ts": [],
+  "src/model/images.ts": ["src/facade/machines.ts"],
   "src/machine/images.ts": [
     "src/model/images.ts",
     "src/machine/errors.ts",
@@ -240,14 +242,14 @@
   ],
   "src/rpc/images.ts": [
     "src/generated/machines_pb.ts",
-    "src/model/images.ts",
     "src/rpc/call.ts",
     "src/rpc/connection.ts",
     "src/rpc/streams.ts",
-    "@bufbuild/protobuf"
+    "@bufbuild/protobuf",
+    "src/facade/machines_wire.ts"
   ],
   "src/rpc/streams.ts": ["src/rpc/connection.ts", "@bufbuild/protobuf", "@grpc/grpc-js"],
-  "src/model/files.ts": [],
+  "src/model/files.ts": ["src/facade/machines.ts"],
   "src/machine/files.ts": [
     "node:fs",
     "node:fs/promises",
@@ -260,10 +262,10 @@
     "@bufbuild/protobuf",
     "src/generated/machines_pb.ts",
     "src/rpc/connection.ts",
-    "src/rpc/streams.ts"
+    "src/rpc/streams.ts",
+    "src/facade/machines_wire.ts"
   ],
-  "src/rpc/capabilities.ts": ["src/generated/machines_pb.ts", "src/model/core.ts"],
-  "src/model/build.ts": ["src/model/images.ts"],
+  "src/model/build.ts": ["src/model/images.ts", "src/facade/machines.ts"],
   "src/machine/build/ignore.ts": [],
   "src/machine/build/tar.ts": ["src/machine/errors.ts"],
   "src/machine/build/context.ts": [
@@ -300,8 +302,8 @@
     "src/model/build.ts",
     "src/generated/machines_pb.ts",
     "src/rpc/connection.ts",
-    "src/rpc/images.ts",
-    "src/rpc/streams.ts"
+    "src/rpc/streams.ts",
+    "src/facade/machines_wire.ts"
   ],
   "src/model/commit.ts": ["src/model/images.ts"],
   "src/model/exec.ts": [],
@@ -313,10 +315,13 @@
     "src/machine/references.ts",
     "src/model/core.ts"
   ],
-  "src/model/network.ts": [],
+  "src/model/network.ts": ["src/facade/machines.ts"],
   "src/rpc/network.ts": [
     "@bufbuild/protobuf",
     "src/generated/machines_pb.ts",
-    "src/model/network.ts"
-  ]
+    "src/model/network.ts",
+    "src/facade/machines_wire.ts"
+  ],
+  "src/facade/machines.ts": [],
+  "src/facade/machines_wire.ts": ["src/facade/machines.ts", "src/generated/machines_pb.ts"]
 }
