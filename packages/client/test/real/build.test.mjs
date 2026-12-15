@@ -1,35 +1,29 @@
-// Image builds on a real host: BuildKit in the isolated build VM. Opt in like
-// machines-real.test.mjs, plus NESTLET_BUILD_DISK_ID (a disk built by build-builder.sh in the
-// system disk store) and network access to pull docker.io/library/busybox. The assets must be
-// the ones that boot OCI images (kernel, initramfs and boot image of the guest-oci pipeline).
-import test from 'node:test';
+// Image builds on a real host: BuildKit in the isolated build VM. Needs
+// NESTLET_BUILD_DISK_ID (a disk built by build-builder.sh in the system disk store) and network
+// access to pull docker.io/library/busybox. The assets must be the ones that boot OCI images
+// (kernel, initramfs and boot image of the guest-oci pipeline).
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startHost, skip, env, qemus } from './real-support.mjs';
-import { Image, Machine, MachineError } from '../dist/entry.js';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
+import { Image, Machine, MachineError } from '../../dist/entry.js';
 
-const diskId = env.NESTLET_BUILD_DISK_ID ?? '';
+const test = t.test(nodeTest);
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes).trim();
 
-await test(
+test(
   'builds images in an isolated VM: steps, ignore rules, cache, failures, no network, cancel',
-  { skip: skip || (diskId ? false : 'NESTLET_BUILD_DISK_ID is not set') },
-  async () => {
+  { needs: ['qemus', 'buildHost'] },
+  async ({ qemus, buildHost }) => {
     const context = mkdtempSync(join(tmpdir(), 'nestlet-build-ctx-'));
     // Unique per run: the build cache outlives the host, and a repeated input would be a hit.
     const nonce = `${Date.now()}`;
     writeFileSync(join(context, 'hello.txt'), `hello ${nonce}\n`);
     writeFileSync(join(context, 'secret.txt'), 'do-not-ship\n');
     writeFileSync(join(context, '.dockerignore'), 'secret.txt\n');
-    const host = await startHost(2, {
-      registries: [
-        { name: 'docker.io', endpoint: 'registry-1.docker.io', token_hosts: ['auth.docker.io'] },
-      ],
-      build: { disk_id: diskId, memory_mib: 2048 },
-    });
-    process.env.NESTLET_SOCKET = host.socket;
+    process.env.NESTLET_SOCKET = buildHost.socket;
     try {
       const base = await Image.pull('docker.io/library/busybox:1.37', { platform: 'linux/amd64' });
       const plan = () =>
@@ -88,17 +82,15 @@ await test(
         signal: controller.signal,
       });
       await new Promise((resolve) => setTimeout(resolve, 15000));
-      assert.equal(qemus(), 1);
+      assert.equal(qemus.count(), 1);
       controller.abort();
       await assert.rejects(slow);
-      for (let tries = 0; tries < 50 && qemus() > 0; tries++)
+      for (let tries = 0; tries < 50 && qemus.count() > 0; tries++)
         await new Promise((resolve) => setTimeout(resolve, 200));
-      assert.equal(qemus(), 0, 'the build VM is gone');
+      assert.equal(qemus.count(), 0, 'the build VM is gone');
     } finally {
       delete process.env.NESTLET_SOCKET;
-      await host.close();
       rmSync(context, { recursive: true, force: true });
     }
-    assert.equal(qemus(), 0, 'no QEMU process is left');
   },
 );

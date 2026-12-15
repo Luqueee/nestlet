@@ -6,6 +6,9 @@
     "dist"
   ],
   "type": "module",
+  "imports": {
+    "#project": "./tinfra.config.ts"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -25,7 +28,8 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "check:types-examples": "node scripts/check-types-examples.mjs",
     "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "test:real": "node scripts/tinfra.mjs test --runner=node:test"
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.10.2",
@@ -38,6 +42,7 @@
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
+    "tinfra": "file:../../../tinfra/packages/tinfra",
     "tsdown": "0.23.10",
     "typescript": "6.0.3"
   }

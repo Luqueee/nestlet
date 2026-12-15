@@ -1,33 +1,27 @@
 // Committing a running image machine on a real host: the changes become one layer in the
-// isolated build VM and a machine booted from the result has them. Opt in like
-// machines-real-build.test.mjs (NESTLET_BUILD_DISK_ID must name a disk built by
-// build-builder.sh from the current scripts) with boot assets whose agent knows `agent sync`.
-import test from 'node:test';
+// isolated build VM and a machine booted from the result has them.
+// NESTLET_BUILD_DISK_ID must name a disk built by build-builder.sh from the current scripts, and
+// the boot assets need an agent that knows `agent sync`.
 import assert from 'node:assert/strict';
-import { startHost, skip, env, qemus } from './real-support.mjs';
-import { Image, Machine, MachineConfigError, MachineError } from '../dist/entry.js';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
+import { Image, Machine, MachineConfigError, MachineError } from '../../dist/entry.js';
 
-const diskId = env.NESTLET_BUILD_DISK_ID ?? '';
+const test = t.test(nodeTest);
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes).trim();
 
-/** @param {import('../dist/entry.js').Machine} machine @param {string} script */
+/** @param {import('../../dist/entry.js').Machine} machine @param {string} script */
 async function sh(machine, script) {
   const result = await machine.exec(['/bin/sh', '-c', script]);
   assert.equal(result.exitCode, 0, text(result.stderr));
   return text(result.stdout);
 }
 
-await test(
+test(
   'commits a running image machine as one layer without disturbing it',
-  { skip: skip || (diskId ? false : 'NESTLET_BUILD_DISK_ID is not set') },
-  async () => {
-    const host = await startHost(3, {
-      registries: [
-        { name: 'docker.io', endpoint: 'registry-1.docker.io', token_hosts: ['auth.docker.io'] },
-      ],
-      build: { disk_id: diskId, memory_mib: 2048 },
-    });
-    process.env.NESTLET_SOCKET = host.socket;
+  { needs: ['buildHost'] },
+  async ({ buildHost }) => {
+    process.env.NESTLET_SOCKET = buildHost.socket;
     try {
       const base = await Image.pull('docker.io/library/busybox:1.37', { platform: 'linux/amd64' });
       const source = await Machine.builder().image(base).cpus(1).memoryMiB(512).start();
@@ -88,8 +82,6 @@ await test(
       await assert.rejects(Image.inspect('late:1'), { kind: 'not-found' });
     } finally {
       delete process.env.NESTLET_SOCKET;
-      await host.close();
     }
-    assert.equal(qemus(), 0, 'no QEMU process is left');
   },
 );

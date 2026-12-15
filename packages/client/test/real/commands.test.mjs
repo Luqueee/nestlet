@@ -1,22 +1,25 @@
 // Commands and files on a real host with QEMU.
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { realClient, skip, need, run, qemus } from './real-support.mjs';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
+import { run } from '../real-support.mjs';
+
+const test = t.test(nodeTest);
 
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes);
 const sha = (/** @type {Uint8Array} */ bytes) => createHash('sha256').update(bytes).digest('hex');
 
-await test(
+test(
   'commands keep argv literal, report status and streams, and honour their bounds',
-  { skip },
-  async () => {
+  { needs: ['lab', 'realClient'] },
+  async ({ lab, realClient }) => {
     const client = realClient(1);
     try {
-      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const disk = await client.machines.openDisk(lab.systemDiskId);
       const machine = await client.machines.builder().system(disk).start();
 
       const literal = await machine.exec(['echo', '$HOME; $(id) `id` *']);
@@ -46,18 +49,17 @@ await test(
     } finally {
       await client.close();
     }
-    assert.equal(qemus(), 0, 'no QEMU process outlives the client');
   },
 );
 
-await test(
+test(
   'files round trip binary data and refuse every way out of the root',
-  { skip },
-  async () => {
+  { needs: ['lab', 'realClient'] },
+  async ({ lab, realClient }) => {
     const client = realClient(1);
     const scratch = mkdtempSync(join(tmpdir(), 'nestlet-files-'));
     try {
-      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const disk = await client.machines.openDisk(lab.systemDiskId);
       const machine = await client.machines.builder().system(disk).start();
 
       // Every byte value, and more than three chunks.
@@ -112,17 +114,16 @@ await test(
       rmSync(scratch, { recursive: true, force: true });
       await client.close();
     }
-    assert.equal(qemus(), 0, 'no QEMU process outlives the client');
   },
 );
 
-await test(
+test(
   'files of a machine booted from an image live in the image root, not in the guest',
-  { skip: skip || (process.env.NESTLET_OCI_ARCHIVE ? false : 'NESTLET_OCI_ARCHIVE is not set') },
-  async () => {
+  { needs: ['realClient', 'ociArchive'] },
+  async ({ realClient, ociArchive }) => {
     const client = realClient(1);
     try {
-      const image = await client.machines.loadImage(need('NESTLET_OCI_ARCHIVE'));
+      const image = await client.machines.loadImage(ociArchive);
       const machine = await client.machines.builder().image(image).start();
       // The image's own binary exists only in its root; the guest that hosts it has none.
       assert.deepEqual(
@@ -137,6 +138,5 @@ await test(
     } finally {
       await client.close();
     }
-    assert.equal(qemus(), 0, 'no QEMU process outlives the client');
   },
 );

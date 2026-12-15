@@ -1,18 +1,21 @@
-// Snapshots and restores on a real host. Opt in like machines-real.test.mjs.
-import test from 'node:test';
+// Snapshots and restores on a real host.
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { need, realClient, run, skip } from './real-support.mjs';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
+import { run } from '../real-support.mjs';
 
-await test(
+const test = t.test(nodeTest);
+
+test(
   'restores a snapshot: memory and processes survive, restores are independent',
-  { skip },
-  async () => {
+  { needs: ['lab', 'realClient'] },
+  async ({ lab, realClient }) => {
     const client = realClient(3);
     try {
       assert.equal((await client.machines.negotiate()).memoryCheckpoint, true);
-      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const disk = await client.machines.openDisk(lab.systemDiskId);
       await using source = await client.machines
         .builder()
         .system(disk)
@@ -44,16 +47,16 @@ await test(
   },
 );
 
-await test(
+test(
   'an interrupted snapshot leaves the source running and nothing behind; removing a snapshot keeps its restores',
-  { skip },
-  async () => {
-    const store = need('NESTLET_SYSTEM_DISK_STORE');
+  { needs: ['lab', 'realClient'] },
+  async ({ lab, realClient }) => {
+    const store = lab.systemDiskStore;
     /** @param {string} dir */
     const files = (dir) => readdirSync(join(store, dir));
     const client = realClient(3);
     try {
-      const disk = await client.machines.openDisk(need('NESTLET_SYSTEM_DISK_ID'));
+      const disk = await client.machines.openDisk(lab.systemDiskId);
       const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
       await run(source, 'echo before > /dev/shm/value && echo disk > /root/disk && sync');
       // One millisecond cannot cover a pause, a capture and a memory save.

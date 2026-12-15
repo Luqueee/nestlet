@@ -1,24 +1,22 @@
-// Shared by the opt-in tests that run against a real host. Nothing here runs without the
-// environment the tests name.
+// Shared by the real-host tests (test/real, run through Tinfra); tinfra.config.ts wires them.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createNestletClient } from '../dist/index.js';
 
-export const env = process.env;
-export const skip =
-  env.NESTLET_SYSTEM_DISK_STORE && env.NESTLET_SYSTEM_DISK_ID
-    ? false
-    : 'NESTLET_SYSTEM_DISK_STORE and NESTLET_SYSTEM_DISK_ID are not set';
+/**
+ * The environment of the real tests, read once by the `lab` value of tinfra.config.ts.
+ * @typedef {{
+ *   hostBin: string, kernel: string, initramfs: string, bootImage: string, blankDisk: string,
+ *   cacheDir: string, imageDir: string, systemDiskStore: string, systemDiskId: string,
+ *   ovmfCode: string, ovmfVars: string,
+ * }} Lab
+ */
 
-/** @param {string} name */
-export function need(name) {
-  const value = env[name];
-  if (!value) throw new Error(`${name} must be set`);
-  return value;
-}
+/** @typedef {import('../dist/index.js').NestletClient} RealClient */
+/** @typedef {{ socket: string, close(): Promise<void> }} RealHost */
 
 /** @param {import('../dist/index.js').Machine} machine @param {string} command */
 export const run = async (machine, command) => {
@@ -41,35 +39,28 @@ export const hostKey = (machine) =>
 export const identity = async (machine) =>
   `${await run(machine, 'cat /etc/machine-id')} ${await hostKey(machine)}`;
 
-/** QEMU processes on this host; the suite assumes it owns them. */
-export const qemus = () => {
-  try {
-    return Number(execFileSync('pgrep', ['-c', 'qemu-system'], { encoding: 'utf8' }));
-  } catch {
-    return 0; // pgrep exits 1 when nothing matches
-  }
-};
-
 /**
+ * @param {Lab} lab
  * @param {number} maxMachines
- * @param {{ registries?: import('../dist/index.js').RegistryPolicy[] }} [extra]
+ * @param {Partial<import('../dist/index.js').SystemOptions>} [extra]
+ * @returns {RealClient}
  */
-export function realClient(maxMachines, extra = {}) {
+export function realClient(lab, maxMachines, extra = {}) {
   return createNestletClient({
     host: {
-      executable: need('NESTLET_HOST_BIN'),
+      executable: lab.hostBin,
       assets: {
-        kernel: need('NESTLET_KERNEL'),
-        initramfs: need('NESTLET_INITRAMFS'),
-        bootImage: need('NESTLET_BOOT_IMAGE'),
-        blankDisk: need('NESTLET_BLANK_DISK'),
-        cacheDir: need('NESTLET_CACHE_DIR'),
+        kernel: lab.kernel,
+        initramfs: lab.initramfs,
+        bootImage: lab.bootImage,
+        blankDisk: lab.blankDisk,
+        cacheDir: lab.cacheDir,
       },
       backend: { kind: 'qemu' },
-      images: { image: need('NESTLET_IMAGE_DIR') },
+      images: { image: lab.imageDir },
       system: {
-        store: need('NESTLET_SYSTEM_DISK_STORE'),
-        firmware: { code: need('NESTLET_OVMF_CODE'), varsTemplate: need('NESTLET_OVMF_VARS') },
+        store: lab.systemDiskStore,
+        firmware: { code: lab.ovmfCode, varsTemplate: lab.ovmfVars },
         maxMachines,
         ...extra,
       },
@@ -80,10 +71,12 @@ export function realClient(maxMachines, extra = {}) {
 /**
  * A real host process of its own, so a test can hand its socket to code that opens one by
  * `NESTLET_SOCKET`. Same assets and system configuration as `realClient`.
+ * @param {Lab} lab
  * @param {number} maxMachines
  * @param {Record<string, unknown>} [system] more fields of the host's `system` section
+ * @returns {Promise<RealHost>}
  */
-export async function startHost(maxMachines, system = {}) {
+export async function startHost(lab, maxMachines, system = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'nestlet-host-'));
   const socket = join(directory, 'host.sock');
   const config = join(directory, 'host.json');
@@ -92,17 +85,17 @@ export async function startHost(maxMachines, system = {}) {
     JSON.stringify({
       socket,
       assets: {
-        kernel: need('NESTLET_KERNEL'),
-        initramfs: need('NESTLET_INITRAMFS'),
-        boot_image: need('NESTLET_BOOT_IMAGE'),
-        blank_disk: need('NESTLET_BLANK_DISK'),
-        cache_dir: need('NESTLET_CACHE_DIR'),
+        kernel: lab.kernel,
+        initramfs: lab.initramfs,
+        boot_image: lab.bootImage,
+        blank_disk: lab.blankDisk,
+        cache_dir: lab.cacheDir,
       },
       backend: { kind: 'qemu' },
-      images: { image: need('NESTLET_IMAGE_DIR') },
+      images: { image: lab.imageDir },
       system: {
-        store: need('NESTLET_SYSTEM_DISK_STORE'),
-        firmware: { code: need('NESTLET_OVMF_CODE'), vars_template: need('NESTLET_OVMF_VARS') },
+        store: lab.systemDiskStore,
+        firmware: { code: lab.ovmfCode, vars_template: lab.ovmfVars },
         max_machines: maxMachines,
         ...system,
       },
@@ -112,7 +105,7 @@ export async function startHost(maxMachines, system = {}) {
     }),
     { mode: 0o600 },
   );
-  const child = spawn(need('NESTLET_HOST_BIN'), [config], { stdio: 'ignore' });
+  const child = spawn(lab.hostBin, [config], { stdio: 'ignore' });
   for (let waited = 0; !existsSync(socket); waited += 50) {
     if (waited > 20_000 || child.exitCode !== null) throw new Error('the host did not start');
     await new Promise((resolve) => setTimeout(resolve, 50));

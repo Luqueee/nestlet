@@ -1,11 +1,13 @@
 // The packed package against a real host with QEMU, under Node and Bun: the machines entry
 // point over NESTLET_SOCKET, async disposal and typed sizes. The lease client has its own real
 // smoke in packed-kvm.mjs.
-import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { skip, need, startHost, qemus } from './real-support.mjs';
-import { found, install, isRecord, parse, run } from './packed-support.mjs';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
+import { found, install, isRecord, parse, run } from '../packed-support.mjs';
+
+const test = t.test(nodeTest);
 
 const script = `
 import { Machine, Volume } from '@nestlet/client/machines';
@@ -45,19 +47,23 @@ process.on('exit', () => rmSync(installed.dir, { recursive: true, force: true })
 
 for (const runtime of ['node', 'bun']) {
   const executable = runtime === 'node' ? process.execPath : found('bun');
-  await test(
+  if (!executable) {
+    process.emitWarning(
+      `${runtime} is on neither PATH nor the mise shims: its test is not registered`,
+    );
+    continue;
+  }
+  test(
     `the packed package starts, uses and disposes real machines under ${runtime}`,
-    { skip: skip || (!executable && 'bun is on neither PATH nor the mise shims') },
-    async () => {
-      if (!executable) return;
-      const host = await startHost(2);
-      try {
+    { needs: ['lab', 'host'] },
+    async ({ lab, host }) => {
+      {
         const { stdout } = await run(executable, [installed.file], {
           cwd: installed.dir,
           env: {
             ...process.env,
             NESTLET_SOCKET: host.socket,
-            DISK: need('NESTLET_SYSTEM_DISK_ID'),
+            DISK: lab.systemDiskId,
           },
           timeout: 240_000,
         });
@@ -69,10 +75,7 @@ for (const runtime of ['node', 'bun']) {
         assert.equal(out.after, 'destroyed');
         assert.equal(out.afterThrow, 'destroyed');
         assert.equal(out.anonymous, true);
-      } finally {
-        await host.close();
       }
-      assert.equal(qemus(), 0, 'no QEMU process outlives the host');
     },
   );
 }

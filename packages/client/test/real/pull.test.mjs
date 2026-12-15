@@ -1,15 +1,16 @@
 // Pulling from a controlled registry (a plain HTTP server in this test) on a real host, then
-// booting the pulled image. Needs what machines-real-image-start.test.mjs needs.
-import test from 'node:test';
+// booting the pulled image. Needs NESTLET_OCI_ARCHIVE.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { realClient, skip, env, qemus } from './real-support.mjs';
+import { nodeTest } from 'tinfra/node-test';
+import t from '#project';
 
-const archive = env.NESTLET_OCI_ARCHIVE ?? '';
+const test = t.test(nodeTest);
+
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes).trim();
 
 /**
@@ -49,14 +50,14 @@ async function registry(layout, damage) {
   return { name: `127.0.0.1:${port}`, digest, seen, close: () => server.close() };
 }
 
-await test(
+test(
   'pulls from a permitted registry, refuses damage, and boots the pulled image',
-  { skip: skip || (archive ? false : 'NESTLET_OCI_ARCHIVE is not set') },
-  async () => {
+  { needs: ['realClient', 'ociArchive'] },
+  async ({ realClient, ociArchive }) => {
     const dir = mkdtempSync(join(tmpdir(), 'nestlet-pull-'));
     const layout = join(dir, 'layout');
     execFileSync('mkdir', [layout]);
-    execFileSync('tar', ['-xf', archive, '-C', layout]);
+    execFileSync('tar', ['-xf', ociArchive, '-C', layout]);
     const good = await registry(layout, false);
     const bad = await registry(layout, true);
     const client = realClient(1, {
@@ -101,14 +102,13 @@ await test(
       bad.close();
       rmSync(dir, { recursive: true, force: true });
     }
-    assert.equal(qemus(), 0);
   },
 );
 
-await test(
+test(
   'pulls a public image through Docker Hub: token host, CDN redirect and platform index',
-  { skip: skip || (env.NESTLET_PUBLIC_PULL ? false : 'NESTLET_PUBLIC_PULL is not set') },
-  async () => {
+  { needs: ['realClient'] },
+  async ({ realClient }) => {
     const client = realClient(1, {
       registries: [
         {
