@@ -52,6 +52,7 @@ fn pending_cleanup_waits_for_same_worker_before_reporting_success() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     for _ in 0..2 {
         assert_eq!(
@@ -93,6 +94,7 @@ fn stop_retries_after_replaced_directory_is_restored() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
 
     assert!(workspace.stop().is_err());
@@ -112,6 +114,23 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
         Result<nestlet_protocol::v3::ProcessEvent, tonic::Status>,
     >;
     type RunStream = Self::StartStream;
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<
+        Result<nestlet_protocol::v3::FileData, tonic::Status>,
+    >;
+
+    async fn read_file(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ReadFileRequest>,
+    ) -> Result<tonic::Response<Self::ReadFileStream>, tonic::Status> {
+        Err(tonic::Status::unimplemented("files"))
+    }
+
+    async fn write_file(
+        &self,
+        _: tonic::Request<tonic::Streaming<nestlet_protocol::v3::WriteFileInput>>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::WriteFileResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("files"))
+    }
 
     async fn run(
         &self,
@@ -126,6 +145,20 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
     ) -> Result<tonic::Response<nestlet_protocol::v3::ConfigureNetworkResponse>, tonic::Status>
     {
         Err(tonic::Status::unimplemented("DNS"))
+    }
+
+    async fn configure_lan(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ConfigureLanRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::LanObservation>, tonic::Status> {
+        Err(tonic::Status::unimplemented("LAN"))
+    }
+
+    async fn observe_lan(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::ObserveLanRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::LanObservation>, tonic::Status> {
+        Err(tonic::Status::unimplemented("LAN"))
     }
 
     async fn start(
@@ -208,6 +241,7 @@ fn transition_in_caller_context() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
@@ -254,6 +288,7 @@ fn control_deadline_consumes_readiness_only_channel() {
         proxy: None,
         platform: Platform::LINUX_X86_64,
         initialize_dns: None,
+        plan: None,
     };
     let error = workspace
         .enable_control(Duration::from_millis(100))

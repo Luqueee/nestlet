@@ -12,8 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Backend, Boot, BootKind, DirectBoot, DiskAttach, DiskFormat, DiskRole, MacOsBoot, Machine,
-    MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources, readiness,
+    Backend, Boot, BootKind, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole, MacOsBoot,
+    Machine, MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources,
+    SystemDiskBoot, readiness,
 };
 use nestlet_vmm::macos_bundle;
 
@@ -75,6 +76,93 @@ pub struct MacOsWorkspaceConfig {
     pub shutdown_timeout: Duration,
 }
 
+/// Configuration of a full Linux server guest booted from its own system disk.
+///
+/// The guest runs its own kernel and init. Its disk must contain the Nestlet agent as a
+/// service connected to the control port; a disk without it never becomes ready.
+#[derive(Debug)]
+pub struct SystemWorkspaceConfig {
+    /// A backend that declares system disk boot, such as a firmware-configured QEMU.
+    pub backend: Arc<dyn Backend>,
+    /// Guest CPU and memory allocation.
+    pub resources: MachineResources,
+    /// Immutable bootable qcow2 disk. It is only read; the guest writes to a private overlay.
+    pub system_disk: PathBuf,
+    /// Directory that must contain the disk and every backing file.
+    pub disk_root: PathBuf,
+    /// Where the instance directory is created; the system temporary directory if `None`.
+    /// A machine whose disk may be captured needs it on the same file system as `disk_root`.
+    pub run_root: Option<PathBuf>,
+    /// The frozen view `system_disk` is, when it is one. The machine keeps it alive.
+    pub pin: Option<Arc<crate::FrozenDisk>>,
+    /// Resume from a saved memory image instead of booting. `system_disk` must be the
+    /// checkpoint's disk and the resources, network (none) and backend those it was taken with.
+    pub restore: Option<crate::MemoryImage>,
+    /// None leaves the guest disconnected.
+    pub network: Option<NetworkConfig>,
+    /// Raw data volume files, attached writable after the system disk in this order. The
+    /// caller owns them and keeps them exclusively locked while the machine lives.
+    pub volumes: Vec<PathBuf>,
+    /// Deadline for preparation and readiness.
+    pub startup_timeout: Duration,
+    /// Deadline for process termination and each cleanup attempt.
+    pub shutdown_timeout: Duration,
+}
+
+/// Validate `network` against `capabilities` and return the resolver to initialize in the
+/// guest, if any. Shared by every boot kind that can attach a NIC.
+fn check_network(
+    backend: &str,
+    capabilities: &Capabilities<'_>,
+    network: &NetworkConfig,
+    wants_resolver: bool,
+) -> Result<Option<Ipv4Addr>, StartError> {
+    let invalid = |cause: String| StartError {
+        cause,
+        cleanup: None,
+        pending: None,
+        preparation: None,
+    };
+    if let Some(bridge) = &network.bridge {
+        if !capabilities.bridge_network {
+            return Err(invalid(format!(
+                "backend {backend} does not support bridge networking"
+            )));
+        }
+        if !network.forwards.is_empty() {
+            return Err(invalid(
+                "bridge networking cannot be combined with host forwards".to_owned(),
+            ));
+        }
+        if !crate::BridgeAttachment::is_valid_bridge_name(&bridge.bridge) {
+            return Err(invalid(format!("invalid bridge name {:?}", bridge.bridge)));
+        }
+        if bridge.mac[0] & 1 != 0 {
+            return Err(invalid("bridge MAC must be unicast".to_owned()));
+        }
+    }
+    let user_network = capabilities.user_network.ok_or_else(|| {
+        invalid(format!(
+            "backend {backend} does not support user networking"
+        ))
+    })?;
+    if !network.forwards.is_empty() && !user_network.host_forwards {
+        return Err(invalid(format!(
+            "backend {backend} does not support host forwards"
+        )));
+    }
+    for forward in &network.forwards {
+        if !forward.host.ip().is_loopback() || forward.host.port() == 0 || forward.guest.port() == 0
+        {
+            return Err(invalid(format!(
+                "invalid TCP forward {} -> {}: host must be IPv4 loopback and both ports must be nonzero",
+                forward.host, forward.guest
+            )));
+        }
+    }
+    Ok((wants_resolver && network.bridge.is_none()).then_some(user_network.dns))
+}
+
 /// A failed start, including any cleanup failure and retained owned state.
 #[derive(Debug)]
 pub struct StartError {
@@ -117,6 +205,28 @@ pub struct Workspace {
     proxy: Option<ProxyConfig>,
     platform: Platform,
     initialize_dns: Option<Ipv4Addr>,
+    /// How to boot the same disks again; `None` for a guest that cannot restart.
+    plan: Option<Plan>,
+}
+
+/// What a cold boot of an existing instance needs besides its retained disks.
+#[derive(Debug, Clone)]
+struct Plan {
+    resources: MachineResources,
+    boot: PlanBoot,
+    volumes: Vec<PathBuf>,
+    /// The NIC every boot attaches, with the same MAC and a TAP of its own.
+    network: Option<NetworkConfig>,
+}
+
+#[derive(Debug, Clone)]
+enum PlanBoot {
+    Direct {
+        kernel: PathBuf,
+        initramfs: PathBuf,
+        cmdline: String,
+    },
+    System,
 }
 
 impl Workspace {
@@ -216,37 +326,12 @@ impl Workspace {
         })?;
         let mut resolver = None;
         if let Some(network) = &config.network {
-            let user_network = capabilities.user_network.ok_or_else(|| {
-                invalid(format!(
-                    "backend {} does not support user networking",
-                    config.backend.name()
-                ))
-            })?;
-            if !network.forwards.is_empty() && !user_network.host_forwards {
-                return Err(invalid(format!(
-                    "backend {} does not support host forwards",
-                    config.backend.name()
-                )));
-            }
-            if workspace_base.is_some() && input_disk.is_none() {
-                resolver = Some(user_network.dns);
-            }
-            for forward in &network.forwards {
-                if !forward.host.ip().is_loopback()
-                    || forward.host.port() == 0
-                    || forward.guest.port() == 0
-                {
-                    return Err(StartError {
-                        cause: format!(
-                            "invalid TCP forward {} -> {}: host must be IPv4 loopback and both ports must be nonzero",
-                            forward.host, forward.guest
-                        ),
-                        cleanup: None,
-                        pending: None,
-                        preparation: None,
-                    });
-                }
-            }
+            resolver = check_network(
+                config.backend.name(),
+                &capabilities,
+                network,
+                workspace_base.is_some() && input_disk.is_none(),
+            )?;
         }
         let resources = Resources::prepare_with_workspace(
             config.backend.disks(),
@@ -277,6 +362,16 @@ impl Workspace {
             proxy: config.proxy,
             platform: config.platform,
             initialize_dns: resolver,
+            plan: (config.network.is_none() && input_disk.is_none()).then(|| Plan {
+                resources: config.resources,
+                boot: PlanBoot::Direct {
+                    kernel: config.kernel.clone(),
+                    initramfs: config.initramfs.clone(),
+                    cmdline: cmdline.clone(),
+                },
+                volumes: Vec::new(),
+                network: None,
+            }),
         };
         let resources = workspace.resources.as_ref().unwrap();
         let root = resources.overlay_path();
@@ -316,6 +411,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: config.network.as_ref(),
+            restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
     }
@@ -433,6 +529,7 @@ impl Workspace {
             proxy: None,
             platform: Platform::MACOS_AARCH64,
             initialize_dns: None,
+            plan: None,
         };
         let hardware_model = bundle.hardware_model();
         let disks = [DiskAttach {
@@ -451,8 +548,594 @@ impl Workspace {
             }),
             disks: &disks,
             network: None,
+            restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, None)
+    }
+
+    /// Start a Linux server guest from its own bootable system disk and wait for the
+    /// agent service the disk runs to reach the readiness message.
+    ///
+    /// The disk and its backing chain are verified first (local qcow2, inside
+    /// `config.disk_root`, bounded depth) and a failed check creates no resource. The
+    /// instance gets a private overlay and firmware variable store; the disk is only
+    /// read. Readiness means the agent connected, not that services or SSH are up.
+    pub fn start_system(config: SystemWorkspaceConfig) -> Result<Self, StartError> {
+        let capabilities = config.backend.capabilities();
+        let name = config.backend.name();
+        let invalid = |cause: String| StartError {
+            cause,
+            cleanup: None,
+            pending: None,
+            preparation: None,
+        };
+        if !capabilities.platforms.contains(&Platform::LINUX_X86_64) {
+            return Err(invalid(format!(
+                "backend {name} does not support platform {}",
+                Platform::LINUX_X86_64
+            )));
+        }
+        if !capabilities.boots.contains(&BootKind::SystemDisk)
+            || config.backend.firmware().is_none()
+        {
+            return Err(invalid(format!(
+                "backend {name} does not support {}",
+                BootKind::SystemDisk
+            )));
+        }
+        config.resources.validate().map_err(|error| {
+            invalid(format!(
+                "invalid machine resources for backend {name}: {error}"
+            ))
+        })?;
+        let resolver = match &config.network {
+            Some(network) => check_network(name, &capabilities, network, false)?,
+            None => None,
+        };
+        debug_assert!(resolver.is_none());
+        let disk = config
+            .backend
+            .verify_system_disk(
+                &config.system_disk,
+                &config.disk_root,
+                config.startup_timeout,
+            )
+            .map_err(|error| invalid(format!("{}: {}", error.stage, error.source)))?;
+        let resources = Resources::prepare_system(
+            config.backend.as_ref(),
+            &disk,
+            config.run_root.as_deref(),
+            config.startup_timeout,
+        )
+        .map_err(|error| StartError {
+            cause: format!("preparation: {error}"),
+            cleanup: None,
+            pending: None,
+            preparation: Some(Box::new(error)),
+        })?;
+        let mut resources = resources;
+        if let Some(frozen) = config.pin.clone() {
+            resources.hold(frozen);
+        }
+        let directory = resources.directory().to_owned();
+        let overlay = resources.overlay_path();
+        let vars = resources
+            .firmware_vars()
+            .expect("system preparation records its variable store")
+            .to_owned();
+        let code = config
+            .backend
+            .firmware()
+            .expect("checked above")
+            .code
+            .clone();
+        let format = config.backend.disks().overlay_format();
+        let workspace = Self {
+            machine: None,
+            machine_stopped: false,
+            control: None,
+            guest_control: None,
+            resources: Some(resources),
+            cleanup: None,
+            conversion: None,
+            backend: config.backend,
+            directory,
+            timeout: config.shutdown_timeout,
+            cleaned: false,
+            endpoints: Vec::new(),
+            proxy: None,
+            platform: Platform::LINUX_X86_64,
+            initialize_dns: None,
+            // A volume belongs to the running machine, not to the retained disks; a NIC is
+            // attached again by every boot.
+            plan: config.volumes.is_empty().then(|| Plan {
+                resources: config.resources,
+                boot: PlanBoot::System,
+                volumes: Vec::new(),
+                network: config.network.clone(),
+            }),
+        };
+        let mut disks = vec![DiskAttach {
+            path: &overlay,
+            role: DiskRole::Root,
+            format,
+            read_only: false,
+        }];
+        disks.extend(config.volumes.iter().map(|path| DiskAttach {
+            path,
+            role: DiskRole::Volume,
+            format: DiskFormat::Raw,
+            read_only: false,
+        }));
+        let spec = MachineSpec {
+            platform: Platform::LINUX_X86_64,
+            resources: config.resources,
+            boot: Boot::SystemDisk(SystemDiskBoot {
+                code: &code,
+                vars: &vars,
+            }),
+            disks: &disks,
+            network: config.network.as_ref(),
+            restore: config.restore.is_some(),
+        };
+        match &config.restore {
+            Some(image) => workspace.launch_restored(&spec, image, config.startup_timeout),
+            None => {
+                workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
+            }
+        }
+    }
+
+    /// Launch paused, load `image` and resume, then wait for the agent to announce a new
+    /// control session.
+    fn launch_restored(
+        mut self,
+        spec: &MachineSpec<'_>,
+        image: &crate::MemoryImage,
+        timeout: Duration,
+    ) -> Result<Self, StartError> {
+        // The pflash store is outside the memory image: put back the checkpoint's copy.
+        let vars = self
+            .resources
+            .as_ref()
+            .and_then(Resources::firmware_vars)
+            .expect("system preparation records its variable store")
+            .to_owned();
+        if let Err(error) = std::fs::copy(&image.vars, &vars) {
+            let cause = format!(
+                "restore firmware variables from {}: {error}",
+                image.vars.display()
+            );
+            return Err(self.failed(cause));
+        }
+        let socket = self.resources.as_ref().unwrap().socket_path();
+        self.machine = Some(match self.backend.launch(spec, &socket) {
+            Ok(machine) => machine,
+            Err(error) => {
+                let cause = format!("launch {}: {error}", self.backend.name());
+                return Err(self.failed(cause));
+            }
+        });
+        let backend = self.backend.name().to_owned();
+        let machine = self.machine.as_deref_mut().unwrap();
+        let result = (|| {
+            let mut control = readiness::accept_resync(
+                self.resources.as_ref().unwrap().listener().unwrap(),
+                machine,
+                timeout,
+                &backend,
+            )?;
+            machine.load_memory(&image.memory, timeout)?;
+            machine.resume(timeout)?;
+            readiness::wait_ready_after_resync(&mut control, machine, timeout, &backend)?;
+            Ok::<_, io::Error>(control)
+        })();
+        match result {
+            Ok(control) => {
+                self.control = Some(control);
+                Ok(self)
+            }
+            Err(error) => Err(self.failed(format!("restore: {error}"))),
+        }
+    }
+
+    /// Save this running system machine's disk and memory at one paused instant under
+    /// `directory` (created private) and keep it running. The guest should be quiesced
+    /// first by the caller. The disk view is linked inside `root` as for
+    /// [`Self::capture_disk`]; the returned files are secrets.
+    pub fn checkpoint(
+        &mut self,
+        root: &Path,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<crate::Checkpoint> {
+        use std::os::unix::fs::DirBuilderExt;
+        if !self.backend.memory_checkpoint() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!("backend {} has no memory checkpoints", self.backend.name()),
+            ));
+        }
+        // Checked before pausing: a snapshot the agent cannot resume would only fail at restore.
+        if !self
+            .foreground_session()?
+            .supports(nestlet_protocol::v3::Capability::ResumableSession)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the guest agent cannot resume a restored session; rebuild the system disk with a current agent",
+            ));
+        }
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        std::fs::DirBuilder::new().mode(0o700).create(directory)?;
+        if let Err(error) = machine.pause(timeout) {
+            let _ = std::fs::remove_dir_all(directory);
+            return Err(error);
+        }
+        let outcome = self.checkpoint_paused(root, directory, timeout);
+        let resumed = self
+            .machine
+            .as_mut()
+            .expect("checked above")
+            .resume(timeout);
+        match (outcome, resumed) {
+            (Ok(checkpoint), Ok(())) => Ok(checkpoint),
+            (Err(error), _) => {
+                let _ = std::fs::remove_dir_all(directory);
+                Err(error)
+            }
+            (Ok(_), Err(error)) => {
+                let _ = std::fs::remove_dir_all(directory);
+                Err(io::Error::other(format!(
+                    "the checkpoint was taken but the machine did not resume: {error}"
+                )))
+            }
+        }
+    }
+
+    fn checkpoint_paused(
+        &mut self,
+        root: &Path,
+        directory: &Path,
+        timeout: Duration,
+    ) -> io::Result<crate::Checkpoint> {
+        let view = self.capture_disk(root, timeout)?;
+        let vars_source = self
+            .resources
+            .as_ref()
+            .and_then(Resources::firmware_vars)
+            .ok_or_else(|| io::Error::other("only a system disk workspace can be checkpointed"))?
+            .to_owned();
+        let vars = directory.join("vars.fd");
+        let memory = directory.join("memory.img");
+        for path in [&vars, &memory] {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)?;
+        }
+        std::fs::copy(&vars_source, &vars)?;
+        self.machine
+            .as_mut()
+            .expect("checked by the caller")
+            .save_memory(&memory, timeout)?;
+        Ok(crate::Checkpoint { view, memory, vars })
+    }
+
+    /// Copy the private writable overlay of the running machine's workspace disk to `to`
+    /// (which must not exist) while its CPUs are paused, so that the copy is one instant of
+    /// the disk. The copy still names the shared image disk as its backing file, which must
+    /// stay in place. The guest should have synced first; without that the copy is only as
+    /// complete as what the guest had written out.
+    pub fn copy_workspace_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let overlay = self
+            .resources
+            .as_ref()
+            .and_then(Resources::workspace_overlay)
+            .ok_or_else(|| io::Error::other("the machine has no workspace disk"))?
+            .to_owned();
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        machine.pause(timeout)?;
+        let copied = std::fs::File::open(&overlay).and_then(|mut source| {
+            let mut target = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(to)?;
+            io::copy(&mut source, &mut target)?;
+            target.sync_all()
+        });
+        let resumed = self
+            .machine
+            .as_mut()
+            .expect("checked above")
+            .resume(timeout);
+        match (copied, resumed) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), _) => {
+                let _ = std::fs::remove_file(to);
+                Err(error)
+            }
+            (Ok(()), Err(error)) => {
+                let _ = std::fs::remove_file(to);
+                Err(io::Error::other(format!(
+                    "the disk was copied but the machine did not resume: {error}"
+                )))
+            }
+        }
+    }
+
+    /// Freeze the running system machine's disk as an immutable view and keep the machine
+    /// running on a new overlay. The view is a hard link inside `root`, so it needs to be on
+    /// the machine's file system, and it lives as long as the returned handle or this machine
+    /// uses it. Quiescing the guest first is the caller's job; without it the view is only
+    /// crash-consistent.
+    pub fn capture_disk(
+        &mut self,
+        root: &Path,
+        timeout: Duration,
+    ) -> io::Result<Arc<crate::FrozenDisk>> {
+        if !self.backend.live_disk_capture() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "backend {} cannot capture a running disk",
+                    self.backend.name()
+                ),
+            ));
+        }
+        let resources = self
+            .resources
+            .as_mut()
+            .filter(|resources| resources.firmware_vars().is_some())
+            .ok_or_else(|| io::Error::other("only a system disk workspace can be captured"))?;
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        let frozen = crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())?;
+        let new_top = frozen.top_path();
+        self.backend
+            .disks()
+            .create_overlay(frozen.path(), new_top.clone(), timeout)
+            .map_err(|error| io::Error::other(format!("{}: {}", error.stage, error.source)))?;
+        if let Err(error) = machine.capture_disk(&new_top, timeout) {
+            let _ = std::fs::remove_file(&new_top);
+            return Err(error);
+        }
+        resources.pin(new_top, frozen.clone());
+        Ok(frozen)
+    }
+
+    /// After a graceful shutdown, keep the machine's final disk as an immutable view in
+    /// `root` that new machines can start from. The machine must be stopped afterwards as
+    /// usual; the view outlives it for as long as the returned handle does.
+    pub fn freeze_stopped_disk(&mut self, root: &Path) -> io::Result<Arc<crate::FrozenDisk>> {
+        if self.is_running()? {
+            return Err(io::Error::other("the machine is still running"));
+        }
+        let resources = self
+            .resources
+            .as_ref()
+            .filter(|resources| resources.firmware_vars().is_some())
+            .ok_or_else(|| io::Error::other("only a system disk workspace has a disk to freeze"))?;
+        crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())
+    }
+
+    /// Whether [`Self::restart`] can boot this instance's retained disks again.
+    pub fn can_restart(&self) -> bool {
+        self.plan.is_some() && !self.cleaned && self.cleanup.is_none()
+    }
+
+    /// Cold-boot the retained disks of a gracefully stopped machine and wait for guest
+    /// control, within `timeout`. Memory and processes do not survive; the disk does.
+    ///
+    /// On failure the new VM is terminated again and the disks stay retained, so the call
+    /// may be repeated; an error from that termination is reported in the message and
+    /// [`Self::is_running`] then tells whether a VM is left.
+    pub fn restart(&mut self, timeout: Duration) -> io::Result<()> {
+        let plan = match &self.plan {
+            Some(plan) if self.can_restart() && self.machine_stopped => plan.clone(),
+            _ => {
+                return Err(io::Error::other(
+                    "only a gracefully stopped machine can restart",
+                ));
+            }
+        };
+        if let Some(worker) = self.guest_control.as_mut() {
+            worker.stop(self.timeout)?;
+            if !worker.is_finished() {
+                return Err(io::Error::other("the old control worker did not finish"));
+            }
+            self.guest_control = None;
+        }
+        let resources = self
+            .resources
+            .as_ref()
+            .ok_or_else(|| io::Error::other("resources are gone"))?;
+        let top = resources.current_top();
+        let data = resources.workspace_overlay().map(Path::to_owned);
+        let vars = resources.firmware_vars().map(Path::to_owned);
+        let socket = resources.socket_path();
+        let format = self.backend.disks().overlay_format();
+        let mut disks = vec![DiskAttach {
+            path: &top,
+            role: DiskRole::Root,
+            format,
+            read_only: false,
+        }];
+        if let Some(path) = &data {
+            disks.push(DiskAttach {
+                path,
+                role: DiskRole::Workspace,
+                format,
+                read_only: false,
+            });
+        }
+        disks.extend(plan.volumes.iter().map(|path| DiskAttach {
+            path,
+            role: DiskRole::Volume,
+            format: DiskFormat::Raw,
+            read_only: false,
+        }));
+        let code = self
+            .backend
+            .firmware()
+            .map(|firmware| firmware.code.clone());
+        let boot = match &plan.boot {
+            PlanBoot::Direct {
+                kernel,
+                initramfs,
+                cmdline,
+            } => Boot::Direct(DirectBoot {
+                kernel,
+                initramfs,
+                cmdline,
+            }),
+            PlanBoot::System => Boot::SystemDisk(SystemDiskBoot {
+                code: code
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("the backend lost its firmware"))?,
+                vars: vars
+                    .as_deref()
+                    .ok_or_else(|| io::Error::other("the firmware variables are gone"))?,
+            }),
+        };
+        let spec = MachineSpec {
+            platform: self.platform,
+            resources: plan.resources,
+            boot,
+            disks: &disks,
+            network: plan.network.as_ref(),
+            restore: false,
+        };
+        // The old machine object is dropped first so that it cannot remove the new one's files.
+        self.machine = None;
+        self.machine = Some(self.backend.launch(&spec, &socket).map_err(|error| {
+            io::Error::other(format!("launch {}: {error}", self.backend.name()))
+        })?);
+        self.machine_stopped = false;
+        let ready = readiness::wait(
+            self.resources
+                .as_ref()
+                .and_then(Resources::listener)
+                .ok_or_else(|| io::Error::other("the readiness listener is gone"))?,
+            self.machine.as_deref_mut().expect("just launched"),
+            timeout,
+            self.backend.name(),
+        );
+        let outcome = match ready {
+            Ok(control) => {
+                self.control = Some(control);
+                self.enable_control(timeout)
+            }
+            Err(error) => Err(io::Error::other(format!("readiness: {error}"))),
+        };
+        if let Err(error) = outcome {
+            return Err(match self.stop_child() {
+                Ok(()) => error,
+                Err(cleanup) => io::Error::other(format!("{error}; terminate failed: {cleanup}")),
+            });
+        }
+        Ok(())
+    }
+
+    /// Ask the guest's init to power off and wait for the VM process to exit on its own.
+    /// Ask the guest's init to power off and wait for the VM process to exit on its own.
+    ///
+    /// Requires enabled control. Nothing is killed: if the guest has not powered off within
+    /// `timeout` this fails with `TimedOut` and the machine keeps running, so a disk is
+    /// never taken from a force-stopped guest. On success the VM has exited; call
+    /// [`Self::stop`] to release the instance.
+    pub fn shutdown_graceful(&mut self, timeout: Duration) -> io::Result<()> {
+        let control = self
+            .guest_control
+            .as_ref()
+            .ok_or_else(|| io::Error::other("guest control is not enabled"))?;
+        let process = crate::process::start_with_proxy(
+            control,
+            crate::process::ProcessRequest {
+                // A system disk runs its own init; the controlled guest has only the agent.
+                argv: match self.plan.as_ref().map(|plan| &plan.boot) {
+                    Some(PlanBoot::Direct { .. }) => vec!["/agent".into(), "poweroff".into()],
+                    _ => vec!["/bin/systemctl".into(), "poweroff".into()],
+                },
+                cwd: "/".into(),
+                env: Vec::new(),
+                use_proxy: false,
+            },
+            None,
+            crate::process::LogMode::Callbacks {
+                stdout: Box::new(|_| Ok(())),
+                stderr: Box::new(|_| Ok(())),
+            },
+            timeout,
+        )?;
+        let machine = self
+            .machine
+            .as_mut()
+            .filter(|_| !self.machine_stopped)
+            .ok_or_else(|| io::Error::other("machine is not running"))?;
+        let started = Instant::now();
+        loop {
+            if machine.exited()?.is_some() {
+                break;
+            }
+            if started.elapsed() >= timeout {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the guest did not power off in time; it was not force-stopped",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        drop(process);
+        self.machine_stopped = true;
+        self.control.take();
+        Ok(())
+    }
+    /// Power the guest off, verify its overlay and publish it in `store` as generation `id`
+    /// on top of `parent`, then release the instance.
+    ///
+    /// Only a graceful shutdown is accepted (see [`Self::shutdown_graceful`]); on any
+    /// failure nothing is published, the staged file is removed and, unless the guest is
+    /// still running after a timeout, the instance is stopped. The caller must have started
+    /// this workspace from `parent`'s disk (for example through `store.lease(parent)`).
+    pub fn seal(
+        &mut self,
+        store: &crate::SystemDiskStore,
+        id: &str,
+        parent: &str,
+        timeout: Duration,
+    ) -> io::Result<crate::DiskManifest> {
+        let overlay = match &self.resources {
+            Some(resources) if resources.firmware_vars().is_some() && resources.captured() => {
+                return Err(io::Error::other(
+                    "a machine whose disk was captured for a fork cannot be sealed",
+                ));
+            }
+            Some(resources) if resources.firmware_vars().is_some() => resources.overlay_path(),
+            _ => {
+                return Err(io::Error::other(
+                    "only a system disk workspace can be sealed",
+                ));
+            }
+        };
+        self.shutdown_graceful(timeout)?;
+        let sealed = store.adopt(self.backend.as_ref(), &overlay, id, parent, timeout);
+        let stopped = self.stop();
+        let manifest = sealed?;
+        stopped?;
+        Ok(manifest)
     }
 
     fn failed(mut self, mut cause: String) -> StartError {
@@ -580,7 +1263,16 @@ impl Workspace {
     /// reaping the child fails.
     pub fn is_running(&mut self) -> io::Result<bool> {
         match self.machine.as_mut() {
-            Some(machine) if !self.machine_stopped => Ok(machine.exited()?.is_none()),
+            Some(machine) if !self.machine_stopped => {
+                let alive = machine.exited()?.is_none();
+                if !alive {
+                    // The guest powered off or crashed by itself: the machine is stopped and
+                    // its retained disks can boot again.
+                    self.machine_stopped = true;
+                    self.control.take();
+                }
+                Ok(alive)
+            }
             _ => Ok(false),
         }
     }

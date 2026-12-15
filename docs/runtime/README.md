@@ -752,6 +752,15 @@ provides connectivity, not a firewall or enforced proxy, and the guest-visible
 host may expose host services. IPv6 forwarding, wildcard host binds, automatic
 port allocation, Docker and other host platforms are not established here.
 
+Machines booted from system disks (the `nestlet.machines.v1` service) can instead attach a
+NIC to an administrator-approved bridge, with DHCP or a static IPv4 configuration, or to
+user-mode NAT. After guest control is ready the host sends the configuration through
+`ConfigureLan` and waits for the guest's confirmation (`network_timeout_ms`, 30 s by
+default); every machine read carries the guest's latest observation, and the guest agent
+needs `CAPABILITY_LAN_NETWORK`. See the
+[system disk fixture](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)
+for the guest side and the checks run against real guests.
+
 The controlled fixture reports detected network setup failures using a fixed
 serial marker. During startup the runtime discards other serial data and
 recognizes that marker, but this cooperative signal is not network readiness:

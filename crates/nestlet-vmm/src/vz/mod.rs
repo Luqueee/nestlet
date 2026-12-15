@@ -83,12 +83,14 @@ impl Backend for VzBackend {
     fn capabilities(&self) -> Capabilities<'_> {
         match self.guest {
             Guest::Linux => Capabilities {
+                bridge_network: false,
                 platforms: &[Platform::LINUX_AARCH64],
                 boots: &[BootKind::Direct],
                 console: Some("hvc0"),
                 user_network: None,
             },
             Guest::MacOs { .. } => Capabilities {
+                bridge_network: false,
                 platforms: &[Platform::MACOS_AARCH64],
                 boots: &[BootKind::MacOs],
                 console: None,

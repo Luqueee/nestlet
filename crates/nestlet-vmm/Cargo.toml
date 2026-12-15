@@ -8,6 +8,7 @@ publish = false
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
+libc = "=0.2.191"
 
 # Copy-on-write cloning for the vz backend exists only on macOS (APFS clonefile).
 [target.'cfg(target_os = "macos")'.dependencies]

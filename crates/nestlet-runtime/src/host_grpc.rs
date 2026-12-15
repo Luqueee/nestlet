@@ -12,9 +12,13 @@ use serde::Deserialize;
 use tokio::net::UnixListener;
 use tokio_stream::wrappers::UnixListenerStream;
 
-use crate::{BackendConfig, Host, HostAssets, VzGuest};
+use crate::{
+    BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
+    VzGuest, host::tool,
+};
 
 mod driver;
+mod machines;
 mod state;
 pub(crate) mod wire {
     tonic::include_proto!("nestlet.host.v1");
@@ -36,6 +40,71 @@ pub(crate) struct Config {
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
     foreground_guest_statistics: bool,
+    /// Present only on a host that serves machines booted from system disks.
+    system: Option<System>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct System {
+    store: PathBuf,
+    firmware: SystemFirmware,
+    #[serde(default)]
+    bridges: Vec<String>,
+    /// What a DHCP or empty-bridge request attaches to; must be one of `bridges`.
+    default_bridge: Option<String>,
+    /// Offer user-mode NAT to machines; only where the backend provides it.
+    #[serde(default)]
+    nat: bool,
+    #[serde(default = "default_max_machines")]
+    max_machines: usize,
+    /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
+    max_volume_bytes: Option<u64>,
+    /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
+    volume_quota_bytes: Option<u64>,
+    /// Largest image archive in bytes; the default of `ImageLimits` when absent.
+    max_archive_bytes: Option<u64>,
+    /// The registries a pull may contact; none means pulling is off.
+    #[serde(default)]
+    registries: Vec<crate::RegistryPolicy>,
+    /// Present only on a host that builds images.
+    build: Option<BuildConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildConfig {
+    /// The sealed system disk generation holding BuildKit (see `build-builder.sh`).
+    disk_id: String,
+    /// Networks a build may ask for; each must also be listed in `bridges`.
+    #[serde(default)]
+    networks: Vec<String>,
+    cache_bytes: Option<u64>,
+    max_context_bytes: Option<u64>,
+    output_bytes: Option<u64>,
+    #[serde(default = "default_build_cpus")]
+    cpus: u32,
+    #[serde(default = "default_build_memory_mib")]
+    memory_mib: u32,
+}
+
+fn default_build_cpus() -> u32 {
+    2
+}
+
+fn default_build_memory_mib() -> u32 {
+    2048
+}
+
+fn default_max_machines() -> usize {
+    4
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SystemFirmware {
+    code: PathBuf,
+    vars_template: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -49,7 +118,7 @@ struct Assets {
     mkfs_ext4: Option<PathBuf>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Backend {
     Qemu {
@@ -88,6 +157,141 @@ impl Backend {
     }
 }
 
+impl System {
+    fn validate(&self) -> io::Result<()> {
+        if ![
+            &self.store,
+            &self.firmware.code,
+            &self.firmware.vars_template,
+        ]
+        .iter()
+        .all(|path| path.is_absolute())
+        {
+            return Err(invalid("system paths must be absolute"));
+        }
+        if !(1..=64).contains(&self.max_machines) {
+            return Err(invalid("system max_machines out of range"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        if !self
+            .bridges
+            .iter()
+            .all(|bridge| BridgeAttachment::is_valid_bridge_name(bridge) && seen.insert(bridge))
+        {
+            return Err(invalid("system bridges must be unique interface names"));
+        }
+        if self
+            .default_bridge
+            .as_ref()
+            .is_some_and(|default| !self.bridges.contains(default))
+        {
+            return Err(invalid("system default_bridge must be one of the bridges"));
+        }
+        Ok(())
+    }
+
+    fn into_service(
+        self,
+        backend: &Backend,
+        host: Arc<Host>,
+        ttl: Duration,
+    ) -> io::Result<machines::Service> {
+        let Backend::Qemu { qemu, qemu_img } = backend else {
+            return Err(invalid("system disks need the qemu backend"));
+        };
+        let firmware = Firmware {
+            code: self.firmware.code,
+            vars_template: self.firmware.vars_template,
+        };
+        if !firmware.code.is_file() || !firmware.vars_template.is_file() {
+            return Err(invalid("system firmware files must exist"));
+        }
+        let store = SystemDiskStore::open(&self.store)?;
+        let backend = QemuBackend::new(
+            tool("qemu-system-x86_64", qemu.clone())?,
+            tool("qemu-img", qemu_img.clone())?,
+        )
+        .with_firmware(firmware);
+        let nat = self.nat
+            && nestlet_vmm::Backend::capabilities(&backend)
+                .user_network
+                .is_some();
+        let runtime = machines::QemuRuntime::new(
+            Arc::new(backend),
+            store.root().to_owned(),
+            host,
+            tool("qemu-img", qemu_img.clone())?,
+        );
+        let defaults = crate::VolumeLimits::default();
+        let volumes = crate::VolumeStore::open(
+            store.root(),
+            crate::VolumeLimits {
+                max_volume_bytes: self.max_volume_bytes.unwrap_or(defaults.max_volume_bytes),
+                total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
+            },
+        )?;
+        let image_defaults = crate::ImageLimits::default();
+        let images = crate::ImageCatalog::open(
+            store.root(),
+            crate::ImageLimits {
+                max_archive_bytes: self
+                    .max_archive_bytes
+                    .unwrap_or(image_defaults.max_archive_bytes),
+                ..image_defaults
+            },
+        )?;
+        let registries = crate::Registries::new(&self.registries)?;
+        let build = self
+            .build
+            .map(|build| {
+                if let Some(unknown) = build
+                    .networks
+                    .iter()
+                    .find(|name| !self.bridges.contains(name))
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("build network {unknown} is not one of the bridges"),
+                    ));
+                }
+                Ok(crate::build::BuildSettings {
+                    disk_id: build.disk_id,
+                    networks: build.networks,
+                    cache_bytes: build
+                        .cache_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_CACHE),
+                    max_context_bytes: build
+                        .max_context_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_CONTEXT),
+                    output_bytes: build
+                        .output_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_OUTPUT),
+                    cpus: build.cpus,
+                    memory_mib: build.memory_mib,
+                })
+            })
+            .transpose()?;
+        machines::Service::new(
+            Box::new(runtime),
+            store,
+            volumes,
+            images,
+            self.bridges,
+            self.max_machines,
+            ttl,
+        )
+        .map(|service| {
+            let service = service
+                .with_registries(registries)
+                .with_networks(self.default_bridge, nat);
+            match build {
+                Some(settings) => service.with_build(settings),
+                None => service,
+            }
+        })
+    }
+}
+
 impl Config {
     pub(crate) fn load(path: &Path) -> io::Result<Self> {
         let file = File::open(path)?;
@@ -104,6 +308,12 @@ impl Config {
             )
         })?;
         config.backend.validate()?;
+        if let Some(system) = &config.system {
+            if !matches!(config.backend, Backend::Qemu { .. }) {
+                return Err(invalid("system disks need the qemu backend"));
+            }
+            system.validate()?;
+        }
         Ok(config)
     }
 
@@ -203,9 +413,15 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
     config.validate_host()?;
-    let host = config.assets.into_host(config.backend)?;
-    let listener = bind(&config.socket)?;
+    let host = Arc::new(config.assets.into_host(config.backend.clone())?);
     let ttl = Duration::from_millis(config.lease_ms.into());
+    let machines = match config.system {
+        Some(system) => system.into_service(&config.backend, host.clone(), ttl)?,
+        None => machines::Service::unconfigured(),
+    };
+    /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
+    const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
+    let listener = bind(&config.socket)?;
     let service = state::Service::new(
         Arc::new(driver::RuntimeDriver(host)),
         config.images,
@@ -219,13 +435,20 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
             wire::workspaces_server::WorkspacesServer::new(service.clone())
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
         )
+        .add_service(
+            machines::wire::machines_server::MachinesServer::new(machines.clone())
+                .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
+        )
         .serve_with_incoming(UnixListenerStream::new(listener));
     tokio::pin!(server);
     let mut timer = tokio::time::interval((ttl / 4).min(Duration::from_millis(250)));
     loop {
         tokio::select! {
             result = &mut server => return result.map_err(Into::into),
-            _ = timer.tick() => service.expire(),
+            _ = timer.tick() => {
+                service.expire();
+                machines.expire();
+            }
         }
     }
 }

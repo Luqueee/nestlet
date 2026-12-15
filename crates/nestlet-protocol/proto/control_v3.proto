@@ -4,9 +4,16 @@ package nestlet.control.v3;
 service Control {
   rpc Negotiate(NegotiateRequest) returns (NegotiateResponse);
   rpc ConfigureNetwork(ConfigureNetworkRequest) returns (ConfigureNetworkResponse);
+  // Configure the LAN NIC (found by MAC) and report what the guest sees. Needs
+  // CAPABILITY_LAN_NETWORK.
+  rpc ConfigureLan(ConfigureLanRequest) returns (LanObservation);
+  // Read the guest's current view of the LAN NIC; it never configures anything.
+  rpc ObserveLan(ObserveLanRequest) returns (LanObservation);
   rpc Start(StartRequest) returns (stream ProcessEvent);
   rpc Run(stream RunInput) returns (stream ProcessEvent);
   rpc Stop(StopRequest) returns (StopResponse);
+  rpc ReadFile(ReadFileRequest) returns (stream FileData);
+  rpc WriteFile(stream WriteFileInput) returns (WriteFileResponse);
 }
 message NegotiateRequest { uint32 version = 1; }
 message NegotiateResponse {
@@ -35,9 +42,56 @@ enum Capability {
   CAPABILITY_FOREGROUND = 3;
   CAPABILITY_GUEST_STATISTICS = 4;
   CAPABILITY_WORKSPACE_DNS = 5;
+  // The agent ends a control session that a restored memory image resumed mid-flight, then
+  // announces readiness again; without it a memory snapshot cannot be restored.
+  CAPABILITY_RESUMABLE_SESSION = 6;
+  // ReadFile and WriteFile, confined beneath the chosen root.
+  CAPABILITY_FILES = 7;
+  // ConfigureLan and ObserveLan on a NIC attached to a bridge.
+  CAPABILITY_LAN_NETWORK = 8;
 }
 message ConfigureNetworkRequest { string workspace_dns_ipv4 = 1; }
 message ConfigureNetworkResponse {}
+message ConfigureLanRequest {
+  // MAC of the NIC to configure, lower-case colon-separated; empty selects the guest's only
+  // Ethernet NIC (user-mode networking has no chosen MAC).
+  string mac = 1;
+  oneof addressing {
+    DhcpLan dhcp = 2;
+    StaticLan static_ipv4 = 3;
+  }
+}
+// DHCP is the guest's own client (systemd-networkd), which also renews the lease.
+message DhcpLan {}
+message StaticLan {
+  // IPv4 address with prefix length, for example "192.168.50.10/24".
+  string address = 1;
+  string gateway = 2;
+  repeated string dns = 3;
+}
+message ObserveLanRequest { string mac = 1; }
+message LanObservation {
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Not configured yet or not complete; `detail` says what is missing ("no lease").
+    STATE_CONFIGURING = 1;
+    // The kernel shows the address, route and resolvers.
+    STATE_CONFIGURED = 2;
+    // The guest had an address and no longer has it.
+    STATE_LOST = 3;
+    // The configuration cannot succeed ("duplicate address").
+    STATE_FAILED = 4;
+  }
+  State state = 1;
+  // IPv4 address without prefix; empty unless CONFIGURED.
+  string address = 2;
+  uint32 prefix = 3;
+  string gateway = 4;
+  repeated string dns = 5;
+  string detail = 6;
+  // MAC of the NIC the observation is about; empty when no such NIC exists.
+  string mac = 7;
+}
 message Env { string key = 1; string value = 2; }
 enum ProcessRoot {
   PROCESS_ROOT_UNSPECIFIED = 0;
@@ -88,5 +142,29 @@ message ProcessEvent {
     string output_failure = 5;
   }
 }
+// Paths are absolute and resolved beneath the root's directory: a symbolic link or `..` that
+// leaves it fails with PERMISSION_DENIED. Only regular files are read or written.
+message ReadFileRequest {
+  ProcessRoot root = 1;
+  string path = 2;
+  // Larger files fail with RESOURCE_EXHAUSTED before any byte is sent when their size is known.
+  uint64 max_bytes = 3;
+}
+message FileData { bytes data = 1; }
+// Creates or atomically replaces the file; its parent must exist. A link at the final
+// component is refused. Files belong to the agent's user.
+message WriteFileHeader {
+  ProcessRoot root = 1;
+  string path = 2;
+  uint32 mode = 3;
+  uint64 max_bytes = 4;
+}
+message WriteFileInput {
+  oneof input {
+    WriteFileHeader header = 1;
+    bytes data = 2;
+  }
+}
+message WriteFileResponse { uint64 size_bytes = 1; }
 message StopRequest { uint64 id = 1; }
 message StopResponse { bool confirmed = 1; }

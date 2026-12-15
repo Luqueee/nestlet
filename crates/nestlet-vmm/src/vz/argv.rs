@@ -37,6 +37,12 @@ pub(super) fn helper_args(
             flag(&mut args, "--initramfs", boot.initramfs.as_os_str());
             flag(&mut args, "--cmdline", boot.cmdline);
         }
+        Boot::SystemDisk(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "backend VZ does not support system disk boot",
+            ));
+        }
         Boot::MacOs(boot) => {
             flag(&mut args, "--boot", "macos");
             flag(

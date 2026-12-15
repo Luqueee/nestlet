@@ -562,6 +562,8 @@ pub fn verify_oci_layout(
 
 mod limits;
 pub use limits::MaterializeLimits;
+mod describe;
+pub use describe::{Described, LayerInfo, describe_oci_layout, scan_oci_layers};
 // Extraction needs Linux `openat2`; it runs only inside the Linux guest.
 #[cfg(target_os = "linux")]
 mod materialize;

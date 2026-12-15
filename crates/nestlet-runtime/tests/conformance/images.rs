@@ -412,6 +412,7 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
                 host: endpoint,
                 guest: SocketAddrV4::new(harness.guest_ipv4(), 8080),
             }],
+            ..Default::default()
         });
         forwarded
     };

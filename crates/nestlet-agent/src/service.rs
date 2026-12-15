@@ -1,4 +1,3 @@
-use std::io;
 use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
@@ -8,17 +7,19 @@ use crate::{platform::current, process};
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
     v3::{
-        NegotiateRequest, NegotiateResponse, StartRequest, StopRequest, StopResponse,
+        ConfigureLanRequest, FileData, LanObservation, NegotiateRequest, NegotiateResponse,
+        ObserveLanRequest, ReadFileRequest, StartRequest, StopRequest, StopResponse,
+        WriteFileInput, WriteFileResponse,
         control_server::{Control, ControlServer},
     },
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio_stream::StreamExt;
-use tonic::{Request, Response, Status, transport::Server};
+use tonic::{Request, Response, Status};
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct ControlService {
     processes: Arc<process::Processes>,
+    #[cfg(target_os = "linux")]
+    lan: Arc<linux::network::Lan>,
 }
 
 fn validate_root(request: &StartRequest, workspace_only: bool) -> Result<(), &'static str> {
@@ -36,10 +37,46 @@ fn validate_root(request: &StartRequest, workspace_only: bool) -> Result<(), &'s
     }
 }
 
+#[cfg(target_os = "linux")]
+fn file_root(root: i32) -> Option<nestlet_protocol::v3::ProcessRoot> {
+    use nestlet_protocol::v3::ProcessRoot;
+    match ProcessRoot::try_from(root) {
+        Ok(root @ (ProcessRoot::Guest | ProcessRoot::Workspace)) => Some(root),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn file_status(error: &std::io::Error) -> Status {
+    use std::io::ErrorKind;
+    let message = error.to_string();
+    match error.kind() {
+        ErrorKind::NotFound => Status::not_found(message),
+        ErrorKind::PermissionDenied => Status::permission_denied(message),
+        ErrorKind::InvalidInput | ErrorKind::NotADirectory | ErrorKind::IsADirectory => {
+            Status::invalid_argument(message)
+        }
+        ErrorKind::FileTooLarge | ErrorKind::StorageFull => Status::resource_exhausted(message),
+        _ => Status::internal(message),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lan_status(error: std::io::Error) -> Status {
+    use std::io::ErrorKind;
+    let message = error.to_string();
+    match error.kind() {
+        ErrorKind::InvalidInput => Status::invalid_argument(message),
+        ErrorKind::NotFound => Status::not_found(message),
+        _ => Status::failed_precondition(message),
+    }
+}
+
 #[tonic::async_trait]
 impl Control for ControlService {
     type StartStream = process::ProcessStream;
     type RunStream = process::ProcessStream;
+    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<FileData, Status>>;
 
     async fn negotiate(
         &self,
@@ -77,6 +114,60 @@ impl Control for ControlService {
             Ok(Response::new(
                 nestlet_protocol::v3::ConfigureNetworkResponse {},
             ))
+        }
+    }
+
+    async fn configure_lan(
+        &self,
+        request: Request<ConfigureLanRequest>,
+    ) -> Result<Response<LanObservation>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "LAN networking is not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let lan = self.lan.clone();
+            let request = request.into_inner();
+            tokio::task::spawn_blocking(move || lan.configure(&request))
+                .await
+                .map_err(|e| Status::internal(format!("LAN configuration task: {e}")))?
+                .map(Response::new)
+                .map_err(lan_status)
+        }
+    }
+
+    async fn observe_lan(
+        &self,
+        request: Request<ObserveLanRequest>,
+    ) -> Result<Response<LanObservation>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "LAN networking is not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let lan = self.lan.clone();
+            let mac = request.into_inner().mac;
+            tokio::task::spawn_blocking(move || {
+                let mac = match mac.as_str() {
+                    "" => None,
+                    text => Some(linux::network::parse_mac(text).ok_or_else(|| {
+                        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid MAC address")
+                    })?),
+                };
+                lan.observe(mac)
+            })
+            .await
+            .map_err(|e| Status::internal(format!("LAN observation task: {e}")))?
+            .map(Response::new)
+            .map_err(lan_status)
         }
     }
 
@@ -166,6 +257,112 @@ impl Control for ControlService {
         }
     }
 
+    async fn read_file(
+        &self,
+        request: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "files are not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let request = request.into_inner();
+            let root = file_root(request.root)
+                .ok_or_else(|| Status::invalid_argument("a valid root is required"))?;
+            let (sender, receiver) = tokio::sync::mpsc::channel(4);
+            tokio::task::spawn_blocking(move || {
+                let result = linux::files::read(root, &request.path, request.max_bytes, |data| {
+                    sender.blocking_send(Ok(FileData { data })).is_ok()
+                });
+                if let Err(error) = result {
+                    let _ = sender.blocking_send(Err(file_status(&error)));
+                }
+            });
+            Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+                receiver,
+            )))
+        }
+    }
+
+    async fn write_file(
+        &self,
+        request: Request<tonic::Streaming<WriteFileInput>>,
+    ) -> Result<Response<WriteFileResponse>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "files are not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use nestlet_protocol::v3::write_file_input::Input;
+            let mut input = request.into_inner();
+            let header = match input.message().await? {
+                Some(WriteFileInput {
+                    input: Some(Input::Header(header)),
+                }) => header,
+                _ => return Err(Status::invalid_argument("first input must be the header")),
+            };
+            let root = file_root(header.root)
+                .ok_or_else(|| Status::invalid_argument("a valid root is required"))?;
+            let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(4);
+            let writer = tokio::task::spawn_blocking(move || {
+                let mut writer = linux::files::Writer::create(
+                    root,
+                    &header.path,
+                    header.mode,
+                    header.max_bytes,
+                )?;
+                while let Some(data) = receiver.blocking_recv() {
+                    writer.write(&data)?;
+                }
+                Ok::<_, std::io::Error>(writer)
+            });
+            // The writer is committed only when the whole stream arrived; a failure or a dropped
+            // caller drops it, which removes the temporary file.
+            let mut failure = None;
+            loop {
+                match input.message().await {
+                    Ok(Some(WriteFileInput {
+                        input: Some(Input::Data(data)),
+                    })) => {
+                        if sender.send(data).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) => break,
+                    Ok(Some(_)) => {
+                        failure = Some(Status::invalid_argument("only data may follow the header"));
+                        break;
+                    }
+                    Err(status) => {
+                        failure = Some(status);
+                        break;
+                    }
+                }
+            }
+            drop(sender);
+            let writer = writer
+                .await
+                .map_err(|_| Status::internal("file write task failed"))?
+                .map_err(|error| file_status(&error))?;
+            if let Some(status) = failure {
+                return Err(status);
+            }
+            let size = tokio::task::spawn_blocking(move || writer.commit())
+                .await
+                .map_err(|_| Status::internal("file write task failed"))?
+                .map_err(|error| file_status(&error))?;
+            Ok(Response::new(WriteFileResponse { size_bytes: size }))
+        }
+    }
+
     async fn stop(&self, request: Request<StopRequest>) -> Result<Response<StopResponse>, Status> {
         Ok(Response::new(
             self.processes
@@ -176,7 +373,152 @@ impl Control for ControlService {
     }
 }
 
+/// The control port shared by consecutive control sessions.
+///
+/// A machine restored from a memory image wakes up in the middle of a session whose other
+/// end, in the host, no longer exists. The new host connection first sends garbage that
+/// ends that session with a protocol error; the agent then drains the port and announces
+/// readiness again, as at boot, keeping its processes.
+#[cfg(target_os = "linux")]
+mod resumable {
+    use std::io;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::task::{Context, Poll};
+    use std::time::Duration;
+
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+    use tokio::sync::oneshot;
+    use tokio_stream::StreamExt;
+    use tonic::transport::{Server, server::Connected};
+
+    use super::{ControlServer, ControlService, READY, TRANSITION};
+    use crate::platform::linux::Port;
+
+    /// How long the port must stay silent before a new session may start.
+    const QUIET: Duration = Duration::from_millis(300);
+
+    #[derive(Clone)]
+    struct Shared(Arc<Mutex<Port>>);
+
+    impl AsyncRead for Shared {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Shared {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_write(cx, buf)
+        }
+        fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_flush(cx)
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut *self.0.lock().unwrap()).poll_shutdown(cx)
+        }
+    }
+
+    /// One connection's view of the port. Dropping it ends the session.
+    struct Session {
+        port: Shared,
+        _ended: oneshot::Sender<()>,
+    }
+
+    impl Connected for Session {
+        type ConnectInfo = ();
+        fn connect_info(&self) {}
+    }
+
+    impl AsyncRead for Session {
+        fn poll_read(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_read(cx, buf)
+        }
+    }
+
+    impl AsyncWrite for Session {
+        fn poll_write(
+            mut self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            Pin::new(&mut self.port).poll_write(cx, buf)
+        }
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_flush(cx)
+        }
+        // A session ending must not close the port's write half: that stops the bridge thread
+        // for good and the next session could not talk.
+        fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Pin::new(&mut self.port).poll_flush(cx)
+        }
+    }
+
+    pub(super) async fn run(
+        port: Port,
+        service: ControlService,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let port = Shared(Arc::new(Mutex::new(port)));
+        loop {
+            let mut handshake = port.clone();
+            handshake.write_all(READY).await?;
+            let mut transition = [0; TRANSITION.len()];
+            handshake.read_exact(&mut transition).await?;
+            if transition != TRANSITION {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "invalid control transition",
+                )
+                .into());
+            }
+            let (ended, wait) = oneshot::channel::<()>();
+            let session = Session {
+                port: port.clone(),
+                _ended: ended,
+            };
+            let incoming =
+                tokio_stream::once(Ok::<_, io::Error>(session)).chain(tokio_stream::pending());
+            Server::builder()
+                .add_service(ControlServer::new(service.clone()))
+                .serve_with_incoming_shutdown(incoming, async {
+                    let _ = wait.await;
+                })
+                .await?;
+            // Discard what the host sent to end the session, until the port is quiet.
+            let mut sink = [0u8; 4096];
+            let mut reader = port.clone();
+            while let Ok(Ok(count)) = tokio::time::timeout(QUIET, reader.read(&mut sink)).await {
+                if count == 0 {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    resumable::run(current::open_port().await?, ControlService::default()).await
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    use std::io;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_stream::StreamExt;
+    use tonic::transport::Server;
     let mut port = current::open_port().await?;
     port.write_all(READY).await?;
     let mut transition = [0; TRANSITION.len()];

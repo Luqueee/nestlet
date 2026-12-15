@@ -94,6 +94,7 @@ pub(crate) fn workspace_network_offline(harness: &Harness) {
                 host: endpoint,
                 guest: SocketAddrV4::new(harness.guest_ipv4(), 8080),
             }],
+            ..Default::default()
         })
     };
     let error = Workspace::start_with_workspace_disk(config(network()), &disk).unwrap_err();
@@ -387,7 +388,12 @@ pub(crate) fn workspace_default_dns(harness: &Harness) {
         network,
         ..harness.workspace(&fixture)
     };
-    let network = || Some(NetworkConfig { forwards: vec![] });
+    let network = || {
+        Some(NetworkConfig {
+            forwards: vec![],
+            ..Default::default()
+        })
+    };
     let run = |workspace: &Workspace, mode: &str| {
         let process = workspace
             .spawn_workspace(
@@ -592,7 +598,10 @@ fn network_test(harness: &Harness, default_dns: bool) {
     assert_eq!(fields[0], "READY");
     let proxy = format!("http://{}:{}", harness.host_ipv4(), fields[4]);
     let mut workspace = Workspace::start(WorkspaceConfig {
-        network: Some(NetworkConfig { forwards: vec![] }),
+        network: Some(NetworkConfig {
+            forwards: vec![],
+            ..Default::default()
+        }),
         proxy: Some(ProxyConfig {
             http: Some(proxy.clone()),
             https: Some(proxy),
@@ -707,6 +716,7 @@ pub(crate) fn forwarding_collision_and_isolation(harness: &Harness) {
                 host,
                 guest: SocketAddrV4::new(harness.guest_ipv4(), 8080),
             }],
+            ..Default::default()
         }),
         ..harness.workspace(&fixture)
     };

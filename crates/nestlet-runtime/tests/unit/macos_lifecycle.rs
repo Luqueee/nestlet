@@ -74,6 +74,7 @@ impl Backend for FakeMac {
             boots: &[BootKind::MacOs],
             console: None,
             user_network: None,
+            bridge_network: false,
         }
     }
     fn disks(&self) -> &dyn DiskStore {

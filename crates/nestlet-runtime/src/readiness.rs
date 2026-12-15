@@ -1,11 +1,113 @@
 use nestlet_vmm::Machine;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use nestlet_protocol::READY;
 const POLL: Duration = Duration::from_millis(5);
+
+/// Sent first to a restored machine. A guest agent that is in the middle of a control
+/// session from before the memory image was taken reads it as an oversized HTTP/2 frame,
+/// ends that session and announces readiness again.
+static RESYNC: [u8; 24 * 1024] = [0xff; 24 * 1024];
+/// How much of the old session's last words is skipped before readiness must appear.
+const RESYNC_SKIP_LIMIT: usize = 256 * 1024;
+
+/// Wait until the machine's control channel connects and send the resync bytes.
+pub(crate) fn accept_resync(
+    listener: &UnixListener,
+    machine: &mut dyn Machine,
+    timeout: Duration,
+    backend: &str,
+) -> io::Result<UnixStream> {
+    listener.set_nonblocking(true)?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = machine.exited()? {
+            return Err(io::Error::other(format!(
+                "{backend} exited before the control channel connected: {status}"
+            )));
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                stream.set_nonblocking(false)?;
+                stream.write_all(&RESYNC)?;
+                stream.set_nonblocking(true)?;
+                return Ok(stream);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+        if started.elapsed() >= timeout {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "control channel did not connect",
+            ));
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// Skip whatever the old session still sent and wait for the agent's readiness message.
+pub(crate) fn wait_ready_after_resync(
+    stream: &mut UnixStream,
+    machine: &mut dyn Machine,
+    timeout: Duration,
+    backend: &str,
+) -> io::Result<()> {
+    let started = Instant::now();
+    let mut seen: Vec<u8> = Vec::new();
+    let mut skipped = 0;
+    loop {
+        if let Some(status) = machine.exited()? {
+            return Err(io::Error::other(format!(
+                "{backend} exited before readiness: {status}"
+            )));
+        }
+        if started.elapsed() >= timeout {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "readiness deadline exceeded after restore",
+            ));
+        }
+        let mut buffer = [0; 4096];
+        match stream.read(&mut buffer) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "readiness channel disconnected",
+                ));
+            }
+            Ok(count) => {
+                seen.extend_from_slice(&buffer[..count]);
+                if let Some(at) = seen.windows(READY.len()).position(|w| w == READY) {
+                    if seen.len() != at + READY.len() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "unexpected bytes after readiness",
+                        ));
+                    }
+                    return Ok(());
+                }
+                // Keep only a possible start of the message.
+                let keep = READY.len() - 1;
+                if seen.len() > keep {
+                    skipped += seen.len() - keep;
+                    seen.drain(..seen.len() - keep);
+                }
+                if skipped > RESYNC_SKIP_LIMIT {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "no readiness message after restore",
+                    ));
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 pub(crate) fn wait(
     listener: &UnixListener,

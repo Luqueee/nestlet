@@ -1,17 +1,24 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
+mod build;
+mod captures;
 mod cli;
 mod control;
 mod foreground;
 mod guest_oci;
 mod host;
 mod host_grpc;
+mod images;
 mod lifecycle;
 mod process;
 mod readiness;
+mod registry;
 mod resources;
 mod run;
+mod system_disks;
+mod volumes;
 
+pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
 pub use guest_oci::{
@@ -20,21 +27,29 @@ pub use guest_oci::{
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
 #[doc(hidden)]
 pub use host_grpc::serve_host;
-pub use lifecycle::{MacOsWorkspaceConfig, ProxyConfig, StartError, Workspace, WorkspaceConfig};
+pub use images::{ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
+pub use lifecycle::{
+    MacOsWorkspaceConfig, ProxyConfig, StartError, SystemWorkspaceConfig, Workspace,
+    WorkspaceConfig,
+};
 pub use nestlet_vmm::macos_bundle;
 pub use nestlet_vmm::qemu::QemuBackend;
 pub use nestlet_vmm::vz::VzBackend;
 pub use nestlet_vmm::{
-    Arch, Backend, Boot, BootKind, Capabilities, DirectBoot, DiskAttach, DiskFormat, DiskRole,
-    DiskStore, ImageError, MacOsBoot, MacOsInstance, Machine, MachineResources, MachineSpec,
-    NetworkConfig, Os, Platform, TcpForward, UserNetwork,
+    Arch, Backend, Boot, BootKind, BridgeAttachment, Capabilities, DirectBoot, DiskAttach,
+    DiskFormat, DiskRole, DiskStore, Firmware, ImageError, MacOsBoot, MacOsInstance, Machine,
+    MachineResources, MachineSpec, NetworkConfig, Os, Platform, SystemDiskBoot, TcpForward,
+    UserNetwork,
 };
 pub use process::{
     ExitStatus, LogMode, OutputCallback, Process, ProcessOutcome, ProcessRequest,
     WorkspaceProcessRequest,
 };
+pub use registry::{PullLimits, Reference, Registries, RegistryPolicy, pull_layout};
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
+pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
+pub use volumes::{VolumeLease, VolumeLimits, VolumeManifest, VolumeStore};
 
 #[cfg(test)]
 #[path = "../tests/unit/resources.rs"]

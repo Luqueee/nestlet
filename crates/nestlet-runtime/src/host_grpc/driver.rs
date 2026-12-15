@@ -14,7 +14,7 @@ use super::wire::{self, FailureKind};
 const START_ACK_TIMEOUT: Duration = Duration::from_secs(30);
 const OBSERVATION_INTERVAL: Duration = Duration::from_millis(100);
 
-pub(super) struct RuntimeDriver(pub(super) Host);
+pub(super) struct RuntimeDriver(pub(super) std::sync::Arc<Host>);
 
 impl Driver for RuntimeDriver {
     fn attach(
@@ -45,6 +45,7 @@ impl Driver for RuntimeDriver {
                 StartOptions {
                     network: network.then(|| NetworkConfig {
                         forwards: Vec::new(),
+                        ..Default::default()
                     }),
                     proxy: None,
                 },
@@ -102,6 +103,7 @@ impl Driver for RuntimeDriver {
                         request.guest_tcp_port as u16,
                     ),
                 }],
+                ..Default::default()
             }),
             proxy: None,
         };

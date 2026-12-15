@@ -87,6 +87,12 @@ fn mount_workspace() -> io::Result<()> {
     Ok(())
 }
 
+/// The root of the prepared workspace, mounting it first when needed.
+pub(crate) fn mounted_root() -> io::Result<CString> {
+    mount_workspace()?;
+    Ok(CString::new(ROOT).unwrap())
+}
+
 pub(crate) fn dns_resolver(
     request: &v3::ConfigureNetworkRequest,
 ) -> io::Result<std::net::Ipv4Addr> {

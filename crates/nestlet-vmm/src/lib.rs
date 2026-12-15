@@ -10,6 +10,7 @@ use std::time::Duration;
 mod diagnostics;
 pub mod macos_bundle;
 pub mod qemu;
+pub mod tap;
 mod tool;
 pub mod vz;
 
@@ -106,6 +107,8 @@ pub struct Capabilities<'a> {
     /// `None` for a backend whose guests have no kernel command line.
     pub console: Option<&'static str>,
     pub user_network: Option<UserNetwork>,
+    /// Whether the backend can attach a guest NIC to an existing host bridge.
+    pub bridge_network: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -119,6 +122,51 @@ pub struct UserNetwork {
 pub struct NetworkConfig {
     /// Fixed TCP forwards owned by the instance.
     pub forwards: Vec<TcpForward>,
+    /// Attach to an existing host bridge instead of user-mode networking.
+    /// Mutually exclusive with `forwards`; the guest owns its address.
+    pub bridge: Option<BridgeAttachment>,
+}
+
+/// A NIC on an existing host bridge with its own MAC address. Each launch creates a TAP of
+/// its own on the bridge with `tap_source` and keeps it only as long as that VM lives.
+#[derive(Clone, Debug)]
+pub struct BridgeAttachment {
+    /// Existing Linux bridge interface name.
+    pub bridge: String,
+    /// Guest MAC address; every launch of the machine reuses it.
+    pub mac: [u8; 6],
+    pub tap_source: tap::TapSource,
+}
+
+impl BridgeAttachment {
+    /// A fresh locally administered unicast MAC for `bridge`.
+    pub fn new(bridge: impl Into<String>) -> io::Result<Self> {
+        use std::io::Read;
+        let mut mac = [0u8; 6];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut mac)?;
+        mac[0] = (mac[0] & 0xfc) | 0x02;
+        Ok(Self {
+            bridge: bridge.into(),
+            mac,
+            tap_source: tap::create,
+        })
+    }
+
+    /// Linux interface names are 1-15 bytes of non-space, non-slash, non-comma text.
+    pub fn is_valid_bridge_name(name: &str) -> bool {
+        (1..=15).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+    }
+
+    pub fn mac_string(&self) -> String {
+        let m = self.mac;
+        format!(
+            "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+            m[0], m[1], m[2], m[3], m[4], m[5]
+        )
+    }
 }
 
 /// A host-loopback TCP listener and its guest destination.
@@ -137,12 +185,15 @@ pub struct MachineSpec<'a> {
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+    /// Start paused, waiting for [`Machine::load_memory`], instead of booting the guest.
+    pub restore: bool,
 }
 
 /// How a machine starts, one description per guest kind.
 pub enum Boot<'a> {
     Direct(DirectBoot<'a>),
     MacOs(MacOsBoot<'a>),
+    SystemDisk(SystemDiskBoot<'a>),
 }
 
 impl Boot<'_> {
@@ -150,6 +201,7 @@ impl Boot<'_> {
         match self {
             Boot::Direct(_) => BootKind::Direct,
             Boot::MacOs(_) => BootKind::MacOs,
+            Boot::SystemDisk(_) => BootKind::SystemDisk,
         }
     }
 }
@@ -160,6 +212,8 @@ pub enum BootKind {
     Direct,
     /// A macOS guest started from its installed disk and platform files.
     MacOs,
+    /// A bootable Linux system disk started by firmware; the guest runs its own kernel.
+    SystemDisk,
 }
 
 impl fmt::Display for BootKind {
@@ -167,10 +221,26 @@ impl fmt::Display for BootKind {
         f.write_str(match self {
             BootKind::Direct => "direct Linux boot",
             BootKind::MacOs => "macOS bundle boot",
+            BootKind::SystemDisk => "system disk boot",
         })
     }
 }
 
+/// UEFI firmware files of one system disk instance. The root entry of
+/// [`MachineSpec::disks`] is the bootable disk.
+pub struct SystemDiskBoot<'a> {
+    /// Read-only firmware code.
+    pub code: &'a Path,
+    /// Private writable copy of the firmware variable store.
+    pub vars: &'a Path,
+}
+/// Host UEFI firmware for system disk guests.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Firmware {
+    pub code: PathBuf,
+    /// Pristine variable store; each instance boots from its own copy.
+    pub vars_template: PathBuf,
+}
 pub struct DirectBoot<'a> {
     pub kernel: &'a Path,
     pub initramfs: &'a Path,
@@ -204,6 +274,9 @@ pub enum DiskRole {
     Root,
     Workspace,
     Input,
+    /// A durable data volume. The guest finds it at `/dev/disk/by-id/virtio-nstvol<N>`, where
+    /// N counts the volumes in attachment order from zero.
+    Volume,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -243,6 +316,30 @@ pub trait Backend: Debug + Send + Sync {
     fn name(&self) -> &str;
     fn capabilities(&self) -> Capabilities<'_>;
     fn disks(&self) -> &dyn DiskStore;
+    /// Firmware of a backend that boots system disks.
+    fn firmware(&self) -> Option<&Firmware> {
+        None
+    }
+    /// Check that `disk` and its whole backing chain are local qcow2 files inside the
+    /// authorized `root`, bounded in depth and free of external data files, then return
+    /// its canonical path. Nothing is created or modified.
+    fn verify_system_disk(
+        &self,
+        disk: &Path,
+        _root: &Path,
+        _timeout: Duration,
+    ) -> Result<PathBuf, ImageError> {
+        Err(ImageError {
+            stage: "verify system disk",
+            path: disk.to_owned(),
+            source: io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this backend does not boot system disks",
+            ),
+            child: None,
+            cleanup: None,
+        })
+    }
     /// The bundle directory of a backend that runs macOS guests.
     fn macos_bundle(&self) -> Option<&Path> {
         None
@@ -265,6 +362,24 @@ pub trait Backend: Debug + Send + Sync {
             cleanup: None,
         })
     }
+    /// Whether a running system machine can freeze its disk view and keep running on a new
+    /// overlay (see [`Machine::capture_disk`]). Independent of memory checkpoints.
+    fn live_disk_capture(&self) -> bool {
+        false
+    }
+    /// Whether a running system machine can save its memory and be restored from it. Needs
+    /// [`Self::live_disk_capture`] for the disk half of a checkpoint.
+    fn memory_checkpoint(&self) -> bool {
+        false
+    }
+    /// Facts a saved memory image depends on, as sorted `(property, value)` pairs. A restore
+    /// is only attempted when every pair equals the one recorded at capture.
+    fn checkpoint_compatibility(&self) -> io::Result<Vec<(String, String)>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this backend has no memory checkpoints",
+        ))
+    }
     /// Launch with prevalidated options. The guest control stream connects to the supplied socket.
     fn launch(&self, spec: &MachineSpec<'_>, control_socket: &Path)
     -> io::Result<Box<dyn Machine>>;
@@ -277,6 +392,40 @@ pub trait Machine: Debug + Send {
     fn terminate(&mut self) -> io::Result<()>;
     fn diagnostics(&self, exited: bool) -> String;
     fn guest_network_failed(&self) -> bool;
+    /// Make the running machine continue on `new_top`, an existing qcow2 overlay whose
+    /// backing file is the frozen view of the current top of the root disk, and freeze that
+    /// current top. Atomic for the guest. Only for backends reporting `live_disk_capture`.
+    fn capture_disk(&mut self, _new_top: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this machine cannot capture its disk while running",
+        ))
+    }
+    /// Stop the guest's CPUs without ending the machine.
+    fn pause(&mut self, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// Let a paused machine run again, including after [`Self::save_memory`].
+    fn resume(&mut self, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// Write the machine's memory and device state to `file` and wait until it is complete.
+    /// The machine is left paused; call [`Self::resume`] to continue it.
+    fn save_memory(&mut self, _file: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+    /// For a machine launched with `restore`: load `file` and wait until the state is in
+    /// place. The machine is left paused; call [`Self::resume`] to run it.
+    fn load_memory(&mut self, _file: &Path, _timeout: Duration) -> io::Result<()> {
+        Err(unsupported_checkpoint())
+    }
+}
+
+fn unsupported_checkpoint() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this machine has no memory checkpoints",
+    )
 }
 
 pub trait DiskStore {

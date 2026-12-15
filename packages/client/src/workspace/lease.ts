@@ -1,7 +1,7 @@
 import { Effect, Fiber, Result } from 'effect';
-import type { HostConnection } from '../rpc/connection.js';
-import type { WorkspaceLease, WorkspaceStatus } from '../model.js';
-import { callEffect, cleanup, delay, intervalMs, run } from './operations.js';
+import type { HostConnection } from '../rpc/connection';
+import type { WorkspaceLease, WorkspaceStatus } from '../model/core';
+import { callEffect, cleanup, delay, intervalMs, run } from './operations';
 
 const readyMs = 30_000;
 

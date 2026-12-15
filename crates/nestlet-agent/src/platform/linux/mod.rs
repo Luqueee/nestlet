@@ -6,6 +6,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 mod exec_observer;
+pub(crate) mod files;
+pub(crate) mod network;
 pub(crate) mod process;
 pub(crate) mod workspace;
 
@@ -160,5 +162,8 @@ pub(crate) fn capabilities() -> Vec<i32> {
         Capability::Foreground as i32,
         Capability::GuestStatistics as i32,
         Capability::WorkspaceDns as i32,
+        Capability::ResumableSession as i32,
+        Capability::Files as i32,
+        Capability::LanNetwork as i32,
     ]
 }

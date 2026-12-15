@@ -1,0 +1,797 @@
+//! A local catalog of verified OCI images.
+//!
+//! Layout under `<store>/images`: `layouts/<hex>/` (an OCI layout directory), `layouts/<hex>.json`
+//! (written last, so a manifest means the image is published), `tags.json` (tag to digest),
+//! `pins/<hex>` (lock files held by users of an image), `tmp/` (staging) and `.lock`, which
+//! serializes changes. An image is named by the digest of its manifest; a tag is a mutable
+//! pointer to one. Content is verified before it is published and never changes afterwards.
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Component, Path, PathBuf};
+
+use nestlet_images::{
+    GuestArch, LayerInfo, MaterializeLimits, OciError, OciLimits, describe_oci_layout,
+    scan_oci_layers,
+};
+use rustix::fs::{FlockOperation, flock};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug)]
+pub struct ImageLimits {
+    /// Largest archive `load` accepts.
+    pub max_archive_bytes: u64,
+    /// Most entries in one archive.
+    pub max_archive_entries: u64,
+}
+
+impl Default for ImageLimits {
+    fn default() -> Self {
+        Self {
+            max_archive_bytes: 16 << 30,
+            max_archive_entries: 100_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ImageInfo {
+    /// `sha256:<hex>` of the manifest.
+    pub digest: String,
+    pub tags: Vec<String>,
+    pub size_bytes: u64,
+    /// Zero when the config records no creation time.
+    pub created_unix_ms: i64,
+    pub os: String,
+    pub architecture: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImageDetail {
+    pub info: ImageInfo,
+    pub layers: Vec<LayerInfo>,
+    pub config_json: String,
+}
+
+#[derive(Debug, Default, Eq, PartialEq)]
+pub struct Pruned {
+    pub removed: Vec<String>,
+    pub reclaimed_bytes: u64,
+}
+
+/// Keeps an image from being removed or pruned while it is alive.
+#[derive(Debug)]
+pub struct ImagePin {
+    digest: String,
+    layout: PathBuf,
+    _lock: File,
+}
+
+impl ImagePin {
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    /// The OCI layout directory.
+    pub fn layout(&self) -> &Path {
+        &self.layout
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Meta {
+    digest: String,
+    size_bytes: u64,
+    created_unix_ms: i64,
+    os: String,
+    architecture: String,
+    layers: Vec<MetaLayer>,
+    config_json: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MetaLayer {
+    digest: String,
+    size: u64,
+    media_type: String,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Tags {
+    tags: BTreeMap<String, String>,
+}
+
+#[derive(Debug)]
+pub struct ImageCatalog {
+    root: PathBuf,
+    host_id: String,
+    limits: ImageLimits,
+}
+
+fn invalid(text: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, text.into())
+}
+
+fn not_found(reference: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no image {reference}"))
+}
+
+fn verification(error: OciError) -> io::Error {
+    invalid(format!("image verification failed: {error}"))
+}
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+}
+
+fn hex_of(digest: &str) -> Option<&str> {
+    let hex = digest.strip_prefix("sha256:")?;
+    (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(hex)
+}
+
+/// `name` or `name:tag` to its normalized `name:tag`. A digest is not a tag.
+pub fn normalize_tag(tag: &str) -> io::Result<String> {
+    // The version follows the last `:` after the last `/`, so a registry port stays in the name.
+    let last = tag.rfind('/').map_or(0, |i| i + 1);
+    let (name, version) = match tag[last..].find(':') {
+        Some(i) => (&tag[..last + i], &tag[last + i + 1..]),
+        None => (tag, "latest"),
+    };
+    let first = name.split('/').next().unwrap_or_default();
+    // Only the first path segment may carry a `:port`.
+    let port_ok = first.split_once(':').is_none_or(|(_, port)| {
+        name.contains('/') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+    });
+    let name_ok = (1..=128).contains(&name.len())
+        && port_ok
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name.bytes().enumerate().all(|(i, b)| {
+            matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/')
+                || (b == b':' && i < first.len())
+        })
+        && !name.contains("//")
+        && !name.ends_with('/');
+    let version_ok = (1..=128).contains(&version.len())
+        && version.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && version
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    if !name_ok || !version_ok || name == "sha256" {
+        return Err(invalid(format!("invalid image tag {tag:?}")));
+    }
+    Ok(format!("{name}:{version}"))
+}
+
+/// Seconds since the epoch of an RFC 3339 UTC or offset timestamp, in milliseconds.
+fn unix_ms(text: &str) -> Option<i64> {
+    let (date, rest) = text.split_once('T')?;
+    let mut d = date.split('-');
+    let (y, m, day): (i64, i64, i64) = (
+        d.next()?.parse().ok()?,
+        d.next()?.parse().ok()?,
+        d.next()?.parse().ok()?,
+    );
+    let split = rest.find(['Z', '+', '-'])?;
+    let (clock, zone) = rest.split_at(split);
+    let mut c = clock.split(':');
+    let (h, mi): (i64, i64) = (c.next()?.parse().ok()?, c.next()?.parse().ok()?);
+    let seconds: f64 = c.next()?.parse().ok()?;
+    let offset = match zone {
+        "Z" => 0,
+        zone => {
+            let sign = if zone.starts_with('-') { -1 } else { 1 };
+            let (oh, om) = zone[1..].split_once(':')?;
+            sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
+        }
+    };
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some(((days * 86_400 + h * 3600 + mi * 60 - offset) as f64 * 1000.0 + seconds * 1000.0) as i64)
+}
+
+fn dir_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_dir() => dir_size(&entry.path()),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+impl ImageCatalog {
+    /// Open or create the catalog under a system disk store root, sweeping staging left by an
+    /// import that did not finish.
+    pub fn open(store_root: &Path, limits: ImageLimits) -> io::Result<Self> {
+        let root = store_root.join("images");
+        for sub in ["layouts", "pins", "tmp"] {
+            private_dir(&root.join(sub))?;
+        }
+        let root = fs::canonicalize(root)?;
+        let host_id = match fs::read_to_string(root.join("host-id")) {
+            Ok(id) if id.len() == 32 => id,
+            _ => {
+                let mut bytes = [0u8; 16];
+                File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+                let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+                fs::write(root.join("host-id"), &id)?;
+                id
+            }
+        };
+        let catalog = Self {
+            root,
+            host_id,
+            limits,
+        };
+        let _guard = catalog.guard()?;
+        for entry in fs::read_dir(catalog.root.join("tmp"))? {
+            let path = entry?.path();
+            if path.is_dir() {
+                fs::remove_dir_all(path)?;
+            } else {
+                fs::remove_file(path)?;
+            }
+        }
+        Ok(catalog)
+    }
+
+    pub fn host_id(&self) -> &str {
+        &self.host_id
+    }
+
+    pub fn limits(&self) -> ImageLimits {
+        self.limits
+    }
+
+    /// A private directory for staging an archive, inside the catalog.
+    pub fn staging_file(&self) -> io::Result<PathBuf> {
+        let mut bytes = [0u8; 8];
+        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        Ok(self.root.join("tmp").join(format!("upload-{name}.tar")))
+    }
+
+    fn guard(&self) -> io::Result<File> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.root.join(".lock"))?;
+        flock(&file, FlockOperation::LockExclusive)?;
+        Ok(file)
+    }
+
+    fn layout(&self, hex: &str) -> PathBuf {
+        self.root.join("layouts").join(hex)
+    }
+
+    fn meta_path(&self, hex: &str) -> PathBuf {
+        self.root.join("layouts").join(format!("{hex}.json"))
+    }
+
+    fn tags(&self) -> io::Result<Tags> {
+        match fs::read(self.root.join("tags.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("tags.json: {e}"))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Tags::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn save_tags(&self, tags: &Tags) -> io::Result<()> {
+        let path = self.root.join("tags.json");
+        let temporary = self.root.join("tmp").join("tags.json");
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&temporary)?;
+        file.write_all(&serde_json::to_vec_pretty(tags).map_err(io::Error::other)?)?;
+        file.sync_all()?;
+        fs::rename(temporary, path)
+    }
+
+    fn meta(&self, hex: &str) -> io::Result<Meta> {
+        let bytes = fs::read(self.meta_path(hex))?;
+        serde_json::from_slice(&bytes)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("image {hex}: {e}")))
+    }
+
+    fn info(&self, meta: &Meta, tags: &Tags) -> ImageInfo {
+        ImageInfo {
+            digest: meta.digest.clone(),
+            tags: tags
+                .tags
+                .iter()
+                .filter(|(_, digest)| **digest == meta.digest)
+                .map(|(tag, _)| tag.clone())
+                .collect(),
+            size_bytes: meta.size_bytes,
+            created_unix_ms: meta.created_unix_ms,
+            os: meta.os.clone(),
+            architecture: meta.architecture.clone(),
+        }
+    }
+
+    /// The hex of the digest a reference names: a digest as typed or the target of a tag.
+    fn resolve(&self, reference: &str, tags: &Tags) -> io::Result<String> {
+        let hex = if reference.starts_with("sha256:") {
+            hex_of(reference)
+                .ok_or_else(|| invalid(format!("invalid image digest {reference:?}")))?
+                .to_owned()
+        } else {
+            let tag = normalize_tag(reference)?;
+            let digest = tags.tags.get(&tag).ok_or_else(|| not_found(reference))?;
+            hex_of(digest)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "corrupt tag"))?
+                .to_owned()
+        };
+        if self.meta_path(&hex).is_file() {
+            Ok(hex)
+        } else {
+            Err(not_found(reference))
+        }
+    }
+
+    /// Unpack an OCI layout archive into `staging`, which must not exist.
+    fn unpack(&self, archive: &Path, staging: &Path) -> io::Result<()> {
+        let file = File::open(archive)?;
+        if file.metadata()?.len() > self.limits.max_archive_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "the archive is larger than the host accepts",
+            ));
+        }
+        private_dir(staging)?;
+        let mut seen = HashSet::new();
+        let (mut entries, mut bytes) = (0u64, 0u64);
+        for entry in tar::Archive::new(file).entries()? {
+            let mut entry = entry?;
+            entries += 1;
+            bytes += entry.header().size()?;
+            if entries > self.limits.max_archive_entries || bytes > self.limits.max_archive_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "the archive has too many or too large entries",
+                ));
+            }
+            let mut relative = PathBuf::new();
+            for component in entry.path()?.components() {
+                match component {
+                    Component::Normal(part) => relative.push(part),
+                    Component::CurDir => {}
+                    _ => return Err(invalid("an archive path is absolute or has `..`")),
+                }
+            }
+            let owned: Vec<String> = relative
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect();
+            let parts: Vec<&str> = owned.iter().map(String::as_str).collect();
+            let shape = match (entry.header().entry_type(), parts.as_slice()) {
+                (tar::EntryType::Directory, []) => continue,
+                (tar::EntryType::Directory, ["blobs"] | ["blobs", "sha256"]) => true,
+                (tar::EntryType::Regular, ["oci-layout" | "index.json"]) => false,
+                (tar::EntryType::Regular, ["blobs", "sha256", name])
+                    if hex_of(&format!("sha256:{name}")).is_some() =>
+                {
+                    false
+                }
+                _ => {
+                    return Err(invalid(format!(
+                        "{} is not part of an OCI layout archive",
+                        relative.display()
+                    )));
+                }
+            };
+            if !seen.insert(relative.clone()) {
+                return Err(invalid(format!("{} appears twice", relative.display())));
+            }
+            let target = staging.join(&relative);
+            if shape {
+                private_dir(&target)?;
+            } else {
+                if let Some(parent) = target.parent() {
+                    private_dir(parent)?;
+                }
+                let mut out = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&target)?;
+                io::copy(&mut entry, &mut out)?;
+                out.sync_all()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Verify `archive` (an OCI layout tar) and add it to the catalog, tagging it when `tag` is
+    /// given. Nothing is added unless every digest, size and layer entry checks out.
+    pub fn load(&self, archive: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+        let tag = tag.map(normalize_tag).transpose()?;
+        let staging = self.staging_file()?.with_extension("layout");
+        let result = self.load_staged(archive, &staging, tag.as_deref());
+        let _ = fs::remove_dir_all(&staging);
+        result
+    }
+
+    fn load_staged(
+        &self,
+        archive: &Path,
+        staging: &Path,
+        tag: Option<&str>,
+    ) -> io::Result<ImageInfo> {
+        self.unpack(archive, staging)?;
+        self.publish(staging, tag)
+    }
+
+    /// A fresh path under the catalog's private staging area, not yet created, for a layout
+    /// a caller assembles itself (a pull) before `import_layout`.
+    pub fn staging_layout(&self) -> io::Result<PathBuf> {
+        Ok(self.staging_file()?.with_extension("layout"))
+    }
+
+    /// Verify an OCI layout directory the caller assembled under `staging_layout` and add it
+    /// like `load` does. The staging directory is removed whatever the outcome.
+    pub fn import_layout(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+        let result = tag
+            .map(normalize_tag)
+            .transpose()
+            .and_then(|tag| self.publish(staging, tag.as_deref()));
+        let _ = fs::remove_dir_all(staging);
+        result
+    }
+
+    fn publish(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+        let arch = GuestArch::native();
+        let described =
+            describe_oci_layout(staging, arch, OciLimits::default()).map_err(verification)?;
+        scan_oci_layers(
+            staging,
+            arch,
+            OciLimits::default(),
+            MaterializeLimits::default(),
+        )
+        .map_err(verification)?;
+        let hex = hex_of(&described.manifest_digest)
+            .ok_or_else(|| invalid("the manifest digest is malformed"))?
+            .to_owned();
+        let _guard = self.guard()?;
+        if !self.meta_path(&hex).is_file() {
+            let published = self.layout(&hex);
+            // A layout without metadata is left over from a crash after the rename.
+            let _ = fs::remove_dir_all(&published);
+            fs::rename(staging, &published)?;
+            let field = |name: &str| {
+                described.config[name]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
+            };
+            let meta = Meta {
+                digest: described.manifest_digest.clone(),
+                size_bytes: described.config_size
+                    + described.layers.iter().map(|l| l.size).sum::<u64>(),
+                created_unix_ms: described.config["created"]
+                    .as_str()
+                    .and_then(unix_ms)
+                    .unwrap_or(0),
+                os: field("os"),
+                architecture: field("architecture"),
+                layers: described
+                    .layers
+                    .iter()
+                    .map(|l| MetaLayer {
+                        digest: l.digest.clone(),
+                        size: l.size,
+                        media_type: l.media_type.clone(),
+                    })
+                    .collect(),
+                config_json: described.config.to_string(),
+            };
+            let written = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(self.meta_path(&hex))
+                .and_then(|mut file| {
+                    file.write_all(&serde_json::to_vec_pretty(&meta).map_err(io::Error::other)?)?;
+                    file.sync_all()
+                });
+            if let Err(error) = written {
+                let _ = fs::remove_file(self.meta_path(&hex));
+                let _ = fs::remove_dir_all(&published);
+                return Err(error);
+            }
+        }
+        let mut tags = self.tags()?;
+        if let Some(tag) = tag {
+            tags.tags.insert(tag.to_owned(), described.manifest_digest);
+            self.save_tags(&tags)?;
+        }
+        Ok(self.info(&self.meta(&hex)?, &tags))
+    }
+
+    /// Publishes `layer` (an uncompressed tar of changes) on top of the image `source` as a
+    /// new image, tagged with `tag`. Nothing is added unless the result verifies like any
+    /// other image; the source and its tags are untouched. `created` is an RFC 3339 time.
+    pub fn commit_layer(
+        &self,
+        source: &str,
+        layer: &Path,
+        tag: &str,
+        created: &str,
+    ) -> io::Result<ImageInfo> {
+        let tag = normalize_tag(tag)?;
+        let pin = self.pin(source)?;
+        let from = pin.layout();
+        let described = describe_oci_layout(from, GuestArch::native(), OciLimits::default())
+            .map_err(verification)?;
+        let blob = |root: &Path, digest: &str| -> io::Result<PathBuf> {
+            let hex =
+                hex_of(digest).ok_or_else(|| invalid("a digest in the image is malformed"))?;
+            Ok(root.join("blobs/sha256").join(hex))
+        };
+        let read_json = |digest: &str| -> io::Result<serde_json::Value> {
+            serde_json::from_slice(&fs::read(blob(from, digest)?)?)
+                .map_err(|error| invalid(format!("image metadata: {error}")))
+        };
+        let mut manifest = read_json(&described.manifest_digest)?;
+        let config_digest = manifest["config"]["digest"]
+            .as_str()
+            .ok_or_else(|| invalid("the image manifest has no config"))?
+            .to_owned();
+        let mut config = read_json(&config_digest)?;
+
+        let staging = self.staging_layout()?;
+        let built = (|| -> io::Result<()> {
+            fs::create_dir_all(staging.join("blobs/sha256"))?;
+            let put = |digest: &str, from_file: &Path| -> io::Result<()> {
+                let to = blob(&staging, digest)?;
+                if to.exists() {
+                    return Ok(());
+                }
+                fs::hard_link(from_file, &to).or_else(|_| fs::copy(from_file, &to).map(|_| ()))
+            };
+            for l in &described.layers {
+                put(&l.digest, &blob(from, &l.digest)?)?;
+            }
+            // The layer is hashed once: its digest is the blob name and the new diff ID.
+            let (layer_digest, layer_size) = {
+                use sha2::{Digest, Sha256};
+                let mut file = File::open(layer)?;
+                let mut hash = Sha256::new();
+                let size = io::copy(&mut file, &mut hash)?;
+                (format!("sha256:{:x}", hash.finalize()), size)
+            };
+            put(&layer_digest, layer)?;
+            let rootfs = config["rootfs"]["diff_ids"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("the image config has no diff IDs"))?;
+            rootfs.push(layer_digest.clone().into());
+            if let Some(history) = config["history"].as_array_mut() {
+                history.push(serde_json::json!({
+                    "created": created,
+                    "created_by": "nestlet commit",
+                }));
+            }
+            config["created"] = created.into();
+            let write_blob = |value: &serde_json::Value| -> io::Result<(String, u64)> {
+                use sha2::{Digest, Sha256};
+                let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+                let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+                fs::write(blob(&staging, &digest)?, &bytes)?;
+                Ok((digest, bytes.len() as u64))
+            };
+            let (new_config, config_size) = write_blob(&config)?;
+            manifest["config"]["digest"] = new_config.into();
+            manifest["config"]["size"] = config_size.into();
+            manifest["layers"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("the image manifest has no layers"))?
+                .push(serde_json::json!({
+                    "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                    "digest": layer_digest,
+                    "size": layer_size,
+                }));
+            let (new_manifest, manifest_size) = write_blob(&manifest)?;
+            fs::write(
+                staging.join("oci-layout"),
+                br#"{"imageLayoutVersion":"1.0.0"}"#,
+            )?;
+            fs::write(
+                staging.join("index.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schemaVersion": 2,
+                    "manifests": [{
+                        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                        "digest": new_manifest,
+                        "size": manifest_size,
+                    }],
+                }))
+                .map_err(io::Error::other)?,
+            )
+        })();
+        match built {
+            Ok(()) => self.import_layout(&staging, Some(&tag)),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn list(&self) -> io::Result<Vec<ImageInfo>> {
+        let tags = self.tags()?;
+        let mut images = Vec::new();
+        for entry in fs::read_dir(self.root.join("layouts"))? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            if let Some(hex) = name.strip_suffix(".json") {
+                images.push(self.info(&self.meta(hex)?, &tags));
+            }
+        }
+        images.sort_by(|a, b| a.digest.cmp(&b.digest));
+        Ok(images)
+    }
+
+    pub fn inspect(&self, reference: &str) -> io::Result<ImageDetail> {
+        let tags = self.tags()?;
+        let meta = self.meta(&self.resolve(reference, &tags)?)?;
+        Ok(ImageDetail {
+            info: self.info(&meta, &tags),
+            layers: meta
+                .layers
+                .iter()
+                .map(|l| LayerInfo {
+                    digest: l.digest.clone(),
+                    size: l.size,
+                    media_type: l.media_type.clone(),
+                })
+                .collect(),
+            config_json: meta.config_json,
+        })
+    }
+
+    pub fn tag(&self, reference: &str, tag: &str) -> io::Result<ImageInfo> {
+        let tag = normalize_tag(tag)?;
+        let _guard = self.guard()?;
+        let mut tags = self.tags()?;
+        let hex = self.resolve(reference, &tags)?;
+        let meta = self.meta(&hex)?;
+        tags.tags.insert(tag, meta.digest.clone());
+        self.save_tags(&tags)?;
+        Ok(self.info(&meta, &tags))
+    }
+
+    /// Take a shared hold on an image for a machine; removal and pruning respect it.
+    pub fn pin(&self, reference: &str) -> io::Result<ImagePin> {
+        let tags = self.tags()?;
+        let hex = self.resolve(reference, &tags)?;
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.root.join("pins").join(&hex))?;
+        flock(&lock, FlockOperation::LockShared)?;
+        Ok(ImagePin {
+            digest: format!("sha256:{hex}"),
+            layout: self.layout(&hex),
+            _lock: lock,
+        })
+    }
+
+    /// Whether anything holds the image. Takes the lock only to find out.
+    fn pinned(&self, hex: &str) -> io::Result<bool> {
+        let path = self.root.join("pins").join(hex);
+        let Ok(file) = File::open(&path) else {
+            return Ok(false);
+        };
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(false),
+            Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn delete(&self, hex: &str) -> io::Result<u64> {
+        let layout = self.layout(hex);
+        let freed = dir_size(&layout);
+        fs::remove_file(self.meta_path(hex))?;
+        fs::remove_dir_all(layout)?;
+        let _ = fs::remove_file(self.root.join("pins").join(hex));
+        Ok(freed)
+    }
+
+    /// A tag reference removes the tag only. A digest reference deletes the image and its tags
+    /// unless it is pinned. Returns the image as it was and whether its content is gone.
+    pub fn remove(&self, reference: &str) -> io::Result<(ImageInfo, bool)> {
+        let _guard = self.guard()?;
+        let mut tags = self.tags()?;
+        let hex = self.resolve(reference, &tags)?;
+        let info = self.info(&self.meta(&hex)?, &tags);
+        if reference.starts_with("sha256:") {
+            if self.pinned(&hex)? {
+                return Err(io::Error::new(
+                    io::ErrorKind::ResourceBusy,
+                    format!("image in use: {reference}"),
+                ));
+            }
+            tags.tags.retain(|_, digest| *digest != info.digest);
+            self.save_tags(&tags)?;
+            self.delete(&hex)?;
+            Ok((info, true))
+        } else {
+            tags.tags.remove(&normalize_tag(reference)?);
+            self.save_tags(&tags)?;
+            Ok((info, false))
+        }
+    }
+
+    /// Delete untagged images nothing holds.
+    pub fn prune(&self) -> io::Result<Pruned> {
+        let _guard = self.guard()?;
+        let mut pruned = Pruned::default();
+        for info in self.list()? {
+            let hex = hex_of(&info.digest).expect("published digests are valid");
+            if info.tags.is_empty() && !self.pinned(hex)? {
+                pruned.reclaimed_bytes += self.delete(hex)?;
+                pruned.removed.push(info.digest);
+            }
+        }
+        Ok(pruned)
+    }
+
+    /// Write the image as an OCI layout tar that `load` accepts, byte for byte reproducible.
+    pub fn save(&self, reference: &str, out: impl Write) -> io::Result<()> {
+        let tags = self.tags()?;
+        let hex = self.resolve(reference, &tags)?;
+        // Hold the image so a concurrent removal cannot take it mid-stream.
+        let _pin = self.pin(&format!("sha256:{hex}"))?;
+        let layout = self.layout(&hex);
+        let mut builder = tar::Builder::new(out);
+        let mut names = vec![PathBuf::from("oci-layout"), PathBuf::from("index.json")];
+        let mut blobs: Vec<_> = fs::read_dir(layout.join("blobs/sha256"))?
+            .map(|e| e.map(|e| e.file_name()))
+            .collect::<io::Result<_>>()?;
+        blobs.sort();
+        for dir in ["blobs", "blobs/sha256"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Directory);
+            header.set_mode(0o755);
+            header.set_size(0);
+            header.set_mtime(0);
+            builder.append_data(&mut header, format!("{dir}/"), io::empty())?;
+        }
+        names.extend(blobs.into_iter().map(|n| Path::new("blobs/sha256").join(n)));
+        for name in names {
+            let mut file = File::open(layout.join(&name))?;
+            let mut header = tar::Header::new_gnu();
+            header.set_entry_type(tar::EntryType::Regular);
+            header.set_mode(0o644);
+            header.set_size(file.metadata()?.len());
+            header.set_mtime(0);
+            builder.append_data(&mut header, &name, &mut file)?;
+        }
+        builder.into_inner()?.flush()
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/images.rs"]
+pub(crate) mod tests;

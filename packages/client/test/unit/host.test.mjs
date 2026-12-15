@@ -5,16 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials, status } from '@grpc/grpc-js';
-import { hostConnector } from '../dist/host/index.js';
-import { writeConfig } from '../dist/host/startup.js';
-import { validate } from '../dist/host/config.js';
-import { HostRpcError } from '../dist/rpc/connection.js';
+import { hostConnector } from '../../dist/host/index.js';
+import { writeConfig } from '../../dist/host/startup.js';
+import { validate } from '../../dist/host/config.js';
+import { HostRpcError } from '../../dist/rpc/connection.js';
 import {
   FailureKind,
   WorkspaceRefSchema,
   WorkspaceState,
   WorkspaceStatusSchema,
-} from '../dist/generated/workspaces_pb.js';
+} from '../../dist/generated/workspaces_pb.js';
 
 await test('writes the explicit backend and rejects missing or unknown kinds', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-config-'));
@@ -59,7 +59,7 @@ const macArm64 = { platform: 'darwin', arch: 'arm64', kvm: '/nonexistent/kvm' };
 
 /**
  * A host description whose paths all exist, with the given backend.
- * @param {import('../dist/model.js').HostBackend} backend
+ * @param {import('../../dist/model/core.js').HostBackend} backend
  */
 async function hostWith(backend) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-backend-'));
@@ -181,7 +181,7 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
   );
 });
 
-/** @type {import('@grpc/grpc-js').MethodDefinition<import('../dist/generated/workspaces_pb.js').WorkspaceRef, import('../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
 const inspect = {
   path: '/nestlet.host.v1.Workspaces/Inspect',
   requestStream: false,
@@ -191,7 +191,7 @@ const inspect = {
   responseSerialize: (value) => Buffer.from(toBinary(WorkspaceStatusSchema, value)),
   responseDeserialize: (value) => fromBinary(WorkspaceStatusSchema, value),
 };
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../dist/generated/workspaces_pb.js').WorkspaceRef, import('../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
 const inspectWorkspace = (call, callback) => {
   if (call.request.workspaceId === 'error')
     callback({ code: status.UNAVAILABLE, message: 'secret host detail' });

@@ -2,9 +2,9 @@ import type { ChildProcess } from 'node:child_process';
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HostRpcError, type HostConnection } from '../rpc/connection.js';
-import type { NestletClientOptions } from '../model.js';
-import { probeId } from '../rpc/channel.js';
+import { HostRpcError, type HostConnection } from '../rpc/connection';
+import type { NestletClientOptions } from '../model/core';
+import { probeId } from '../rpc/channel';
 
 export async function waitForHost(
   connection: HostConnection,
@@ -68,6 +68,25 @@ export async function writeConfig(
         ? { kind: backend.kind, helper: backend.helper }
         : { kind: backend.kind, qemu: backend.qemu, qemu_img: backend.qemuImg },
     images: host.images,
+    system: host.system && {
+      store: host.system.store,
+      firmware: {
+        code: host.system.firmware.code,
+        vars_template: host.system.firmware.varsTemplate,
+      },
+      bridges: host.system.bridges,
+      max_machines: host.system.maxMachines,
+      build: buildSection(host.system.build),
+      registries: host.system.registries?.map((registry) => ({
+        name: registry.name,
+        endpoint: registry.endpoint,
+        insecure_http: registry.insecureHttp,
+        ca_file: registry.caFile,
+        username: registry.username,
+        password_file: registry.passwordFile,
+        token_hosts: registry.tokenHosts,
+      })),
+    },
     lease_ms: 3000,
     max_records: 128,
     max_active: 16,
@@ -75,4 +94,20 @@ export async function writeConfig(
   if (Buffer.byteLength(data) > 65536) throw new Error('Nestlet host configuration is too large');
   await writeFile(config, data, { mode: 0o600, flag: 'wx' });
   return { config, socket };
+}
+
+type System = NonNullable<Extract<NestletClientOptions, { host: unknown }>['host']['system']>;
+
+function buildSection(build: System['build']): object | undefined {
+  return (
+    build && {
+      disk_id: build.diskId,
+      networks: build.networks,
+      cache_bytes: build.cacheBytes,
+      max_context_bytes: build.maxContextBytes,
+      output_bytes: build.outputBytes,
+      cpus: build.cpus,
+      memory_mib: build.memoryMib,
+    }
+  );
 }

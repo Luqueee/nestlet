@@ -48,6 +48,57 @@ fn backend_configuration_is_explicit_and_strict() {
 }
 
 #[test]
+fn the_system_section_is_optional_strict_and_qemu_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let base = serde_json::json!({
+        "socket": "/tmp/host.sock",
+        "assets": {
+            "kernel": "/kernel", "initramfs": "/initramfs",
+            "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
+        },
+        "backend": { "kind": "qemu" },
+        "images": { "image": "/image" },
+        "lease_ms": 3000, "max_records": 3, "max_active": 2,
+        "system": {
+            "store": "/store",
+            "firmware": { "code": "/code.fd", "vars_template": "/vars.fd" },
+            "bridges": ["br0"],
+            "max_machines": 4
+        }
+    });
+    let load = |value: &serde_json::Value| {
+        fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+        Config::load(&path)
+    };
+    assert!(load(&base).is_ok());
+    let mut without = base.clone();
+    without.as_object_mut().unwrap().remove("system");
+    assert!(load(&without).unwrap().system.is_none());
+    let edits: [(&str, serde_json::Value); 7] = [
+        ("store", "relative".into()),
+        ("max_machines", 0.into()),
+        ("max_machines", 65.into()),
+        ("bridges", serde_json::json!(["br0", "br0"])),
+        ("bridges", serde_json::json!(["not a bridge"])),
+        (
+            "firmware",
+            serde_json::json!({ "code": "/c", "vars_template": "v" }),
+        ),
+        ("extra", true.into()),
+    ];
+    for (field, value) in edits {
+        let mut config = base.clone();
+        config["system"][field] = value;
+        assert!(load(&config).is_err(), "accepted {field}");
+    }
+    let mut vz = base.clone();
+    vz["backend"] = serde_json::json!({ "kind": "vz", "helper": "/helper" });
+    let error = load(&vz).err().unwrap();
+    assert!(error.to_string().contains("qemu"), "{error}");
+}
+
+#[test]
 fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");

@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { managedClient } from '../dist/client/index.js';
-import { HostRpcError } from '../dist/rpc/connection.js';
+import { managedClient } from '../../dist/client/index.js';
+import { HostRpcError } from '../../dist/rpc/connection.js';
 
 const options = { imageId: 'image', argv: [], guestTcpPort: 80 };
 const running = { state: 'running', endpoint: { host: '127.0.0.1', port: 1234 } };
 const released = { state: 'released' };
-/** @returns {PromiseWithResolvers<import('../dist/rpc/connection.js').HostConnection>} */
+/** @returns {PromiseWithResolvers<import('../../dist/rpc/connection.js').HostConnection>} */
 function connectionGate() {
   return Promise.withResolvers();
 }
 
-/** @returns {PromiseWithResolvers<import('../dist/model.js').WorkspaceStatus>} */
+/** @returns {PromiseWithResolvers<import('../../dist/model/core.js').WorkspaceStatus>} */
 function statusGate() {
   return Promise.withResolvers();
 }

@@ -391,7 +391,7 @@ fn is_executable(m: &fs::Metadata) -> bool {
 }
 
 /// Use `given` when present, else the first executable `name` on `PATH`.
-fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
+pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);

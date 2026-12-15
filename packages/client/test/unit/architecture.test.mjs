@@ -3,9 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { validate } from '../scripts/architecture.mjs';
+import { validate } from '../../scripts/architecture.mjs';
 
-const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const client = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** @param {import('node:test').TestContext} t */
 function fixture(t) {

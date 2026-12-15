@@ -79,21 +79,35 @@ function checkGraph(root, files, policy, report) {
   cycles(graph, report);
 }
 
+/** The only package entry points, by subpath, with their built files. */
+const entries = new Map([
+  ['.', 'index'],
+  ['./machines', 'entry'],
+]);
+
 /** @param {string} root @param {(message: string) => void} report */
 function checkExports(root, report) {
   /** @type {unknown} */
   const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   const exports = isRecord(manifest) ? manifest.exports : undefined;
-  const entry = isRecord(exports) ? exports['.'] : undefined;
-  if (
-    !isRecord(exports) ||
-    Object.keys(exports).length !== 1 ||
-    !isRecord(entry) ||
-    entry.types !== './dist/index.d.ts' ||
-    entry.import !== './dist/index.js' ||
-    Object.keys(entry).some((key) => key !== 'types' && key !== 'import')
-  ) {
-    report('public-entry: package exports must expose only dist/index.js and dist/index.d.ts');
+  const ok =
+    isRecord(exports) &&
+    Object.keys(exports).every((subpath) => entries.has(subpath)) &&
+    isRecord(exports['.']) &&
+    [...entries].every(([subpath, name]) => {
+      const entry = exports?.[subpath];
+      return (
+        entry === undefined ||
+        (isRecord(entry) &&
+          entry.types === `./dist/${name}.d.ts` &&
+          entry.import === `./dist/${name}.js` &&
+          Object.keys(entry).every((key) => key === 'types' || key === 'import'))
+      );
+    });
+  if (!ok) {
+    report(
+      'public-entry: package exports must expose only dist/index.js and dist/entry.js with their declarations',
+    );
   }
 }
 
@@ -143,7 +157,7 @@ function checkPublicTypes(root, files, report) {
       if (specifier.startsWith('.')) {
         const target = path.resolve(
           path.dirname(file),
-          specifier.replace(/\.(?:mjs|cjs|js)$/, '.d.ts'),
+          `${specifier.replace(/\.(?:mjs|cjs|js)$/, '')}.d.ts`,
         );
         if (path.relative(outDir, target).startsWith('generated/'))
           report(`public-type: generated wire type reachable from ${path.relative(root, file)}`);
@@ -153,7 +167,10 @@ function checkPublicTypes(root, files, report) {
       }
     }
   }
-  visit(path.join(outDir, 'index.d.ts'));
+  for (const name of entries.values()) {
+    const declaration = path.join(outDir, `${name}.d.ts`);
+    if (output.has(declaration)) visit(declaration);
+  }
 }
 
 /** @param {string} [root] @returns {string[]} */

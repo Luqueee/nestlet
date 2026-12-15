@@ -1,7 +1,9 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
-import { HostRpcError, type HostConnection } from './connection.js';
-import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model.js';
+import { machinesApi } from './machines';
+import { createStreams } from './streams';
+import { HostRpcError, type HostConnection } from './connection';
+import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model/core';
 import {
   StartRequestSchema,
   WorkspaceRefSchema,
@@ -10,7 +12,7 @@ import {
   Workspaces,
   type WorkspaceRef,
   type WorkspaceStatus as WireStatus,
-} from '../generated/workspaces_pb.js';
+} from '../generated/workspaces_pb';
 
 export const probeId = '00000000-0000-4000-8000-000000000000';
 
@@ -91,7 +93,7 @@ function createRpc(client: Client) {
           (error: ServiceError | null, response?: Response) => {
             signal.removeEventListener('abort', abort);
             if (signal.aborted) reject(signal.reason);
-            else if (error) reject(new HostRpcError(error.code));
+            else if (error) reject(new HostRpcError(error.code, error.details));
             else if (response === undefined) reject(new Error('Invalid Nestlet RPC response'));
             else resolve(response);
           },
@@ -147,6 +149,7 @@ export function channel(socketPath: string): HostConnection {
   }
   return {
     socketPath,
+    machines: machinesApi(rpc, createStreams(client)),
     start: (id, options, signal) => start(rpc, id, options, signal),
     inspect: (id, signal) =>
       get(Workspaces.method.inspect.name, id, signal, id === probeId ? 250 : undefined),

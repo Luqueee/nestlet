@@ -1,33 +1,79 @@
 {
-  "src/index.ts": ["src/client/index.ts", "src/host/index.ts", "src/model.ts"],
-  "src/model.ts": [],
+  "src/index.ts": [
+    "src/client/index.ts",
+    "src/model/files.ts",
+    "src/host/index.ts",
+    "src/model/images.ts",
+    "src/machine/index.ts",
+    "src/model/core.ts",
+    "src/model/restart.ts",
+    "src/model/system.ts",
+    "src/model/build.ts",
+    "src/model/exec.ts",
+    "src/model/network.ts"
+  ],
+  "src/entry.ts": [
+    "node:path",
+    "src/model/files.ts",
+    "src/model/images.ts",
+    "src/index.ts",
+    "src/machine/index.ts",
+    "src/model/core.ts",
+    "src/model/restart.ts",
+    "src/model/system.ts",
+    "src/model/build.ts",
+    "src/machine/build/plan.ts",
+    "src/model/exec.ts",
+    "src/model/network.ts"
+  ],
+  "src/model/core.ts": [
+    "src/model/files.ts",
+    "src/model/images.ts",
+    "src/model/restart.ts",
+    "src/model/system.ts",
+    "src/model/build.ts",
+    "src/model/commit.ts",
+    "src/model/exec.ts",
+    "src/model/network.ts"
+  ],
+  "src/model/system.ts": [],
+  "src/model/restart.ts": [],
   "src/client/index.ts": [
-    "src/model.ts",
+    "src/machine/index.ts",
+    "src/model/core.ts",
     "src/rpc/connection.ts",
     "src/workspace/lease.ts",
     "src/workspace/operations.ts",
     "node:crypto"
   ],
   "src/workspace/lease.ts": [
-    "src/model.ts",
+    "src/model/core.ts",
     "src/rpc/connection.ts",
     "src/workspace/operations.ts",
     "effect"
   ],
-  "src/workspace/operations.ts": ["src/model.ts", "src/rpc/connection.ts", "effect"],
+  "src/workspace/operations.ts": ["src/model/core.ts", "src/rpc/connection.ts", "effect"],
   "src/host/index.ts": [
     "src/host/launch.ts",
-    "src/model.ts",
+    "src/model/core.ts",
     "src/rpc/channel.ts",
     "src/rpc/connection.ts",
     "node:path"
   ],
-  "src/host/config.ts": ["src/model.ts", "node:fs", "node:fs/promises", "node:path"],
+  "src/host/config.ts": [
+    "src/host/registries.ts",
+    "src/model/core.ts",
+    "src/model/system.ts",
+    "node:fs",
+    "node:fs/promises",
+    "node:path"
+  ],
+  "src/host/registries.ts": ["src/model/system.ts", "node:path"],
   "src/host/launch.ts": [
     "src/host/config.ts",
     "src/host/lifecycle.ts",
     "src/host/startup.ts",
-    "src/model.ts",
+    "src/model/core.ts",
     "src/rpc/connection.ts",
     "effect",
     "node:fs/promises"
@@ -41,7 +87,7 @@
     "node:path"
   ],
   "src/host/startup.ts": [
-    "src/model.ts",
+    "src/model/core.ts",
     "src/rpc/channel.ts",
     "src/rpc/connection.ts",
     "node:child_process",
@@ -49,13 +95,219 @@
     "node:path",
     "node:timers/promises"
   ],
-  "src/rpc/connection.ts": ["src/model.ts"],
-  "src/rpc/channel.ts": [
-    "src/generated/workspaces_pb.ts",
-    "src/model.ts",
-    "src/rpc/connection.ts",
-    "@bufbuild/protobuf",
-    "@grpc/grpc-js"
+  "src/rpc/connection.ts": [
+    "src/model/images.ts",
+    "src/model/core.ts",
+    "src/model/build.ts",
+    "src/model/exec.ts",
+    "src/model/network.ts"
   ],
-  "src/generated/workspaces_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"]
+  "src/rpc/channel.ts": [
+    "@bufbuild/protobuf",
+    "@grpc/grpc-js",
+    "src/generated/workspaces_pb.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/machines.ts",
+    "src/rpc/streams.ts"
+  ],
+  "src/generated/workspaces_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"],
+  "src/machine/index.ts": [
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/fork.ts",
+    "src/machine/images.ts",
+    "src/machine/machine.ts",
+    "src/machine/network.ts",
+    "src/machine/snapshot.ts",
+    "src/machine/volume.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/machine/references.ts": [
+    "src/machine/errors.ts",
+    "src/rpc/connection.ts",
+    "src/model/core.ts"
+  ],
+  "src/machine/volume.ts": [
+    "src/machine/errors.ts",
+    "src/machine/references.ts",
+    "src/machine/machine.ts",
+    "src/machine/size.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/machine/snapshot.ts": [
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/references.ts",
+    "src/machine/machine.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts",
+    "node:crypto"
+  ],
+  "src/machine/builder.ts": [
+    "src/model/images.ts",
+    "src/machine/errors.ts",
+    "src/machine/images.ts",
+    "src/machine/machine.ts",
+    "src/machine/volume.ts",
+    "src/machine/size.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts",
+    "node:crypto",
+    "src/machine/network.ts",
+    "src/model/network.ts"
+  ],
+  "src/machine/fork.ts": [
+    "node:crypto",
+    "src/machine/builder.ts",
+    "src/machine/errors.ts",
+    "src/machine/files.ts",
+    "src/machine/machine.ts",
+    "src/machine/size.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts",
+    "src/machine/commit.ts",
+    "src/machine/references.ts",
+    "src/machine/network.ts"
+  ],
+  "src/machine/machine.ts": [
+    "src/model/files.ts",
+    "src/machine/errors.ts",
+    "src/machine/observation.ts",
+    "src/machine/renewal.ts",
+    "src/model/core.ts",
+    "src/model/restart.ts",
+    "src/rpc/connection.ts",
+    "src/model/exec.ts",
+    "src/model/images.ts"
+  ],
+  "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/observation.ts": [
+    "src/model/core.ts",
+    "src/model/network.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/machine/renewal.ts": ["src/rpc/connection.ts"],
+  "src/machine/size.ts": ["src/machine/errors.ts", "src/model/core.ts"],
+  "src/machine/network.ts": ["src/machine/errors.ts", "src/model/core.ts", "src/model/network.ts"],
+  "src/rpc/machines.ts": [
+    "@bufbuild/protobuf",
+    "node:crypto",
+    "src/generated/machines_pb.ts",
+    "src/model/core.ts",
+    "src/rpc/call.ts",
+    "src/rpc/capabilities.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/files.ts",
+    "src/rpc/images.ts",
+    "src/rpc/streams.ts",
+    "src/rpc/volumes.ts",
+    "src/rpc/build.ts",
+    "src/model/exec.ts",
+    "src/model/network.ts",
+    "src/rpc/network.ts"
+  ],
+  "src/rpc/call.ts": ["@bufbuild/protobuf"],
+  "src/rpc/volumes.ts": [
+    "src/generated/machines_pb.ts",
+    "src/model/core.ts",
+    "src/rpc/call.ts",
+    "src/rpc/connection.ts"
+  ],
+  "src/generated/machines_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"],
+  "src/model/images.ts": [],
+  "src/machine/images.ts": [
+    "src/model/images.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model/core.ts",
+    "src/rpc/connection.ts",
+    "node:crypto",
+    "node:fs/promises",
+    "src/model/build.ts",
+    "src/machine/build/index.ts"
+  ],
+  "src/rpc/images.ts": [
+    "src/generated/machines_pb.ts",
+    "src/model/images.ts",
+    "src/rpc/call.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/streams.ts",
+    "@bufbuild/protobuf"
+  ],
+  "src/rpc/streams.ts": ["src/rpc/connection.ts", "@bufbuild/protobuf", "@grpc/grpc-js"],
+  "src/model/files.ts": [],
+  "src/machine/files.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "src/model/files.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model/core.ts"
+  ],
+  "src/rpc/files.ts": [
+    "@bufbuild/protobuf",
+    "src/generated/machines_pb.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/streams.ts"
+  ],
+  "src/rpc/capabilities.ts": ["src/generated/machines_pb.ts", "src/model/core.ts"],
+  "src/model/build.ts": ["src/model/images.ts"],
+  "src/machine/build/ignore.ts": [],
+  "src/machine/build/tar.ts": ["src/machine/errors.ts"],
+  "src/machine/build/context.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "node:os",
+    "node:path",
+    "node:stream",
+    "src/machine/errors.ts",
+    "src/machine/build/ignore.ts",
+    "src/machine/build/tar.ts"
+  ],
+  "src/machine/build/render.ts": ["src/machine/errors.ts", "src/machine/images.ts"],
+  "src/machine/build/index.ts": [
+    "src/model/build.ts",
+    "src/machine/build/context.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model/core.ts"
+  ],
+  "src/machine/build/plan.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "node:path",
+    "src/model/build.ts",
+    "src/machine/build/context.ts",
+    "src/machine/build/render.ts",
+    "src/machine/errors.ts",
+    "src/machine/images.ts",
+    "src/model/core.ts"
+  ],
+  "src/rpc/build.ts": [
+    "@bufbuild/protobuf",
+    "src/model/build.ts",
+    "src/generated/machines_pb.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/images.ts",
+    "src/rpc/streams.ts"
+  ],
+  "src/model/commit.ts": ["src/model/images.ts"],
+  "src/model/exec.ts": [],
+  "src/machine/commit.ts": [
+    "src/model/images.ts",
+    "src/machine/errors.ts",
+    "src/machine/images.ts",
+    "src/machine/machine.ts",
+    "src/machine/references.ts",
+    "src/model/core.ts"
+  ],
+  "src/model/network.ts": [],
+  "src/rpc/network.ts": [
+    "@bufbuild/protobuf",
+    "src/generated/machines_pb.ts",
+    "src/model/network.ts"
+  ]
 }

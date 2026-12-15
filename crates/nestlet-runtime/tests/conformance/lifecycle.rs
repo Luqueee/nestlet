@@ -150,6 +150,7 @@ fn early_rejection(_: &Harness) {
             host: "127.0.0.1:1234".parse().unwrap(),
             guest: "192.0.2.10:80".parse().unwrap(),
         }],
+        ..Default::default()
     });
     let error = Workspace::start(forwards).unwrap_err();
     assert!(

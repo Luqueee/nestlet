@@ -1,7 +1,9 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { NestletClientOptions } from '../model.js';
+import type { NestletClientOptions } from '../model/core';
+import type { SystemOptions } from '../model/system';
+import { validRegistries } from './registries';
 
 async function check(
   path: string,
@@ -85,6 +87,46 @@ function validateBackendFields(backend: object): void {
     throw new Error('Invalid Nestlet host configuration');
 }
 
+function validNames(bridges: unknown): boolean {
+  return (
+    bridges === undefined ||
+    (Array.isArray(bridges) && bridges.every((name) => typeof name === 'string' && name !== ''))
+  );
+}
+
+function validMachines(count: number | undefined): boolean {
+  return count === undefined || (Number.isInteger(count) && count >= 1);
+}
+
+function validBuild(build: SystemOptions['build']): boolean {
+  return build === undefined || (typeof build.diskId === 'string' && build.diskId !== '');
+}
+
+function validSystem(system: unknown, backend: string): system is SystemOptions {
+  if (backend !== 'qemu' || !system || typeof system !== 'object') return false;
+  const { bridges, maxMachines, firmware, registries, build } = system as Partial<SystemOptions>;
+  return (
+    !!firmware &&
+    typeof firmware === 'object' &&
+    validNames(bridges) &&
+    validRegistries(registries) &&
+    validBuild(build) &&
+    validMachines(maxMachines)
+  );
+}
+
+/** Validates the machine section and returns the checks of the paths it names. */
+function systemChecks(system: unknown, backend: string): Promise<void>[] {
+  if (system === undefined) return [];
+  if (!validSystem(system, backend)) throw new Error('Invalid Nestlet host configuration');
+  const { store, firmware } = system;
+  return [
+    check(store, 'directory'),
+    check(firmware.code, 'file'),
+    check(firmware.varsTemplate, 'file'),
+  ];
+}
+
 export async function validate(
   host: Extract<NestletClientOptions, { host: unknown }>['host'],
   environment: HostEnvironment = processEnvironment,
@@ -102,6 +144,7 @@ export async function validate(
   validateBackendFields(host.backend);
   await requireBackendHost(host.backend, environment);
   const { assets, backend } = host;
+  const system = systemChecks(host.system, backend.kind);
   const tools = backend.kind === 'vz' ? [backend.helper] : [backend.qemu, backend.qemuImg];
   await Promise.all([
     check(host.executable, 'executable'),
@@ -113,5 +156,6 @@ export async function validate(
       .filter((path): path is string => path !== undefined)
       .map((path) => check(path, 'executable')),
     ...Object.values(host.images).map((path) => check(path, 'directory')),
+    ...system,
   ]);
 }

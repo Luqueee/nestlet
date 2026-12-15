@@ -1,18 +1,81 @@
-import { managedClient } from './client/index.js';
-import { hostConnector } from './host/index.js';
-import type { NestletClient, NestletClientOptions } from './model.js';
+import { managedClient } from './client/index';
+import { hostConnector } from './host/index';
+import type { NestletClient, NestletClientOptions } from './model/core';
+
+export {
+  InvalidReferenceError,
+  MachineConfigError,
+  MachineError,
+  Network,
+  UnsupportedHostError,
+  type MachineFailureKind,
+} from './machine/index';
+
+export type {
+  MachineNetwork,
+  NetworkInput,
+  NetworkPlan,
+  NetworkState,
+  StaticIpv4,
+} from './model/network';
+export type {
+  BuildCapabilities,
+  BuildClient,
+  BuildOptions,
+  BuildRequest,
+  BuiltImage,
+  DockerfileOptions,
+  DockerfilePlan,
+  ImagePlan,
+} from './model/build';
+
+export type {
+  Image,
+  ImageDetail,
+  ImageLayer,
+  ImageOptions,
+  LoadImageOptions,
+  PruneReport,
+  PullImageOptions,
+  RemoveReport,
+} from './model/images';
+
+export type {
+  FileCapabilities,
+  FileReadOptions,
+  FileWriteOptions,
+  FileWriteResult,
+  MachineFiles,
+} from './model/files';
+
+export type { ExecOptions, ExecResult } from './model/exec';
+export type { RestartOptions } from './model/restart';
+export type { BuildHostOptions, RegistryPolicy, SystemOptions } from './model/system';
 
 export type {
   HostAssets,
   HostBackend,
+  HostCapabilities,
+  Machine,
+  MachineBuilder,
+  ForkOptions,
+  MachineClient,
+  MachineMount,
+  MachineState,
   NestletClient,
   NestletClientOptions,
+  RestoreOptions,
+  RestoreReport,
+  Snapshot,
+  SnapshotOptions,
+  SystemDisk,
+  Volume,
   WorkspaceFailure,
   WorkspaceLease,
   WorkspaceOptions,
   WorkspaceState,
   WorkspaceStatus,
-} from './model.js';
+} from './model/core';
 
 /** Creates a lazy client. Connecting or launching a host starts only on acquire. */
 export function createNestletClient(options: NestletClientOptions): NestletClient {
