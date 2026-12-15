@@ -327,10 +327,19 @@ func hostBinary() (string, error) {
 	return bin, nil
 }
 
+// parseShard reads "I/N" with 1 <= I <= N.
+func parseShard(text string) (index, count int, err error) {
+	if _, err := fmt.Sscanf(text, "%d/%d", &index, &count); err != nil || index < 1 || index > count {
+		return 0, 0, errors.New("--shard I/N needs 1 <= I <= N")
+	}
+	return index, count, nil
+}
+
 func run() (int, error) {
 	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
 	reportFile := flag.String("report", "", "where to write the JSON report")
 	only := flag.String("only", "", "run the scenarios whose id contains this text")
+	shard := flag.String("shard", "1/1", "run every Nth scenario (of those --only selects) starting at the I-th: I/N")
 	dir := flag.String("conformance", "../../api/conformance", "the api/conformance directory")
 	flag.Parse()
 	var start starter
@@ -352,9 +361,18 @@ func run() (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	index, count, err := parseShard(*shard)
+	if err != nil {
+		return 1, err
+	}
 	var outcomes []outcome
+	position := 0
 	for _, sc := range scenarios {
 		if !strings.Contains(sc.ID, *only) {
+			continue
+		}
+		position++
+		if (position-1)%count != index-1 {
 			continue
 		}
 		o := outcomeOf(sc, *kind, *dir, start)
