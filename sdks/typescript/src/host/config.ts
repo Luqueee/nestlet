@@ -98,6 +98,24 @@ function validMachines(count: number | undefined): boolean {
   return count === undefined || (Number.isInteger(count) && count >= 1);
 }
 
+function validLimits(host: Extract<NestletClientOptions, { host: unknown }>['host']): boolean {
+  const { leaseMs, maxRecords, maxActive } = host;
+  return [leaseMs, maxRecords, maxActive].every(
+    (value) => value === undefined || (Number.isSafeInteger(value) && value >= 1),
+  );
+}
+
+function validBridgeAndBytes(system: Partial<SystemOptions>): boolean {
+  const { bridges, defaultBridge, nat, maxVolumeBytes, volumeQuotaBytes, maxArchiveBytes } = system;
+  return (
+    (defaultBridge === undefined || (bridges?.includes(defaultBridge) ?? false)) &&
+    (nat === undefined || typeof nat === 'boolean') &&
+    [maxVolumeBytes, volumeQuotaBytes, maxArchiveBytes].every(
+      (value) => value === undefined || (Number.isSafeInteger(value) && value >= 1),
+    )
+  );
+}
+
 function validBuild(build: SystemOptions['build']): boolean {
   return build === undefined || (typeof build.diskId === 'string' && build.diskId !== '');
 }
@@ -111,7 +129,8 @@ function validSystem(system: unknown, backend: string): system is SystemOptions 
     validNames(bridges) &&
     validRegistries(registries) &&
     validBuild(build) &&
-    validMachines(maxMachines)
+    validMachines(maxMachines) &&
+    validBridgeAndBytes(system)
   );
 }
 
@@ -135,6 +154,7 @@ export async function validate(
     !host ||
     !host.backend ||
     typeof host.backend !== 'object' ||
+    !validLimits(host) ||
     !host.images ||
     Object.entries(host.images).length === 0 ||
     Object.keys(host.images).some((id) => !id || Buffer.byteLength(id) > 128)

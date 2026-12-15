@@ -165,9 +165,9 @@ JSON object with these fields:
 | `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
 | `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md); `guest` defaults to `linux` and a bundle is only valid with `macos`). Unknown fields are rejected. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
-| `lease_ms` | Workspace lease lifetime, 1,000–300,000 ms. For machines it is the grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
-| `max_records` | Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
-| `max_active` | Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
+| `lease_ms` | Optional, default 3000. Workspace lease lifetime, 1,000–300,000 ms. For machines it is the grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
+| `max_records` | Optional, default 128. Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
+| `max_active` | Optional, default 16. Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
 | `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop`. Does not affect unary workspaces or enable network access. |
 
 `CreateWorkspace` reserves an ID and begins preparation. `GetWorkspace` distinguishes workload

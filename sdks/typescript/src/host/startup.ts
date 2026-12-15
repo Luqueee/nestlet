@@ -68,28 +68,10 @@ export async function writeConfig(
         ? { kind: backend.kind, helper: backend.helper }
         : { kind: backend.kind, qemu: backend.qemu, qemu_img: backend.qemuImg },
     images: host.images,
-    system: host.system && {
-      store: host.system.store,
-      firmware: {
-        code: host.system.firmware.code,
-        vars_template: host.system.firmware.varsTemplate,
-      },
-      bridges: host.system.bridges,
-      max_machines: host.system.maxMachines,
-      build: buildSection(host.system.build),
-      registries: host.system.registries?.map((registry) => ({
-        name: registry.name,
-        endpoint: registry.endpoint,
-        insecure_http: registry.insecureHttp,
-        ca_file: registry.caFile,
-        username: registry.username,
-        password_file: registry.passwordFile,
-        token_hosts: registry.tokenHosts,
-      })),
-    },
-    lease_ms: 3000,
-    max_records: 128,
-    max_active: 16,
+    system: host.system && systemSection(host.system),
+    lease_ms: host.leaseMs,
+    max_records: host.maxRecords,
+    max_active: host.maxActive,
   });
   if (Buffer.byteLength(data) > 65536) throw new Error('Nestlet host configuration is too large');
   await writeFile(config, data, { mode: 0o600, flag: 'wx' });
@@ -110,4 +92,31 @@ function buildSection(build: System['build']): object | undefined {
       memory_mib: build.memoryMib,
     }
   );
+}
+
+function systemSection(system: System): object {
+  return {
+    store: system.store,
+    firmware: {
+      code: system.firmware.code,
+      vars_template: system.firmware.varsTemplate,
+    },
+    bridges: system.bridges,
+    default_bridge: system.defaultBridge,
+    nat: system.nat,
+    max_machines: system.maxMachines,
+    max_volume_bytes: system.maxVolumeBytes,
+    volume_quota_bytes: system.volumeQuotaBytes,
+    max_archive_bytes: system.maxArchiveBytes,
+    build: buildSection(system.build),
+    registries: system.registries?.map((registry) => ({
+      name: registry.name,
+      endpoint: registry.endpoint,
+      insecure_http: registry.insecureHttp,
+      ca_file: registry.caFile,
+      username: registry.username,
+      password_file: registry.passwordFile,
+      token_hosts: registry.tokenHosts,
+    })),
+  };
 }

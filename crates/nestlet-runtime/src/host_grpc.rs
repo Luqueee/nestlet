@@ -34,9 +34,13 @@ pub(crate) struct Config {
     pub(crate) socket: PathBuf,
     assets: Assets,
     backend: Backend,
+    #[serde(default)]
     pub(crate) images: BTreeMap<String, PathBuf>,
+    #[serde(default = "default_lease_ms")]
     lease_ms: u32,
+    #[serde(default = "default_max_records")]
     max_records: usize,
+    #[serde(default = "default_max_active")]
     max_active: usize,
     pub(crate) default_image: Option<String>,
     pub(crate) default_shell: Option<Vec<String>>,
@@ -100,6 +104,25 @@ fn default_build_memory_mib() -> u32 {
 
 fn default_max_machines() -> usize {
     4
+}
+
+/// Lease time-to-live in milliseconds when the configuration gives none.
+const DEFAULT_LEASE_MS: u32 = 3000;
+/// Machine records kept when the configuration gives none.
+const DEFAULT_MAX_RECORDS: usize = 128;
+/// Machines running at once when the configuration gives none.
+const DEFAULT_MAX_ACTIVE: usize = 16;
+
+fn default_lease_ms() -> u32 {
+    DEFAULT_LEASE_MS
+}
+
+fn default_max_records() -> usize {
+    DEFAULT_MAX_RECORDS
+}
+
+fn default_max_active() -> usize {
+    DEFAULT_MAX_ACTIVE
 }
 
 #[derive(Deserialize)]

@@ -4,7 +4,17 @@ export interface SystemOptions {
   readonly firmware: { readonly code: string; readonly varsTemplate: string };
   /** Host bridges machines may attach to. */
   readonly bridges?: readonly string[];
+  /** What a DHCP or empty-bridge request attaches to; must be one of `bridges`. */
+  readonly defaultBridge?: string;
+  /** Offer user-mode NAT to machines; only where the backend provides it. */
+  readonly nat?: boolean;
   readonly maxMachines?: number;
+  /** Largest single volume in bytes; the host's own limit when absent. */
+  readonly maxVolumeBytes?: number;
+  /** Sum of all volume sizes in bytes; the host's own limit when absent. */
+  readonly volumeQuotaBytes?: number;
+  /** Largest image archive in bytes; the host's own limit when absent. */
+  readonly maxArchiveBytes?: number;
   /**
    * Registries `pullImage` may contact; none (or absent) disables pulling. The host reads any
    * credential from `passwordFile` itself: the SDK never sees, sends or returns one.
