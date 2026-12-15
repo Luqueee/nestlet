@@ -5,12 +5,13 @@ use std::collections::{BTreeSet, HashMap};
 
 use prost_reflect::{
     DescriptorPool, DynamicMessage, EnumDescriptor, FieldDescriptor, FileDescriptor, Kind,
-    MessageDescriptor,
+    MessageDescriptor, OneofDescriptor,
 };
 use serde::Serialize;
 
 use crate::model::{
-    Extensions, field_options_type, flag, option, option_message, text, ts_name as wire_name,
+    Extensions, field_options_type, flag, js_regex, option, option_message, text,
+    ts_name as wire_name,
 };
 
 #[derive(Serialize)]
@@ -18,10 +19,17 @@ pub struct Models {
     pub source: String,
     pub models: Vec<Model>,
     pub enums: Vec<EnumModel>,
+    /// A client method takes sizes: the file declares `ByteSize`.
+    pub byte_size: bool,
+    /// Options types of client methods.
+    pub option_types: Vec<crate::ops::OptionType>,
     /// Import of the wire messages the mappers read, aliased `Wire<Name>`.
     pub wire_import: String,
     /// Import of the models from the file that declares them.
     pub model_import: String,
+    /// Imports of the models of other files, for the interfaces and for the mappers.
+    pub type_imports: String,
+    pub mapper_imports: String,
     pub parses_json: bool,
 }
 
@@ -31,8 +39,12 @@ pub struct Model {
     pub wire: String,
     pub doc: String,
     /// Condition that makes the reply malformed; empty when the reply is not checked.
+    /// Statements that run before the check, binding values the check and the fields share.
+    pub locals: Vec<String>,
     pub check: String,
     pub invalid: String,
+    /// The reply must carry the identity the caller passes as the optional second argument.
+    pub expect: String,
     pub kind: String,
     pub fields: Vec<Field>,
 }
@@ -57,10 +69,10 @@ pub struct Field {
 }
 
 /// Leading comments of a proto file by descriptor path.
-struct Docs(HashMap<Vec<i32>, String>);
+pub(crate) struct Docs(HashMap<Vec<i32>, String>);
 
 impl Docs {
-    fn new(file: &FileDescriptor) -> Self {
+    pub(crate) fn new(file: &FileDescriptor) -> Self {
         let locations = file
             .file_descriptor_proto()
             .source_code_info
@@ -74,7 +86,7 @@ impl Docs {
     }
 
     /// The comment as a JSDoc block indented by `indent`; empty when there is none.
-    fn jsdoc(&self, path: &[i32], indent: &str) -> String {
+    pub(crate) fn jsdoc(&self, path: &[i32], indent: &str) -> String {
         let Some(comment) = self.0.get(path) else {
             return String::new();
         };
@@ -94,10 +106,71 @@ impl Docs {
     }
 }
 
-struct Context<'a> {
-    ext: &'a Extensions,
-    file: &'a FileDescriptor,
-    docs: Docs,
+pub(crate) struct Context<'a> {
+    pub(crate) ext: &'a Extensions,
+    pub(crate) file: &'a FileDescriptor,
+    pub(crate) docs: Docs,
+    /// Models of other files this file refers to, by the stem of the file that declares them.
+    foreign: std::cell::RefCell<std::collections::BTreeMap<String, BTreeSet<String>>>,
+}
+
+/// The name of a file without directory and extension: where its generated output is named.
+pub(crate) fn stem(file: &FileDescriptor) -> String {
+    let name = file.name();
+    let name = name.strip_suffix(".proto").unwrap_or(name);
+    name.rsplit('/').next().unwrap_or(name).to_owned()
+}
+
+/// The stem of the file that declares each model and enum model of the pool.
+pub(crate) fn homes(
+    pool: &DescriptorPool,
+    ext: &Extensions,
+) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for m in pool.all_messages() {
+        if let Some(o) = option(&m.options(), &ext.model) {
+            let name = text(&o, "name");
+            out.insert(
+                if name.is_empty() { wire_name(&m) } else { name },
+                stem(&m.parent_file()),
+            );
+        }
+    }
+    for e in pool.all_enums() {
+        if let Some(o) = option(&e.options(), &ext.enum_model) {
+            let name = text(&o, "name");
+            out.insert(
+                if name.is_empty() {
+                    e.name().to_owned()
+                } else {
+                    name
+                },
+                stem(&e.parent_file()),
+            );
+        }
+    }
+    out
+}
+
+impl<'a> Context<'a> {
+    pub(crate) fn new(ext: &'a Extensions, file: &'a FileDescriptor) -> Self {
+        Self {
+            ext,
+            file,
+            docs: Docs::new(file),
+            foreign: Default::default(),
+        }
+    }
+
+    fn refer(&self, other: &FileDescriptor, name: &str) {
+        if other.name() != self.file.name() {
+            self.foreign
+                .borrow_mut()
+                .entry(stem(other))
+                .or_default()
+                .insert(name.to_owned());
+        }
+    }
 }
 
 impl Context<'_> {
@@ -105,28 +178,35 @@ impl Context<'_> {
         option(&m.options(), &self.ext.model)
     }
 
-    fn model_name(&self, m: &MessageDescriptor) -> Option<String> {
+    pub(crate) fn model_name(&self, m: &MessageDescriptor) -> Option<String> {
         let o = self.model_options(m)?;
         let name = text(&o, "name");
         Some(if name.is_empty() { wire_name(m) } else { name })
     }
 
-    /// The SDK name of a message a model refers to; it must be a model of the same file.
+    fn enum_name(&self, e: &EnumDescriptor) -> Option<String> {
+        let o = option(&e.options(), &self.ext.enum_model)?;
+        let name = text(&o, "name");
+        let name = if name.is_empty() {
+            e.name().to_owned()
+        } else {
+            name
+        };
+        self.refer(&e.parent_file(), &name);
+        Some(name)
+    }
+
+    /// The SDK name of a message a model refers to; it must be a model.
     fn nested(&self, owner: &FieldDescriptor, m: &MessageDescriptor) -> Result<String, String> {
-        if m.parent_file().name() != self.file.name() {
-            return Err(format!(
-                "{}: {} is declared in another file",
-                owner.full_name(),
-                m.full_name()
-            ));
-        }
-        self.model_name(m).ok_or_else(|| {
+        let name = self.model_name(m).ok_or_else(|| {
             format!(
                 "{}: {} has no (nestlet.model) annotation",
                 owner.full_name(),
                 m.full_name()
             )
-        })
+        })?;
+        self.refer(&m.parent_file(), &name);
+        Ok(name)
     }
 }
 
@@ -155,6 +235,8 @@ struct Mapped {
     keep_key: bool,
     /// Condition that makes the reply malformed.
     checks: Vec<String>,
+    /// Statement that binds the value the expression names.
+    local: Option<String>,
 }
 
 /// `what` names the field in the error of a malformed JSON document; `checked` tells that the
@@ -181,7 +263,7 @@ fn map_field(
         }
         let pattern = text(v, "pattern");
         if !pattern.is_empty() {
-            checks.push(format!("!/^(?:{pattern})$/.test({access})"));
+            checks.push(format!("!{}.test({access})", js_regex(&pattern)));
         }
     }
     let plain = |ts_type: String, expr: String| Mapped {
@@ -189,7 +271,19 @@ fn map_field(
         expr,
         keep_key: false,
         checks: Vec::new(),
+        local: None,
     };
+    let values: Vec<String> = validate
+        .as_ref()
+        .and_then(|v| v.get_field_by_name("values"))
+        .and_then(|v| {
+            v.as_list().map(|l| {
+                l.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
     let mut mapped = match (repr.as_str(), f.kind()) {
         ("map", Kind::Message(entry)) if f.is_list() => {
             let mut entry_fields = entry.fields();
@@ -211,6 +305,7 @@ fn map_field(
             expr: format!("new Date(Number({access}))"),
             keep_key: flag(opts, "omit_empty"),
             checks: Vec::new(),
+            local: None,
         },
         ("number", Kind::Int64 | Kind::Uint64) if !f.is_list() => {
             plain("number".into(), format!("Number({access})"))
@@ -234,8 +329,38 @@ fn map_field(
                     format!("Object.freeze({access}.map(to{name}))"),
                 )
             } else {
-                checks.push(format!("!{access}"));
+                if !flag(opts, "omit_empty") {
+                    checks.push(format!("!{access}"));
+                }
                 plain(name.clone(), format!("to{name}({access})"))
+            }
+        }
+        ("", Kind::Enum(e)) if !f.is_list() => {
+            let name = cx.enum_name(&e).ok_or_else(|| {
+                fail(&format!(
+                    "{} has no (nestlet.enum_model) annotation",
+                    e.full_name()
+                ))
+            })?;
+            let var = format!("{}Value", f.json_name());
+            checks.push(format!("!{var}"));
+            Mapped {
+                ts_type: name.clone(),
+                local: Some(format!("const {var} = to{name}({access});")),
+                ..plain(String::new(), var)
+            }
+        }
+        ("", Kind::String) if !f.is_list() && !values.is_empty() => {
+            let var = format!("{}Value", f.json_name());
+            let list: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
+            checks.push(format!("!{var}"));
+            Mapped {
+                ts_type: list.join(" | "),
+                local: Some(format!(
+                    "const {var} = ([{}] as const).find((c) => c === {access});",
+                    list.join(", ")
+                )),
+                ..plain(String::new(), var)
             }
         }
         ("", kind) => {
@@ -269,6 +394,7 @@ fn model_field(
     reply: &str,
     checked: bool,
     parses_json: &mut bool,
+    locals: &mut Vec<String>,
 ) -> Result<(Field, Vec<String>), String> {
     let public = text(opts, "public_name");
     let name = if public.is_empty() {
@@ -286,6 +412,7 @@ fn model_field(
     if mapped.expr.starts_with("parseJson(") {
         *parses_json = true;
     }
+    locals.extend(mapped.local.take());
     let access = format!("value.{}", f.json_name());
     let omit = flag(opts, "omit_empty");
     let (optional, init) = if omit && mapped.keep_key {
@@ -312,31 +439,164 @@ fn model_field(
     Ok((field, mapped.checks))
 }
 
+/// The gate of a model: `(state variable, public state value, requires access, otherwise)`.
+struct Gate {
+    state_field: String,
+    state: String,
+    requires: String,
+    otherwise: String,
+    fields: Vec<String>,
+}
+
+fn gate(m: &MessageDescriptor, o: &DynamicMessage) -> Result<Option<Gate>, String> {
+    let Some(g) = option_message(o, "gate") else {
+        return Ok(None);
+    };
+    let name = |role: &str, field: String| {
+        m.get_field_by_name(&field)
+            .map(|f| f.json_name().to_owned())
+            .ok_or_else(|| format!("{}: gate {role} `{field}` is not a field", m.full_name()))
+    };
+    let fields = g
+        .get_field_by_name("fields")
+        .and_then(|v| {
+            v.as_list().map(|l| {
+                l.iter()
+                    .filter_map(|x| x.as_str().map(str::to_owned))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .unwrap_or_default();
+    Ok(Some(Gate {
+        state_field: name("state_field", text(&g, "state_field"))?,
+        state: text(&g, "state"),
+        requires: name("requires", text(&g, "requires"))?,
+        otherwise: text(&g, "otherwise"),
+        fields: fields
+            .into_iter()
+            .map(|f| name("field", f))
+            .collect::<Result<_, _>>()?,
+    }))
+}
+
+/// The members of a oneof as optional fields, and the check that one of them is set.
+fn oneof_fields(
+    cx: &Context,
+    m: &MessageDescriptor,
+    checks: &mut Vec<String>,
+) -> Result<Vec<Field>, String> {
+    let mut out = Vec::new();
+    for oneof in m.oneofs().filter(|o| !synthetic(o)) {
+        let access = format!("value.{}", to_camel(oneof.name()));
+        checks.push(format!("{access}.case === undefined"));
+        for f in oneof.fields() {
+            let opts = option(&f.options(), &cx.ext.field)
+                .unwrap_or_else(|| DynamicMessage::new(field_options_type(cx.ext)));
+            let name = text(&opts, "public_name");
+            let ts = scalar(&f.kind())
+                .ok_or_else(|| format!("{}: oneof members must be scalars", f.full_name()))?;
+            if name.is_empty() {
+                return Err(format!(
+                    "{}: oneof members need a public_name",
+                    f.full_name()
+                ));
+            }
+            out.push(Field {
+                doc: cx.docs.jsdoc(f.path(), "  "),
+                init: format!(
+                    "...({access}.case === {:?} ? {{ {name}: {access}.value }} : {{}})",
+                    f.json_name()
+                ),
+                name,
+                ts_type: ts.into(),
+                optional: true,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The oneof protoc adds for a proto3 `optional` field.
+fn synthetic(o: &OneofDescriptor) -> bool {
+    o.fields()
+        .next()
+        .is_some_and(|f| f.field_descriptor_proto().proto3_optional())
+}
+
+fn to_camel(snake: &str) -> String {
+    let mut out = String::new();
+    let mut up = false;
+    for c in snake.chars() {
+        if c == '_' {
+            up = true;
+        } else if up {
+            out.push(c.to_ascii_uppercase());
+            up = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<Model, String> {
     let o = cx.model_options(m).ok_or("not a model")?;
     let invalid = text(&o, "invalid");
-    let kind = match text(&o, "kind") {
-        kind if !kind.is_empty() => kind,
-        _ => option(&m.options(), &cx.ext.handle)
-            .map(|h| text(&h, "kind"))
-            .unwrap_or_default(),
+    let kind = text(&o, "kind");
+    let gate = gate(m, &o)?;
+    let expect = match text(&o, "expect") {
+        e if e.is_empty() => String::new(),
+        e => m
+            .get_field_by_name(&e)
+            .ok_or_else(|| format!("{}: expect `{e}` is not a field", m.full_name()))?
+            .json_name()
+            .to_owned(),
     };
     let name = cx.model_name(m).unwrap_or_default();
     let reply = if invalid.is_empty() { &name } else { &invalid };
     let mut fields = Vec::new();
     let mut checks = Vec::new();
+    let mut locals = Vec::new();
     let mut nested = false;
     for f in m.fields() {
         let opts = option(&f.options(), &cx.ext.field)
             .unwrap_or_else(|| DynamicMessage::new(field_options_type(cx.ext)));
-        if !text(&opts, "internal").is_empty() {
+        if !text(&opts, "internal").is_empty()
+            || f.containing_oneof().is_some_and(|o| !synthetic(&o))
+        {
             continue;
         }
-        nested |= matches!(f.kind(), Kind::Message(_)) && !f.is_list() && !f.is_map();
-        let (field, field_checks) =
-            model_field(cx, &f, &opts, reply, !invalid.is_empty(), parses_json)?;
+        nested |= matches!(f.kind(), Kind::Message(_))
+            && !f.is_list()
+            && !f.is_map()
+            && !flag(&opts, "omit_empty");
+        let (mut field, field_checks) = model_field(
+            cx,
+            &f,
+            &opts,
+            reply,
+            !invalid.is_empty(),
+            parses_json,
+            &mut locals,
+        )?;
+        if let Some(g) = &gate {
+            gated(&mut field, &f, g)?;
+        }
         fields.push(field);
         checks.extend(field_checks);
+    }
+    fields.extend(oneof_fields(cx, m, &mut checks)?);
+    if let Some(g) = &gate {
+        locals.push(format!(
+            "const confirmed = {}Value === {:?} && !!value.{};",
+            g.state_field, g.state, g.requires
+        ));
+    }
+    if !expect.is_empty() {
+        checks.insert(
+            0,
+            format!("(expected !== undefined && value.{expect} !== expected)"),
+        );
     }
     if invalid.is_empty() {
         // Without `invalid` the reply is not checked; a nested message could not be missing.
@@ -352,11 +612,48 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
         name,
         wire: wire_name(m),
         doc: cx.docs.jsdoc(m.path(), ""),
+        locals,
         check: checks.join(" || "),
         invalid,
+        expect,
         kind,
         fields,
     })
+}
+
+/// Rewrites the initializer of a field a gate governs (or of the gate's state field).
+fn gated(field: &mut Field, f: &FieldDescriptor, g: &Gate) -> Result<(), String> {
+    let json = f.json_name();
+    if json == g.state_field {
+        let var = format!("{json}Value");
+        field.init = format!(
+            "{}: {var} === {:?} && !confirmed ? {:?} : {var}",
+            field.name, g.state, g.otherwise
+        );
+    } else if g.fields.iter().any(|x| x == json) {
+        let access = format!("value.{json}");
+        if f.is_list() {
+            let expr = field
+                .init
+                .split_once(": ")
+                .map(|(_, e)| e.to_owned())
+                .unwrap_or_default();
+            field.init = format!("{}: confirmed ? {expr} : Object.freeze([])", field.name);
+        } else if let Some(inner) = field
+            .init
+            .strip_prefix("...(")
+            .and_then(|i| i.strip_suffix(" : {})"))
+            .and_then(|i| i.strip_prefix(&format!("{access} ? ")))
+        {
+            field.init = format!("...(confirmed && {access} ? {inner} : {{}})");
+        } else {
+            return Err(format!(
+                "{}: a gated field must be omit_empty or repeated",
+                f.full_name()
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Upper snake case of a CamelCase name: `MachineState` is `MACHINE_STATE`.
@@ -413,11 +710,7 @@ pub fn models(
     model_module: &str,
 ) -> Result<Option<Models>, String> {
     let ext = Extensions::new(pool)?;
-    let cx = Context {
-        ext: &ext,
-        file,
-        docs: Docs::new(file),
-    };
+    let cx = Context::new(&ext, file);
     let mut parses_json = false;
     let mut models = Vec::new();
     for m in file.messages().filter(|m| cx.model_options(m).is_some()) {
@@ -430,9 +723,7 @@ pub fn models(
     {
         enums.extend(enum_model(&cx, &e)?);
     }
-    if models.is_empty() && enums.is_empty() {
-        return Ok(None);
-    }
+    let option_types = crate::ops::option_types(pool, file)?;
     let names: BTreeSet<&String> = models
         .iter()
         .map(|m| &m.name)
@@ -441,6 +732,19 @@ pub fn models(
     if names.len() != models.len() + enums.len() {
         return Err(format!("{}: two models share a name", file.name()));
     }
+    let byte_size = file.services().any(|s| {
+        s.methods().any(|m| {
+            option(&m.options(), &cx.ext.method).is_some_and(|o| {
+                o.get_field_by_name("args").is_some_and(|a| {
+                    a.as_list().is_some_and(|l| {
+                        l.iter()
+                            .filter_map(|v| v.as_message())
+                            .any(|a| text(a, "kind") == "byte_size")
+                    })
+                })
+            })
+        })
+    });
     let wire_types: BTreeSet<&String> = models.iter().map(|m| &m.wire).collect();
     let wire_names: Vec<String> = wire_types
         .iter()
@@ -452,18 +756,44 @@ pub fn models(
         )
         .collect();
     let model_names: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+    if models.is_empty() && enums.is_empty() && !byte_size && option_types.is_empty() {
+        return Ok(None);
+    }
+    let foreign = cx.foreign.borrow();
+    let type_imports: Vec<String> = foreign
+        .iter()
+        .map(|(stem, names)| {
+            let list: Vec<&str> = names.iter().map(String::as_str).collect();
+            format!("import type {{ {} }} from \"./{stem}\";", list.join(", "))
+        })
+        .collect();
+    let mapper_imports: Vec<String> = foreign
+        .iter()
+        .map(|(stem, names)| {
+            let list: Vec<String> = names.iter().map(|n| format!("to{n}")).collect();
+            format!("import {{ {} }} from \"./{stem}_wire\";", list.join(", "))
+        })
+        .collect();
     Ok(Some(Models {
+        type_imports: type_imports.join("\n"),
+        mapper_imports: mapper_imports.join("\n"),
         source: file.name().to_owned(),
         wire_import: format!(
             "import {{ {} }} from {wire_module:?};",
             wire_names.join(", ")
         ),
-        model_import: format!(
-            "import type {{ {} }} from {model_module:?};",
-            model_names.join(", ")
-        ),
+        model_import: if model_names.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "import type {{ {} }} from {model_module:?};",
+                model_names.join(", ")
+            )
+        },
         models,
         enums,
+        byte_size,
+        option_types,
         parses_json,
     }))
 }

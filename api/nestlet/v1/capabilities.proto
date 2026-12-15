@@ -1,0 +1,52 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/options.proto";
+
+message NegotiateRequest {}
+// What the host reports it can do.
+message NegotiateResponse {
+  option (nestlet.model) = { name: "HostCapabilities" };
+  bool system_disks = 1;
+  bool bridge_network = 2;
+  // Bridges the administrator approved. Empty when bridge networking is off.
+  repeated string bridges = 3;
+  // The bridge a network without a name selects; empty when none is configured.
+  string default_bridge = 20 [(nestlet.field) = { omit_empty: true }];
+  // Explicit user-mode NAT is available.
+  bool nat_network = 21;
+  // A running machine's disk can be captured live, so Fork is available.
+  bool live_disk_capture = 4;
+  // A running machine's memory can be saved and restored, so Snapshot and Restore are
+  // available. Implies live_disk_capture.
+  bool memory_checkpoint = 5;
+  // CreateVolume and mounts in Start are available.
+  bool volumes = 6;
+  // Largest single volume, in bytes. Zero when volumes are unavailable.
+  uint64 max_volume_bytes = 7;
+  // The image catalog RPCs are available.
+  bool images = 8;
+  // Identity of this host's catalog; image handles carry it.
+  string host_id = 9;
+  // Largest archive LoadImage accepts, in bytes. Zero when images are unavailable.
+  uint64 max_archive_bytes = 10;
+  // How long an owner may stay silent before the host destroys a running or stopped
+  // machine. Renew keeps it alive.
+  uint32 machine_lease_ms = 11;
+  // PullImage is available.
+  bool image_pull = 12;
+  // Registries a pull may contact, as references name them.
+  repeated string registries = 13;
+  // CommitMachine is available (it needs the build VM).
+  bool commit = 19;
+  // BuildImage is available.
+  bool build = 16;
+  // Networks a build may ask for, besides none.
+  repeated string build_networks = 17;
+  // Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
+  uint64 max_context_bytes = 18 [(nestlet.field) = { repr: "number" }];
+  // ReadFile and WriteFile are available.
+  bool files = 14;
+  // Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.
+  uint64 max_file_bytes = 15 [(nestlet.field) = { repr: "number" }];
+}

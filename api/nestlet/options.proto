@@ -27,6 +27,46 @@ message MethodOptions {
   string requires = 3;
   // gRPC status codes the call is documented to fail with, by name (e.g. "FAILED_PRECONDITION").
   repeated string reasons = 4;
+  // Name of the method on the SDK client; empty when the SDK does not offer the method there.
+  string client = 5;
+  // Its arguments in call order.
+  repeated Arg args = 6;
+  // Time the SDK waits for the host; absent: 5 seconds.
+  Deadline deadline = 7;
+  // What the SDK reports when the capability in `requires` is absent, as the failure kind
+  // ("unsupported-capability"); empty: the plain FAILED_PRECONDITION.
+  string refusal = 8;
+  // The reply wraps a list: the SDK returns the repeated field of this name.
+  string unwrap = 9;
+  // The reply carries a `machine` the SDK client takes over and returns as its machine object,
+  // with the rest of the reply as what the client attaches to it. The value is what the SDK
+  // calls the reply in the error it raises when the machine is missing.
+  string adopt = 10;
+}
+
+// One argument of an SDK method and how the request's fields take it (`FieldOptions.from`).
+message Arg {
+  string name = 1;
+  // "text" (a non-empty string), "byte_size" (bytes as a number or bigint, or a size string such
+  // as "512MiB"), the kind of a handle the host owns ("volume", "snapshot", "image"): the handle
+  // or its name, as a string; "machine" (a running machine of the client, or its ID or name);
+  // "options" (an object whose members fill request fields `from` "options.<member>"; `type`
+  // names it) and "cancel" (an object `type` with only a cancellation signal).
+  string kind = 2;
+  // Name the argument has in errors; defaults to `name`.
+  string error_field = 3;
+  // Name of the options type of an "options" or "cancel" argument.
+  string type = 4;
+  // The options type also has a `signal` that cancels the call.
+  bool cancel = 5;
+}
+
+// The deadline of a call: `base_ms`, or the value of the request field `extend` plus
+// `grace_ms` when that is longer.
+message Deadline {
+  uint32 base_ms = 1;
+  string extend = 2;
+  uint32 grace_ms = 3;
 }
 
 // How a request message is exposed as a fluent builder.
@@ -43,6 +83,10 @@ message ValidateOptions {
   string pattern = 3;
   // The field is required unless the message states otherwise.
   bool required = 4;
+  // The string must be one of these; an SDK model types the field as their union.
+  repeated string values = 5;
+  // What an SDK says when the value breaks the rule, after the field name ("must be ...").
+  string reason = 6;
 }
 
 // Presentation of one field in an SDK.
@@ -69,6 +113,12 @@ message FieldOptions {
   string repr = 8;
   // A model reports an empty or zero value as absent instead of as that value.
   bool omit_empty = 9;
+  // Where an SDK method takes the value of a request field from: an argument (`name`), a part of
+  // a handle argument (`volume.name`, `volume.id`) or `uuid` for a fresh request identity.
+  string from = 10;
+  // Capability of `NegotiateResponse`, a list of registries, that must name the registry of the
+  // value (an image reference, `[registry/]repository[:tag]`; `docker.io` without one).
+  string permitted_by = 11;
 }
 
 // How a reply message is exposed as a read-only value of the SDK.
@@ -79,9 +129,26 @@ message ModelOptions {
   // ("Invalid Nestlet <invalid>"). The SDK checks `validate.required` and `validate.pattern` of
   // the fields and that nested messages are present. Empty: the reply is not checked.
   string invalid = 2;
-  // Discriminant the value carries as `kind`. Defaults to the kind of the message's handle; a
-  // value with neither has no `kind`.
+  // Discriminant the value carries as `kind`; a value without one has no `kind`.
   string kind = 3;
+  // Field that holds the identity the reply must carry when the SDK asked about one machine,
+  // volume or snapshot: a reply for another identity is malformed.
+  string expect = 4;
+  // Fields that only hold while a state holds; see StateGate.
+  StateGate gate = 5;
+}
+
+// Fields a model reports only while the host confirmed them. With `state_field` equal to the
+// `state` value and `requires` (a field of the message) set, the `fields` are reported; in any
+// other case they are absent (a repeated field is empty) and a `state` that claimed
+// confirmation is reported as `otherwise`.
+message StateGate {
+  string state_field = 1;
+  // Public name of the enum value that claims confirmation.
+  string state = 2;
+  string requires = 3;
+  string otherwise = 4;
+  repeated string fields = 5;
 }
 
 extend google.protobuf.MessageOptions {

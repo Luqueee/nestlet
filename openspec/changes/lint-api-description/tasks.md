@@ -2,8 +2,8 @@
 
 ## 1. Layout
 
-- [ ] 1.1 Split `api/nestlet/v1/machines.proto` into the service file and domain message files; adapt the runtime build, the plugin outputs and `scripts/build.mjs`. Verify that `cargo test --workspace`, `npm run verify` (all current unit tests unedited) and `check:generated` pass and that `api_description.rs` still covers every message.
-- [ ] 1.2 Add a check that no file under `api/` exceeds 250 non-blank lines; verify it fails on an oversized fixture.
+- [x] 1.1 Split `api/nestlet/v1/machines.proto` into the service file and domain message files; adapt the runtime build, the plugin outputs and `scripts/build.mjs`. Verify that `cargo test --workspace`, `npm run verify` (all current unit tests unedited) and `check:generated` pass and that `api_description.rs` still covers every message.
+- [x] 1.2 Add a check that no file under `api/` exceeds 250 non-blank lines; verify it fails on an oversized fixture.
 
 ## 2. buf
 

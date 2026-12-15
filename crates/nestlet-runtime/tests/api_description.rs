@@ -214,3 +214,22 @@ fn handles_name_existing_fields() {
         .into();
     assert_eq!(kinds, expected);
 }
+
+/// The checks above walk the compiled pool, so a file left out of the build would escape them.
+#[test]
+fn every_api_file_is_compiled() {
+    let d = description();
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api/nestlet/v1");
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        if name.ends_with(".proto") {
+            count += 1;
+            assert!(
+                d.pool.get_file_by_name(&name).is_some(),
+                "{name} is not compiled"
+            );
+        }
+    }
+    assert!(count > 1);
+}

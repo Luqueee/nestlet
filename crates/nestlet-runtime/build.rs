@@ -1,20 +1,21 @@
-use std::{env, path::PathBuf};
+use std::{env, fs, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("cargo:rerun-if-changed=../../api/nestlet/v1/workspaces.proto");
-    println!("cargo:rerun-if-changed=../../api/nestlet/v1/machines.proto");
-    println!("cargo:rerun-if-changed=../../api/nestlet/options.proto");
+    println!("cargo:rerun-if-changed=../../api");
     println!("cargo:rerun-if-env-changed=PROTOC");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("missing Cargo OUT_DIR")?);
+    // Every file of the package is compiled; the files import each other by bare name.
+    let mut files = Vec::new();
+    for entry in fs::read_dir("../../api/nestlet/v1")? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|e| e == "proto") {
+            files.push(path);
+        }
+    }
+    files.sort();
     tonic_build::configure()
         .build_client(false)
         .file_descriptor_set_path(out.join("nestlet.host.v1.bin"))
-        .compile_protos(
-            &[
-                "../../api/nestlet/v1/workspaces.proto",
-                "../../api/nestlet/v1/machines.proto",
-            ],
-            &["../../api"],
-        )?;
+        .compile_protos(&files, &["../../api/nestlet/v1", "../../api"])?;
     Ok(())
 }

@@ -1,15 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import type {
-  ForkOptions,
-  HostCapabilities,
-  Machine,
-  RestoreReport,
-  Snapshot,
-  SnapshotOptions,
-} from '../model/core';
-import { commitOps } from './commit';
+import type { ForkOptions, HostCapabilities, Machine, RestoreReport } from '../model/core';
 import { sourceId } from './references';
-import type { MachineReply } from '../rpc/connection';
+import type { machineOperations } from '../facade/machines_ops';
+import type { MachineReply } from '../facade/machine';
 import { positive } from './builder';
 import { networkPlan, requireNetwork } from './network';
 import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors';
@@ -48,9 +41,8 @@ export function owned(
   transport: Transport,
   negotiate: () => Promise<HostCapabilities>,
   live: Set<Machine>,
-  snapshot: (source: Machine, name: string, options?: SnapshotOptions) => Promise<Snapshot>,
+  operations: Pick<ReturnType<typeof machineOperations>, 'snapshot' | 'commitMachine'>,
 ) {
-  const { commitMachine } = commitOps(transport, negotiate);
   const adopt = (reply: MachineReply, restored?: RestoreReport): Machine => {
     const machine = machineHandle(
       transport,
@@ -58,8 +50,8 @@ export function owned(
       (done) => live.delete(done),
       {
         fork,
-        snapshot,
-        commit: commitMachine,
+        snapshot: operations.snapshot,
+        commit: operations.commitMachine,
         files: (machineId) => machineFiles(transport, machineId, negotiate),
         leaseMs: async () => (await negotiate()).machineLeaseMs,
       },
@@ -79,5 +71,5 @@ export function owned(
       await replayed('fork', async () => (await transport.machines()).fork(wire, transport.signal)),
     );
   }
-  return { adopt, fork, commitMachine };
+  return { adopt, fork };
 }

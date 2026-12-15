@@ -6,7 +6,6 @@ export type Finish =
   | "high-gloss";
 
 export interface Widget {
-  readonly kind: "widget";
   readonly id: string;
   readonly name: string;
   readonly memoryMiB: number;

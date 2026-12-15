@@ -26,10 +26,11 @@
     "lint": "oxlint --type-aware --deny-warnings .",
     "generate": "node scripts/generate.mjs",
     "check:generated": "node scripts/generate.mjs --check",
+    "check:api-layout": "node scripts/check-api-layout.mjs",
     "check:architecture": "node scripts/architecture.mjs",
     "test": "npm run build && node --test \"test/unit/**/*.test.mjs\"",
     "check:types-examples": "node scripts/check-types-examples.mjs",
-    "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture && npm run check:generated",
+    "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture && npm run check:generated && npm run check:api-layout",
     "prepack": "npm run build",
     "test:real": "tinfra test --runner=node:test"
   },

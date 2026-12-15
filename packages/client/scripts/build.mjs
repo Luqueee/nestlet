@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /** @param {string} relative */
@@ -10,6 +10,9 @@ if (version !== 'libprotoc 36.2') throw new Error(`Expected protoc 36.2, got ${v
 const api = path('../../../api/');
 const output = path('../src/generated/');
 mkdirSync(output, { recursive: true });
+const files = readdirSync(`${api}nestlet/v1/`)
+  .filter((f) => f.endsWith('.proto'))
+  .toSorted();
 execFileSync(
   protoc,
   [
@@ -18,12 +21,19 @@ execFileSync(
     `--proto_path=${api}`,
     `--es_out=${output}`,
     '--es_opt=target=ts,import_extension=none',
-    'workspaces.proto',
-    'machines.proto',
+    ...files,
     'nestlet/options.proto',
   ],
   { stdio: 'inherit' },
 );
+// machines.proto only declares the service; the SDK and its tests read the whole package from
+// `machines_pb`, as before the messages moved to domain files.
+for (const file of files.filter((f) => f !== 'machines.proto' && f !== 'workspaces.proto')) {
+  appendFileSync(
+    `${output}machines_pb.ts`,
+    `export * from './${file.replace('.proto', '_pb')}';\n`,
+  );
+}
 execFileSync(process.execPath, [path('../node_modules/tsdown/dist/run.mjs')], {
   cwd: path('../'),
   stdio: 'inherit',

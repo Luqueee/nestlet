@@ -121,12 +121,12 @@ fn committed_sdk_output_is_current() {
             .arg("--include_imports")
             .arg("--include_source_info")
             .arg(format!("--descriptor_set_out={}", set.display()))
-            .arg("machines.proto"),
+            .args(sdk_sources()),
     );
     let stale = nestlet_codegen::check(
         &set,
         &root().join("../../packages/client/src/facade"),
-        "models,wire=../generated",
+        "models,client,wire=../generated",
     )
     .unwrap();
     assert!(
@@ -164,4 +164,15 @@ fn check_fails_when_output_drifts() {
     )
     .unwrap();
     assert!(!check(&stale).status.success());
+}
+
+/// The API files of the machines SDK: every file of the package except the lease service.
+fn sdk_sources() -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(root().join("../../api/nestlet/v1"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|f| f.ends_with(".proto") && f != "workspaces.proto")
+        .collect();
+    files.sort();
+    files
 }

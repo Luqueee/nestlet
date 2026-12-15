@@ -1,12 +1,9 @@
-import type {
-  HostCapabilities,
-  MachineMount,
-  MachineState,
-  RestoreReport,
-  Snapshot,
-  SystemDisk,
-  Volume,
-} from '../facade/machines';
+import type { ByteSize, RestoreOptions, SnapshotOptions } from '../facade/machines';
+import type { HostCapabilities } from '../facade/capabilities';
+import type { MachineMount, Volume } from '../facade/volume';
+import type { MachineState } from '../facade/machine';
+import type { RestoreReport, Snapshot } from '../facade/snapshot';
+import type { SystemDisk } from '../facade/system_disk';
 import type { BuildClient } from './build';
 import type { MachineFiles } from './files';
 import type { Restartable } from './restart';
@@ -17,11 +14,14 @@ import type { CommitClient, Committable } from './commit';
 import type { ImageBoot, ImageBooted, ImageClient } from './images';
 
 export type {
+  ByteSize,
   HostCapabilities,
   MachineMount,
   MachineState,
+  RestoreOptions,
   RestoreReport,
   Snapshot,
+  SnapshotOptions,
   SystemDisk,
   Volume,
 };
@@ -106,21 +106,6 @@ export interface NestletClient {
   ): Promise<WorkspaceLease>;
   close(): Promise<void>;
 }
-
-export interface SnapshotOptions {
-  /** Bounds the pause, disk capture and memory save; absent selects the host default. */
-  readonly timeoutMs?: number;
-}
-
-export interface RestoreOptions {
-  /** Unique among live machines. */
-  readonly name?: string;
-  /** Bounds the boot of the restored machine; absent selects the host default. */
-  readonly startTimeoutMs?: number;
-}
-
-/** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
-export type ByteSize = number | bigint | string;
 
 export interface MachineBuilder extends ImageBoot<MachineBuilder> {
   /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */

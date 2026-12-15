@@ -4,8 +4,7 @@ import { builder } from './builder';
 import { owned } from './fork';
 import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors';
 import { imageBinding, imageOps } from './images';
-import { restorer, snapshotOps } from './snapshot';
-import { volumeOps } from './volume';
+import { machineOperations } from '../facade/machines_ops';
 
 export {
   InvalidReferenceError,
@@ -46,32 +45,25 @@ export function machineClient(
   const transport = { machines, signal: closing };
   const live = new Set<Machine>();
   const negotiate = memoizedNegotiate(machines, closing);
+  const operations = machineOperations(transport, negotiate, {
+    adopt: (reply, report) => owner.adopt(reply, report),
+  });
   const disks = (operation: string) => withDisks(negotiate, operation);
   const { bound } = imageBinding(negotiate);
-  const snapshots = snapshotOps(transport, negotiate);
-  const { adopt, fork, commitMachine } = owned(transport, negotiate, live, snapshots.snapshot);
+  const owner = owned(transport, negotiate, live, operations);
   return {
     client: {
       negotiate,
-      async openDisk(id) {
-        if (typeof id !== 'string' || !id)
-          throw new MachineConfigError('diskId', 'must be a non-empty string');
-        await disks('openDisk');
-        return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
-      },
-      fork,
-      ...snapshots,
-      commitMachine,
-      ...volumeOps(transport, negotiate),
+      fork: owner.fork,
+      ...operations,
       ...imageOps(transport, negotiate),
-      restore: restorer(transport, negotiate, adopt),
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))
           throw new MachineConfigError('name', 'must be a non-empty string when given');
         const context = {
           transport,
           ready: () => disks('start'),
-          adopt,
+          adopt: owner.adopt,
           bind: bound,
         };
         return builder(context, name === undefined ? {} : { name });

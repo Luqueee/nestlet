@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf';
 import { Machines, type BuildChunkSchema } from '../generated/machines_pb';
 import type { BuiltImage } from '../model/build';
 import type { MachinesApi } from './connection';
-import { toImage } from '../facade/machines_wire';
+import { toImage } from '../facade/image_wire';
 import type { Streams } from './streams';
 
 // The host bounds the build itself (its default is longer than any caller usually asks for);

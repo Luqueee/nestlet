@@ -10,7 +10,8 @@ import type {
 import type { ExecOptions } from '../model/exec';
 import type { Image, ImageOptions } from '../model/images';
 import type { RestartOptions } from '../model/restart';
-import type { MachineReply, MachinesApi } from '../rpc/connection';
+import type { MachineReply } from '../facade/machine';
+import type { MachinesApi } from '../rpc/connection';
 import { MachineConfigError, mapped } from './errors';
 import { tracked } from './observation';
 import { renewal } from './renewal';

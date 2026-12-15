@@ -1,4 +1,4 @@
-import type { HostCapabilities } from '../facade/machines';
+import type { HostCapabilities } from '../facade/capabilities';
 import type { Image } from './images';
 
 /** What the host reports about builds. */

@@ -12,6 +12,7 @@
 
 mod model;
 mod models;
+mod ops;
 
 use std::path::Path;
 
@@ -20,7 +21,8 @@ use prost::Message;
 use prost_reflect::DescriptorPool;
 use prost_reflect::prost_types::compiler::{CodeGeneratorResponse, code_generator_response};
 
-const TEMPLATES: [(&str, &str); 8] = [
+const TEMPLATES: [(&str, &str); 9] = [
+    ("ops.ts.j2", include_str!("../templates/ops.ts.j2")),
     ("models.ts.j2", include_str!("../templates/models.ts.j2")),
     ("wire.ts.j2", include_str!("../templates/wire.ts.j2")),
     (
@@ -52,6 +54,7 @@ pub type Output = (String, String);
 /// What the plugin parameter selects.
 struct Params {
     models: bool,
+    client: bool,
     requests: bool,
     wire: String,
 }
@@ -60,12 +63,14 @@ impl Params {
     fn parse(parameter: &str) -> Result<Self, String> {
         let mut params = Params {
             models: false,
+            client: false,
             requests: false,
             wire: ".".into(),
         };
         for item in parameter.split(',').filter(|item| !item.is_empty()) {
             match item {
                 "models" => params.models = true,
+                "client" => params.client = true,
                 "requests" => params.requests = true,
                 _ => match item.strip_prefix("wire=") {
                     Some(dir) => params.wire = dir.trim_end_matches('/').to_owned(),
@@ -73,8 +78,9 @@ impl Params {
                 },
             }
         }
-        if !params.models && !params.requests {
+        if !params.models && !params.requests && !params.client {
             params.models = true;
+            params.client = true;
             params.requests = true;
         }
         Ok(params)
@@ -106,9 +112,20 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
                     format!("{stem}.ts"),
                     template("models.ts.j2")?.render(&models).map_err(fail)?,
                 ));
+                if !models.models.is_empty() || !models.enums.is_empty() {
+                    outputs.push((
+                        format!("{stem}_wire.ts"),
+                        template("wire.ts.j2")?.render(&models).map_err(fail)?,
+                    ));
+                }
+            }
+        }
+        if params.client {
+            let wire_module = format!("{}/{base}_pb", params.wire);
+            if let Some(client) = ops::client(pool, &file, &wire_module)? {
                 outputs.push((
-                    format!("{stem}_wire.ts"),
-                    template("wire.ts.j2")?.render(&models).map_err(fail)?,
+                    format!("{stem}_ops.ts"),
+                    template("ops.ts.j2")?.render(&client).map_err(fail)?,
                 ));
             }
         }

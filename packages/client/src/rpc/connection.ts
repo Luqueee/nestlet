@@ -1,18 +1,16 @@
+import type { Call } from './call';
+import type { MachineReply } from '../facade/machine';
 import type { BuiltImage } from '../model/build';
 import type { FileWriteResult } from '../model/files';
-import type { Image, ImageDetail, PruneReport, RemoveReport } from '../model/images';
+import type { Image } from '../model/images';
 import type {
   HostCapabilities,
   MachineMount,
-  MachineState,
-  RestoreReport,
-  Snapshot,
   SystemDisk,
-  Volume,
   WorkspaceOptions,
   WorkspaceStatus,
 } from '../model/core';
-import type { MachineNetwork, NetworkPlan } from '../model/network';
+import type { NetworkPlan } from '../model/network';
 import type { ExecOptions, ExecResult } from '../model/exec';
 
 /** What a request sends to select a volume or snapshot; an empty `id` selects by name alone. */
@@ -32,19 +30,11 @@ export interface MachineMountRequest extends MachineMount {
   readonly volumeId: string;
 }
 
-export interface MachineReply {
-  readonly id: string;
-  readonly name?: string;
-  readonly state: MachineState;
-  readonly mounts: readonly MachineMount[];
-  readonly imageDigest?: string;
-  readonly network?: MachineNetwork;
-}
-
 /** The host's machines service. Failures reject with `HostRpcError`. */
 export interface MachinesApi {
+  /** One unary RPC with its deadline in milliseconds. The wire types stay out of the public types. @internal */
+  call: Call;
   negotiate(signal: AbortSignal): Promise<HostCapabilities>;
-  openDisk(id: string, signal: AbortSignal): Promise<SystemDisk>;
   start(
     request: {
       readonly requestId: string;
@@ -78,45 +68,9 @@ export interface MachinesApi {
     },
     signal: AbortSignal,
   ): Promise<MachineReply>;
-  snapshot(
-    request: {
-      readonly requestId: string;
-      readonly source: string;
-      readonly name: string;
-      readonly timeoutMs: number;
-    },
-    signal: AbortSignal,
-  ): Promise<Snapshot>;
-  openSnapshot(snapshot: Reference, signal: AbortSignal): Promise<Snapshot>;
-  removeSnapshot(snapshot: Reference, signal: AbortSignal): Promise<Snapshot>;
-  restore(
-    request: {
-      readonly requestId: string;
-      readonly snapshot: string;
-      /** Empty selects the snapshot by name alone. */
-      readonly snapshotId: string;
-      readonly name?: string;
-      readonly startTimeoutMs: number;
-    },
-    signal: AbortSignal,
-  ): Promise<{ readonly machine: MachineReply; readonly report: RestoreReport }>;
-  createVolume(name: string, sizeBytes: bigint, signal: AbortSignal): Promise<Volume>;
-  openVolume(volume: Reference, signal: AbortSignal): Promise<Volume>;
-  removeVolume(volume: Reference, signal: AbortSignal): Promise<Volume>;
   /** Sends the first chunk as the header with `tag`, then `chunks` as data. */
   loadImage(chunks: AsyncIterable<Uint8Array>, tag: string, signal: AbortSignal): Promise<Image>;
   saveImage(image: ImageTarget, signal: AbortSignal): AsyncIterable<Uint8Array>;
-  /** An empty `platform` selects the host's own. */
-  pullImage(reference: string, platform: string, signal: AbortSignal): Promise<Image>;
-  listImages(signal: AbortSignal): Promise<readonly Image[]>;
-  inspectImage(image: ImageTarget, signal: AbortSignal): Promise<ImageDetail>;
-  tagImage(image: ImageTarget, tag: string, signal: AbortSignal): Promise<Image>;
-  commitMachine(
-    request: { readonly machineId: string; readonly tag: string },
-    signal: AbortSignal,
-  ): Promise<Image>;
-  removeImage(image: ImageTarget, signal: AbortSignal): Promise<RemoveReport>;
-  pruneImages(signal: AbortSignal): Promise<PruneReport>;
   /** Resolves with the whole file; `maxBytes` zero selects the host default. */
   readFile(id: string, path: string, maxBytes: number, signal: AbortSignal): Promise<Uint8Array>;
   /** Sends the header, then `chunks` as data, and resolves with the stored size. */

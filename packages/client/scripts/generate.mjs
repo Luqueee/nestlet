@@ -1,7 +1,7 @@
 // Regenerates src/facade from the API description (api/) with nestlet-codegen. With `--check` it
 // writes nothing and fails when the committed output differs from what regeneration produces.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -10,9 +10,12 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const protoc = process.env.PROTOC ?? 'protoc';
 const api = path('../../../api/');
 const output = path('../src/facade/');
-const source = 'machines.proto';
+// workspaces.proto is the lease service, which has no SDK surface here.
+const sources = readdirSync(`${api}nestlet/v1/`)
+  .filter((f) => f.endsWith('.proto') && f !== 'workspaces.proto')
+  .toSorted();
 // Reply messages become the SDK's values; `wire` is where protobuf-es writes the wire bindings.
-const parameter = 'models,wire=../generated';
+const parameter = 'models,client,wire=../generated';
 const check = process.argv.includes('--check');
 
 let plugin = process.env.NESTLET_CODEGEN;
@@ -37,7 +40,7 @@ if (check) {
         '--include_imports',
         '--include_source_info',
         `--descriptor_set_out=${set}`,
-        source,
+        ...sources,
       ],
       { stdio: 'inherit' },
     );
@@ -56,7 +59,7 @@ if (check) {
       ...include,
       `--plugin=protoc-gen-nestlet=${plugin}`,
       `--nestlet_out=${parameter}:${output}`,
-      source,
+      ...sources,
     ],
     { stdio: 'inherit' },
   );

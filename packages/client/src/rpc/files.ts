@@ -1,5 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import { toFileWriteResult } from '../facade/machines_wire';
+import { toFileWriteResult } from '../facade/files_wire';
 import { Machines, type WriteFileChunkSchema } from '../generated/machines_pb';
 import type { MachinesApi } from './connection';
 import type { Streams } from './streams';

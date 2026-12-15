@@ -26,7 +26,6 @@ export function toFinish(value: WireFinish): Finish | undefined {
 export function toWidget(value: WireWidget): Widget {
   if (!value.id || !value.main) throw new Error("Invalid Nestlet widget");
   return Object.freeze({
-    kind: "widget",
     id: value.id,
     name: value.name,
     memoryMiB: Number(value.memoryMib),

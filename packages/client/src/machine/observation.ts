@@ -1,6 +1,6 @@
 import type { MachineMount, MachineState } from '../model/core';
 import type { MachineNetwork } from '../model/network';
-import type { MachineReply } from '../rpc/connection';
+import type { MachineReply } from '../facade/machine';
 
 /** What a machine handle knows about its host machine: the last reply, never an older observation. */
 export function tracked(initial: MachineReply) {

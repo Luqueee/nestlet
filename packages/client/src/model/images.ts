@@ -1,6 +1,15 @@
-import type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport } from '../facade/machines';
+import type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport } from '../facade/image';
+import type { ImageOptions, PullImageOptions } from '../facade/machines';
 
-export type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport };
+export type {
+  Image,
+  ImageDetail,
+  ImageLayer,
+  ImageOptions,
+  PruneReport,
+  PullImageOptions,
+  RemoveReport,
+};
 
 /** Builders that can boot a local image instead of a system disk. */
 export interface ImageBoot<Builder> {
@@ -17,16 +26,6 @@ export interface ImageBoot<Builder> {
 export interface ImageBooted {
   /** Digest of the image the machine booted; absent for a system-disk machine. */
   readonly imageDigest?: string;
-}
-
-export interface ImageOptions {
-  /** Aborting cancels the transfer. */
-  readonly signal?: AbortSignal;
-}
-
-export interface PullImageOptions extends ImageOptions {
-  /** `linux/<arch>`; only this host's own architecture is accepted. Absent selects it. */
-  readonly platform?: string;
 }
 
 export interface LoadImageOptions extends ImageOptions {

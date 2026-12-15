@@ -81,7 +81,7 @@ pub struct Operation {
 pub(crate) struct Extensions {
     pub(crate) handle: ExtensionDescriptor,
     builder: ExtensionDescriptor,
-    method: ExtensionDescriptor,
+    pub(crate) method: ExtensionDescriptor,
     pub(crate) field: ExtensionDescriptor,
     pub(crate) model: ExtensionDescriptor,
     pub(crate) enum_model: ExtensionDescriptor,
@@ -130,7 +130,8 @@ pub(crate) fn flag(m: &DynamicMessage, name: &str) -> bool {
 
 pub(crate) fn number(m: &DynamicMessage, name: &str) -> Option<u64> {
     if m.has_field_by_name(name) {
-        m.get_field_by_name(name).and_then(|v| v.as_u64())
+        m.get_field_by_name(name)
+            .and_then(|v| v.as_u64().or_else(|| v.as_u32().map(u64::from)))
     } else {
         None
     }
@@ -330,4 +331,9 @@ pub(crate) fn field_options_type(ext: &Extensions) -> MessageDescriptor {
         Kind::Message(m) => m,
         _ => unreachable!("nestlet.field is a message extension"),
     }
+}
+
+/// A JavaScript regular expression literal that matches the whole string against `pattern`.
+pub(crate) fn js_regex(pattern: &str) -> String {
+    format!("/^(?:{})$/", pattern.replace('/', "\\/"))
 }

@@ -1,4 +1,5 @@
-import type { FileWriteResult, HostCapabilities } from '../facade/machines';
+import type { FileWriteResult } from '../facade/files';
+import type { HostCapabilities } from '../facade/capabilities';
 
 /** What the host reports about file transfer: `MachineFiles` can be used up to `maxFileBytes`. */
 export type FileCapabilities = Pick<HostCapabilities, 'files' | 'maxFileBytes'>;
