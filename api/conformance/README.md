@@ -179,7 +179,10 @@ Not ported, with the reason; the TypeScript and Rust tests that cover them stay.
   fixture or Docker Hub), guest-confirmed DHCP and static addressing (a lab bridge with DHCP,
   `lan-lab.mjs`), multi-megabyte archives.
 - **Not ported yet** (expressible, need the build VM or the `/workload` image fixture): build cache,
-  ignore rules and offline builds, commit, image machines and their files.
+  ignore rules and offline builds, image machines and their files.
+- **The owner stream** (`own`): both SDKs destroy the machines of a client when it closes, so
+  closing a client never leaves the host to reclaim by lease, and neither exposes a machine of
+  another owner. Reclaim after owner loss is covered by `test/real/owner-reclaim` (TypeScript).
 - **No OpenSpec scenario to verify**: file bounds and missing paths (`file_too_large`,
   `file_not_found`), archive size limits and the generic `resource_exhausted` of `loadImage`. Add
   the scenario to the OpenSpec spec first, then the data.
@@ -191,3 +194,12 @@ in the suite of its area, run `npm run check:conformance` and `npm run conforman
 SDK: implement the value forms, matchers and the operation table above, read every
 `scenarios/*.json`, apply the skip rules, and write the report; the TypeScript runner
 (`sdks/typescript/test/conformance`) is the reference.
+
+## Not covered
+
+No scenario verifies, and no run claims conformance for:
+
+- **NAT networking** (`network.mode: "nat"`): the lab has no NAT prerequisite (host forwarding and
+  an uplink).
+- **VZ and macOS hosts**: every run uses the QEMU/KVM `nestlet-host` (or its stand-in) on Linux.
+- **Other guests**: only the Linux guests of the lab (busybox images, the sealed system disk).

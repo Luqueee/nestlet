@@ -109,6 +109,106 @@
         {"call": "destroy", "on": "m"},
         {"call": "images.remove", "args": {"image": {"$var": "image.digest"}}, "expect": {"contentDeleted": true}}
       ]
+    },
+    {
+      "id": "images.tag-adds-name",
+      "title": "Tagging a loaded image adds a name to the same digest and leaves the first tag in place",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Pinned reference"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}, "capture": "image"},
+        {"call": "images.tag", "args": {"image": "app:1", "tag": "alias:2"}, "expect": {"digest": {"$var": "image.digest"}, "tags": {"$length": 2}}},
+        {"call": "images.inspect", "args": {"image": "alias:2"}, "expect": {"image.digest": {"$var": "image.digest"}, "image.tags": {"$length": 2}}},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": {"$var": "image.digest"}}},
+        {"call": "images.remove", "args": {"image": {"$var": "image.digest"}}, "expect": {"contentDeleted": true}}
+      ]
+    },
+    {
+      "id": "images.tag-moves-existing",
+      "title": "Tagging another image with a name already in use moves the name and leaves the old content untagged",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Moved tag"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}},
+        {"call": "images.load", "args": {"path": {"$file": "images/v2.tar"}, "tag": "other:1"}, "capture": "second"},
+        {"call": "images.tag", "args": {"image": {"$var": "second"}, "tag": "app:1"}, "expect": {"digest": "sha256:c4de90d0af90f3b72c4a1e923b3d2b62fa1fcabeb4719475daf91f2c8186323b", "tags": {"$length": 2}}},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": "sha256:c4de90d0af90f3b72c4a1e923b3d2b62fa1fcabeb4719475daf91f2c8186323b"}},
+        {"call": "images.inspect", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "expect": {"image.digest": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df", "image.tags": []}},
+        {"call": "images.remove", "args": {"image": "sha256:7dc51abba4fd4f10f20e401f139dd092b9ad89485b68704119b7c5684cd8e6df"}, "expect": {"contentDeleted": true}},
+        {"call": "images.remove", "args": {"image": {"$var": "second.digest"}}, "expect": {"contentDeleted": true}}
+      ]
+    },
+    {
+      "id": "images.tag-refused",
+      "title": "An invalid tag is refused and an unknown image is not found, and the catalog is unchanged",
+      "verifies": {"capability": "machine-images", "requirement": "Verified local OCI catalog", "scenario": "Pinned reference"},
+      "requires": ["images"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$file": "images/good.tar"}, "tag": "app:1"}, "capture": "image"},
+        {"call": "images.tag", "args": {"image": "app:1", "tag": "Not A Tag!"}, "error": {"reason": "invalid_argument"}},
+        {"call": "images.tag", "args": {"image": "absent:1", "tag": "alias:2"}, "error": {"reason": "not_found"}},
+        {"call": "images.inspect", "args": {"image": "alias:2"}, "error": {"reason": "not_found"}},
+        {"call": "images.inspect", "args": {"image": "app:1"}, "expect": {"image.digest": {"$var": "image.digest"}, "image.tags": ["app:1"]}},
+        {"call": "images.remove", "args": {"image": {"$var": "image.digest"}}, "expect": {"contentDeleted": true}}
+      ]
+    },
+    {
+      "id": "images.commit-keeps-machine-running",
+      "title": "Committing a running image machine publishes an inspectable image and the machine keeps running with its changes",
+      "verifies": {"capability": "machine-images", "requirement": "Commit a machine as an image", "scenario": "Original machine remains usable"},
+      "requires": ["images", "image_pull", "build", "commit"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "base"},
+        {"call": "start", "args": {"image": {"$var": "base"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": "echo new > /added.txt"}, "expect": {"exitCode": 0}},
+        {"call": "commit", "on": "m", "args": {"tag": "changed:1"}, "capture": "image", "expect": {"digest": {"$matches": "^sha256:[0-9a-f]{64}$"}, "tags": ["changed:1"]}},
+        {"call": "images.inspect", "args": {"image": "changed:1"}, "expect": {"image.digest": {"$var": "image.digest"}, "layers": {"$length": 2}}},
+        {"call": "images.inspect", "args": {"image": {"$var": "base.digest"}}, "expect": {"image.digest": {"$var": "base.digest"}, "layers": {"$length": 1}}},
+        {"call": "inspect", "on": "m", "expect": {"state": "running"}},
+        {"call": "exec", "on": "m", "args": {"command": "cat /added.txt"}, "expect": {"exitCode": 0, "stdout": {"$text": "new\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "images.commit-refused",
+      "title": "A commit with an invalid tag or of a stopped machine fails, tags nothing and leaves a running machine usable",
+      "verifies": {"capability": "machine-images", "requirement": "Commit a machine as an image", "scenario": "Commit failure"},
+      "requires": ["images", "image_pull", "build", "commit"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "base"},
+        {"call": "images.list", "capture": "before"},
+        {"call": "start", "args": {"image": {"$var": "base"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "commit", "on": "m", "args": {"tag": "Not A Tag!"}, "error": {"reason": "invalid_argument"}},
+        {"call": "exec", "on": "m", "args": {"command": "echo alive"}, "expect": {"exitCode": 0, "stdout": {"$text": "alive\n"}}},
+        {"call": "stop", "on": "m"},
+        {"call": "commit", "on": "m", "args": {"tag": "late:1"}, "error": {"reason": "failed_precondition"}},
+        {"call": "images.inspect", "args": {"image": "late:1"}, "error": {"reason": "not_found"}},
+        {"call": "images.list", "expect": {"length": {"$var": "before.length"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "images.commit-system-disk-machine-refused",
+      "title": "A machine that boots a system disk is sealed, not committed: the commit fails and tags nothing",
+      "verifies": {"capability": "machine-images", "requirement": "Commit a machine as an image", "scenario": "Commit failure"},
+      "requires": ["system_disks", "commit"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "commit", "on": "m", "args": {"tag": "disk:1"}, "error": {"reason": "failed_precondition"}},
+        {"call": "images.inspect", "args": {"image": "disk:1"}, "error": {"reason": "not_found"}},
+        {"call": "exec", "on": "m", "args": {"command": "echo alive"}, "expect": {"exitCode": 0, "stdout": {"$text": "alive\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
     }
   ]
 }

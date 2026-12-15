@@ -38,6 +38,32 @@
         {"call": "buildImage", "args": {"tag": "add:1", "dockerfile": "FROM busybox\nADD x /y\n", "context": {"$tree": {"hello.txt": "hello\n"}}}, "error": {"reason": "invalid_argument", "detail": {"$matches": "line 2"}}},
         {"call": "images.inspect", "args": {"image": "add:1"}, "error": {"reason": "not_found"}}
       ]
+    },
+    {
+      "id": "builds.build-commit-reuse",
+      "title": "A built image boots a machine, its commit boots a second one with the committed marker, and each machine is destroyed independently",
+      "verifies": {"capability": "machine-images", "requirement": "Commit a machine as an image", "scenario": "Commit installed packages"},
+      "requires": ["images", "image_pull", "build", "commit", "live_disk_capture"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "base"},
+        {"call": "buildImage", "args": {"tag": "built:1", "plan": {"base": {"$var": "base"}, "steps": [{"run": "echo built > /built.txt"}]}, "context": {"$tree": {"hello.txt": "hello\n"}}}, "capture": "built", "expect": {"tags": ["built:1"]}},
+        {"call": "start", "args": {"image": {"$var": "built"}, "cpus": 1, "memoryMiB": 512}, "capture": "a", "expect": {"state": "running", "imageDigest": {"$var": "built.digest"}}},
+        {"call": "exec", "on": "a", "args": {"command": "cat /built.txt && echo marker > /marker.txt"}, "expect": {"exitCode": 0, "stdout": {"$text": "built\n"}}},
+        {"call": "commit", "on": "a", "args": {"tag": "committed:1"}, "capture": "committed", "expect": {"tags": ["committed:1"], "digest": {"$ne": {"$var": "built.digest"}}}},
+        {"call": "start", "args": {"image": "committed:1", "cpus": 1, "memoryMiB": 512}, "capture": "b", "expect": {"state": "running", "imageDigest": {"$var": "committed.digest"}}},
+        {"call": "exec", "on": "b", "args": {"command": "cat /built.txt /marker.txt"}, "expect": {"exitCode": 0, "stdout": {"$text": "built\nmarker\n"}}},
+        {"call": "destroy", "on": "a", "expect": {"state": "destroyed"}},
+        {"call": "fork", "args": {"source": {"$var": "a.id"}}, "error": {"reason": "not_found"}},
+        {"call": "exec", "on": "b", "args": {"command": "cat /marker.txt"}, "expect": {"exitCode": 0, "stdout": {"$text": "marker\n"}}},
+        {"call": "destroy", "on": "b", "expect": {"state": "destroyed"}},
+        {"call": "fork", "args": {"source": {"$var": "b.id"}}, "error": {"reason": "not_found"}},
+        {"call": "images.remove", "args": {"image": {"$var": "committed.digest"}}},
+        {"call": "images.remove", "args": {"image": {"$var": "built.digest"}}},
+        {"call": "images.inspect", "args": {"image": "committed:1"}, "error": {"reason": "not_found"}},
+        {"call": "images.inspect", "args": {"image": "built:1"}, "error": {"reason": "not_found"}}
+      ]
     }
   ]
 }

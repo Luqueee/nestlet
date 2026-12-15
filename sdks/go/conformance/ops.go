@@ -33,6 +33,8 @@ func imageRef(v any) nestlet.ImageRef {
 	switch x := v.(type) {
 	case *nestlet.Image:
 		return x
+	case *nestlet.BuiltImage:
+		return &x.Image
 	case string:
 		return nestlet.ImageName(x)
 	}
