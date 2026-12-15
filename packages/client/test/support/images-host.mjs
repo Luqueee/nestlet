@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
-import { MachineState, Machines } from '../dist/generated/machines_pb.js';
+import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, stored, wire } from './machines-host.mjs';
 import {
   Catalog,
@@ -10,13 +10,13 @@ import {
   layer,
   magic,
   maxArchiveBytes,
-} from './machines-images-catalog.mjs';
+} from './images-catalog.mjs';
 
-export { archive, hostId, magic, maxArchiveBytes } from './machines-images-catalog.mjs';
+export { archive, hostId, magic, maxArchiveBytes } from './images-catalog.mjs';
 
 /** @import { DescMessage, MessageShape } from '@bufbuild/protobuf' */
 /** @import { ServerReadableStream, ServerWritableStream } from '@grpc/grpc-js' */
-/** @import { Ref } from './machines-images-catalog.mjs' */
+/** @import { Ref } from './images-catalog.mjs' */
 
 const { method } = Machines;
 /** @typedef {MessageShape<typeof method.loadImage.input>} Chunk */

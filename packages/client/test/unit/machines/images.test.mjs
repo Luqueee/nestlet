@@ -4,9 +4,9 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { MachineError } from '../dist/index.js';
-import { fakeHost, field, kind, mib } from './machines-host.mjs';
-import { archive, hostId, imageHost, maxArchiveBytes } from './machines-images-host.mjs';
+import { MachineError } from '../../../dist/index.js';
+import { fakeHost, field, kind, mib } from '../../support/machines-host.mjs';
+import { archive, hostId, imageHost, maxArchiveBytes } from '../../support/images-host.mjs';
 
 const roomy = () => ({ systemDisks: true, images: true, hostId, maxArchiveBytes: 100n * mib });
 /** Passes a value of the wrong type where the SDK expects a handle. @param {unknown} value */

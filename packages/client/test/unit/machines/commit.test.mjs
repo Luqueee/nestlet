@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { InvalidReferenceError, MachineError } from '../dist/index.js';
-import { commitHost, digest } from './machines-commit-host.mjs';
-import { Fail, field, kind } from './machines-host.mjs';
+import { InvalidReferenceError, MachineError } from '../../../dist/index.js';
+import { commitHost, digest } from '../../support/commit-host.mjs';
+import { Fail, field, kind } from '../../support/machines-host.mjs';
 
-/** @param {import('../dist/index.js').NestletClient} client */
+/** @param {import('../../../dist/index.js').NestletClient} client */
 const started = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
 
 /** @param {import('@grpc/grpc-js').status} code @param {string} [message] */

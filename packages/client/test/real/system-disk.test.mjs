@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
 import { Network } from '../../dist/index.js';
-import { hostKey, identity, run } from '../real-support.mjs';
+import { hostKey, identity, run } from '../support/real-support.mjs';
 
 const test = t.test(nodeTest);
 

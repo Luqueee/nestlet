@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { InvalidReferenceError, MachineConfigError } from '../dist/index.js';
-import { dockerfileOf, fromReference } from '../dist/machine/build/render.js';
-import { dockerfilePlan, imagePlan } from '../dist/machine/build/plan.js';
-import { buildHost, digest, hostId } from './machines-build-host.mjs';
-import { field } from './machines-host.mjs';
+import { InvalidReferenceError, MachineConfigError } from '../../../dist/index.js';
+import { dockerfileOf, fromReference } from '../../../dist/machine/build/render.js';
+import { dockerfilePlan, imagePlan } from '../../../dist/machine/build/plan.js';
+import { buildHost, digest, hostId } from '../../support/build-host.mjs';
+import { field } from '../../support/machines-host.mjs';
 
 /** Passes a value of the wrong type where the SDK expects another. @param {unknown} value */
 const loose = (value) => value;
@@ -110,7 +110,7 @@ await test('a plan names no host work until build', async () => {
   }
 });
 
-/** @type {readonly (readonly [string, string, (plan: import('../dist/model/build.js').ImagePlan) => import('../dist/model/build.js').ImagePlan])[]} */
+/** @type {readonly (readonly [string, string, (plan: import('../../../dist/model/build.js').ImagePlan) => import('../../../dist/model/build.js').ImagePlan])[]} */
 const badSteps = [
   ['run', 'empty string', (p) => p.run('')],
   ['run', 'blank string', (p) => p.run('  ')],

@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf';
-import { Machines } from '../dist/generated/machines_pb.js';
+import { Machines } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost } from './machines-host.mjs';
-import { definition } from './machines-images-host.mjs';
+import { definition } from './images-host.mjs';
 
 /** @import { MessageShape } from '@bufbuild/protobuf' */
 

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
-import { MachineConfigError, MachineError, createNestletClient } from '../dist/index.js';
-import { MachineState, Machines } from '../dist/generated/machines_pb.js';
+import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
+import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
 
 /** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { StatusObject } from '@grpc/grpc-js' */

@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { Network } from '../dist/index.js';
-import { Fail, fakeHost, field, kind } from './machines-host.mjs';
-import { lifecycleHandlers } from './machines-lifecycle-host.mjs';
+import { Network } from '../../../dist/index.js';
+import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
+import { lifecycleHandlers } from '../../support/lifecycle-host.mjs';
 
-/** @param {import('../dist/index.js').NestletClient} client */
+/** @param {import('../../../dist/index.js').NestletClient} client */
 const started = (client) => client.machines.builder('web').system('b').cpus(1).memoryMiB(1).start();
 
 await test('restart boots a stopped machine again with the same id and name', async () => {

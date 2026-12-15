@@ -4,10 +4,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { MachineError } from '../dist/index.js';
-import { fakeHost, field, kind, mib, wire } from './machines-host.mjs';
-import { fileHost, maxFileBytes } from './machines-files-host.mjs';
+import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { MachineError } from '../../../dist/index.js';
+import { fakeHost, field, kind, mib, wire } from '../../support/machines-host.mjs';
+import { fileHost, maxFileBytes } from '../../support/files-host.mjs';
 
 const bound = Number(maxFileBytes);
 

@@ -5,15 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials, status } from '@grpc/grpc-js';
-import { UnsupportedHostError, createNestletClient } from '../dist/index.js';
-import { hostConnector } from '../dist/host/index.js';
+import { UnsupportedHostError, createNestletClient } from '../../dist/index.js';
+import { hostConnector } from '../../dist/host/index.js';
 import {
   WorkspaceRefSchema,
   WorkspaceState,
   WorkspaceStatusSchema,
-} from '../dist/generated/workspaces_pb.js';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { Fail, fakeHost, kind, stored, wire } from './machines-host.mjs';
+} from '../../dist/generated/workspaces_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
+import { Fail, fakeHost, kind, stored, wire } from '../support/machines-host.mjs';
 
 const inspect = {
   path: '/nestlet.host.v1.Workspaces/Inspect',
@@ -29,7 +29,7 @@ const inspect = {
   responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(WorkspaceStatusSchema, b),
 };
 
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../dist/generated/workspaces_pb.js').WorkspaceRef, import('../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
 const inspectWorkspace = (call, callback) =>
   callback(
     null,

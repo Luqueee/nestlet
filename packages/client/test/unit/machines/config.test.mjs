@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { validate } from '../dist/host/config.js';
-import { writeConfig } from '../dist/host/startup.js';
+import { validate } from '../../../dist/host/config.js';
+import { writeConfig } from '../../../dist/host/startup.js';
 
 const baseHost = {
   executable: '/host',

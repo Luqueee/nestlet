@@ -6,13 +6,13 @@ import { symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { status } from '@grpc/grpc-js';
-import * as root from '../dist/index.js';
-import { MachineError } from '../dist/index.js';
-import { Image } from '../dist/entry.js';
-import { mapped } from '../dist/machine/errors.js';
-import { HostRpcError } from '../dist/rpc/connection.js';
-import { buildHost, digest, hostId } from './machines-build-host.mjs';
-import { Fail, field, kind } from './machines-host.mjs';
+import * as root from '../../../dist/index.js';
+import { MachineError } from '../../../dist/index.js';
+import { Image } from '../../../dist/entry.js';
+import { mapped } from '../../../dist/machine/errors.js';
+import { HostRpcError } from '../../../dist/rpc/connection.js';
+import { buildHost, digest, hostId } from '../../support/build-host.mjs';
+import { Fail, field, kind } from '../../support/machines-host.mjs';
 
 /** @param {(dir: string) => Promise<void>} body */
 async function inDirectory(body) {

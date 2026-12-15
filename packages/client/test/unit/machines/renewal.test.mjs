@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { fakeHost, wire } from './machines-host.mjs';
-import { lifecycleHandlers } from './machines-lifecycle-host.mjs';
+import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { fakeHost, wire } from '../../support/machines-host.mjs';
+import { lifecycleHandlers } from '../../support/lifecycle-host.mjs';
 
 const leaseMs = 300;
 const negotiate = () => ({
@@ -16,8 +16,9 @@ const start = async (/** @type {Awaited<ReturnType<typeof fakeHost>>} */ host) =
     .system(await host.client.machines.openDisk('base'))
     .start();
 
-const open = (/** @type {Partial<import('./machines-host.mjs').Handlers>} */ extra = {}) =>
-  fakeHost({ ...lifecycleHandlers(), negotiate, ...extra });
+const open = (
+  /** @type {Partial<import('../../support/machines-host.mjs').Handlers>} */ extra = {},
+) => fakeHost({ ...lifecycleHandlers(), negotiate, ...extra });
 
 await test('renews running and stopped machines, then stops after destroy', async () => {
   const host = await open();

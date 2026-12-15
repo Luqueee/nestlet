@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { fakeHost } from './machines-host.mjs';
-import { found, install, isRecord, parse, run } from './packed-support.mjs';
+import { fakeHost } from '../support/machines-host.mjs';
+import { found, install, isRecord, parse, run } from '../support/packed-support.mjs';
 
 /** The public names of `@nestlet/client` (`.`), which the machines entry point must not change. */
 const rootExports = [
@@ -45,7 +45,7 @@ await test('the tarball holds only built output and package metadata', () => {
 });
 
 await test('this checkout still exports the same names from the root entry', async () => {
-  const names = Object.keys(await import('../dist/index.js')).toSorted();
+  const names = Object.keys(await import('../../dist/index.js')).toSorted();
   assert.deepEqual(names, rootExports);
 });
 

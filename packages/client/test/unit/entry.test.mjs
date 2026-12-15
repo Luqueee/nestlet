@@ -3,11 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { Image, Machine, Network, Snapshot, SystemDisk, Volume } from '../dist/entry.js';
-import { parseSize } from '../dist/machine/size.js';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { fakeHost, field, wire } from './machines-host.mjs';
-import { archive, imageHost } from './machines-images-host.mjs';
+import { Image, Machine, Network, Snapshot, SystemDisk, Volume } from '../../dist/entry.js';
+import { parseSize } from '../../dist/machine/size.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
+import { fakeHost, field, wire } from '../support/machines-host.mjs';
+import { archive, imageHost } from '../support/images-host.mjs';
 
 /**
  * Runs `body` with NESTLET_SOCKET pointing at a fresh fake host, then restores the environment.
@@ -40,7 +40,7 @@ async function withSocket(value, body) {
   }
 }
 
-/** @param {import('../dist/entry.js').Machine} machine */
+/** @param {import('../../dist/entry.js').Machine} machine */
 const stopAfter = (machine) => machine.destroy();
 
 await test('the first operation fails without a usable NESTLET_SOCKET and creates nothing', async () => {

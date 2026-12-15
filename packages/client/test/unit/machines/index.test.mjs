@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineError, Network, UnsupportedHostError } from '../dist/index.js';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { Fail, fakeHost, field, kind } from './machines-host.mjs';
+import { MachineError, Network, UnsupportedHostError } from '../../../dist/index.js';
+import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
 
 const UNAVAILABLE = status.UNAVAILABLE;
 
@@ -238,7 +238,7 @@ await test('closing the client destroys machines that are still live', async () 
   await host.close();
 });
 
-/** @param {import('../dist/index.js').NestletClient} client */
+/** @param {import('../../../dist/index.js').NestletClient} client */
 const started = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
 
 await test('forks by object, name and id into independent machines', async () => {

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
-import { run } from '../real-support.mjs';
+import { run } from '../support/real-support.mjs';
 
 const test = t.test(nodeTest);
 

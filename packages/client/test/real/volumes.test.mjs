@@ -19,7 +19,7 @@ async function sh(machine, script) {
 
 test(
   'volumes are exclusive, durable, bounded and released after a stop or a crash',
-  { needs: ['host'] },
+  { needs: ['qemus', 'host'] },
   async ({ host }) => {
     process.env.NESTLET_SOCKET = host.socket;
     try {

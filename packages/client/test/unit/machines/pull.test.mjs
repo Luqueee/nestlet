@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineError } from '../dist/index.js';
-import { Fail, kind } from './machines-host.mjs';
+import { MachineError } from '../../../dist/index.js';
+import { Fail, kind } from '../../support/machines-host.mjs';
 import { create } from '@bufbuild/protobuf';
-import { Machines } from '../dist/generated/machines_pb.js';
-import { fakeHost } from './machines-host.mjs';
-import { definition, failure, hostId } from './machines-images-host.mjs';
+import { Machines } from '../../../dist/generated/machines_pb.js';
+import { fakeHost } from '../../support/machines-host.mjs';
+import { definition, failure, hostId } from '../../support/images-host.mjs';
 
 /** @import { MessageInitShape } from '@bufbuild/protobuf' */
 /** @typedef {{ reference: string, platform: string }} PullRequest */

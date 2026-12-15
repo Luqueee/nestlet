@@ -1,5 +1,5 @@
 import { status } from '@grpc/grpc-js';
-import { MachineState } from '../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
 import { Fail, mib, stored, volumeReply, wire } from './machines-host.mjs';
 
 /** @import { Handlers } from './machines-host.mjs' */

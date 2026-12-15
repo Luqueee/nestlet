@@ -1,8 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
-import { MachineState, Machines } from '../dist/generated/machines_pb.js';
+import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
 import { fakeHost, mib, wire } from './machines-host.mjs';
-import { definition } from './machines-images-host.mjs';
+import { definition } from './images-host.mjs';
 
 const failure = (/** @type {{ code: number, message: string }} */ { code, message }) => ({
   code,

@@ -1,16 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineError } from '../dist/index.js';
-import { Fail, fakeHost, field, kind } from './machines-host.mjs';
-import { volumeHandlers } from './machines-volumes-host.mjs';
+import { MachineError } from '../../../dist/index.js';
+import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
+import { volumeHandlers } from '../../support/volumes-host.mjs';
 
 const MiB = 1024n * 1024n;
 
-/** @param {Partial<import('./machines-host.mjs').Handlers>} [handlers] */
+/** @param {Partial<import('../../support/machines-host.mjs').Handlers>} [handlers] */
 const volumeHost = (handlers = {}) => fakeHost({ ...volumeHandlers(), ...handlers });
 
-/** @param {import('../dist/index.js').NestletClient} client @param {...(import('../dist/index.js').Volume | string)[]} mounts */
+/** @param {import('../../../dist/index.js').NestletClient} client @param {...(import('../../../dist/index.js').Volume | string)[]} mounts */
 const start = (client, ...mounts) => {
   let builder = client.machines.builder().system('b').cpus(1).memoryMiB(1);
   for (const [index, volume] of mounts.entries()) builder = builder.mount(volume, `/data${index}`);

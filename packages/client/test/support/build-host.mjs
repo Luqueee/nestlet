@@ -2,9 +2,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync } from 'node:fs';
 import { create } from '@bufbuild/protobuf';
-import { Machines } from '../dist/generated/machines_pb.js';
+import { Machines } from '../../dist/generated/machines_pb.js';
 import { fakeHost, mib } from './machines-host.mjs';
-import { definition } from './machines-images-host.mjs';
+import { definition } from './images-host.mjs';
 
 // Test files run in parallel and share the temporary directory; keep this process's own.
 process.env.TMPDIR = mkdtempSync(join(tmpdir(), 'nestlet-private-'));

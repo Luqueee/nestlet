@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { InvalidReferenceError, MachineConfigError } from '../dist/index.js';
-import { Image, Machine, Snapshot, Volume } from '../dist/entry.js';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { Fail, fakeHost, kind, wire } from './machines-host.mjs';
-import { archive, hostId, imageHost, imageMachineHandlers } from './machines-images-host.mjs';
-import { volumeHandlers } from './machines-volumes-host.mjs';
+import { InvalidReferenceError, MachineConfigError } from '../../../dist/index.js';
+import { Image, Machine, Snapshot, Volume } from '../../../dist/entry.js';
+import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { Fail, fakeHost, kind, wire } from '../../support/machines-host.mjs';
+import { archive, hostId, imageHost, imageMachineHandlers } from '../../support/images-host.mjs';
+import { volumeHandlers } from '../../support/volumes-host.mjs';
 
 /** Passes a value of the wrong type where the SDK expects a handle. @param {unknown} value */
 const loose = (value) => value;
@@ -17,7 +17,7 @@ const invalid = (/** @type {string} */ name) => (/** @type {unknown} */ error) =
   error.field === name &&
   /\b(Volume|Snapshot|Image|Machine|SystemDisk|disk|name|machine)\b/.test(error.message);
 
-/** @param {import('../dist/index.js').NestletClient} client */
+/** @param {import('../../../dist/index.js').NestletClient} client */
 const source = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
 
 await test('a handle sends name and id; its string sends the name only', async () => {

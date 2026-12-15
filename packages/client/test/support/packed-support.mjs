@@ -17,7 +17,7 @@ export const isRecord = (value) =>
 const isArray = (value) => Array.isArray(value);
 /** @param {string} text @returns {unknown} */
 export const parse = (text) => JSON.parse(text);
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** @param {string} command */
 export const found = (command) =>

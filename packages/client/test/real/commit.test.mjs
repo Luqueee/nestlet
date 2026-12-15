@@ -19,7 +19,7 @@ async function sh(machine, script) {
 
 test(
   'commits a running image machine as one layer without disturbing it',
-  { needs: ['buildHost'] },
+  { needs: ['qemus', 'buildHost'] },
   async ({ buildHost }) => {
     process.env.NESTLET_SOCKET = buildHost.socket;
     try {

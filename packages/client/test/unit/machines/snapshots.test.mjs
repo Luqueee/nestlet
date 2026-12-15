@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineError } from '../dist/index.js';
-import { MachineState } from '../dist/generated/machines_pb.js';
-import { Fail, fakeHost, field, kind } from './machines-host.mjs';
+import { MachineError } from '../../../dist/index.js';
+import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
 
 const UNAVAILABLE = status.UNAVAILABLE;
 
@@ -18,7 +18,7 @@ const detail = (/** @type {string} */ text) =>
     },
   });
 
-/** @param {import('../dist/index.js').NestletClient} client */
+/** @param {import('../../../dist/index.js').NestletClient} client */
 const started = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
 
 await test('snapshots by object, id and name and returns frozen plain data', async () => {

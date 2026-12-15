@@ -1,15 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineConfigError, Network } from '../dist/index.js';
-import { Machine } from '../dist/entry.js';
-import { Fail, field, kind } from './machines-host.mjs';
-import { archive, hostId, imageHost, imageMachineHandlers } from './machines-images-host.mjs';
+import { MachineConfigError, Network } from '../../../dist/index.js';
+import { Machine } from '../../../dist/entry.js';
+import { Fail, field, kind } from '../../support/machines-host.mjs';
+import { archive, hostId, imageHost, imageMachineHandlers } from '../../support/images-host.mjs';
 
 /** Passes a value of the wrong type where the SDK expects a handle. @param {unknown} value */
 const loose = (value) => value;
 
-/** @param {(context: { host: Awaited<ReturnType<typeof imageHost>>, digest: string, image: import('../dist/index.js').Image }) => Promise<void>} body */
+/** @param {(context: { host: Awaited<ReturnType<typeof imageHost>>, digest: string, image: import('../../../dist/index.js').Image }) => Promise<void>} body */
 async function withImage(body) {
   const host = await imageHost(undefined, imageMachineHandlers);
   try {
@@ -53,7 +53,7 @@ await test('a system-disk machine has no imageDigest', async () => {
   });
 });
 
-/** @param {(host: Awaited<ReturnType<typeof imageHost>>, digest: string, image: import('../dist/index.js').Image) => Promise<void>} body */
+/** @param {(host: Awaited<ReturnType<typeof imageHost>>, digest: string, image: import('../../../dist/index.js').Image) => Promise<void>} body */
 const viaEntry = (body) =>
   withImage(async ({ host, digest, image }) => {
     process.env.NESTLET_SOCKET = host.socket;

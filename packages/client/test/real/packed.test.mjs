@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
-import { found, install, isRecord, parse, run } from '../packed-support.mjs';
+import { found, install, isRecord, parse, run } from '../support/packed-support.mjs';
 
 const test = t.test(nodeTest);
 
@@ -55,7 +55,7 @@ for (const runtime of ['node', 'bun']) {
   }
   test(
     `the packed package starts, uses and disposes real machines under ${runtime}`,
-    { needs: ['lab', 'host'] },
+    { needs: ['lab', 'qemus', 'host'] },
     async ({ lab, host }) => {
       {
         const { stdout } = await run(executable, [installed.file], {
