@@ -1,23 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
+import { rmSync } from 'node:fs';
 import { fakeHost } from './machines-host.mjs';
-
-const run = promisify(execFile);
-
-/** @param {unknown} value @returns {value is Record<string, unknown>} */
-const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-/** @param {unknown} value @returns {value is unknown[]} */
-const isArray = (value) => Array.isArray(value);
-/** @param {string} text @returns {unknown} */
-const parse = (text) => JSON.parse(text);
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+import { found, install, isRecord, parse, run } from './packed-support.mjs';
 
 /** The public names of `@nestlet/client` (`.`), which the machines entry point must not change. */
 const rootExports = [
@@ -48,45 +33,7 @@ console.log(JSON.stringify({
 process.exit(0);
 `;
 
-/** @param {string} command */
-const found = (command) =>
-  [
-    ...(process.env.PATH ?? '').split(':').map((dir) => join(dir, command)),
-    join(homedir(), '.local/share/mise/shims', command),
-  ].find((path) => existsSync(path));
-
-/** Packs the built package and installs it, with its dependencies linked, into a scratch tree. */
-async function install() {
-  const dir = await mkdtemp(join(tmpdir(), 'nestlet-packed-'));
-  const { stdout } = await run(
-    'npm',
-    ['pack', '--json', '--ignore-scripts', '--pack-destination', dir],
-    {
-      cwd: root,
-    },
-  );
-  const list = parse(stdout);
-  assert.ok(isArray(list) && isRecord(list[0]) && isArray(list[0].files));
-  const packed = {
-    filename: String(list[0].filename),
-    files: list[0].files.map((entry) => (isRecord(entry) ? String(entry.path) : '')),
-  };
-  const target = join(dir, 'node_modules', '@nestlet', 'client');
-  await mkdir(target, { recursive: true });
-  await run('tar', ['-xzf', join(dir, packed.filename), '-C', target, '--strip-components=1']);
-  const manifest = parse(await readFile(join(root, 'package.json'), 'utf8'));
-  assert.ok(isRecord(manifest) && isRecord(manifest.dependencies));
-  for (const name of Object.keys(manifest.dependencies)) {
-    const link = join(dir, 'node_modules', name);
-    await mkdir(dirname(link), { recursive: true });
-    await symlink(join(root, 'node_modules', name), link);
-  }
-  const file = join(dir, 'run.mjs');
-  await writeFile(file, script);
-  return { dir, file, files: packed.files };
-}
-
-const installed = await install();
+const installed = await install(script);
 process.on('exit', () => rmSync(installed.dir, { recursive: true, force: true }));
 
 await test('the tarball holds only built output and package metadata', () => {
@@ -129,6 +76,34 @@ for (const runtime of ['node', 'bun']) {
       } finally {
         await host.close();
       }
+    },
+  );
+}
+
+const lazy = await install(`
+import { Machine } from '@nestlet/client/machines';
+let field;
+try {
+  Machine.builder();
+} catch (error) {
+  field = error.field;
+}
+console.log(JSON.stringify({ field }));
+process.exit(0);
+`);
+process.on('exit', () => rmSync(lazy.dir, { recursive: true, force: true }));
+
+for (const runtime of ['node', 'bun']) {
+  const executable = runtime === 'node' ? process.execPath : found('bun');
+  await test(
+    `importing the packed entry opens nothing and names the missing socket under ${runtime}`,
+    { skip: !executable && 'bun is on neither PATH nor the mise shims' },
+    async () => {
+      if (!executable) return;
+      const env = { ...process.env };
+      delete env.NESTLET_SOCKET;
+      const { stdout } = await run(executable, [lazy.file], { cwd: lazy.dir, env });
+      assert.deepEqual(parse(stdout.trim().split('\n').at(-1) ?? ''), { field: 'NESTLET_SOCKET' });
     },
   );
 }
