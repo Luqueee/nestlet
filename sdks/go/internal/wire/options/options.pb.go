@@ -493,7 +493,7 @@ type FieldOptions struct {
 	PublicName string `protobuf:"bytes,7,opt,name=public_name,json=publicName,proto3" json:"public_name,omitempty"`
 	// How an SDK model presents the value:
 	//
-	//	"timestamp": an int64 of milliseconds since the Unix epoch, as the language's date type;
+	//	"timestamp": a google.protobuf.Timestamp, as the language's date type;
 	//	"number":    a 64-bit integer as the language's ordinary number, for values below 2^53;
 	//	"json":      a string holding one JSON document, as the parsed value;
 	//	"map":       a repeated message whose first two fields are key and value, as a dictionary.

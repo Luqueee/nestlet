@@ -15,7 +15,7 @@ const observation = (
   state,
   mode: 'dhcp',
   mac: '02:00:00:00:00:01',
-  observedUnixMs: at,
+  observeTime: { seconds: at / 1000n, nanos: Number(at % 1000n) * 1_000_000 },
   ...extra,
 });
 const configured = (address = '192.168.77.20', at = 1_700_000_000_000n) =>

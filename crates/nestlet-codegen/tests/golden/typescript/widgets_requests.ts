@@ -23,7 +23,7 @@ export interface Widget {
   name?: string;
   memoryMib?: bigint;
   labels?: Record<string, string>;
-  createdUnixMs?: bigint;
+  createTime?: Timestamp;
   parts?: Part[];
   settingsJson?: string;
   main?: Part;

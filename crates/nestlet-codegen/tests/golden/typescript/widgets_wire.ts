@@ -30,7 +30,7 @@ export function toWidget(value: WireWidget): Widget {
     name: value.name,
     memoryMiB: Number(value.memoryMib),
     labels: Object.freeze({ ...value.labels }),
-    createdAt: value.createdUnixMs ? new Date(Number(value.createdUnixMs)) : undefined,
+    createdAt: value.createTime ? value.createTime ? new Date(Number(value.createTime.seconds) * 1000 + Math.floor(value.createTime.nanos / 1e6)) : undefined : undefined,
     parts: Object.freeze(value.parts.map(toPart)),
     settings: parseJson(value.settingsJson, "Invalid Nestlet widget settings"),
     main: toPart(value.main),

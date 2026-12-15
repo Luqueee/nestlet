@@ -16,8 +16,6 @@ type Snapshot struct {
 	SourceMachineID string `json:"sourceMachineId"`
 	// The sealed generation the source was started from, empty for a fork or a restore.
 	DiskID string `json:"diskId,omitempty"`
-	// When the snapshot was taken, milliseconds since the Unix epoch.
-	CreatedAt time.Time `json:"createdAt"`
 	// Virtual CPUs of the source machine.
 	Cpus uint32 `json:"cpus"`
 	// Memory of the source machine, in MiB.
@@ -28,6 +26,8 @@ type Snapshot struct {
 	ContainsMemory bool `json:"containsMemory"`
 	// Issued by the host when the snapshot is taken; never reused.
 	ID string `json:"id"`
+	// When the snapshot was taken.
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 func snapshotFromWire(v *wire.Snapshot) (*Snapshot, error) {
@@ -35,7 +35,8 @@ func snapshotFromWire(v *wire.Snapshot) (*Snapshot, error) {
 		v.GetName() == "" ||
 		v.GetSourceMachineId() == "" ||
 		!v.GetContainsMemory() ||
-		v.GetId() == "" {
+		v.GetId() == "" ||
+		v.GetCreateTime() == nil {
 		return nil, invalidReply("snapshot")
 	}
 	compatibility := make(map[string]string, len(v.GetCompatibility()))
@@ -46,12 +47,12 @@ func snapshotFromWire(v *wire.Snapshot) (*Snapshot, error) {
 		Name:            v.GetName(),
 		SourceMachineID: v.GetSourceMachineId(),
 		DiskID:          v.GetDiskId(),
-		CreatedAt:       time.UnixMilli(v.GetCreatedUnixMs()).UTC(),
 		Cpus:            v.GetCpus(),
 		MemoryMiB:       v.GetMemoryMib(),
 		Compatibility:   compatibility,
 		ContainsMemory:  v.GetContainsMemory(),
 		ID:              v.GetId(),
+		CreatedAt:       v.GetCreateTime().AsTime(),
 	}, nil
 }
 

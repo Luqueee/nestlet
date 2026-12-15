@@ -3,6 +3,7 @@ syntax = "proto3";
 // Fixture API for the generator tests; it is not part of the Nestlet API.
 package nestlet.fixture.v1;
 
+import "google/protobuf/timestamp.proto";
 import "nestlet/method.proto";
 import "nestlet/options.proto";
 
@@ -17,8 +18,8 @@ message Widget {
   string name = 2;
   uint64 memory_mib = 3 [(nestlet.field) = {public_name: "memoryMiB" repr: "number"}];
   map<string, string> labels = 4;
-  // Zero when the widget has no creation time.
-  int64 created_unix_ms = 5 [(nestlet.field) = {
+  // Absent when the widget has no creation time.
+  google.protobuf.Timestamp create_time = 5 [(nestlet.field) = {
     public_name: "createdAt"
     repr: "timestamp"
     omit_empty: true

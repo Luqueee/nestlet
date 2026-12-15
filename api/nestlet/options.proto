@@ -111,7 +111,7 @@ message FieldOptions {
   // Name of the field in SDK models, in lowerCamelCase; defaults to the field name.
   string public_name = 7;
   // How an SDK model presents the value:
-  //   "timestamp": an int64 of milliseconds since the Unix epoch, as the language's date type;
+  //   "timestamp": a google.protobuf.Timestamp, as the language's date type;
   //   "number":    a 64-bit integer as the language's ordinary number, for values below 2^53;
   //   "json":      a string holding one JSON document, as the parsed value;
   //   "map":       a repeated message whose first two fields are key and value, as a dictionary.

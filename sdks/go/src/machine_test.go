@@ -6,6 +6,7 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"net"
 	"os"
 	"path/filepath"
@@ -103,7 +104,7 @@ func TestOwnerStreamFeedsObservationAndClientCloseEndsIt(t *testing.T) {
 	ended := make(chan struct{})
 	h := &host{own: func(r *wire.OwnMachineRequest, s grpc.ServerStreamingServer[wire.Machine]) error {
 		m := running(r.GetMachineId())
-		m.Network = &wire.NetworkStatus{State: wire.NetworkStatus_STATE_CONFIGURED, Mode: "dhcp", Mac: "m", Address: "10.0.0.9", ObservedUnixMs: 5}
+		m.Network = &wire.NetworkStatus{State: wire.NetworkStatus_STATE_CONFIGURED, Mode: "dhcp", Mac: "m", Address: "10.0.0.9", ObserveTime: timestamppb.New(time.UnixMilli(5))}
 		if err := s.Send(m); err != nil {
 			return err
 		}

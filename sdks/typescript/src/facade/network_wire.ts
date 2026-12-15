@@ -23,7 +23,7 @@ export function toMachineNetwork(value: WireNetworkStatus): MachineNetwork {
   const stateValue = toNetworkState(value.state);
   const modeValue = (["dhcp", "static", "nat"] as const).find((c) => c === value.mode);
   const confirmed = stateValue === "configured" && !!value.address;
-  if (!stateValue || !modeValue || !value.mac) throw new Error("Invalid Nestlet machine network");
+  if (!stateValue || !modeValue || !value.mac || !value.observeTime) throw new Error("Invalid Nestlet machine network");
   return Object.freeze({
     state: stateValue === "configured" && !confirmed ? "unknown" : stateValue,
     mode: modeValue,
@@ -33,6 +33,6 @@ export function toMachineNetwork(value: WireNetworkStatus): MachineNetwork {
     dns: confirmed ? Object.freeze([...value.dns]) : Object.freeze([]),
     mac: value.mac,
     ...(value.detail ? { detail: value.detail } : {}),
-    observedAt: new Date(Number(value.observedUnixMs)),
+    observedAt: new Date(Number(value.observeTime.seconds) * 1000 + Math.floor(value.observeTime.nanos / 1e6)),
   });
 }

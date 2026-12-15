@@ -20,12 +20,12 @@ type Image struct {
 	Tags []string `json:"tags"`
 	// Sum of the manifest's config and layer sizes.
 	SizeBytes uint64 `json:"sizeBytes"`
-	// Zero when the config records no creation time.
-	CreatedAt time.Time `json:"createdAt,omitempty"`
 	// Operating system the image runs on, from its config.
 	Os string `json:"os"`
 	// CPU architecture the image runs on, from its config.
 	Architecture string `json:"architecture"`
+	// Zero when the config records no creation time.
+	CreatedAt time.Time `json:"createdAt,omitempty"`
 }
 
 func imageFromWire(v *wire.Image) (*Image, error) {
@@ -35,17 +35,17 @@ func imageFromWire(v *wire.Image) (*Image, error) {
 		return nil, invalidReply("image")
 	}
 	var createdAt time.Time
-	if v.GetCreatedUnixMs() != 0 {
-		createdAt = time.UnixMilli(v.GetCreatedUnixMs()).UTC()
+	if v.GetCreateTime() != nil {
+		createdAt = v.GetCreateTime().AsTime()
 	}
 	return &Image{
 		HostID:       v.GetHostId(),
 		Digest:       v.GetDigest(),
 		Tags:         append([]string(nil), v.GetTags()...),
 		SizeBytes:    v.GetSizeBytes(),
-		CreatedAt:    createdAt,
 		Os:           v.GetOs(),
 		Architecture: v.GetArchitecture(),
+		CreatedAt:    createdAt,
 	}, nil
 }
 

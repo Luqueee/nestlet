@@ -1,12 +1,15 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
+import "google/protobuf/timestamp.proto";
 import "nestlet/options.proto";
 
 // The latest guest observation of a machine's network. Address, prefix, gateway and DNS are set
 // only when the state is `configured`; in every other state they are absent, never the old
 // values. A confirmed address says nothing about whether a service on it is ready.
 message NetworkStatus {
+  reserved 9;
+  reserved "observed_unix_ms";
   // `configuring`: no address yet. `configured`: the guest confirmed one. `lost`: it had one and
   // lost it. `unknown`: the guest cannot be asked.
   enum State {
@@ -49,8 +52,8 @@ message NetworkStatus {
   string mac = 7 [(nestlet.field) = { validate: { required: true } }];
   // Short reason when the state is not CONFIGURED (for example "duplicate address").
   string detail = 8 [(nestlet.field) = { omit_empty: true }];
-  // When the host last heard from the guest, milliseconds since the Unix epoch.
-  int64 observed_unix_ms = 9 [(nestlet.field) = { public_name: "observedAt" repr: "timestamp" }];
+  // When the host last heard from the guest.
+  google.protobuf.Timestamp observe_time = 10 [(nestlet.field) = { public_name: "observedAt" repr: "timestamp" }];
 }
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.

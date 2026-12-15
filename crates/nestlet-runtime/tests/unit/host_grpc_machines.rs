@@ -31,6 +31,18 @@ fn tap_is_open(name: &str) -> bool {
     !matches!((&peers[name]).read(&mut [0u8; 1]), Ok(0))
 }
 
+/// Whether the TAP is closed. A process another test spawns at the same moment holds a copy of
+/// every descriptor until it execs, so a close can show up a few milliseconds late.
+fn tap_closed(name: &str) -> bool {
+    for _ in 0..200 {
+        if !tap_is_open(name) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
 /// What the fake guest says about its NIC: `current` is the truth the guest reports, and
 /// every configuration request it received is kept.
 struct FakeLan {
@@ -1912,7 +1924,7 @@ async fn a_snapshot_records_the_machine_and_keeps_it_running() {
         ),
         ("snap", web.machine_id.as_str(), "base", 2, 512, true)
     );
-    assert!(snap.created_unix_ms > 0);
+    assert!(snap.create_time.is_some_and(|at| at.seconds > 0));
     let recorded: Vec<_> = snap
         .compatibility
         .iter()
@@ -2367,6 +2379,17 @@ impl Fixture {
             .map(Response::into_inner)
     }
 
+    /// Whether the volume is unmounted; polled for the reason given at `tap_closed`.
+    async fn unmounted(&self, name: &str) -> bool {
+        for _ in 0..200 {
+            if !self.volume(name).await.unwrap().mounted {
+                return true;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        false
+    }
+
     async fn remove_volume(&self, name: &str) -> Result<wire::Volume, Status> {
         MachinesService::delete_volume(&self.service, Request::new(volume_key(name, "")))
             .await
@@ -2431,7 +2454,7 @@ async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
     }
     let stopped = f.stop(&a.machine_id).await.unwrap();
     assert!(stopped.mounts.is_empty());
-    assert!(!f.volume("data").await.unwrap().mounted);
+    assert!(f.unmounted("data").await);
     // The stopped machine still exists, and a new one takes over the volume.
     let b = f.start_mounting("b", &[("data", "/srv")]).await.unwrap();
     assert_eq!(b.mounts.len(), 1);
@@ -2444,7 +2467,7 @@ async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
     f.create_volume("data", 16 * MIB).await.unwrap();
     let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
     f.destroy(&a.machine_id).await.unwrap();
-    assert!(!f.volume("data").await.unwrap().mounted);
+    assert!(f.unmounted("data").await);
     assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
     assert_eq!(f.volume("data").await.unwrap_err().code(), Code::NotFound);
     assert_eq!(
@@ -2466,7 +2489,7 @@ async fn a_failed_boot_or_mount_set_releases_every_volume() {
         .start_mounting("a", &[("one", "/one"), ("absent", "/absent")])
         .await;
     assert_eq!(missing.unwrap_err().code(), Code::NotFound);
-    assert!(!f.volume("one").await.unwrap().mounted);
+    assert!(f.unmounted("one").await);
     // The boot itself fails.
     *f.probe.boot_failure.lock().unwrap() = Some(false);
     let failed = f
@@ -2474,10 +2497,7 @@ async fn a_failed_boot_or_mount_set_releases_every_volume() {
         .await;
     assert_eq!(failed.unwrap_err().code(), Code::Internal);
     for name in ["one", "two"] {
-        assert!(
-            !f.volume(name).await.unwrap().mounted,
-            "{name} stayed locked"
-        );
+        assert!(f.unmounted(name).await, "{name} stayed locked");
     }
     // A boot whose cleanup fails keeps its machine, and the volumes with it.
     *f.probe.boot_failure.lock().unwrap() = Some(true);
@@ -2924,7 +2944,7 @@ async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() 
         f.state(&machine.machine_id).await,
         MachineState::Destroyed as i32
     );
-    assert!(!f.volume("data").await.unwrap().mounted);
+    assert!(f.unmounted("data").await);
 }
 
 #[tokio::test]
@@ -3985,7 +4005,7 @@ async fn a_failed_start_releases_its_tap_and_address_but_a_failed_cleanup_keeps_
     *f.probe.boot_failure.lock().unwrap() = Some(false);
     assert!(f.start_with(static_a("a")).await.is_err());
     let tap = f.probe.taps.lock().unwrap()[0].clone();
-    assert!(!tap_is_open(&tap), "the TAP went with the failed VM");
+    assert!(tap_closed(&tap), "the TAP went with the failed VM");
     assert_eq!(held(&f), 0);
     // The VM cannot be terminated: it keeps its TAP and its address until destroyed.
     *f.probe.boot_failure.lock().unwrap() = Some(true);
@@ -4009,7 +4029,7 @@ async fn a_failed_start_releases_its_tap_and_address_but_a_failed_cleanup_keeps_
         .map(|slot| slot.id.clone())
         .unwrap();
     f.destroy(&id).await.unwrap();
-    assert!(!tap_is_open(&kept));
+    assert!(tap_closed(&kept));
     assert_eq!(held(&f), 0);
     f.start_with(static_a("d")).await.unwrap();
 }
@@ -4224,7 +4244,7 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
         ("192.168.77.1", ["192.168.77.1".to_owned()].as_slice())
     );
     assert_eq!(network.mac, dhcp_machine.mac);
-    assert!(network.observed_unix_ms > 0);
+    assert!(network.observe_time.is_some_and(|at| at.seconds > 0));
     let sent = f.probe.lan.requests.lock().unwrap().clone();
     assert_eq!(sent[0].mac, dhcp_machine.mac);
     assert!(matches!(
@@ -4297,7 +4317,7 @@ async fn a_start_whose_network_never_comes_up_fails_within_the_bound_and_release
     // Nothing is left: no VM, no TAP, no reserved address, no machine.
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
     let taps = f.probe.taps.lock().unwrap().clone();
-    assert!(taps.iter().all(|tap| !tap_is_open(tap)));
+    assert!(taps.iter().all(|tap| tap_closed(tap)));
     assert_eq!(held(&f), 0);
     // The address and the name are free again, and nothing was substituted.
     f.probe.lan.say(Guest::Configured, "192.168.77.30", "");

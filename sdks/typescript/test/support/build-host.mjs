@@ -66,7 +66,7 @@ function answer(build, hooks, callback) {
         digest,
         tags: [build.header?.tag ?? ''],
         sizeBytes: 12_345n,
-        createdUnixMs: 1_700_000_000_000n,
+        createTime: { seconds: 1_700_000_000n, nanos: 0 },
         os: 'linux',
         architecture: 'amd64',
       },

@@ -10,6 +10,7 @@ import (
 	_ "github.com/Luqueee/nestlet/sdks/go/internal/wire/options"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -512,7 +513,7 @@ type Image struct {
 	// Sum of the manifest's config and layer sizes.
 	SizeBytes uint64 `protobuf:"varint,4,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// Zero when the config records no creation time.
-	CreatedUnixMs int64 `protobuf:"varint,5,opt,name=created_unix_ms,json=createdUnixMs,proto3" json:"created_unix_ms,omitempty"`
+	CreateTime *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
 	// Operating system the image runs on, from its config.
 	Os string `protobuf:"bytes,6,opt,name=os,proto3" json:"os,omitempty"`
 	// CPU architecture the image runs on, from its config.
@@ -579,11 +580,11 @@ func (x *Image) GetSizeBytes() uint64 {
 	return 0
 }
 
-func (x *Image) GetCreatedUnixMs() int64 {
+func (x *Image) GetCreateTime() *timestamppb.Timestamp {
 	if x != nil {
-		return x.CreatedUnixMs
+		return x.CreateTime
 	}
-	return 0
+	return nil
 }
 
 func (x *Image) GetOs() string {
@@ -1072,7 +1073,7 @@ var File_image_proto protoreflect.FileDescriptor
 
 const file_image_proto_rawDesc = "" +
 	"\n" +
-	"\vimage.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xa3\x01\n" +
+	"\vimage.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\xa3\x01\n" +
 	"\x1aPublishMachineImageRequest\x12d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tBE\xa2\xb5\x18A26bound by the machine handle the operation is called onR\amachineR\tmachineId\x12\x1f\n" +
@@ -1098,17 +1099,18 @@ const file_image_proto_rawDesc = "" +
 	"\x04part\"1\n" +
 	"\n" +
 	"LoadHeader\x12#\n" +
-	"\x03tag\x18\x01 \x01(\tB\x11\xa2\xb5\x18\rR\voptions.tagR\x03tag\"\xb3\x02\n" +
+	"\x03tag\x18\x01 \x01(\tB\x11\xa2\xb5\x18\rR\voptions.tagR\x03tag\"\xdf\x02\n" +
 	"\x05Image\x12!\n" +
 	"\ahost_id\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x06hostId\x123\n" +
 	"\x06digest\x18\x02 \x01(\tB\x1b\xa2\xb5\x18\x17*\x15\x1a\x13sha256:[0-9a-f]{64}R\x06digest\x12\x12\n" +
 	"\x04tags\x18\x03 \x03(\tR\x04tags\x12\x1d\n" +
 	"\n" +
-	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\x12D\n" +
-	"\x0fcreated_unix_ms\x18\x05 \x01(\x03B\x1c\xa2\xb5\x18\x18:\tcreatedAtB\ttimestampH\x01R\rcreatedUnixMs\x12\x0e\n" +
+	"size_bytes\x18\x04 \x01(\x04R\tsizeBytes\x12Y\n" +
+	"\vcreate_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampB\x1c\xa2\xb5\x18\x18:\tcreatedAtB\ttimestampH\x01R\n" +
+	"createTime\x12\x0e\n" +
 	"\x02os\x18\x06 \x01(\tR\x02os\x12\"\n" +
 	"\farchitecture\x18\a \x01(\tR\farchitecture:%\x8a\xb5\x18\x0f\n" +
-	"\x05image\x12\x06digest\xaa\xb5\x18\x0e\x12\x05image\x1a\x05image\"h\n" +
+	"\x05image\x12\x06digest\xaa\xb5\x18\x0e\x12\x05image\x1a\x05imageJ\x04\b\x05\x10\x06R\x0fcreated_unix_ms\"h\n" +
 	"\n" +
 	"ImageLayer\x12\x16\n" +
 	"\x06digest\x18\x01 \x01(\tR\x06digest\x12\x1d\n" +
@@ -1174,19 +1176,21 @@ var file_image_proto_goTypes = []any{
 	(*PruneImagesRequest)(nil),         // 15: nestlet.machines.v1.PruneImagesRequest
 	(*PruneImagesResponse)(nil),        // 16: nestlet.machines.v1.PruneImagesResponse
 	(*PullImageRequest)(nil),           // 17: nestlet.machines.v1.PullImageRequest
+	(*timestamppb.Timestamp)(nil),      // 18: google.protobuf.Timestamp
 }
 var file_image_proto_depIdxs = []int32{
-	7, // 0: nestlet.machines.v1.LoadImageRequest.header:type_name -> nestlet.machines.v1.LoadHeader
-	8, // 1: nestlet.machines.v1.InspectImageResponse.image:type_name -> nestlet.machines.v1.Image
-	9, // 2: nestlet.machines.v1.InspectImageResponse.layers:type_name -> nestlet.machines.v1.ImageLayer
-	8, // 3: nestlet.machines.v1.ListImagesResponse.images:type_name -> nestlet.machines.v1.Image
-	1, // 4: nestlet.machines.v1.TagImageRequest.image:type_name -> nestlet.machines.v1.ImageRef
-	8, // 5: nestlet.machines.v1.RemoveImageResponse.image:type_name -> nestlet.machines.v1.Image
-	6, // [6:6] is the sub-list for method output_type
-	6, // [6:6] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	7,  // 0: nestlet.machines.v1.LoadImageRequest.header:type_name -> nestlet.machines.v1.LoadHeader
+	18, // 1: nestlet.machines.v1.Image.create_time:type_name -> google.protobuf.Timestamp
+	8,  // 2: nestlet.machines.v1.InspectImageResponse.image:type_name -> nestlet.machines.v1.Image
+	9,  // 3: nestlet.machines.v1.InspectImageResponse.layers:type_name -> nestlet.machines.v1.ImageLayer
+	8,  // 4: nestlet.machines.v1.ListImagesResponse.images:type_name -> nestlet.machines.v1.Image
+	1,  // 5: nestlet.machines.v1.TagImageRequest.image:type_name -> nestlet.machines.v1.ImageRef
+	8,  // 6: nestlet.machines.v1.RemoveImageResponse.image:type_name -> nestlet.machines.v1.Image
+	7,  // [7:7] is the sub-list for method output_type
+	7,  // [7:7] is the sub-list for method input_type
+	7,  // [7:7] is the sub-list for extension type_name
+	7,  // [7:7] is the sub-list for extension extendee
+	0,  // [0:7] is the sub-list for field type_name
 }
 
 func init() { file_image_proto_init() }
