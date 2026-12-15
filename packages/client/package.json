@@ -27,10 +27,13 @@
     "generate": "node scripts/generate.mjs",
     "check:generated": "node scripts/generate.mjs --check",
     "check:api-layout": "node scripts/check-api-layout.mjs",
+    "check:conformance": "node scripts/check-conformance.mjs",
+    "conformance:fake": "node test/conformance/run.mjs --host fake",
+    "conformance:real": "node test/conformance/run.mjs --host real",
     "check:architecture": "node scripts/architecture.mjs",
     "test": "npm run build && node --test \"test/unit/**/*.test.mjs\"",
     "check:types-examples": "node scripts/check-types-examples.mjs",
-    "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture && npm run check:generated && npm run check:api-layout",
+    "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture && npm run check:generated && npm run check:api-layout && npm run check:conformance && npm run conformance:fake",
     "prepack": "npm run build",
     "test:real": "tinfra test --runner=node:test"
   },
@@ -42,6 +45,7 @@
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "2.10.2",
     "@types/node": "24.10.1",
+    "ajv": "8.17.1",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",

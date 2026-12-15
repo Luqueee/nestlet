@@ -75,10 +75,14 @@ jobs:
           restore-keys: cargo-${{ runner.os }}-
       - run: bash scripts/ci-tools.sh protoc
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
+      # `verify` also runs the conformance scenarios against a fake host: the built `nestlet-host`
+      # with placeholder assets and a QEMU stand-in (no VM).
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
       - run: npm --prefix packages/client ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix packages/client run verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
 
   client-real:
     if: github.event_name == 'pull_request'

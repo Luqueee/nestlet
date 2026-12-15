@@ -1,0 +1,126 @@
+// Runs the language-neutral scenarios of api/conformance against a fake or a real host with this
+// SDK, and writes the report: per scenario passed, failed or skipped, and the host kind.
+//   node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT]
+// The exit status is nonzero when a scenario failed or the run could not start.
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { createNestletClient } from '../../dist/index.js';
+import { conformanceDir } from '../../scripts/check-conformance.mjs';
+import { hostBinary, startFake, startReal } from './hosts.mjs';
+import { runSteps } from './steps.mjs';
+import { summary } from './report.mjs';
+
+/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, number> }, steps: any[] }} Scenario */
+/** @typedef {{ id: string, title: string, verifies: object, host: string, status: 'passed' | 'failed' | 'skipped', cause?: string, reason?: string, notes: string[], durationMs: number }} Outcome */
+
+/** @returns {Scenario[]} */
+function loadScenarios() {
+  const directory = join(conformanceDir, 'scenarios');
+  return readdirSync(directory)
+    .filter((name) => name.endsWith('.json'))
+    .toSorted()
+    .flatMap((name) => JSON.parse(readFileSync(join(directory, name), 'utf8')).scenarios);
+}
+
+/** A capability the host reports: a true flag, a nonzero limit or a non-empty list. @param {any} capabilities @param {string} name */
+function reports(capabilities, name) {
+  const value = capabilities[name.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())];
+  return Array.isArray(value) ? value.length > 0 : Boolean(value);
+}
+
+/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, number>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
+async function execute(scenario, kind, start) {
+  const host = await start(scenario.setup?.system);
+  const scratch = mkdtempSync(join(tmpdir(), 'nc-scratch-'));
+  const client = createNestletClient({ socketPath: host.socket });
+  try {
+    const absent = (scenario.fixtures ?? []).find((name) => host.fixtures[name] === undefined);
+    if (absent)
+      return {
+        status: 'skipped',
+        cause: 'fixture',
+        reason: `the ${kind} host provides no ${absent}`,
+      };
+    const capabilities = await client.machines.negotiate();
+    const lacking = scenario.requires.find((name) => !reports(capabilities, name));
+    if (lacking)
+      return {
+        status: 'skipped',
+        cause: 'capability',
+        reason: `the host does not report ${lacking}`,
+      };
+    process.env.NESTLET_SOCKET = host.socket;
+    const notes = await runSteps(scenario, client, {
+      vars: new Map(),
+      unique: new Map(),
+      scratch,
+      fixtures: host.fixtures,
+    });
+    return { status: 'passed', notes };
+  } finally {
+    delete process.env.NESTLET_SOCKET;
+    await client.close().catch(() => {});
+    await host.stop();
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** @param {Scenario} scenario @param {string} kind @param {Parameters<typeof execute>[2]} start @returns {Promise<Outcome>} */
+async function outcomeOf(scenario, kind, start) {
+  const began = performance.now();
+  /** @type {Partial<Outcome>} */
+  let result;
+  if (!scenario.host.includes(kind))
+    result = {
+      status: 'skipped',
+      cause: 'host kind',
+      reason: `the scenario runs on ${scenario.host.join(' and ')} hosts, not ${kind}`,
+    };
+  else
+    result = await execute(scenario, kind, start).catch((error) => ({
+      status: /** @type {const} */ ('failed'),
+      reason: error instanceof Error ? error.message : String(error),
+    }));
+  const { id, title, verifies } = scenario;
+  return {
+    id,
+    title,
+    verifies,
+    host: kind,
+    status: 'failed',
+    notes: [],
+    ...result,
+    durationMs: Math.round(performance.now() - began),
+  };
+}
+
+async function main() {
+  const { values } = parseArgs({
+    options: { host: { type: 'string' }, report: { type: 'string' }, only: { type: 'string' } },
+  });
+  const kind = values.host;
+  if (kind !== 'fake' && kind !== 'real') throw new Error('--host fake|real is required');
+  const bin = hostBinary();
+  const start = kind === 'fake' ? (/** @type {any} */ limits) => startFake(bin, limits) : startReal;
+  const outcomes = [];
+  for (const scenario of loadScenarios().filter((one) => one.id.includes(values.only ?? ''))) {
+    const outcome = await outcomeOf(scenario, kind, start);
+    outcomes.push(outcome);
+    console.log(
+      `${outcome.status.toUpperCase().padEnd(7)} ${outcome.id}${outcome.reason ? `: ${outcome.reason}` : ''}`,
+    );
+  }
+  const report = { host: kind, sdk: 'typescript', startedAt: new Date().toISOString(), outcomes };
+  const file = values.report ?? `conformance-report.${kind}.json`;
+  mkdirSync(join(file, '..'), { recursive: true });
+  writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`);
+  console.log(summary(kind, outcomes, file));
+  process.exitCode = outcomes.some((outcome) => outcome.status === 'failed') ? 1 : 0;
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

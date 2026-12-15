@@ -1,0 +1,49 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "network.unapproved-bridge",
+      "title": "A bridge the host does not allow is refused with its reason and nothing starts",
+      "verifies": {"capability": "guest-networking", "requirement": "Explicit machine network selection", "scenario": "Unauthorized bridge"},
+      "requires": ["bridge_network"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "zz9"}}, "error": {"reason": "bridge_not_approved", "metadata": {"bridge": "zz9"}}}
+      ]
+    },
+    {
+      "id": "network.missing-default-bridge",
+      "title": "DHCP without a configured default bridge fails and does not fall back to another network",
+      "verifies": {"capability": "guest-networking", "requirement": "Explicit machine network selection", "scenario": "Missing default bridge"},
+      "requires": ["bridge_network"],
+      "host": ["fake"],
+      "steps": [
+        {"call": "negotiate", "expect": {"defaultBridge": {"$exists": false}}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": "dhcp"}, "error": {"reason": "network_unavailable"}}
+      ]
+    },
+    {
+      "id": "network.invalid-static-address",
+      "title": "A static plan with an off-link gateway is refused before any attachment",
+      "verifies": {"capability": "guest-networking", "requirement": "Guest-confirmed LAN addressing", "scenario": "Invalid or conflicting address"},
+      "requires": ["bridge_network"],
+      "host": ["fake"],
+      "steps": [
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/24", "gateway": "192.168.0.1"}}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/31", "gateway": "10.0.0.4"}}, "error": {"reason": "invalid_argument"}}
+      ]
+    },
+    {
+      "id": "machines.invalid-plan",
+      "title": "A start without a source, or with zero CPUs, fails before any machine exists",
+      "verifies": {"capability": "typescript-workspace-client", "requirement": "Typed machine construction", "scenario": "Invalid plan"},
+      "requires": ["system_disks"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "start", "args": {"cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 0, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "image": "no-such:1", "cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}}
+      ]
+    }
+  ]
+}

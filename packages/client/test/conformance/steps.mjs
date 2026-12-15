@@ -1,0 +1,102 @@
+// Runs the steps of one scenario: resolves the arguments, calls the SDK operation, and checks the
+// outcome against the step's `expect` or `error`.
+import { mismatch, mismatches, plain, resolve } from './values.mjs';
+import { observed, operations } from './sdk.mjs';
+
+/** @typedef {import('./values.mjs').Context} Context */
+
+/** @param {string} where @param {string} text */
+const failure = (where, text) => new Error(`${where}: ${text}`);
+
+/** @param {unknown} error */
+const text = (error) => (error instanceof Error ? error.message : String(error));
+
+/**
+ * A metadata key the SDK does not expose is returned as a note, never dropped silently.
+ * @param {Record<string, unknown>} wanted @param {{ property?: string }} seen @param {Context} context @param {string} where
+ * @returns {string[]} notes
+ */
+function checkMetadata(wanted, seen, context, where) {
+  const notes = [];
+  for (const [key, value] of Object.entries(wanted)) {
+    const why =
+      key === 'property' && seen.property !== undefined
+        ? mismatch(seen.property, value, context)
+        : undefined;
+    if (why) throw failure(where, `metadata ${key}: ${why}`);
+    if (key !== 'property' || seen.property === undefined)
+      notes.push(`${where}: metadata ${key} is not observable through the SDK`);
+  }
+  return notes;
+}
+
+/**
+ * Checks a failed call against the expected `error`.
+ * @param {any} expected @param {unknown} error @param {Context} context @param {string} where
+ * @returns {string[]} notes
+ */
+function checkError(expected, error, context, where) {
+  const seen = observed(error);
+  if (!seen) throw failure(where, `failed with a non-SDK error: ${text(error)}`);
+  if (!seen.reasons.includes(expected.reason))
+    throw failure(
+      where,
+      `failed with ${seen.reasons.join(' or ')} (${text(error)}), expected ${expected.reason}`,
+    );
+  const why =
+    expected.detail === undefined
+      ? undefined
+      : mismatch(seen.detail ?? '', expected.detail, context);
+  if (why) throw failure(where, `detail: ${why}`);
+  return checkMetadata(expected.metadata ?? {}, seen, context, where);
+}
+
+/** @param {unknown} error @param {string} where */
+function unexpected(error, where) {
+  const seen = observed(error);
+  return failure(
+    where,
+    `failed${seen ? ` with ${seen.reasons.join(' or ')}` : ''}: ${text(error)}`,
+  );
+}
+
+/** @param {any} step @param {Context} context @param {string} where */
+function handleOf(step, context, where) {
+  if (step.on === undefined) return undefined;
+  const handle = context.vars.get(step.on);
+  if (handle === undefined) throw failure(where, `${step.on} was not captured`);
+  return handle;
+}
+
+/** @param {any} step @param {Context} context @param {Record<string, (args: any, handle?: any) => unknown>} table @param {string} where @returns {Promise<string[]>} notes */
+async function runStep(step, context, table, where) {
+  const operation = table[step.call];
+  if (!operation) throw failure(where, `the TypeScript runner does not map ${step.call}`);
+  const handle = handleOf(step, context, where);
+  let result;
+  try {
+    result = await operation(resolve(step.args ?? {}, context), handle);
+  } catch (error) {
+    if (!step.error) throw unexpected(error, where);
+    return checkError(step.error, error, context, where);
+  }
+  if (step.error) throw failure(where, `succeeded, expected ${step.error.reason}`);
+  if (step.capture) context.vars.set(step.capture, result);
+  const wrong = mismatches(plain(result), step.expect ?? {}, context);
+  if (wrong.length > 0) throw failure(where, wrong.join('; '));
+  return [];
+}
+
+/**
+ * @param {{ id: string, steps: any[] }} scenario
+ * @param {import('../../dist/index.js').NestletClient} client
+ * @param {Context} context
+ * @returns {Promise<string[]>} the notes of the run
+ */
+export async function runSteps(scenario, client, context) {
+  const table = operations(client);
+  const notes = [];
+  for (const [index, step] of scenario.steps.entries())
+    notes.push(...(await runStep(step, context, table, `step ${index + 1} (${step.call})`)));
+  return [...new Set(notes)];
+}

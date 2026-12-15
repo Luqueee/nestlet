@@ -7,6 +7,8 @@ Levels:
 - **Unit**: the SDK against a fake gRPC host (`packages/client/test/unit`), or the Rust host against a scripted or fake backend (`crates/nestlet-runtime/tests/unit`). No VM boots.
 - **Real guest**: a real `nestlet-host` boots QEMU/KVM guests. Rust: `#[ignore]` tests; TypeScript: `packages/client/test/real`, run with `npm run test:real` through Tinfra (`packages/client/tinfra.config.ts`), which needs `NESTLET_HOST_BIN`, `NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`, `NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`.
 
+- **Conformance scenario**: a language-neutral scenario of `api/conformance/scenarios` that names the OpenSpec scenario it verifies and runs with every SDK against a fake host (the real `nestlet-host` with placeholder assets and a QEMU stand-in: no VM) or a real one (the lab of the real-guest tests). The TypeScript runner is `npm run conformance:fake` (part of `npm run verify`) and `npm run conformance:real`; each run reports passed, failed or skipped per scenario and the host kind. What the format cannot express is listed in `api/conformance/README.md` ("Not expressible as data").
+
 Every row's host assumption includes QEMU with KVM on Linux x86-64 and a host started with `host.system` (the machine API is QEMU-only). Guest: the Linux system disk (`crates/nestlet-runtime/tests/fixtures/system-disk`) unless the row says otherwise.
 
 ## Machine capabilities
@@ -50,3 +52,18 @@ Contract handling in the SDK (a peer that serves another service version, or adv
 - The macOS guest is a separate, experimental workspace mode (see [macOS guests](../macos/README.md)). The machine API (`host.system`) is QEMU-only, so none of the machine rows above applies to it.
 - `lan-lab` is a manual script, so bridge networking has no proof in `npm run test:real`. NAT has no real-guest proof in the files read for this table.
 - Combinations the host refuses are listed in the table in the host's own words; a refusal is proven only where a test in that row exercises it.
+
+## Conformance scenarios
+
+Where the scenarios of `api/conformance/scenarios` cover a capability, by host kind. Fake scenarios need no guest; real ones need the lab environment above (`NESTLET_OCI_ARCHIVE` for the image-machine scenario, `NESTLET_BUILD_DISK_ID` for builds). A scenario whose host lacks a capability it `requires` is reported as skipped with that capability named (the fake host reports no `build`, `commit` or `image_pull`).
+
+| Area (suite)                    | Fake host                                                                                                              | Real host                                                                                                                                                        |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `volumes`                       | create, duplicate, size above policy, open, open missing, remove and recreate, relative and overlapping mount paths    | exclusive ownership, removal while mounted, reuse after stop, persistence after destroy, snapshot and fork refused, the `volume_in_use` reason                   |
+| `images`                        | save and load round trip, damaged and unsafe archives refused, moved tag, prune, pinned reference                     | pull from an unpermitted registry, removal of an image a machine uses                                                                                            |
+| `network`                       | unapproved bridge, missing default bridge, invalid static address; invalid start plans (`machines`)                    | none (needs a bridge in `host.system.bridges`)                                                                                                                   |
+| `machines`, `commands`, `files` | none (no guest)                                                                                                        | literal argv and status, output bound, timeout, file round trip, escaping links, restart, reused name, seal                                                      |
+| `checkpoints`                   | none                                                                                                                   | restore twice, duplicate snapshot name, removal with live restores, fork without runtime state                                                                   |
+| `builds`                        | skipped: no `build`                                                                                                    | failing step, copy behind an escaping link, unsupported Dockerfile instruction                                                                                   |
+
+Real-host scenarios have not run in CI; a claim of conformance names the host kind its report states.

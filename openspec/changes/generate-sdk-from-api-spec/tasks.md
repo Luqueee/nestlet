@@ -26,8 +26,8 @@
 
 ## 5. Conformance
 
-- [ ] 5.1 Define the scenario format and port the scenarios already covered by unit and real tests; verify each names its OpenSpec scenario.
-- [ ] 5.2 Add the TypeScript runner and a CI job for fake and real hosts; verify the report lists passed, failed and skipped with host kind.
+- [x] 5.1 Define the scenario format and port the scenarios already covered by unit and real tests; verify each names its OpenSpec scenario.
+- [x] 5.2 Add the TypeScript runner and a CI job for fake and real hosts; verify the report lists passed, failed and skipped with host kind.
 
 ## 6. Second language
 
