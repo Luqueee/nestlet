@@ -55,7 +55,7 @@ One step form: a call and what must follow it.
 - `call`: an operation name of the API annotations (`(nestlet.method).operation` in `api/nestlet/machines/v1`),
   with `args` named as the SDK-neutral model names (`memoryMiB`, `sizeBytes`, `diskId`, ...).
   The check refuses a name the annotations do not define.
-- `on`: the captured machine an operation of a machine handle runs on.
+- `on`: the captured machine (or observer) an operation of a handle runs on.
 - `capture`: binds the result (the machine, volume, image, snapshot or plain data) to a name that
   later steps, and this step's own `expect`, read with `$var`.
 - `expect`: the call succeeds; an object of result path to matcher (`"image.tags"`, `"mounts.0.path"`,
@@ -65,6 +65,10 @@ One step form: a call and what must follow it.
   without the prefix (`volume_in_use`). `metadata` (the `ErrorInfo` details, e.g. `volume`,
   `bridge`) and `detail` (the host text some SDKs expose: build and commit diagnostics only) are
   optional. A step has `expect` or `error`, never both.
+
+- `retry`: `{"retry": {"withinMs": 8000}}` (or `{"$var": ...}`, `{"$add": [...]}`) repeats the step
+  every 200 ms until its `expect` or `error` holds or the bound has passed; the last mismatch is
+  reported. For a state the host reaches on its own time, such as the reclaim of an abandoned machine.
 
 Reasons are the contract, never messages. An SDK may expose less than the reason: the TypeScript
 SDK exposes the error *kind*, so its runner accepts any reason of the kind the generated table
@@ -100,11 +104,14 @@ Operations of a machine handle take `on`.
 
 | Operation | `args` | Result |
 | --- | --- | --- |
-| `negotiate` | | capabilities (`volumes`, `maxVolumeBytes`, `hostId`, ...) |
+| `negotiate` | | capabilities (`volumes`, `maxVolumeBytes`, `machineLeaseMs`, `hostId`, ...) |
 | `openDisk` | `id` | system disk |
 | `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?` | machine |
 | `inspect`, `stop`, `destroy` | | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
 | `restart` | `options?` | machine |
+| `abandon` | | machine (the owner stops keeping it alive; nothing is destroyed) |
+| `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
+| `refresh` | on an observer | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
@@ -166,7 +173,8 @@ Not ported, with the reason; the TypeScript and Rust tests that cover them stay.
 - **Owner loss** (`test/real/owner-reclaim`, `restart` "owner goes silent", volume "Owner crash", a
   guest that dies mid-command): need to kill or stall the process that holds the owner stream, or
   the QEMU of a guest, and to count the host's processes. The format has no step that acts on a
-  process; the public SDK cannot observe a machine it does not own.
+  process. A client that gives up a machine on purpose is expressible: `abandon` and `open`
+  (`machines.abandon-is-reclaimed`).
 - **Cancellation** (aborting a start, a build, a restart or an upload; closing the client mid-start):
   an abort signal is a language feature and the checks count host processes.
 - **Fault injection** (replay of `start` after a lost connection, UNAVAILABLE retries, chunk sizes,
@@ -180,9 +188,6 @@ Not ported, with the reason; the TypeScript and Rust tests that cover them stay.
   `lan-lab.mjs`), multi-megabyte archives.
 - **Not ported yet** (expressible, need the build VM or the `/workload` image fixture): build cache,
   ignore rules and offline builds, image machines and their files.
-- **The owner stream** (`own`): both SDKs destroy the machines of a client when it closes, so
-  closing a client never leaves the host to reclaim by lease, and neither exposes a machine of
-  another owner. Reclaim after owner loss is covered by `test/real/owner-reclaim` (TypeScript).
 - **No OpenSpec scenario to verify**: file bounds and missing paths (`file_too_large`,
   `file_not_found`), archive size limits and the generic `resource_exhausted` of `loadImage`. Add
   the scenario to the OpenSpec spec first, then the data.

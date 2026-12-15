@@ -2,6 +2,7 @@ import type { Machine } from '../model/core';
 import type { MachineClient } from '../model/client';
 import type { HostConnection } from '../rpc/connection';
 import { owned } from './fork';
+import { openObserver } from './machine';
 import { buildOps } from './build/index';
 import { machineOperations, negotiator } from '../facade/machines_ops';
 
@@ -36,6 +37,7 @@ export function machineClient(
     client: {
       negotiate,
       ...operations,
+      open: (id) => openObserver(transport, id, negotiate),
       ...buildOps(transport, negotiate, uploadBuild),
     },
     async close() {

@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 func scopeWith(vars map[string]any) *scope {
@@ -63,5 +68,23 @@ func TestValueFormsAndMatchers(t *testing.T) {
 	}
 	if why := mismatch(map[string]any{"a": 1.0}, map[string]any{"a": 1.0, "b": 2.0}, cx); why == "" {
 		t.Fatal("objects of different keys are not equal")
+	}
+}
+
+func TestRetryRepeatsAStepUntilItHoldsOrTheBoundPasses(t *testing.T) {
+	calls := 0
+	table := map[string]operation{"x": func(context.Context, *nestlet.Client, args, any) (any, error) {
+		if calls++; calls < 3 {
+			return nil, errors.New("not yet")
+		}
+		return nil, nil
+	}}
+	cx := &scope{vars: map[string]any{}}
+	if err := attempt(context.Background(), nil, table, step{Call: "x", Retry: &retry{WithinMs: 5000.0}}, cx, "step 1"); err != nil || calls != 3 {
+		t.Fatalf("calls=%d err=%v", calls, err)
+	}
+	calls = -1000
+	if err := attempt(context.Background(), nil, table, step{Call: "x", Retry: &retry{WithinMs: 300.0}}, cx, "step 1"); err == nil || !strings.Contains(err.Error(), "not yet") {
+		t.Fatalf("the last failure was not reported: %v", err)
 	}
 }

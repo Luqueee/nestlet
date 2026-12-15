@@ -61,6 +61,7 @@ export type {
   Machine,
   ForkOptions,
   MachineMount,
+  MachineObserver,
   MachineState,
   NestletClientOptions,
   RestoreOptions,

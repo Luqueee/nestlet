@@ -8,8 +8,8 @@
 
 ## Behavior
 
-- `open(id)` calls `GetMachine` and returns the observer. An unknown or reclaimed id is `not_found`. It never starts an owner stream, so opening or closing an observer never changes the machine's lifetime.
-- `refresh()` calls `GetMachine` again; a machine that is gone gives `not_found`. The observer does not invent a `destroyed` state: the error is the answer.
+- `open(id)` calls `GetMachine` and returns the observer. An id the host never had or no longer remembers is `not_found`; a destroyed machine whose record the host still holds is reported as `destroyed`. It never starts an owner stream, so opening or closing an observer never changes the machine's lifetime.
+- `refresh()` calls `GetMachine` again. A machine the host has destroyed keeps its record for a while, so the observer reports the state `destroyed` (measured on a real host); only an id the host has never had or no longer remembers gives `not_found`. The observer reports what the host says and invents nothing.
 - `abandon()` on an owned machine cancels its owner stream and removes the machine from the client's close list, so closing the client no longer destroys it. After `abandon` the machine handle can still `refresh()`; calls that need ownership (`exec`, `stop`, `destroy`, `fork`, `seal`) keep working while the host has not reclaimed it, and fail with the host's own `not_found` afterwards. No SDK-side prohibition: the host is the authority.
 - A single trusted local socket is the host's model: any client of the socket may observe a machine by id. Observation is read-only.
 
@@ -17,7 +17,7 @@
 
 - `abandon` (`on` a machine) and `open` (`args.id`, captures an observer).
 - `retry` on any step: `{"retry": {"withinMs": <int or {"$var": ...}>}}`. The runner repeats the step every 200 ms until its `expect` or `error` holds or the bound passes, then reports the last mismatch. Used with `withinMs: {"$var": "host.machineLeaseMs"}` plus a small margin.
-- Scenario `machines.abandon-is-reclaimed` (real): start, `negotiate`, `open` an observer, `abandon`, `refresh` the observer with `retry` until `not_found`; the machine is gone within the advertised bound.
+- Scenario `machines.abandon-is-reclaimed` (real): start, `negotiate`, `open` an observer, `abandon`, `refresh` the observer with `retry` until its state is `destroyed`; the host has reclaimed it within the advertised bound.
 
 ## Risks
 

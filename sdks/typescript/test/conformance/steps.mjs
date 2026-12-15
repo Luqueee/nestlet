@@ -87,6 +87,20 @@ async function runStep(step, context, table, where) {
   return [];
 }
 
+/** Runs a step, repeating it every 200 ms while `retry` allows. @param {any} step @param {Context} context @param {Record<string, (args: any, handle?: any) => unknown>} table @param {string} where @returns {Promise<string[]>} notes */
+async function attempt(step, context, table, where) {
+  if (!step.retry) return runStep(step, context, table, where);
+  const deadline = Date.now() + Number(resolve(step.retry.withinMs, context));
+  for (;;) {
+    try {
+      return await runStep(step, context, table, where);
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+}
+
 /**
  * @param {{ id: string, steps: any[] }} scenario
  * @param {import('../../dist/index.js').NestletClient} client
@@ -97,6 +111,6 @@ export async function runSteps(scenario, client, context) {
   const table = operations(client);
   const notes = [];
   for (const [index, step] of scenario.steps.entries())
-    notes.push(...(await runStep(step, context, table, `step ${index + 1} (${step.call})`)));
+    notes.push(...(await attempt(step, context, table, `step ${index + 1} (${step.call})`)));
   return [...new Set(notes)];
 }

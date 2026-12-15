@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -55,7 +56,8 @@ func TestStoppedMachineHasNoAddress(t *testing.T) {
 type host struct {
 	wire.UnimplementedMachinesServiceServer
 	own     func(*wire.OwnMachineRequest, grpc.ServerStreamingServer[wire.Machine]) error
-	inspect func() *wire.Machine
+	inspect func() *wire.Machine // nil: the host does not know the machine
+	deletes atomic.Int32
 	mu      sync.Mutex
 }
 
@@ -64,7 +66,15 @@ func (h *host) OwnMachine(r *wire.OwnMachineRequest, s grpc.ServerStreamingServe
 }
 
 func (h *host) GetMachine(context.Context, *wire.GetMachineRequest) (*wire.Machine, error) {
-	return h.inspect(), nil
+	if m := h.inspect(); m != nil {
+		return m, nil
+	}
+	return nil, status.Error(codes.NotFound, "unknown machine")
+}
+
+func (h *host) DeleteMachine(_ context.Context, r *wire.DeleteMachineRequest) (*wire.Machine, error) {
+	h.deletes.Add(1)
+	return &wire.Machine{MachineId: r.GetMachineId(), State: wire.MachineState_MACHINE_STATE_DESTROYED}, nil
 }
 
 func serve(t *testing.T, h *host) *Client {

@@ -45,7 +45,13 @@ type step struct {
 	Capture string         `json:"capture"`
 	Expect  map[string]any `json:"expect"`
 	Error   *expectedError `json:"error"`
+	Retry   *retry         `json:"retry"`
 	Note    string         `json:"note"`
+}
+
+// retry repeats a step every 200 ms until it holds or WithinMs (a number or a `$var`) has passed.
+type retry struct {
+	WithinMs any `json:"withinMs"`
 }
 
 type expectedError struct {
@@ -179,6 +185,25 @@ func runStep(ctx context.Context, c *nestlet.Client, table map[string]operation,
 	return nil
 }
 
+// attempt runs a step, repeating it while its `retry` allows; the error is that of the last try.
+func attempt(ctx context.Context, c *nestlet.Client, table map[string]operation, s step, cx *scope, where string) error {
+	err := runStep(ctx, c, table, s, cx, where)
+	if err == nil || s.Retry == nil {
+		return err
+	}
+	within, rerr := resolve(normalize(s.Retry.WithinMs), cx)
+	bound, _ := within.(float64)
+	if rerr != nil {
+		return fail(where, "retry: %v", rerr)
+	}
+	deadline := time.Now().Add(time.Duration(bound) * time.Millisecond)
+	for err != nil && time.Now().Before(deadline) {
+		time.Sleep(200 * time.Millisecond)
+		err = runStep(ctx, c, table, s, cx, where)
+	}
+	return err
+}
+
 func cmp(a, b string) string {
 	if a != "" {
 		return a
@@ -242,7 +267,7 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files}
 	table := operations()
 	for i, s := range sc.Steps {
-		if err := runStep(ctx, host.client, table, s, cx, fmt.Sprintf("step %d (%s)", i+1, s.Call)); err != nil {
+		if err := attempt(ctx, host.client, table, s, cx, fmt.Sprintf("step %d (%s)", i+1, s.Call)); err != nil {
 			return o, err
 		}
 	}

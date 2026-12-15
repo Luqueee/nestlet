@@ -118,6 +118,12 @@ func (m *Machine) observeLocked(incoming *MachineNetwork, direct bool) {
 	}
 }
 
+// Abandon stops keeping the machine alive without destroying it: it ends the owner stream and
+// removes the machine from what Close destroys, leaving it to the host's reclaim. Calls on the
+// handle keep working until the host has reclaimed the machine; a caller that wants it gone now
+// calls Destroy.
+func (m *Machine) Abandon() { m.release() }
+
 // release ends what keeps the machine alive: its owner stream and its place in the client.
 func (m *Machine) release() {
 	if m.stopOwner != nil {

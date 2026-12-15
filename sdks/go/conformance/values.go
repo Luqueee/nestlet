@@ -33,22 +33,39 @@ const maxSafe = 1 << 53
 
 // plain is a result as the JSON the scenarios describe: no handles, no times, no named types.
 func plain(v any) any {
-	if m, ok := v.(*nestlet.Machine); ok {
-		out := map[string]any{"id": m.ID(), "state": string(m.State()), "mounts": plain(orEmpty(m.Mounts()))}
-		for key, value := range map[string]any{"name": m.Name(), "ip": m.IP(), "imageDigest": m.ImageDigest()} {
-			if value != "" {
-				out[key] = value
-			}
-		}
-		if n := m.Network(); n != nil {
-			out["network"] = plain(n)
-		}
+	switch m := v.(type) {
+	case *nestlet.Machine:
+		out := observation(m)
 		if r := m.Restored(); r != nil {
 			out["restored"] = plain(r)
 		}
 		return out
+	case *nestlet.MachineObserver:
+		return observation(m)
 	}
 	return plainValue(reflect.ValueOf(v))
+}
+
+// observation is what a machine handle and an observer both say about the machine.
+func observation(m interface {
+	ID() string
+	Name() string
+	State() nestlet.MachineState
+	Mounts() []nestlet.MachineMount
+	IP() string
+	ImageDigest() string
+	Network() *nestlet.MachineNetwork
+}) map[string]any {
+	out := map[string]any{"id": m.ID(), "state": string(m.State()), "mounts": plain(orEmpty(m.Mounts()))}
+	for key, value := range map[string]any{"name": m.Name(), "ip": m.IP(), "imageDigest": m.ImageDigest()} {
+		if value != "" {
+			out[key] = value
+		}
+	}
+	if n := m.Network(); n != nil {
+		out["network"] = plain(n)
+	}
+	return out
 }
 
 func orEmpty[T any](s []T) []T {

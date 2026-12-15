@@ -109,4 +109,26 @@ export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   readonly imageDigest?: string;
   /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
   readonly restored?: RestoreReport;
+  /**
+   * Stops keeping the machine alive without destroying it: cancels the owner stream and leaves
+   * the machine to the host's reclaim, and closing the client no longer destroys it. Calls on the
+   * handle keep working until the host has reclaimed the machine.
+   */
+  abandon(): void;
+}
+
+/** A read-only view of a machine by id. It owns nothing: closing the client or reading it never changes the machine. */
+export interface MachineObserver {
+  readonly id: string;
+  readonly name?: string;
+  /** The state the host reported at the last `refresh`. */
+  readonly state: MachineState;
+  readonly mounts: readonly MachineMount[];
+  /** The guest's IPv4 address without prefix; set only while the last observation is `configured`. */
+  readonly ip: string | undefined;
+  readonly network: MachineNetwork | undefined;
+  /** Digest of the image the machine booted; absent for a system-disk machine. */
+  readonly imageDigest?: string;
+  /** Asks the host again. A machine that is gone fails with `not_found`. */
+  refresh(): Promise<void>;
 }

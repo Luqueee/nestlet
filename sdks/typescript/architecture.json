@@ -337,6 +337,7 @@
     "src/machine/build/index.ts",
     "src/machine/errors.ts",
     "src/machine/fork.ts",
+    "src/machine/machine.ts",
     "src/model/client.ts",
     "src/model/core.ts",
     "src/rpc/connection.ts"

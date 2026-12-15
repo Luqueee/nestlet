@@ -30,7 +30,7 @@ export function plain(value) {
   if (value === null || typeof value !== 'object') return value;
   const record = /** @type {Record<string, unknown>} */ (value);
   const keys =
-    typeof record.exec === 'function'
+    typeof record.refresh === 'function'
       ? ['id', 'name', 'state', 'mounts', 'ip', 'network', 'imageDigest', 'restored']
       : Object.keys(record);
   const entries = keys.map((key) => [key, record[key]]).filter(([, item]) => item !== undefined);
