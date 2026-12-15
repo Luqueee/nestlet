@@ -41,7 +41,10 @@ type Client struct {
 // Dial connects to a host listening on the Unix socket at path.
 func Dial(path string) (*Client, error) { return connect("unix:"+path, nil) }
 
-// DialTCP connects to a host listening on a TCP address.
+// DialTCP connects to a host listening on a TCP address, without TLS or credentials. The host
+// itself serves only a Unix socket, so this is for a tunnel or forwarder in front of it that the
+// caller trusts: anyone who can reach that address controls every machine (the host's peer check
+// only sees the forwarder). Prefer Dial.
 func DialTCP(address string) (*Client, error) { return connect(address, nil) }
 
 func connect(target string, stop func() error) (*Client, error) {

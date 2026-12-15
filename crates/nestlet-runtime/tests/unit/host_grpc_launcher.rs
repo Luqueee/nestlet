@@ -209,3 +209,47 @@ async fn control_socket_requires_private_directory_and_never_replaces_a_listener
     assert_eq!(bind(&path).unwrap_err().kind(), io::ErrorKind::AddrInUse);
     assert_eq!(fs::symlink_metadata(&path).unwrap().ino(), info.ino());
 }
+
+#[test]
+fn only_the_hosts_own_user_may_connect() {
+    let host = 1000;
+    assert!(peer_allowed(Some(host), host));
+    assert!(!peer_allowed(Some(host + 1), host));
+    assert!(!peer_allowed(Some(0), host), "root is not special");
+    assert!(
+        !peer_allowed(None, host),
+        "unreadable credentials are refused"
+    );
+    assert!(peer_allowed(Some(0), 0));
+}
+
+#[tokio::test]
+async fn a_peer_of_another_user_is_closed_before_a_request() {
+    use tokio::io::AsyncReadExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host.sock");
+    let listener = UnixListener::bind(&path).unwrap();
+    let own = rustix::process::geteuid().as_raw();
+
+    // The host's own user: the connection reaches the server.
+    let mut served = std::pin::pin!(only_host_user(UnixListenerStream::new(listener), own));
+    let mut client = UnixStream::connect(&path).await.unwrap();
+    assert!(served.next().await.unwrap().is_ok());
+    drop(client);
+
+    // Another user (the host believes it runs as someone else): the stream drops the connection,
+    // the client sees the end of the stream, and nothing is yielded to the server.
+    let listener = UnixListener::bind(dir.path().join("other.sock")).unwrap();
+    let mut served = std::pin::pin!(only_host_user(UnixListenerStream::new(listener), own + 1));
+    client = UnixStream::connect(dir.path().join("other.sock"))
+        .await
+        .unwrap();
+    let nothing = tokio::time::timeout(Duration::from_millis(300), served.next()).await;
+    assert!(nothing.is_err(), "no connection may reach the server");
+    let mut byte = [0u8; 1];
+    assert_eq!(
+        client.read(&mut byte).await.unwrap(),
+        0,
+        "the host closed it"
+    );
+}
