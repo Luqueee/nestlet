@@ -12,6 +12,7 @@ use super::{
     DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded, reason,
     status_of, wire,
 };
+use crate::build::context::{ContextError, Entry, Kind};
 use crate::build::{BuildSettings, dockerfile, stage, stage::BuildDir};
 use reason::ErrorReason;
 
@@ -27,6 +28,57 @@ struct Booted(Box<dyn Instance>);
 impl Drop for Booted {
     fn drop(&mut self) {
         let _ = self.0.stop();
+    }
+}
+
+/// The Dockerfile text of a build: the text as given, or the rendering of its plan.
+pub(super) fn dockerfile_of(header: &wire::BuildHeader) -> Result<String, Status> {
+    match &header.source {
+        Some(wire::build_header::Source::Dockerfile(text)) => Ok(text.clone()),
+        Some(wire::build_header::Source::Plan(plan)) => {
+            super::plan::dockerfile(plan).map_err(reason::invalid_argument)
+        }
+        None => Err(reason::invalid_argument(
+            "a build needs a Dockerfile or a plan",
+        )),
+    }
+}
+
+/// A context entry as the wire carries it.
+pub(super) fn entry_of(entry: &wire::BuildEntry) -> Result<Entry, ContextError> {
+    let kind = match wire::BuildEntryKind::try_from(entry.kind) {
+        Ok(wire::BuildEntryKind::File) => Kind::File,
+        Ok(wire::BuildEntryKind::Directory) => Kind::Directory,
+        Ok(wire::BuildEntryKind::Symlink) => Kind::Symlink,
+        _ => {
+            return Err(ContextError::Malformed(
+                "an entry must be a file, a directory or a link".into(),
+            ));
+        }
+    };
+    Ok(Entry {
+        path: entry.path.clone(),
+        kind,
+        mode: entry.mode,
+        size: entry.size,
+        link: entry.link_target.clone(),
+    })
+}
+
+/// The refusal of a context: the rule that broke and, as detail, only the path it broke on.
+pub(super) fn context_status(error: ContextError) -> Status {
+    match error {
+        ContextError::Invalid { path, message } => reason::status(
+            Code::InvalidArgument,
+            ErrorReason::BuildContextInvalid,
+            message,
+            &[("path", &path)],
+        ),
+        ContextError::TooLarge => {
+            reason::resource_exhausted("the build context is larger than the host accepts")
+        }
+        ContextError::Malformed(message) => reason::invalid_argument(message),
+        ContextError::Io(error) => status_of(error),
     }
 }
 
@@ -185,7 +237,8 @@ impl Inner {
             "none" => None,
             name => Some(self.attach(name)?),
         };
-        let plan = dockerfile::parse(&header.dockerfile)
+        let text = dockerfile_of(&header)?;
+        let plan = dockerfile::parse(&text)
             .map_err(|error| reason::invalid_argument(error.to_string()))?;
         // Bases come from the local catalog only; a pin keeps each from being removed.
         let mut pins = Vec::new();
@@ -203,7 +256,7 @@ impl Inner {
         let input = dir.input();
         std::fs::write(
             input.join("Dockerfile"),
-            dockerfile::rewrite_bases(&header.dockerfile, &aliases),
+            dockerfile::rewrite_bases(&text, &aliases),
         )
         .map_err(status_of)?;
         let mut bases = String::new();

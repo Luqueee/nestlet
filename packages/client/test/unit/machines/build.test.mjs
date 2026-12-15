@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,9 +9,10 @@ import { status } from '@grpc/grpc-js';
 import * as root from '../../../dist/index.js';
 import { MachineError } from '../../../dist/index.js';
 import { Image } from '../../../dist/entry.js';
+import { BuildEntryKind } from '../../../dist/generated/build_pb.js';
 import { mapped } from '../../../dist/machine/errors.js';
 import { HostRpcError } from '../../../dist/rpc/connection.js';
-import { buildHost, digest, hostId } from '../../support/build-host.mjs';
+import { buildHost, digest, hostId, sentPlan } from '../../support/build-host.mjs';
 import { Fail, field, kind } from '../../support/machines-host.mjs';
 
 /** @param {(dir: string) => Promise<void>} body */
@@ -24,27 +25,17 @@ async function inDirectory(body) {
   }
 }
 
-/** Scratch directories the SDK leaves behind while packing. */
-const scratch = async () =>
-  (await readdir(tmpdir())).filter((name) => name.startsWith('nestlet-build-')).length;
-
-/** @param {Buffer} tar */
-const listing = (tar) =>
-  execFileSync('tar', ['--numeric-owner', '-tvf', '-'], {
-    input: tar,
-    encoding: 'utf8',
-    env: { ...process.env, TZ: 'UTC' },
-  })
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const match = /^(\S+) 0\/0 +(\d+) 1970-01-01 00:00 (.*)$/.exec(line);
-      assert.ok(match, `owner 0/0 and mtime 0: ${line}`);
-      return `${match[1]} ${match[3]}`;
-    });
-
-/** @param {Buffer} tar @param {string} into */
-const extract = (tar, into) => execFileSync('tar', ['-xpf', '-', '-C', into], { input: tar });
+/** @param {import('../../support/build-host.mjs').Entry[]} entries */
+const listing = (entries) =>
+  entries.map(({ path, kind: type, mode, size, linkTarget }) => {
+    const letter = {
+      [BuildEntryKind.FILE]: '-',
+      [BuildEntryKind.DIRECTORY]: 'd',
+      [BuildEntryKind.SYMLINK]: 'l',
+    }[type];
+    const suffix = type === BuildEntryKind.SYMLINK ? ` -> ${linkTarget}` : '';
+    return `${letter}${mode.toString(8)} ${path}${suffix}${type === BuildEntryKind.FILE ? ` (${size})` : ''}`;
+  });
 
 /** @param {() => boolean} done */
 async function until(done) {
@@ -83,113 +74,106 @@ async function fixture(dir) {
   return ctx;
 }
 
-await test('the context tar holds regular files, directories and links with stable metadata', async () => {
+await test('the context entries are the local files, directories and links, unfiltered and in byte order', async () => {
   const host = await buildHost();
   try {
     await inDirectory(async (dir) => {
       const ctx = await fixture(dir);
-      const before = await scratch();
       const options = { context: ctx, ignore: ['*.tmp', 'deep/**/cache'] };
       await host.client.machines.buildImage({ tag: 't:1', dockerfile, ...options });
-      const tar = host.builds[0]?.tar ?? Buffer.alloc(0);
-      const sizes = host.builds[0]?.sizes ?? [];
-      assert.deepEqual(listing(tar), [
-        '-rw-r--r-- .dockerignore',
-        '-rwxr-xr-x a.sh',
-        'drwxr-xr-x data/',
-        '-rw-r----- data/b.txt',
-        'drwxr-xr-x deep/',
-        'drwxr-xr-x deep/a/',
-        'drwxr-xr-x deep/a/b/',
-        '-rw-r--r-- deep/a/b/other',
-        '-rw-r--r-- keep.log',
-        'lrwxrwxrwx link -> ../outside.txt',
-        'drwxr-xr-x sub/',
-        '-rw-r--r-- sub/only-root.txt',
-        `lrwxrwxrwx updir -> ${dir}`,
+      const [build] = host.builds;
+      // Nothing is filtered here: the host applies the patterns. Links are never followed and
+      // pipes are skipped.
+      assert.deepEqual(listing(build?.entries ?? []), [
+        '-644 .dockerignore (56)',
+        '-755 a.sh (10)',
+        'd755 data',
+        '-640 data/b.txt (1)',
+        'd755 deep',
+        'd755 deep/a',
+        'd755 deep/a/b',
+        'd755 deep/a/b/cache',
+        '-644 deep/a/b/cache/x (1)',
+        '-644 deep/a/b/other (1)',
+        '-644 deep/cache (1)',
+        '-644 drop.log (1)',
+        '-644 keep.log (1)',
+        'l777 link -> ../outside.txt',
+        'd755 node_modules',
+        '-644 node_modules/x.js (1)',
+        '-644 only-root.txt (1)',
+        'd755 sub',
+        '-644 sub/only-root.txt (1)',
+        '-644 sub/skip.tmp (1)',
+        `l777 updir -> ${dir}`,
       ]);
-      assert.ok(!tar.includes('TOP-SECRET-OUTSIDE'), 'a link is never followed');
-      const out = join(dir, 'out');
-      await mkdir(out);
-      extract(tar, out);
-      assert.equal(await readFile(join(out, 'a.sh'), 'utf8'), '#!/bin/sh\n');
-      assert.equal((await lstat(join(out, 'a.sh'))).mtimeMs, 0);
-      assert.equal(await readlink(join(out, 'link')), '../outside.txt');
-      assert.ok((await lstat(join(out, 'link'))).isSymbolicLink());
-      assert.equal(
-        sizes.reduce((a, b) => a + b, 0),
-        tar.length,
+      const contents = (/** @type {string} */ path) =>
+        build?.entries.find((entry) => entry.path === path)?.data.toString();
+      assert.equal(contents('a.sh'), '#!/bin/sh\n');
+      assert.ok(
+        !build?.entries.some((entry) => entry.data.includes('TOP-SECRET-OUTSIDE')),
+        'a link is never followed',
       );
+      // The context's own .dockerignore comes first, then the caller's patterns, as lines.
+      assert.deepEqual(build?.header?.ignore, [
+        '*.log',
+        '!keep.log',
+        'node_modules/',
+        '# comment',
+        '',
+        '/only-root.txt',
+        '',
+        '*.tmp',
+        'deep/**/cache',
+      ]);
       await host.client.machines.buildImage({ tag: 't:2', dockerfile, ...options });
-      assert.ok(host.builds[1]?.tar.equals(tar), 'equal contexts give equal archives');
-      assert.equal(await scratch(), before, 'the packed file is deleted');
-    });
-  } finally {
-    await host.close();
-  }
-});
-
-await test('long paths use the ustar prefix and paths that cannot fit are rejected', async () => {
-  const host = await buildHost();
-  try {
-    await inDirectory(async (dir) => {
-      const long = join('d'.repeat(60), 'e'.repeat(60), 'file.txt');
-      await mkdir(join(dir, long, '..'), { recursive: true });
-      await writeFile(join(dir, long), 'x');
-      await host.client.machines.buildImage({ tag: 't', dockerfile, context: dir });
-      const names = listing(host.builds[0]?.tar ?? Buffer.alloc(0)).map((l) => l.split(' ')[1]);
-      assert.ok(names.includes(long), String(names));
-      const huge = join('x'.repeat(100), 'y'.repeat(100), 'z'.repeat(100), 'f');
-      await rm(join(dir, 'd'.repeat(60)), { recursive: true });
-      await mkdir(join(dir, huge, '..'), { recursive: true });
-      await writeFile(join(dir, huge), 'x');
-      const before = await scratch();
-      await assert.rejects(
-        host.client.machines.buildImage({ tag: 't', dockerfile, context: dir }),
-        field('context'),
+      assert.deepEqual(
+        listing(host.builds[1]?.entries ?? []),
+        listing(build?.entries ?? []),
+        'equal contexts give equal streams',
       );
-      assert.equal(host.builds.length, 1);
-      assert.equal(await scratch(), before);
     });
   } finally {
     await host.close();
   }
 });
 
-await test('without a context, or for a plan without copy, the context is an empty tar', async () => {
+await test('without a context, or for a plan without copy, no entry is sent', async () => {
   const host = await buildHost();
   try {
     await inDirectory(async (dir) => {
       await writeFile(join(dir, 'f'), 'x');
+      await writeFile(join(dir, '.dockerignore'), 'f\n');
       await host.client.machines.buildImage({ tag: 't', dockerfile });
       await Image.from('x')
-        .build('t')
+        .build('t', { context: dir })
         .catch(() => undefined);
-      const [only] = host.builds;
-      assert.equal(only?.tar.length, 1024);
-      assert.deepEqual(listing(only?.tar ?? Buffer.alloc(0)), []);
+      assert.deepEqual(
+        host.builds.map(({ entries, header }) => [entries.length, header?.ignore]),
+        [[0, []]],
+      );
     });
   } finally {
     await host.close();
   }
 });
 
-await test('a context over maxContextBytes is rejected while packing, without a call', async () => {
-  const host = await buildHost(undefined, { maxContextBytes: 4096n });
+await test('a context the host refuses as too large fails with its own status after streaming', async () => {
+  const host = await buildHost({
+    outcome: () => ({
+      code: status.RESOURCE_EXHAUSTED,
+      message: 'too large',
+      reason: 'resource_exhausted',
+    }),
+  });
   try {
     await inDirectory(async (dir) => {
       await writeFile(join(dir, 'big'), Buffer.alloc(10_000));
-      const before = await scratch();
       await assert.rejects(
         host.client.machines.buildImage({ tag: 't', dockerfile, context: dir }),
         kind('resource-exhausted'),
       );
-      assert.equal(host.builds.length, 0);
-      assert.equal(await scratch(), before);
-      await rm(join(dir, 'big'));
-      await writeFile(join(dir, 'small'), Buffer.alloc(100));
-      await host.client.machines.buildImage({ tag: 't', dockerfile, context: dir });
-      assert.equal(host.builds.length, 1);
+      assert.equal(host.builds[0]?.entries[0]?.data.length, 10_000);
     });
   } finally {
     await host.close();
@@ -206,9 +190,10 @@ await test('the data chunks are at most 1 MiB and follow the header', async () =
       assert.equal(build?.headerFirst, true);
       assert.ok((build?.sizes.length ?? 0) >= 4);
       assert.ok(build?.sizes.every((size) => size <= 1 << 20));
+      assert.equal(build?.entries[0]?.size, BigInt(3 * 1024 * 1024 + 7));
       assert.equal(
         build?.sizes.reduce((a, b) => a + b, 0),
-        build?.tar.length,
+        3 * 1024 * 1024 + 7,
       );
     });
   } finally {
@@ -280,6 +265,11 @@ const statuses = [
   [status.FAILED_PRECONDITION, 'something else', 'failed_precondition'],
   [status.ABORTED, 'step 2: RUN make\nexit status 2\nboom', 'build_failed'],
   [status.INVALID_ARGUMENT, 'line 3: unsupported instruction ADD', 'invalid_argument'],
+  [
+    status.INVALID_ARGUMENT,
+    'copy source ../x does not exist in the build context',
+    'build_context_invalid',
+  ],
   [status.NOT_FOUND, 'base image not found: nope', 'not_found'],
   [status.DEADLINE_EXCEEDED, 'build timed out', 'deadline_exceeded'],
   [status.RESOURCE_EXHAUSTED, 'context too large', 'resource_exhausted'],
@@ -344,13 +334,12 @@ await test('other operations never expose host text', async () => {
   }
 });
 
-await test('aborting mid-upload cancels the call and removes the temporary file', async () => {
+await test('aborting mid-upload cancels the call', async () => {
   const controller = new AbortController();
   const host = await buildHost({ onChunk: (count) => count === 1 && controller.abort() });
   try {
     await inDirectory(async (dir) => {
       await writeFile(join(dir, 'blob'), Buffer.alloc(3 * 1024 * 1024 + 7, 7));
-      const before = await scratch();
       const run = host.client.machines.buildImage({
         tag: 't',
         dockerfile,
@@ -360,7 +349,6 @@ await test('aborting mid-upload cancels the call and removes the temporary file'
       await assert.rejects(run, (error) => error instanceof Error && error.name === 'AbortError');
       await until(() => host.builds[0]?.cancelled === true);
       assert.equal(host.builds[0]?.completed, false);
-      assert.equal(await scratch(), before);
       const early = host.client.machines.buildImage({
         tag: 't',
         dockerfile,
@@ -410,7 +398,8 @@ await test('the statics live only on the machines entry and follow NESTLET_SOCKE
     process.env.NESTLET_SOCKET = host.socket;
     const built = await plan.build('web:1', { network: 'egress' });
     assert.equal(built.network, 'egress');
-    assert.equal(host.builds[0]?.header?.dockerfile, 'FROM base\nRUN true\n');
+    assert.equal(host.builds[0]?.header?.source.case, 'plan');
+    assert.deepEqual(sentPlan(host.builds[0]), { base: 'base', steps: [['run', 'shell', 'true']] });
   } finally {
     if (saved === undefined) delete process.env.NESTLET_SOCKET;
     else process.env.NESTLET_SOCKET = saved;

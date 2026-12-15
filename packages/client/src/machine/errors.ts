@@ -51,6 +51,7 @@ export type MachineFailureKind =
   | 'file-too-large'
   | 'unsupported-capability'
   | 'build-failed'
+  | 'build-context-invalid'
   | 'commit-failed'
   | 'internal';
 

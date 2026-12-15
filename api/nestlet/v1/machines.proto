@@ -144,18 +144,22 @@ service Machines {
   rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse) {
     option (nestlet.method) = { operation: "images.prune" requires: "images" client: "pruneImages" deadline: { base_ms: 120000 } };
   }
-  // Builds an image from a Dockerfile and a build context inside a throwaway build VM that is
-  // separate from every machine: no NIC unless an approved network was named, no host path but
-  // the context, a fresh boot per build. The first message carries the header, the rest the
-  // context as one uncompressed tar. Nothing is tagged unless the whole build succeeds.
+  // Builds an image from a Dockerfile text or a structured plan and a build context inside a
+  // throwaway build VM that is separate from every machine: no NIC unless an approved network
+  // was named, no host path but the context, a fresh boot per build. The first message carries
+  // the header; the rest are the context's entries (`entry`, then a file's `data`). The host
+  // renders a plan, applies the ignore patterns and the path rules to the entries and packs
+  // them itself; a context that breaks a rule is refused before any step runs. Nothing is tagged
+  // unless the whole build succeeds.
   //   FAILED_PRECONDITION "unsupported capability: build ..." when the host has no build disk;
-  //   INVALID_ARGUMENT for an invalid or unsupported Dockerfile ("line N: ...") or tag or an
-  //   unapproved network; NOT_FOUND for a base image missing from the catalog (builds never
+  //   INVALID_ARGUMENT for an invalid or unsupported Dockerfile ("line N: ...") or plan or tag
+  //   or an unapproved network, and reason `build_context_invalid` (metadata `path`) for a
+  //   context entry that leaves the context or a plan `copy` the context cannot serve; NOT_FOUND for a base image missing from the catalog (builds never
   //   pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
   //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
   //   RESOURCE_EXHAUSTED when the context or the result is too large.
   rpc BuildImage(stream BuildChunk) returns (BuildResult) {
-    option (nestlet.method) = { streams: { name: "uploadBuild" via: "chunks" operation: "buildImage" internal: true doc: "Sends the build header, then the context tar as data; the build runs on the host." } operation: "images.build" deadline: { base_ms: 3600000 extend: "timeout_ms" grace_ms: 120000 field_or_base: true } requires: "build" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "CANCELLED" reasons: "RESOURCE_EXHAUSTED" };
+    option (nestlet.method) = { streams: { name: "uploadBuild" via: "parts" operation: "buildImage" internal: true doc: "Sends the build header, then the context entries and file data; the build runs on the host." } operation: "images.build" deadline: { base_ms: 3600000 extend: "timeout_ms" grace_ms: 120000 field_or_base: true } requires: "build" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "CANCELLED" reasons: "RESOURCE_EXHAUSTED" };
   }
   // Publishes the filesystem of a running image machine as a new local image: one layer over
   // the image the machine booted, holding what it added, changed and deleted, taken from one

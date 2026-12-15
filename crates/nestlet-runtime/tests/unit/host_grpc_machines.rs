@@ -3339,7 +3339,7 @@ fn build_fixture(networks: &[&str]) -> Fixture {
 fn build_header(dockerfile: &str) -> wire::BuildHeader {
     wire::BuildHeader {
         tag: "app:1".into(),
-        dockerfile: dockerfile.into(),
+        source: Some(wire::build_header::Source::Dockerfile(dockerfile.into())),
         ..Default::default()
     }
 }
@@ -3396,6 +3396,65 @@ fn an_invalid_build_is_refused_before_a_vm_boots() {
         assert!(error.message().contains(text), "{}", error.message());
     }
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+}
+
+fn plan_header(steps: Vec<wire::BuildStep>) -> wire::BuildHeader {
+    wire::BuildHeader {
+        tag: "app:1".into(),
+        source: Some(wire::build_header::Source::Plan(wire::BuildPlan {
+            base: "scratch".into(),
+            steps,
+            args: Vec::new(),
+        })),
+        ..Default::default()
+    }
+}
+
+fn workdir_step(path: &str) -> wire::BuildStep {
+    wire::BuildStep {
+        step: Some(wire::build_step::Step::Workdir(path.into())),
+    }
+}
+
+#[test]
+fn an_invalid_plan_is_refused_before_a_vm_boots_and_a_valid_one_reaches_the_builder() {
+    let f = build_fixture(&[]);
+    let cancel = AtomicBool::new(false);
+    let error = run_build(&f, plan_header(vec![workdir_step("relative")]), &cancel).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(
+        error.message().starts_with("step 1: workdir"),
+        "{}",
+        error.message()
+    );
+    let neither = wire::BuildHeader {
+        tag: "app:1".into(),
+        ..Default::default()
+    };
+    let error = run_build(&f, neither, &cancel).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    // A plan goes the way a Dockerfile text does: the builder runs it and its failure is the build's.
+    *f.probe.failing.lock().unwrap() = Some("nestlet-build");
+    let error = run_build(&f, plan_header(vec![workdir_step("/w")]), &cancel).unwrap_err();
+    assert_eq!(error.code(), Code::Aborted);
+    assert_reason(&error, "build_failed", &[]);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_refused_context_names_only_its_path() {
+    use crate::build::context::ContextError;
+    let refusal = build::context_status(ContextError::Invalid {
+        path: "../x".into(),
+        message: "an entry path must not hold \"..\" segments".into(),
+    });
+    assert_eq!(refusal.code(), Code::InvalidArgument);
+    assert_reason(&refusal, "build_context_invalid", &[("path", "../x")]);
+    let large = build::context_status(ContextError::TooLarge);
+    assert_eq!(large.code(), Code::ResourceExhausted);
+    let framing = build::context_status(ContextError::Malformed("data first".into()));
+    assert_eq!(framing.code(), Code::InvalidArgument);
 }
 
 #[test]

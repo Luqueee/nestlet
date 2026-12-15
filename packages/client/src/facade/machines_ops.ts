@@ -30,6 +30,8 @@ import { link, lstat, open, unlink } from "node:fs/promises";
 import { constants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import type { Machine } from "../model/core";
+import type { MessageInitShape } from "@bufbuild/protobuf";
+import type { BuildEntrySchema, BuildHeaderSchema } from "../generated/build_pb";
 
 function text(field: string, value: unknown, shape?: RegExp, reason = 'must be a non-empty string'): string {
   if (typeof value !== 'string' || !value || (shape && !shape.test(value)))
@@ -161,6 +163,11 @@ async function joined(chunks: AsyncIterable<{ readonly data: Uint8Array }>): Pro
     at += part.length;
   }
   return bytes;
+}
+
+async function* framedParts<H, P>(header: H, parts: AsyncIterable<P>) {
+  yield { part: { case: 'header' as const, value: header } };
+  for await (const part of parts) yield { part };
 }
 
 const chunkBytes = 1 << 20;
@@ -538,9 +545,9 @@ export function machineOperations(
       await gate("pruneImages", "images");
       return mapped("pruneImages", async () => toPruneReport(await (await t.machines()).call(Machines.method.pruneImages, request, t.signal, 120000)));
     },
-    /** Sends the build header, then the context tar as data; the build runs on the host. */
-    async uploadBuild(request: { readonly tag: string; readonly dockerfile: string; readonly network: string; readonly noCache: boolean; readonly timeoutMs: number; }, chunks: AsyncIterable<Uint8Array>, signal: AbortSignal): Promise<BuiltImage> {
-      return mapped("buildImage", async () => toBuiltImage(await (await t.machines()).upload(Machines.method.buildImage, framed(request, chunks), signal, (request.timeoutMs || 3600000) + 120000)));
+    /** Sends the build header, then the context entries and file data; the build runs on the host. */
+    async uploadBuild(request: MessageInitShape<typeof BuildHeaderSchema>, parts: AsyncIterable<{ readonly case: "entry"; readonly value: MessageInitShape<typeof BuildEntrySchema> } | { readonly case: "data"; readonly value: Uint8Array }>, signal: AbortSignal): Promise<BuiltImage> {
+      return mapped("buildImage", async () => toBuiltImage(await (await t.machines()).upload(Machines.method.buildImage, framedParts(request, parts), signal, (request.timeoutMs || 3600000) + 120000)));
     },
     /**
      * Publishes the filesystem of a running image machine as a new local image: one layer over

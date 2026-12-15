@@ -1,6 +1,8 @@
 //! Image builds: a Dockerfile and a context go into a throwaway VM that runs BuildKit.
 
+pub(crate) mod context;
 pub(crate) mod dockerfile;
+pub(crate) mod ignore;
 pub(crate) mod stage;
 
 /// What a host that serves builds is configured with.

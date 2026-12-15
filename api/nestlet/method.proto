@@ -55,7 +55,8 @@ message MethodOptions {
 //   local_file    a local regular file, never a link, is sent; a size change aborts the call
 //   archive_file  a local regular file is sent as is
 //   new_file      the data parts are written to a new local file, atomically, never replacing one
-//   chunks        the caller gives the header and the data parts
+//   parts         the caller gives the header and the other parts, as the stream message
+//                 declares them (a header message, then messages and bytes in any order)
 message Stream {
   // Method name; "files.read" is `read` of the handle's `files`.
   string name = 1;

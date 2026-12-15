@@ -15,6 +15,14 @@ pub struct Built {
     pub handle: bool,
 }
 
+/// The frames of a stream whose caller supplies every part after the header.
+pub const SUPPORT_PARTS: &str = r#"
+async function* framedParts<H, P>(header: H, parts: AsyncIterable<P>) {
+  yield { part: { case: 'header' as const, value: header } };
+  for await (const part of parts) yield { part };
+}
+"#;
+
 pub const SUPPORT_FRAMES: &str = r#"
 async function* framed<T>(header: T, chunks: AsyncIterable<Uint8Array>) {
   yield { part: { case: 'header' as const, value: header } };
@@ -162,26 +170,6 @@ async function writeNew(path: string, chunks: AsyncIterable<Uint8Array>): Promis
 
 fn deadline_of(o: &DynamicMessage) -> String {
     super::deadline(o)
-}
-
-/// The scalar members of the header (or request) message, as a TypeScript object type.
-fn shape(message: &MessageDescriptor) -> Result<String, String> {
-    let mut out = String::from("{");
-    for f in message.fields() {
-        let ty = match f.kind() {
-            Kind::String => "string",
-            Kind::Bool => "boolean",
-            Kind::Uint32 | Kind::Int32 => "number",
-            other => {
-                return Err(format!(
-                    "{}: {other:?} has no stream header type",
-                    f.full_name()
-                ));
-            }
-        };
-        out += &format!(" readonly {}: {ty};", super::camel(f.name()));
-    }
-    Ok(out + " }")
 }
 
 fn header_of(request: &MessageDescriptor) -> Result<MessageDescriptor, String> {
@@ -356,16 +344,39 @@ pub fn build(
                 ],
             )
         }
-        "chunks" => {
-            let shape = shape(&header)?;
+        "parts" => {
             let out = cx.model_name(&method.output()).unwrap_or_default();
+            let mut schema = |m: &MessageDescriptor| {
+                let name = format!("{}Schema", m.name());
+                uses.parts
+                    .push((crate::models::stem(&m.parent_file()), name.clone()));
+                format!("MessageInitShape<typeof {name}>")
+            };
+            let mut variants = Vec::new();
+            for f in request.fields().filter(|f| f.name() != "header") {
+                let ty = match f.kind() {
+                    Kind::Message(m) => schema(&m),
+                    Kind::Bytes => "Uint8Array".to_owned(),
+                    other => {
+                        return Err(format!("{}: {other:?} is not a stream part", f.full_name()));
+                    }
+                };
+                variants.push(format!(
+                    "{{ readonly case: {:?}; readonly value: {ty} }}",
+                    super::camel(f.name())
+                ));
+            }
+            let header_ty = schema(&header);
             (
-                format!("request: {shape}, chunks: AsyncIterable<Uint8Array>, signal: AbortSignal"),
+                format!(
+                    "request: {header_ty}, parts: AsyncIterable<{}>, signal: AbortSignal",
+                    variants.join(" | ")
+                ),
                 out.clone(),
                 vec![format!(
                     "return mapped({operation:?}, async () => to{out}(await {}));",
                     call(&format!(
-                        "upload(Machines.method.{rpc}, framed(request, chunks), signal, {timeout})"
+                        "upload(Machines.method.{rpc}, framedParts(request, parts), signal, {timeout})"
                     ))
                 )],
             )

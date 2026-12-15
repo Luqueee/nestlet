@@ -201,6 +201,8 @@ struct Uses {
     local_file: bool,
     archive_file: bool,
     new_file: bool,
+    /// Wire schemas (file stem, name) that the parts of a stream are typed by.
+    parts: Vec<(String, String)>,
     /// Stem of the file that declares the plan constructors a request uses.
     plan: Option<(String, String)>,
 }
@@ -1062,6 +1064,7 @@ pub fn client(
         (uses.command, SUPPORT_COMMAND),
         (uses.registry, SUPPORT_REGISTRY),
         (uses.stream, streams::SUPPORT_FRAMES),
+        (!uses.parts.is_empty(), streams::SUPPORT_PARTS),
         (uses.file_checks, streams::SUPPORT_FILE_CHECKS),
         (uses.local_file, streams::SUPPORT_LOCAL_FILE),
         (uses.archive_file, streams::SUPPORT_ARCHIVE_FILE),
@@ -1201,6 +1204,25 @@ pub fn client(
     }
     if uses.machine {
         imports += "\nimport type { Machine } from \"../model/core\";";
+    }
+    if !uses.parts.is_empty() {
+        imports += "\nimport type { MessageInitShape } from \"@bufbuild/protobuf\";";
+        let mut schemas = uses.parts.clone();
+        schemas.sort_unstable();
+        schemas.dedup();
+        let mut stems: Vec<&String> = schemas.iter().map(|(stem, _)| stem).collect();
+        stems.dedup();
+        for stem in stems {
+            let names: Vec<&str> = schemas
+                .iter()
+                .filter(|(s, _)| s == stem)
+                .map(|(_, name)| name.as_str())
+                .collect();
+            imports += &format!(
+                "\nimport type {{ {} }} from \"../generated/{stem}_pb\";",
+                names.join(", ")
+            );
+        }
     }
     let (grouped, plain): (Vec<_>, Vec<_>) = calls.iter().cloned().partition(|c| c.group.is_some());
     let mut groups: Vec<(String, Vec<Op>)> = Vec::new();

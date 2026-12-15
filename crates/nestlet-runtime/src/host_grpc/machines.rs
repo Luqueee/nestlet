@@ -21,6 +21,7 @@ use tonic::{Code, Request, Response, Status};
 
 use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
+use crate::build::context::{ContextError, ContextWriter};
 use crate::pull_layout;
 use crate::volumes::check_mount_paths;
 use crate::{
@@ -3194,33 +3195,48 @@ impl Machines for Service {
                 ));
             }
         };
+        // A plan or Dockerfile that cannot be built is refused before the context is read.
+        build::dockerfile_of(&header)?;
         let dir = inner.begin_build()?;
-        let mut file =
-            Some(std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?);
-        let mut written = 0u64;
+        let sources = match &header.source {
+            Some(wire::build_header::Source::Plan(plan)) => plan::copy_sources(plan),
+            _ => Vec::new(),
+        };
+        let file = std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?;
+        let mut writer = Some(ContextWriter::new(
+            std::io::BufWriter::new(file),
+            &header.ignore,
+            settings.max_context_bytes,
+            &sources,
+        ));
         while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
-            let Some(Part::Data(data)) = chunk.part else {
-                return Err(reason::invalid_argument(
-                    "expected context data after the header",
-                ));
-            };
-            written += data.len() as u64;
-            if written > settings.max_context_bytes {
-                return Err(reason::resource_exhausted(
-                    "the build context is larger than the host accepts",
-                ));
-            }
-            let mut out = file.take().expect("the file is put back after every write");
-            file = Some(
-                tokio::task::spawn_blocking(move || {
-                    io::Write::write_all(&mut out, &data).map(|()| out)
-                })
-                .await
-                .map_err(|_| reason::internal("machine task failed"))?
-                .map_err(status_of)?,
-            );
+            let mut context = writer
+                .take()
+                .expect("the writer is put back after every part");
+            let (context, result) = tokio::task::spawn_blocking(move || {
+                let result = match chunk.part {
+                    Some(Part::Entry(entry)) => {
+                        build::entry_of(&entry).and_then(|entry| context.entry(entry))
+                    }
+                    Some(Part::Data(data)) => context.data(&data),
+                    _ => Err(ContextError::Malformed(
+                        "expected context entries after the header".into(),
+                    )),
+                };
+                (context, result)
+            })
+            .await
+            .map_err(|_| reason::internal("machine task failed"))?;
+            result.map_err(build::context_status)?;
+            writer = Some(context);
         }
-        drop(file);
+        let context = writer
+            .take()
+            .expect("the writer is put back after every part");
+        tokio::task::spawn_blocking(move || context.finish())
+            .await
+            .map_err(|_| reason::internal("machine task failed"))?
+            .map_err(build::context_status)?;
         // A caller that goes away drops this future; the build is then stopped.
         struct Cancel(Arc<AtomicBool>, bool);
         impl Drop for Cancel {
@@ -3444,6 +3460,7 @@ mod build;
 mod commit;
 mod files;
 mod network;
+mod plan;
 
 #[cfg(test)]
 #[path = "../../tests/unit/host_grpc_machines.rs"]
