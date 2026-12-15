@@ -10,7 +10,7 @@ import type { Image, ImageOptions } from '../model/images';
 import type { MachineReply } from '../facade/machine';
 import { machineCalls } from '../facade/machines_ops';
 import { tracked } from './observation';
-import { renewal } from './renewal';
+import { ownerStream } from './owner';
 import type { Transport } from './transport';
 
 const report = (restored: RestoreReport | undefined) =>
@@ -30,7 +30,6 @@ const identity = ({ name, imageDigest }: MachineReply) => ({
 
 interface Ops {
   readonly negotiate: () => Promise<HostCapabilities>;
-  readonly leaseMs: () => Promise<number>;
   readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
   readonly commit: (source: Machine, tag: string, options?: ImageOptions) => Promise<Image>;
   readonly snapshot: (
@@ -52,12 +51,12 @@ export function machineHandle(
   const adopt = (done: MachineReply) => {
     view.adopt(done);
     if (view.state !== 'destroyed') return;
-    stopRenewal();
+    cancelOwner();
     onDestroyed(result);
   };
-  const stopRenewal = renewal(transport.signal, calls, ops.leaseMs, (reply) =>
-    reply.state === 'destroyed' ? adopt(reply) : view.renewed(reply),
-  );
+  const seen = (reply: MachineReply) =>
+    reply.state === 'destroyed' ? adopt(reply) : view.observed(reply);
+  const cancelOwner = ownerStream(transport, id, seen, () => calls.refresh());
   const result: Machine = {
     id,
     ...identity(initial),

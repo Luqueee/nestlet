@@ -706,11 +706,22 @@ struct Slot {
     info: Mutex<Info>,
     /// The volume mounts of a running machine, as requested; empty once it has stopped.
     mounts: Mutex<Vec<wire::Mount>>,
-    /// How long the owner may stay silent before the host reclaims the machine.
-    ttl: Duration,
+    /// How long the machine lives without an attached owner: from its creation or last change
+    /// (the first owner attaches after creation), and from the end of its owner's stream.
+    grace: Duration,
     deadline: Mutex<Instant>,
+    owner: Mutex<Owner>,
+    /// Notifies the owner stream of a change of state or of owner.
+    changes: tokio::sync::watch::Sender<()>,
     /// Held for the whole of any blocking operation on the machine.
     resources: Mutex<Resources>,
+}
+
+/// The stream that keeps a machine alive; a newer one replaces it.
+#[derive(Default)]
+struct Owner {
+    epoch: u64,
+    attached: bool,
 }
 
 impl Slot {
@@ -721,7 +732,7 @@ impl Slot {
         planned: Option<&Planned>,
         shape: MachineResources,
         frozen: bool,
-        ttl: Duration,
+        grace: Duration,
     ) -> io::Result<Arc<Self>> {
         let network = planned.and_then(|planned| planned.config.as_ref());
         let bridge = network.and_then(|network| network.bridge.as_ref());
@@ -750,8 +761,10 @@ impl Slot {
                 cleanup_failure: String::new(),
             }),
             mounts: Mutex::default(),
-            ttl,
-            deadline: Mutex::new(Instant::now() + ttl),
+            grace,
+            deadline: Mutex::new(Instant::now() + grace),
+            owner: Mutex::default(),
+            changes: tokio::sync::watch::channel(()).0,
             resources: Mutex::new(Resources::default()),
         }))
     }
@@ -776,17 +789,48 @@ impl Slot {
         self.require(MachineState::Running)
     }
 
-    /// Push the expiry a full lease away.
-    fn renew(&self) {
-        *self.deadline.lock().unwrap() = Instant::now() + self.ttl;
+    /// Give the machine a full grace more before it can be reclaimed without an owner.
+    fn extend(&self) {
+        *self.deadline.lock().unwrap() = Instant::now() + self.grace;
+    }
+
+    /// A new owner replaces the previous one, whose stream ends. Returns its epoch.
+    fn attach(&self) -> u64 {
+        let mut owner = self.owner.lock().unwrap();
+        owner.epoch += 1;
+        owner.attached = true;
+        let epoch = owner.epoch;
+        drop(owner);
+        self.changes.send_replace(());
+        epoch
+    }
+
+    fn owned_by(&self, epoch: u64) -> bool {
+        let owner = self.owner.lock().unwrap();
+        owner.attached && owner.epoch == epoch
+    }
+
+    /// The owner's stream ended. A stream that was replaced leaves the newer owner alone.
+    fn detach(&self, epoch: u64) {
+        let mut owner = self.owner.lock().unwrap();
+        if owner.epoch == epoch {
+            owner.attached = false;
+            self.extend();
+        }
+    }
+
+    /// Nobody owns the machine and its grace has passed.
+    fn unowned_since(&self, now: Instant) -> bool {
+        !self.owner.lock().unwrap().attached && *self.deadline.lock().unwrap() <= now
     }
 
     fn set(&self, state: MachineState, cleanup_failure: String) {
-        self.renew();
+        self.extend();
         *self.info.lock().unwrap() = Info {
             state,
             cleanup_failure,
         };
+        self.changes.send_replace(());
     }
 
     fn machine(&self) -> wire::Machine {
@@ -1050,8 +1094,8 @@ struct Inner {
     /// Static addresses held per bridge, from admission until the machine has stopped.
     addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
     max_machines: usize,
-    /// Lease of every machine; renewing is the owner's job.
-    ttl: Duration,
+    /// How long a machine lives without an owner stream; see [`reclaim_bound`].
+    grace: Duration,
     registry: Mutex<Registry>,
 }
 
@@ -1152,6 +1196,24 @@ fn boot_status(message: String, network_unavailable: bool) -> Status {
     }
 }
 
+/// How often the host pings an idle connection, and how long a ping may stay unanswered before
+/// the connection, and with it every owner stream on it, is dropped.
+pub(super) fn keepalive(grace: Duration) -> (Duration, Duration) {
+    (grace / 2, grace / 2)
+}
+
+/// How often the host looks for machines without an owner.
+pub(super) fn sweep(grace: Duration) -> Duration {
+    (grace / 4).min(Duration::from_millis(250))
+}
+
+/// The most a machine outlives the loss of its owner: a silent connection is dropped after the
+/// keepalive, then the machine has its grace, then the next sweep reclaims it.
+fn reclaim_bound(grace: Duration) -> Duration {
+    let (interval, timeout) = keepalive(grace);
+    interval + timeout + grace + sweep(grace)
+}
+
 /// A host without a `system` section answers every call with UNIMPLEMENTED.
 #[derive(Clone)]
 pub(super) struct Service {
@@ -1211,7 +1273,7 @@ impl Service {
         images: ImageCatalog,
         bridges: Vec<String>,
         max_machines: usize,
-        ttl: Duration,
+        grace: Duration,
     ) -> io::Result<Self> {
         use std::os::unix::fs::DirBuilderExt;
         // Snapshots, frozen views and run files only live for the host session, but a host
@@ -1240,7 +1302,7 @@ impl Service {
                 tap_source: nestlet_vmm::tap::create,
                 addresses: Arc::default(),
                 max_machines,
-                ttl,
+                grace,
                 registry: Mutex::default(),
             })),
         })
@@ -1851,7 +1913,7 @@ impl Inner {
             Some(&planned),
             resources,
             false,
-            self.ttl,
+            self.grace,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
@@ -1998,7 +2060,7 @@ impl Inner {
             Some(&planned),
             shape,
             true,
-            self.ttl,
+            self.grace,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boots, so a replay waits for the outcome.
@@ -2369,7 +2431,7 @@ impl Inner {
             None,
             saved.shape,
             true,
-            self.ttl,
+            self.grace,
         )
         .map_err(status_of)?;
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
@@ -2665,18 +2727,9 @@ impl Inner {
         Ok(self.destroy_locked(&slot, &mut owned))
     }
 
-    /// An owner is alive as long as it renews; a destroyed machine reports so.
-    fn renew(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
-        if slot.state() != MachineState::Destroyed {
-            slot.renew();
-        }
-        Ok(slot.machine())
-    }
-
-    /// Reclaim every machine whose owner stopped renewing, running or stopped. A machine in
-    /// the middle of an operation is skipped, and one whose cleanup failed is tried again
-    /// after another lease.
+    /// Reclaim every machine without an owner stream past its grace, running or stopped. A
+    /// machine in the middle of an operation is skipped, and one whose cleanup failed is tried
+    /// again after another grace.
     fn expire(&self) {
         let now = Instant::now();
         let lapsed: Vec<_> = self
@@ -2685,7 +2738,7 @@ impl Inner {
             .unwrap()
             .machines
             .values()
-            .filter(|slot| *slot.deadline.lock().unwrap() <= now)
+            .filter(|slot| slot.unowned_since(now))
             .cloned()
             .collect();
         for slot in lapsed {
@@ -2747,7 +2800,7 @@ impl Machines for Service {
             max_archive_bytes: inner.images.limits().max_archive_bytes,
             image_pull: !inner.registries.names().is_empty(),
             registries: inner.registries.names(),
-            machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
+            machine_lease_ms: reclaim_bound(inner.grace).as_millis().min(u32::MAX.into()) as u32,
             files: true,
             max_file_bytes: MAX_FILE,
             commit: inner.build.is_some(),
@@ -3296,14 +3349,48 @@ impl Machines for Service {
         blocking(move || inner.restart(request.into_inner())).await
     }
 
-    async fn renew(
+    type OwnStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
+
+    async fn own(
         &self,
         request: Request<wire::MachineRef>,
-    ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        Ok(Response::new(
-            inner.renew(&request.into_inner().machine_id)?,
-        ))
+    ) -> Result<Response<Self::OwnStream>, Status> {
+        let slot = self.inner()?.slot(&request.into_inner().machine_id)?;
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        // Subscribed before the first read, so that no change in between is missed.
+        let mut changes = slot.changes.subscribe();
+        let epoch = slot.attach();
+        changes.mark_unchanged();
+        tokio::spawn(async move {
+            loop {
+                if !slot.owned_by(epoch) {
+                    let _ = sender
+                        .send(Err(reason::status(
+                            Code::Aborted,
+                            ErrorReason::Aborted,
+                            "a newer owner attached to this machine",
+                            &[],
+                        )))
+                        .await;
+                    break;
+                }
+                let machine = slot.machine();
+                let destroyed = machine.state == MachineState::Destroyed as i32;
+                // The stream is dropped when the caller cancels or its connection ends.
+                tokio::select! {
+                    sent = sender.send(Ok(machine)) => if sent.is_err() || destroyed { break },
+                    () = sender.closed() => break,
+                }
+                tokio::select! {
+                    _ = changes.changed() => {}
+                    () = sender.closed() => break,
+                }
+            }
+            slot.detach(epoch);
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
     }
 
     async fn destroy(

@@ -605,11 +605,6 @@ export function machineCalls(
       if (again) done(toMachineReply(again, id));
       return result;
     },
-    /** Push a machine's expiry a full lease away. A destroyed machine is reported as such. */
-    async renew(): Promise<MachineReply> {
-      const request = { machineId: id };
-      return mapped("renew", async () => toMachineReply(await (await t.machines()).call(Machines.method.renew, request, t.signal, 5000), id));
-    },
     /** Stops the machine if needed and discards everything it owns. Idempotent. */
     async destroy(): Promise<void> {
       const request = { machineId: id };

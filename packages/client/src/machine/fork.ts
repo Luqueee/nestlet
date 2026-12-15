@@ -24,7 +24,6 @@ export function owned(
         snapshot: operations.snapshot,
         commit: operations.commitMachine,
         negotiate,
-        leaseMs: async () => (await negotiate()).machineLeaseMs,
       },
     );
     live.add(machine);

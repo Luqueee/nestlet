@@ -16,8 +16,8 @@
 
 ## 3. Stream-bound leases
 
-- [ ] 3.1 Add the owner stream and reclaim on end or silence in the host; verify with host tests of owner exit, reconnect and cleanup order, and a real-host test of reclaim time.
-- [ ] 3.2 Remove renewal timers from the SDK; verify the lease unit and real tests pass.
+- [x] 3.1 Add the owner stream and reclaim on end or silence in the host; verify with host tests of owner exit, reconnect and cleanup order, and a real-host test of reclaim time.
+- [x] 3.2 Remove renewal timers from the SDK; verify the lease unit and real tests pass.
 
 ## 4. Build plans
 

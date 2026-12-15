@@ -5,7 +5,6 @@ import { MachineError } from '../../../dist/index.js';
 import { MachineState, NetworkStatus_State as S } from '../../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, field, wire } from '../../support/machines-host.mjs';
 
-const leaseMs = 300;
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const observation = (
@@ -185,27 +184,19 @@ await test('an older observation never replaces a newer one', async () => {
   }
 });
 
-await test('the lease renewal carries the observation; a reply without one leaves it', async () => {
-  let reply = withNetwork('m-1', configured('192.168.77.31', 2000n));
+await test('the owner stream carries the observation; a message without one leaves it', async () => {
   const host = await fakeHost({
-    negotiate: () => ({
-      systemDisks: true,
-      bridgeNetwork: true,
-      bridges: ['br0'],
-      defaultBridge: 'br0',
-      machineLeaseMs: leaseMs,
-    }),
     start: () => withNetwork('m-1', configured('192.168.77.20', 1000n)),
-    renew: () => reply,
+    own: () => withNetwork('m-1', configured('192.168.77.31', 2000n)),
   });
   try {
     const machine = await start(host);
-    await sleep(350);
-    assert.equal(machine.ip, '192.168.77.31');
-    reply = { ...wire('m-1', MachineState.RUNNING), network: undefined };
-    const seen = host.requests.renew.length;
-    await sleep(350);
-    assert.ok(host.requests.renew.length > seen);
+    for (let waited = 0; machine.ip !== '192.168.77.31'; waited += 10) {
+      assert.ok(waited < 3000, 'the observation of the stream was not taken');
+      await sleep(10);
+    }
+    host.owners[0]?.send({ ...wire('m-1', MachineState.RUNNING), network: undefined });
+    await sleep(100);
     assert.equal(machine.ip, '192.168.77.31');
     assert.equal(machine.state, 'running');
   } finally {

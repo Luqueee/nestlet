@@ -431,7 +431,11 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         config.max_active,
         config.foreground_guest_statistics,
     );
+    // A connection that goes silent is dropped, which ends its owner streams.
+    let (interval, timeout) = machines::keepalive(ttl);
     let server = tonic::transport::Server::builder()
+        .http2_keepalive_interval(Some(interval))
+        .http2_keepalive_timeout(Some(timeout))
         .add_service(
             wire::workspaces_server::WorkspacesServer::new(service.clone())
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
@@ -442,7 +446,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         )
         .serve_with_incoming(UnixListenerStream::new(listener));
     tokio::pin!(server);
-    let mut timer = tokio::time::interval((ttl / 4).min(Duration::from_millis(250)));
+    let mut timer = tokio::time::interval(machines::sweep(ttl));
     loop {
         tokio::select! {
             result = &mut server => return result.map_err(Into::into),

@@ -2707,57 +2707,259 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     );
 }
 
+type Owner = <Service as Machines>::OwnStream;
+
+impl Fixture {
+    async fn own(&self, id: &str) -> Owner {
+        Machines::own(&self.service, Request::new(machine_ref(id)))
+            .await
+            .unwrap()
+            .into_inner()
+    }
+
+    /// Wait, then run the sweep the host runs on a timer.
+    async fn sweep_after(&self, wait: Duration) {
+        tokio::time::sleep(wait).await;
+        self.service.expire();
+    }
+}
+
+async fn next_state(owner: &mut Owner) -> Option<Result<i32, Status>> {
+    use tokio_stream::StreamExt;
+    owner.next().await.map(|item| item.map(|m| m.state))
+}
+
 #[tokio::test]
-async fn an_owner_that_stops_renewing_loses_running_and_stopped_machines() {
-    let f = fixture_with_lease(&[], 4, Duration::from_millis(400));
+async fn a_machine_lives_while_its_owner_stream_is_open_and_is_reclaimed_when_it_ends() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(300));
     let kept = f.start("e1", "kept").await.unwrap();
     let running = f.start("e2", "running").await.unwrap();
     let stopped = f.start("e3", "stopped").await.unwrap();
     f.stop(&stopped.machine_id).await.unwrap();
-    let state = |id: &str| {
-        let id = id.to_owned();
-        let service = f.service.clone();
-        async move {
-            Machines::inspect(&service, Request::new(machine_ref(&id)))
-                .await
-                .unwrap()
-                .into_inner()
-                .state
-        }
-    };
-    let renew = |id: &str| Machines::renew(&f.service, Request::new(machine_ref(id)));
-    // Nothing is reclaimed inside the lease, whatever the sweep does.
-    f.service.expire();
+    let mut kept_owner = f.own(&kept.machine_id).await;
+    let mut running_owner = f.own(&running.machine_id).await;
+    let stopped_owner = f.own(&stopped.machine_id).await;
+    // The owner sees the machine at once, and again after each change.
     assert_eq!(
-        state(&running.machine_id).await,
-        wire::MachineState::Running as i32
+        next_state(&mut running_owner).await.unwrap().unwrap(),
+        MachineState::Running as i32
     );
-    std::thread::sleep(Duration::from_millis(250));
-    renew(&kept.machine_id).await.unwrap();
-    std::thread::sleep(Duration::from_millis(250));
-    f.service.expire();
+    f.stop(&running.machine_id).await.unwrap();
     assert_eq!(
-        state(&kept.machine_id).await,
-        wire::MachineState::Running as i32
+        next_state(&mut running_owner).await.unwrap().unwrap(),
+        MachineState::Stopped as i32
     );
+    // Open streams keep running and stopped machines far beyond the lease.
+    f.sweep_after(Duration::from_millis(500)).await;
+    for id in [&kept.machine_id, &running.machine_id, &stopped.machine_id] {
+        assert_ne!(f.state(id).await, MachineState::Destroyed as i32);
+    }
+    // Two owners vanish without destroying anything: nothing is reclaimed inside the lease.
+    drop((running_owner, stopped_owner));
+    f.sweep_after(Duration::from_millis(100)).await;
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 3);
+    f.sweep_after(Duration::from_millis(350)).await;
+    for id in [&running.machine_id, &stopped.machine_id] {
+        assert_eq!(f.state(id).await, MachineState::Destroyed as i32);
+    }
     assert_eq!(
-        state(&running.machine_id).await,
-        wire::MachineState::Destroyed as i32
-    );
-    assert_eq!(
-        state(&stopped.machine_id).await,
-        wire::MachineState::Destroyed as i32
+        f.state(&kept.machine_id).await,
+        MachineState::Running as i32
     );
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
-    // A reclaimed machine reports so on renewal instead of coming back.
-    let late = renew(&running.machine_id).await.unwrap().into_inner();
-    assert_eq!(late.state, wire::MachineState::Destroyed as i32);
+    // A reclaimed machine tells a late owner so, and the stream ends.
+    let mut late = f.own(&running.machine_id).await;
+    assert_eq!(
+        next_state(&mut late).await.unwrap().unwrap(),
+        MachineState::Destroyed as i32
+    );
+    assert!(next_state(&mut late).await.is_none());
+    // The owner of a machine that is destroyed hears it and the stream ends.
+    assert_eq!(
+        next_state(&mut kept_owner).await.unwrap().unwrap(),
+        MachineState::Running as i32
+    );
+    f.destroy(&kept.machine_id).await.unwrap();
+    assert_eq!(
+        next_state(&mut kept_owner).await.unwrap().unwrap(),
+        MachineState::Destroyed as i32
+    );
+    assert!(next_state(&mut kept_owner).await.is_none());
+    let unknown = Machines::own(&f.service, Request::new(machine_ref("nobody"))).await;
+    assert_eq!(unknown.err().unwrap().code(), Code::NotFound);
+}
+
+#[tokio::test]
+async fn a_new_owner_replaces_the_previous_one_whose_end_no_longer_matters() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(300));
+    let machine = f.start("o1", "web").await.unwrap();
+    let mut first = f.own(&machine.machine_id).await;
+    assert!(next_state(&mut first).await.unwrap().is_ok());
+    let mut second = f.own(&machine.machine_id).await;
+    assert!(next_state(&mut second).await.unwrap().is_ok());
+    // The first owner is told, and its stream ends.
+    let replaced = next_state(&mut first).await.unwrap().unwrap_err();
+    assert_eq!(replaced.code(), Code::Aborted);
+    assert!(next_state(&mut first).await.is_none());
+    drop(first);
+    // The first stream's end does not count: the second keeps the machine for as long as it is open.
+    f.sweep_after(Duration::from_millis(500)).await;
+    assert_eq!(
+        f.state(&machine.machine_id).await,
+        MachineState::Running as i32
+    );
+    drop(second);
+    f.sweep_after(Duration::from_millis(100)).await;
+    assert_eq!(
+        f.state(&machine.machine_id).await,
+        MachineState::Running as i32
+    );
+    f.sweep_after(Duration::from_millis(350)).await;
+    assert_eq!(
+        f.state(&machine.machine_id).await,
+        MachineState::Destroyed as i32
+    );
+}
+
+#[tokio::test]
+async fn a_new_machine_has_one_lease_to_get_its_first_owner() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(300));
+    let owned = f.start("g1", "owned").await.unwrap();
+    let orphan = f.start("g2", "orphan").await.unwrap();
+    f.sweep_after(Duration::from_millis(200)).await;
+    let _owner = f.own(&owned.machine_id).await;
+    assert_eq!(
+        f.state(&orphan.machine_id).await,
+        MachineState::Running as i32
+    );
+    // The creator that never attached loses the machine; the one that attached in time keeps it.
+    f.sweep_after(Duration::from_millis(200)).await;
+    assert_eq!(
+        f.state(&orphan.machine_id).await,
+        MachineState::Destroyed as i32
+    );
+    assert_eq!(
+        f.state(&owned.machine_id).await,
+        MachineState::Running as i32
+    );
+}
+
+#[tokio::test]
+async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() {
+    let f = fixture_with_lease(&[], 4, Duration::from_millis(200));
+    f.create_volume("data", 16 * MIB).await.unwrap();
+    let machine = f.start_mounting("v1", &[("data", "/data")]).await.unwrap();
+    let owner = f.own(&machine.machine_id).await;
+    f.probe.stop_fails.store(true, Ordering::SeqCst);
+    drop(owner);
+    f.sweep_after(Duration::from_millis(300)).await;
+    // Reported, and everything the machine owns stays held.
+    let stuck = Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(stuck.state, MachineState::CleanupFailed as i32);
+    assert!(stuck.cleanup_failure.contains("qemu did not exit"));
+    assert!(f.volume("data").await.unwrap().mounted);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    // Once the exit is confirmed, the next sweep after the lease releases it.
+    f.probe.stop_fails.store(false, Ordering::SeqCst);
+    f.sweep_after(Duration::from_millis(250)).await;
+    assert_eq!(
+        f.state(&machine.machine_id).await,
+        MachineState::Destroyed as i32
+    );
+    assert!(!f.volume("data").await.unwrap().mounted);
+}
+
+#[tokio::test]
+async fn a_connection_that_goes_silent_loses_its_machines_within_the_advertised_bound() {
+    use tokio_stream::StreamExt;
+    let grace = Duration::from_millis(400);
+    let f = fixture_with_lease(&[], 4, grace);
+    let machine = f.start("k1", "silent").await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("host.sock");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let (interval, timeout) = keepalive(grace);
+    tokio::spawn(
+        tonic::transport::Server::builder()
+            .http2_keepalive_interval(Some(interval))
+            .http2_keepalive_timeout(Some(timeout))
+            .add_service(wire::machines_server::MachinesServer::new(
+                f.service.clone(),
+            ))
+            .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
+    );
+    // A client that opens the owner stream and then stops answering anything, as a frozen
+    // process does: its runtime thread blocks, so it never acknowledges a ping.
+    let (owning, owned) = std::sync::mpsc::channel();
+    let id = machine.machine_id.clone();
+    let client = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let connector = tower::service_fn(move |_| {
+                    let socket = socket.clone();
+                    async move {
+                        tokio::net::UnixStream::connect(socket)
+                            .await
+                            .map(hyper_util::rt::TokioIo::new)
+                    }
+                });
+                let channel = tonic::transport::Endpoint::from_static("http://localhost")
+                    .connect_with_connector(connector)
+                    .await
+                    .unwrap();
+                let mut client = tonic::client::Grpc::new(channel);
+                client.ready().await.unwrap();
+                let mut stream = client
+                    .server_streaming(
+                        Request::new(machine_ref(&id)),
+                        tonic::codegen::http::uri::PathAndQuery::from_static(
+                            "/nestlet.machines.v1.Machines/Own",
+                        ),
+                        tonic::codec::ProstCodec::<wire::MachineRef, wire::Machine>::default(),
+                    )
+                    .await
+                    .unwrap()
+                    .into_inner();
+                stream.next().await.unwrap().unwrap();
+                owning.send(()).unwrap();
+                std::thread::sleep(Duration::from_secs(3));
+            })
+    });
+    // The server runs on this thread, so wait without blocking it.
+    while owned.try_recv().is_err() {
+        assert!(
+            !client.is_finished(),
+            "the client failed before it owned the machine"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let frozen = Instant::now();
+    let bound = reclaim_bound(grace);
+    while f.state(&machine.machine_id).await != MachineState::Destroyed as i32 {
+        assert!(
+            frozen.elapsed() < bound + Duration::from_millis(500),
+            "still alive after {:?}, bound {bound:?}",
+            frozen.elapsed()
+        );
+        f.sweep_after(Duration::from_millis(25)).await;
+    }
+    // Not before the connection was found dead and the lease passed.
+    assert!(frozen.elapsed() > grace, "{:?}", frozen.elapsed());
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    client.join().unwrap();
 }
 
 #[tokio::test]
 async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
     let f = fixture_with_lease(&[], 4, Duration::from_millis(200));
     let machine = f.start("x1", "stuck").await.unwrap();
+    // Nobody ever attached: the grace from creation has passed.
     f.probe.stop_fails.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(250));
     f.service.expire();

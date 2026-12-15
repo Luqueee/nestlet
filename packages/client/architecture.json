@@ -321,7 +321,7 @@
     "src/facade/machine.ts",
     "src/facade/machines_ops.ts",
     "src/machine/observation.ts",
-    "src/machine/renewal.ts",
+    "src/machine/owner.ts",
     "src/machine/transport.ts",
     "src/model/core.ts",
     "src/model/images.ts"
@@ -331,7 +331,12 @@
     "src/model/core.ts",
     "src/model/network.ts"
   ],
-  "src/machine/renewal.ts": ["src/facade/machine.ts"],
+  "src/machine/owner.ts": [
+    "src/facade/machine.ts",
+    "src/facade/machine_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/transport.ts"
+  ],
   "src/machine/size.ts": ["src/facade/machines_size.ts"],
   "src/machine/transport.ts": ["src/rpc/connection.ts"],
   "src/model/build.ts": ["src/facade/build.ts", "src/facade/capabilities.ts"],
