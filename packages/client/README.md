@@ -12,6 +12,8 @@ npm run verify
 npm pack
 ```
 
+`npm run verify` also runs `npm run check:generated`, which rebuilds the generator (`cargo build -p nestlet-codegen`, or the binary named by `NESTLET_CODEGEN`) and fails when `src/facade/` is not what regeneration from `api/` produces; `npm run generate` rewrites it.
+
 Install the resulting tarball into the consumer. It contains ESM JavaScript and TypeScript declarations; the gRPC bindings are generated from Nestlet's canonical proto during the build. No `protoc`, guest descriptor or Nestlet source checkout is required in the consumer.
 
 ## Open a workspace
@@ -446,6 +448,7 @@ console.log(machine.ip); // check the service itself; a confirmed address is not
 - `src/machine/` is the machine SDK over the same connection; `src/machine/build/` holds image builds (plan, Dockerfile rendering, context packing, ignore rules).
 - `src/model/` has the public types, one file per area (`core`, `build`, `commit`, `exec`, `files`, `images`, `restart`, `system`).
 - `src/entry.ts` is the `@nestlet/client/machines` entry point over `NESTLET_SOCKET`.
+- `src/facade/` is committed output of `nestlet-codegen` from `api/nestlet/v1/machines.proto`: the read-only values the API returns (`Volume`, `Snapshot`, `SystemDisk`, `Image`, `HostCapabilities`, ...), the state strings, and the functions that read them from the protobuf messages. Edit the annotations in `api/`, not these files.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
 
 `npm run build` generates the protobuf code and builds `dist/` with tsdown, one output file per source file with its declarations; sources import each other without an extension.

@@ -6,7 +6,8 @@
     { "name": "nestlet-protocol", "classification": "protocol", "owner": "Nestlet maintainers" },
     { "name": "nestlet-agent", "classification": "guest-agent", "owner": "Nestlet maintainers" },
     { "name": "nestlet-vmm", "classification": "vmm", "owner": "Nestlet maintainers" },
-    { "name": "nestlet-images", "classification": "images", "owner": "Nestlet maintainers" }
+    { "name": "nestlet-images", "classification": "images", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-codegen", "classification": "repository-tool", "owner": "Nestlet maintainers" }
   ],
   "allow": [
     { "from": "nestlet-runtime", "to": "nestlet-protocol", "kind": "normal", "target": null },

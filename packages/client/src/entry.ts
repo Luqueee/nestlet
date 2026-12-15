@@ -20,14 +20,12 @@ import type {
   ByteSize,
   ForkOptions,
   Machine as MachineHandle,
-  MachineBuilder,
-  MachineClient,
-  NestletClient,
   RestoreOptions,
   Snapshot as SnapshotHandle,
   SystemDisk as SystemDiskHandle,
   Volume as VolumeHandle,
 } from './model/core';
+import type { MachineBuilder, MachineClient, NestletClient } from './model/client';
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index';
@@ -54,11 +52,11 @@ export type {
   PullImageOptions,
   RemoveReport,
 } from './model/images';
+export type { MachineBuilder } from './model/client';
 export type {
   ByteSize,
   ForkOptions,
   HostCapabilities,
-  MachineBuilder,
   MachineMount,
   MachineState,
   RestoreOptions,
@@ -73,8 +71,8 @@ export type {
   MachineFiles,
 } from './model/files';
 
-export type { ExecOptions, ExecResult } from './model/exec';
-export type { RestartOptions } from './model/restart';
+export type { ExecResult } from './facade/machine';
+export type { ExecOptions, RestartOptions } from './facade/machines';
 export type { RegistryPolicy } from './model/system';
 
 export type Machine = MachineHandle;

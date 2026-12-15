@@ -1,6 +1,7 @@
 import { managedClient } from './client/index';
 import { hostConnector } from './host/index';
-import type { NestletClient, NestletClientOptions } from './model/core';
+import type { NestletClientOptions } from './model/core';
+import type { NestletClient } from './model/client';
 
 export {
   InvalidReferenceError,
@@ -48,21 +49,19 @@ export type {
   MachineFiles,
 } from './model/files';
 
-export type { ExecOptions, ExecResult } from './model/exec';
-export type { RestartOptions } from './model/restart';
+export type { ExecResult } from './facade/machine';
+export type { ExecOptions, RestartOptions } from './facade/machines';
 export type { BuildHostOptions, RegistryPolicy, SystemOptions } from './model/system';
 
+export type { MachineBuilder, MachineClient, NestletClient } from './model/client';
 export type {
   HostAssets,
   HostBackend,
   HostCapabilities,
   Machine,
-  MachineBuilder,
   ForkOptions,
-  MachineClient,
   MachineMount,
   MachineState,
-  NestletClient,
   NestletClientOptions,
   RestoreOptions,
   RestoreReport,

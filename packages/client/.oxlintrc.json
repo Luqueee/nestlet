@@ -65,5 +65,11 @@
       }
     }
   ],
-  "ignorePatterns": ["src/generated/**", "test/types/generated/**", "dist/**", "node_modules/**"]
+  "ignorePatterns": [
+    "src/generated/**",
+    "src/facade/**",
+    "test/types/generated/**",
+    "dist/**",
+    "node_modules/**"
+  ]
 }

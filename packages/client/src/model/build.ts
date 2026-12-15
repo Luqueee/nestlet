@@ -1,13 +1,13 @@
-import type { Image } from './images';
+import type { HostCapabilities } from '../facade/capabilities';
+import type { BuiltImage } from '../facade/build';
 
-export interface BuildCapabilities {
-  /** `buildImage` can be used. */
-  readonly build: boolean;
-  /** Networks a build may ask for, besides none. */
-  readonly buildNetworks: readonly string[];
-  /** Largest build context in bytes; zero when builds are unavailable. */
-  readonly maxContextBytes: number;
-}
+export type { BuiltImage };
+
+/** What the host reports about builds. */
+export type BuildCapabilities = Pick<
+  HostCapabilities,
+  'build' | 'buildNetworks' | 'maxContextBytes'
+>;
 
 export interface BuildOptions {
   /**
@@ -29,15 +29,6 @@ export interface BuildOptions {
   readonly timeoutMs?: number;
   /** Aborting cancels the build on the host. */
   readonly signal?: AbortSignal;
-}
-
-/** The image a build published, and how the build ran. */
-export interface BuiltImage extends Image {
-  /** The network mode applied: `none` or the approved network's name. */
-  readonly network: string;
-  /** Steps reused from the build cache. */
-  readonly cachedSteps: number;
-  readonly totalSteps: number;
 }
 
 export interface BuildRequest extends BuildOptions {

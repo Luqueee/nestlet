@@ -8,6 +8,7 @@
     "exactOptionalPropertyTypes": true,
     "verbatimModuleSyntax": true,
     "declaration": true,
+    "stripInternal": true,
     "rootDir": ".",
     "noEmit": true,
     "outDir": "dist",

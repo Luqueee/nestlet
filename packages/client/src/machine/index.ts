@@ -1,11 +1,9 @@
-import type { HostCapabilities, Machine, MachineClient } from '../model/core';
-import type { HostConnection, MachinesApi } from '../rpc/connection';
-import { builder } from './builder';
+import type { Machine } from '../model/core';
+import type { MachineClient } from '../model/client';
+import type { HostConnection } from '../rpc/connection';
 import { owned } from './fork';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors';
-import { imageBinding, imageOps } from './images';
-import { restorer, snapshotOps } from './snapshot';
-import { volumeOps } from './volume';
+import { buildOps } from './build/index';
+import { machineOperations, negotiator } from '../facade/machines_ops';
 
 export {
   InvalidReferenceError,
@@ -14,25 +12,7 @@ export {
   UnsupportedHostError,
 } from './errors';
 export type { MachineFailureKind } from './errors';
-export { Network } from './network';
-
-/** The host's capabilities, asked once; a failure is not remembered. */
-function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortSignal) {
-  let negotiated: Promise<HostCapabilities> | undefined;
-  return () =>
-    (negotiated ??= mapped('negotiate', async () => (await machines()).negotiate(closing)).catch(
-      (error: unknown) => {
-        negotiated = undefined;
-        throw error;
-      },
-    ));
-}
-
-async function withDisks(negotiate: () => Promise<HostCapabilities>, operation: string) {
-  const capabilities = await negotiate();
-  if (!capabilities.systemDisks) throw new MachineError(operation, failedPrecondition);
-  return capabilities;
-}
+export { Network } from '../facade/network_planner';
 
 /**
  * Machine operations over the client's shared host connection, which `host` opens on first use.
@@ -45,37 +25,18 @@ export function machineClient(
   const machines = async () => (await host()).machines;
   const transport = { machines, signal: closing };
   const live = new Set<Machine>();
-  const negotiate = memoizedNegotiate(machines, closing);
-  const disks = (operation: string) => withDisks(negotiate, operation);
-  const { bound } = imageBinding(negotiate);
-  const snapshots = snapshotOps(transport, negotiate);
-  const { adopt, fork, commitMachine } = owned(transport, negotiate, live, snapshots.snapshot);
+  const negotiate = negotiator(transport);
+  // The upload is the build's own; the public client does not offer it.
+  // eslint-disable-next-line typescript/unbound-method
+  const { uploadBuild, ...operations } = machineOperations(transport, negotiate, {
+    adopt: (reply, report) => owner.adopt(reply, report),
+  });
+  const owner = owned(transport, negotiate, live, operations);
   return {
     client: {
       negotiate,
-      async openDisk(id) {
-        if (typeof id !== 'string' || !id)
-          throw new MachineConfigError('diskId', 'must be a non-empty string');
-        await disks('openDisk');
-        return mapped('openDisk', async () => (await machines()).openDisk(id, closing));
-      },
-      fork,
-      ...snapshots,
-      commitMachine,
-      ...volumeOps(transport, negotiate),
-      ...imageOps(transport, negotiate),
-      restore: restorer(transport, negotiate, adopt),
-      builder(name) {
-        if (name !== undefined && (typeof name !== 'string' || !name))
-          throw new MachineConfigError('name', 'must be a non-empty string when given');
-        const context = {
-          transport,
-          ready: () => disks('start'),
-          adopt,
-          bind: bound,
-        };
-        return builder(context, name === undefined ? {} : { name });
-      },
+      ...operations,
+      ...buildOps(transport, negotiate, uploadBuild),
     },
     async close() {
       const results = await Promise.allSettled([...live].map((machine) => machine.destroy()));

@@ -1,0 +1,68 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/options.proto";
+
+message CreateVolumeRequest {
+  // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
+  string name = 1 [(nestlet.field) = {
+    from: "name"
+    validate: {
+      required: true
+      pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"
+      reason: "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"
+    }
+  }];
+  uint64 size_bytes = 2 [(nestlet.field) = {
+    from: "sizeBytes"
+    unit: "bytes"
+    validate: { required: true min: 1 }
+  }];
+}
+message VolumeRef {
+  string name = 1 [(nestlet.field) = {
+    from: "volume.name"
+    validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
+  }];
+  // Optional. When set, the volume named `name` must be the one this id was issued for;
+  // a volume removed and created again under the same name is NOT_FOUND, not a match.
+  string id = 2 [(nestlet.field) = {
+    from: "volume.id"
+    internal: "set from the Volume handle when one is given"
+  }];
+}
+// A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
+message Volume {
+  option (nestlet.handle) = { kind: "volume" id_field: "id" name_field: "name" };
+  option (nestlet.model) = { invalid: "volume" kind: "volume" };
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  uint64 size_bytes = 2 [(nestlet.field) = { validate: { required: true } }];
+  // Some running machine currently owns the volume.
+  bool mounted = 3;
+  // Issued by the host when the volume is created; never reused.
+  string id = 4 [(nestlet.field) = { validate: { required: true } }];
+}
+// A volume mounted in a machine at a guest path.
+message Mount {
+  option (nestlet.model) = { name: "MachineMount" };
+  string volume = 1 [(nestlet.field) = {
+    from: "volume.name"
+    validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
+  }];
+  // Optional, as VolumeRef.id.
+  string volume_id = 3 [(nestlet.field) = {
+    from: "volume.id"
+    internal: "set from the Volume handle when one is given"
+  }];
+  // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
+  string path = 2 [(nestlet.field) = {
+    from: "path"
+    validate: {
+      required: true
+      max: 255
+      pattern: "/[A-Za-z0-9_./-]+"
+      format: "abs_path"
+      reason: "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]"
+    }
+  }];
+}

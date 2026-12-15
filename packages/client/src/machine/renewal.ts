@@ -1,4 +1,4 @@
-import type { MachineReply, MachinesApi } from '../rpc/connection';
+import type { MachineReply } from '../facade/machine';
 
 // Used when the host does not state its lease.
 const unknownIntervalMs = 1000;
@@ -9,8 +9,8 @@ const minIntervalMs = 100;
  * closes. The host is authoritative: a failed renewal is retried on the next tick.
  */
 export function renewal(
-  transport: { readonly machines: () => Promise<MachinesApi>; readonly signal: AbortSignal },
-  id: string,
+  signal: AbortSignal,
+  calls: { readonly renew: () => Promise<MachineReply> },
   leaseMs: () => Promise<number>,
   observed: (reply: MachineReply) => void,
 ): () => void {
@@ -27,7 +27,7 @@ export function renewal(
   };
   async function tick(ms: number) {
     try {
-      const reply = await (await transport.machines()).renew(id, transport.signal);
+      const reply = await calls.renew();
       if (stopped) return;
       observed(reply);
       if (reply.state === 'destroyed') {
@@ -39,7 +39,7 @@ export function renewal(
     }
     schedule(ms);
   }
-  transport.signal.addEventListener('abort', stop, { once: true });
+  signal.addEventListener('abort', stop, { once: true });
   void leaseMs()
     .catch(() => 0)
     .then((ms) => schedule(ms > 0 ? Math.max(minIntervalMs, ms / 3) : unknownIntervalMs));
