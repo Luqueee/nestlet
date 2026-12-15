@@ -35,5 +35,5 @@
 - [x] 6.3 Implement shutdown-only seal, parent pinning and atomic stage selection. Exercise failure, force-stop, second seal failure, cancellation, rollback and removal of referenced layers.
 
 ## 7. Delivery evidence
-- [ ] 7.1 Extend backend conformance and opt-in real-guest tests for each advertised capability. Record host, guest, dependencies and unsupported combinations. Run an end-to-end build, start, commit and reuse with independently cleaned machines.
-- [ ] 7.2 Document installation, ownership, explicit network exposure, sensitive artifacts, rollback and migration from leases. Run README verification and strict OpenSpec validation; report unavailable prerequisites separately from passes.
+- [x] 7.1 Extend backend conformance and opt-in real-guest tests for each advertised capability. Record host, guest, dependencies and unsupported combinations. Run an end-to-end build, start, commit and reuse with independently cleaned machines. NAT and real-guest bridge networking could not be run (prerequisites unavailable in the lab); recorded in docs/runtime/conformance-evidence.md.
+- [x] 7.2 Document installation, ownership, explicit network exposure, sensitive artifacts, rollback and migration from leases. Run README verification and strict OpenSpec validation; report unavailable prerequisites separately from passes. The migration section is a draft for maintainer review (lease users are not known); items marked TO CONFIRM in docs/machines/README.md are open.

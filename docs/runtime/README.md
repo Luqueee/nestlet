@@ -752,7 +752,7 @@ provides connectivity, not a firewall or enforced proxy, and the guest-visible
 host may expose host services. IPv6 forwarding, wildcard host binds, automatic
 port allocation, Docker and other host platforms are not established here.
 
-Machines booted from system disks (the `nestlet.machines.v1` service) can instead attach a
+Machines booted from system disks (the `nestlet.machines.v1` service; see the [machines guide](../machines/README.md) for installation, ownership, exposure, sensitive artifacts, rollback and migration from leases) can instead attach a
 NIC to an administrator-approved bridge, with DHCP or a static IPv4 configuration, or to
 user-mode NAT. After guest control is ready the host sends the configuration through
 `ConfigureLan` and waits for the guest's confirmation (`network_timeout_ms`, 30 s by
