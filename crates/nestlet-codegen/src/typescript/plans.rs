@@ -5,9 +5,8 @@ use prost_reflect::{
     DescriptorPool, DynamicMessage, FieldDescriptor, FileDescriptor, Kind, MessageDescriptor,
 };
 
-use crate::model::{Extensions, flag, js_regex, number, option, option_message, text};
-use crate::models::{Context, stem};
-use crate::ops::camel as camel_case;
+use crate::core::model::{Extensions, flag, js_regex, number, option, option_message, text};
+use crate::core::{Context, camel as camel_case, stem};
 
 /// A `oneof` member that selects a constructor: `Network.bridge().static(...)`.
 struct Variant<'a> {
@@ -36,7 +35,7 @@ struct Plan<'a> {
 
 fn field_options(cx: &Context, f: &FieldDescriptor) -> DynamicMessage {
     option(&f.options(), &cx.ext.field)
-        .unwrap_or_else(|| DynamicMessage::new(crate::model::field_options_type(cx.ext)))
+        .unwrap_or_else(|| DynamicMessage::new(crate::core::model::field_options_type(cx.ext)))
 }
 
 fn validate(cx: &Context, f: &FieldDescriptor) -> Option<DynamicMessage> {
@@ -153,7 +152,7 @@ impl Variant<'_> {
     }
 
     fn options_type(&self) -> String {
-        crate::model::ts_name(&self.message)
+        crate::core::model::ts_name(&self.message)
     }
 }
 

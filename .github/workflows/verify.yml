@@ -84,6 +84,40 @@ jobs:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
 
+  go:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: sdks/go/go.mod
+          cache-dependency-path: sdks/go/go.sum
+      # `make verify` runs `nestlet-codegen --check` and the conformance scenarios against a fake
+      # host (the built `nestlet-host` with placeholder assets and a QEMU stand-in), like `client`.
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - run: bash scripts/ci-tools.sh protoc go-plugins
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: make -C sdks/go verify
+        env:
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+
   client-real:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -145,6 +179,10 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: sdks/typescript/package-lock.json
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: sdks/go/go.mod
+          cache-dependency-path: sdks/go/go.sum
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
       - name: Build cache
@@ -157,7 +195,7 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc deny openspec
+      - run: bash scripts/ci-tools.sh protoc deny openspec go-plugins
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - run: bash scripts/test-verify.sh
       - run: bash scripts/test-real-vm-tests.sh

@@ -4,7 +4,7 @@
 
 use prost_reflect::{DescriptorPool, FileDescriptor};
 
-use crate::models::upper_snake;
+use crate::core::upper_snake;
 
 /// The table module for `file`; `None` when the file declares no annotated enum.
 pub fn table(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<String>, String> {
