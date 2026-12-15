@@ -176,3 +176,41 @@ fn sdk_sources() -> Vec<String> {
     files.sort();
     files
 }
+
+/// Plans, builders and forks are checked against a fixture that exercises every rule.
+#[test]
+fn plans_builder_and_fork_match_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
+    run(protoc()
+        .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
+        .arg(format!(
+            "--nestlet_out=models,client,plans,wire=../bindings:{}",
+            dir.path().display()
+        ))
+        .arg("rigs.proto"));
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "rigs.ts",
+            "rigs_builder.ts",
+            "rigs_ops.ts",
+            "rigs_plan.ts",
+            "rigs_plan_wire.ts",
+            "rigs_planner.ts",
+            "rigs_size.ts",
+            "rigs_wire.ts"
+        ]
+    );
+    for name in names {
+        golden(
+            &format!("rigs/{name}"),
+            &std::fs::read_to_string(dir.path().join(&name)).unwrap(),
+        );
+    }
+}

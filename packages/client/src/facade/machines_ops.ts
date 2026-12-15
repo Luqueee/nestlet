@@ -2,20 +2,20 @@
 import { Machines } from "../generated/machines_pb";
 import type { HostCapabilities } from "./capabilities";
 import type { Image, ImageDetail, PruneReport, RemoveReport } from "./image";
-import type { MachineReply } from "./machine";
-import type { ByteSize, ForkOptions, ImageOptions, PullImageOptions, RestoreOptions, SnapshotOptions } from "./machines";
+import type { ExecResult, MachineReply } from "./machine";
+import type { ByteSize, ExecOptions, ForkOptions, ImageOptions, PullImageOptions, RestartOptions, RestoreOptions, SnapshotOptions } from "./machines";
 import type { RestoreReport, Snapshot } from "./snapshot";
 import type { SystemDisk } from "./system_disk";
 import type { Volume } from "./volume";
 import { toImage, toImageDetail, toPruneReport, toRemoveReport } from "./image_wire";
-import { toMachineReply } from "./machine_wire";
+import { toExecResult, toMachineReply } from "./machine_wire";
 import { toRestoreReport, toSnapshot } from "./snapshot_wire";
 import { toSystemDisk } from "./system_disk_wire";
 import { toVolume } from "./volume_wire";
 import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, permissionDenied, replayed } from "../machine/errors";
-import type { Transport } from "../machine/machine";
+import type { Transport } from "../machine/transport";
 import type { MachineBuilder } from "./machines_builder";
-import { parseSize } from "../machine/size";
+import { parseSize } from "./machines_size";
 import type { NetworkPlan } from "./network_plan";
 import { networkPlan, requireNetwork } from "./network_planner";
 import { attachment } from "./network_plan_wire";
@@ -115,6 +115,18 @@ function exclusive(field: string, other: string, otherValue: unknown): void {
   if (otherValue !== undefined) throw new MachineConfigError(field, `cannot be combined with ${other}`);
 }
 
+function shellOrArgv(field: string, value: readonly string[] | string): { shell: string } | { argv: readonly string[] } {
+  if (typeof value === 'string') {
+    if (!value) throw new MachineConfigError(field, 'shell command must not be empty');
+    return { shell: value };
+  }
+  const items: readonly unknown[] = Array.isArray(value) ? value : [];
+  const argv = items.filter((item): item is string => typeof item === 'string');
+  if (!argv.length || argv.length !== items.length)
+    throw new MachineConfigError(field, 'argv must be a non-empty array of strings');
+  return { argv };
+}
+
 /** The registry a reference names: docker's rule, a first component with `.` or `:` or `localhost`. */
 function registryOf(reference: string): string {
   const [first = '', ...rest] = reference.split('/');
@@ -172,7 +184,7 @@ export function machineOperations(
     /** Resolves a system disk generation in the host's store. */
     async openDisk(id: string): Promise<SystemDisk> {
       const idValue = text("diskId", id);
-      const request = { diskId: idValue };
+      const request = { diskId: id };
       await gate("openDisk", "systemDisks");
       return mapped("openDisk", async () => toSystemDisk(await (await t.machines()).call(Machines.method.openDisk, request, t.signal, 120000)));
     },
@@ -375,6 +387,61 @@ export function machineOperations(
       if (typeof machine !== 'string' && machine.state !== 'running') throw new MachineError("commitMachine", failedPrecondition);
       await gate("commitMachine", "commit", { kind: "unsupported-capability" });
       return mapped("commitMachine", async () => toImage(await (await t.machines()).call(Machines.method.commitMachine, request, signal, 600000)));
+    },
+  };
+}
+
+/** Operations on one machine, bound to its handle; `done` takes over the state a reply reports. */
+export function machineCalls(t: Transport, id: string, done: (reply: MachineReply) => void) {
+  let destroyPending: Promise<void> | undefined;
+  return {
+    async refresh(): Promise<void> {
+      const request = { machineId: id };
+      done(await mapped("inspect", async () => toMachineReply(await (await t.machines()).call(Machines.method.inspect, request, t.signal, 5000), id)));
+    },
+    /** Runs one command as guest root and returns when it ends or a bound is hit. */
+    async exec(command: readonly string[] | string, options: ExecOptions = {}): Promise<ExecResult> {
+      const commandValue = shellOrArgv("command", command);
+      const request = { machineId: id, argv: 'argv' in commandValue ? [...commandValue.argv] : [], shell: 'shell' in commandValue ? commandValue.shell : '', timeoutMs: bounded("timeoutMs", options.timeoutMs, 1, 4294967295, "must be a positive 32-bit integer"), maxOutputBytes: bounded("maxOutputBytes", options.maxOutputBytes, 1, 4294967295, "must be a positive 32-bit integer") };
+      return mapped("exec", async () => toExecResult(await (await t.machines()).call(Machines.method.exec, request, t.signal, (request.timeoutMs || 600000) + 30000)));
+    },
+    /** Powers the guest off gracefully and keeps the machine's disk under the host. */
+    async stop(): Promise<void> {
+      const request = { machineId: id };
+      done(await mapped("stop", async () => toMachineReply(await (await t.machines()).call(Machines.method.stop, request, t.signal, 60000), id)));
+    },
+    /** Gracefully shuts down and publishes the machine's overlay as a new generation. */
+    async seal(diskId: string): Promise<SystemDisk> {
+      const diskIdValue = text("diskId", diskId);
+      const request = { machineId: id, diskId: diskIdValue, requestId: randomUUID() };
+      const result = await mapped("seal", async () => toSystemDisk(await (await t.machines()).call(Machines.method.seal, request, t.signal, 300000)));
+      // The result exists already; a failed read must not hide it.
+      const again = await t.machines().then((api) => api.call(Machines.method.inspect, { machineId: id }, t.signal, 5000)).catch(() => undefined);
+      if (again) done(toMachineReply(again, id));
+      return result;
+    },
+    /** Push a machine's expiry a full lease away. A destroyed machine is reported as such. */
+    async renew(): Promise<MachineReply> {
+      const request = { machineId: id };
+      return mapped("renew", async () => toMachineReply(await (await t.machines()).call(Machines.method.renew, request, t.signal, 5000), id));
+    },
+    /** Stops the machine if needed and discards everything it owns. Idempotent. */
+    async destroy(): Promise<void> {
+      const request = { machineId: id };
+      const detached = new AbortController().signal;
+      destroyPending ??= mapped("destroy", async () => toMachineReply(await (await t.machines()).call(Machines.method.destroy, request, detached, 60000), id)).then(done, (error: unknown) => { destroyPending = undefined; throw error; });
+      return destroyPending;
+    },
+    /**
+     * Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
+     * are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
+     * machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
+     * A failed boot leaves the machine STOPPED with its disks, ready for another try.
+     */
+    async restart(options: RestartOptions = {}): Promise<void> {
+      const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
+      const request = { machineId: id, startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 1, 4294967295, "must be a positive 32-bit integer"), requestId: randomUUID() };
+      done(await mapped("restart", async () => toMachineReply(await (await t.machines()).call(Machines.method.restart, request, signal, Math.max(180000, request.startTimeoutMs + 30000)), id)));
     },
   };
 }

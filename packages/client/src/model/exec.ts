@@ -1,10 +1,4 @@
 import type { ExecResult } from '../facade/machine';
+import type { ExecOptions } from '../facade/machines';
 
-export type { ExecResult };
-
-export interface ExecOptions {
-  /** Zero or absent selects the host default. */
-  readonly timeoutMs?: number;
-  /** Per stream; absent selects the host default. */
-  readonly maxOutputBytes?: number;
-}
+export type { ExecOptions, ExecResult };

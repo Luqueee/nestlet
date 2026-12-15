@@ -28,11 +28,11 @@ service Machines {
     option (nestlet.method) = { operation: "start" idempotent: true requires: "system_disks" builder: "MachineBuilder" deadline: { base_ms: 180000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "DEADLINE_EXCEEDED" };
   }
   rpc Inspect(MachineRef) returns (Machine) {
-    option (nestlet.method) = { operation: "inspect" };
+    option (nestlet.method) = { operation: "inspect" bound: { name: "refresh" adopt: true } };
   }
   // Runs one command as guest root and returns when it ends or a bound is hit.
   rpc Exec(ExecRequest) returns (ExecResult) {
-    option (nestlet.method) = { operation: "exec" };
+    option (nestlet.method) = { operation: "exec" bound: { name: "exec" } args: { name: "command" kind: "command" } args: { name: "options" kind: "options" type: "ExecOptions" } deadline: { base_ms: 600000 extend: "timeout_ms" grace_ms: 30000 field_or_base: true } };
   }
   // Reads one regular file of the running machine, confined beneath its file root: a link or
   // `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
@@ -47,26 +47,26 @@ service Machines {
   }
   // Powers the guest off gracefully and keeps the machine's disk under the host.
   rpc Stop(MachineRef) returns (Machine) {
-    option (nestlet.method) = { operation: "stop" };
+    option (nestlet.method) = { operation: "stop" bound: { name: "stop" adopt: true } deadline: { base_ms: 60000 } };
   }
   // Gracefully shuts down and publishes the machine's overlay as a new generation.
   rpc Seal(SealRequest) returns (Disk) {
-    option (nestlet.method) = { operation: "seal" idempotent: true requires: "system_disks" reasons: "ALREADY_EXISTS" };
+    option (nestlet.method) = { operation: "seal" idempotent: true requires: "system_disks" reasons: "ALREADY_EXISTS" bound: { name: "seal" refresh_after: "Inspect" } args: { name: "diskId" kind: "text" } deadline: { base_ms: 300000 } };
   }
-  // Stops the machine if needed and discards everything it owns. Idempotent.
   // Push a machine's expiry a full lease away. A destroyed machine is reported as such.
   rpc Renew(MachineRef) returns (Machine) {
-    option (nestlet.method) = { operation: "renew" };
+    option (nestlet.method) = { operation: "renew" bound: { name: "renew" } };
   }
+  // Stops the machine if needed and discards everything it owns. Idempotent.
   rpc Destroy(MachineRef) returns (Machine) {
-    option (nestlet.method) = { operation: "destroy" idempotent: true };
+    option (nestlet.method) = { operation: "destroy" idempotent: true bound: { name: "destroy" adopt: true once: true } deadline: { base_ms: 60000 } };
   }
   // Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
   // are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
   // machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
   // A failed boot leaves the machine STOPPED with its disks, ready for another try.
   rpc Restart(RestartRequest) returns (Machine) {
-    option (nestlet.method) = { operation: "restart" idempotent: true reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" };
+    option (nestlet.method) = { operation: "restart" idempotent: true reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" bound: { name: "restart" adopt: true } args: { name: "options" kind: "options" type: "RestartOptions" cancel: true } deadline: { base_ms: 180000 extend: "start_timeout_ms" grace_ms: 30000 } };
   }
   // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.

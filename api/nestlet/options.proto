@@ -46,6 +46,26 @@ message MethodOptions {
   // that has `FieldOptions.setter`, and a `start` that sends it. Rules between fields are the
   // `BuilderOptions` of the request.
   string builder = 11;
+  // The call is made on a machine handle: the SDK offers it as a method of the handle, bound to the
+  // handle's id (`from: "id"`).
+  Bound bound = 12;
+}
+
+// A method of a handle that wraps a call on the resource the handle names.
+message Bound {
+  // Method name on the handle.
+  string name = 1;
+  // The reply is the new state of the resource: the handle takes it over and the method returns
+  // nothing.
+  bool adopt = 2;
+  // At most one call runs at a time and its outcome is shared; a failure allows another attempt.
+  // The call is not cancelled by the SDK client closing.
+  bool once = 3;
+  // After the call succeeds the handle reads the resource again with this method of the service;
+  // a failure of that read is ignored.
+  string refresh_after = 4;
+  // The call is repeated once after a lost connection when the method is `idempotent`.
+  bool replay = 5;
 }
 
 // One argument of an SDK method and how the request's fields take it (`FieldOptions.from`).
@@ -59,6 +79,8 @@ message Arg {
   string kind = 2;
   // Name the argument has in errors; defaults to `name`.
   string error_field = 3;
+  // "command": a string run by the guest's shell, or an array of literal arguments; the request
+  // fields `<name>.shell` and `<name>.argv` take it.
   // Name of the options type of an "options" or "cancel" argument.
   string type = 4;
   // The options type also has a `signal` that cancels the call.
@@ -71,6 +93,9 @@ message Deadline {
   uint32 base_ms = 1;
   string extend = 2;
   uint32 grace_ms = 3;
+  // With `extend`: the deadline is the request field when it is not zero, else `base_ms`, plus
+  // `grace_ms`.
+  bool field_or_base = 4;
 }
 
 // How a request message is exposed as a fluent builder.

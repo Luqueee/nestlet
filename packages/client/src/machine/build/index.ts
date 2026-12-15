@@ -2,7 +2,7 @@ import type { BuildClient, BuildRequest } from '../../model/build';
 import type { HostCapabilities } from '../../model/core';
 import { contextDirectory, ignoreRules, withContext } from './context';
 import { MachineConfigError, MachineError, failedPrecondition, mapped } from '../errors';
-import type { Transport } from '../machine';
+import type { Transport } from '../transport';
 
 const maxTimeoutMs = 0xffff_ffff;
 

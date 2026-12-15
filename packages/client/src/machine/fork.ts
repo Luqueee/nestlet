@@ -2,7 +2,8 @@ import type { HostCapabilities, Machine, RestoreReport } from '../model/core';
 import type { machineOperations } from '../facade/machines_ops';
 import type { MachineReply } from '../facade/machine';
 import { machineFiles } from './files';
-import { machineHandle, type Transport } from './machine';
+import { machineHandle } from './machine';
+import type { Transport } from './transport';
 
 /**
  * Wraps host replies in handles the client owns, so closing it destroys them, and forks a machine

@@ -1,9 +1,6 @@
-export interface RestartOptions {
-  /** Bounds the boot; absent selects the host default. */
-  readonly startTimeoutMs?: number;
-  /** Aborting rejects the call; the host may still finish the boot. */
-  readonly signal?: AbortSignal;
-}
+import type { RestartOptions } from '../facade/machines';
+
+export type { RestartOptions };
 
 export interface Restartable {
   /**

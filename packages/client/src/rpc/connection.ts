@@ -1,15 +1,8 @@
 import type { Call } from './call';
-import type { MachineReply } from '../facade/machine';
 import type { BuiltImage } from '../model/build';
 import type { FileWriteResult } from '../model/files';
 import type { Image } from '../model/images';
-import type {
-  HostCapabilities,
-  SystemDisk,
-  WorkspaceOptions,
-  WorkspaceStatus,
-} from '../model/core';
-import type { ExecOptions, ExecResult } from '../model/exec';
+import type { HostCapabilities, WorkspaceOptions, WorkspaceStatus } from '../model/core';
 
 /** An image as the host names it; `hostId` is empty for a caller-typed string. */
 export interface ImageTarget {
@@ -22,15 +15,6 @@ export interface MachinesApi {
   /** One unary RPC with its deadline in milliseconds. The wire types stay out of the public types. @internal */
   call: Call;
   negotiate(signal: AbortSignal): Promise<HostCapabilities>;
-  inspect(id: string, signal: AbortSignal): Promise<MachineReply>;
-  exec(
-    id: string,
-    command: { readonly argv: readonly string[] } | { readonly shell: string },
-    options: ExecOptions,
-    signal: AbortSignal,
-  ): Promise<ExecResult>;
-  stop(id: string, signal: AbortSignal): Promise<MachineReply>;
-  restart(id: string, startTimeoutMs: number, signal: AbortSignal): Promise<MachineReply>;
   /** Sends the first chunk as the header with `tag`, then `chunks` as data. */
   loadImage(chunks: AsyncIterable<Uint8Array>, tag: string, signal: AbortSignal): Promise<Image>;
   saveImage(image: ImageTarget, signal: AbortSignal): AsyncIterable<Uint8Array>;
@@ -54,10 +38,6 @@ export interface MachinesApi {
     chunks: AsyncIterable<Uint8Array>,
     signal: AbortSignal,
   ): Promise<BuiltImage>;
-  seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
-  destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
-  /** Extends the machine's lease; a machine the host reclaimed comes back `destroyed`. */
-  renew(id: string, signal: AbortSignal): Promise<MachineReply>;
 }
 
 export interface HostConnection {

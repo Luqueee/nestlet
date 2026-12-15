@@ -4,6 +4,13 @@ import type { NetworkInput } from "./network_plan";
 /** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
 export type ByteSize = number | bigint | string;
 
+export interface ExecOptions {
+  /** Zero selects the host default. */
+  readonly timeoutMs?: number;
+  /** Per-stream cap; zero selects the host default. Excess is dropped and reported. */
+  readonly maxOutputBytes?: number;
+}
+
 export interface ForkOptions {
   /** Optional name of the child; the child never inherits the source's name. */
   readonly name?: string;
@@ -28,6 +35,13 @@ export interface ImageOptions {
 export interface PullImageOptions {
   /** `linux/<arch>`; the host runs only its own architecture. Absent selects it. */
   readonly platform?: string;
+  /** Aborting cancels the call. */
+  readonly signal?: AbortSignal;
+}
+
+export interface RestartOptions {
+  /** Zero selects the host default. */
+  readonly startTimeoutMs?: number;
   /** Aborting cancels the call. */
   readonly signal?: AbortSignal;
 }

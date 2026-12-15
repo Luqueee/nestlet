@@ -10,7 +10,7 @@ import {
   mapped,
   resourceExhausted,
 } from './errors';
-import type { Transport } from './machine';
+import type { Transport } from './transport';
 
 const chunkBytes = 1 << 20;
 const maxMode = 0o7777;

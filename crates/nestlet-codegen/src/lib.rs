@@ -131,6 +131,9 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
         if params.client {
             let wire_module = format!("{}/{base}_pb", params.wire);
             if let Some(client) = ops::client(pool, &file, &wire_module)? {
+                if let Some(size) = &client.size_file {
+                    outputs.push((format!("{stem}_size.ts"), size.clone()));
+                }
                 outputs.push((
                     format!("{stem}_ops.ts"),
                     template("ops.ts.j2")?.render(&client).map_err(fail)?,

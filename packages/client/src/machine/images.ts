@@ -14,7 +14,7 @@ import {
   resourceExhausted,
 } from './errors';
 import { buildOps } from './build/index';
-import type { Transport } from './machine';
+import type { Transport } from './transport';
 
 const chunkBytes = 1 << 20;
 

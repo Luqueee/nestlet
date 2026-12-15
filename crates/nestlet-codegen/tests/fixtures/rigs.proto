@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+// Fixture API for the generator tests (plans, builders, forks); it is not part of the Nestlet API.
+package nestlet.fixture.v1;
+
+import "nestlet/options.proto";
+
+// Offers what a rig can do.
+message Features {
+  option (nestlet.model) = { name: "HostCapabilities" invalid: "features" };
+  string host_id = 1 [(nestlet.field) = { validate: { required: true } }];
+  bool systems = 2;
+  bool images = 3;
+  bool forking = 4;
+  bool bridges = 5;
+  bool nat = 6;
+}
+message Rig {
+  option (nestlet.model) = { name: "MachineReply" invalid: "rig" };
+  string id = 1 [(nestlet.field) = { validate: { required: true } }];
+}
+message Disk {
+  option (nestlet.model) = { name: "SystemDisk" kind: "system-disk" invalid: "disk" };
+  string id = 1 [(nestlet.field) = { validate: { required: true } }];
+}
+message Pic {
+  option (nestlet.model) = { name: "Image" kind: "image" invalid: "image" };
+  string host_id = 1 [(nestlet.field) = { validate: { required: true } }];
+  string digest = 2 [(nestlet.field) = { validate: { required: true } }];
+}
+message Vol {
+  option (nestlet.model) = { name: "Volume" kind: "volume" invalid: "volume" };
+  string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  string id = 2 [(nestlet.field) = { validate: { required: true } }];
+}
+message PicRef {
+  string host_id = 1 [(nestlet.field) = { from: "image.hostId" internal: "from the handle" }];
+  string reference = 2 [(nestlet.field) = { from: "image.reference" }];
+}
+message Slot {
+  string volume = 1 [(nestlet.field) = {
+    from: "volume.name"
+    validate: { required: true pattern: "[a-z][a-z0-9]{0,9}" }
+  }];
+  string volume_id = 2 [(nestlet.field) = { from: "volume.id" internal: "from the handle" }];
+  string path = 3 [(nestlet.field) = {
+    from: "path"
+    validate: { required: true max: 40 pattern: "/[a-z/]+" format: "abs_path" reason: "path must be absolute and normalized" }
+  }];
+}
+
+// A NIC on a bridge.
+message Bridge {
+  option (nestlet.plan) = {
+    factory: "Net" method: "bridge" error_field: "net" plan_type: "NetPlan" input_type: "NetInput" shorthand: "dhcp"
+  };
+  string name = 1 [(nestlet.field) = { validate: { pattern: "[a-z]{1,5}" reason: "bridge must be 1 to 5 letters" } }];
+  oneof addressing {
+    Dhcp dhcp = 2 [(nestlet.field) = { plan_method: "dhcp" }];
+    Fixed fixed = 3 [(nestlet.field) = { plan_method: "fixed" }];
+  }
+}
+message Dhcp {}
+// Fixed addressing.
+message Fixed {
+  // CIDR of the rig.
+  string address = 1 [(nestlet.field) = { validate: { format: "ipv4_cidr_host" } }];
+  string gateway = 2 [(nestlet.field) = { validate: { format: "ipv4" same_subnet_as: "address" differs_from: "address" } }];
+  repeated string dns = 3 [(nestlet.field) = { validate: { max: 2 format: "ipv4" distinct: true } }];
+}
+// Address translation.
+message Nat {
+  option (nestlet.plan) = {
+    factory: "Net" method: "nat" mode: "nat" error_field: "net" plan_type: "NetPlan" input_type: "NetInput"
+  };
+}
+
+message BuildRequest {
+  option (nestlet.builder) = {
+    name: "rigs.builder" one_of: "system" one_of: "pic" excluded_by: "pic" excludes: "link" excludes: "slots" excludes_label: "image rigs"
+  };
+  string request_id = 1 [(nestlet.field) = { from: "uuid" internal: "per call" }];
+  string label = 2 [(nestlet.field) = { from: "name" validate: { reason: "must be a non-empty string when given" } }];
+  string system = 3 [(nestlet.field) = { setter: "system" accepts: "system_disk" requires: "systems" }];
+  optional PicRef pic = 4 [(nestlet.field) = { setter: "image" accepts: "image" requires: "images" }];
+  uint32 cores = 5 [(nestlet.field) = { setter: "cores" accepts: "u32" sdk_default: "2" validate: { min: 1 max: 4294967295 } }];
+  uint32 memory_mib = 6 [(nestlet.field) = {
+    setter: "memoryMiB" accepts: "u32" alt: { name: "memory" kind: "mebibytes" } sdk_default: "256" validate: { min: 1 max: 4294967295 }
+  }];
+  optional Bridge link = 7 [(nestlet.field) = { setter: "network" accepts: "plan" requires: "bridges" }];
+  optional Nat nat = 8 [(nestlet.field) = { requires: "nat" }];
+  repeated Slot slots = 9 [(nestlet.field) = {
+    setter: "mount" accepts: "mount" validate: { disjoint_by: "path" reason: "paths must not be equal or nested" }
+  }];
+  uint32 settle_ms = 10 [(nestlet.field) = {
+    setter: "settleMs" accepts: "u32" validate: { min: 1 max: 600 reason: "must be a positive integer of at most 600" }
+  }];
+}
+message CopyRequest {
+  string request_id = 1 [(nestlet.field) = { from: "uuid" internal: "per call" }];
+  string source = 2 [(nestlet.field) = { from: "source" internal: "bound by the handle" }];
+  string label = 3 [(nestlet.field) = { from: "options.label" validate: { reason: "must be a non-empty string when given" } }];
+  uint32 cores = 4 [(nestlet.field) = { from: "options.cores" validate: { min: 1 max: 4294967295 } }];
+  uint32 memory_mib = 5 [(nestlet.field) = {
+    from: "options.memoryMiB" alt: { name: "memory" kind: "mebibytes" } validate: { min: 1 max: 4294967295 }
+  }];
+  optional Bridge link = 6 [(nestlet.field) = { from: "options.network" requires: "bridges" }];
+  optional Nat nat = 7 [(nestlet.field) = { requires: "nat" }];
+}
+message Nothing {}
+
+service Rigs {
+  rpc Negotiate(Nothing) returns (Features) {
+    option (nestlet.method) = { operation: "negotiate" };
+  }
+  // Starts a rig.
+  rpc Start(BuildRequest) returns (Rig) {
+    option (nestlet.method) = { operation: "start" idempotent: true requires: "systems" builder: "RigBuilder" deadline: { base_ms: 1000 } };
+  }
+  // Copies a running rig.
+  rpc Copy(CopyRequest) returns (Rig) {
+    option (nestlet.method) = {
+      operation: "copy" idempotent: true requires: "forking" client: "copy"
+      args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "CopyOptions" }
+      adopt: "copy result" deadline: { base_ms: 2000 }
+    };
+  }
+}

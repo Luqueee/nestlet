@@ -58,6 +58,7 @@
     "src/facade/machine_wire.ts",
     "src/facade/machines.ts",
     "src/facade/machines_builder.ts",
+    "src/facade/machines_size.ts",
     "src/facade/network_plan.ts",
     "src/facade/network_plan_wire.ts",
     "src/facade/network_planner.ts",
@@ -69,10 +70,10 @@
     "src/facade/volume_wire.ts",
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
-    "src/machine/machine.ts",
-    "src/machine/size.ts",
+    "src/machine/transport.ts",
     "src/model/core.ts"
   ],
+  "src/facade/machines_size.ts": ["src/facade/machines.ts", "src/machine/errors.ts"],
   "src/facade/machines.ts": ["src/facade/network_plan.ts"],
   "src/facade/network_plan_wire.ts": [
     "@bufbuild/protobuf",
@@ -233,10 +234,10 @@
   ],
   "src/machine/build/ignore.ts": [],
   "src/machine/build/index.ts": [
-    "src/model/build.ts",
     "src/machine/build/context.ts",
     "src/machine/errors.ts",
-    "src/machine/machine.ts",
+    "src/machine/transport.ts",
+    "src/model/build.ts",
     "src/model/core.ts"
   ],
   "src/machine/build/plan.ts": [
@@ -256,28 +257,29 @@
   "src/machine/files.ts": [
     "node:fs",
     "node:fs/promises",
-    "src/model/files.ts",
     "src/machine/errors.ts",
-    "src/machine/machine.ts",
-    "src/model/core.ts"
+    "src/machine/transport.ts",
+    "src/model/core.ts",
+    "src/model/files.ts"
   ],
   "src/machine/fork.ts": [
     "src/facade/machine.ts",
     "src/facade/machines_ops.ts",
     "src/machine/files.ts",
     "src/machine/machine.ts",
+    "src/machine/transport.ts",
     "src/model/core.ts"
   ],
   "src/machine/images.ts": [
-    "src/model/images.ts",
-    "src/machine/errors.ts",
-    "src/machine/machine.ts",
-    "src/model/core.ts",
-    "src/rpc/connection.ts",
     "node:crypto",
     "node:fs/promises",
+    "src/machine/build/index.ts",
+    "src/machine/errors.ts",
+    "src/machine/transport.ts",
     "src/model/build.ts",
-    "src/machine/build/index.ts"
+    "src/model/core.ts",
+    "src/model/images.ts",
+    "src/rpc/connection.ts"
   ],
   "src/machine/index.ts": [
     "src/facade/machines_ops.ts",
@@ -291,23 +293,22 @@
   ],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
-    "src/machine/errors.ts",
+    "src/facade/machines_ops.ts",
     "src/machine/observation.ts",
     "src/machine/renewal.ts",
+    "src/machine/transport.ts",
     "src/model/core.ts",
-    "src/model/exec.ts",
     "src/model/files.ts",
-    "src/model/images.ts",
-    "src/model/restart.ts",
-    "src/rpc/connection.ts"
+    "src/model/images.ts"
   ],
   "src/machine/observation.ts": [
     "src/facade/machine.ts",
     "src/model/core.ts",
     "src/model/network.ts"
   ],
-  "src/machine/renewal.ts": ["src/facade/machine.ts", "src/rpc/connection.ts"],
-  "src/machine/size.ts": ["src/machine/errors.ts", "src/model/core.ts"],
+  "src/machine/renewal.ts": ["src/facade/machine.ts"],
+  "src/machine/size.ts": ["src/facade/machines_size.ts"],
+  "src/machine/transport.ts": ["src/rpc/connection.ts"],
   "src/model/build.ts": ["src/facade/capabilities.ts", "src/model/images.ts"],
   "src/model/client.ts": [
     "src/facade/capabilities.ts",
@@ -337,11 +338,11 @@
     "src/model/restart.ts",
     "src/model/system.ts"
   ],
-  "src/model/exec.ts": ["src/facade/machine.ts"],
+  "src/model/exec.ts": ["src/facade/machine.ts", "src/facade/machines.ts"],
   "src/model/files.ts": ["src/facade/capabilities.ts", "src/facade/files.ts"],
   "src/model/images.ts": ["src/facade/image.ts", "src/facade/machines.ts"],
   "src/model/network.ts": ["src/facade/network.ts", "src/facade/network_plan.ts"],
-  "src/model/restart.ts": [],
+  "src/model/restart.ts": ["src/facade/machines.ts"],
   "src/model/system.ts": [],
   "src/rpc/build.ts": [
     "@bufbuild/protobuf",
@@ -362,10 +363,8 @@
     "src/rpc/streams.ts"
   ],
   "src/rpc/connection.ts": [
-    "src/facade/machine.ts",
     "src/model/build.ts",
     "src/model/core.ts",
-    "src/model/exec.ts",
     "src/model/files.ts",
     "src/model/images.ts",
     "src/rpc/call.ts"
@@ -387,12 +386,8 @@
   ],
   "src/rpc/machines.ts": [
     "@bufbuild/protobuf",
-    "node:crypto",
     "src/facade/capabilities_wire.ts",
-    "src/facade/machine_wire.ts",
-    "src/facade/system_disk_wire.ts",
     "src/generated/machines_pb.ts",
-    "src/model/exec.ts",
     "src/rpc/build.ts",
     "src/rpc/call.ts",
     "src/rpc/connection.ts",

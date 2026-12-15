@@ -22,6 +22,8 @@ struct Setter {
     min: u64,
     max: u64,
     reason: String,
+    /// The plan type and the input a builder takes for it, when the field is a plan.
+    plan: Option<(String, String)>,
 }
 
 fn u32_reason(min: u64, max: u64, given: &str) -> String {
@@ -51,6 +53,7 @@ fn setters(cx: &Context, request: &MessageDescriptor) -> Result<Vec<Setter>, Str
         let given = v.as_ref().map(|v| text(v, "reason")).unwrap_or_default();
         out.push(Setter {
             reason: u32_reason(min, max, &given),
+            plan: plan_of(cx, &f).map(|(_, input, plan)| (plan, input)),
             alt: option_message(&opts, "alt").map(|a| text(&a, "name")),
             kind: text(&opts, "accepts"),
             sdk_default: text(&opts, "sdk_default"),
@@ -63,12 +66,15 @@ fn setters(cx: &Context, request: &MessageDescriptor) -> Result<Vec<Setter>, Str
     Ok(out)
 }
 
-fn spec_type(s: &Setter) -> Result<&'static str, String> {
+fn spec_type(s: &Setter) -> Result<String, String> {
+    if let (Some((plan, _)), "plan") = (&s.plan, s.kind.as_str()) {
+        return Ok(plan.clone());
+    }
     Ok(match s.kind.as_str() {
         "system_disk" => "string",
         "image" => "Image | string",
         "u32" => "number",
-        "plan" => "NetworkPlan",
+        "plan" => return Err("plan".into()),
         "mount" => "readonly MountSpec[]",
         other => {
             return Err(format!(
@@ -76,7 +82,8 @@ fn spec_type(s: &Setter) -> Result<&'static str, String> {
                 s.field.full_name()
             ));
         }
-    })
+    }
+    .to_owned())
 }
 
 fn param(s: &Setter) -> Result<String, String> {
@@ -84,7 +91,7 @@ fn param(s: &Setter) -> Result<String, String> {
         "system_disk" => "disk: SystemDisk | string".into(),
         "image" => "image: Image | string".into(),
         "u32" => format!("{0}: number", s.name),
-        "plan" => "plan: NetworkInput".into(),
+        "plan" => format!("plan: {}", s.plan.as_ref().map_or("", |p| &p.1)),
         "mount" => "volume: Volume | string, path: string".into(),
         other => {
             return Err(format!(
@@ -202,7 +209,7 @@ pub(super) fn build(
                     ));
                 };
                 uses.plan = Some(stem);
-                "return next({ network: networkPlan(plan) });".to_owned()
+                format!("return next({{ {}: networkPlan(plan) }});", spec_key(s))
             }
             "mount" => {
                 uses.reference = true;
@@ -313,7 +320,10 @@ pub(super) fn build(
                 };
                 format!("{json}: spec.{} ?? {default}", spec_key(s))
             }
-            (_, "plan") => "...attachment(spec.network)".to_owned(),
+            (_, "plan") => {
+                let s = setters.iter().find(|s| s.name == setter).ok_or("setter")?;
+                format!("...attachment(spec.{})", spec_key(s))
+            }
             (_, "mount") => {
                 let s = setters.iter().find(|s| s.name == setter).ok_or("setter")?;
                 format!("{json}: spec.{}", spec_key(s))
@@ -377,6 +387,7 @@ pub(super) fn build(
             ret: name,
             body,
             sync: true,
+            state: Vec::new(),
         },
         types,
         prelude,
@@ -394,8 +405,8 @@ fn sig_names(s: &Setter) -> &str {
     }
 }
 
-fn plan_stem(cx: &Context, f: &FieldDescriptor) -> Option<String> {
-    plan_of(cx, f).map(|(stem, _)| stem)
+fn plan_stem(cx: &Context, f: &FieldDescriptor) -> Option<(String, String)> {
+    plan_of(cx, f).map(|(stem, _, plan)| (stem, plan))
 }
 
 /// Where a builder keeps the value of a setter: the setter's name, or the request field's.

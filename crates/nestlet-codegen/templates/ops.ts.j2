@@ -31,3 +31,24 @@ export function machineOperations(
 {% endfor %}
   };
 }
+{% if calls %}
+
+/** Operations on one machine, bound to its handle; `done` takes over the state a reply reports. */
+export function machineCalls(t: Transport, id: string, done: (reply: MachineReply) => void) {
+{% for l in call_state %}
+  {{ l }}
+{% endfor %}
+  return {
+{% for op in calls %}
+{% if op.doc %}
+{{ op.doc }}
+{% endif %}
+    async {{ op.name }}({{ op.params }}): Promise<{{ op.ret }}> {
+{% for l in op.body %}
+      {{ l }}
+{% endfor %}
+    },
+{% endfor %}
+  };
+}
+{% endif %}
