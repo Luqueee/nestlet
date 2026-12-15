@@ -10,6 +10,12 @@ export class MachineConfigError extends Error {
   }
 }
 
+/**
+ * A reference to an image, disk, machine, volume or snapshot has the wrong kind or is malformed.
+ * Thrown before any request is sent.
+ */
+export class InvalidReferenceError extends MachineConfigError {}
+
 /** The host runs without the `system` configuration and does not serve machines. */
 export class UnsupportedHostError extends Error {
   constructor() {

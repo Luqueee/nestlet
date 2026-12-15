@@ -444,6 +444,7 @@ impl Fixture {
             Request::new(wire::RestoreRequest {
                 request_id: request_id.into(),
                 snapshot: snapshot.into(),
+                snapshot_id: String::new(),
                 name: name.into(),
                 start_timeout_ms: 0,
             }),
@@ -534,7 +535,10 @@ impl Fixture {
 }
 
 fn snapshot_ref(name: &str) -> wire::SnapshotRef {
-    wire::SnapshotRef { name: name.into() }
+    wire::SnapshotRef {
+        name: name.into(),
+        id: String::new(),
+    }
 }
 
 fn facts(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -1918,7 +1922,10 @@ impl Fixture {
     async fn volume(&self, name: &str) -> Result<wire::Volume, Status> {
         Machines::open_volume(
             &self.service,
-            Request::new(wire::VolumeRef { name: name.into() }),
+            Request::new(wire::VolumeRef {
+                name: name.into(),
+                id: String::new(),
+            }),
         )
         .await
         .map(Response::into_inner)
@@ -1927,7 +1934,10 @@ impl Fixture {
     async fn remove_volume(&self, name: &str) -> Result<wire::Volume, Status> {
         Machines::remove_volume(
             &self.service,
-            Request::new(wire::VolumeRef { name: name.into() }),
+            Request::new(wire::VolumeRef {
+                name: name.into(),
+                id: String::new(),
+            }),
         )
         .await
         .map(Response::into_inner)
@@ -1944,6 +1954,7 @@ impl Fixture {
                 .iter()
                 .map(|(volume, path)| wire::Mount {
                     volume: (*volume).into(),
+                    volume_id: String::new(),
                     path: (*path).into(),
                 })
                 .collect(),
@@ -1963,6 +1974,7 @@ async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
         a.mounts,
         [wire::Mount {
             volume: "data".into(),
+            volume_id: String::new(),
             path: "/data".into()
         }]
     );
@@ -2185,6 +2197,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
             image: Some(image("app")),
             mounts: vec![wire::Mount {
                 volume: "v".into(),
+                volume_id: String::new(),
                 path: "/data".into(),
             }],
             ..request()
@@ -2517,4 +2530,203 @@ async fn pulling_is_refused_without_a_registry_or_with_a_bad_reference() {
             .into_inner();
     assert!(!negotiated.image_pull);
     assert!(negotiated.registries.is_empty());
+}
+
+#[tokio::test]
+async fn a_destroyed_machines_id_goes_stale_when_its_name_moves() {
+    let f = fixture(&[], 4);
+    let old = f.start("a", "web").await.unwrap();
+    let child = f.fork("fork-1", "web", "child").await.unwrap();
+    assert_ne!(child.machine_id, old.machine_id);
+    f.destroy(&old.machine_id).await.unwrap();
+    let new = f.start("b", "web").await.unwrap();
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    // The old handle selects nothing; the name selects the machine that holds it now.
+    assert_eq!(
+        f.fork("fork-2", &old.machine_id, "x")
+            .await
+            .unwrap_err()
+            .code(),
+        Code::NotFound
+    );
+    let selected = f.fork("fork-3", "web", "y").await.unwrap();
+    assert!(!selected.machine_id.is_empty());
+    // Replaying the first fork cannot select the replacement.
+    assert_eq!(
+        f.fork("fork-1", "web", "child").await.unwrap_err().code(),
+        Code::AlreadyExists
+    );
+    assert_eq!(
+        f.probe.boots.load(Ordering::SeqCst),
+        boots + 2,
+        "only fork-3 booted"
+    );
+    assert_ne!(new.machine_id, old.machine_id);
+}
+
+#[tokio::test]
+async fn a_source_that_is_one_machines_id_and_anothers_name_is_ambiguous() {
+    let f = fixture(&[], 4);
+    let a = f.start("a", "a").await.unwrap();
+    f.start("b", &a.machine_id).await.unwrap();
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    let error = f.fork("fork", &a.machine_id, "c").await.unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    // An image tag is never a machine, and nothing else is retried in its place.
+    assert_eq!(
+        f.fork("tag", "app:1", "d").await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots);
+}
+
+#[tokio::test]
+async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
+    let f = fixture(&[], 4);
+    let first = f.create_volume("data", 16 * MIB).await.unwrap();
+    assert!(!first.id.is_empty());
+    f.remove_volume("data").await.unwrap();
+    let second = f.create_volume("data", 16 * MIB).await.unwrap();
+    assert_ne!(first.id, second.id);
+    let open = |id: &str| {
+        Machines::open_volume(
+            &f.service,
+            Request::new(wire::VolumeRef {
+                name: "data".into(),
+                id: id.into(),
+            }),
+        )
+    };
+    assert_eq!(open(&first.id).await.unwrap_err().code(), Code::NotFound);
+    assert_eq!(open(&second.id).await.unwrap().into_inner().id, second.id);
+    assert_eq!(open("").await.unwrap().into_inner().id, second.id);
+    let mount = |id: &str| wire::Mount {
+        volume: "data".into(),
+        volume_id: id.into(),
+        path: "/data".into(),
+    };
+    let stale = f
+        .start_with(wire::StartRequest {
+            request_id: "stale".into(),
+            mounts: vec![mount(&first.id)],
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(stale.code(), Code::NotFound);
+    let removal = Machines::remove_volume(
+        &f.service,
+        Request::new(wire::VolumeRef {
+            name: "data".into(),
+            id: first.id.clone(),
+        }),
+    )
+    .await;
+    assert_eq!(removal.unwrap_err().code(), Code::NotFound);
+    assert!(f.volume("data").await.is_ok(), "the new volume survived");
+    let machine = f
+        .start_with(wire::StartRequest {
+            request_id: "fresh".into(),
+            mounts: vec![mount(&second.id)],
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert_eq!(machine.mounts.len(), 1);
+}
+
+#[tokio::test]
+async fn a_snapshot_handle_goes_stale_when_its_name_is_taken_again() {
+    let f = fixture(&[], 4);
+    let machine = f.start("a", "").await.unwrap();
+    let first = f.snapshot("s1", &machine.machine_id, "snap").await.unwrap();
+    f.remove_snapshot("snap").await.unwrap();
+    let second = f.snapshot("s2", &machine.machine_id, "snap").await.unwrap();
+    assert!(!first.id.is_empty());
+    assert_ne!(first.id, second.id);
+    let reference = |id: &str| wire::SnapshotRef {
+        name: "snap".into(),
+        id: id.into(),
+    };
+    for stale in [
+        Machines::open_snapshot(&f.service, Request::new(reference(&first.id)))
+            .await
+            .unwrap_err(),
+        Machines::remove_snapshot(&f.service, Request::new(reference(&first.id)))
+            .await
+            .unwrap_err(),
+        Machines::restore(
+            &f.service,
+            Request::new(wire::RestoreRequest {
+                request_id: "r-stale".into(),
+                snapshot: "snap".into(),
+                snapshot_id: first.id.clone(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap_err(),
+    ] {
+        assert_eq!(stale.code(), Code::NotFound, "{}", stale.message());
+    }
+    assert_eq!(f.open_snapshot("snap").await.unwrap().id, second.id);
+    let restored = Machines::restore(
+        &f.service,
+        Request::new(wire::RestoreRequest {
+            request_id: "r-ok".into(),
+            snapshot: "snap".into(),
+            snapshot_id: second.id.clone(),
+            ..Default::default()
+        }),
+    )
+    .await;
+    assert!(restored.is_ok());
+}
+
+#[tokio::test]
+async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
+    let f = fixture(&[], 4);
+    f.create_volume("data", 16 * MIB).await.unwrap();
+    let first = f
+        .start_mounting("with-volume", &[("data", "/data")])
+        .await
+        .unwrap();
+    f.destroy(&first.machine_id).await.unwrap();
+    f.remove_volume("data").await.unwrap();
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    let again = f
+        .start_mounting("with-volume", &[("data", "/data")])
+        .await
+        .unwrap();
+    assert_eq!(again.machine_id, first.machine_id);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots);
+
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, digest) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
+    );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog.load(&file, Some("app")).unwrap();
+    let request = wire::StartRequest {
+        request_id: "image".into(),
+        disk_id: String::new(),
+        image: Some(wire::ImageRef {
+            host_id: String::new(),
+            reference: "app".into(),
+        }),
+        ..request()
+    };
+    let original = f.start_with(request.clone()).await.unwrap();
+    assert_eq!(original.image_digest, digest);
+    catalog.remove("app").unwrap();
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    let replay = f.start_with(request).await.unwrap();
+    assert_eq!(replay.machine_id, original.machine_id);
+    assert_eq!(
+        f.probe.boots.load(Ordering::SeqCst),
+        boots,
+        "the replay booted nothing"
+    );
 }

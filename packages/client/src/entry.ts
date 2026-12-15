@@ -1,6 +1,7 @@
 import { isAbsolute } from 'node:path';
 import { createNestletClient } from './index.js';
 import {
+  InvalidReferenceError,
   MachineConfigError,
   MachineError,
   Network,
@@ -26,7 +27,7 @@ import type {
   Volume as VolumeHandle,
 } from './model.js';
 
-export { MachineConfigError, MachineError, Network, UnsupportedHostError };
+export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index.js';
 export type {
   ImageDetail,
@@ -151,7 +152,7 @@ export const SystemDisk = {
 };
 
 export const Snapshot = {
-  open: async (name: string): Promise<Snapshot> => machines().openSnapshot(name),
+  open: async (snapshot: Snapshot | string): Promise<Snapshot> => machines().openSnapshot(snapshot),
   remove: async (snapshot: Snapshot | string): Promise<Snapshot> =>
     machines().removeSnapshot(snapshot),
 };
@@ -176,6 +177,6 @@ export const Image = {
 export const Volume = {
   create: async (name: string, size: ByteSize): Promise<Volume> =>
     machines().createVolume(name, size),
-  open: async (name: string): Promise<Volume> => machines().openVolume(name),
+  open: async (volume: Volume | string): Promise<Volume> => machines().openVolume(volume),
   remove: async (volume: Volume | string): Promise<Volume> => machines().removeVolume(volume),
 };

@@ -21,6 +21,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /** The public names of `@nestlet/client` (`.`), which the machines entry point must not change. */
 const rootExports = [
+  'InvalidReferenceError',
   'MachineConfigError',
   'MachineError',
   'Network',

@@ -107,8 +107,10 @@
     "src/model.ts",
     "src/rpc/connection.ts"
   ],
+  "src/machine/references.ts": ["src/machine/errors.ts", "src/rpc/connection.ts"],
   "src/machine/volume.ts": [
     "src/machine/errors.ts",
+    "src/machine/references.ts",
     "src/machine/machine.ts",
     "src/machine/size.ts",
     "src/model.ts",
@@ -117,6 +119,7 @@
   "src/machine/snapshot.ts": [
     "src/machine/builder.ts",
     "src/machine/errors.ts",
+    "src/machine/references.ts",
     "src/machine/fork.ts",
     "src/machine/machine.ts",
     "src/model.ts",

@@ -3,6 +3,7 @@ import { hostConnector } from './host/index.js';
 import type { NestletClient, NestletClientOptions } from './model.js';
 
 export {
+  InvalidReferenceError,
   MachineConfigError,
   MachineError,
   Network,

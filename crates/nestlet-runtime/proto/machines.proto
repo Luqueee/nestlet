@@ -204,15 +204,22 @@ message CreateVolumeRequest {
 }
 message VolumeRef {
   string name = 1;
+  // Optional. When set, the volume named `name` must be the one this id was issued for;
+  // a volume removed and created again under the same name is NOT_FOUND, not a match.
+  string id = 2;
 }
 message Volume {
   string name = 1;
   uint64 size_bytes = 2;
   // Some running machine currently owns the volume.
   bool mounted = 3;
+  // Issued by the host when the volume is created; never reused.
+  string id = 4;
 }
 message Mount {
   string volume = 1;
+  // Optional, as VolumeRef.id.
+  string volume_id = 3;
   // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
   string path = 2;
 }
@@ -342,6 +349,8 @@ message SnapshotRequest {
 }
 message SnapshotRef {
   string name = 1;
+  // Optional. When set, the snapshot named `name` must be the one this id was issued for.
+  string id = 2;
 }
 message Fact {
   string property = 1;
@@ -359,6 +368,8 @@ message Snapshot {
   repeated Fact compatibility = 7;
   // Always true: guest memory can contain credentials. The files are private to the host user.
   bool contains_memory = 8;
+  // Issued by the host when the snapshot is taken; never reused.
+  string id = 9;
 }
 message RestoreRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
@@ -368,6 +379,8 @@ message RestoreRequest {
   string name = 3;
   // Bounds the boot of the restored machine. Zero selects the host default.
   uint32 start_timeout_ms = 4;
+  // Optional, as SnapshotRef.id.
+  string snapshot_id = 5;
 }
 message RestoreResult {
   Machine machine = 1;

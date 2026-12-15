@@ -9,7 +9,13 @@ import type {
 } from '../model.js';
 import type { MachineReply } from '../rpc/connection.js';
 import { networkPlan, positive } from './builder.js';
-import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors.js';
+import {
+  InvalidReferenceError,
+  MachineConfigError,
+  MachineError,
+  failedPrecondition,
+  replayed,
+} from './errors.js';
 import { mebibytes } from './size.js';
 import { machineFiles } from './files.js';
 import { machineHandle, type Transport } from './machine.js';
@@ -40,7 +46,7 @@ function request(source: string, options: ForkOptions) {
 export function sourceId(source: Machine | string): string {
   const id = typeof source === 'string' ? source : source?.id;
   if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
-    throw new MachineConfigError('source', 'must be a Machine or a machine ID or name');
+    throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
   return id;
 }
 

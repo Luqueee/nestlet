@@ -101,6 +101,8 @@ export interface HostCapabilities extends ImageCapabilities, LeaseCapabilities, 
 /** A durable host-scoped data disk (ext4), mounted by at most one running machine at a time. */
 export interface Volume {
   readonly kind: 'volume';
+  /** Host-issued at creation, never reused; a handle selects this exact volume, a name any current one. */
+  readonly id: string;
   /** 1-64 of `[A-Za-z0-9_.-]`, not starting with a dot. */
   readonly name: string;
   readonly sizeBytes: bigint;
@@ -119,6 +121,8 @@ export interface MachineMount {
  */
 export interface Snapshot {
   readonly kind: 'snapshot';
+  /** Issued by the host when taken and never reused. */
+  readonly id: string;
   readonly name: string;
   readonly sourceMachineId: string;
   /** The sealed generation the source started from; absent for a fork or a restore. */
@@ -258,14 +262,14 @@ export interface MachineClient extends ImageClient {
   fork(source: Machine | string, options?: ForkOptions): Promise<Machine>;
   /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
   snapshot(source: Machine | string, name: string, options?: SnapshotOptions): Promise<Snapshot>;
-  openSnapshot(name: string): Promise<Snapshot>;
+  openSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
   /** Machines already restored from it keep running. Resolves with the removed snapshot. */
   removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
   /** Boots a new machine from the snapshot's disk and memory, with no network; retries once. */
   restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine>;
   /** Needs `negotiate().volumes`. Not retried after a lost connection. */
   createVolume(name: string, size: ByteSize): Promise<Volume>;
-  openVolume(name: string): Promise<Volume>;
+  openVolume(volume: Volume | string): Promise<Volume>;
   /** Deletes the volume's data. Resolves with the removed volume. */
   removeVolume(volume: Volume | string): Promise<Volume>;
 }

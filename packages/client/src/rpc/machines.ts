@@ -68,11 +68,12 @@ function disk(value: Disk): SystemDisk {
 }
 
 function snapshot(value: WireSnapshot): Snapshot {
-  if (!value.name || !value.sourceMachineId || !value.containsMemory)
+  if (!value.name || !value.id || !value.sourceMachineId || !value.containsMemory)
     throw new Error('Invalid Nestlet snapshot');
   return Object.freeze({
     kind: 'snapshot',
     name: value.name,
+    id: value.id,
     sourceMachineId: value.sourceMachineId,
     ...(value.diskId ? { diskId: value.diskId } : {}),
     createdAt: new Date(Number(value.createdUnixMs)),
@@ -165,15 +166,16 @@ function snapshotApi(
       const timeout = Math.max(snapshotMs, timeoutMs + graceMs);
       return snapshot(await call(method.snapshot, { ...request, timeoutMs }, signal, timeout));
     },
-    async openSnapshot(name, signal) {
-      return snapshot(await call(method.openSnapshot, { name }, signal, shortMs));
+    async openSnapshot(selector, signal) {
+      return snapshot(await call(method.openSnapshot, selector, signal, shortMs));
     },
-    async removeSnapshot(name, signal) {
-      return snapshot(await call(method.removeSnapshot, { name }, signal, shortMs));
+    async removeSnapshot(selector, signal) {
+      return snapshot(await call(method.removeSnapshot, selector, signal, shortMs));
     },
     async restore({ name, ...request }, signal) {
       const timeout = Math.max(restoreMs, request.startTimeoutMs + graceMs);
-      const reply = await call(method.restore, { ...request, name: name ?? '' }, signal, timeout);
+      const wire = { ...request, name: name ?? '' };
+      const reply = await call(method.restore, wire, signal, timeout);
       if (!reply.machine) throw new Error('Invalid Nestlet restore result');
       return {
         machine: machine(reply.machine),

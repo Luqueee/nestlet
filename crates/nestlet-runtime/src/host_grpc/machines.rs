@@ -746,6 +746,7 @@ impl Saved {
                 })
                 .collect(),
             contains_memory: true,
+            id: self.id.clone(),
         }
     }
 }
@@ -1067,6 +1068,7 @@ fn volume(manifest: &crate::VolumeManifest, mounted: bool) -> wire::Volume {
         name: manifest.name.clone(),
         size_bytes: manifest.bytes,
         mounted,
+        id: manifest.id.clone(),
     }
 }
 
@@ -1125,7 +1127,11 @@ fn guest_succeeds(instance: &dyn Instance, argv: &[&str]) -> Result<(), Status> 
 
 /// The live machine a fork names by ID or by name; a string that is both is ambiguous.
 fn resolve(registry: &Registry, source: &str) -> Result<Arc<Slot>, Status> {
-    let by_id = registry.machines.get(source);
+    // A destroyed machine's ID is stale: its name may belong to another machine by now.
+    let by_id = registry
+        .machines
+        .get(source)
+        .filter(|slot| slot.state() != MachineState::Destroyed);
     let by_name = registry
         .machines
         .values()
@@ -1306,6 +1312,25 @@ impl Inner {
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(Status::invalid_argument("a volume is mounted twice"));
         }
+        // A request seen before returns its machine even if the tag, the disk or the volume it
+        // named has changed or gone since: the replay pins what the first run resolved.
+        let fingerprint = format!("start {request:?}");
+        let seen = self
+            .registry
+            .lock()
+            .unwrap()
+            .replays
+            .get(&request.request_id)
+            .cloned();
+        if let Some((previous, id)) = seen {
+            if previous != fingerprint {
+                return Err(Status::already_exists(
+                    "request_id was used with different input",
+                ));
+            }
+            let original = self.slot(&id)?;
+            return replayed(&original);
+        }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
         let pin = match image {
             Some(reference) => Some(self.images.pin(&reference).map_err(status_of)?),
@@ -1329,7 +1354,7 @@ impl Inner {
             &mut self.registry.lock().unwrap(),
             &slot,
             &request.request_id,
-            format!("start {request:?}"),
+            fingerprint,
         )?;
         if let Some(original) = admitted {
             drop(owned);
@@ -1350,7 +1375,7 @@ impl Inner {
         // All or nothing: a lease that fails drops the ones already taken.
         let mut volumes = Vec::with_capacity(request.mounts.len());
         for mount in &request.mounts {
-            match self.volumes.lease(&mount.volume) {
+            match self.volumes.lease(&mount.volume, &mount.volume_id) {
                 Ok(volume) => volumes.push(volume),
                 Err(error) => {
                     discard();
@@ -1584,14 +1609,22 @@ impl Inner {
             })
     }
 
-    fn snapshot_ready(&self, name: &str) -> Result<Arc<Saved>, Status> {
-        self.registry
+    /// The finished snapshot called `name`; a non-empty `id` must be the one it was issued for.
+    fn snapshot_ready(&self, name: &str, id: &str) -> Result<Arc<Saved>, Status> {
+        let saved = self
+            .registry
             .lock()
             .unwrap()
             .snapshots
             .get(name)
             .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
-            .ok_or_else(|| Status::not_found("unknown snapshot"))
+            .ok_or_else(|| Status::not_found("unknown snapshot"))?;
+        if !id.is_empty() && saved.id != id {
+            return Err(Status::not_found(
+                "the snapshot handle is stale: it was removed and taken again",
+            ));
+        }
+        Ok(saved)
     }
 
     /// Reserve a snapshot name, or return the snapshot a request_id seen before created.
@@ -1751,9 +1784,13 @@ impl Inner {
         })
     }
 
-    fn remove_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
-        let saved = self.snapshot_ready(name)?;
-        self.registry.lock().unwrap().snapshots.remove(name);
+    fn remove_snapshot(&self, reference: wire::SnapshotRef) -> Result<wire::Snapshot, Status> {
+        let saved = self.snapshot_ready(&reference.name, &reference.id)?;
+        self.registry
+            .lock()
+            .unwrap()
+            .snapshots
+            .remove(&reference.name);
         Ok(saved.wire())
     }
 
@@ -1774,7 +1811,7 @@ impl Inner {
             "start_timeout_ms",
         )?;
         self.checkpoints_available()?;
-        let saved = self.snapshot_ready(&request.snapshot)?;
+        let saved = self.snapshot_ready(&request.snapshot, &request.snapshot_id)?;
         let current = self.runtime.compatibility().map_err(status_of)?;
         if let Some(property) = incompatibility(&saved.compatibility, &current) {
             return Err(Status::failed_precondition(format!(
@@ -2399,9 +2436,12 @@ impl Machines for Service {
         request: Request<wire::VolumeRef>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
-        let name = request.into_inner().name;
+        let request = request.into_inner();
         blocking(move || {
-            let (manifest, mounted) = inner.volumes.open_volume(&name).map_err(status_of)?;
+            let (manifest, mounted) = inner
+                .volumes
+                .open_volume(&request.name, &request.id)
+                .map_err(status_of)?;
             Ok(volume(&manifest, mounted))
         })
         .await
@@ -2412,9 +2452,12 @@ impl Machines for Service {
         request: Request<wire::VolumeRef>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
-        let name = request.into_inner().name;
+        let request = request.into_inner();
         blocking(move || {
-            let manifest = inner.volumes.remove(&name).map_err(status_of)?;
+            let manifest = inner
+                .volumes
+                .remove(&request.name, &request.id)
+                .map_err(status_of)?;
             Ok(volume(&manifest, false))
         })
         .await
@@ -2605,7 +2648,8 @@ impl Machines for Service {
         request: Request<wire::SnapshotRef>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
-        let saved = inner.snapshot_ready(&request.into_inner().name)?;
+        let request = request.into_inner();
+        let saved = inner.snapshot_ready(&request.name, &request.id)?;
         Ok(Response::new(saved.wire()))
     }
 
@@ -2614,8 +2658,8 @@ impl Machines for Service {
         request: Request<wire::SnapshotRef>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
-        let name = request.into_inner().name;
-        blocking(move || inner.remove_snapshot(&name)).await
+        let request = request.into_inner();
+        blocking(move || inner.remove_snapshot(request)).await
     }
 
     async fn restore(

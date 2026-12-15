@@ -1,6 +1,7 @@
 import {
   Image,
   Machine,
+  InvalidReferenceError,
   MachineConfigError,
   Network,
   Snapshot,
@@ -53,7 +54,9 @@ export async function accepted(): Promise<void> {
   builder.memory(2).memory('2GB').memory(2n);
   await SystemDisk.open('base');
   await Snapshot.open('s');
+  await Snapshot.open(snapshot);
   await Volume.open('v');
+  await Volume.open(volume);
   await Image.load('/a.tar', { tag: 'app', signal: AbortSignal.abort() });
   await Image.save(image, '/b.tar', { signal: AbortSignal.abort() });
   await Image.save('app:latest', '/b.tar');
@@ -80,6 +83,11 @@ export async function accepted(): Promise<void> {
   await machine.files.upload('/tmp/a', '/a', { mode: 0o644 });
   [content, stored].length.toFixed();
   [asValue, asType, MachineConfigError].length.toFixed();
+  // A reference of the wrong kind is a MachineConfigError, more precisely an InvalidReferenceError.
+  const invalid: MachineConfigError = new InvalidReferenceError('source', 'x');
+  // Handles carry the host-issued id.
+  const ids: [string, string] = [volume.id, snapshot.id];
+  [invalid, ids].length.toFixed();
 }
 
 export async function rejected(): Promise<void> {
@@ -106,6 +114,10 @@ export async function rejected(): Promise<void> {
   await Snapshot.remove(volume);
   // @ts-expect-error a Snapshot is not a Volume
   await Volume.remove(snapshot);
+  // @ts-expect-error a Volume is not a Snapshot
+  await Snapshot.open(volume);
+  // @ts-expect-error a Snapshot is not a Volume
+  await Volume.open(snapshot);
   // @ts-expect-error memory is a size, not an object
   Machine.builder().memory({});
   // @ts-expect-error memory is a size, not an object

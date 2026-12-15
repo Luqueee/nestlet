@@ -69,8 +69,9 @@ export const wire = (/** @type {string} */ id, /** @type {MachineState} */ state
   state,
 });
 
-export const stored = (/** @type {string} */ name, source = 'm-1') => ({
+export const stored = (/** @type {string} */ name, source = 'm-1', id = `s-${name}`) => ({
   name,
+  id,
   sourceMachineId: source,
   diskId: 'base',
   createdUnixMs: 1_700_000_000_000n,
@@ -84,8 +85,14 @@ export const stored = (/** @type {string} */ name, source = 'm-1') => ({
 });
 
 export const mib = 1n << 20n;
-export const volumeReply = (/** @type {string} */ name, size = 64n * mib, mounted = false) => ({
+export const volumeReply = (
+  /** @type {string} */ name,
+  size = 64n * mib,
+  mounted = false,
+  id = `v-${name}`,
+) => ({
   name,
+  id,
   sizeBytes: size,
   mounted,
 });

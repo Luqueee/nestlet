@@ -13,10 +13,21 @@ import type {
   WorkspaceStatus,
 } from '../model.js';
 
+/** What a request sends to select a volume or snapshot; an empty `id` selects by name alone. */
+export interface Reference {
+  readonly name: string;
+  readonly id: string;
+}
+
 /** An image as the host names it; `hostId` is empty for a caller-typed string. */
 export interface ImageTarget {
   readonly hostId: string;
   readonly reference: string;
+}
+
+/** A mount as a request sends it; an empty `volumeId` selects the volume by name alone. */
+export interface MachineMountRequest extends MachineMount {
+  readonly volumeId: string;
 }
 
 export interface MachineReply {
@@ -38,7 +49,7 @@ export interface MachinesApi {
       readonly cpus: number;
       readonly memoryMiB: number;
       readonly bridge?: string;
-      readonly mounts: readonly MachineMount[];
+      readonly mounts: readonly MachineMountRequest[];
     } & ({ readonly diskId: string } | { readonly image: ImageTarget }),
     signal: AbortSignal,
   ): Promise<MachineReply>;
@@ -71,20 +82,22 @@ export interface MachinesApi {
     },
     signal: AbortSignal,
   ): Promise<Snapshot>;
-  openSnapshot(name: string, signal: AbortSignal): Promise<Snapshot>;
-  removeSnapshot(name: string, signal: AbortSignal): Promise<Snapshot>;
+  openSnapshot(snapshot: Reference, signal: AbortSignal): Promise<Snapshot>;
+  removeSnapshot(snapshot: Reference, signal: AbortSignal): Promise<Snapshot>;
   restore(
     request: {
       readonly requestId: string;
       readonly snapshot: string;
+      /** Empty selects the snapshot by name alone. */
+      readonly snapshotId: string;
       readonly name?: string;
       readonly startTimeoutMs: number;
     },
     signal: AbortSignal,
   ): Promise<{ readonly machine: MachineReply; readonly report: RestoreReport }>;
   createVolume(name: string, sizeBytes: bigint, signal: AbortSignal): Promise<Volume>;
-  openVolume(name: string, signal: AbortSignal): Promise<Volume>;
-  removeVolume(name: string, signal: AbortSignal): Promise<Volume>;
+  openVolume(volume: Reference, signal: AbortSignal): Promise<Volume>;
+  removeVolume(volume: Reference, signal: AbortSignal): Promise<Volume>;
   /** Sends the first chunk as the header with `tag`, then `chunks` as data. */
   loadImage(chunks: AsyncIterable<Uint8Array>, tag: string, signal: AbortSignal): Promise<Image>;
   saveImage(image: ImageTarget, signal: AbortSignal): AsyncIterable<Uint8Array>;

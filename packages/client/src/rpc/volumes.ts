@@ -11,10 +11,11 @@ export function mounts(wire: readonly Mount[]): readonly MachineMount[] {
 }
 
 function volume(value: WireVolume): Volume {
-  if (!value.name || !value.sizeBytes) throw new Error('Invalid Nestlet volume');
+  if (!value.name || !value.id || !value.sizeBytes) throw new Error('Invalid Nestlet volume');
   return Object.freeze({
     kind: 'volume',
     name: value.name,
+    id: value.id,
     sizeBytes: value.sizeBytes,
     mounted: value.mounted,
   });
@@ -28,11 +29,11 @@ export function volumeApi(
     async createVolume(name, sizeBytes, signal) {
       return volume(await call(method.createVolume, { name, sizeBytes }, signal, volumeMs));
     },
-    async openVolume(name, signal) {
-      return volume(await call(method.openVolume, { name }, signal, shortMs));
+    async openVolume(ref, signal) {
+      return volume(await call(method.openVolume, ref, signal, shortMs));
     },
-    async removeVolume(name, signal) {
-      return volume(await call(method.removeVolume, { name }, signal, volumeMs));
+    async removeVolume(ref, signal) {
+      return volume(await call(method.removeVolume, ref, signal, volumeMs));
     },
   };
 }

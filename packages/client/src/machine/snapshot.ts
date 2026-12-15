@@ -7,7 +7,8 @@ import type {
   Snapshot,
   SnapshotOptions,
 } from '../model.js';
-import type { MachineReply } from '../rpc/connection.js';
+import type { MachineReply, Reference } from '../rpc/connection.js';
+import { reference } from './references.js';
 import { positive } from './builder.js';
 import {
   MachineConfigError,
@@ -25,11 +26,11 @@ function name(field: string, value: unknown): string {
   return value;
 }
 
-function snapshotName(value: Snapshot | string): string {
-  if (typeof value === 'string') return name('snapshot', value);
-  if (value?.kind !== 'snapshot')
-    throw new MachineConfigError('snapshot', 'must be a Snapshot or its name');
-  return name('snapshot', value.name);
+const validName = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+/** A snapshot handle (exact generation) or a name (whatever the host calls it now). */
+function snapshotRef(field: string, value: unknown): Reference {
+  return reference(field, 'snapshot', value, validName);
 }
 
 /** Snapshot operations. A snapshot is plain data; the host owns what it names. */
@@ -58,12 +59,12 @@ export function snapshotOps(transport: Transport, negotiate: () => Promise<HostC
       await supported('snapshot');
       return replayed('snapshot', async () => (await api()).snapshot(request, transport.signal));
     },
-    openSnapshot: async (snapshot: string): Promise<Snapshot> => {
-      const wire = name('name', snapshot);
+    openSnapshot: async (snapshot: Snapshot | string): Promise<Snapshot> => {
+      const wire = snapshotRef('name', snapshot);
       return mapped('openSnapshot', async () => (await api()).openSnapshot(wire, transport.signal));
     },
     removeSnapshot: async (snapshot: Snapshot | string): Promise<Snapshot> => {
-      const wire = snapshotName(snapshot);
+      const wire = snapshotRef('snapshot', snapshot);
       return mapped('removeSnapshot', async () =>
         (await api()).removeSnapshot(wire, transport.signal),
       );
@@ -78,9 +79,11 @@ export function restorer(
   adopt: (reply: MachineReply, restored: RestoreReport) => Machine,
 ) {
   return async (snapshot: Snapshot | string, options: RestoreOptions = {}): Promise<Machine> => {
+    const { name: snapshotName, id: snapshotId } = snapshotRef('snapshot', snapshot);
     const request = {
       requestId: randomUUID(),
-      snapshot: snapshotName(snapshot),
+      snapshot: snapshotName,
+      snapshotId,
       ...(options.name === undefined ? {} : { name: name('name', options.name) }),
       // Zero selects the host default.
       startTimeoutMs:

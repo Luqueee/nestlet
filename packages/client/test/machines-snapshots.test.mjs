@@ -47,6 +47,7 @@ await test('snapshots by object, id and name and returns frozen plain data', asy
     assert.deepEqual(a, {
       kind: 'snapshot',
       name: 'a',
+      id: 's-a',
       sourceMachineId: 'm-1',
       diskId: 'base',
       createdAt: new Date(1_700_000_000_000),
@@ -154,7 +155,7 @@ await test('retries snapshot and restore once with the same request id and never
   const host = await fakeHost({
     snapshot: (r) => {
       if (r.name === 'down' || ++snapshots === 1) throw new Fail(UNAVAILABLE);
-      return { name: r.name, sourceMachineId: 'm-1', containsMemory: true };
+      return { name: r.name, id: `s-${r.name}`, sourceMachineId: 'm-1', containsMemory: true };
     },
     restore: (r) => {
       if (r.snapshot === 'down' || ++restores === 1) throw new Fail(UNAVAILABLE);

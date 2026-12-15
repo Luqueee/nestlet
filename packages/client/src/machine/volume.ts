@@ -1,6 +1,7 @@
-import type { ByteSize, HostCapabilities, MachineMount, Volume } from '../model.js';
+import type { ByteSize, HostCapabilities, Volume } from '../model.js';
 import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
-import type { MachinesApi } from '../rpc/connection.js';
+import type { MachineMountRequest, MachinesApi, Reference } from '../rpc/connection.js';
+import { reference } from './references.js';
 import { parseSize } from './size.js';
 import type { Transport } from './machine.js';
 
@@ -9,18 +10,18 @@ const pathShape = /^\/[A-Za-z0-9_./-]+$/;
 const maxPath = 255;
 const u64 = 0xffff_ffff_ffff_ffffn;
 
-function volumeName(field: string, value: unknown): string {
-  if (typeof value !== 'string' || !nameShape.test(value))
-    throw new MachineConfigError(field, 'must be 1-64 of [A-Za-z0-9_.-] and not start with a dot');
-  return value;
+const nameRule = '1-64 of [A-Za-z0-9_.-], not starting with a dot';
+const validName = (value: unknown): value is string =>
+  typeof value === 'string' && nameShape.test(value);
+
+/** A volume handle (exact generation) or a volume name (whatever the host calls it now). */
+export function volumeRef(field: string, value: unknown): Reference {
+  return reference(field, 'volume', value, validName);
 }
 
-/** A volume handle or a volume name, as the name the host knows it by. */
-export function volumeRef(field: string, value: unknown): string {
-  if (typeof value === 'object' && value !== null && 'kind' in value && value.kind === 'volume')
-    return volumeName(field, 'name' in value ? value.name : undefined);
-  if (typeof value === 'string') return volumeName(field, value);
-  throw new MachineConfigError(field, 'must be a Volume or its name');
+function volumeName(field: string, value: unknown): string {
+  if (!validName(value)) throw new MachineConfigError(field, `must be ${nameRule}`);
+  return value;
 }
 
 function volumeSize(value: ByteSize): bigint {
@@ -48,11 +49,12 @@ function mountPath(value: unknown): string {
 
 /** Validates one more mount of a machine against those already given. */
 export function addMount(
-  existing: readonly MachineMount[],
+  existing: readonly MachineMountRequest[],
   volume: unknown,
   path: unknown,
-): readonly MachineMount[] {
-  const mount = { volume: volumeRef('mount', volume), path: mountPath(path) };
+): readonly MachineMountRequest[] {
+  const { name, id } = volumeRef('mount', volume);
+  const mount = { volume: name, volumeId: id, path: mountPath(path) };
   for (const other of existing)
     if (
       other.path === mount.path ||
@@ -75,8 +77,8 @@ export function volumeOps(transport: Transport, negotiate: () => Promise<HostCap
       const size = volumeSize(sizeBytes);
       return run('createVolume', (api) => api.createVolume(wire, size, transport.signal));
     },
-    openVolume: async (name: string): Promise<Volume> => {
-      const wire = volumeName('name', name);
+    openVolume: async (volume: Volume | string): Promise<Volume> => {
+      const wire = volumeRef('name', volume);
       return run('openVolume', (api) => api.openVolume(wire, transport.signal));
     },
     removeVolume: async (volume: Volume | string): Promise<Volume> => {

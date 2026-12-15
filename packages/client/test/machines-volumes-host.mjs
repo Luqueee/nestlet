@@ -4,18 +4,22 @@ import { Fail, mib, stored, volumeReply, wire } from './machines-host.mjs';
 
 /** @import { Handlers } from './machines-host.mjs' */
 
+/** A non-empty id must be the one issued to the volume now called `name`. @param {Map<string, { id: string, sizeBytes: bigint, owner?: string }>} volumes @param {string} name @param {string} id */
+function found(volumes, name, id) {
+  const volume = volumes.get(name);
+  if (!volume || (id && id !== volume.id)) throw new Fail(status.NOT_FOUND, 'handle is stale');
+  return volume;
+}
+
 /** @param {bigint} maxBytes @param {bigint} quotaBytes */
 function volumeStore(maxBytes, quotaBytes) {
-  /** @type {Map<string, { sizeBytes: bigint, owner?: string }>} */
+  /** @type {Map<string, { id: string, sizeBytes: bigint, owner?: string }>} */
   const volumes = new Map();
-  const get = (/** @type {string} */ name) => {
-    const found = volumes.get(name);
-    if (!found) throw new Fail(status.NOT_FOUND);
-    return found;
-  };
-  const view = (/** @type {string} */ name) => {
-    const { sizeBytes, owner } = get(name);
-    return volumeReply(name, sizeBytes, owner !== undefined);
+  let issued = 0;
+  const get = (/** @type {string} */ name, id = '') => found(volumes, name, id);
+  const view = (/** @type {string} */ name, id = '') => {
+    const { sizeBytes, owner, id: issuedId } = get(name, id);
+    return volumeReply(name, sizeBytes, owner !== undefined, issuedId);
   };
   return {
     view,
@@ -24,25 +28,29 @@ function volumeStore(maxBytes, quotaBytes) {
       const total = [...volumes.values()].reduce((sum, v) => sum + v.sizeBytes, 0n);
       if (sizeBytes > maxBytes || total + sizeBytes > quotaBytes)
         throw new Fail(status.RESOURCE_EXHAUSTED);
-      volumes.set(name, { sizeBytes });
+      issued += 1;
+      volumes.set(name, { id: `vol-${issued}`, sizeBytes });
       return view(name);
     },
-    remove(/** @type {string} */ name) {
-      const reply = view(name);
+    remove(/** @type {string} */ name, id = '') {
+      const reply = view(name, id);
       if (reply.mounted) throw new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`);
       volumes.delete(name);
       return reply;
     },
-    claim(/** @type {string} */ name, /** @type {string} */ owner) {
-      const volume = get(name);
+    claim(/** @type {string} */ name, /** @type {string} */ owner, id = '') {
+      const volume = get(name, id);
       if (volume.owner !== undefined)
         throw new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`);
       volume.owner = owner;
     },
     /** All or none. */
-    claimAll(/** @type {string} */ owner, /** @type {string[]} */ names) {
+    claimAll(
+      /** @type {string} */ owner,
+      /** @type {{ volume: string, volumeId: string }[]} */ all,
+    ) {
       try {
-        for (const name of names) this.claim(name, owner);
+        for (const { volume, volumeId } of all) this.claim(volume, owner, volumeId);
       } catch (error) {
         this.release(owner);
         throw error;
@@ -83,14 +91,11 @@ export function volumeHandlers({ maxBytes = 128n * mib, quotaBytes = 192n * mib 
   };
   return {
     createVolume: (r) => store.create(r.name, r.sizeBytes),
-    openVolume: (r) => store.view(r.name),
-    removeVolume: (r) => store.remove(r.name),
+    openVolume: (r) => store.view(r.name, r.id),
+    removeVolume: (r) => store.remove(r.name, r.id),
     start(r) {
       const id = `m-${count + 1}`;
-      store.claimAll(
-        id,
-        r.mounts.map((m) => m.volume),
-      );
+      store.claimAll(id, r.mounts);
       count += 1;
       mounts.set(
         id,

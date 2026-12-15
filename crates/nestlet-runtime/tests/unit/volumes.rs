@@ -44,7 +44,7 @@ fn a_volume_is_created_formatted_and_reported() {
     let store = store(&dir, 256 * MIB);
     let manifest = store.create("data", 32 * MIB).unwrap();
     assert_eq!((manifest.name.as_str(), manifest.bytes), ("data", 32 * MIB));
-    let (opened, mounted) = store.open_volume("data").unwrap();
+    let (opened, mounted) = store.open_volume("data", "").unwrap();
     assert_eq!(opened, manifest);
     assert!(!mounted);
     // The image is a sparse ext4 file of the requested size.
@@ -88,7 +88,7 @@ fn bad_names_sizes_and_duplicates_create_nothing() {
         .collect();
     files.sort();
     assert_eq!(files, [".lock", "data.img", "data.json"]);
-    assert_eq!(kind(store.open_volume("absent")), ErrorKind::NotFound);
+    assert_eq!(kind(store.open_volume("absent", "")), ErrorKind::NotFound);
 }
 
 #[test]
@@ -96,24 +96,24 @@ fn a_volume_has_one_owner_until_it_is_released() {
     let dir = Dir::new("owner");
     let store = store(&dir, 256 * MIB);
     store.create("data", 16 * MIB).unwrap();
-    let owner = store.lease("data").unwrap();
-    assert_eq!(kind(store.lease("data")), ErrorKind::ResourceBusy);
+    let owner = store.lease("data", "").unwrap();
+    assert_eq!(kind(store.lease("data", "")), ErrorKind::ResourceBusy);
     assert!(
-        store.open_volume("data").unwrap().1,
+        store.open_volume("data", "").unwrap().1,
         "mounted is not reported"
     );
-    let error = store.remove("data").unwrap_err();
+    let error = store.remove("data", "").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ResourceBusy);
     assert_eq!(error.to_string(), "volume in use: data");
     assert!(store.image("data").exists(), "data removed while owned");
     drop(owner);
-    assert!(!store.open_volume("data").unwrap().1);
-    let again = store.lease("data").unwrap();
+    assert!(!store.open_volume("data", "").unwrap().1);
+    let again = store.lease("data", "").unwrap();
     drop(again);
-    store.remove("data").unwrap();
-    assert_eq!(kind(store.open_volume("data")), ErrorKind::NotFound);
-    assert_eq!(kind(store.lease("data")), ErrorKind::NotFound);
-    assert_eq!(kind(store.remove("data")), ErrorKind::NotFound);
+    store.remove("data", "").unwrap();
+    assert_eq!(kind(store.open_volume("data", "")), ErrorKind::NotFound);
+    assert_eq!(kind(store.lease("data", "")), ErrorKind::NotFound);
+    assert_eq!(kind(store.remove("data", "")), ErrorKind::NotFound);
     // The space is free again.
     store.create("next", 64 * MIB).unwrap();
 }
@@ -126,7 +126,7 @@ fn data_survives_a_new_store_and_unfinished_creations_are_swept() {
     fs::write(store.root.join(".create-half.img"), b"partial").unwrap();
     drop(store);
     let store = self::store(&dir, 256 * MIB);
-    assert!(store.open_volume("data").is_ok());
+    assert!(store.open_volume("data", "").is_ok());
     assert!(!store.root.join(".create-half.img").exists());
 }
 
@@ -175,11 +175,13 @@ fn a_crashed_owner_does_not_keep_the_volume_locked() {
     let held = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(50));
         store
-            .lease("data")
+            .lease("data", "")
             .is_err_and(|e| e.kind() == ErrorKind::ResourceBusy)
     });
     assert!(held, "the other process never took the lock");
     owner.kill().unwrap();
     owner.wait().unwrap();
-    store.lease("data").expect("the lock outlived its owner");
+    store
+        .lease("data", "")
+        .expect("the lock outlived its owner");
 }

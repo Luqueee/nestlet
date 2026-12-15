@@ -7,7 +7,12 @@ import { imageBinding, imageOps } from './images.js';
 import { restorer, snapshotOps } from './snapshot.js';
 import { volumeOps } from './volume.js';
 
-export { MachineConfigError, MachineError, UnsupportedHostError } from './errors.js';
+export {
+  InvalidReferenceError,
+  MachineConfigError,
+  MachineError,
+  UnsupportedHostError,
+} from './errors.js';
 export type { MachineFailureKind } from './errors.js';
 export { Network } from './network.js';
 

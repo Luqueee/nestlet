@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Image } from '../image-model.js';
-import type { Machine, MachineBuilder, MachineMount, NetworkPlan, SystemDisk } from '../model.js';
+import type { Machine, MachineBuilder, NetworkPlan, SystemDisk } from '../model.js';
 import { target } from './images.js';
-import { MachineConfigError, replayed } from './errors.js';
-import type { ImageTarget, MachineReply } from '../rpc/connection.js';
+import { InvalidReferenceError, MachineConfigError, replayed } from './errors.js';
+import type { ImageTarget, MachineMountRequest, MachineReply } from '../rpc/connection.js';
 import type { Transport } from './machine.js';
 import { mebibytes as toMebibytes } from './size.js';
 import { addMount } from './volume.js';
@@ -21,7 +21,7 @@ interface Spec {
   readonly cpus?: number;
   readonly memoryMiB?: number;
   readonly network?: NetworkPlan;
-  readonly mounts?: readonly MachineMount[];
+  readonly mounts?: readonly MachineMountRequest[];
 }
 
 export function positive(field: string, value: unknown): number {
@@ -66,7 +66,7 @@ export function builder(context: BuilderContext, spec: Spec): MachineBuilder {
   return {
     system(disk: SystemDisk | string) {
       const id = typeof disk === 'string' ? disk : disk?.kind === 'system-disk' ? disk.id : '';
-      if (!id) throw new MachineConfigError('system', 'must be a SystemDisk or a disk id');
+      if (!id) throw new InvalidReferenceError('system', 'must be a SystemDisk or a disk id');
       return next({ system: id });
     },
     image(image: Image | string) {

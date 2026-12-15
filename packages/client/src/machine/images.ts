@@ -5,6 +5,7 @@ import type { HostCapabilities } from '../model.js';
 import type { ImageClient, ImageOptions } from '../image-model.js';
 import type { ImageTarget, MachinesApi } from '../rpc/connection.js';
 import {
+  InvalidReferenceError,
   MachineConfigError,
   MachineError,
   failedPrecondition,
@@ -58,7 +59,7 @@ const isImage = (value: unknown): value is { hostId: string; digest: string } =>
 export function target(value: unknown): ImageTarget {
   if (typeof value === 'string' && value) return { hostId: '', reference: value };
   if (isImage(value)) return { hostId: value.hostId, reference: value.digest };
-  throw new MachineConfigError('image', 'must be an Image or a tag or digest string');
+  throw new InvalidReferenceError('image', 'must be an Image or a tag or digest string');
 }
 
 function nonEmpty(field: string, value: unknown): string {

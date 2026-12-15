@@ -25,6 +25,7 @@ await test('creates, opens and removes volumes as frozen plain data', async () =
     assert.deepEqual(created, {
       kind: 'volume',
       name: 'data',
+      id: 'vol-1',
       sizeBytes: 64n * MiB,
       mounted: false,
     });

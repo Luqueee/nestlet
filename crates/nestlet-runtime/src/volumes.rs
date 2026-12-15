@@ -6,7 +6,7 @@
 //! Ownership is an exclusive `flock` on the image held by a [`VolumeLease`]; the kernel drops
 //! it when the host process ends, so a crashed owner never leaves a volume locked.
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -40,6 +40,22 @@ impl Default for VolumeLimits {
 pub struct VolumeManifest {
     pub name: String,
     pub bytes: u64,
+    /// Issued at creation and never reused, so a volume created again under the same name is
+    /// told apart from the one a handle was issued for.
+    pub id: String,
+}
+
+fn stale(name: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("the handle of volume {name} is stale: it was removed and created again"),
+    )
+}
+
+fn random_id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Exclusive ownership of one volume's image. Dropping it releases the volume.
@@ -219,6 +235,7 @@ impl VolumeStore {
             let manifest = VolumeManifest {
                 name: name.to_owned(),
                 bytes,
+                id: random_id()?,
             };
             self.publish(&manifest).inspect_err(|_| {
                 let _ = fs::remove_file(&image);
@@ -245,17 +262,25 @@ impl VolumeStore {
         fs::rename(&temporary, path)
     }
 
-    /// The volume and whether a machine currently owns it.
-    pub fn open_volume(&self, name: &str) -> io::Result<(VolumeManifest, bool)> {
+    /// The volume and whether a machine currently owns it. A non-empty `id` must be the one
+    /// the volume was created with.
+    pub fn open_volume(&self, name: &str, id: &str) -> io::Result<(VolumeManifest, bool)> {
         let manifest = self.manifest(name)?;
+        if !id.is_empty() && manifest.id != id {
+            return Err(stale(name));
+        }
         let image = File::open(self.image(name))?;
         let free = try_lock(&image)?;
         Ok((manifest, !free))
     }
 
-    /// Take exclusive ownership of the volume for a machine.
-    pub fn lease(&self, name: &str) -> io::Result<VolumeLease> {
-        self.manifest(name)?;
+    /// Take exclusive ownership of the volume for a machine. A non-empty `id` must be the one
+    /// the volume was created with.
+    pub fn lease(&self, name: &str, id: &str) -> io::Result<VolumeLease> {
+        let manifest = self.manifest(name)?;
+        if !id.is_empty() && manifest.id != id {
+            return Err(stale(name));
+        }
         let path = self.image(name);
         let file = File::open(&path)?;
         if !try_lock(&file)? {
@@ -264,10 +289,14 @@ impl VolumeStore {
         Ok(VolumeLease { path, _lock: file })
     }
 
-    /// Delete an unmounted volume and its data.
-    pub fn remove(&self, name: &str) -> io::Result<VolumeManifest> {
+    /// Delete an unmounted volume and its data. A non-empty `id` must be the one the volume
+    /// was created with.
+    pub fn remove(&self, name: &str, id: &str) -> io::Result<VolumeManifest> {
         let _guard = self.guard()?;
         let manifest = self.manifest(name)?;
+        if !id.is_empty() && manifest.id != id {
+            return Err(stale(name));
+        }
         let image = File::open(self.image(name))?;
         if !try_lock(&image)? {
             return Err(busy(name));
