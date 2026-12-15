@@ -472,6 +472,17 @@ fn op(
     let arguments = args(o);
     let unwrap = text(o, "unwrap");
     let adopt = text(o, "adopt");
+    let paginate = flag(o, "paginate");
+    if paginate
+        && (unwrap.is_empty()
+            || request.get_field_by_name("page_token").is_none()
+            || output.get_field_by_name("next_page_token").is_none())
+    {
+        return Err(format!(
+            "{}: paginate needs unwrap, `page_token` and `next_page_token`",
+            method.full_name()
+        ));
+    }
     let wrapped = output.get_field_by_name("machine").is_some();
     let ret = if adopts_in_place {
         "void".to_owned()
@@ -626,10 +637,13 @@ fn op(
     };
     let once = bound.as_ref().is_some_and(|b| flag(b, "once"));
     let signal = if once { "detached" } else { signal };
-    let reply = format!(
-        "await (await t.machines()).call(Machines.method.{rpc}, request, {signal}, {})",
-        deadline(o)
-    );
+    let call_with = |request: &str| {
+        format!(
+            "await (await t.machines()).call(Machines.method.{rpc}, {request}, {signal}, {})",
+            deadline(o)
+        )
+    };
+    let reply = call_with("request");
     let mut state = Vec::new();
     let mapped = if !adopt.is_empty() && !wrapped {
         format!("hooks.adopt(toMachineReply({reply}))")
@@ -642,6 +656,14 @@ fn op(
         format!("toMachineReply({reply}, id)")
     } else if unwrap.is_empty() {
         format!("to{ret}({reply})")
+    } else if paginate {
+        let item = ret.trim_start_matches("readonly ").trim_end_matches("[]");
+        let call = call_with("{ ...request, pageToken }");
+        // Every page's own deadline; the walk ends on an empty token, and a token seen twice
+        // would never end.
+        format!(
+            "{{\n  const items: {item}[] = [];\n  const seen = new Set<string>();\n  for (let pageToken = ''; ; ) {{\n    const reply = {call};\n    items.push(...reply.{unwrap}.map(to{item}));\n    pageToken = reply.nextPageToken;\n    if (pageToken === '') return Object.freeze(items);\n    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');\n    seen.add(pageToken);\n  }}\n}}"
+        )
     } else {
         let item = ret.trim_start_matches("readonly ").trim_end_matches("[]");
         format!("Object.freeze(({reply}).{unwrap}.map(to{item}))")

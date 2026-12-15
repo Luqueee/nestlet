@@ -263,7 +263,7 @@ async fn exercise_attachment(network: bool) {
         tonic::Code::AlreadyExists
     );
     let list = service
-        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest::default()))
         .await
         .unwrap()
         .into_inner();
@@ -317,7 +317,7 @@ async fn list_is_sorted_and_omits_released_tombstones() {
         .await
         .unwrap();
     let list = service
-        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest::default()))
         .await
         .unwrap()
         .into_inner();
@@ -329,6 +329,37 @@ async fn list_is_sorted_and_omits_released_tombstones() {
         vec![ID, OTHER]
     );
     assert!(list.workspaces.iter().all(|w| w.image_id == "image"));
+    open(&gate);
+}
+
+#[tokio::test]
+async fn list_pages_by_id_and_a_released_workspace_between_pages_skips_nothing() {
+    const THIRD: &str = "00000000-0000-4000-8000-000000000003";
+    let (service, gate) = setup(4, 3, false);
+    for id in [THIRD, OTHER, ID] {
+        service
+            .create_workspace(Request::new(start_request(id)))
+            .await
+            .unwrap();
+    }
+    let page = |token: String| {
+        service.list_workspaces(Request::new(wire::ListWorkspacesRequest {
+            page_size: 1,
+            page_token: token,
+        }))
+    };
+    let first = page(String::new()).await.unwrap().into_inner();
+    assert_eq!(first.workspaces[0].workspace_id, ID);
+    assert!(!first.next_page_token.is_empty());
+    // The one the token names is released before the next page.
+    service.release_workspace(reference(ID)).await.unwrap();
+    let second = page(first.next_page_token).await.unwrap().into_inner();
+    assert_eq!(second.workspaces[0].workspace_id, OTHER);
+    let third = page(second.next_page_token).await.unwrap().into_inner();
+    assert_eq!(third.workspaces[0].workspace_id, THIRD);
+    assert_eq!(third.next_page_token, "");
+    let error = page("v1.images.00".into()).await.unwrap_err();
+    assert_eq!(error.code(), tonic::Code::InvalidArgument);
     open(&gate);
 }
 
@@ -481,7 +512,7 @@ async fn cleanup_retry_preserves_primary_and_exit() {
     })
     .await;
     let active = service
-        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest::default()))
         .await
         .unwrap()
         .into_inner();

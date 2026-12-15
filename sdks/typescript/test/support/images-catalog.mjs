@@ -35,6 +35,8 @@ export class Catalog {
   images = new Map();
   /** Every reference a unary or save request asked for. @type {Ref[]} */
   refs = [];
+  /** The page token of every list request. @type {string[]} */
+  pageTokens = [];
 
   /** @param {string} digest */
   wire(digest) {
@@ -48,6 +50,21 @@ export class Catalog {
       createTime: { seconds: 1_700_000_000n, nanos: 0 },
       os: 'linux',
       architecture: 'amd64',
+    };
+  }
+
+  /**
+   * A page of `size` images (the fakes use 2, so lists walk tokens); the token is the index of the next one, `stuck` makes it the same
+   * every time.
+   * @param {string} token @param {number} size @param {boolean} [stuck]
+   */
+  page(token, size, stuck = false) {
+    this.pageTokens.push(token);
+    const digests = Array.from(this.images.keys());
+    const end = (token === '' ? 0 : Number(token)) + size;
+    return {
+      images: digests.slice(end - size, end).map((digest) => this.wire(digest)),
+      nextPageToken: stuck ? 'same' : end < digests.length ? String(end) : '',
     };
   }
 

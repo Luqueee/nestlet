@@ -93,7 +93,7 @@ async fn list(channel: &Channel) -> ListWorkspacesResponse {
     rpc(
         channel,
         "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
-        ListWorkspacesRequest {},
+        ListWorkspacesRequest::default(),
     )
     .await
 }

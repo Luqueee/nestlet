@@ -3585,6 +3585,66 @@ fn prune_frees_the_build_cache_unless_a_build_holds_it() {
 }
 
 /// A running machine that booted the local image `app`, and that image's digest.
+#[tokio::test]
+async fn list_images_walks_pages_by_digest_even_when_a_returned_image_is_removed() {
+    let f = fixture(&[], 1);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let mut digests = Vec::new();
+    for i in 0..5 {
+        let (bytes, digest) = crate::images::tests::archive(
+            &[crate::images::tests::rootfs()],
+            &format!("2024-01-02T03:04:0{i}Z"),
+        );
+        let file = f._dir.path().join(format!("{i}.tar"));
+        fs::write(&file, bytes).unwrap();
+        catalog.load(&file, Some(&format!("t{i}"))).unwrap();
+        digests.push(digest);
+    }
+    digests.sort();
+    let page = |size: i32, token: &str| {
+        let request = wire::ListImagesRequest {
+            page_size: size,
+            page_token: token.into(),
+        };
+        let service = &f.service;
+        async move { service.list_images(Request::new(request)).await }
+    };
+    let digests_of = |reply: &wire::ListImagesResponse| {
+        reply
+            .images
+            .iter()
+            .map(|i| i.digest.clone())
+            .collect::<Vec<_>>()
+    };
+    // Nothing asked: everything, one page.
+    let all = page(0, "").await.unwrap().into_inner();
+    assert_eq!(
+        (digests_of(&all), all.next_page_token.as_str()),
+        (digests.clone(), "")
+    );
+
+    let first = page(2, "").await.unwrap().into_inner();
+    assert_eq!(digests_of(&first), digests[..2]);
+    // The image the token names is removed before the next page.
+    catalog.remove(&digests[1]).unwrap();
+    let second = page(2, &first.next_page_token).await.unwrap().into_inner();
+    assert_eq!(digests_of(&second), digests[2..4]);
+    let third = page(2, &second.next_page_token).await.unwrap().into_inner();
+    assert_eq!(
+        (digests_of(&third), third.next_page_token.as_str()),
+        (digests[4..].to_vec(), "")
+    );
+
+    for token in ["garbage", "v1.workspaces.6b"] {
+        let error = page(2, token).await.unwrap_err();
+        assert_eq!(error.code(), tonic::Code::InvalidArgument, "{token}");
+    }
+    assert_eq!(
+        page(-1, "").await.unwrap_err().code(),
+        tonic::Code::InvalidArgument
+    );
+}
+
 async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
     let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
     let (bytes, digest) = crate::images::tests::archive(

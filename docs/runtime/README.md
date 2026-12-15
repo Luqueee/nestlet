@@ -218,7 +218,7 @@ An initial terminal size enables a real guest PTY. Terminal output is then combi
 
 `AttachWorkspace` is disconnected by default. An explicit network opt-in (`nestlet run --network`) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
 
-`ListWorkspaces` returns a snapshot of the workspace IDs, image IDs and states on this host. It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
+`ListWorkspaces` returns a snapshot of the workspace IDs, image IDs and states on this host, in ID order, one page at a time (`page_size` 0 selects 100, at most 1000; follow `next_page_token` until it is empty). It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
 
 For the opt-in foreground smoke, build a matching static `nestlet-agent` using the [control fixture build instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md) and supply it with the original fixture and matching static OCI helper:
 

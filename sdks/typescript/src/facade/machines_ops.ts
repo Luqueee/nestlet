@@ -503,7 +503,18 @@ export function machineOperations(
     async listImages(): Promise<readonly Image[]> {
       const request = {  };
       await gate("listImages", "images");
-      return mapped("listImages", async () => Object.freeze((await (await t.machines()).call(MachinesService.method.listImages, request, t.signal, 5000)).images.map(toImage)));
+      return mapped("listImages", async () => {
+  const items: Image[] = [];
+  const seen = new Set<string>();
+  for (let pageToken = ''; ; ) {
+    const reply = await (await t.machines()).call(MachinesService.method.listImages, { ...request, pageToken }, t.signal, 5000);
+    items.push(...reply.images.map(toImage));
+    pageToken = reply.nextPageToken;
+    if (pageToken === '') return Object.freeze(items);
+    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');
+    seen.add(pageToken);
+  }
+});
     },
     /** Returns an image with its layers and config. */
     async inspectImage(image: Image | string): Promise<ImageDetail> {

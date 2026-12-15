@@ -65,7 +65,11 @@ type MethodOptions struct {
 	OnHandle string `protobuf:"bytes,14,opt,name=on_handle,json=onHandle,proto3" json:"on_handle,omitempty"`
 	// The SDK asks once and keeps the reply, which is what `negotiate()` returns; a failure is not
 	// kept. The reply's model is the capabilities.
-	Memoize       bool `protobuf:"varint,15,opt,name=memoize,proto3" json:"memoize,omitempty"`
+	Memoize bool `protobuf:"varint,15,opt,name=memoize,proto3" json:"memoize,omitempty"`
+	// With `unwrap`: the reply is one page. The SDK asks again with the reply's `next_page_token` as
+	// `page_token` until the token is empty and returns every page's list as one; a host that sends
+	// a token it sent before fails the call as an invalid reply.
+	Paginate      bool `protobuf:"varint,16,opt,name=paginate,proto3" json:"paginate,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -201,6 +205,13 @@ func (x *MethodOptions) GetOnHandle() string {
 func (x *MethodOptions) GetMemoize() bool {
 	if x != nil {
 		return x.Memoize
+	}
+	return false
+}
+
+func (x *MethodOptions) GetPaginate() bool {
+	if x != nil {
+		return x.Paginate
 	}
 	return false
 }
@@ -629,7 +640,7 @@ var File_nestlet_method_proto protoreflect.FileDescriptor
 
 const file_nestlet_method_proto_rawDesc = "" +
 	"\n" +
-	"\x14nestlet/method.proto\x12\anestlet\x1a google/protobuf/descriptor.proto\"\xd6\x03\n" +
+	"\x14nestlet/method.proto\x12\anestlet\x1a google/protobuf/descriptor.proto\"\xf2\x03\n" +
 	"\rMethodOptions\x12\x1c\n" +
 	"\toperation\x18\x01 \x01(\tR\toperation\x12\x1e\n" +
 	"\n" +
@@ -648,7 +659,8 @@ const file_nestlet_method_proto_rawDesc = "" +
 	"\x05bound\x18\f \x01(\v2\x0e.nestlet.BoundR\x05bound\x12)\n" +
 	"\astreams\x18\r \x03(\v2\x0f.nestlet.StreamR\astreams\x12\x1b\n" +
 	"\ton_handle\x18\x0e \x01(\tR\bonHandle\x12\x18\n" +
-	"\amemoize\x18\x0f \x01(\bR\amemoize\"\x8b\x02\n" +
+	"\amemoize\x18\x0f \x01(\bR\amemoize\x12\x1a\n" +
+	"\bpaginate\x18\x10 \x01(\bR\bpaginate\"\x8b\x02\n" +
 	"\x06Stream\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
 	"\x03via\x18\x02 \x01(\tR\x03via\x12\x16\n" +

@@ -126,7 +126,7 @@ service MachinesService {
   }
   // Lists the images in the host's catalog.
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse) {
-    option (nestlet.method) = { operation: "images.list" requires: "images" client: "listImages" unwrap: "images" };
+    option (nestlet.method) = { operation: "images.list" requires: "images" client: "listImages" unwrap: "images" paginate: true reasons: "INVALID_ARGUMENT" };
   }
   // Returns an image with its layers and config.
   rpc InspectImage(InspectImageRequest) returns (InspectImageResponse) {

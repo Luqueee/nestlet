@@ -750,21 +750,31 @@ func (c *Client) ListImages(ctx context.Context) ([]Image, error) {
 	if _, err := c.gate(ctx, "listImages", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
-	defer cancel()
-	reply, err := c.wire.ListImages(callCtx, req)
-	if err := failure(ctx, "listImages", err); err != nil {
-		return nil, err
-	}
-	items := make([]Image, 0, len(reply.GetImages()))
-	for _, entry := range reply.GetImages() {
-		converted, err := imageFromWire(entry)
-		if err != nil {
+	items := make([]Image, 0)
+	seen := map[string]struct{}{}
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+		reply, err := c.wire.ListImages(callCtx, req)
+		cancel()
+		if err := failure(ctx, "listImages", err); err != nil {
 			return nil, err
 		}
-		items = append(items, *converted)
+		for _, entry := range reply.GetImages() {
+			converted, err := imageFromWire(entry)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, *converted)
+		}
+		req.PageToken = reply.GetNextPageToken()
+		if req.PageToken == "" {
+			return items, nil
+		}
+		if _, repeated := seen[req.PageToken]; repeated {
+			return nil, invalidReply("page token")
+		}
+		seen[req.PageToken] = struct{}{}
 	}
-	return items, nil
 }
 
 // Returns an image with its layers and config.

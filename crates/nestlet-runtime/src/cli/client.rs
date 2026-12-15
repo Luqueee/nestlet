@@ -35,11 +35,28 @@ impl Client {
     }
 
     pub(super) async fn list(&mut self) -> Result<wire::ListWorkspacesResponse, Box<Status>> {
-        self.unary(
-            "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
-            wire::ListWorkspacesRequest {},
-        )
-        .await
+        let mut all = wire::ListWorkspacesResponse::default();
+        let mut seen = std::collections::HashSet::new();
+        let mut page_token = String::new();
+        loop {
+            let page: wire::ListWorkspacesResponse = self
+                .unary(
+                    "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
+                    wire::ListWorkspacesRequest {
+                        page_size: 0,
+                        page_token: std::mem::take(&mut page_token),
+                    },
+                )
+                .await?;
+            all.workspaces.extend(page.workspaces);
+            if page.next_page_token.is_empty() {
+                return Ok(all);
+            }
+            if !seen.insert(page.next_page_token.clone()) {
+                return Err(Box::new(Status::internal("host repeated a page token")));
+            }
+            page_token = page.next_page_token;
+        }
     }
 
     pub(super) async fn inspect(

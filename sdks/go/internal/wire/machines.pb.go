@@ -26,7 +26,7 @@ var File_machines_proto protoreflect.FileDescriptor
 const file_machines_proto_rawDesc = "" +
 	"\n" +
 	"\x0emachines.proto\x12\x13nestlet.machines.v1\x1a\x14nestlet/method.proto\x1a\vbuild.proto\x1a\x12capabilities.proto\x1a\n" +
-	"exec.proto\x1a\vfiles.proto\x1a\vimage.proto\x1a\rmachine.proto\x1a\x0esnapshot.proto\x1a\x11system_disk.proto\x1a\fvolume.proto2\xd74\n" +
+	"exec.proto\x1a\vfiles.proto\x1a\vimage.proto\x1a\rmachine.proto\x1a\x0esnapshot.proto\x1a\x11system_disk.proto\x1a\fvolume.proto2\xec4\n" +
 	"\x0fMachinesService\x12\x91\x01\n" +
 	"\x15NegotiateCapabilities\x121.nestlet.machines.v1.NegotiateCapabilitiesRequest\x1a2.nestlet.machines.v1.NegotiateCapabilitiesResponse\"\x11\x9a\xb5\x18\r\n" +
 	"\tnegotiatex\x01\x12\x8b\x01\n" +
@@ -112,11 +112,11 @@ const file_machines_proto_rawDesc = "" +
 	"\tloadImage\x12\farchive_file\"\x06images*\x0fmaxArchiveBytes:\x94\x01Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection.B\x10LoadImageOptionsH\x01R\tloadImage(\x01\x12\xcf\x02\n" +
 	"\tSaveImage\x12%.nestlet.machines.v1.SaveImageRequest\x1a&.nestlet.machines.v1.SaveImageResponse\"\xf0\x01\x9a\xb5\x18\xeb\x01\n" +
 	"\vimages.save\x1a\x06images:\x04\b\xc0\xeemj\xcd\x01\n" +
-	"\tsaveImage\x12\bnew_file\"\x06images:\x92\x01Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file.B\fImageOptionsH\x01R\tsaveImage0\x01\x12\x8c\x01\n" +
+	"\tsaveImage\x12\bnew_file\"\x06images:\x92\x01Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file.B\fImageOptionsH\x01R\tsaveImage0\x01\x12\xa1\x01\n" +
 	"\n" +
-	"ListImages\x12&.nestlet.machines.v1.ListImagesRequest\x1a'.nestlet.machines.v1.ListImagesResponse\"-\x9a\xb5\x18)\n" +
-	"\vimages.list\x1a\x06images*\n" +
-	"listImagesJ\x06images\x12\x9f\x01\n" +
+	"ListImages\x12&.nestlet.machines.v1.ListImagesRequest\x1a'.nestlet.machines.v1.ListImagesResponse\"B\x9a\xb5\x18>\n" +
+	"\vimages.list\x1a\x06images\"\x10INVALID_ARGUMENT*\n" +
+	"listImagesJ\x06images\x80\x01\x01\x12\x9f\x01\n" +
 	"\fInspectImage\x12(.nestlet.machines.v1.InspectImageRequest\x1a).nestlet.machines.v1.InspectImageResponse\":\x9a\xb5\x186\n" +
 	"\x0eimages.inspect\x1a\x06images*\finspectImage2\x0e\n" +
 	"\x05image\x12\x05image\x12\x93\x01\n" +

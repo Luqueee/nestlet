@@ -23,6 +23,7 @@ execFileSync(
     '--es_opt=target=ts,import_extension=none',
     ...files,
     // The `google.rpc` details of a failed call.
+    'google/api/field_info.proto',
     'google/rpc/status.proto',
     'google/rpc/error_details.proto',
     'nestlet/method.proto',

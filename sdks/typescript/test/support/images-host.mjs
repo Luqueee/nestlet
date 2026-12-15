@@ -22,7 +22,7 @@ export { archive, hostId, magic, maxArchiveBytes } from './images-catalog.mjs';
 const method = methods;
 /** @typedef {MessageShape<typeof method.loadImage.input>} Chunk */
 /** @typedef {{ loads: { tag?: string, parts: string[], chunks: Buffer[] }[], state: { cancelled: number, savedChunks: number } }} Record */
-/** @typedef {{ onLoadChunk?: (count: number) => void, saveFault?: number, holdSave?: Promise<void> }} Hooks */
+/** @typedef {{ onLoadChunk?: (count: number) => void, saveFault?: number, holdSave?: Promise<void>, pageSize?: number, stuckToken?: boolean }} Hooks */
 
 /**
  * @param {{ name: string, input: DescMessage, output: DescMessage }} m
@@ -130,12 +130,12 @@ function saveImage(catalog, hooks, record) {
   };
 }
 
-/** @param {Catalog} catalog */
-function unaryHandlers(catalog) {
+/** @param {Catalog} catalog @param {Hooks} hooks */
+function unaryHandlers(catalog, hooks) {
   return {
-    ListImages: unary(method.listImages, () => ({
-      images: Array.from(catalog.images.keys(), (digest) => catalog.wire(digest)),
-    })),
+    ListImages: unary(method.listImages, (r) =>
+      catalog.page(r.pageToken, hooks.pageSize ?? 2, hooks.stuckToken),
+    ),
     InspectImage: unary(method.inspectImage, (ref) => ({
       image: catalog.wire(catalog.resolve(ref)),
       layers: [layer],
@@ -179,7 +179,7 @@ export function imageCatalog(hooks = {}) {
       implementations: {
         LoadImage: loadImage(catalog, hooks, record),
         SaveImage: saveImage(catalog, hooks, record),
-        ...unaryHandlers(catalog),
+        ...unaryHandlers(catalog, hooks),
       },
     },
   };
