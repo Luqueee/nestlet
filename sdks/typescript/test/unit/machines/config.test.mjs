@@ -42,6 +42,72 @@ await test('writes the system section in host config form', async () => {
   }
 });
 
+await test('writes the lease, capacity and limit options only when given', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'nestlet-limits-'));
+  try {
+    const bare = await writeConfig(baseHost, await mkdtemp(join(directory, 'a-')));
+    for (const key of ['lease_ms', 'max_records', 'max_active'])
+      assert.ok(!(key in JSON.parse(await readFile(bare.config, 'utf8'))), key);
+    const system = {
+      store: '/store',
+      firmware: { code: '/code.fd', varsTemplate: '/vars.fd' },
+      bridges: ['br0'],
+      defaultBridge: 'br0',
+      nat: true,
+      maxVolumeBytes: 10,
+      volumeQuotaBytes: 20,
+      maxArchiveBytes: 30,
+    };
+    const full = await writeConfig(
+      { ...baseHost, leaseMs: 5000, maxRecords: 8, maxActive: 2, system },
+      await mkdtemp(join(directory, 'b-')),
+    );
+    assert.partialDeepStrictEqual(
+      /** @type {unknown} */ (JSON.parse(await readFile(full.config, 'utf8'))),
+      {
+        lease_ms: 5000,
+        max_records: 8,
+        max_active: 2,
+        system: {
+          store: '/store',
+          firmware: { code: '/code.fd', vars_template: '/vars.fd' },
+          bridges: ['br0'],
+          default_bridge: 'br0',
+          nat: true,
+          max_volume_bytes: 10,
+          volume_quota_bytes: 20,
+          max_archive_bytes: 30,
+        },
+      },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+await test('rejects malformed lease, capacity and limit options', async () => {
+  const linux = { platform: 'linux', arch: 'x64', kvm: '/dev/null' };
+  const system = { store: '/store', firmware: { code: '/c', varsTemplate: '/v' } };
+  const invalid = /Invalid Nestlet host configuration/;
+  const bad = [
+    { leaseMs: 0 },
+    { maxRecords: 1.5 },
+    { maxActive: -1 },
+    { system: { ...system, defaultBridge: 'br0' } },
+    { system: { ...system, bridges: ['br1'], defaultBridge: 'br0' } },
+    { system: { ...system, nat: 'yes' } },
+    { system: { ...system, maxVolumeBytes: 0 } },
+    { system: { ...system, volumeQuotaBytes: 1.5 } },
+    { system: { ...system, maxArchiveBytes: Number.MAX_SAFE_INTEGER + 1 } },
+  ];
+  for (const extra of bad)
+    await assert.rejects(
+      validate({ ...baseHost, ...extra }, linux),
+      invalid,
+      JSON.stringify(extra),
+    );
+});
+
 await test('maps registry policies to snake_case and validates them', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-registries-'));
   try {

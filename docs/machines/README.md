@@ -42,7 +42,7 @@ Prerequisites this repository cannot provide (supply them yourself; the tests ne
 
 ### Host configuration
 
-The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. Note that `images` must be a non-empty map of existing absolute directories and `lease_ms`, `max_records` and `max_active` are required (no defaults in `Config`), even on a host that serves only machines.
+The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. Note that `images` must be a non-empty map of existing absolute directories, even on a host that serves only machines (leaving it out reports the same catalog error). `lease_ms`, `max_records` and `max_active` are optional and default to 3000, 128 and 16; explicit values keep their ranges (1,000-300,000, 1-1,024 and 1-64 no greater than `max_records`).
 
 ```json
 {
@@ -52,7 +52,6 @@ The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`den
               "cache_dir": "/var/lib/nestlet/cache" },
   "backend": { "kind": "qemu" },
   "images": { "unused": "/opt/nestlet/oci/placeholder" },
-  "lease_ms": 3000, "max_records": 128, "max_active": 16,
   "system": {
     "store": "/var/lib/nestlet/store",
     "firmware": { "code": "/usr/share/OVMF/OVMF_CODE.fd", "vars_template": "/usr/share/OVMF/OVMF_VARS.fd" },
@@ -126,7 +125,6 @@ client, err := nestlet.Launch(ctx, nestlet.HostConfig{
 		"firmware": map[string]string{"code": "/usr/share/OVMF/OVMF_CODE.fd", "vars_template": "/usr/share/OVMF/OVMF_VARS.fd"},
 		"bridges":  []string{"br0"},
 	},
-	LeaseMs: 3000, MaxRecords: 128, MaxActive: 16,
 })
 ```
 
@@ -147,8 +145,8 @@ const client = createNestletClient({
 
 Differences to know:
 
-- **Go** passes `System` through as given, so any key of the table works (`nat`, `default_bridge`, volume limits). `host.go` says `LeaseMs`, `MaxRecords` and `MaxActive` "default to the host's own when zero", but the host has no defaults for them or for `images` (`Config`): set all three and a non-empty `Images`. This is a discrepancy to settle (see the questions at the end).
-- **TypeScript** writes a fixed `lease_ms: 3000`, `max_records: 128`, `max_active: 16` and maps only `store`, `firmware`, `bridges`, `maxMachines`, `build` and `registries` (`src/host/startup.ts`). A private TypeScript host therefore has no NAT, no default bridge and the default volume and archive limits; `Network.nat()` and `Network.bridge()` without a name fail there. Use an operator-run host for those.
+- **Go** passes `System` through as given, so any key of the table works (`nat`, `default_bridge`, volume limits). `LeaseMs`, `MaxRecords` and `MaxActive` are sent only when non-zero; the host then defaults them to 3000, 128 and 16. `Images` must still name at least one catalog.
+- **TypeScript** maps `store`, `firmware`, `bridges`, `defaultBridge` (must be in `bridges`), `nat`, `maxMachines`, `maxVolumeBytes`, `volumeQuotaBytes`, `maxArchiveBytes`, `build` and `registries` under `host.system`, and `leaseMs`, `maxRecords` and `maxActive` under `host`. Absent options are not written, so the host defaults apply (`src/host/startup.ts`).
 - Both launchers use a directory under `TMPDIR`; keep the path short (Unix socket paths are limited to about 100 bytes).
 
 ## Ownership
@@ -353,13 +351,11 @@ fmt.Printf("%s %s\n", result.Stdout, machine.IP())
 
 1. Who still uses `acquire`, `CreateWorkspace` or `nestlet run`, and which of them need the forwarded port, stdin, PTY, `env` or `user`? The answer decides whether leases are deprecated or just kept.
 2. Is there a supported way to publish the first system disk (`import_base` has no CLI or RPC)?
-3. Should the Go launcher default `lease_ms`, `max_records`, `max_active` and `images` as `host.go` says, or should its comment change? Today the host requires them.
-4. Should the TypeScript launcher expose `default_bridge`, `nat`, the volume and archive limits and the lease values?
-5. Should the machine service authenticate the socket peer and bind handles to the owner, as `design.md` states, or is the `0600` socket the intended boundary?
-6. What should happen to machines and QEMU children when the host itself is killed? Should it handle `SIGTERM` and destroy machines?
-7. Does anything outside this repository call the pre-rename gRPC paths?
-8. Is `@nestlet/client` the final package name, and is the Go module path public and tagged?
-9. Should a stage (`publish_stage`, `stage`) and disk removal be reachable through the API?
+3. Should the machine service authenticate the socket peer and bind handles to the owner, as `design.md` states, or is the `0600` socket the intended boundary?
+4. What should happen to machines and QEMU children when the host itself is killed? Should it handle `SIGTERM` and destroy machines?
+5. Does anything outside this repository call the pre-rename gRPC paths?
+6. Is `@nestlet/client` the final package name, and is the Go module path public and tagged?
+7. Should a stage (`publish_stage`, `stage`) and disk removal be reachable through the API?
 
 ## Where this was checked
 

@@ -35,11 +35,13 @@ type HostConfig struct {
 	Executable string `json:"-"`
 	Assets     HostAssets
 	Backend    HostBackend
-	// Images maps the id of each image layout the host may serve to its directory.
+	// Images maps the id of each image layout the host may serve to its directory; the host
+	// refuses a configuration that names none.
 	Images map[string]string
 	// System is the section that makes the host serve machines; without it it serves none.
 	System map[string]any
-	// LeaseMs, MaxRecords and MaxActive default to the host's own when zero.
+	// LeaseMs, MaxRecords and MaxActive are sent only when non-zero; the host then defaults them
+	// to 3000 ms, 128 records and 16 active machines.
 	LeaseMs    uint32
 	MaxRecords uint32
 	MaxActive  uint32

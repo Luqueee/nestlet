@@ -48,6 +48,65 @@ fn backend_configuration_is_explicit_and_strict() {
 }
 
 #[test]
+fn lease_and_capacity_default_and_stay_range_checked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.json");
+    let image = dir.path().join("image");
+    fs::create_dir(&image).unwrap();
+    let base = serde_json::json!({
+        "socket": "/tmp/host.sock",
+        "assets": {
+            "kernel": "/kernel", "initramfs": "/initramfs",
+            "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
+        },
+        "backend": { "kind": "qemu" },
+        "images": { "image": image }
+    });
+    let load = |value: &serde_json::Value| {
+        fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+        Config::load(&path)
+    };
+    let config = load(&base).unwrap();
+    config.validate_host().unwrap();
+    assert_eq!(
+        (config.lease_ms, config.max_records, config.max_active),
+        (3000, 128, 16)
+    );
+    let mut explicit = base.clone();
+    explicit["lease_ms"] = serde_json::json!(5000);
+    explicit["max_records"] = serde_json::json!(8);
+    explicit["max_active"] = serde_json::json!(2);
+    let config = load(&explicit).unwrap();
+    assert_eq!(
+        (config.lease_ms, config.max_records, config.max_active),
+        (5000, 8, 2)
+    );
+    for (field, value) in [
+        ("lease_ms", 999),
+        ("lease_ms", 300_001),
+        ("max_records", 0),
+        ("max_records", 1_025),
+        ("max_active", 0),
+        ("max_active", 65),
+    ] {
+        let mut config = base.clone();
+        config[field] = serde_json::json!(value);
+        let error = load(&config).unwrap().validate_host().unwrap_err();
+        assert!(
+            error.to_string().contains("out of range"),
+            "{field} {error}"
+        );
+    }
+    let mut empty = base.clone();
+    empty.as_object_mut().unwrap().remove("images");
+    let error = load(&empty).unwrap().validate_host().unwrap_err();
+    assert!(
+        error.to_string().contains("catalog requires image IDs"),
+        "{error}"
+    );
+}
+
+#[test]
 fn the_system_section_is_optional_strict_and_qemu_only() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");

@@ -51,12 +51,11 @@ func startReal(ctx context.Context, limits map[string]float64) (*runningHost, er
 			Kernel: env("NESTLET_KERNEL"), Initramfs: env("NESTLET_INITRAMFS"), BootImage: env("NESTLET_BOOT_IMAGE"),
 			BlankDisk: env("NESTLET_BLANK_DISK"), CacheDir: env("NESTLET_CACHE_DIR"),
 		},
-		Backend:    nestlet.HostBackend{"kind": "qemu"},
-		Images:     map[string]string{"image": env("NESTLET_IMAGE_DIR")},
-		System:     system,
-		LeaseMs:    3000,
-		MaxRecords: 128,
-		MaxActive:  16,
+		Backend: nestlet.HostBackend{"kind": "qemu"},
+		Images:  map[string]string{"image": env("NESTLET_IMAGE_DIR")},
+		System:  system,
+		// The lease and capacity values are left to the host's defaults on purpose: this run is the
+		// end-to-end check that a launch with none of them starts.
 	})
 	if err != nil {
 		return nil, fmt.Errorf("starting nestlet-host: %w", err)
