@@ -10,24 +10,33 @@ export interface Image {
   readonly hostId: string;
   /** "sha256:<hex>" of the image manifest. */
   readonly digest: string;
+  /** Local tags that point at this image; empty for an untagged image. */
   readonly tags: readonly string[];
   /** Sum of the manifest's config and layer sizes. */
   readonly sizeBytes: bigint;
   /** Zero when the config records no creation time. */
   readonly createdAt: Date | undefined;
+  /** Operating system the image runs on, from its config. */
   readonly os: string;
+  /** CPU architecture the image runs on, from its config. */
   readonly architecture: string;
 }
 
+/** One layer of an image. */
 export interface ImageLayer {
+  /** Digest of the layer blob. */
   readonly digest: string;
+  /** Size of the layer blob, in bytes. */
   readonly sizeBytes: bigint;
+  /** Media type of the layer blob. */
   readonly mediaType: string;
 }
 
 /** An image with its layers and its config. */
 export interface ImageDetail {
+  /** The image this detail describes. */
   readonly image: Image;
+  /** The layers of the image, in manifest order. */
   readonly layers: readonly ImageLayer[];
   /** The image config as JSON; it is never executed. */
   readonly config: unknown;
@@ -35,6 +44,7 @@ export interface ImageDetail {
 
 /** What an image removal deleted. */
 export interface RemoveReport {
+  /** The image that was removed or untagged. */
   readonly image: Image;
   /** False when only a tag was removed. */
   readonly contentDeleted: boolean;
@@ -42,6 +52,8 @@ export interface RemoveReport {
 
 /** What an image prune deleted. */
 export interface PruneReport {
+  /** Digests of the images that were deleted. */
   readonly removedDigests: readonly string[];
+  /** Bytes the deletion freed on the host. */
   readonly reclaimedBytes: bigint;
 }

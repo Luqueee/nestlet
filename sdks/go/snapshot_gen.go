@@ -10,13 +10,18 @@ import (
 
 // A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
 type Snapshot struct {
-	Name            string `json:"name"`
+	// Name given by the caller; unique among live snapshots.
+	Name string `json:"name"`
+	// ID of the machine the snapshot was taken from.
 	SourceMachineID string `json:"sourceMachineId"`
 	// The sealed generation the source was started from, empty for a fork or a restore.
-	DiskID    string    `json:"diskId,omitempty"`
+	DiskID string `json:"diskId,omitempty"`
+	// When the snapshot was taken, milliseconds since the Unix epoch.
 	CreatedAt time.Time `json:"createdAt"`
-	Cpus      uint32    `json:"cpus"`
-	MemoryMiB uint32    `json:"memoryMiB"`
+	// Virtual CPUs of the source machine.
+	Cpus uint32 `json:"cpus"`
+	// Memory of the source machine, in MiB.
+	MemoryMiB uint32 `json:"memoryMiB"`
 	// What a restore must find unchanged on the host: backend, machine type, CPU, versions.
 	Compatibility map[string]string `json:"compatibility"`
 	// Always true: guest memory can contain credentials. The files are private to the host user.

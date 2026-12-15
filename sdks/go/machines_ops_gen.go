@@ -233,6 +233,7 @@ func (c *Client) OpenDisk(ctx context.Context, id string) (*SystemDisk, error) {
 	return systemDiskFromWire(reply)
 }
 
+// Returns a machine as the host last observed it.
 func (m *Machine) Refresh(ctx context.Context) error {
 	c := m.client
 	req := &wire.MachineRef{
@@ -500,6 +501,7 @@ func (m *Machine) Snapshot(ctx context.Context, name string, options *SnapshotOp
 	return m.client.Snapshot(ctx, m, name, options)
 }
 
+// Resolves a snapshot by name, optionally pinned to the id it was issued for.
 func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snapshot, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {
@@ -607,6 +609,7 @@ func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64
 	return volumeFromWire(reply)
 }
 
+// Resolves a volume by name, optionally pinned to the id it was issued for.
 func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, error) {
 	var volumeName, volumeID string
 	if volume != nil {
@@ -741,6 +744,7 @@ func (c *Client) SaveImage(ctx context.Context, image ImageRef, path string) err
 	return failure(ctx, "saveImage", err)
 }
 
+// Lists the images in the host's catalog.
 func (c *Client) ListImages(ctx context.Context) ([]Image, error) {
 	req := &wire.ListImagesRequest{}
 	if _, err := c.gate(ctx, "listImages", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
@@ -763,6 +767,7 @@ func (c *Client) ListImages(ctx context.Context) ([]Image, error) {
 	return items, nil
 }
 
+// Returns an image with its layers and config.
 func (c *Client) InspectImage(ctx context.Context, image ImageRef) (*ImageDetail, error) {
 	imageHost, imageReference, err := imageParts("image", image)
 	if err != nil {

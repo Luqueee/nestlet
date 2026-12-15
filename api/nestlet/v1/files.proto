@@ -3,7 +3,9 @@ package nestlet.machines.v1;
 
 import "nestlet/options.proto";
 
+// Reads one file from the guest of a running machine; the host answers with a stream of FileChunk.
 message ReadFileRequest {
+  // ID of the machine to read from.
   string machine_id = 1 [(nestlet.field) = {
     internal: "bound by the machine handle the operation is called on"
   }];
@@ -13,20 +15,30 @@ message ReadFileRequest {
   // Zero selects the host default; above the host's maximum is INVALID_ARGUMENT.
   uint64 max_bytes = 3 [(nestlet.field) = { from: "options.maxBytes" unit: "bytes" default_value: "host default" }];
 }
-message FileChunk { bytes data = 1; }
+// A part of a file's contents, in file order.
+message FileChunk {
+  // File bytes; the parts of a stream concatenate to the file.
+  bytes data = 1;
+}
+// First message of a file write: which file to write and with what permissions.
 message WriteFileHeader {
+  // ID of the machine to write to.
   string machine_id = 1 [(nestlet.field) = {
     internal: "bound by the machine handle the operation is called on"
   }];
+  // Absolute path in the guest, as in ReadFileRequest.path. An existing file is replaced.
   string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Permission bits; zero means 0644.
   uint32 mode = 3 [(nestlet.field) = { from: "options.mode" default_value: "0644" }];
 }
+// One message of a file write stream: the header first, then data parts in file order.
 message WriteFileChunk {
   oneof part {
+    // Must be the first message of the stream and appear only there.
     WriteFileHeader header = 1 [(nestlet.field) = {
       internal: "stream framing; the SDK builds the messages from its own arguments"
     }];
+    // File bytes; the host concatenates the data parts in order.
     bytes data = 2 [(nestlet.field) = {
       internal: "stream framing; the SDK builds the messages from its own arguments"
     }];
@@ -35,5 +47,6 @@ message WriteFileChunk {
 // What a file write stored.
 message WriteFileResult {
   option (nestlet.model) = { name: "FileWriteResult" };
+  // Number of bytes stored.
   uint64 size_bytes = 1 [(nestlet.field) = { repr: "number" }];
 }

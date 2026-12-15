@@ -3,6 +3,7 @@ package nestlet.machines.v1;
 
 import "nestlet/options.proto";
 
+// Creates a durable data volume of a fixed size on the host.
 message CreateVolumeRequest {
   // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
   string name = 1 [(nestlet.field) = {
@@ -13,13 +14,16 @@ message CreateVolumeRequest {
       reason: "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"
     }
   }];
+  // Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
   uint64 size_bytes = 2 [(nestlet.field) = {
     from: "sizeBytes"
     unit: "bytes"
     validate: { required: true min: 1 }
   }];
 }
+// Selects a volume by name, optionally pinned to the id the host issued for it.
 message VolumeRef {
+  // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
     from: "volume.name"
     validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
@@ -35,7 +39,9 @@ message VolumeRef {
 message Volume {
   option (nestlet.handle) = { kind: "volume" id_field: "id" name_field: "name" };
   option (nestlet.model) = { invalid: "volume" kind: "volume" };
+  // Unique name on the host, as given to CreateVolume.
   string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  // Capacity in bytes.
   uint64 size_bytes = 2 [(nestlet.field) = { validate: { required: true } }];
   // Some running machine currently owns the volume.
   bool mounted = 3;
@@ -45,6 +51,7 @@ message Volume {
 // A volume mounted in a machine at a guest path.
 message Mount {
   option (nestlet.model) = { name: "MachineMount" };
+  // Name of the volume to mount, in the format of VolumeRef.name.
   string volume = 1 [(nestlet.field) = {
     from: "volume.name"
     validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }

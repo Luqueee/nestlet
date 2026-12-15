@@ -26,10 +26,14 @@ const (
 type MachineState int32
 
 const (
+	// No state was reported.
 	MachineState_MACHINE_STATE_UNSPECIFIED MachineState = 0
-	MachineState_MACHINE_STATE_RUNNING     MachineState = 1
-	MachineState_MACHINE_STATE_STOPPED     MachineState = 2
-	MachineState_MACHINE_STATE_DESTROYED   MachineState = 3
+	// The machine is running.
+	MachineState_MACHINE_STATE_RUNNING MachineState = 1
+	// The machine was stopped and is not running.
+	MachineState_MACHINE_STATE_STOPPED MachineState = 2
+	// The machine and its resources were removed.
+	MachineState_MACHINE_STATE_DESTROYED MachineState = 3
 	// Cleanup could not be confirmed; resources stay held.
 	MachineState_MACHINE_STATE_CLEANUP_FAILED MachineState = 4
 )
@@ -79,6 +83,7 @@ func (MachineState) EnumDescriptor() ([]byte, []int) {
 	return file_machine_proto_rawDescGZIP(), []int{0}
 }
 
+// Boots a machine from a sealed system disk or from a local image.
 type StartRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
@@ -86,8 +91,10 @@ type StartRequest struct {
 	// Optional; unique among live machines. The host always assigns a distinct machine_id.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The sealed disk to boot, from `openDisk` or `seal`, or its id.
-	DiskId    string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
-	Cpus      uint32 `protobuf:"varint,4,opt,name=cpus,proto3" json:"cpus,omitempty"`
+	DiskId string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	// Virtual CPUs of the machine; defaults to 1.
+	Cpus uint32 `protobuf:"varint,4,opt,name=cpus,proto3" json:"cpus,omitempty"`
+	// Guest memory in MiB; defaults to 512.
 	MemoryMib uint32 `protobuf:"varint,5,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
 	// Absent means no network.
 	Network *BridgeNetwork `protobuf:"bytes,6,opt,name=network,proto3,oneof" json:"network,omitempty"`
@@ -218,6 +225,7 @@ func (x *StartRequest) GetNetworkTimeoutMs() uint32 {
 	return 0
 }
 
+// Selects a machine by the id the host assigned to it.
 type MachineRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The machine_id assigned by the host, never a name.
@@ -263,12 +271,17 @@ func (x *MachineRef) GetMachineId() string {
 	return ""
 }
 
+// A machine booted by the host: its identity and the last state the host reported for it.
 type Machine struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	Name      string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	DiskId    string                 `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
-	State     MachineState           `protobuf:"varint,4,opt,name=state,proto3,enum=nestlet.machines.v1.MachineState" json:"state,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identity the host assigned to the machine; never a name.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	// Name given when the machine was started; empty when none was.
+	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	// The system disk generation the machine booted from; empty for an image machine.
+	DiskId string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
+	// The last state the host reported.
+	State MachineState `protobuf:"varint,4,opt,name=state,proto3,enum=nestlet.machines.v1.MachineState" json:"state,omitempty"`
 	// MAC of the bridge attachment, empty without a network.
 	Mac string `protobuf:"bytes,5,opt,name=mac,proto3" json:"mac,omitempty"`
 	// Host diagnostic of a failed cleanup; never guest output.
@@ -378,9 +391,11 @@ func (x *Machine) GetNetwork() *NetworkStatus {
 	return nil
 }
 
+// Boots a stopped machine again.
 type RestartRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to restart.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Zero selects the host default.
 	StartTimeoutMs uint32 `protobuf:"varint,2,opt,name=start_timeout_ms,json=startTimeoutMs,proto3" json:"start_timeout_ms,omitempty"`
 	// 1-128 bytes. A repeat with the same input returns the first outcome without restarting
@@ -441,9 +456,11 @@ func (x *RestartRequest) GetRequestId() string {
 	return ""
 }
 
+// Runs one command in the guest of a running machine and waits for it to end.
 type ExecRequest struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// ID of the machine to run the command in.
+	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Literal arguments, no shell. Mutually exclusive with shell.
 	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
 	// Run through the guest's /bin/sh -c.
@@ -521,17 +538,22 @@ func (x *ExecRequest) GetMaxOutputBytes() uint32 {
 	return 0
 }
 
+// How a command ended and what it wrote.
 type ExecResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Outcome:
 	//
 	//	*ExecResult_Code
 	//	*ExecResult_Signal
-	Outcome         isExecResult_Outcome `protobuf_oneof:"outcome"`
-	Stdout          []byte               `protobuf:"bytes,3,opt,name=stdout,proto3" json:"stdout,omitempty"`
-	Stderr          []byte               `protobuf:"bytes,4,opt,name=stderr,proto3" json:"stderr,omitempty"`
-	StdoutTruncated bool                 `protobuf:"varint,5,opt,name=stdout_truncated,json=stdoutTruncated,proto3" json:"stdout_truncated,omitempty"`
-	StderrTruncated bool                 `protobuf:"varint,6,opt,name=stderr_truncated,json=stderrTruncated,proto3" json:"stderr_truncated,omitempty"`
+	Outcome isExecResult_Outcome `protobuf_oneof:"outcome"`
+	// Standard output, up to the request's per-stream cap.
+	Stdout []byte `protobuf:"bytes,3,opt,name=stdout,proto3" json:"stdout,omitempty"`
+	// Standard error, up to the request's per-stream cap.
+	Stderr []byte `protobuf:"bytes,4,opt,name=stderr,proto3" json:"stderr,omitempty"`
+	// True when standard output went over the cap and the excess was dropped.
+	StdoutTruncated bool `protobuf:"varint,5,opt,name=stdout_truncated,json=stdoutTruncated,proto3" json:"stdout_truncated,omitempty"`
+	// True when standard error went over the cap and the excess was dropped.
+	StderrTruncated bool `protobuf:"varint,6,opt,name=stderr_truncated,json=stderrTruncated,proto3" json:"stderr_truncated,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -624,10 +646,12 @@ type isExecResult_Outcome interface {
 }
 
 type ExecResult_Code struct {
+	// Exit status, set when the process exited by itself.
 	Code int32 `protobuf:"varint,1,opt,name=code,proto3,oneof"`
 }
 
 type ExecResult_Signal struct {
+	// Number of the signal that ended the process, set when a signal did.
 	Signal int32 `protobuf:"varint,2,opt,name=signal,proto3,oneof"`
 }
 
@@ -635,6 +659,7 @@ func (*ExecResult_Code) isExecResult_Outcome() {}
 
 func (*ExecResult_Signal) isExecResult_Outcome() {}
 
+// Creates a running copy of a running machine from a live capture of its disk.
 type ForkRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.

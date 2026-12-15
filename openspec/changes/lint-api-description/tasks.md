@@ -7,15 +7,15 @@
 
 ## 2. buf
 
-- [ ] 2.1 Add `buf.yaml`, a pinned install in `scripts/ci-tools.sh`, and `buf format` and `buf lint`; resolve or justify every finding; verify locally and in CI.
-- [ ] 2.2 Decide the package-versus-directory question; apply it or record the disabled rule with its reason.
-- [ ] 2.3 Add `buf breaking` against the merge base in CI; verify that a removed field fails and an added field passes.
+- [x] 2.1 Add `buf.yaml`, a pinned install in `scripts/ci-tools.sh`, and `buf format` and `buf lint`; resolve or justify every finding; verify locally and in CI.
+- [x] 2.2 Decide the package-versus-directory question; apply it or record the disabled rule with its reason.
+- [x] 2.3 Add `buf breaking` against the merge base in CI; verify that a removed field fails and an added field passes.
 
 ## 3. api-linter
 
-- [ ] 3.1 Add `api-linter.yaml` with the classification of the design, installed by the same script; write the missing comments for `192/has-comments`; verify that the only findings left are the naming rules covered by 4.4 and that each disabled rule has a reason.
-- [ ] 3.2 Add a check that rejects a disabled rule or exception without a reason; verify with a fixture.
-- [ ] 3.3 Add the lint job to CI and document how to run both tools locally.
+- [x] 3.1 Add `api-linter.yaml` with the classification of the design, installed by the same script; write the missing comments for `192/has-comments`; verify that the only findings left are the naming rules covered by 4.4 and that each disabled rule has a reason.
+- [x] 3.2 Add a check that rejects a disabled rule or exception without a reason; verify with a fixture.
+- [x] 3.3 Add the lint job to CI and document how to run both tools locally.
 
 ## 4. Wire decisions
 

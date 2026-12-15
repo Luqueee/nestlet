@@ -422,6 +422,7 @@ export function machineOperations(
       await gate("snapshot", "memoryCheckpoint");
       return replayed("snapshot", async () => toSnapshot(await (await t.machines()).call(Machines.method.snapshot, request, t.signal, Math.max(300000, request.timeoutMs + 30000))));
     },
+    /** Resolves a snapshot by name, optionally pinned to the id it was issued for. */
     async openSnapshot(snapshot: Snapshot | string): Promise<Snapshot> {
       const snapshotValue = reference("name", "snapshot", snapshot, undefined);
       const request = { name: snapshotValue.name, id: snapshotValue.id };
@@ -455,6 +456,7 @@ export function machineOperations(
       await gate("createVolume", "volumes");
       return mapped("createVolume", async () => toVolume(await (await t.machines()).call(Machines.method.createVolume, request, t.signal, 60000)));
     },
+    /** Resolves a volume by name, optionally pinned to the id it was issued for. */
     async openVolume(volume: Volume | string): Promise<Volume> {
       const volumeValue = reference("name", "volume", volume, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/);
       const request = { name: volumeValue.name, id: volumeValue.id };
@@ -495,11 +497,13 @@ export function machineOperations(
       const request = { hostId: imageValue.hostId, reference: imageValue.reference };
       await mapped("saveImage", async () => writeNew(pathValue, archiveData((await t.machines()).download(Machines.method.saveImage, request, signal, 1800000))));
     },
+    /** Lists the images in the host's catalog. */
     async listImages(): Promise<readonly Image[]> {
       const request = {  };
       await gate("listImages", "images");
       return mapped("listImages", async () => Object.freeze((await (await t.machines()).call(Machines.method.listImages, request, t.signal, 5000)).images.map(toImage)));
     },
+    /** Returns an image with its layers and config. */
     async inspectImage(image: Image | string): Promise<ImageDetail> {
       const imageValue = imageTarget("image", image);
       const request = { hostId: imageValue.hostId, reference: imageValue.reference };
@@ -587,6 +591,7 @@ export function machineCalls(
   };
   let destroyPending: Promise<void> | undefined;
   return {
+    /** Returns a machine as the host last observed it. */
     async refresh(): Promise<void> {
       const request = { machineId: id };
       done(await mapped("inspect", async () => toMachineReply(await (await t.machines()).call(Machines.method.inspect, request, t.signal, 5000), id)));

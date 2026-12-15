@@ -1,0 +1,129 @@
+# api-linter 2.4.1 configuration for the API description under api/ (see api/README.md).
+#
+# Every entry below disables rules and MUST carry a comment above it with the reason; the
+# check scripts/check-api-reasons.sh rejects an entry without one. Entries named `pending task
+# 4.x` are fixes that change the wire or the names and are decided one at a time by that task of
+# openspec/changes/lint-api-description/tasks.md; the entry is deleted when the task lands.
+# api-linter can only scope a rule per file here: a new finding of such a rule in a listed file
+# stays hidden until the entry is deleted. Paths are relative to the proto roots `api` and
+# `api/nestlet/v1` (so the domain files are named without a directory).
+---
+# Nestlet declares no HTTP mapping: the API is gRPC only, so AIP-127 does not apply.
+- disabled_rules:
+    - core::0127::http-annotation
+
+# `nestlet.field` (api/nestlet/options.proto) already states per field what is required,
+# validated or internal, and the SDK generators read it; `google.api.field_behavior` would
+# repeat that in a second vocabulary.
+- disabled_rules:
+    - core::0203::field-behavior-required
+
+# No Java consumer: the Java file options (java_package and the rest) would be dead text.
+- disabled_rules:
+    - core::0191::java-package
+    - core::0191::java-outer-classname
+    - core::0191::java-multiple-files
+
+# api/nestlet/method.proto and options.proto define the annotation vocabulary (extensions and
+# their option messages), not a resource API: they are in package `nestlet` with no version,
+# hold no resources, and their members are named for what they configure (`excluded_by`,
+# `from`, `base_ms`, `uint64` bounds), not for AIP naming and typing rules.
+- included_paths:
+    - nestlet/*.proto
+  disabled_rules:
+    - core::0122::name-suffix
+    - core::0123::resource-annotation
+    - core::0140::prepositions
+    - core::0140::reserved-words
+    - core::0141::forbidden-types
+    - core::0142::time-field-type
+    - core::0215::versioned-packages
+
+# A `google.api.field_behavior = OUTPUT_ONLY` annotation on the `state` of a reply message needs
+# the vendored google/api/field_behavior.proto and, in the Go SDK, a new module dependency, only
+# to repeat what a reply message is. These fields are in reply messages and never sent by a
+# caller; revisit if a request ever carries a state.
+- included_paths:
+    - machine.proto
+    - network.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0216::state-field-output-only
+
+# pending task 4.1: integer `*_unix_ms` timestamps versus google.protobuf.Timestamp.
+- included_paths:
+    - build.proto
+    - capabilities.proto
+    - image.proto
+    - machine.proto
+    - network.proto
+    - snapshot.proto
+    - system_disk.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0142::time-field-type
+
+# pending task 4.2: unsigned versus signed integers (`uint32` and `uint64` on the wire).
+- included_paths:
+    - build.proto
+    - capabilities.proto
+    - files.proto
+    - image.proto
+    - machine.proto
+    - network.proto
+    - snapshot.proto
+    - system_disk.proto
+    - volume.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0141::forbidden-types
+
+# pending task 4.3: the format of `request_id`.
+- included_paths:
+    - machine.proto
+    - snapshot.proto
+    - system_disk.proto
+  disabled_rules:
+    - core::0155::request-id-format
+
+# pending task 4.3: pagination of the two list calls.
+- included_paths:
+    - image.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0158::request-page-size-field
+    - core::0158::request-page-token-field
+    - core::0158::response-next-page-token-field
+
+# pending task 4.4: resource-oriented names of services, methods, requests and responses.
+- included_paths:
+    - machines.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0131::synonyms
+    - core::0136::request-message-name
+    - core::0136::response-message-name
+    - core::0136::verb-noun
+    - core::0144::request-message-name
+    - core::0162::commit-request-message-name
+    - core::0162::commit-response-message-name
+
+# pending task 4.4: the shape of CreateVolumeRequest follows the standard create method.
+- included_paths:
+    - volume.proto
+  disabled_rules:
+    - core::0133::request-id-field
+    - core::0133::request-parent-required
+    - core::0133::request-resource-field
+    - core::0133::request-unknown-fields
+
+# pending task 4.4: resource annotations and the nesting and name of MachineState, which come
+# with the resource model of the renamed methods.
+- included_paths:
+    - build.proto
+    - machine.proto
+    - snapshot.proto
+    - volume.proto
+  disabled_rules:
+    - core::0123::resource-annotation
+    - core::0216::nesting

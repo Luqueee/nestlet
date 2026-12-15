@@ -6,13 +6,15 @@ import (
 	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
 )
 
+// The image a build produced and how the build went.
 type BuiltImage struct {
 	Image
 	// The network mode applied: "none" or the approved network's name.
 	Network string `json:"network"`
 	// How many steps the build reused from its cache.
 	CachedSteps uint32 `json:"cachedSteps"`
-	TotalSteps  uint32 `json:"totalSteps"`
+	// How many steps the build ran or reused, cached ones included.
+	TotalSteps uint32 `json:"totalSteps"`
 }
 
 func builtImageFromWire(v *wire.BuildResult) (*BuiltImage, error) {

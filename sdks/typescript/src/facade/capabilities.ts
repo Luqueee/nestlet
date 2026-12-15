@@ -2,7 +2,9 @@
 
 /** What the host reports it can do. */
 export interface HostCapabilities {
+  /** Machines can be booted from sealed system disks (OpenDisk, Start, Seal). */
   readonly systemDisks: boolean;
+  /** Machines can be attached to an approved host bridge; see `bridges`. */
   readonly bridgeNetwork: boolean;
   /** Bridges the administrator approved. Empty when bridge networking is off. */
   readonly bridges: readonly string[];

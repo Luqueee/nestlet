@@ -3,12 +3,17 @@
 /** A running machine's disk and memory at one instant, kept by the host. It can hold credentials. */
 export interface Snapshot {
   readonly kind: "snapshot";
+  /** Name given by the caller; unique among live snapshots. */
   readonly name: string;
+  /** ID of the machine the snapshot was taken from. */
   readonly sourceMachineId: string;
   /** The sealed generation the source was started from, empty for a fork or a restore. */
   readonly diskId?: string;
+  /** When the snapshot was taken, milliseconds since the Unix epoch. */
   readonly createdAt: Date;
+  /** Virtual CPUs of the source machine. */
   readonly cpus: number;
+  /** Memory of the source machine, in MiB. */
   readonly memoryMiB: number;
   /** What a restore must find unchanged on the host: backend, machine type, CPU, versions. */
   readonly compatibility: Readonly<Record<string, string>>;

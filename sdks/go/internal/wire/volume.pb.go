@@ -22,10 +22,12 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// Creates a durable data volume of a fixed size on the host.
 type CreateVolumeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
-	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
 	SizeBytes     uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -75,9 +77,11 @@ func (x *CreateVolumeRequest) GetSizeBytes() uint64 {
 	return 0
 }
 
+// Selects a volume by name, optionally pinned to the id the host issued for it.
 type VolumeRef struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Volume name, in the format of CreateVolumeRequest.name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Optional. When set, the volume named `name` must be the one this id was issued for;
 	// a volume removed and created again under the same name is NOT_FOUND, not a match.
 	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
@@ -131,9 +135,11 @@ func (x *VolumeRef) GetId() string {
 
 // A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
 type Volume struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	Name      string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	SizeBytes uint64                 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Unique name on the host, as given to CreateVolume.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Capacity in bytes.
+	SizeBytes uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
 	// Some running machine currently owns the volume.
 	Mounted bool `protobuf:"varint,3,opt,name=mounted,proto3" json:"mounted,omitempty"`
 	// Issued by the host when the volume is created; never reused.
@@ -202,8 +208,9 @@ func (x *Volume) GetId() string {
 
 // A volume mounted in a machine at a guest path.
 type Mount struct {
-	state  protoimpl.MessageState `protogen:"open.v1"`
-	Volume string                 `protobuf:"bytes,1,opt,name=volume,proto3" json:"volume,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the volume to mount, in the format of VolumeRef.name.
+	Volume string `protobuf:"bytes,1,opt,name=volume,proto3" json:"volume,omitempty"`
 	// Optional, as VolumeRef.id.
 	VolumeId string `protobuf:"bytes,3,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.

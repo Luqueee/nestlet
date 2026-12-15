@@ -5,13 +5,13 @@ import type { SystemDisk } from "./system_disk";
 import type { Volume } from "./volume";
 import type { Image } from "./image";
 import type { NetworkInput } from "./network_plan";
-
+/** Boots a machine from a sealed system disk or from a local image. */
 export interface MachineBuilder {
   /** The sealed disk to boot, from `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
-
+  /** Virtual CPUs of the machine; defaults to 1. */
   cpus(cpus: number): MachineBuilder;
-
+  /** Guest memory in MiB; defaults to 512. */
   memoryMiB(memoryMiB: number): MachineBuilder;
   /** Like `memoryMiB` but as a size, rounded up to whole MiB. */
   memory(size: ByteSize): MachineBuilder;

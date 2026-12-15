@@ -3,6 +3,7 @@
 /** One sealed generation of a system disk. */
 export interface SystemDisk {
   readonly kind: "system-disk";
+  /** Generation ID, unique in the host's store. */
   readonly id: string;
   /** Empty for an imported base. */
   readonly parentId?: string;

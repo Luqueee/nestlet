@@ -14,7 +14,7 @@ Aim for a runtime in the hundreds of lines. Go: 843 non-blank lines against 2625
 
 ## 1. Wire bindings
 
-Generate the language's messages and gRPC stubs from `api/nestlet/v1/*.proto` with the language's own protoc plugins. Pin the plugin versions and install them through `scripts/ci-tools.sh` (Go: `go-plugins`, `protoc-gen-go@v1.36.10`, `protoc-gen-go-grpc@v1.5.1`).
+Generate the language's messages and gRPC stubs from `api/nestlet/v1/*.proto` with the language's own protoc plugins. Pin the plugin versions and install them through `scripts/ci-tools.sh` (Go: `go-plugins`, `protoc-gen-go@v1.36.10`, `protoc-gen-go-grpc@v1.5.1`). Comments in `api/` become the generated documentation, and a change of the API files passes `bash scripts/check-api.sh` first (see `api/README.md`).
 
 - Compile with `-I api -I api/nestlet/v1`: the domain protos import each other by bare name, and they import `nestlet/options.proto` and the vendored `google/rpc/*.proto`.
 - Commit the bindings if consumers install from the repository (Go does, in `internal/wire`); keep them out of git only if the package manager builds them (TypeScript's protobuf-es output is git-ignored).

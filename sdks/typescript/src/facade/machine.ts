@@ -9,9 +9,13 @@ export type MachineState =
   | "destroyed"
   | "cleanup-failed";
 
+/** A machine booted by the host: its identity and the last state the host reported for it. */
 export interface MachineReply {
+  /** Identity the host assigned to the machine; never a name. */
   readonly id: string;
+  /** Name given when the machine was started; empty when none was. */
   readonly name?: string;
+  /** The last state the host reported. */
   readonly state: MachineState;
   /** Effective mounts of a running machine; empty once it has stopped. */
   readonly mounts: readonly MachineMount[];
@@ -25,11 +29,18 @@ export interface MachineReply {
   readonly network?: MachineNetwork;
 }
 
+/** How a command ended and what it wrote. */
 export interface ExecResult {
+  /** Standard output, up to the request's per-stream cap. */
   readonly stdout: Uint8Array;
+  /** Standard error, up to the request's per-stream cap. */
   readonly stderr: Uint8Array;
+  /** True when standard output went over the cap and the excess was dropped. */
   readonly stdoutTruncated: boolean;
+  /** True when standard error went over the cap and the excess was dropped. */
   readonly stderrTruncated: boolean;
+  /** Exit status, set when the process exited by itself. */
   readonly exitCode?: number;
+  /** Number of the signal that ended the process, set when a signal did. */
   readonly signal?: number;
 }

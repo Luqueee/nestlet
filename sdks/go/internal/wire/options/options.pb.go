@@ -101,9 +101,11 @@ type BuilderOptions struct {
 	OneOf []string `protobuf:"bytes,2,rep,name=one_of,json=oneOf,proto3" json:"one_of,omitempty"`
 	// When this one of `one_of` is chosen, the fields in `excludes` cannot be set ("is unsupported
 	// for <excludes_label>", "are" for a repeated field).
-	ExcludedBy    string   `protobuf:"bytes,3,opt,name=excluded_by,json=excludedBy,proto3" json:"excluded_by,omitempty"`
-	Excludes      []string `protobuf:"bytes,4,rep,name=excludes,proto3" json:"excludes,omitempty"`
-	ExcludesLabel string   `protobuf:"bytes,5,opt,name=excludes_label,json=excludesLabel,proto3" json:"excludes_label,omitempty"`
+	ExcludedBy string `protobuf:"bytes,3,opt,name=excluded_by,json=excludedBy,proto3" json:"excluded_by,omitempty"`
+	// Fields that cannot be set when `excluded_by` is chosen.
+	Excludes []string `protobuf:"bytes,4,rep,name=excludes,proto3" json:"excludes,omitempty"`
+	// What the SDK calls the chosen source in the error it raises, for example "image machines".
+	ExcludesLabel string `protobuf:"bytes,5,opt,name=excludes_label,json=excludesLabel,proto3" json:"excludes_label,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -176,8 +178,10 @@ func (x *BuilderOptions) GetExcludesLabel() string {
 // A constraint an SDK checks before the call, with the same rule the host applies.
 type ValidateOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Min   *uint64                `protobuf:"varint,1,opt,name=min,proto3,oneof" json:"min,omitempty"`
-	Max   *uint64                `protobuf:"varint,2,opt,name=max,proto3,oneof" json:"max,omitempty"`
+	// Smallest value the field may have.
+	Min *uint64 `protobuf:"varint,1,opt,name=min,proto3,oneof" json:"min,omitempty"`
+	// Largest value the field may have.
+	Max *uint64 `protobuf:"varint,2,opt,name=max,proto3,oneof" json:"max,omitempty"`
 	// A regular expression the whole string matches.
 	Pattern string `protobuf:"bytes,3,opt,name=pattern,proto3" json:"pattern,omitempty"`
 	// The field is required unless the message states otherwise.
@@ -327,7 +331,8 @@ type PlanOptions struct {
 	// The field an SDK names in the error of an invalid plan.
 	ErrorField string `protobuf:"bytes,4,opt,name=error_field,json=errorField,proto3" json:"error_field,omitempty"`
 	// Names of the plan union and of what a builder accepts for it: the plans, or a shorthand.
-	PlanType  string `protobuf:"bytes,5,opt,name=plan_type,json=planType,proto3" json:"plan_type,omitempty"`
+	PlanType string `protobuf:"bytes,5,opt,name=plan_type,json=planType,proto3" json:"plan_type,omitempty"`
+	// Name of what a builder accepts for the plan: a plan or its shorthand.
 	InputType string `protobuf:"bytes,6,opt,name=input_type,json=inputType,proto3" json:"input_type,omitempty"`
 	// A string a builder accepts instead of a plan: `<method>()` then the member of this name.
 	Shorthand     string `protobuf:"bytes,7,opt,name=shorthand,proto3" json:"shorthand,omitempty"`
@@ -416,9 +421,11 @@ func (x *PlanOptions) GetShorthand() string {
 
 // See `FieldOptions.alt`.
 type Alt struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the other member or setter that takes the value.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Conversion applied to the value; "mebibytes" rounds a byte size up to whole MiB.
+	Kind          string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -751,12 +758,17 @@ func (x *ModelOptions) GetFlatten() string {
 // other case they are absent (a repeated field is empty) and a `state` that claimed
 // confirmation is reported as `otherwise`.
 type StateGate struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	StateField string                 `protobuf:"bytes,1,opt,name=state_field,json=stateField,proto3" json:"state_field,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the message's state field.
+	StateField string `protobuf:"bytes,1,opt,name=state_field,json=stateField,proto3" json:"state_field,omitempty"`
 	// Public name of the enum value that claims confirmation.
-	State         string   `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
-	Requires      string   `protobuf:"bytes,3,opt,name=requires,proto3" json:"requires,omitempty"`
-	Otherwise     string   `protobuf:"bytes,4,opt,name=otherwise,proto3" json:"otherwise,omitempty"`
+	State string `protobuf:"bytes,2,opt,name=state,proto3" json:"state,omitempty"`
+	// Field of the message that must be set for the gated fields to be reported.
+	Requires string `protobuf:"bytes,3,opt,name=requires,proto3" json:"requires,omitempty"`
+	// Public name of the state reported when the state claimed confirmation but `requires` is not
+	// set.
+	Otherwise string `protobuf:"bytes,4,opt,name=otherwise,proto3" json:"otherwise,omitempty"`
+	// Names of the fields that are reported only while the state is confirmed.
 	Fields        []string `protobuf:"bytes,5,rep,name=fields,proto3" json:"fields,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

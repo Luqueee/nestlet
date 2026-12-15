@@ -3,7 +3,9 @@
 /** A durable host-scoped data disk (ext4), mounted by at most one running machine at a time. */
 export interface Volume {
   readonly kind: "volume";
+  /** Unique name on the host, as given to CreateVolume. */
   readonly name: string;
+  /** Capacity in bytes. */
   readonly sizeBytes: bigint;
   /** Some running machine currently owns the volume. */
   readonly mounted: boolean;
@@ -13,6 +15,7 @@ export interface Volume {
 
 /** A volume mounted in a machine at a guest path. */
 export interface MachineMount {
+  /** Name of the volume to mount, in the format of VolumeRef.name. */
   readonly volume: string;
   /** Absolute, normalized guest path with no traversal; mounts of one machine never overlap. */
   readonly path: string;

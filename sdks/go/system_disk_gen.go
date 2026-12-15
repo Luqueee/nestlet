@@ -8,6 +8,7 @@ import (
 
 // One sealed generation of a system disk.
 type SystemDisk struct {
+	// Generation ID, unique in the host's store.
 	ID string `json:"id"`
 	// Empty for an imported base.
 	ParentID string `json:"parentId,omitempty"`

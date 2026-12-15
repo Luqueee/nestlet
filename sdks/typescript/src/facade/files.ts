@@ -2,5 +2,6 @@
 
 /** What a file write stored. */
 export interface FileWriteResult {
+  /** Number of bytes stored. */
   readonly sizeBytes: number;
 }

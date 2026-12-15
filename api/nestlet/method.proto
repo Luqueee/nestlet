@@ -60,6 +60,7 @@ message MethodOptions {
 message Stream {
   // Method name; "files.read" is `read` of the handle's `files`.
   string name = 1;
+  // How the data crosses between the caller and the stream parts; see the list above.
   string via = 2;
   // A method of the machine handle (else of the client).
   bool handle = 3;
@@ -69,6 +70,7 @@ message Stream {
   string limit = 5;
   // Failure detail kind when the size exceeds `limit`.
   string too_large = 6;
+  // What the generated SDK documentation says about the operation.
   string doc = 7;
   // Options type of the operation; its members come from fields `from: "options.<name>"` of the
   // header (or request) message.
@@ -102,6 +104,7 @@ message Bound {
 
 // One argument of an SDK method and how the request's fields take it (`FieldOptions.from`).
 message Arg {
+  // Name of the argument in the SDK method.
   string name = 1;
   // "text" (a non-empty string), "byte_size" (bytes as a number or bigint, or a size string such
   // as "512MiB"), the kind of a handle the host owns ("volume", "snapshot", "image"): the handle
@@ -122,8 +125,11 @@ message Arg {
 // The deadline of a call: `base_ms`, or the value of the request field `extend` plus
 // `grace_ms` when that is longer.
 message Deadline {
+  // Base deadline, in milliseconds.
   uint32 base_ms = 1;
+  // Name of a request field that can extend the deadline.
   string extend = 2;
+  // Milliseconds added to the extended deadline.
   uint32 grace_ms = 3;
   // With `extend`: the deadline is the request field when it is not zero, else `base_ms`, plus
   // `grace_ms`.

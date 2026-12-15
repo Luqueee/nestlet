@@ -22,13 +22,18 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// What kind of filesystem object a build context entry is.
 type BuildEntryKind int32
 
 const (
+	// Not set; hosts reject it.
 	BuildEntryKind_BUILD_ENTRY_KIND_UNSPECIFIED BuildEntryKind = 0
-	BuildEntryKind_BUILD_ENTRY_KIND_FILE        BuildEntryKind = 1
-	BuildEntryKind_BUILD_ENTRY_KIND_DIRECTORY   BuildEntryKind = 2
-	BuildEntryKind_BUILD_ENTRY_KIND_SYMLINK     BuildEntryKind = 3
+	// A regular file; its content follows in `data` parts.
+	BuildEntryKind_BUILD_ENTRY_KIND_FILE BuildEntryKind = 1
+	// A directory.
+	BuildEntryKind_BUILD_ENTRY_KIND_DIRECTORY BuildEntryKind = 2
+	// A symbolic link; `link_target` says where it points.
+	BuildEntryKind_BUILD_ENTRY_KIND_SYMLINK BuildEntryKind = 3
 )
 
 // Enum value maps for BuildEntryKind.
@@ -74,6 +79,8 @@ func (BuildEntryKind) EnumDescriptor() ([]byte, []int) {
 	return file_build_proto_rawDescGZIP(), []int{0}
 }
 
+// One message of a build upload: the header first, then context entries, each file entry followed
+// by its data parts.
 type BuildChunk struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
@@ -155,6 +162,7 @@ type isBuildChunk_Part interface {
 }
 
 type BuildChunk_Header struct {
+	// Must be the first message of the stream and appear only there.
 	Header *BuildHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
@@ -165,6 +173,7 @@ type BuildChunk_Entry struct {
 }
 
 type BuildChunk_Data struct {
+	// Bytes of the file entry that was started last; the data parts of an entry total its `size`.
 	Data []byte `protobuf:"bytes,3,opt,name=data,proto3,oneof"`
 }
 
@@ -174,6 +183,7 @@ func (*BuildChunk_Entry) isBuildChunk_Part() {}
 
 func (*BuildChunk_Data) isBuildChunk_Part() {}
 
+// First message of a build: what to build and how.
 type BuildHeader struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Local tag to publish ("name:tag"); required.
@@ -296,10 +306,12 @@ type isBuildHeader_Source interface {
 }
 
 type BuildHeader_Dockerfile struct {
+	// The text of a Dockerfile.
 	Dockerfile string `protobuf:"bytes,2,opt,name=dockerfile,proto3,oneof"`
 }
 
 type BuildHeader_Plan struct {
+	// A build described as steps; the host renders it to a Dockerfile.
 	Plan *BuildPlan `protobuf:"bytes,6,opt,name=plan,proto3,oneof"`
 }
 
@@ -312,7 +324,8 @@ func (*BuildHeader_Plan) isBuildHeader_Source() {}
 type BuildPlan struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A local image reference (tag or digest); builds never pull.
-	Base  string       `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	Base string `protobuf:"bytes,1,opt,name=base,proto3" json:"base,omitempty"`
+	// Instructions applied to the base, in order.
 	Steps []*BuildStep `protobuf:"bytes,2,rep,name=steps,proto3" json:"steps,omitempty"`
 	// Build arguments with their default values.
 	Args          []*BuildVar `protobuf:"bytes,3,rep,name=args,proto3" json:"args,omitempty"`
@@ -371,6 +384,7 @@ func (x *BuildPlan) GetArgs() []*BuildVar {
 	return nil
 }
 
+// One instruction of a build plan; exactly one form is set.
 type BuildStep struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Step:
@@ -502,6 +516,7 @@ type isBuildStep_Step interface {
 }
 
 type BuildStep_Run struct {
+	// Runs a command.
 	Run *BuildRun `protobuf:"bytes,1,opt,name=run,proto3,oneof"`
 }
 
@@ -511,6 +526,7 @@ type BuildStep_Copy struct {
 }
 
 type BuildStep_Env struct {
+	// Sets environment variables for the later steps and the image.
 	Env *BuildVars `protobuf:"bytes,3,opt,name=env,proto3,oneof"`
 }
 
@@ -520,18 +536,22 @@ type BuildStep_Workdir struct {
 }
 
 type BuildStep_User struct {
+	// Sets the user that later steps and the image run as.
 	User string `protobuf:"bytes,5,opt,name=user,proto3,oneof"`
 }
 
 type BuildStep_Entrypoint struct {
+	// Sets the image entrypoint.
 	Entrypoint *BuildExec `protobuf:"bytes,6,opt,name=entrypoint,proto3,oneof"`
 }
 
 type BuildStep_Command struct {
+	// Sets the image default command.
 	Command *BuildExec `protobuf:"bytes,7,opt,name=command,proto3,oneof"`
 }
 
 type BuildStep_Labels struct {
+	// Sets image labels.
 	Labels *BuildVars `protobuf:"bytes,8,opt,name=labels,proto3,oneof"`
 }
 
@@ -551,6 +571,7 @@ func (*BuildStep_Command) isBuildStep_Step() {}
 
 func (*BuildStep_Labels) isBuildStep_Step() {}
 
+// A command to run in a build step; exactly one form is set.
 type BuildRun struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Form:
@@ -635,9 +656,11 @@ func (*BuildRun_Shell) isBuildRun_Form() {}
 
 func (*BuildRun_Exec) isBuildRun_Form() {}
 
+// A program and its arguments.
 type BuildExec struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Argv          []string               `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The program, then its arguments, one element each.
+	Argv          []string `protobuf:"bytes,1,rep,name=argv,proto3" json:"argv,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -679,10 +702,13 @@ func (x *BuildExec) GetArgv() []string {
 	return nil
 }
 
+// Copies from the build context into the image.
 type BuildCopy struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Source        string                 `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
-	Destination   string                 `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Path in the build context, relative to its root.
+	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// Path in the image, absolute or relative to the working directory.
+	Destination   string `protobuf:"bytes,2,opt,name=destination,proto3" json:"destination,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -731,9 +757,11 @@ func (x *BuildCopy) GetDestination() string {
 	return ""
 }
 
+// A list of named values.
 type BuildVars struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Vars          []*BuildVar            `protobuf:"bytes,1,rep,name=vars,proto3" json:"vars,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The values, in order.
+	Vars          []*BuildVar `protobuf:"bytes,1,rep,name=vars,proto3" json:"vars,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -775,10 +803,13 @@ func (x *BuildVars) GetVars() []*BuildVar {
 	return nil
 }
 
+// One name and value.
 type BuildVar struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name of the variable or label.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Value of the variable or label.
+	Value         string `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -834,7 +865,8 @@ type BuildEntry struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Relative to the context, `/`-separated, with no empty, `.` or `..` segment. A directory's
 	// entry comes before the entries below it.
-	Path string         `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// Whether the entry is a file, a directory or a symbolic link.
 	Kind BuildEntryKind `protobuf:"varint,2,opt,name=kind,proto3,enum=nestlet.machines.v1.BuildEntryKind" json:"kind,omitempty"`
 	// Permission bits, at most 0o7777; a link is always 0o777.
 	Mode uint32 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
@@ -911,13 +943,16 @@ func (x *BuildEntry) GetLinkTarget() string {
 	return ""
 }
 
+// The image a build produced and how the build went.
 type BuildResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Image *Image                 `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
+	// The image now in the host's catalog under the requested tag.
+	Image *Image `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
 	// The network mode applied: "none" or the approved network's name.
 	Network string `protobuf:"bytes,2,opt,name=network,proto3" json:"network,omitempty"`
 	// How many steps the build reused from its cache.
-	CachedSteps   uint32 `protobuf:"varint,3,opt,name=cached_steps,json=cachedSteps,proto3" json:"cached_steps,omitempty"`
+	CachedSteps uint32 `protobuf:"varint,3,opt,name=cached_steps,json=cachedSteps,proto3" json:"cached_steps,omitempty"`
+	// How many steps the build ran or reused, cached ones included.
 	TotalSteps    uint32 `protobuf:"varint,4,opt,name=total_steps,json=totalSteps,proto3" json:"total_steps,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

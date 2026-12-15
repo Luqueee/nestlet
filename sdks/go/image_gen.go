@@ -15,14 +15,17 @@ type Image struct {
 	// Identity of the host that issued this handle.
 	HostID string `json:"hostId"`
 	// "sha256:<hex>" of the image manifest.
-	Digest string   `json:"digest"`
-	Tags   []string `json:"tags"`
+	Digest string `json:"digest"`
+	// Local tags that point at this image; empty for an untagged image.
+	Tags []string `json:"tags"`
 	// Sum of the manifest's config and layer sizes.
 	SizeBytes uint64 `json:"sizeBytes"`
 	// Zero when the config records no creation time.
-	CreatedAt    time.Time `json:"createdAt,omitempty"`
-	Os           string    `json:"os"`
-	Architecture string    `json:"architecture"`
+	CreatedAt time.Time `json:"createdAt,omitempty"`
+	// Operating system the image runs on, from its config.
+	Os string `json:"os"`
+	// CPU architecture the image runs on, from its config.
+	Architecture string `json:"architecture"`
 }
 
 func imageFromWire(v *wire.Image) (*Image, error) {
@@ -64,9 +67,13 @@ func (v *Image) imageTarget() (string, string) {
 	return v.HostID, v.Digest
 }
 
+// One layer of an image.
 type ImageLayer struct {
-	Digest    string `json:"digest"`
+	// Digest of the layer blob.
+	Digest string `json:"digest"`
+	// Size of the layer blob, in bytes.
 	SizeBytes uint64 `json:"sizeBytes"`
+	// Media type of the layer blob.
 	MediaType string `json:"mediaType"`
 }
 
@@ -80,7 +87,9 @@ func imageLayerFromWire(v *wire.ImageLayer) (*ImageLayer, error) {
 
 // An image with its layers and its config.
 type ImageDetail struct {
-	Image  Image        `json:"image"`
+	// The image this detail describes.
+	Image Image `json:"image"`
+	// The layers of the image, in manifest order.
 	Layers []ImageLayer `json:"layers"`
 	// The image config as JSON; it is never executed.
 	Config json.RawMessage `json:"config"`
@@ -115,6 +124,7 @@ func imageDetailFromWire(v *wire.ImageDetail) (*ImageDetail, error) {
 
 // What an image removal deleted.
 type RemoveReport struct {
+	// The image that was removed or untagged.
 	Image Image `json:"image"`
 	// False when only a tag was removed.
 	ContentDeleted bool `json:"contentDeleted"`
@@ -137,8 +147,10 @@ func removeReportFromWire(v *wire.RemoveImageResponse) (*RemoveReport, error) {
 
 // What an image prune deleted.
 type PruneReport struct {
+	// Digests of the images that were deleted.
 	RemovedDigests []string `json:"removedDigests"`
-	ReclaimedBytes uint64   `json:"reclaimedBytes"`
+	// Bytes the deletion freed on the host.
+	ReclaimedBytes uint64 `json:"reclaimedBytes"`
 }
 
 func pruneReportFromWire(v *wire.PruneImagesResponse) (*PruneReport, error) {

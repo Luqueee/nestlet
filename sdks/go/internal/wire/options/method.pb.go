@@ -219,7 +219,8 @@ type Stream struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Method name; "files.read" is `read` of the handle's `files`.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Via  string `protobuf:"bytes,2,opt,name=via,proto3" json:"via,omitempty"`
+	// How the data crosses between the caller and the stream parts; see the list above.
+	Via string `protobuf:"bytes,2,opt,name=via,proto3" json:"via,omitempty"`
 	// A method of the machine handle (else of the client).
 	Handle bool `protobuf:"varint,3,opt,name=handle,proto3" json:"handle,omitempty"`
 	// Capability that must be true; its failure is FAILED_PRECONDITION.
@@ -228,7 +229,8 @@ type Stream struct {
 	Limit string `protobuf:"bytes,5,opt,name=limit,proto3" json:"limit,omitempty"`
 	// Failure detail kind when the size exceeds `limit`.
 	TooLarge string `protobuf:"bytes,6,opt,name=too_large,json=tooLarge,proto3" json:"too_large,omitempty"`
-	Doc      string `protobuf:"bytes,7,opt,name=doc,proto3" json:"doc,omitempty"`
+	// What the generated SDK documentation says about the operation.
+	Doc string `protobuf:"bytes,7,opt,name=doc,proto3" json:"doc,omitempty"`
 	// Options type of the operation; its members come from fields `from: "options.<name>"` of the
 	// header (or request) message.
 	Options string `protobuf:"bytes,8,opt,name=options,proto3" json:"options,omitempty"`
@@ -446,7 +448,8 @@ func (x *Bound) GetInternal() bool {
 // One argument of an SDK method and how the request's fields take it (`FieldOptions.from`).
 type Arg struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Name of the argument in the SDK method.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// "text" (a non-empty string), "byte_size" (bytes as a number or bigint, or a size string such
 	// as "512MiB"), the kind of a handle the host owns ("volume", "snapshot", "image"): the handle
 	// or its name, as a string; "machine" (a running machine of the client, or its ID or name);
@@ -533,10 +536,13 @@ func (x *Arg) GetCancel() bool {
 // The deadline of a call: `base_ms`, or the value of the request field `extend` plus
 // `grace_ms` when that is longer.
 type Deadline struct {
-	state   protoimpl.MessageState `protogen:"open.v1"`
-	BaseMs  uint32                 `protobuf:"varint,1,opt,name=base_ms,json=baseMs,proto3" json:"base_ms,omitempty"`
-	Extend  string                 `protobuf:"bytes,2,opt,name=extend,proto3" json:"extend,omitempty"`
-	GraceMs uint32                 `protobuf:"varint,3,opt,name=grace_ms,json=graceMs,proto3" json:"grace_ms,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Base deadline, in milliseconds.
+	BaseMs uint32 `protobuf:"varint,1,opt,name=base_ms,json=baseMs,proto3" json:"base_ms,omitempty"`
+	// Name of a request field that can extend the deadline.
+	Extend string `protobuf:"bytes,2,opt,name=extend,proto3" json:"extend,omitempty"`
+	// Milliseconds added to the extended deadline.
+	GraceMs uint32 `protobuf:"varint,3,opt,name=grace_ms,json=graceMs,proto3" json:"grace_ms,omitempty"`
 	// With `extend`: the deadline is the request field when it is not zero, else `base_ms`, plus
 	// `grace_ms`.
 	FieldOrBase   bool `protobuf:"varint,4,opt,name=field_or_base,json=fieldOrBase,proto3" json:"field_or_base,omitempty"`

@@ -3,11 +3,14 @@ package nestlet.machines.v1;
 
 import "nestlet/options.proto";
 
+// Asks what the host can do; it carries no fields.
 message NegotiateRequest {}
 // What the host reports it can do.
 message NegotiateResponse {
   option (nestlet.model) = { name: "HostCapabilities" };
+  // Machines can be booted from sealed system disks (OpenDisk, Start, Seal).
   bool system_disks = 1;
+  // Machines can be attached to an approved host bridge; see `bridges`.
   bool bridge_network = 2;
   // Bridges the administrator approved. Empty when bridge networking is off.
   repeated string bridges = 3;

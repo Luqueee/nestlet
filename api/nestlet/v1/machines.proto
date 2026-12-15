@@ -27,6 +27,7 @@ service Machines {
   rpc Start(StartRequest) returns (Machine) {
     option (nestlet.method) = { operation: "start" idempotent: true requires: "system_disks" builder: "MachineBuilder" deadline: { base_ms: 180000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "DEADLINE_EXCEEDED" };
   }
+  // Returns a machine as the host last observed it.
   rpc Inspect(MachineRef) returns (Machine) {
     option (nestlet.method) = { operation: "inspect" bound: { name: "refresh" adopt: true } };
   }
@@ -87,6 +88,7 @@ service Machines {
   rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "snapshot" idempotent: true requires: "memory_checkpoint" client: "snapshot" on_handle: "snapshot" args: { name: "source" kind: "machine" } args: { name: "name" kind: "text" } args: { name: "options" kind: "options" type: "SnapshotOptions" } deadline: { base_ms: 300000 extend: "timeout_ms" grace_ms: 30000 } reasons: "ALREADY_EXISTS" };
   }
+  // Resolves a snapshot by name, optionally pinned to the id it was issued for.
   rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "openSnapshot" client: "openSnapshot" args: { name: "snapshot" kind: "snapshot" error_field: "name" } };
   }
@@ -103,6 +105,7 @@ service Machines {
   rpc CreateVolume(CreateVolumeRequest) returns (Volume) {
     option (nestlet.method) = { operation: "createVolume" requires: "volumes" client: "createVolume" args: { name: "name" kind: "text" } args: { name: "sizeBytes" kind: "byte_size" } deadline: { base_ms: 60000 } reasons: "ALREADY_EXISTS" reasons: "RESOURCE_EXHAUSTED" };
   }
+  // Resolves a volume by name, optionally pinned to the id it was issued for.
   rpc OpenVolume(VolumeRef) returns (Volume) {
     option (nestlet.method) = { operation: "openVolume" requires: "volumes" client: "openVolume" args: { name: "volume" kind: "volume" error_field: "name" } };
   }
@@ -120,9 +123,11 @@ service Machines {
   rpc SaveImage(ImageRef) returns (stream ImageChunk) {
     option (nestlet.method) = { streams: { name: "saveImage" via: "new_file" gate: "images" options: "ImageOptions" cancel: true operation: "saveImage" doc: "Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file." } operation: "images.save" deadline: { base_ms: 1800000 } requires: "images" };
   }
+  // Lists the images in the host's catalog.
   rpc ListImages(ListImagesRequest) returns (ListImagesResponse) {
     option (nestlet.method) = { operation: "images.list" requires: "images" client: "listImages" unwrap: "images" };
   }
+  // Returns an image with its layers and config.
   rpc InspectImage(ImageRef) returns (ImageDetail) {
     option (nestlet.method) = { operation: "images.inspect" requires: "images" client: "inspectImage" args: { name: "image" kind: "image" } };
   }

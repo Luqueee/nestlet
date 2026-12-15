@@ -8,7 +8,9 @@ import (
 
 // A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
 type Volume struct {
-	Name      string `json:"name"`
+	// Unique name on the host, as given to CreateVolume.
+	Name string `json:"name"`
+	// Capacity in bytes.
 	SizeBytes uint64 `json:"sizeBytes"`
 	// Some running machine currently owns the volume.
 	Mounted bool `json:"mounted"`
@@ -51,6 +53,7 @@ func (v *Volume) volumeTarget() (string, string) {
 
 // A volume mounted in a machine at a guest path.
 type MachineMount struct {
+	// Name of the volume to mount, in the format of VolumeRef.name.
 	Volume string `json:"volume"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
 	Path string `json:"path"`
