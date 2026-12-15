@@ -5,7 +5,7 @@
 - [x] 1.1 Move `crates/nestlet-runtime/proto` to `api/nestlet/v1` and add `api/nestlet/options.proto` with the annotation vocabulary; verify the host and the TypeScript SDK still build (`cargo check --workspace`, `npm run build` in the SDK).
 - [x] 1.2 Annotate handles, methods, builder fields, defaults, units, validation, capability requirements and idempotence for the existing machine, image, volume, snapshot, file and network APIs; verify with a descriptor-level test that every request field is either annotated or explicitly marked internal.
 - [x] 1.3 Add `crates/nestlet-codegen` (protoc plugin) emitting the TypeScript facade; verify with golden-file tests of the templates.
-- [x] 1.4 Switch `packages/client` generated surface to the generator output and replace hand-written model, builders and mapping; verify that all current unit tests pass without edits and `nestlet-codegen --check` passes in CI.
+- [x] 1.4 Switch `sdks/typescript` generated surface to the generator output and replace hand-written model, builders and mapping; verify that all current unit tests pass without edits and `nestlet-codegen --check` passes in CI.
 
 - [ ] 1.5 Claim `nestlet` on npm, publish the TypeScript SDK under it and keep `@nestlet/client` as a re-exporting alias for one release; verify `npm view nestlet` and that an install of the old name resolves to the same exports.
 
@@ -31,5 +31,5 @@
 
 ## 6. Second language
 
-- [ ] 6.1 Generate and hand-write the L2 runtime of the proof language; verify the conformance run passes and record its hand-written line count against the TypeScript baseline.
+- [x] 6.1 Generate and hand-write the L2 runtime of the proof language; verify the conformance run passes and record its hand-written line count against the TypeScript baseline.
 - [ ] 6.2 Document how to add a language; verify by reading it against the proof SDK and listing any step it missed.

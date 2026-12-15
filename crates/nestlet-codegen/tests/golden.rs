@@ -24,7 +24,7 @@ fn run(cmd: &mut Command) {
 }
 
 fn golden(name: &str, actual: &str) {
-    let path = root().join("tests/golden").join(name);
+    let path = root().join("tests/golden/typescript").join(name);
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
         std::fs::write(&path, actual).unwrap();
     }
@@ -51,8 +51,12 @@ fn descriptor_set_matches_golden() {
     let set = descriptor_set(dir.path());
     let pool =
         prost_reflect::DescriptorPool::decode(std::fs::read(set).unwrap().as_slice()).unwrap();
-    let out = nestlet_codegen::check(&dir.path().join("set.pb"), &root().join("tests/golden"), "")
-        .unwrap();
+    let out = nestlet_codegen::check(
+        &dir.path().join("set.pb"),
+        &root().join("tests/golden/typescript"),
+        "",
+    )
+    .unwrap();
     assert!(out.is_empty(), "stale: {out:?}");
     assert!(pool.get_file_by_name("widgets.proto").is_some());
 }
@@ -148,13 +152,13 @@ fn committed_sdk_output_is_current() {
     );
     let stale = nestlet_codegen::check(
         &set,
-        &root().join("../../packages/client/src/facade"),
+        &root().join("../../sdks/typescript/src/facade"),
         "models,client,plans,wire=../generated",
     )
     .unwrap();
     assert!(
         stale.is_empty(),
-        "run `npm run generate` in packages/client: {stale:?}"
+        "run `npm run generate` in sdks/typescript: {stale:?}"
     );
 }
 
@@ -172,7 +176,11 @@ fn check_fails_when_output_drifts() {
             .unwrap()
     };
 
-    assert!(check(&root().join("tests/golden")).status.success());
+    assert!(
+        check(&root().join("tests/golden/typescript"))
+            .status
+            .success()
+    );
 
     let stale = dir.path().join("stale");
     std::fs::create_dir(&stale).unwrap();
@@ -180,7 +188,9 @@ fn check_fails_when_output_drifts() {
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stderr).contains("widgets.ts"));
 
-    let golden = std::fs::read_to_string(root().join("tests/golden/widgets_requests.ts")).unwrap();
+    let golden =
+        std::fs::read_to_string(root().join("tests/golden/typescript/widgets_requests.ts"))
+            .unwrap();
     std::fs::write(
         stale.join("widgets_requests.ts"),
         golden.replace("at least 64", "at least 65"),
@@ -237,4 +247,71 @@ fn plans_builder_and_fork_match_golden() {
             &std::fs::read_to_string(dir.path().join(&name)).unwrap(),
         );
     }
+}
+
+fn golden_go(name: &str, actual: &str) {
+    let path = root().join("tests/golden/go").join(name);
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, actual).unwrap();
+    }
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        actual,
+        "{name} differs from the Go golden; UPDATE_GOLDEN=1 rewrites it"
+    );
+}
+
+/// The Go target over the fixture that exercises every rule; the files are named per input.
+#[test]
+fn go_output_matches_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
+    run(protoc()
+        .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
+        .arg(format!(
+            "--nestlet_out=lang=go,models,reasons,client,plans,package=rigs,wire=example.com/rigs/wire:{}",
+            dir.path().display()
+        ))
+        .arg("rigs.proto"));
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert!(names.contains(&"support_gen.go".to_owned()), "{names:?}");
+    for name in names {
+        golden_go(
+            &format!("rigs/{name}"),
+            &std::fs::read_to_string(dir.path().join(&name)).unwrap(),
+        );
+    }
+}
+
+/// The files `make generate` commits for the Go SDK are what the generator writes now.
+#[test]
+fn committed_go_output_is_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = dir.path().join("api.pb");
+    run(
+        Command::new(std::env::var("PROTOC").unwrap_or_else(|_| "protoc".into()))
+            .arg("-I")
+            .arg(root().join("../../api/nestlet/v1"))
+            .arg("-I")
+            .arg(root().join("../../api"))
+            .arg("--include_imports")
+            .arg("--include_source_info")
+            .arg(format!("--descriptor_set_out={}", set.display()))
+            .args(sdk_sources()),
+    );
+    let stale = nestlet_codegen::check(
+        &set,
+        &root().join("../../sdks/go"),
+        "lang=go,models,reasons,client,plans,wire=github.com/Luqueee/nestlet/sdks/go/internal/wire",
+    )
+    .unwrap();
+    assert!(
+        stale.is_empty(),
+        "run `make generate` in sdks/go: {stale:?}"
+    );
 }

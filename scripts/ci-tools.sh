@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-# Usage: scripts/ci-tools.sh [protoc] [deny] [openspec]
+# Usage: scripts/ci-tools.sh [protoc] [deny] [openspec] [go-plugins]
 set -Eeuo pipefail
 tools="${RUNNER_TEMP:-$(mktemp -d)}/tools"
 mkdir -p "$tools/bin"
@@ -21,6 +21,10 @@ for tool in "$@"; do
       fetch https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz \
         f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c "$tools/deny.tgz"
       tar xzf "$tools/deny.tgz" -C "$tools/bin" --strip-components=1 cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
+      echo "$tools/bin" >> "$path_file" ;;
+    go-plugins) # protoc-gen-go 1.36.10, protoc-gen-go-grpc 1.5.1 (needs `go`, from setup-go)
+      GOBIN="$tools/bin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10
+      GOBIN="$tools/bin" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
       echo "$tools/bin" >> "$path_file" ;;
     openspec) # 2.3.0
       npm install --prefix "$tools/openspec" --save-exact --no-audit --no-fund @fission-ai/openspec@2.3.0 >/dev/null

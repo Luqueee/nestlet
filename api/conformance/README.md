@@ -146,7 +146,7 @@ The TypeScript runner prints a summary and writes JSON:
 
 ## Running
 
-In `packages/client` (after `npm run build`):
+In `sdks/typescript` (after `npm run build`):
 
 ```sh
 npm run check:conformance   # schema, unique ids, every `verifies` resolves to a real scenario heading,
@@ -190,4 +190,4 @@ A scenario: pick the OpenSpec scenario it verifies (add it to the spec first if 
 in the suite of its area, run `npm run check:conformance` and `npm run conformance:fake`. A new
 SDK: implement the value forms, matchers and the operation table above, read every
 `scenarios/*.json`, apply the skip rules, and write the report; the TypeScript runner
-(`packages/client/test/conformance`) is the reference.
+(`sdks/typescript/test/conformance`) is the reference.

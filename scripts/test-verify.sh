@@ -39,7 +39,13 @@ cat >"$tmp/bin/npm" <<'STUB'
 printf 'npm %s\n' "$*" >>"$LOG"
 if [[ ${FAIL_TYPESCRIPT:-} == yes ]]; then exit 8; fi
 STUB
-chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm"
+cat >"$tmp/bin/make" <<'STUB'
+#!/usr/bin/env bash
+printf 'make %s\n' "$*" >>"$LOG"
+if [[ ${FAIL_GO:-} == yes ]]; then exit 9; fi
+STUB
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/go"
+chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm" "$tmp/bin/make" "$tmp/bin/go"
 export PATH="$tmp/bin" LOG="$tmp/log"
 verify() { bash "$tmp/project/scripts/verify.sh" "$@" >"$tmp/output" 2>&1; }
 : >"$LOG"
@@ -49,10 +55,14 @@ if verify integration; then echo 'Integration without human review passed' >&2; 
 grep -q 'Integration blocked: no review platform or verifiable human approval' "$tmp/output"
 grep -q 'openspec validate --all --strict --no-interactive' "$LOG"
 grep -q 'cargo run --locked -p workspace-inventory' "$LOG"
-grep -q 'npm --prefix packages/client run verify' "$LOG"
+grep -q 'npm --prefix sdks/typescript run verify' "$LOG"
 if FAIL_TYPESCRIPT=yes verify local; then echo 'Failed TypeScript gate passed' >&2; exit 1; else status=$?; fi
 [[ $status == 8 ]]
 grep -q 'TypeScript client checks' "$tmp/output"
+grep -q 'make -C sdks/go verify' "$LOG"
+if FAIL_GO=yes verify local; then echo 'Failed Go gate passed' >&2; exit 1; else status=$?; fi
+[[ $status == 9 ]]
+grep -q 'Go client checks' "$tmp/output"
 if FAIL_CHECK=yes verify; then echo 'Failed check passed' >&2; exit 1; fi
 grep -q 'Rust compilation' "$tmp/output"
 for case_name in violation error invalid; do

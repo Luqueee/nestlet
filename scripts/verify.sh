@@ -9,7 +9,7 @@ step=prerequisites
 trap 'status=$?; echo "Verification incomplete or failed at: $step (exit $status)" >&2' ERR
 trap 'echo "Verification interrupted at: $step" >&2; exit 130' INT
 trap 'echo "Verification interrupted at: $step" >&2; exit 143' TERM
-for tool in rustup cargo-deny openspec jq npm; do
+for tool in rustup cargo-deny openspec jq npm go; do
   command -v "$tool" >/dev/null || { echo "Missing prerequisite: $tool" >&2; exit 1; }
 done
 step='tool versions'
@@ -24,7 +24,8 @@ run 'Rust Clippy' rustup run 1.99.1 cargo clippy --workspace --all-targets --loc
 run 'Rust and architecture tests' rustup run 1.99.1 cargo test --workspace --locked
 run 'dependency bans' env RUSTUP_TOOLCHAIN=1.99.1 cargo-deny deny --locked check bans
 run 'nestlet-host build' rustup run 1.99.1 cargo build --workspace --bins --locked
-run 'TypeScript client checks' env "NESTLET_HOST_BIN=$PWD/target/debug/nestlet-host" NESTLET_REQUIRE_REAL_HOST=1 npm --prefix packages/client run verify
+run 'TypeScript client checks' env "NESTLET_HOST_BIN=$PWD/target/debug/nestlet-host" NESTLET_REQUIRE_REAL_HOST=1 npm --prefix sdks/typescript run verify
+run 'Go client checks' env "NESTLET_HOST_BIN=$PWD/target/debug/nestlet-host" make -C sdks/go verify
 run 'OpenSpec validation' openspec validate --all --strict --no-interactive
 step='architecture policy'
 echo "==> $step"

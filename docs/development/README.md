@@ -59,7 +59,7 @@ openspec --version  # must print 2.3.0
 Keep the cargo-deny installation's `bin` directory on `PATH` too. This pins the CLI release, not its complete npm transitive dependency graph or binary provenance. Install the TypeScript client's locked dependencies with Node 24 and npm, then run from the repository root:
 
 ```sh
-npm --prefix packages/client ci --ignore-scripts
+npm --prefix sdks/typescript ci --ignore-scripts
 bash scripts/test-verify.sh && bash scripts/verify.sh local
 ```
 

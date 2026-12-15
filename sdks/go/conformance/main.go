@@ -1,0 +1,367 @@
+// Command conformance runs the language-neutral scenarios of api/conformance against a fake host
+// with the Go SDK and writes the report: per scenario passed, failed or skipped, and the host kind.
+//
+//	go run ./conformance --host fake [--report FILE] [--only TEXT] [--conformance DIR]
+//
+// The exit status is nonzero when a scenario failed or the run could not start. Unlike the
+// TypeScript runner, which sees the error kind, this one checks the exact `reason` and the
+// `metadata` the scenario lists.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	nestlet "github.com/Luqueee/nestlet/sdks/go"
+)
+
+type scenario struct {
+	ID       string         `json:"id"`
+	Title    string         `json:"title"`
+	Verifies map[string]any `json:"verifies"`
+	Requires []string       `json:"requires"`
+	Host     []string       `json:"host"`
+	Fixtures []string       `json:"fixtures"`
+	Setup    struct {
+		System map[string]float64 `json:"system"`
+	} `json:"setup"`
+	Steps []step `json:"steps"`
+}
+
+type step struct {
+	Call    string         `json:"call"`
+	On      string         `json:"on"`
+	Args    map[string]any `json:"args"`
+	Capture string         `json:"capture"`
+	Expect  map[string]any `json:"expect"`
+	Error   *expectedError `json:"error"`
+	Note    string         `json:"note"`
+}
+
+type expectedError struct {
+	Reason   string         `json:"reason"`
+	Metadata map[string]any `json:"metadata"`
+	Detail   any            `json:"detail"`
+}
+
+type outcome struct {
+	ID         string         `json:"id"`
+	Title      string         `json:"title"`
+	Verifies   map[string]any `json:"verifies"`
+	Host       string         `json:"host"`
+	Status     string         `json:"status"`
+	Cause      string         `json:"cause,omitempty"`
+	Reason     string         `json:"reason,omitempty"`
+	Notes      []string       `json:"notes"`
+	DurationMs int64          `json:"durationMs"`
+}
+
+// load reads every scenario file; a field the format does not know is an error.
+func load(dir string) ([]scenario, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "scenarios", "*.json"))
+	if err != nil || len(files) == 0 {
+		return nil, fmt.Errorf("no scenarios in %s", dir)
+	}
+	sort.Strings(files)
+	var all []scenario
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		var doc struct {
+			Schema    string     `json:"$schema"`
+			Scenarios []scenario `json:"scenarios"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		dec.UseNumber()
+		if err := dec.Decode(&doc); err != nil {
+			return nil, fmt.Errorf("%s: %w", file, err)
+		}
+		all = append(all, doc.Scenarios...)
+	}
+	return all, nil
+}
+
+func fail(where, format string, a ...any) error {
+	return fmt.Errorf("%s: %s", where, fmt.Sprintf(format, a...))
+}
+
+// checkError checks a failed call against the expected `error`: the reason exactly, then each
+// metadata key and the detail the scenario lists.
+func checkError(want *expectedError, err error, cx *scope, where string) error {
+	reason := nestlet.ReasonOf(err)
+	if errors.Is(err, nestlet.ErrUnsupportedHost) {
+		reason = "unimplemented"
+	}
+	if reason == "" {
+		return fail(where, "failed with a non-SDK error: %v", err)
+	}
+	if reason != want.Reason {
+		return fail(where, "failed with %s (%v), expected %s", reason, err, want.Reason)
+	}
+	var e *nestlet.Error
+	errors.As(err, &e)
+	if want.Detail != nil {
+		detail := ""
+		if e != nil {
+			detail = e.Detail
+		}
+		if why := mismatch(detail, want.Detail, cx); why != "" {
+			return fail(where, "detail: %s", why)
+		}
+	}
+	for key, matcher := range want.Metadata {
+		seen, ok := any(nil), false
+		if e != nil {
+			var value string
+			if value, ok = e.Metadata[key]; ok {
+				seen = value
+			}
+		}
+		if !ok {
+			return fail(where, "metadata %s is missing", key)
+		}
+		if why := mismatch(seen, matcher, cx); why != "" {
+			return fail(where, "metadata %s: %s", key, why)
+		}
+	}
+	return nil
+}
+
+func runStep(ctx context.Context, c *nestlet.Client, table map[string]operation, s step, cx *scope, where string) error {
+	op, ok := table[s.Call]
+	if !ok {
+		return fail(where, "the Go runner does not map %s", s.Call)
+	}
+	var on any
+	if s.On != "" {
+		if on, ok = cx.vars[s.On]; !ok {
+			return fail(where, "%s was not captured", s.On)
+		}
+	}
+	resolved, err := resolve(normalize(s.Args), cx)
+	if err != nil {
+		return fail(where, "%v", err)
+	}
+	a, _ := resolved.(map[string]any)
+	if a == nil {
+		a = map[string]any{}
+	}
+	result, err := op(ctx, c, a, on)
+	if err != nil {
+		if s.Error == nil {
+			return fail(where, "failed with %s: %v", cmp(nestlet.ReasonOf(err), "an unknown reason"), err)
+		}
+		return checkError(s.Error, err, cx, where)
+	}
+	if s.Error != nil {
+		return fail(where, "succeeded, expected %s", s.Error.Reason)
+	}
+	if s.Capture != "" {
+		cx.vars[s.Capture] = result
+	}
+	expect, _ := normalize(s.Expect).(map[string]any)
+	if wrong := mismatches(plain(result), expect, cx); len(wrong) > 0 {
+		return fail(where, "%s", strings.Join(wrong, "; "))
+	}
+	return nil
+}
+
+func cmp(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// normalize turns the json.Number of a decoded value into float64, the one number of a value.
+func normalize(v any) any {
+	switch n := v.(type) {
+	case json.Number:
+		f, _ := n.Float64()
+		return f
+	case []any:
+		out := make([]any, len(n))
+		for i, item := range n {
+			out[i] = normalize(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(n))
+		for k, item := range n {
+			out[k] = normalize(item)
+		}
+		return out
+	}
+	return v
+}
+
+type starter func(ctx context.Context, limits map[string]float64) (*runningHost, error)
+
+func execute(ctx context.Context, sc scenario, kind, files string, start starter) (o outcome, err error) {
+	host, err := start(ctx, sc.Setup.System)
+	if err != nil {
+		return o, err
+	}
+	defer host.stop()
+	for _, name := range sc.Fixtures {
+		if host.fixtures[name] == "" {
+			return outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no %s", kind, name)}, nil
+		}
+	}
+	scratch, err := os.MkdirTemp("", "nc-scratch-")
+	if err != nil {
+		return o, err
+	}
+	defer os.RemoveAll(scratch)
+	capabilities, err := host.client.Negotiate(ctx)
+	if err != nil {
+		return o, err
+	}
+	for _, name := range sc.Requires {
+		have, err := reportsCapability(capabilities, name)
+		if err != nil {
+			return o, err
+		}
+		if !have {
+			return outcome{Status: "skipped", Cause: "capability", Reason: "the host does not report " + name}, nil
+		}
+	}
+	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files}
+	table := operations()
+	for i, s := range sc.Steps {
+		if err := runStep(ctx, host.client, table, s, cx, fmt.Sprintf("step %d (%s)", i+1, s.Call)); err != nil {
+			return o, err
+		}
+	}
+	return outcome{Status: "passed"}, nil
+}
+
+func outcomeOf(sc scenario, kind, files string, start starter) outcome {
+	began := time.Now()
+	var o outcome
+	if !slices.Contains(sc.Host, kind) {
+		o = outcome{Status: "skipped", Cause: "host kind", Reason: fmt.Sprintf("the scenario runs on %s hosts, not %s", strings.Join(sc.Host, " and "), kind)}
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		var err error
+		if o, err = execute(ctx, sc, kind, files, start); err != nil {
+			o = outcome{Status: "failed", Reason: err.Error()}
+		}
+	}
+	o.ID, o.Title, o.Verifies, o.Host = sc.ID, sc.Title, sc.Verifies, kind
+	if o.Notes == nil {
+		o.Notes = []string{}
+	}
+	o.DurationMs = time.Since(began).Milliseconds()
+	return o
+}
+
+func summary(kind string, outcomes []outcome, file string) string {
+	counts, causes := map[string]int{}, map[string]int{}
+	for _, o := range outcomes {
+		counts[o.Status]++
+		if o.Status == "skipped" {
+			causes[o.Cause]++
+		}
+	}
+	var by []string
+	for cause, n := range causes {
+		by = append(by, fmt.Sprintf("%d by %s", n, cause))
+	}
+	sort.Strings(by)
+	skipped := ""
+	if counts["skipped"] > 0 {
+		skipped = " (" + strings.Join(by, ", ") + ")"
+	}
+	return fmt.Sprintf("\nconformance (go) on a %s host: %d passed, %d failed, %d skipped%s\nreport: %s",
+		kind, counts["passed"], counts["failed"], counts["skipped"], skipped, file)
+}
+
+func hostBinary() (string, error) {
+	bin := os.Getenv("NESTLET_HOST_BIN")
+	if bin == "" {
+		bin, _ = filepath.Abs("../../target/debug/nestlet-host")
+	}
+	if _, err := os.Stat(bin); err != nil {
+		return "", fmt.Errorf("nestlet-host not found at %s: build it (cargo build -p nestlet-runtime --bin nestlet-host) or set NESTLET_HOST_BIN", bin)
+	}
+	return bin, nil
+}
+
+func run() (int, error) {
+	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
+	reportFile := flag.String("report", "", "where to write the JSON report")
+	only := flag.String("only", "", "run the scenarios whose id contains this text")
+	dir := flag.String("conformance", "../../api/conformance", "the api/conformance directory")
+	flag.Parse()
+	var start starter
+	switch *kind {
+	case "fake":
+		bin, err := hostBinary()
+		if err != nil {
+			return 1, err
+		}
+		start = func(ctx context.Context, limits map[string]float64) (*runningHost, error) {
+			return startFake(ctx, bin, limits)
+		}
+	case "real":
+		start = startReal
+	default:
+		return 1, errors.New("--host fake|real is required")
+	}
+	scenarios, err := load(*dir)
+	if err != nil {
+		return 1, err
+	}
+	var outcomes []outcome
+	for _, sc := range scenarios {
+		if !strings.Contains(sc.ID, *only) {
+			continue
+		}
+		o := outcomeOf(sc, *kind, *dir, start)
+		outcomes = append(outcomes, o)
+		line := fmt.Sprintf("%-7s %s", strings.ToUpper(o.Status), o.ID)
+		if o.Reason != "" {
+			line += ": " + o.Reason
+		}
+		fmt.Println(line)
+	}
+	file := cmp(*reportFile, "conformance-report."+*kind+".json")
+	report := map[string]any{"host": *kind, "sdk": "go", "startedAt": time.Now().UTC().Format(time.RFC3339Nano), "outcomes": outcomes}
+	data, _ := json.MarshalIndent(report, "", "  ")
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return 1, err
+	}
+	if err := os.WriteFile(file, append(data, '\n'), 0o644); err != nil {
+		return 1, err
+	}
+	fmt.Println(summary(*kind, outcomes, file))
+	for _, o := range outcomes {
+		if o.Status == "failed" {
+			return 1, nil
+		}
+	}
+	return 0, nil
+}
+
+func main() {
+	code, err := run()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+	}
+	os.Exit(code)
+}

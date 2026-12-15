@@ -1,7 +1,7 @@
 //! Resolves reply messages annotated with `(nestlet.model)` into read-only SDK values and the
 //! functions that build them from the wire messages.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use prost_reflect::{
     DescriptorPool, DynamicMessage, EnumDescriptor, FieldDescriptor, FileDescriptor, Kind,
@@ -9,10 +9,15 @@ use prost_reflect::{
 };
 use serde::Serialize;
 
-use crate::model::{
+use crate::core::{Context, homes, stem, upper_snake};
+
+use crate::core::model::{
     Extensions, field_options_type, flag, js_regex, option, option_message, text,
     ts_name as wire_name,
 };
+
+mod fields;
+use fields::*;
 
 #[derive(Serialize)]
 pub struct Models {
@@ -22,7 +27,7 @@ pub struct Models {
     /// A client method takes sizes: the file declares `ByteSize`.
     pub byte_size: bool,
     /// Options types of client methods.
-    pub option_types: Vec<crate::ops::OptionType>,
+    pub option_types: Vec<super::ops::OptionType>,
     /// Import of the wire messages the mappers read, aliased `Wire<Name>`.
     pub wire_import: String,
     /// Import of the models from the file that declares them.
@@ -72,377 +77,6 @@ pub struct Field {
     pub optional: bool,
     /// Entry of the object literal the mapper returns.
     pub init: String,
-}
-
-/// Leading comments of a proto file by descriptor path.
-pub(crate) struct Docs(HashMap<Vec<i32>, String>);
-
-impl Docs {
-    pub(crate) fn new(file: &FileDescriptor) -> Self {
-        let locations = file
-            .file_descriptor_proto()
-            .source_code_info
-            .iter()
-            .flat_map(|info| &info.location);
-        Self(
-            locations
-                .filter_map(|l| Some((l.path.clone(), l.leading_comments.clone()?)))
-                .collect(),
-        )
-    }
-
-    /// The comment as a JSDoc block indented by `indent`; empty when there is none.
-    pub(crate) fn jsdoc(&self, path: &[i32], indent: &str) -> String {
-        let Some(comment) = self.0.get(path) else {
-            return String::new();
-        };
-        let lines: Vec<String> = comment
-            .trim_end()
-            .lines()
-            .map(|l| l.strip_prefix(' ').unwrap_or(l).replace("*/", "*\\/"))
-            .collect();
-        if let [line] = lines.as_slice() {
-            return format!("{indent}/** {line} */");
-        }
-        let body: Vec<String> = lines
-            .iter()
-            .map(|l| format!("{indent} * {l}").trim_end().to_owned())
-            .collect();
-        format!("{indent}/**\n{}\n{indent} */", body.join("\n"))
-    }
-}
-
-pub(crate) struct Context<'a> {
-    pub(crate) ext: &'a Extensions,
-    pub(crate) file: &'a FileDescriptor,
-    pub(crate) docs: Docs,
-    /// Models of other files this file refers to, by the stem of the file that declares them.
-    foreign: std::cell::RefCell<std::collections::BTreeMap<String, BTreeSet<String>>>,
-}
-
-/// The name of a file without directory and extension: where its generated output is named.
-pub(crate) fn stem(file: &FileDescriptor) -> String {
-    let name = file.name();
-    let name = name.strip_suffix(".proto").unwrap_or(name);
-    name.rsplit('/').next().unwrap_or(name).to_owned()
-}
-
-/// The stem of the file that declares each model and enum model of the pool.
-pub(crate) fn homes(
-    pool: &DescriptorPool,
-    ext: &Extensions,
-) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for m in pool.all_messages() {
-        if let Some(o) = option(&m.options(), &ext.model) {
-            let name = text(&o, "name");
-            out.insert(
-                if name.is_empty() { wire_name(&m) } else { name },
-                stem(&m.parent_file()),
-            );
-        }
-    }
-    for e in pool.all_enums() {
-        if let Some(o) = option(&e.options(), &ext.enum_model) {
-            let name = text(&o, "name");
-            out.insert(
-                if name.is_empty() {
-                    e.name().to_owned()
-                } else {
-                    name
-                },
-                stem(&e.parent_file()),
-            );
-        }
-    }
-    out
-}
-
-impl<'a> Context<'a> {
-    pub(crate) fn new(ext: &'a Extensions, file: &'a FileDescriptor) -> Self {
-        Self {
-            ext,
-            file,
-            docs: Docs::new(file),
-            foreign: Default::default(),
-        }
-    }
-
-    fn refer(&self, other: &FileDescriptor, name: &str) {
-        if other.name() != self.file.name() {
-            self.foreign
-                .borrow_mut()
-                .entry(stem(other))
-                .or_default()
-                .insert(name.to_owned());
-        }
-    }
-}
-
-impl Context<'_> {
-    fn model_options(&self, m: &MessageDescriptor) -> Option<DynamicMessage> {
-        option(&m.options(), &self.ext.model)
-    }
-
-    pub(crate) fn model_name(&self, m: &MessageDescriptor) -> Option<String> {
-        let o = self.model_options(m)?;
-        let name = text(&o, "name");
-        Some(if name.is_empty() { wire_name(m) } else { name })
-    }
-
-    fn enum_name(&self, e: &EnumDescriptor) -> Option<String> {
-        let o = option(&e.options(), &self.ext.enum_model)?;
-        let name = text(&o, "name");
-        let name = if name.is_empty() {
-            e.name().to_owned()
-        } else {
-            name
-        };
-        self.refer(&e.parent_file(), &name);
-        Some(name)
-    }
-
-    /// The SDK name of a message a model refers to; it must be a model.
-    fn nested(&self, owner: &FieldDescriptor, m: &MessageDescriptor) -> Result<String, String> {
-        let name = self.model_name(m).ok_or_else(|| {
-            format!(
-                "{}: {} has no (nestlet.model) annotation",
-                owner.full_name(),
-                m.full_name()
-            )
-        })?;
-        self.refer(&m.parent_file(), &name);
-        Ok(name)
-    }
-}
-
-fn scalar(kind: &Kind) -> Option<&'static str> {
-    Some(match kind {
-        Kind::Double
-        | Kind::Float
-        | Kind::Int32
-        | Kind::Sint32
-        | Kind::Sfixed32
-        | Kind::Uint32
-        | Kind::Fixed32 => "number",
-        Kind::Int64 | Kind::Sint64 | Kind::Sfixed64 | Kind::Uint64 | Kind::Fixed64 => "bigint",
-        Kind::Bool => "boolean",
-        Kind::String => "string",
-        Kind::Bytes => "Uint8Array",
-        Kind::Enum(_) | Kind::Message(_) => return None,
-    })
-}
-
-struct Mapped {
-    ts_type: String,
-    /// Expression that reads the value from the wire message.
-    expr: String,
-    /// Key present with `undefined` instead of omitted when the value is empty.
-    keep_key: bool,
-    /// Condition that makes the reply malformed.
-    checks: Vec<String>,
-    /// Statement that binds the value the expression names.
-    local: Option<String>,
-}
-
-/// `what` names the field in the error of a malformed JSON document; `checked` tells that the
-/// reply is verified, which is what lets a required flag be typed as always true.
-fn map_field(
-    cx: &Context,
-    f: &FieldDescriptor,
-    opts: &DynamicMessage,
-    what: &str,
-    checked: bool,
-) -> Result<Mapped, String> {
-    let access = format!("value.{}", f.json_name());
-    let repr = text(opts, "repr");
-    let fail = |what: &str| format!("{}: {what}", f.full_name());
-    let validate = option_message(opts, "validate");
-    let mut checks = Vec::new();
-    if let Some(v) = &validate {
-        if flag(v, "required") {
-            checks.push(if matches!(f.kind(), Kind::Bytes) {
-                format!("!{access}.length")
-            } else {
-                format!("!{access}")
-            });
-        }
-        let pattern = text(v, "pattern");
-        if !pattern.is_empty() {
-            checks.push(format!("!{}.test({access})", js_regex(&pattern)));
-        }
-    }
-    let plain = |ts_type: String, expr: String| Mapped {
-        ts_type,
-        expr,
-        keep_key: false,
-        checks: Vec::new(),
-        local: None,
-    };
-    let values: Vec<String> = validate
-        .as_ref()
-        .and_then(|v| v.get_field_by_name("values"))
-        .and_then(|v| {
-            v.as_list().map(|l| {
-                l.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect()
-            })
-        })
-        .unwrap_or_default();
-    let mut mapped = match (repr.as_str(), f.kind()) {
-        ("map", Kind::Message(entry)) if f.is_list() => {
-            let mut entry_fields = entry.fields();
-            let (Some(key), Some(value)) = (entry_fields.next(), entry_fields.next()) else {
-                return Err(fail("a map needs a key field and a value field"));
-            };
-            let ts = scalar(&value.kind()).ok_or_else(|| fail("a map value must be a scalar"))?;
-            plain(
-                format!("Readonly<Record<string, {ts}>>"),
-                format!(
-                    "Object.freeze(Object.fromEntries({access}.map((e) => [e.{}, e.{}])))",
-                    key.json_name(),
-                    value.json_name()
-                ),
-            )
-        }
-        ("timestamp", Kind::Int64) if !f.is_list() => Mapped {
-            ts_type: "Date".into(),
-            expr: format!("new Date(Number({access}))"),
-            keep_key: flag(opts, "omit_empty"),
-            checks: Vec::new(),
-            local: None,
-        },
-        ("number", Kind::Int64 | Kind::Uint64) if !f.is_list() => {
-            plain("number".into(), format!("Number({access})"))
-        }
-        ("json", Kind::String) if !f.is_list() => {
-            plain("unknown".into(), format!("parseJson({access}, {what:?})"))
-        }
-        ("", Kind::Message(entry)) if f.is_map() => {
-            let value = entry.map_entry_value_field().kind();
-            let ts = scalar(&value).ok_or_else(|| fail("a map value must be a scalar"))?;
-            plain(
-                format!("Readonly<Record<string, {ts}>>"),
-                format!("Object.freeze({{ ...{access} }})"),
-            )
-        }
-        ("", Kind::Message(m)) => {
-            let name = cx.nested(f, &m)?;
-            if f.is_list() {
-                plain(
-                    format!("readonly {name}[]"),
-                    format!("Object.freeze({access}.map(to{name}))"),
-                )
-            } else {
-                if !flag(opts, "omit_empty") {
-                    checks.push(format!("!{access}"));
-                }
-                plain(name.clone(), format!("to{name}({access})"))
-            }
-        }
-        ("", Kind::Enum(e)) if !f.is_list() => {
-            let name = cx.enum_name(&e).ok_or_else(|| {
-                fail(&format!(
-                    "{} has no (nestlet.enum_model) annotation",
-                    e.full_name()
-                ))
-            })?;
-            let var = format!("{}Value", f.json_name());
-            checks.push(format!("!{var}"));
-            Mapped {
-                ts_type: name.clone(),
-                local: Some(format!("const {var} = to{name}({access});")),
-                ..plain(String::new(), var)
-            }
-        }
-        ("", Kind::String) if !f.is_list() && !values.is_empty() => {
-            let var = format!("{}Value", f.json_name());
-            let list: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
-            checks.push(format!("!{var}"));
-            Mapped {
-                ts_type: list.join(" | "),
-                local: Some(format!(
-                    "const {var} = ([{}] as const).find((c) => c === {access});",
-                    list.join(", ")
-                )),
-                ..plain(String::new(), var)
-            }
-        }
-        ("", kind) => {
-            let ts = scalar(&kind).ok_or_else(|| fail("enum fields cannot be models yet"))?;
-            if f.is_list() {
-                plain(
-                    format!("readonly {ts}[]"),
-                    format!("Object.freeze([...{access}])"),
-                )
-            } else if checked && matches!(kind, Kind::Bool) && !checks.is_empty() {
-                // A required flag can only be true.
-                plain("true".into(), "true".into())
-            } else {
-                plain(ts.into(), access.clone())
-            }
-        }
-        (other, _) => {
-            return Err(fail(&format!(
-                "repr `{other}` does not apply to this field"
-            )));
-        }
-    };
-    mapped.checks = checks;
-    Ok(mapped)
-}
-
-fn model_field(
-    cx: &Context,
-    f: &FieldDescriptor,
-    opts: &DynamicMessage,
-    reply: &str,
-    checked: bool,
-    parses_json: &mut bool,
-    locals: &mut Vec<String>,
-) -> Result<(Field, Vec<String>), String> {
-    let public = text(opts, "public_name");
-    let name = if public.is_empty() {
-        f.json_name().to_owned()
-    } else {
-        public
-    };
-    let mut mapped = map_field(
-        cx,
-        f,
-        opts,
-        &format!("Invalid Nestlet {reply} {name}"),
-        checked,
-    )?;
-    if mapped.expr.starts_with("parseJson(") {
-        *parses_json = true;
-    }
-    locals.extend(mapped.local.take());
-    let access = format!("value.{}", f.json_name());
-    let omit = flag(opts, "omit_empty");
-    let (optional, init) = if omit && mapped.keep_key {
-        mapped.ts_type.push_str(" | undefined");
-        (
-            false,
-            format!("{name}: {access} ? {} : undefined", mapped.expr),
-        )
-    } else if omit {
-        (
-            true,
-            format!("...({access} ? {{ {name}: {} }} : {{}})", mapped.expr),
-        )
-    } else {
-        (false, format!("{name}: {}", mapped.expr))
-    };
-    let field = Field {
-        doc: cx.docs.jsdoc(f.path(), "  "),
-        name,
-        ts_type: mapped.ts_type,
-        optional,
-        init,
-    };
-    Ok((field, mapped.checks))
 }
 
 /// The gate of a model: `(state variable, public state value, requires access, otherwise)`.
@@ -682,18 +316,6 @@ fn gated(field: &mut Field, f: &FieldDescriptor, g: &Gate) -> Result<(), String>
     Ok(())
 }
 
-/// Upper snake case of a CamelCase name: `MachineState` is `MACHINE_STATE`.
-pub(crate) fn upper_snake(name: &str) -> String {
-    let mut out = String::new();
-    for (i, c) in name.chars().enumerate() {
-        if c.is_uppercase() && i > 0 {
-            out.push('_');
-        }
-        out.push(c.to_ascii_uppercase());
-    }
-    out
-}
-
 fn enum_model(cx: &Context, e: &EnumDescriptor) -> Result<Option<EnumModel>, String> {
     let Some(o) = option(&e.options(), &cx.ext.enum_model) else {
         return Ok(None);
@@ -749,8 +371,8 @@ pub fn models(
     {
         enums.extend(enum_model(&cx, &e)?);
     }
-    let option_types = crate::ops::option_types(pool, file)?;
-    let (extra_types, extra_models) = crate::ops::builder_types(pool, file)?;
+    let option_types = super::ops::option_types(pool, file)?;
+    let (extra_types, extra_models) = super::ops::builder_types(pool, file)?;
     let names: BTreeSet<&String> = models
         .iter()
         .map(|m| &m.name)

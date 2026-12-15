@@ -2,7 +2,7 @@
 
 ## Context
 
-`packages/client` manages leases over a private Unix socket. `nestlet.host.v1` selects preconfigured local layouts and launches an explicit command. Neither a lease nor the lifetime of that command is a durable image or a restartable machine. QEMU currently attaches user networking; a guest setting an address on that link does not put it on the LAN.
+`sdks/typescript` manages leases over a private Unix socket. `nestlet.host.v1` selects preconfigured local layouts and launches an explicit command. Neither a lease nor the lifetime of that command is a durable image or a restartable machine. QEMU currently attaches user networking; a guest setting an address on that link does not put it on the LAN.
 
 ## Goals / Non-Goals
 

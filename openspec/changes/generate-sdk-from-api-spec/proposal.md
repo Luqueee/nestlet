@@ -2,7 +2,7 @@
 
 ## Why
 
-The TypeScript SDK repeats, by hand, behavior that does not depend on TypeScript: public types, builders, validation, request mapping, error kinds (matched today by regular expressions over host messages), lease renewal, reference staleness, observation freshness and the rendering of Dockerfiles and build contexts. About 4,000 hand-written lines of `packages/client/src` would have to be rewritten and kept equivalent for every additional language. The goal is one core, the host, and the smallest possible layer on any language.
+The TypeScript SDK repeats, by hand, behavior that does not depend on TypeScript: public types, builders, validation, request mapping, error kinds (matched today by regular expressions over host messages), lease renewal, reference staleness, observation freshness and the rendering of Dockerfiles and build contexts. About 4,000 hand-written lines of `sdks/typescript/src` would have to be rewritten and kept equivalent for every additional language. The goal is one core, the host, and the smallest possible layer on any language.
 
 ## What Changes
 
@@ -30,6 +30,6 @@ None in `openspec/specs/`. The unarchived change `design-typescript-machine-sdk`
 ## Impact
 
 - `crates/nestlet-runtime/proto/*.proto` gain annotations and the new messages; the host gains lease streaming, structured errors and the build-plan renderer.
-- New generator crate and new top-level `api/`, `sdks/` and `conformance/` directories; `packages/client` becomes `sdks/typescript` (see design).
+- New generator crate and new top-level `api/`, `sdks/` and `conformance/` directories; `sdks/typescript` becomes `sdks/typescript` (see design).
 - CI gains generation drift checks and the conformance run per SDK.
 - Existing OpenSpec change `design-typescript-machine-sdk` is unaffected until archived; tasks 4.2 onward are not blocked by this change.
