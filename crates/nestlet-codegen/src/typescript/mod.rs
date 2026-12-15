@@ -83,8 +83,8 @@ impl Language for TypeScript {
             let file = pool
                 .get_file_by_name(name)
                 .ok_or_else(|| format!("{name} is not in the request"))?;
-            let stem = name.strip_suffix(".proto").unwrap_or(name);
-            let base = stem.rsplit('/').next().unwrap_or(stem);
+            let stem = crate::core::stem(&file);
+            let base = &stem;
             let fail = |e: minijinja::Error| format!("{name}: {e:#}");
             if params.models {
                 let wire_module = format!("{}/{base}_pb", params.wire);

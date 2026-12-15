@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: network.proto
+// source: nestlet/machines/v1/network.proto
 
 package wire
 
@@ -69,11 +69,11 @@ func (x NetworkStatus_State) String() string {
 }
 
 func (NetworkStatus_State) Descriptor() protoreflect.EnumDescriptor {
-	return file_network_proto_enumTypes[0].Descriptor()
+	return file_nestlet_machines_v1_network_proto_enumTypes[0].Descriptor()
 }
 
 func (NetworkStatus_State) Type() protoreflect.EnumType {
-	return &file_network_proto_enumTypes[0]
+	return &file_nestlet_machines_v1_network_proto_enumTypes[0]
 }
 
 func (x NetworkStatus_State) Number() protoreflect.EnumNumber {
@@ -82,7 +82,7 @@ func (x NetworkStatus_State) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use NetworkStatus_State.Descriptor instead.
 func (NetworkStatus_State) EnumDescriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{0, 0}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{0, 0}
 }
 
 // The latest guest observation of a machine's network. Address, prefix, gateway and DNS are set
@@ -114,7 +114,7 @@ type NetworkStatus struct {
 
 func (x *NetworkStatus) Reset() {
 	*x = NetworkStatus{}
-	mi := &file_network_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -126,7 +126,7 @@ func (x *NetworkStatus) String() string {
 func (*NetworkStatus) ProtoMessage() {}
 
 func (x *NetworkStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -139,7 +139,7 @@ func (x *NetworkStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkStatus.ProtoReflect.Descriptor instead.
 func (*NetworkStatus) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *NetworkStatus) GetState() NetworkStatus_State {
@@ -225,7 +225,7 @@ type BridgeNetwork struct {
 
 func (x *BridgeNetwork) Reset() {
 	*x = BridgeNetwork{}
-	mi := &file_network_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -237,7 +237,7 @@ func (x *BridgeNetwork) String() string {
 func (*BridgeNetwork) ProtoMessage() {}
 
 func (x *BridgeNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -250,7 +250,7 @@ func (x *BridgeNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BridgeNetwork.ProtoReflect.Descriptor instead.
 func (*BridgeNetwork) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *BridgeNetwork) GetBridge() string {
@@ -312,7 +312,7 @@ type DhcpAddressing struct {
 
 func (x *DhcpAddressing) Reset() {
 	*x = DhcpAddressing{}
-	mi := &file_network_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -324,7 +324,7 @@ func (x *DhcpAddressing) String() string {
 func (*DhcpAddressing) ProtoMessage() {}
 
 func (x *DhcpAddressing) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -337,7 +337,7 @@ func (x *DhcpAddressing) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DhcpAddressing.ProtoReflect.Descriptor instead.
 func (*DhcpAddressing) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{2}
 }
 
 // The guest applies this configuration without DHCP.
@@ -355,7 +355,7 @@ type StaticIpv4 struct {
 
 func (x *StaticIpv4) Reset() {
 	*x = StaticIpv4{}
-	mi := &file_network_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -367,7 +367,7 @@ func (x *StaticIpv4) String() string {
 func (*StaticIpv4) ProtoMessage() {}
 
 func (x *StaticIpv4) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -380,7 +380,7 @@ func (x *StaticIpv4) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StaticIpv4.ProtoReflect.Descriptor instead.
 func (*StaticIpv4) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *StaticIpv4) GetAddress() string {
@@ -414,7 +414,7 @@ type NatNetwork struct {
 
 func (x *NatNetwork) Reset() {
 	*x = NatNetwork{}
-	mi := &file_network_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -426,7 +426,7 @@ func (x *NatNetwork) String() string {
 func (*NatNetwork) ProtoMessage() {}
 
 func (x *NatNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_network_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_network_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -439,14 +439,14 @@ func (x *NatNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatNetwork.ProtoReflect.Descriptor instead.
 func (*NatNetwork) Descriptor() ([]byte, []int) {
-	return file_network_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{4}
 }
 
-var File_network_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_network_proto protoreflect.FileDescriptor
 
-const file_network_proto_rawDesc = "" +
+const file_nestlet_machines_v1_network_proto_rawDesc = "" +
 	"\n" +
-	"\rnetwork.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x96\x05\n" +
+	"!nestlet/machines/v1/network.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x96\x05\n" +
 	"\rNetworkStatus\x12>\n" +
 	"\x05state\x18\x01 \x01(\x0e2(.nestlet.machines.v1.NetworkStatus.StateR\x05state\x12-\n" +
 	"\x04mode\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x13*\x04dhcp*\x06static*\x03natR\x04mode\x12 \n" +
@@ -492,20 +492,20 @@ const file_network_proto_rawDesc = "" +
 	"\aNetwork\x12\x03nat\x1a\x03nat\"\anetwork*\vNetworkPlan2\fNetworkInputb\x06proto3"
 
 var (
-	file_network_proto_rawDescOnce sync.Once
-	file_network_proto_rawDescData []byte
+	file_nestlet_machines_v1_network_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_network_proto_rawDescData []byte
 )
 
-func file_network_proto_rawDescGZIP() []byte {
-	file_network_proto_rawDescOnce.Do(func() {
-		file_network_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_network_proto_rawDesc), len(file_network_proto_rawDesc)))
+func file_nestlet_machines_v1_network_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_network_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_network_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_network_proto_rawDesc), len(file_nestlet_machines_v1_network_proto_rawDesc)))
 	})
-	return file_network_proto_rawDescData
+	return file_nestlet_machines_v1_network_proto_rawDescData
 }
 
-var file_network_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_network_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
-var file_network_proto_goTypes = []any{
+var file_nestlet_machines_v1_network_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_nestlet_machines_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_nestlet_machines_v1_network_proto_goTypes = []any{
 	(NetworkStatus_State)(0),      // 0: nestlet.machines.v1.NetworkStatus.State
 	(*NetworkStatus)(nil),         // 1: nestlet.machines.v1.NetworkStatus
 	(*BridgeNetwork)(nil),         // 2: nestlet.machines.v1.BridgeNetwork
@@ -514,7 +514,7 @@ var file_network_proto_goTypes = []any{
 	(*NatNetwork)(nil),            // 5: nestlet.machines.v1.NatNetwork
 	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
-var file_network_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_network_proto_depIdxs = []int32{
 	0, // 0: nestlet.machines.v1.NetworkStatus.state:type_name -> nestlet.machines.v1.NetworkStatus.State
 	6, // 1: nestlet.machines.v1.NetworkStatus.observe_time:type_name -> google.protobuf.Timestamp
 	3, // 2: nestlet.machines.v1.BridgeNetwork.dhcp:type_name -> nestlet.machines.v1.DhcpAddressing
@@ -526,12 +526,12 @@ var file_network_proto_depIdxs = []int32{
 	0, // [0:4] is the sub-list for field type_name
 }
 
-func init() { file_network_proto_init() }
-func file_network_proto_init() {
-	if File_network_proto != nil {
+func init() { file_nestlet_machines_v1_network_proto_init() }
+func file_nestlet_machines_v1_network_proto_init() {
+	if File_nestlet_machines_v1_network_proto != nil {
 		return
 	}
-	file_network_proto_msgTypes[1].OneofWrappers = []any{
+	file_nestlet_machines_v1_network_proto_msgTypes[1].OneofWrappers = []any{
 		(*BridgeNetwork_Dhcp)(nil),
 		(*BridgeNetwork_StaticIpv4)(nil),
 	}
@@ -539,18 +539,18 @@ func file_network_proto_init() {
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_network_proto_rawDesc), len(file_network_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_network_proto_rawDesc), len(file_nestlet_machines_v1_network_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_network_proto_goTypes,
-		DependencyIndexes: file_network_proto_depIdxs,
-		EnumInfos:         file_network_proto_enumTypes,
-		MessageInfos:      file_network_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_network_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_network_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_network_proto_enumTypes,
+		MessageInfos:      file_nestlet_machines_v1_network_proto_msgTypes,
 	}.Build()
-	File_network_proto = out.File
-	file_network_proto_goTypes = nil
-	file_network_proto_depIdxs = nil
+	File_nestlet_machines_v1_network_proto = out.File
+	file_nestlet_machines_v1_network_proto_goTypes = nil
+	file_nestlet_machines_v1_network_proto_depIdxs = nil
 }

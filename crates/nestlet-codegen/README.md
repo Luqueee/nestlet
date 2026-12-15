@@ -5,7 +5,7 @@ module.
 
 ## Use
 
-`protoc -I api -I api/nestlet/v1 --plugin=protoc-gen-nestlet=<bin> --nestlet_out=<parameter>:<dir> machines.proto`
+`protoc -I api --plugin=protoc-gen-nestlet=<bin> --nestlet_out=<parameter>:<dir> nestlet/machines/v1/machines.proto`
 
 The parameter is a comma-separated list:
 

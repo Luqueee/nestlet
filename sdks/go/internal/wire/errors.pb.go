@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: errors.proto
+// source: nestlet/machines/v1/errors.proto
 
 package wire
 
@@ -194,11 +194,11 @@ func (x ErrorReason) String() string {
 }
 
 func (ErrorReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_errors_proto_enumTypes[0].Descriptor()
+	return file_nestlet_machines_v1_errors_proto_enumTypes[0].Descriptor()
 }
 
 func (ErrorReason) Type() protoreflect.EnumType {
-	return &file_errors_proto_enumTypes[0]
+	return &file_nestlet_machines_v1_errors_proto_enumTypes[0]
 }
 
 func (x ErrorReason) Number() protoreflect.EnumNumber {
@@ -207,14 +207,14 @@ func (x ErrorReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorReason.Descriptor instead.
 func (ErrorReason) EnumDescriptor() ([]byte, []int) {
-	return file_errors_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_errors_proto_rawDescGZIP(), []int{0}
 }
 
-var File_errors_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_errors_proto protoreflect.FileDescriptor
 
-const file_errors_proto_rawDesc = "" +
+const file_nestlet_machines_v1_errors_proto_rawDesc = "" +
 	"\n" +
-	"\ferrors.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto*\x9c\x0f\n" +
+	" nestlet/machines/v1/errors.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto*\x9c\x0f\n" +
 	"\vErrorReason\x12*\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x1a\fµ\x18\binternal\x127\n" +
 	"\x1dERROR_REASON_INVALID_ARGUMENT\x10\x01\x1a\x14µ\x18\x10invalid-argument\x12)\n" +
@@ -253,22 +253,22 @@ const file_errors_proto_rawDesc = "" +
 	"\"ERROR_REASON_BUILD_CONTEXT_INVALID\x10(\x1a\x19µ\x18\x15build-context-invalidb\x06proto3"
 
 var (
-	file_errors_proto_rawDescOnce sync.Once
-	file_errors_proto_rawDescData []byte
+	file_nestlet_machines_v1_errors_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_errors_proto_rawDescData []byte
 )
 
-func file_errors_proto_rawDescGZIP() []byte {
-	file_errors_proto_rawDescOnce.Do(func() {
-		file_errors_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_errors_proto_rawDesc), len(file_errors_proto_rawDesc)))
+func file_nestlet_machines_v1_errors_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_errors_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_errors_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_errors_proto_rawDesc), len(file_nestlet_machines_v1_errors_proto_rawDesc)))
 	})
-	return file_errors_proto_rawDescData
+	return file_nestlet_machines_v1_errors_proto_rawDescData
 }
 
-var file_errors_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_errors_proto_goTypes = []any{
+var file_nestlet_machines_v1_errors_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_nestlet_machines_v1_errors_proto_goTypes = []any{
 	(ErrorReason)(0), // 0: nestlet.machines.v1.ErrorReason
 }
-var file_errors_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_errors_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
 	0, // [0:0] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
@@ -276,26 +276,26 @@ var file_errors_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_errors_proto_init() }
-func file_errors_proto_init() {
-	if File_errors_proto != nil {
+func init() { file_nestlet_machines_v1_errors_proto_init() }
+func file_nestlet_machines_v1_errors_proto_init() {
+	if File_nestlet_machines_v1_errors_proto != nil {
 		return
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_errors_proto_rawDesc), len(file_errors_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_errors_proto_rawDesc), len(file_nestlet_machines_v1_errors_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_errors_proto_goTypes,
-		DependencyIndexes: file_errors_proto_depIdxs,
-		EnumInfos:         file_errors_proto_enumTypes,
+		GoTypes:           file_nestlet_machines_v1_errors_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_errors_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_errors_proto_enumTypes,
 	}.Build()
-	File_errors_proto = out.File
-	file_errors_proto_goTypes = nil
-	file_errors_proto_depIdxs = nil
+	File_nestlet_machines_v1_errors_proto = out.File
+	file_nestlet_machines_v1_errors_proto_goTypes = nil
+	file_nestlet_machines_v1_errors_proto_depIdxs = nil
 }

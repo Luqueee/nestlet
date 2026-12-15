@@ -119,9 +119,10 @@ fn every_error_reason_has_a_kind_in_the_table() {
     run(protoc()
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!("--nestlet_out=reasons:{}", dir.path().display()))
-        .arg("nestlet/v1/errors.proto"));
-    let table = std::fs::read_to_string(dir.path().join("nestlet/v1/errors_reasons.ts")).unwrap();
-    let source = std::fs::read_to_string(root().join("../../api/nestlet/v1/errors.proto")).unwrap();
+        .arg("nestlet/machines/v1/errors.proto"));
+    let table = std::fs::read_to_string(dir.path().join("errors_reasons.ts")).unwrap();
+    let source =
+        std::fs::read_to_string(root().join("../../api/nestlet/machines/v1/errors.proto")).unwrap();
     let values = source
         .lines()
         .filter(|line| line.trim_start().starts_with("ERROR_REASON_"))
@@ -141,8 +142,6 @@ fn committed_sdk_output_is_current() {
     let set = dir.path().join("api.pb");
     run(
         Command::new(std::env::var("PROTOC").unwrap_or_else(|_| "protoc".into()))
-            .arg("-I")
-            .arg(root().join("../../api/nestlet/v1"))
             .arg("-I")
             .arg(root().join("../../api"))
             .arg("--include_imports")
@@ -199,12 +198,14 @@ fn check_fails_when_output_drifts() {
     assert!(!check(&stale).status.success());
 }
 
-/// The API files of the machines SDK: every file of the package except the lease service.
+/// The API files of the machines SDK: every file of the package except the lease service
+/// (`nestlet.host.v1`).
 fn sdk_sources() -> Vec<String> {
-    let mut files: Vec<String> = std::fs::read_dir(root().join("../../api/nestlet/v1"))
+    let mut files: Vec<String> = std::fs::read_dir(root().join("../../api/nestlet/machines/v1"))
         .unwrap()
         .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|f| f.ends_with(".proto") && f != "workspaces.proto")
+        .filter(|f| f.ends_with(".proto"))
+        .map(|f| format!("nestlet/machines/v1/{f}"))
         .collect();
     files.sort();
     files
@@ -295,8 +296,6 @@ fn committed_go_output_is_current() {
     let set = dir.path().join("api.pb");
     run(
         Command::new(std::env::var("PROTOC").unwrap_or_else(|_| "protoc".into()))
-            .arg("-I")
-            .arg(root().join("../../api/nestlet/v1"))
             .arg("-I")
             .arg(root().join("../../api"))
             .arg("--include_imports")

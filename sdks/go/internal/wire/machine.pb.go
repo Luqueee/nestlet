@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: machine.proto
+// source: nestlet/machines/v1/machine.proto
 
 package wire
 
@@ -68,11 +68,11 @@ func (x MachineState) String() string {
 }
 
 func (MachineState) Descriptor() protoreflect.EnumDescriptor {
-	return file_machine_proto_enumTypes[0].Descriptor()
+	return file_nestlet_machines_v1_machine_proto_enumTypes[0].Descriptor()
 }
 
 func (MachineState) Type() protoreflect.EnumType {
-	return &file_machine_proto_enumTypes[0]
+	return &file_nestlet_machines_v1_machine_proto_enumTypes[0]
 }
 
 func (x MachineState) Number() protoreflect.EnumNumber {
@@ -81,7 +81,7 @@ func (x MachineState) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use MachineState.Descriptor instead.
 func (MachineState) EnumDescriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{0}
 }
 
 // Boots a machine from a sealed system disk or from a local image.
@@ -121,7 +121,7 @@ type CreateMachineRequest struct {
 
 func (x *CreateMachineRequest) Reset() {
 	*x = CreateMachineRequest{}
-	mi := &file_machine_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -133,7 +133,7 @@ func (x *CreateMachineRequest) String() string {
 func (*CreateMachineRequest) ProtoMessage() {}
 
 func (x *CreateMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[0]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -146,7 +146,7 @@ func (x *CreateMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateMachineRequest.ProtoReflect.Descriptor instead.
 func (*CreateMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{0}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *CreateMachineRequest) GetRequestId() string {
@@ -237,7 +237,7 @@ type GetMachineRequest struct {
 
 func (x *GetMachineRequest) Reset() {
 	*x = GetMachineRequest{}
-	mi := &file_machine_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -249,7 +249,7 @@ func (x *GetMachineRequest) String() string {
 func (*GetMachineRequest) ProtoMessage() {}
 
 func (x *GetMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[1]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -262,7 +262,7 @@ func (x *GetMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMachineRequest.ProtoReflect.Descriptor instead.
 func (*GetMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{1}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *GetMachineRequest) GetMachineId() string {
@@ -283,7 +283,7 @@ type StopMachineRequest struct {
 
 func (x *StopMachineRequest) Reset() {
 	*x = StopMachineRequest{}
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -295,7 +295,7 @@ func (x *StopMachineRequest) String() string {
 func (*StopMachineRequest) ProtoMessage() {}
 
 func (x *StopMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -308,7 +308,7 @@ func (x *StopMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopMachineRequest.ProtoReflect.Descriptor instead.
 func (*StopMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *StopMachineRequest) GetMachineId() string {
@@ -329,7 +329,7 @@ type OwnMachineRequest struct {
 
 func (x *OwnMachineRequest) Reset() {
 	*x = OwnMachineRequest{}
-	mi := &file_machine_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -341,7 +341,7 @@ func (x *OwnMachineRequest) String() string {
 func (*OwnMachineRequest) ProtoMessage() {}
 
 func (x *OwnMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -354,7 +354,7 @@ func (x *OwnMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OwnMachineRequest.ProtoReflect.Descriptor instead.
 func (*OwnMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *OwnMachineRequest) GetMachineId() string {
@@ -375,7 +375,7 @@ type DeleteMachineRequest struct {
 
 func (x *DeleteMachineRequest) Reset() {
 	*x = DeleteMachineRequest{}
-	mi := &file_machine_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -387,7 +387,7 @@ func (x *DeleteMachineRequest) String() string {
 func (*DeleteMachineRequest) ProtoMessage() {}
 
 func (x *DeleteMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -400,7 +400,7 @@ func (x *DeleteMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMachineRequest.ProtoReflect.Descriptor instead.
 func (*DeleteMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DeleteMachineRequest) GetMachineId() string {
@@ -439,7 +439,7 @@ type Machine struct {
 
 func (x *Machine) Reset() {
 	*x = Machine{}
-	mi := &file_machine_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -451,7 +451,7 @@ func (x *Machine) String() string {
 func (*Machine) ProtoMessage() {}
 
 func (x *Machine) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -464,7 +464,7 @@ func (x *Machine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Machine.ProtoReflect.Descriptor instead.
 func (*Machine) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{5}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Machine) GetMachineId() string {
@@ -546,7 +546,7 @@ type RestartMachineRequest struct {
 
 func (x *RestartMachineRequest) Reset() {
 	*x = RestartMachineRequest{}
-	mi := &file_machine_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -558,7 +558,7 @@ func (x *RestartMachineRequest) String() string {
 func (*RestartMachineRequest) ProtoMessage() {}
 
 func (x *RestartMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -571,7 +571,7 @@ func (x *RestartMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestartMachineRequest.ProtoReflect.Descriptor instead.
 func (*RestartMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{6}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *RestartMachineRequest) GetMachineId() string {
@@ -622,7 +622,7 @@ type ForkMachineRequest struct {
 
 func (x *ForkMachineRequest) Reset() {
 	*x = ForkMachineRequest{}
-	mi := &file_machine_proto_msgTypes[7]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -634,7 +634,7 @@ func (x *ForkMachineRequest) String() string {
 func (*ForkMachineRequest) ProtoMessage() {}
 
 func (x *ForkMachineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[7]
+	mi := &file_nestlet_machines_v1_machine_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -647,7 +647,7 @@ func (x *ForkMachineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForkMachineRequest.ProtoReflect.Descriptor instead.
 func (*ForkMachineRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{7}
+	return file_nestlet_machines_v1_machine_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ForkMachineRequest) GetRequestId() string {
@@ -706,11 +706,11 @@ func (x *ForkMachineRequest) GetStartTimeoutMs() uint32 {
 	return 0
 }
 
-var File_machine_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_machine_proto protoreflect.FileDescriptor
 
-const file_machine_proto_rawDesc = "" +
+const file_nestlet_machines_v1_machine_proto_rawDesc = "" +
 	"\n" +
-	"\rmachine.proto\x12\x13nestlet.machines.v1\x1a\x1bgoogle/api/field_info.proto\x1a\x15nestlet/options.proto\x1a\vimage.proto\x1a\rnetwork.proto\x1a\fvolume.proto\"\x82\t\n" +
+	"!nestlet/machines/v1/machine.proto\x12\x13nestlet.machines.v1\x1a\x1bgoogle/api/field_info.proto\x1a\x15nestlet/options.proto\x1a\x1fnestlet/machines/v1/image.proto\x1a!nestlet/machines/v1/network.proto\x1a nestlet/machines/v1/volume.proto\"\x82\t\n" +
 	"\x14CreateMachineRequest\x12{\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tB\\\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuid\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\x12G\n" +
@@ -798,20 +798,20 @@ const file_machine_proto_rawDesc = "" +
 	"\x1cMACHINE_STATE_CLEANUP_FAILED\x10\x04\x1a\x04\xb2\xb5\x18\x00b\x06proto3"
 
 var (
-	file_machine_proto_rawDescOnce sync.Once
-	file_machine_proto_rawDescData []byte
+	file_nestlet_machines_v1_machine_proto_rawDescOnce sync.Once
+	file_nestlet_machines_v1_machine_proto_rawDescData []byte
 )
 
-func file_machine_proto_rawDescGZIP() []byte {
-	file_machine_proto_rawDescOnce.Do(func() {
-		file_machine_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_machine_proto_rawDesc), len(file_machine_proto_rawDesc)))
+func file_nestlet_machines_v1_machine_proto_rawDescGZIP() []byte {
+	file_nestlet_machines_v1_machine_proto_rawDescOnce.Do(func() {
+		file_nestlet_machines_v1_machine_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_machine_proto_rawDesc), len(file_nestlet_machines_v1_machine_proto_rawDesc)))
 	})
-	return file_machine_proto_rawDescData
+	return file_nestlet_machines_v1_machine_proto_rawDescData
 }
 
-var file_machine_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
-var file_machine_proto_goTypes = []any{
+var file_nestlet_machines_v1_machine_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_nestlet_machines_v1_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_nestlet_machines_v1_machine_proto_goTypes = []any{
 	(MachineState)(0),             // 0: nestlet.machines.v1.MachineState
 	(*CreateMachineRequest)(nil),  // 1: nestlet.machines.v1.CreateMachineRequest
 	(*GetMachineRequest)(nil),     // 2: nestlet.machines.v1.GetMachineRequest
@@ -827,7 +827,7 @@ var file_machine_proto_goTypes = []any{
 	(*ImageRef)(nil),              // 12: nestlet.machines.v1.ImageRef
 	(*NetworkStatus)(nil),         // 13: nestlet.machines.v1.NetworkStatus
 }
-var file_machine_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_machine_proto_depIdxs = []int32{
 	9,  // 0: nestlet.machines.v1.CreateMachineRequest.network:type_name -> nestlet.machines.v1.BridgeNetwork
 	10, // 1: nestlet.machines.v1.CreateMachineRequest.nat:type_name -> nestlet.machines.v1.NatNetwork
 	11, // 2: nestlet.machines.v1.CreateMachineRequest.mounts:type_name -> nestlet.machines.v1.Mount
@@ -844,33 +844,33 @@ var file_machine_proto_depIdxs = []int32{
 	0,  // [0:9] is the sub-list for field type_name
 }
 
-func init() { file_machine_proto_init() }
-func file_machine_proto_init() {
-	if File_machine_proto != nil {
+func init() { file_nestlet_machines_v1_machine_proto_init() }
+func file_nestlet_machines_v1_machine_proto_init() {
+	if File_nestlet_machines_v1_machine_proto != nil {
 		return
 	}
-	file_image_proto_init()
-	file_network_proto_init()
-	file_volume_proto_init()
-	file_machine_proto_msgTypes[0].OneofWrappers = []any{}
-	file_machine_proto_msgTypes[5].OneofWrappers = []any{}
-	file_machine_proto_msgTypes[7].OneofWrappers = []any{}
+	file_nestlet_machines_v1_image_proto_init()
+	file_nestlet_machines_v1_network_proto_init()
+	file_nestlet_machines_v1_volume_proto_init()
+	file_nestlet_machines_v1_machine_proto_msgTypes[0].OneofWrappers = []any{}
+	file_nestlet_machines_v1_machine_proto_msgTypes[5].OneofWrappers = []any{}
+	file_nestlet_machines_v1_machine_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_machine_proto_rawDesc), len(file_machine_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_machine_proto_rawDesc), len(file_nestlet_machines_v1_machine_proto_rawDesc)),
 			NumEnums:      1,
 			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
-		GoTypes:           file_machine_proto_goTypes,
-		DependencyIndexes: file_machine_proto_depIdxs,
-		EnumInfos:         file_machine_proto_enumTypes,
-		MessageInfos:      file_machine_proto_msgTypes,
+		GoTypes:           file_nestlet_machines_v1_machine_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_machine_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_machine_proto_enumTypes,
+		MessageInfos:      file_nestlet_machines_v1_machine_proto_msgTypes,
 	}.Build()
-	File_machine_proto = out.File
-	file_machine_proto_goTypes = nil
-	file_machine_proto_depIdxs = nil
+	File_nestlet_machines_v1_machine_proto = out.File
+	file_nestlet_machines_v1_machine_proto_goTypes = nil
+	file_nestlet_machines_v1_machine_proto_depIdxs = nil
 }

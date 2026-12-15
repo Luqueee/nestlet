@@ -145,7 +145,7 @@ entry must be made writable.
 
 ## Host gRPC wire contract
 
-The [host proto](../../api/nestlet/v1/workspaces.proto) defines
+The [host proto](../../api/nestlet/host/v1/workspaces.proto) defines
 `nestlet.host.v1.WorkspacesService`. The runtime build generates the server bindings
 and `nestlet.host.v1.bin` descriptor with the repository's pinned `protoc`.
 The guest agent uses the separate `nestlet.control.v3` protocol. Upgrade the

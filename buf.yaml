@@ -5,25 +5,13 @@
 # change the wire or the names and are decided one at a time by that task of
 # openspec/changes/lint-api-description/tasks.md; delete the entry when the task lands.
 version: v2
-# Two modules because the protos import each other the way protoc is invoked
-# (`-I api -I api/nestlet/v1`): `import "machine.proto"` and `import "nestlet/options.proto"`.
+# One module rooted at api/, the proto root protoc is invoked with (`-I api`): every import is a
+# path from there (`import "nestlet/machines/v1/machine.proto"`).
 modules:
-  - path: api/nestlet/v1
   - path: api
-    excludes:
-      # Already the other module; a path may belong to only one.
-      - api/nestlet/v1
 lint:
   use:
     - STANDARD
-  except:
-    # Package `nestlet.machines.v1` lives in api/nestlet/v1 and `nestlet.host.v1` shares that
-    # directory. Moving the files to nestlet/machines/v1 and nestlet/host/v1 renames every
-    # descriptor and generated file, so it is its own step with a wire break (task 2.2): not
-    # done now.
-    - PACKAGE_DIRECTORY_MATCH
-    # Same decision as PACKAGE_DIRECTORY_MATCH: two packages share api/nestlet/v1 until the move.
-    - DIRECTORY_SAME_PACKAGE
   ignore:
     # Vendored copies of google/rpc/status.proto, error_details.proto and google/api/field_info.proto; not ours to edit.
     - api/google
@@ -38,13 +26,13 @@ lint:
     # Create, Get, Delete and of the custom methods of its resource. buf asks for a response
     # message of its own per method, which AIP-131 forbids for Get.
     RPC_REQUEST_RESPONSE_UNIQUE:
-      - api/nestlet/v1/machines.proto
-      - api/nestlet/v1/workspaces.proto
+      - api/nestlet/machines/v1/machines.proto
+      - api/nestlet/host/v1/workspaces.proto
     # Same reason as RPC_REQUEST_RESPONSE_UNIQUE: a response named after the resource, not after
     # the method.
     RPC_RESPONSE_STANDARD_NAME:
-      - api/nestlet/v1/machines.proto
-      - api/nestlet/v1/workspaces.proto
+      - api/nestlet/machines/v1/machines.proto
+      - api/nestlet/host/v1/workspaces.proto
 breaking:
   use:
     # The wire is the contract: the binary encoding and its JSON mapping. Source compatibility of

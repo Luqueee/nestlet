@@ -1,6 +1,6 @@
 # API description
 
-`nestlet/*.proto` is the annotation vocabulary, `nestlet/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Domain files import each other by bare name (`import "machine.proto"`), as protoc is invoked with `-I api -I api/nestlet/v1`; each file stays under 250 non-blank lines.
+`nestlet/*.proto` is the annotation vocabulary, `nestlet/machines/v1/*.proto` and `nestlet/host/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Every import is a path from `api/` (`import "nestlet/machines/v1/machine.proto"`), as protoc is invoked with `-I api`; each file stays under 250 non-blank lines.
 
 ## Checks
 
@@ -26,16 +26,16 @@ bash scripts/check-api.sh
 CI installs the same versions with `scripts/ci-tools.sh buf api-linter`. Single checks: `buf format -d --exit-code`, `buf lint`, and `api-linter` from `api/`:
 
 ```sh
-cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . -I nestlet/v1 nestlet/*.proto $(cd nestlet/v1 && ls *.proto)
+cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . nestlet/*.proto nestlet/*/v1/*.proto
 ```
 
 ## Rule decisions
 
 A rule is off, or a file exempt from it, only with a comment above the entry saying why. An entry that says `pending task 4.x` waits for that task of `openspec/changes/lint-api-description/tasks.md` (fixes that change the wire or the names); delete it when the task lands. `api-linter` scopes a rule per file, so a new finding of an excepted rule in a listed file is hidden until the entry goes.
 
-The files stay in `api/nestlet/v1` although the packages are `nestlet.machines.v1` and `nestlet.host.v1` (`PACKAGE_DIRECTORY_MATCH` and `DIRECTORY_SAME_PACKAGE` are off): moving them renames every descriptor and generated file, so it is a step of its own.
+Every file lives in the directory of its package (`nestlet/machines/v1`, `nestlet/host/v1`) and imports by its path from `api/` (`import "nestlet/machines/v1/machine.proto";`), so protoc and the SDK scripts use `-I api` only.
 
-`buf format` is not yet applied to the domain files of `nestlet/v1`: it sorts their imports, which changes the descriptor bytes of the generated Go SDK, and it expands the one-line `option (nestlet.method)` literals past the size ceiling.
+`buf format` is not yet applied to the domain files of `nestlet/machines/v1`: it sorts their imports, which changes the descriptor bytes of the generated Go SDK, and it expands the one-line `option (nestlet.method)` literals past the size ceiling.
 
 ## Names
 

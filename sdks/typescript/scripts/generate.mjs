@@ -10,10 +10,11 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const protoc = process.env.PROTOC ?? 'protoc';
 const api = path('../../../api/');
 const output = path('../src/facade/');
-// workspaces.proto is the lease service, which has no SDK surface here.
-const sources = readdirSync(`${api}nestlet/v1/`)
-  .filter((f) => f.endsWith('.proto') && f !== 'workspaces.proto')
-  .toSorted();
+// nestlet/host/v1 is the lease service, which has no SDK surface here.
+const sources = readdirSync(`${api}nestlet/machines/v1/`)
+  .filter((f) => f.endsWith('.proto'))
+  .toSorted()
+  .map((f) => `nestlet/machines/v1/${f}`);
 // Reply messages become the SDK's values; `wire` is where protobuf-es writes the wire bindings.
 const parameter = 'models,reasons,client,plans,wire=../generated';
 const check = process.argv.includes('--check');
@@ -27,7 +28,7 @@ if (plugin === undefined) {
   });
   plugin = `${process.env.CARGO_TARGET_DIR ?? `${repository}target`}/debug/nestlet-codegen`;
 }
-const include = [`--proto_path=${api}nestlet/v1/`, `--proto_path=${api}`];
+const include = [`--proto_path=${api}`];
 
 if (check) {
   const scratch = mkdtempSync(`${tmpdir()}/nestlet-codegen-`);

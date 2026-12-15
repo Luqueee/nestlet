@@ -3,9 +3,9 @@ package nestlet.machines.v1;
 
 import "google/api/field_info.proto";
 import "nestlet/options.proto";
-import "image.proto";
-import "network.proto";
-import "volume.proto";
+import "nestlet/machines/v1/image.proto";
+import "nestlet/machines/v1/network.proto";
+import "nestlet/machines/v1/volume.proto";
 
 // Boots a machine from a sealed system disk or from a local image.
 message CreateMachineRequest {

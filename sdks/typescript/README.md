@@ -448,7 +448,7 @@ console.log(machine.ip); // check the service itself; a confirmed address is not
 - `src/machine/` is the machine SDK over the same connection; `src/machine/build/` holds image builds (the fluent plan and its argument checks, and the walk of the local context directory; the host renders, filters and packs).
 - `src/model/` has the public types, one file per area (`core`, `build`, `commit`, `exec`, `files`, `images`, `restart`, `system`).
 - `src/entry.ts` is the `@nestlet/client/machines` entry point over `NESTLET_SOCKET`.
-- `src/facade/` is committed output of `nestlet-codegen` from `api/nestlet/v1/machines.proto`: the read-only values the API returns (`Volume`, `Snapshot`, `SystemDisk`, `Image`, `HostCapabilities`, ...), the state strings, and the functions that read them from the protobuf messages. Edit the annotations in `api/`, not these files.
+- `src/facade/` is committed output of `nestlet-codegen` from `api/nestlet/machines/v1/*.proto`: the read-only values the API returns (`Volume`, `Snapshot`, `SystemDisk`, `Image`, `HostCapabilities`, ...), the state strings, and the functions that read them from the protobuf messages. Edit the annotations in `api/`, not these files.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
 
 `npm run build` generates the protobuf code and builds `dist/` with tsdown, one output file per source file with its declarations; sources import each other without an extension.

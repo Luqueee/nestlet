@@ -5,8 +5,7 @@
 # 4.x` are fixes that change the wire or the names and are decided one at a time by that task of
 # openspec/changes/lint-api-description/tasks.md; the entry is deleted when the task lands.
 # api-linter can only scope a rule per file here: a new finding of such a rule in a listed file
-# stays hidden until the entry is deleted. Paths are relative to the proto roots `api` and
-# `api/nestlet/v1` (so the domain files are named without a directory).
+# stays hidden until the entry is deleted. Paths are relative to the proto root `api`.
 ---
 # Nestlet declares no HTTP mapping: the API is gRPC only, so AIP-127 does not apply.
 - disabled_rules:
@@ -44,9 +43,9 @@
 # to repeat what a reply message is. These fields are in reply messages and never sent by a
 # caller; revisit if a request ever carries a state.
 - included_paths:
-    - machine.proto
-    - network.proto
-    - workspaces.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/machines/v1/network.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0216::state-field-output-only
 
@@ -54,13 +53,13 @@
 # durations in milliseconds (`*_timeout_ms`, `*_lease_ms`, `lease_remaining_ms`), which the rule
 # takes for instants by their name; AIP-142 does not cover durations, and the unit is in the name.
 - included_paths:
-    - build.proto
-    - capabilities.proto
-    - exec.proto
-    - machine.proto
-    - snapshot.proto
-    - system_disk.proto
-    - workspaces.proto
+    - nestlet/machines/v1/build.proto
+    - nestlet/machines/v1/capabilities.proto
+    - nestlet/machines/v1/exec.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/machines/v1/snapshot.proto
+    - nestlet/machines/v1/system_disk.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0142::time-field-type
 
@@ -70,17 +69,17 @@
 # gain (the rule exists for languages without unsigned types). The test
 # `unsigned_integers_are_sizes_counts_and_durations` keeps the exception to those fields.
 - included_paths:
-    - build.proto
-    - capabilities.proto
-    - exec.proto
-    - files.proto
-    - image.proto
-    - machine.proto
-    - network.proto
-    - snapshot.proto
-    - system_disk.proto
-    - volume.proto
-    - workspaces.proto
+    - nestlet/machines/v1/build.proto
+    - nestlet/machines/v1/capabilities.proto
+    - nestlet/machines/v1/exec.proto
+    - nestlet/machines/v1/files.proto
+    - nestlet/machines/v1/image.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/machines/v1/network.proto
+    - nestlet/machines/v1/snapshot.proto
+    - nestlet/machines/v1/system_disk.proto
+    - nestlet/machines/v1/volume.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0141::forbidden-types
 
@@ -94,12 +93,12 @@
 # would change every identifier on the wire and in the SDKs for no consumer, so the methods keep
 # their own request fields.
 - included_paths:
-    - machine.proto
-    - machines.proto
-    - snapshot.proto
-    - system_disk.proto
-    - volume.proto
-    - workspaces.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/machines/v1/machines.proto
+    - nestlet/machines/v1/snapshot.proto
+    - nestlet/machines/v1/system_disk.proto
+    - nestlet/machines/v1/volume.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0131::method-signature
     - core::0131::request-name-behavior
@@ -124,8 +123,8 @@
 # per method would change the wire and the SDK for nothing. See the next entry for why the
 # messages carry no `google.api.resource`.
 - included_paths:
-    - machines.proto
-    - workspaces.proto
+    - nestlet/machines/v1/machines.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0136::response-message-name
 
@@ -135,10 +134,10 @@
 # resolves, from a vendored google/api/resource.proto and, in the Go SDK, a new module
 # dependency: the same cost as the `state` exception above, for a promise this API does not keep.
 - included_paths:
-    - build.proto
-    - machine.proto
-    - snapshot.proto
-    - volume.proto
+    - nestlet/machines/v1/build.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/machines/v1/snapshot.proto
+    - nestlet/machines/v1/volume.proto
   disabled_rules:
     - core::0123::resource-annotation
 
@@ -147,7 +146,7 @@
 # package, the TypeScript state unions), and nesting them renames those types in code that uses
 # them for a naming preference only.
 - included_paths:
-    - machine.proto
-    - workspaces.proto
+    - nestlet/machines/v1/machine.proto
+    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0216::nesting

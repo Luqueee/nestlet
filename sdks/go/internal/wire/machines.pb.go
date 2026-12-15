@@ -2,7 +2,7 @@
 // versions:
 // 	protoc-gen-go v1.36.10
 // 	protoc        v7.36.2
-// source: machines.proto
+// source: nestlet/machines/v1/machines.proto
 
 package wire
 
@@ -21,12 +21,11 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-var File_machines_proto protoreflect.FileDescriptor
+var File_nestlet_machines_v1_machines_proto protoreflect.FileDescriptor
 
-const file_machines_proto_rawDesc = "" +
+const file_nestlet_machines_v1_machines_proto_rawDesc = "" +
 	"\n" +
-	"\x0emachines.proto\x12\x13nestlet.machines.v1\x1a\x14nestlet/method.proto\x1a\vbuild.proto\x1a\x12capabilities.proto\x1a\n" +
-	"exec.proto\x1a\vfiles.proto\x1a\vimage.proto\x1a\rmachine.proto\x1a\x0esnapshot.proto\x1a\x11system_disk.proto\x1a\fvolume.proto2\xec4\n" +
+	"\"nestlet/machines/v1/machines.proto\x12\x13nestlet.machines.v1\x1a\x14nestlet/method.proto\x1a\x1fnestlet/machines/v1/build.proto\x1a&nestlet/machines/v1/capabilities.proto\x1a\x1enestlet/machines/v1/exec.proto\x1a\x1fnestlet/machines/v1/files.proto\x1a\x1fnestlet/machines/v1/image.proto\x1a!nestlet/machines/v1/machine.proto\x1a\"nestlet/machines/v1/snapshot.proto\x1a%nestlet/machines/v1/system_disk.proto\x1a nestlet/machines/v1/volume.proto2\xec4\n" +
 	"\x0fMachinesService\x12\x91\x01\n" +
 	"\x15NegotiateCapabilities\x121.nestlet.machines.v1.NegotiateCapabilitiesRequest\x1a2.nestlet.machines.v1.NegotiateCapabilitiesResponse\"\x11\x9a\xb5\x18\r\n" +
 	"\tnegotiatex\x01\x12\x8b\x01\n" +
@@ -147,7 +146,7 @@ const file_machines_proto_rawDesc = "" +
 	"\x03tag\x12\x04text2\x1f\n" +
 	"\aoptions\x12\x06cancel\"\fImageOptions:\x04\b\xc0\xcf$B\x16unsupported-capabilityr\x06commitb\x06proto3"
 
-var file_machines_proto_goTypes = []any{
+var file_nestlet_machines_v1_machines_proto_goTypes = []any{
 	(*NegotiateCapabilitiesRequest)(nil),  // 0: nestlet.machines.v1.NegotiateCapabilitiesRequest
 	(*GetDiskRequest)(nil),                // 1: nestlet.machines.v1.GetDiskRequest
 	(*CreateMachineRequest)(nil),          // 2: nestlet.machines.v1.CreateMachineRequest
@@ -195,7 +194,7 @@ var file_machines_proto_goTypes = []any{
 	(*PruneImagesResponse)(nil),           // 44: nestlet.machines.v1.PruneImagesResponse
 	(*BuildImageResponse)(nil),            // 45: nestlet.machines.v1.BuildImageResponse
 }
-var file_machines_proto_depIdxs = []int32{
+var file_nestlet_machines_v1_machines_proto_depIdxs = []int32{
 	0,  // 0: nestlet.machines.v1.MachinesService.NegotiateCapabilities:input_type -> nestlet.machines.v1.NegotiateCapabilitiesRequest
 	1,  // 1: nestlet.machines.v1.MachinesService.GetDisk:input_type -> nestlet.machines.v1.GetDiskRequest
 	2,  // 2: nestlet.machines.v1.MachinesService.CreateMachine:input_type -> nestlet.machines.v1.CreateMachineRequest
@@ -263,34 +262,34 @@ var file_machines_proto_depIdxs = []int32{
 	0,  // [0:0] is the sub-list for field type_name
 }
 
-func init() { file_machines_proto_init() }
-func file_machines_proto_init() {
-	if File_machines_proto != nil {
+func init() { file_nestlet_machines_v1_machines_proto_init() }
+func file_nestlet_machines_v1_machines_proto_init() {
+	if File_nestlet_machines_v1_machines_proto != nil {
 		return
 	}
-	file_build_proto_init()
-	file_capabilities_proto_init()
-	file_exec_proto_init()
-	file_files_proto_init()
-	file_image_proto_init()
-	file_machine_proto_init()
-	file_snapshot_proto_init()
-	file_system_disk_proto_init()
-	file_volume_proto_init()
+	file_nestlet_machines_v1_build_proto_init()
+	file_nestlet_machines_v1_capabilities_proto_init()
+	file_nestlet_machines_v1_exec_proto_init()
+	file_nestlet_machines_v1_files_proto_init()
+	file_nestlet_machines_v1_image_proto_init()
+	file_nestlet_machines_v1_machine_proto_init()
+	file_nestlet_machines_v1_snapshot_proto_init()
+	file_nestlet_machines_v1_system_disk_proto_init()
+	file_nestlet_machines_v1_volume_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
-			RawDescriptor: unsafe.Slice(unsafe.StringData(file_machines_proto_rawDesc), len(file_machines_proto_rawDesc)),
+			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_machines_proto_rawDesc), len(file_nestlet_machines_v1_machines_proto_rawDesc)),
 			NumEnums:      0,
 			NumMessages:   0,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
-		GoTypes:           file_machines_proto_goTypes,
-		DependencyIndexes: file_machines_proto_depIdxs,
+		GoTypes:           file_nestlet_machines_v1_machines_proto_goTypes,
+		DependencyIndexes: file_nestlet_machines_v1_machines_proto_depIdxs,
 	}.Build()
-	File_machines_proto = out.File
-	file_machines_proto_goTypes = nil
-	file_machines_proto_depIdxs = nil
+	File_nestlet_machines_v1_machines_proto = out.File
+	file_nestlet_machines_v1_machines_proto_goTypes = nil
+	file_nestlet_machines_v1_machines_proto_depIdxs = nil
 }

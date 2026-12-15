@@ -219,16 +219,22 @@ fn handles_name_existing_fields() {
 #[test]
 fn every_api_file_is_compiled() {
     let d = description();
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api/nestlet/v1");
+    let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
     let mut count = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let name = entry.unwrap().file_name().into_string().unwrap();
-        if name.ends_with(".proto") {
-            count += 1;
-            assert!(
-                d.pool.get_file_by_name(&name).is_some(),
-                "{name} is not compiled"
+    for package in ["machines", "host"] {
+        let dir = format!("nestlet/{package}/v1");
+        for entry in std::fs::read_dir(api.join(&dir)).unwrap() {
+            let name = format!(
+                "{dir}/{}",
+                entry.unwrap().file_name().into_string().unwrap()
             );
+            if name.ends_with(".proto") {
+                count += 1;
+                assert!(
+                    d.pool.get_file_by_name(&name).is_some(),
+                    "{name} is not compiled"
+                );
+            }
         }
     }
     assert!(count > 1);
