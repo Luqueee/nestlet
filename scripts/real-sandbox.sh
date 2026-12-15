@@ -12,8 +12,8 @@
 set -euo pipefail
 store=${NESTLET_SYSTEM_DISK_STORE:?NESTLET_SYSTEM_DISK_STORE is not set}
 scratch=$(mktemp -d /tmp/sbx.XXXXXX)
-trap 'rm -rf "$scratch"' EXIT
-mkdir -p "$scratch"/{upper,work,lower,images}
+trap 'chmod -R u+rwx "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT  # overlayfs leaves a mode 000 workdir
+mkdir -p "$scratch"/{upper,work,lower,images,build,ct}
 export SBX_STORE=$store SBX_SCRATCH=$scratch
 unshare --user --map-root-user --pid --fork --mount --mount-proc bash -c '
   set -euo pipefail
@@ -24,5 +24,20 @@ unshare --user --map-root-user --pid --fork --mount --mount-proc bash -c '
   mkdir -p "$SBX_STORE/images"
   mount --bind "$SBX_SCRATCH/images" "$SBX_STORE/images"
   export NESTLET_IMAGE_DIR=$SBX_STORE/images
+  # Its own build directory too (work area and BuildKit cache): creating directories inside a
+  # lower-layer directory of the overlay fails with EIO.
+  mkdir -p "$SBX_STORE/build"
+  mount --bind "$SBX_SCRATCH/build" "$SBX_STORE/build"
+  # A new materialized disk is renamed from the host temporary directory into the cache, and a
+  # cache entry is a directory renamed into place: both need one plain mount, not the overlay (a
+  # copy of the lab cache keeps the warm entries). The socket path under TMPDIR must stay short.
+  mkdir -p "$SBX_STORE/ct"
+  mount --bind "$SBX_SCRATCH/ct" "$SBX_STORE/ct"
+  mkdir -p "$SBX_STORE/ct/tmp"
+  export TMPDIR=$SBX_STORE/ct/tmp
+  if [[ -n ${NESTLET_CACHE_DIR:-} ]]; then
+    cp -a "$NESTLET_CACHE_DIR" "$SBX_STORE/ct/cache"
+    export NESTLET_CACHE_DIR=$SBX_STORE/ct/cache
+  fi
   "$@"
 ' sandbox "$@"
