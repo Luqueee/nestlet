@@ -3,6 +3,8 @@
 # service, give every instance its own machine ID and SSH host keys, disable cloud-init and
 # power off. Needs qemu-system-x86_64 with KVM, qemu-img, genisoimage and OVMF; no root.
 # Usage: build.sh BASE.qcow2 AGENT_BINARY OUTPUT.qcow2 [OVMF_CODE OVMF_VARS]
+# Optional: SEED_EXTRA_DIR is copied into the seed (mounted at /mnt/seed while it runs) and
+# SEED_EXTRA_RUNCMD is a file of cloud-init `runcmd` lines (`  - cmd`) run after the agent install.
 set -Eeuo pipefail
 base=$1 agent=$2 out=$3
 code=${4:-/usr/share/edk2/x64/OVMF_CODE.4m.fd} vars=${5:-/usr/share/edk2/x64/OVMF_VARS.4m.fd}
@@ -12,6 +14,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/seed"
 cp "$agent" "$work/seed/nestlet-agent"
 cp "$here/nestlet-agent.service" "$work/seed/"
+[ -z "${SEED_EXTRA_DIR:-}" ] || cp -r "$SEED_EXTRA_DIR"/. "$work/seed/"
 echo "instance-id: nestlet-seal" > "$work/seed/meta-data"
 cat > "$work/seed/user-data" <<'U'
 #cloud-config
@@ -27,6 +30,7 @@ runcmd:
   - install -m 0755 /mnt/seed/nestlet-agent /usr/local/bin/nestlet-agent
   - install -m 0644 /mnt/seed/nestlet-agent.service /etc/systemd/system/nestlet-agent.service
   - systemctl enable nestlet-agent.service
+  #EXTRA#
   - umount /mnt/seed
   - mkdir -p /etc/systemd/system/ssh.service.d
   - printf '[Service]\nExecStartPre=\nExecStartPre=/usr/bin/ssh-keygen -A\nExecStartPre=/usr/sbin/sshd -t\n' > /etc/systemd/system/ssh.service.d/hostkeys.conf
@@ -40,6 +44,11 @@ power_state:
   timeout: 30
   condition: true
 U
+if [ -n "${SEED_EXTRA_RUNCMD:-}" ]; then
+  sed -i -e "/#EXTRA#/{r $SEED_EXTRA_RUNCMD" -e "d}" "$work/seed/user-data"
+else
+  sed -i "/#EXTRA#/d" "$work/seed/user-data"
+fi
 genisoimage -quiet -output "$work/seed.iso" -volid cidata -joliet -rock "$work/seed"
 qemu-img create -q -f qcow2 -F qcow2 -b "$(realpath "$base")" "$work/disk.qcow2"
 cp "$vars" "$work/vars.fd"

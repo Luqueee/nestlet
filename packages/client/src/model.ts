@@ -1,3 +1,4 @@
+import type { BuildCapabilities, BuildClient } from './build-model.js';
 import type { FileCapabilities, MachineFiles } from './file-model.js';
 import type { LeaseCapabilities, Restartable } from './restart-model.js';
 import type { SystemOptions } from './system-model.js';
@@ -84,7 +85,8 @@ export interface NestletClient {
 }
 
 /** What the host reports it can do. */
-export interface HostCapabilities extends ImageCapabilities, LeaseCapabilities, FileCapabilities {
+export interface HostCapabilities
+  extends ImageCapabilities, LeaseCapabilities, FileCapabilities, BuildCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
@@ -115,10 +117,7 @@ export interface MachineMount {
   readonly path: string;
 }
 
-/**
- * A running machine's disk and memory saved at one instant. Plain data: the files stay under the
- * host and live only for its session. Its memory can hold credentials.
- */
+/** A running machine's disk and memory at one instant, kept by the host. It can hold credentials. */
 export interface Snapshot {
   readonly kind: 'snapshot';
   /** Issued by the host when taken and never reused. */
@@ -254,7 +253,7 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable {
   destroy(): Promise<void>;
 }
 
-export interface MachineClient extends ImageClient {
+export interface MachineClient extends ImageClient, BuildClient {
   negotiate(): Promise<HostCapabilities>;
   openDisk(id: string): Promise<SystemDisk>;
   builder(name?: string): MachineBuilder;

@@ -1,5 +1,6 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
+mod build;
 mod captures;
 mod cli;
 mod control;

@@ -1,0 +1,51 @@
+#!/bin/sh
+# Runs inside the build VM, started by the host as guest root. Inputs are volumes the host
+# attached: /in (build.env, Dockerfile, context.tar, layouts/*.tar), /out (the result) and
+# /var/lib/buildkit (the persistent cache). Prints nothing on success but one line,
+#   NESTLET-BUILD cached=<n> total=<n>
+# and on failure a one-line summary of the failing step followed by the tail of the build log.
+set -u
+. /in/build.env  # NO_CACHE=0|1, BASES="alias digest ..."
+log=/out/build.log
+mkdir -p /work/ctx /work/df /work/layouts /run/buildkit
+tar -xf /in/context.tar -C /work/ctx --no-same-owner || { echo "the build context cannot be extracted" >&2; exit 1; }
+cp /in/Dockerfile /work/df/Dockerfile
+args=""
+set -- $BASES
+while [ "$#" -ge 2 ]; do
+  alias=$1 digest=$2
+  shift 2
+  mkdir -p "/work/layouts/$alias"
+  tar -xf "/in/layouts/$alias.tar" -C "/work/layouts/$alias" --no-same-owner || exit 1
+  args="$args --oci-layout $alias=/work/layouts/$alias --opt context:$alias=oci-layout:$alias@$digest"
+done
+[ "$NO_CACHE" = 1 ] && args="$args --no-cache"
+buildkitd --root /var/lib/buildkit --addr unix:///run/buildkit/buildkitd.sock \
+  --oci-worker-net=host --oci-worker-binary=/usr/local/bin/runc >/work/buildkitd.log 2>&1 &
+daemon=$!
+for _ in $(seq 100); do
+  [ -S /run/buildkit/buildkitd.sock ] && buildctl --addr unix:///run/buildkit/buildkitd.sock debug workers >/dev/null 2>&1 && break
+  sleep 0.2
+done
+# shellcheck disable=SC2086
+buildctl --addr unix:///run/buildkit/buildkitd.sock build --progress=plain \
+  --frontend dockerfile.v0 --local context=/work/ctx --local dockerfile=/work/df \
+  --output type=oci,dest=/out/image.tar $args >"$log" 2>&1
+status=$?
+kill "$daemon" 2>/dev/null
+wait "$daemon" 2>/dev/null
+if [ "$status" -ne 0 ]; then
+  step=$(grep -E '^#[0-9]+ ERROR' "$log" | head -1 | sed -E 's/^#([0-9]+) .*/\1/')
+  header=$( [ -n "$step" ] && grep -E "^#$step \[" "$log" | head -1 )
+  echo "failed step: ${header:-unknown} (exit status $status)" >&2
+  tail -c 32768 "$log" >&2
+  exit "$status"
+fi
+# A FROM step only resolves the base, which a build never re-fetches, so it is not counted.
+steps=$(grep -E '^#[0-9]+ \[.*[0-9]+/[0-9]+\] ' "$log" | grep -v '\] FROM ' | sed -E 's/^#([0-9]+) .*/\1/' | sort -u)
+total=0 cached=0
+for id in $steps; do
+  total=$((total + 1))
+  grep -q "^#$id CACHED" "$log" && cached=$((cached + 1))
+done
+echo "NESTLET-BUILD cached=$cached total=$total"

@@ -70,6 +70,44 @@ service Machines {
   // it to the catalog under its reference as a tag (none for a reference by digest).
   rpc PullImage(PullImageRequest) returns (Image);
   rpc PruneImages(PruneImagesRequest) returns (PruneImagesResponse);
+  // Builds an image from a Dockerfile and a build context inside a throwaway build VM that is
+  // separate from every machine: no NIC unless an approved network was named, no host path but
+  // the context, a fresh boot per build. The first message carries the header, the rest the
+  // context as one uncompressed tar. Nothing is tagged unless the whole build succeeds.
+  //   FAILED_PRECONDITION "unsupported capability: build ..." when the host has no build disk;
+  //   INVALID_ARGUMENT for an invalid or unsupported Dockerfile ("line N: ...") or tag or an
+  //   unapproved network; NOT_FOUND for a base image missing from the catalog (builds never
+  //   pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
+  //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
+  //   RESOURCE_EXHAUSTED when the context or the result is too large.
+  rpc BuildImage(stream BuildChunk) returns (BuildResult);
+}
+
+message BuildChunk {
+  oneof part {
+    BuildHeader header = 1;
+    bytes data = 2;
+  }
+}
+message BuildHeader {
+  // Local tag to publish ("name:tag"); required.
+  string tag = 1;
+  // The Dockerfile text. It is validated by the host and need not be inside the context.
+  string dockerfile = 2;
+  // Empty means no network. Otherwise the name of a network the host approved for builds.
+  string network = 3;
+  // Execute every step even when an identical one was built before.
+  bool no_cache = 4;
+  // Zero selects the host default; above the host maximum is INVALID_ARGUMENT.
+  uint32 timeout_ms = 5;
+}
+message BuildResult {
+  Image image = 1;
+  // The network mode applied: "none" or the approved network's name.
+  string network = 2;
+  // How many steps the build reused from its cache.
+  uint32 cached_steps = 3;
+  uint32 total_steps = 4;
 }
 
 // An image reference: a tag ("name:tag", or "name" meaning ":latest") or a manifest digest
@@ -161,6 +199,12 @@ message NegotiateResponse {
   bool image_pull = 12;
   // Registries a pull may contact, as references name them.
   repeated string registries = 13;
+  // BuildImage is available.
+  bool build = 16;
+  // Networks a build may ask for, besides none.
+  repeated string build_networks = 17;
+  // Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
+  uint64 max_context_bytes = 18;
   // ReadFile and WriteFile are available.
   bool files = 14;
   // Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.

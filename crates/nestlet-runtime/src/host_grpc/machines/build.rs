@@ -1,0 +1,234 @@
+//! `BuildImage`: BuildKit in a throwaway VM that is separate from every machine.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::sync::TryLockError;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use tonic::Status;
+
+use super::{
+    DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded, status_of,
+    wire,
+};
+use crate::build::{BuildSettings, dockerfile, stage, stage::BuildDir};
+
+const DEFAULT_BUILD: Duration = Duration::from_secs(600);
+const MAX_BUILD: Duration = Duration::from_secs(1800);
+/// What `nestlet-build` keeps of a failed build's log, and so of an error message.
+/// Kept small: gRPC status messages travel in headers, which clients bound.
+const MAX_DIAGNOSTICS: usize = 6 * 1024;
+
+/// The build VM; never outlives the build.
+struct Booted(Box<dyn Instance>);
+
+impl Drop for Booted {
+    fn drop(&mut self) {
+        let _ = self.0.stop();
+    }
+}
+
+fn cancelled() -> Status {
+    Status::cancelled("the build was cancelled")
+}
+
+impl Inner {
+    pub(super) fn build_settings(&self) -> Result<&BuildSettings, Status> {
+        self.build.as_ref().ok_or_else(|| {
+            Status::failed_precondition(
+                "unsupported capability: build is not configured on this host",
+            )
+        })
+    }
+
+    fn build_root(&self) -> std::path::PathBuf {
+        self.store.root().join("build")
+    }
+
+    /// The private directory a build's context is received into.
+    pub(super) fn begin_build(&self) -> Result<BuildDir, Status> {
+        self.build_settings()?;
+        BuildDir::create(&self.build_root()).map_err(status_of)
+    }
+
+    /// Frees the build cache unless a build uses it; the bytes it held on disk.
+    pub(super) fn prune_build_cache(&self) -> u64 {
+        if self.build.is_none() {
+            return 0;
+        }
+        match self.build_turn.try_lock() {
+            Ok(_turn) => stage::remove_cache(&self.build_root()).unwrap_or(0),
+            Err(_) => 0,
+        }
+    }
+
+    /// Runs the build whose context is already in `dir`; nothing is tagged unless it succeeds.
+    pub(super) fn build(
+        &self,
+        header: wire::BuildHeader,
+        dir: &BuildDir,
+        cancel: &AtomicBool,
+    ) -> Result<wire::BuildResult, Status> {
+        let settings = self.build_settings()?;
+        let tag = crate::images::normalize_tag(&header.tag).map_err(status_of)?;
+        let timeout = bounded(header.timeout_ms, DEFAULT_BUILD, MAX_BUILD, "timeout_ms")?;
+        let network = match header.network.as_str() {
+            "" => "none",
+            name if settings.networks.iter().any(|allowed| allowed == name) => name,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "that build network is not approved on this host",
+                ));
+            }
+        };
+        let bridge = match network {
+            "none" => None,
+            name => self.bridge(Some(&wire::BridgeNetwork {
+                bridge: name.to_owned(),
+            }))?,
+        };
+        let plan = dockerfile::parse(&header.dockerfile)
+            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        // Bases come from the local catalog only; a pin keeps each from being removed.
+        let mut pins = Vec::new();
+        let mut aliases = BTreeMap::new();
+        for (index, base) in plan.bases.iter().enumerate() {
+            let pin = self.images.pin(base).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => {
+                    Status::not_found(format!("base image {base} is not in the catalog"))
+                }
+                _ => status_of(error),
+            })?;
+            aliases.insert(base.clone(), format!("base{index}"));
+            pins.push((format!("base{index}"), pin));
+        }
+        let input = dir.input();
+        std::fs::write(
+            input.join("Dockerfile"),
+            dockerfile::rewrite_bases(&header.dockerfile, &aliases),
+        )
+        .map_err(status_of)?;
+        let mut bases = String::new();
+        for (alias, pin) in &pins {
+            let mut out = File::create(input.join("layouts").join(format!("{alias}.tar")))
+                .map_err(status_of)?;
+            self.images
+                .save(pin.digest(), &mut out)
+                .map_err(status_of)?;
+            bases += &format!("{alias} {} ", pin.digest());
+        }
+        std::fs::write(
+            input.join("build.env"),
+            format!(
+                "NO_CACHE={}\nBASES=\"{}\"\n",
+                u8::from(header.no_cache),
+                bases.trim_end()
+            ),
+        )
+        .map_err(status_of)?;
+        stage::image_of(&input, &dir.input_image()).map_err(status_of)?;
+        stage::blank_image(&dir.output_image(), settings.output_bytes).map_err(status_of)?;
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        // One build at a time: they share one cache, and each gets the whole VM.
+        let _turn = loop {
+            match self.build_turn.try_lock() {
+                Ok(turn) => break turn,
+                Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
+                Err(TryLockError::WouldBlock) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(cancelled());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        };
+        let cache =
+            stage::cache_image(&self.build_root(), settings.cache_bytes).map_err(status_of)?;
+        let disk = self.store.lease(&settings.disk_id).map_err(|error| {
+            Status::failed_precondition(format!(
+                "unsupported capability: the build disk is unavailable: {error}"
+            ))
+        })?;
+        let mounts = [
+            VolumeMount {
+                image: dir.input_image(),
+                guest_path: "/in".into(),
+            },
+            VolumeMount {
+                image: dir.output_image(),
+                guest_path: "/out".into(),
+            },
+            VolumeMount {
+                image: cache,
+                guest_path: "/var/lib/buildkit".into(),
+            },
+        ];
+        let resources = MachineResources {
+            cpus: settings.cpus,
+            memory_mib: settings.memory_mib,
+        };
+        let vm = match self
+            .runtime
+            .boot(disk.path(), resources, bridge, &mounts, DEFAULT_START)
+        {
+            Ok(instance) => Booted(instance),
+            Err(failure) => {
+                drop(failure.retained.map(Booted));
+                return Err(Status::unavailable(failure.message));
+            }
+        };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        let execution =
+            vm.0.exec(
+                vec!["/usr/local/bin/nestlet-build".into()],
+                timeout,
+                MAX_OUTPUT,
+                cancel,
+            )
+            .map_err(status_of)?;
+        // The disks are about to be read, or reused, with nothing else to flush them.
+        let _ = vm.0.exec(
+            vec![
+                "/bin/sh".into(),
+                "-c".into(),
+                "sync; umount /out /var/lib/buildkit".into(),
+            ],
+            Duration::from_secs(60),
+            MAX_OUTPUT,
+            &AtomicBool::new(false),
+        );
+        if execution.status != crate::ExitStatus::Code(0) {
+            let mut text = String::from_utf8_lossy(&execution.stderr.bytes).into_owned();
+            if text.len() > MAX_DIAGNOSTICS {
+                // The end of the log names the failure; keep the summary line before it.
+                let first = text.lines().next().unwrap_or_default().to_owned();
+                let tail = text.ceil_char_boundary(text.len() - MAX_DIAGNOSTICS);
+                text = format!("{first}\n...\n{}", &text[tail..]);
+            }
+            return Err(Status::aborted(format!(
+                "the build failed ({:?})\n{}",
+                execution.status,
+                text.trim_end()
+            )));
+        }
+        let (cached, total) =
+            stage::summary(&String::from_utf8_lossy(&execution.stdout.bytes)).unwrap_or((0, 0));
+        drop(vm);
+        stage::extract(&dir.output_image(), "image.tar", &dir.result()).map_err(status_of)?;
+        let info = self
+            .images
+            .load(&dir.result(), Some(&tag))
+            .map_err(status_of)?;
+        Ok(wire::BuildResult {
+            image: Some(self.image_message(&info)),
+            network: network.to_owned(),
+            cached_steps: cached,
+            total_steps: total,
+        })
+    }
+}

@@ -76,6 +76,7 @@ export async function writeConfig(
       },
       bridges: host.system.bridges,
       max_machines: host.system.maxMachines,
+      build: buildSection(host.system.build),
       registries: host.system.registries?.map((registry) => ({
         name: registry.name,
         endpoint: registry.endpoint,
@@ -93,4 +94,20 @@ export async function writeConfig(
   if (Buffer.byteLength(data) > 65536) throw new Error('Nestlet host configuration is too large');
   await writeFile(config, data, { mode: 0o600, flag: 'wx' });
   return { config, socket };
+}
+
+type System = NonNullable<Extract<NestletClientOptions, { host: unknown }>['host']['system']>;
+
+function buildSection(build: System['build']): object | undefined {
+  return (
+    build && {
+      disk_id: build.diskId,
+      networks: build.networks,
+      cache_bytes: build.cacheBytes,
+      max_context_bytes: build.maxContextBytes,
+      output_bytes: build.outputBytes,
+      cpus: build.cpus,
+      memory_mib: build.memoryMib,
+    }
+  );
 }

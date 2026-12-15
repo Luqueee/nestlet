@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { link, lstat, open, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import type { HostCapabilities } from '../model.js';
+import type { BuildClient } from '../build-model.js';
 import type { ImageClient, ImageOptions } from '../image-model.js';
 import type { ImageTarget, MachinesApi } from '../rpc/connection.js';
 import {
@@ -13,6 +14,7 @@ import {
   permissionDenied,
   resourceExhausted,
 } from './errors.js';
+import { buildOps } from './build.js';
 import type { Transport } from './machine.js';
 
 const chunkBytes = 1 << 20;
@@ -43,7 +45,7 @@ function pullRequest(reference: unknown, platform: unknown): [string, string] {
   return [reference, platform ?? ''];
 }
 
-const isImage = (value: unknown): value is { hostId: string; digest: string } =>
+export const isImage = (value: unknown): value is { hostId: string; digest: string } =>
   typeof value === 'object' &&
   value !== null &&
   'kind' in value &&
@@ -126,7 +128,7 @@ export function imageBinding(negotiate: () => Promise<HostCapabilities>) {
 export function imageOps(
   transport: Transport,
   negotiate: () => Promise<HostCapabilities>,
-): ImageClient {
+): ImageClient & BuildClient {
   const { gate, bound } = imageBinding(negotiate);
   const run = async <T>(operation: string, send: (api: MachinesApi) => Promise<T>): Promise<T> => {
     await gate(operation);
@@ -143,6 +145,7 @@ export function imageOps(
   const { signal } = transport;
   return {
     ...transfers(transport, gate, bound),
+    ...buildOps(transport, negotiate),
     async pullImage(reference, options) {
       const [wire, platform] = pullRequest(reference, options?.platform);
       const { imagePull, registries } = await negotiate();

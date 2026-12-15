@@ -81,8 +81,9 @@ export function realClient(maxMachines, extra = {}) {
  * A real host process of its own, so a test can hand its socket to code that opens one by
  * `NESTLET_SOCKET`. Same assets and system configuration as `realClient`.
  * @param {number} maxMachines
+ * @param {Record<string, unknown>} [system] more fields of the host's `system` section
  */
-export async function startHost(maxMachines) {
+export async function startHost(maxMachines, system = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'nestlet-host-'));
   const socket = join(directory, 'host.sock');
   const config = join(directory, 'host.json');
@@ -103,6 +104,7 @@ export async function startHost(maxMachines) {
         store: need('NESTLET_SYSTEM_DISK_STORE'),
         firmware: { code: need('NESTLET_OVMF_CODE'), vars_template: need('NESTLET_OVMF_VARS') },
         max_machines: maxMachines,
+        ...system,
       },
       lease_ms: 3000,
       max_records: 128,

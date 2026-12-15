@@ -18,6 +18,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tonic::{Request, Response, Status};
 
+use crate::build::BuildSettings;
 use crate::pull_layout;
 use crate::volumes::check_mount_paths;
 use crate::{
@@ -851,6 +852,10 @@ struct Inner {
     volumes: VolumeStore,
     images: ImageCatalog,
     registries: Registries,
+    /// Present when the host can build images.
+    build: Option<BuildSettings>,
+    /// Builds share one cache and each takes the whole build VM, so they take turns.
+    build_turn: Mutex<()>,
     /// Pulls in progress; a few at once bound bandwidth and staging disk.
     pulls: AtomicUsize,
     bridges: Vec<String>,
@@ -871,6 +876,14 @@ impl Service {
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
             inner.registries = registries;
+        }
+        self
+    }
+
+    /// Serve `BuildImage` with `settings`.
+    pub(super) fn with_build(mut self, settings: BuildSettings) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.build = Some(settings);
         }
         self
     }
@@ -901,6 +914,7 @@ impl Service {
         for stale in ["snapshots", "captures", "run"] {
             clear(&store.root().join(stale))?;
         }
+        crate::build::stage::sweep(&store.root().join("build"));
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -912,6 +926,8 @@ impl Service {
                 volumes,
                 images,
                 registries: Registries::new(&[])?,
+                build: None,
+                build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
                 bridges,
                 max_machines,
@@ -2180,6 +2196,16 @@ impl Machines for Service {
             machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
             files: true,
             max_file_bytes: MAX_FILE,
+            build: inner.build.is_some(),
+            build_networks: inner
+                .build
+                .as_ref()
+                .map(|settings| settings.networks.clone())
+                .unwrap_or_default(),
+            max_context_bytes: inner
+                .build
+                .as_ref()
+                .map_or(0, |settings| settings.max_context_bytes),
         }))
     }
 
@@ -2409,7 +2435,7 @@ impl Machines for Service {
             let pruned = inner.images.prune().map_err(status_of)?;
             Ok(wire::PruneImagesResponse {
                 removed_digests: pruned.removed,
-                reclaimed_bytes: pruned.reclaimed_bytes,
+                reclaimed_bytes: pruned.reclaimed_bytes + inner.prune_build_cache(),
             })
         })
         .await
@@ -2526,6 +2552,65 @@ impl Machines for Service {
         let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
         let flag = cancel.0.clone();
         let result = blocking(move || inner.exec(request, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
+    async fn build_image(
+        &self,
+        request: Request<tonic::Streaming<wire::BuildChunk>>,
+    ) -> Result<Response<wire::BuildResult>, Status> {
+        use wire::build_chunk::Part;
+        let inner = self.inner()?;
+        let settings = inner.build_settings()?.clone();
+        let mut stream = request.into_inner();
+        let header = match stream.message().await?.and_then(|chunk| chunk.part) {
+            Some(Part::Header(header)) => header,
+            _ => {
+                return Err(Status::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        let dir = inner.begin_build()?;
+        let mut file =
+            Some(std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?);
+        let mut written = 0u64;
+        while let Some(chunk) = stream.message().await? {
+            let Some(Part::Data(data)) = chunk.part else {
+                return Err(Status::invalid_argument(
+                    "expected context data after the header",
+                ));
+            };
+            written += data.len() as u64;
+            if written > settings.max_context_bytes {
+                return Err(Status::resource_exhausted(
+                    "the build context is larger than the host accepts",
+                ));
+            }
+            let mut out = file.take().expect("the file is put back after every write");
+            file = Some(
+                tokio::task::spawn_blocking(move || {
+                    io::Write::write_all(&mut out, &data).map(|()| out)
+                })
+                .await
+                .map_err(|_| Status::internal("machine task failed"))?
+                .map_err(status_of)?,
+            );
+        }
+        drop(file);
+        // A caller that goes away drops this future; the build is then stopped.
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.build(header, &dir, &flag)).await;
         cancel.1 = true;
         result
     }
@@ -2672,6 +2757,7 @@ impl Machines for Service {
     }
 }
 
+mod build;
 mod files;
 
 #[cfg(test)]

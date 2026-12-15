@@ -12,6 +12,17 @@ export {
 } from './machine/index.js';
 
 export type {
+  BuildCapabilities,
+  BuildClient,
+  BuildOptions,
+  BuildRequest,
+  BuiltImage,
+  DockerfileOptions,
+  DockerfilePlan,
+  ImagePlan,
+} from './build-model.js';
+
+export type {
   Image,
   ImageDetail,
   ImageLayer,
@@ -31,7 +42,7 @@ export type {
 } from './file-model.js';
 
 export type { RestartOptions } from './restart-model.js';
-export type { RegistryPolicy, SystemOptions } from './system-model.js';
+export type { BuildHostOptions, RegistryPolicy, SystemOptions } from './system-model.js';
 
 export type {
   HostAssets,

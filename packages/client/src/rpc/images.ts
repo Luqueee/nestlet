@@ -16,7 +16,7 @@ const mutateMs = 120_000;
 // The host's own deadline is 30 minutes; this only keeps the call from hanging.
 const pullMs = 2_100_000;
 
-function image(value: WireImage): Image {
+export function image(value: WireImage): Image {
   if (!value.hostId || !/^sha256:[0-9a-f]{64}$/.test(value.digest))
     throw new Error('Invalid Nestlet image');
   return Object.freeze({

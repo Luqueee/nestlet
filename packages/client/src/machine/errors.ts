@@ -44,6 +44,8 @@ export type MachineFailureKind =
   | 'file-not-found'
   | 'path-escape'
   | 'file-too-large'
+  | 'unsupported-capability'
+  | 'build-failed'
   | 'internal';
 
 /** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
@@ -59,7 +61,9 @@ type Refusal =
   | 'image-not-found-in-registry'
   | 'file-not-found'
   | 'path-escape'
-  | 'file-too-large';
+  | 'file-too-large'
+  | 'unsupported-capability'
+  | 'build-failed';
 type Refinement =
   | { readonly kind: 'incompatible-snapshot'; readonly property: string }
   | { readonly kind: Refusal };
@@ -75,21 +79,26 @@ const kinds = new Map<number, MachineFailureKind>([
 ]);
 
 /**
- * The host refused or failed a machine operation. The host's own diagnostic is never exposed.
+ * The host refused or failed a machine operation. The host's own diagnostic is never exposed,
+ * except for `buildImage`, whose `detail` is the host's build diagnostics: Dockerfile line errors,
+ * the failing step and its bounded output. That text is not sanitized and can contain secrets.
  * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
  */
 export class MachineError extends Error {
   readonly kind: MachineFailureKind;
   readonly property?: string;
+  readonly detail?: string;
   constructor(
     readonly operation: string,
     readonly code: number,
     refined?: Refinement,
+    detail?: string,
   ) {
     const kind = refined?.kind ?? kinds.get(code) ?? 'internal';
     super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
     this.kind = kind;
     if (refined && 'property' in refined) this.property = refined.property;
+    if (detail !== undefined) this.detail = detail;
   }
 }
 
@@ -103,6 +112,16 @@ const imageInUse = /^image in use\b/;
 const verificationFailed = /^image verification failed:/;
 const notPermitted = /^this host does not permit/;
 const fileNotFound = /^file not found\b/;
+const buildUnsupported = /^unsupported capability: build/;
+
+const maxDetail = 64 * 1024;
+const aborted = 10;
+
+/** Host text for the caller, bounded, with control characters other than newline and tab replaced. */
+function diagnostics(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.slice(0, maxDetail).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '\ufffd');
+}
 
 const unimplemented = 12;
 
@@ -124,7 +143,8 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
-    throw new MachineError(operation, error.code, refine(operation, error));
+    const detail = operation === 'buildImage' ? diagnostics(error.detail) : undefined;
+    throw new MachineError(operation, error.code, refine(operation, error), detail);
   }
 }
 
@@ -151,6 +171,8 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['writeFile', permissionDenied, /^/, 'path-escape'],
   ['readFile', resourceExhausted, /^/, 'file-too-large'],
   ['writeFile', resourceExhausted, /^/, 'file-too-large'],
+  ['buildImage', failedPrecondition, buildUnsupported, 'unsupported-capability'],
+  ['buildImage', aborted, /^/, 'build-failed'],
 ];
 
 function refine(operation: string, error: HostRpcError): Refinement | undefined {

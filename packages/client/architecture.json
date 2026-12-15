@@ -7,7 +7,8 @@
     "src/machine/index.ts",
     "src/model.ts",
     "src/restart-model.ts",
-    "src/system-model.ts"
+    "src/system-model.ts",
+    "src/build-model.ts"
   ],
   "src/entry.ts": [
     "node:path",
@@ -17,13 +18,16 @@
     "src/machine/index.ts",
     "src/model.ts",
     "src/restart-model.ts",
-    "src/system-model.ts"
+    "src/system-model.ts",
+    "src/build-model.ts",
+    "src/machine/plan.ts"
   ],
   "src/model.ts": [
     "src/file-model.ts",
     "src/image-model.ts",
     "src/restart-model.ts",
-    "src/system-model.ts"
+    "src/system-model.ts",
+    "src/build-model.ts"
   ],
   "src/system-model.ts": [],
   "src/restart-model.ts": [],
@@ -84,7 +88,7 @@
     "node:path",
     "node:timers/promises"
   ],
-  "src/rpc/connection.ts": ["src/image-model.ts", "src/model.ts"],
+  "src/rpc/connection.ts": ["src/image-model.ts", "src/model.ts", "src/build-model.ts"],
   "src/rpc/channel.ts": [
     "@bufbuild/protobuf",
     "@grpc/grpc-js",
@@ -170,7 +174,8 @@
     "src/rpc/files.ts",
     "src/rpc/images.ts",
     "src/rpc/streams.ts",
-    "src/rpc/volumes.ts"
+    "src/rpc/volumes.ts",
+    "src/rpc/build.ts"
   ],
   "src/rpc/call.ts": ["@bufbuild/protobuf"],
   "src/rpc/volumes.ts": [
@@ -188,7 +193,9 @@
     "src/model.ts",
     "src/rpc/connection.ts",
     "node:crypto",
-    "node:fs/promises"
+    "node:fs/promises",
+    "src/build-model.ts",
+    "src/machine/build.ts"
   ],
   "src/rpc/images.ts": [
     "src/generated/machines_pb.ts",
@@ -214,5 +221,45 @@
     "src/rpc/connection.ts",
     "src/rpc/streams.ts"
   ],
-  "src/rpc/capabilities.ts": ["src/generated/machines_pb.ts", "src/model.ts"]
+  "src/rpc/capabilities.ts": ["src/generated/machines_pb.ts", "src/model.ts"],
+  "src/build-model.ts": ["src/image-model.ts"],
+  "src/machine/ignore.ts": [],
+  "src/machine/tar.ts": ["src/machine/errors.ts"],
+  "src/machine/context.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "node:os",
+    "node:path",
+    "node:stream",
+    "src/machine/errors.ts",
+    "src/machine/ignore.ts",
+    "src/machine/tar.ts"
+  ],
+  "src/machine/dockerfile.ts": ["src/machine/errors.ts", "src/machine/images.ts"],
+  "src/machine/build.ts": [
+    "src/build-model.ts",
+    "src/machine/context.ts",
+    "src/machine/errors.ts",
+    "src/machine/machine.ts",
+    "src/model.ts"
+  ],
+  "src/machine/plan.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "node:path",
+    "src/build-model.ts",
+    "src/machine/context.ts",
+    "src/machine/dockerfile.ts",
+    "src/machine/errors.ts",
+    "src/machine/images.ts",
+    "src/model.ts"
+  ],
+  "src/rpc/build.ts": [
+    "@bufbuild/protobuf",
+    "src/build-model.ts",
+    "src/generated/machines_pb.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/images.ts",
+    "src/rpc/streams.ts"
+  ]
 }

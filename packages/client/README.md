@@ -145,7 +145,7 @@ Bounded transfer of regular files by absolute path, in the machine's guest root 
 
 ### Images
 
-A host with `negotiate().images` keeps a verified local catalog of OCI images. Building is not available (images arrive by `loadImage` or `pullImage`); an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
+A host with `negotiate().images` keeps a verified local catalog of OCI images. Images arrive by `loadImage`, `pullImage` or a build (see Builds); an `Image` is not a system disk (`builder().system(image)` throws `MachineConfigError`) but can boot a machine through `builder().image(image)` (see below).
 
 ```ts
 const image = await client.machines.loadImage('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
@@ -286,6 +286,52 @@ console.log(debian.tags);
 A string is resolved only as the kind the parameter expects (an image tag or digest to `Image.*`, a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.
 
 Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). See Images for `Image`.
+
+### Builds
+
+A host with `negotiate().build` builds images from a Dockerfile inside a throwaway build VM that is separate from every machine: no host path is visible but the build context, a fresh boot per build, and no network unless you name one the host approved. Builds never pull: every `FROM` must already be in the local catalog (an `Image` handle, a tag or a digest; load or pull it first). Nothing is tagged unless the whole build succeeds. The statics exist only on `@nestlet/client/machines`; `client.machines.buildImage` is the low-level call they use.
+
+A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. `packages/client/test/machines-real-build.test.mjs` runs the whole path on a real host; it needs `NESTLET_BUILD_DISK_ID`, the assets that boot OCI images, and network access to pull `busybox` from Docker Hub.
+
+```ts
+import { Image } from '@nestlet/client/machines';
+
+const base = await Image.pull('docker.io/library/debian:12');
+const app = await Image.from(base) // an Image handle (pinned by digest), a tag or a digest string
+  .run('apt-get update && apt-get install -y make') // a string runs through the shell
+  .env({ MODE: 'release' })
+  .workdir('/srv/app')
+  .copy('src', '/srv/app/src') // relative to `context`, which is then required
+  .run(['make', 'all']) // an array is the exec form
+  .build('app:1', { context: './project', ignore: ['*.log', '!keep.log'], network: 'egress' });
+console.log(app.digest, app.network, app.cachedSteps, app.totalSteps);
+
+const web = await Image.dockerfile('./web/Dockerfile', { context: './web' }).build('web:1', {
+  cache: false,
+  timeoutMs: 600_000,
+  signal: AbortSignal.timeout(900_000),
+});
+console.log(web.tags);
+```
+
+`Image.from(base)` and each step return a new immutable plan; nothing is read, validated against the host or sent until `.build(tag, options)`. A plan becomes a Dockerfile: `FROM <digest or reference>`, then in declaration order `RUN` (the exec form for arrays), one `ENV` per key (values double-quoted, `\`, `"` and `$` escaped), `WORKDIR` and `COPY` (JSON form, so paths with spaces work). `Image.dockerfile(path)` reads the Dockerfile once at `build` (a regular file, never a link) and sends its text; the context defaults to its directory.
+
+| Option      | Meaning                                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context`   | Context directory. Default: the Dockerfile's directory. Required when a plan has `copy` steps; a plan without them sends an empty context.     |
+| `ignore`    | `.dockerignore`-style patterns, applied after the `.dockerignore` at the context root, if there is one.                                        |
+| `network`   | A name from `negotiate().buildNetworks`. Absent: no network at all. The result's `network` is `none` or that name.                             |
+| `cache`     | `false` runs every step again. Otherwise identical earlier steps are reused (`cachedSteps` of `totalSteps`), and the archive bytes are stable. |
+| `timeoutMs` | Positive integer up to 2^32-1; absent selects the host default (a timeout is `deadline-exceeded`).                                             |
+| `signal`    | Aborting cancels the build on the host (the call rejects with the signal's reason).                                                            |
+
+The context is packed into one uncompressed tar in a temporary file (deleted afterwards) and streamed in chunks of at most 1 MiB after the header. Regular files, directories and symbolic links are kept with their mode bits, owner 0:0 and modification time 0; links are stored as links and never followed; sockets, pipes and devices are skipped. Ignore patterns: blank lines and `#` comments are skipped; `*`, `?`, `**`, a trailing `/` (directories only), a leading `/` (anchored) and `!` (negation, the last matching pattern wins); an ignored directory is not entered, and there are no `\` escapes or `[...]` classes. A `copy` source is a literal path relative to the context: it must exist, must not reach through a link, must not be excluded by ignore rules (the build is rejected with `MachineConfigError`, `field === 'copy'`) and has no `..` segments. Packing stops with `kind: 'resource-exhausted'` as soon as the archive would pass `negotiate().maxContextBytes`.
+
+Everything that can be checked locally is checked before the host builds: a base that is not an `Image` or a non-empty string (`InvalidReferenceError`), an `Image` of another host, empty commands, a relative `workdir`, environment names that are empty or contain `=`, whitespace, NUL or newlines, values with NUL or newlines, `copy` paths, the tag, a `network` the host does not list, `timeoutMs`, and the context size (all `MachineConfigError` naming the field). A host without `negotiate().build` is `kind: 'unsupported-capability'`.
+
+The host accepts this Dockerfile subset: `FROM`, `RUN`, `COPY`, `ENV`, `WORKDIR`, `CMD`, `ENTRYPOINT`, `LABEL`, `USER`, `EXPOSE`, `ARG`. `ADD`, `ONBUILD`, `HEALTHCHECK`, `SHELL`, `STOPSIGNAL`, `VOLUME` and a `syntax` directive are refused (`invalid-argument`, with the line in `detail`).
+
+Failures are `MachineError`s: `invalid-argument` (an invalid or unsupported Dockerfile, a bad tag or an unapproved network), `not-found` (a base image missing from the catalog), `build-failed` (a step failed), `deadline-exceeded`, `resource-exhausted` (context or result too large) and `unsupported-capability`. For builds only, `error.detail` carries the host's diagnostics (the Dockerfile line, the failing step, its exit status and bounded output), cut to 64 KiB with control characters other than newline and tab replaced. **Build output and diagnostics can contain sensitive values (environment, secrets echoed by a step, file names) and are not sanitized.** Every other operation keeps host text out of its errors. A build is not retried after a lost connection.
 
 ## Source layout
 

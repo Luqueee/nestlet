@@ -10,6 +10,21 @@ export interface SystemOptions {
    * credential from `passwordFile` itself: the SDK never sees, sends or returns one.
    */
   readonly registries?: readonly RegistryPolicy[];
+  /** Enables image builds in an isolated build VM; absent means `buildImage` is unsupported. */
+  readonly build?: BuildHostOptions;
+}
+
+/** The build VM and what a build may use. */
+export interface BuildHostOptions {
+  /** Id of the sealed system disk that holds BuildKit (see `build-builder.sh`). */
+  readonly diskId: string;
+  /** Networks builds may ask for; each must also be in `bridges`. */
+  readonly networks?: readonly string[];
+  readonly cacheBytes?: number;
+  readonly maxContextBytes?: number;
+  readonly outputBytes?: number;
+  readonly cpus?: number;
+  readonly memoryMib?: number;
 }
 
 /** One registry the host may pull from. Paths are absolute host paths. */

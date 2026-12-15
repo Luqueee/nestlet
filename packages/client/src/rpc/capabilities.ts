@@ -18,5 +18,8 @@ export function capabilities(reply: NegotiateResponse): HostCapabilities {
     machineLeaseMs: reply.machineLeaseMs,
     files: reply.files,
     maxFileBytes: Number(reply.maxFileBytes),
+    build: reply.build,
+    buildNetworks: [...reply.buildNetworks],
+    maxContextBytes: Number(reply.maxContextBytes),
   };
 }

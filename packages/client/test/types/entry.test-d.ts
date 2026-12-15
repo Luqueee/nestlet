@@ -7,6 +7,7 @@ import {
   Snapshot,
   SystemDisk,
   Volume,
+  type BuiltImage,
   type MachineBuilder,
 } from '@nestlet/client/machines';
 
@@ -72,6 +73,30 @@ export async function accepted(): Promise<void> {
   await Image.remove('app');
   const images: readonly Image[] = await Image.list();
   const sizes: bigint = (await Image.prune()).reclaimedBytes;
+  const built: BuiltImage = await Image.from(image)
+    .run('make')
+    .run(['make', 'install'])
+    .env({ MODE: 'release' })
+    .workdir('/srv')
+    .copy('dist', '/srv/dist')
+    .build('app:1', {
+      context: '.',
+      ignore: ['*.log'],
+      network: 'egress',
+      cache: false,
+      timeoutMs: 60_000,
+      signal: AbortSignal.abort(),
+    });
+  const viaFile: Image = await Image.dockerfile('./Dockerfile', { context: '.' }).build('app:2');
+  [
+    built.network.length,
+    built.cachedSteps,
+    built.totalSteps,
+    built.digest,
+    viaFile,
+  ].length.toFixed();
+  // @ts-expect-error a built image is read-only
+  built.cachedSteps = 0;
   [images, sizes].length.toFixed();
   await machine.restart();
   await machine.restart({ startTimeoutMs: 1000, signal: AbortSignal.abort() });
@@ -160,6 +185,18 @@ export async function rejected(): Promise<void> {
   await Image.pull('alpine', { password: 'x' });
   // @ts-expect-error a platform is a string
   await Image.pull('alpine', { platform: 5 });
-  // @ts-expect-error building images does not exist yet
+  // @ts-expect-error a build starts from a plan: Image.from or Image.dockerfile
   await Image.build('alpine');
+  // @ts-expect-error a build base is an Image or a string
+  Image.from(machine);
+  // @ts-expect-error a command is a string or an array of strings
+  Image.from('alpine').run(5);
+  // @ts-expect-error environment values are strings
+  Image.from('alpine').env({ A: 1 });
+  // @ts-expect-error a build has no pull option
+  await Image.from('alpine').build('t', { pull: true });
+  // @ts-expect-error the timeout is a number
+  await Image.from('alpine').build('t', { timeoutMs: '5' });
+  // @ts-expect-error a Dockerfile plan takes no steps
+  Image.dockerfile('/d/Dockerfile').run('x');
 }

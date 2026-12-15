@@ -94,15 +94,24 @@ function validNames(bridges: unknown): boolean {
   );
 }
 
+function validMachines(count: number | undefined): boolean {
+  return count === undefined || (Number.isInteger(count) && count >= 1);
+}
+
+function validBuild(build: SystemOptions['build']): boolean {
+  return build === undefined || (typeof build.diskId === 'string' && build.diskId !== '');
+}
+
 function validSystem(system: unknown, backend: string): system is SystemOptions {
   if (backend !== 'qemu' || !system || typeof system !== 'object') return false;
-  const { bridges, maxMachines, firmware, registries } = system as Partial<SystemOptions>;
+  const { bridges, maxMachines, firmware, registries, build } = system as Partial<SystemOptions>;
   return (
     !!firmware &&
     typeof firmware === 'object' &&
     validNames(bridges) &&
     validRegistries(registries) &&
-    (maxMachines === undefined || (Number.isInteger(maxMachines) && maxMachines >= 1))
+    validBuild(build) &&
+    validMachines(maxMachines)
   );
 }
 

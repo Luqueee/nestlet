@@ -62,6 +62,33 @@ struct System {
     /// The registries a pull may contact; none means pulling is off.
     #[serde(default)]
     registries: Vec<crate::RegistryPolicy>,
+    /// Present only on a host that builds images.
+    build: Option<BuildConfig>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BuildConfig {
+    /// The sealed system disk generation holding BuildKit (see `build-builder.sh`).
+    disk_id: String,
+    /// Networks a build may ask for; each must also be listed in `bridges`.
+    #[serde(default)]
+    networks: Vec<String>,
+    cache_bytes: Option<u64>,
+    max_context_bytes: Option<u64>,
+    output_bytes: Option<u64>,
+    #[serde(default = "default_build_cpus")]
+    cpus: u32,
+    #[serde(default = "default_build_memory_mib")]
+    memory_mib: u32,
+}
+
+fn default_build_cpus() -> u32 {
+    2
+}
+
+fn default_build_memory_mib() -> u32 {
+    2048
 }
 
 fn default_max_machines() -> usize {
@@ -193,6 +220,36 @@ impl System {
             },
         )?;
         let registries = crate::Registries::new(&self.registries)?;
+        let build = self
+            .build
+            .map(|build| {
+                if let Some(unknown) = build
+                    .networks
+                    .iter()
+                    .find(|name| !self.bridges.contains(name))
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("build network {unknown} is not one of the bridges"),
+                    ));
+                }
+                Ok(crate::build::BuildSettings {
+                    disk_id: build.disk_id,
+                    networks: build.networks,
+                    cache_bytes: build
+                        .cache_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_CACHE),
+                    max_context_bytes: build
+                        .max_context_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_CONTEXT),
+                    output_bytes: build
+                        .output_bytes
+                        .unwrap_or(crate::build::BuildSettings::DEFAULT_OUTPUT),
+                    cpus: build.cpus,
+                    memory_mib: build.memory_mib,
+                })
+            })
+            .transpose()?;
         machines::Service::new(
             Box::new(runtime),
             store,
@@ -202,7 +259,13 @@ impl System {
             self.max_machines,
             ttl,
         )
-        .map(|service| service.with_registries(registries))
+        .map(|service| {
+            let service = service.with_registries(registries);
+            match build {
+                Some(settings) => service.with_build(settings),
+                None => service,
+            }
+        })
     }
 }
 

@@ -1,3 +1,4 @@
+import type { BuiltImage } from '../build-model.js';
 import type { Image, ImageDetail, PruneReport, RemoveReport } from '../image-model.js';
 import type {
   ExecOptions,
@@ -116,6 +117,18 @@ export interface MachinesApi {
     chunks: AsyncIterable<Uint8Array>,
     signal: AbortSignal,
   ): Promise<number>;
+  /** Sends the header, then `chunks` (one tar) as data; `timeoutMs` zero selects the host default. */
+  buildImage(
+    header: {
+      readonly tag: string;
+      readonly dockerfile: string;
+      readonly network: string;
+      readonly noCache: boolean;
+      readonly timeoutMs: number;
+    },
+    chunks: AsyncIterable<Uint8Array>,
+    signal: AbortSignal,
+  ): Promise<BuiltImage>;
   seal(id: string, diskId: string, signal: AbortSignal): Promise<SystemDisk>;
   destroy(id: string, signal: AbortSignal): Promise<MachineReply>;
   /** Extends the machine's lease; a machine the host reclaimed comes back `destroyed`. */

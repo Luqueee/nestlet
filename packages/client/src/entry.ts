@@ -7,6 +7,8 @@ import {
   Network,
   UnsupportedHostError,
 } from './machine/index.js';
+import { dockerfilePlan, imagePlan } from './machine/plan.js';
+import type { DockerfileOptions, DockerfilePlan, ImagePlan } from './build-model.js';
 import type {
   Image as ImageHandle,
   ImageOptions,
@@ -29,6 +31,13 @@ import type {
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index.js';
+export type {
+  BuildOptions,
+  BuiltImage,
+  DockerfileOptions,
+  DockerfilePlan,
+  ImagePlan,
+} from './build-model.js';
 export type {
   ImageDetail,
   ImageLayer,
@@ -172,6 +181,15 @@ export const Image = {
   tag: async (image: Image | string, tag: string) => machines().tagImage(image, tag),
   remove: async (image: Image | string) => machines().removeImage(image),
   prune: async () => machines().pruneImages(),
+  /**
+   * A build plan from a local image: an `Image` handle (its digest is pinned) or a tag or digest
+   * string. Steps are immutable and do no I/O until `.build(tag, options)`, which needs
+   * `negotiate().build`; the base must already be in the catalog.
+   */
+  from: (base: Image | string): ImagePlan => imagePlan(machines, base),
+  /** Builds from the Dockerfile at `path`; the context defaults to its directory. */
+  dockerfile: (path: string, options?: DockerfileOptions): DockerfilePlan =>
+    dockerfilePlan(machines, path, options),
 };
 
 export const Volume = {

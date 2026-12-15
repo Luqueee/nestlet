@@ -23,6 +23,8 @@ struct Probe {
     failing: Mutex<Option<&'static str>>,
     /// Commands stopped because their caller went away.
     cancelled: AtomicUsize,
+    /// The build command never ends by itself.
+    hang_builds: AtomicBool,
     /// The guest's files by absolute path.
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     no_capture: AtomicBool,
@@ -225,7 +227,8 @@ impl Instance for FakeInstance {
     ) -> io::Result<Execution> {
         let mut stdout = Capture::new(max_output);
         let line = argv.join(" ");
-        if line == "hang" {
+        let build = line.ends_with("nestlet-build");
+        if line == "hang" || (build && self.probe.hang_builds.load(Ordering::SeqCst)) {
             let until = Instant::now() + Duration::from_secs(10);
             while !cancel.load(Ordering::SeqCst) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
@@ -254,10 +257,14 @@ impl Instance for FakeInstance {
             _ if clock || line.starts_with("date -u -s @") => 0,
             _ => argv.len() as i32,
         };
+        let mut stderr = Capture::new(max_output);
+        if build && code == 1 {
+            stderr.push(b"failed step: [2/3] RUN false (exit status 1)\n#4 ERROR: exit code: 1\n");
+        }
         Ok(Execution {
-            status: ExitStatus::Code(code),
+            status: ExitStatus::Code(if build && code != 1 { 0 } else { code }),
             stdout,
-            stderr: Capture::new(max_output),
+            stderr,
         })
     }
 
@@ -2729,4 +2736,139 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
         boots,
         "the replay booted nothing"
     );
+}
+
+fn build_fixture(networks: &[&str]) -> Fixture {
+    let mut f = fixture(networks, 4);
+    let service = std::mem::replace(&mut f.service, Service::unconfigured());
+    f.service = service.with_build(crate::build::BuildSettings {
+        disk_id: "base".into(),
+        networks: networks.iter().map(|n| (*n).to_owned()).collect(),
+        cache_bytes: 16 << 20,
+        max_context_bytes: 1 << 20,
+        output_bytes: 16 << 20,
+        cpus: 1,
+        memory_mib: 256,
+    });
+    f
+}
+
+fn build_header(dockerfile: &str) -> wire::BuildHeader {
+    wire::BuildHeader {
+        tag: "app:1".into(),
+        dockerfile: dockerfile.into(),
+        ..Default::default()
+    }
+}
+
+/// Runs a build whose empty context is already staged.
+fn run_build(
+    f: &Fixture,
+    header: wire::BuildHeader,
+    cancel: &AtomicBool,
+) -> Result<wire::BuildResult, Status> {
+    let inner = f.service.inner().unwrap();
+    let dir = inner.begin_build()?;
+    fs::write(dir.input().join("context.tar"), [0u8; 1024]).unwrap();
+    inner.build(header, &dir, cancel)
+}
+
+#[tokio::test]
+async fn a_host_without_build_settings_says_so() {
+    let f = fixture(&[], 4);
+    let error = f.service.inner().unwrap().begin_build().unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().starts_with("unsupported capability: build"));
+    let negotiated = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!negotiated.build);
+    assert_eq!(negotiated.max_context_bytes, 0);
+}
+
+#[test]
+fn an_invalid_build_is_refused_before_a_vm_boots() {
+    let f = build_fixture(&["br0"]);
+    let cancel = AtomicBool::new(false);
+    let mut cases = vec![
+        (
+            build_header("FROM scratch\nADD x /y\n"),
+            Code::InvalidArgument,
+            "line 2",
+        ),
+        (build_header("FROM absent:1\n"), Code::NotFound, "absent:1"),
+        (build_header("RUN x\n"), Code::InvalidArgument, "FROM"),
+    ];
+    let mut network = build_header("FROM scratch\n");
+    network.network = "br9".into();
+    cases.push((network, Code::InvalidArgument, "not approved"));
+    let mut tag = build_header("FROM scratch\n");
+    tag.tag = String::new();
+    cases.push((tag, Code::InvalidArgument, ""));
+    for (header, code, text) in cases {
+        let error = run_build(&f, header, &cancel).unwrap_err();
+        assert_eq!(error.code(), code, "{}", error.message());
+        assert!(error.message().contains(text), "{}", error.message());
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_failing_step_aborts_with_its_output_and_leaves_nothing_behind() {
+    let f = build_fixture(&[]);
+    *f.probe.failing.lock().unwrap() = Some("nestlet-build");
+    let error = run_build(&f, build_header("FROM scratch\n"), &AtomicBool::new(false)).unwrap_err();
+    assert_eq!(error.code(), Code::Aborted);
+    assert!(
+        error.message().contains("failed step: [2/3] RUN false"),
+        "{}",
+        error.message()
+    );
+    assert!(error.message().contains("exit code: 1"));
+    // One build VM, three volumes (input, output, cache), all gone, no tag, no staging.
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    let mounts = f.probe.mounts.lock().unwrap()[0].clone();
+    assert_eq!(
+        mounts
+            .iter()
+            .map(|(_, path)| path.as_str())
+            .collect::<Vec<_>>(),
+        ["/in", "/out", "/var/lib/buildkit"]
+    );
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    assert!(catalog.list().unwrap().is_empty());
+    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_cancelled_build_stops_its_vm() {
+    let f = build_fixture(&[]);
+    f.probe.hang_builds.store(true, Ordering::SeqCst);
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    let stopper = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        flag.store(true, Ordering::SeqCst);
+    });
+    let error = run_build(&f, build_header("FROM scratch\n"), &cancel).unwrap_err();
+    stopper.join().unwrap();
+    assert_eq!(error.code(), Code::Cancelled);
+    assert_eq!(f.probe.cancelled.load(Ordering::SeqCst), 1);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+}
+
+#[test]
+fn prune_frees_the_build_cache_unless_a_build_holds_it() {
+    let f = build_fixture(&[]);
+    let inner = f.service.inner().unwrap();
+    let cache = crate::build::stage::cache_image(&f.store.join("build"), 16 << 20).unwrap();
+    let turn = inner.build_turn.lock().unwrap();
+    assert_eq!(inner.prune_build_cache(), 0);
+    assert!(cache.exists());
+    drop(turn);
+    assert!(inner.prune_build_cache() > 0);
+    assert!(!cache.exists());
 }

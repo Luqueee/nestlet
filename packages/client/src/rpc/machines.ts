@@ -24,6 +24,7 @@ import type {
 import type { MachineReply, MachinesApi } from './connection.js';
 import { capabilities } from './capabilities.js';
 import { shortMs, type Call } from './call.js';
+import { buildApi } from './build.js';
 import { fileApi } from './files.js';
 import { imageApi } from './images.js';
 import type { Streams } from './streams.js';
@@ -206,9 +207,7 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     timeout: number,
   ) => unary(rpc, m, request, { signal, timeout });
   return {
-    async negotiate(signal) {
-      return capabilities(await call(method.negotiate, {}, signal, shortMs));
-    },
+    negotiate: async (signal) => capabilities(await call(method.negotiate, {}, signal, shortMs)),
     async openDisk(id, signal) {
       return disk(await call(method.openDisk, { diskId: id }, signal, openDiskMs));
     },
@@ -239,6 +238,7 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     ...volumeApi(call),
     ...imageApi(call, streams),
     ...fileApi(streams),
+    ...buildApi(streams),
     async seal(id, diskId, signal) {
       return disk(
         await call(method.seal, { machineId: id, diskId, requestId: randomUUID() }, signal, sealMs),
