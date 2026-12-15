@@ -7,7 +7,7 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const protoc = process.env.PROTOC ?? 'protoc';
 const version = execFileSync(protoc, ['--version'], { encoding: 'utf8' }).trim();
 if (version !== 'libprotoc 36.2') throw new Error(`Expected protoc 36.2, got ${version}`);
-const proto = path('../../../crates/nestlet-runtime/proto/');
+const proto = path('../../../api/nestlet/v1/');
 const output = path('../src/generated/');
 mkdirSync(output, { recursive: true });
 execFileSync(

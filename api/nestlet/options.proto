@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+// The annotation vocabulary of the Nestlet API description. SDK generators read these options
+// to emit handles, builders, validation and capability gates; behavior never lives in a
+// language-specific hand-written copy of what these options say.
+package nestlet;
+
+import "google/protobuf/descriptor.proto";
+
+// How an SDK exposes a message as an object that owns a server-side resource.
+message HandleOptions {
+  // Name of the resource kind: "machine", "volume", "snapshot", "image".
+  string kind = 1;
+  // Field holding the identity the host assigned.
+  string id_field = 2;
+  // Field holding the optional caller-chosen name, empty when the kind has no names.
+  string name_field = 3;
+}
+
+// How an RPC maps to an SDK operation.
+message MethodOptions {
+  // Operation name in the SDK, relative to its handle or to the client when no handle applies.
+  string operation = 1;
+  // The call may be repeated with the same request id and returns the first outcome.
+  bool idempotent = 2;
+  // Capability of `NegotiateResponse` the host must advertise; empty when none is needed.
+  string requires = 3;
+  // Reasons the call is documented to fail with (names of `Reason` values).
+  repeated string reasons = 4;
+}
+
+// How a request message is exposed as a fluent builder.
+message BuilderOptions {
+  // Builder entry point, e.g. "machines.builder".
+  string name = 1;
+}
+
+// A constraint an SDK checks before the call, with the same rule the host applies.
+message ValidateOptions {
+  optional uint64 min = 1;
+  optional uint64 max = 2;
+  // A regular expression the whole string matches.
+  string pattern = 3;
+  // The field is required unless the message states otherwise.
+  bool required = 4;
+}
+
+// Presentation of one field in an SDK.
+message FieldOptions {
+  // Method name on the builder; defaults to the field name in the language's casing.
+  string setter = 1;
+  // Default applied by the host when unset, documented for readers; the SDK sends nothing.
+  string default_value = 2;
+  // Unit of a numeric field: "MiB", "ms", "bytes".
+  string unit = 3;
+  // Capability required when the field is set.
+  string requires = 4;
+  // Constraint shared by host and SDKs.
+  ValidateOptions validate = 5;
+  // The field is deliberately not exposed to SDK users, with the reason.
+  string internal = 6;
+}
+
+extend google.protobuf.MessageOptions {
+  HandleOptions handle = 50001;
+  BuilderOptions builder = 50002;
+}
+
+extend google.protobuf.MethodOptions {
+  nestlet.MethodOptions method = 50003;
+}
+
+extend google.protobuf.FieldOptions {
+  nestlet.FieldOptions field = 50004;
+}
