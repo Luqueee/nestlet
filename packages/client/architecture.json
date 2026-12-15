@@ -68,6 +68,7 @@
     "src/model/core.ts"
   ],
   "src/facade/machines_ops.ts": [
+    "@bufbuild/protobuf",
     "node:crypto",
     "node:fs",
     "node:fs/promises",
@@ -93,6 +94,7 @@
     "src/facade/system_disk_wire.ts",
     "src/facade/volume.ts",
     "src/facade/volume_wire.ts",
+    "src/generated/build_pb.ts",
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
     "src/machine/transport.ts",
@@ -267,23 +269,23 @@
     "src/model/network.ts",
     "src/model/system.ts"
   ],
+  "src/machine/build/check.ts": ["src/facade/machines_ops.ts", "src/machine/errors.ts"],
   "src/machine/build/context.ts": [
     "node:fs",
     "node:fs/promises",
-    "node:os",
     "node:path",
-    "node:stream",
-    "src/machine/errors.ts",
-    "src/machine/build/ignore.ts",
-    "src/machine/build/tar.ts"
+    "src/facade/machines_ops.ts",
+    "src/generated/build_pb.ts",
+    "src/machine/errors.ts"
   ],
-  "src/machine/build/ignore.ts": [],
   "src/machine/build/index.ts": [
+    "node:stream",
     "src/facade/machines_ops.ts",
     "src/machine/build/context.ts",
     "src/machine/errors.ts",
     "src/machine/transport.ts",
     "src/model/build.ts",
+    "src/model/client.ts",
     "src/model/core.ts"
   ],
   "src/machine/build/plan.ts": [
@@ -291,14 +293,12 @@
     "node:fs/promises",
     "node:path",
     "src/facade/machines_ops.ts",
-    "src/machine/build/context.ts",
-    "src/machine/build/render.ts",
+    "src/machine/build/check.ts",
+    "src/machine/build/index.ts",
     "src/machine/errors.ts",
     "src/model/build.ts",
     "src/model/client.ts"
   ],
-  "src/machine/build/render.ts": ["src/facade/machines_ops.ts", "src/machine/errors.ts"],
-  "src/machine/build/tar.ts": ["src/machine/errors.ts"],
   "src/machine/errors.ts": ["src/facade/errors_reasons.ts", "src/rpc/connection.ts"],
   "src/machine/fork.ts": [
     "src/facade/machine.ts",

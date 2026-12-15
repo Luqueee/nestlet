@@ -21,8 +21,8 @@
 
 ## 4. Build plans
 
-- [ ] 4.1 Add the structured plan and host-side rendering and context rules; verify with host tests for rendering equivalence, ignore patterns and escaping paths.
-- [ ] 4.2 Reduce the SDK to plan submission and file streaming and delete Dockerfile rendering, tar and ignore code; verify with the existing build tests and the real build test.
+- [x] 4.1 Add the structured plan and host-side rendering and context rules; verify with host tests for rendering equivalence, ignore patterns and escaping paths.
+- [x] 4.2 Reduce the SDK to plan submission and file streaming and delete Dockerfile rendering, tar and ignore code; verify with the existing build tests and the real build test.
 
 ## 5. Conformance
 

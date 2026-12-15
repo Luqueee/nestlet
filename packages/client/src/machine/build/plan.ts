@@ -3,8 +3,8 @@ import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../../model/build';
 import type { MachineClient } from '../../model/client';
-import { checkCopy, contextDirectory, ignoreRules } from './context';
-import { checkStep, dockerfileOf, fromReference, type Step } from './render';
+import { checkStep, fromReference, type Step } from './check';
+import { canPlan, submitPlan, type Plan } from './index';
 import { MachineConfigError } from '../errors';
 import { isImage } from '../../facade/machines_ops';
 
@@ -29,16 +29,44 @@ async function readDockerfile(path: unknown): Promise<string> {
   }
 }
 
-/** The context and `copy` checks of a fluent plan; a plan without `copy` has no context. */
-async function planContext(steps: readonly Step[], options: BuildOptions): Promise<BuildOptions> {
-  const sources = steps.flatMap((step) => (step.kind === 'copy' ? [step.source] : []));
+/** The plan the host renders and runs: the base, then the steps in the order declared. */
+function wirePlan(base: string, steps: readonly Step[]): Plan {
+  return {
+    base,
+    steps: steps.map((step) => {
+      if (step.kind === 'run')
+        return {
+          step: {
+            case: 'run',
+            value: {
+              form:
+                typeof step.command === 'string'
+                  ? { case: 'shell', value: step.command }
+                  : { case: 'exec', value: { argv: [...step.command] } },
+            },
+          },
+        };
+      if (step.kind === 'env')
+        return {
+          step: {
+            case: 'env',
+            value: { vars: Object.entries(step.vars).map(([name, value]) => ({ name, value })) },
+          },
+        };
+      if (step.kind === 'workdir') return { step: { case: 'workdir', value: step.path } };
+      return {
+        step: { case: 'copy', value: { source: step.source, destination: step.destination } },
+      };
+    }),
+  };
+}
+
+/** A plan without `copy` has no context; one with it needs the directory the sources are in. */
+function planOptions(steps: readonly Step[], options: BuildOptions): BuildOptions {
   const { context, ...rest } = options;
-  if (sources.length === 0) return rest;
+  if (!steps.some((step) => step.kind === 'copy')) return rest;
   if (context === undefined)
     throw new MachineConfigError('context', 'is required when the plan has copy steps');
-  const directory = await contextDirectory(context);
-  const ignore = await ignoreRules(directory, options.ignore);
-  for (const source of sources) await checkCopy(directory, ignore, source);
   return options;
 }
 
@@ -63,8 +91,9 @@ export function imagePlan(
       const machines = client();
       for (const step of steps) checkStep(step);
       const hostId = isImage(base) ? (await machines.negotiate()).hostId : '';
-      const dockerfile = dockerfileOf(fromReference(base, hostId), steps);
-      return machines.buildImage({ ...(await planContext(steps, options)), tag, dockerfile });
+      if (!canPlan(machines)) throw new TypeError('the client cannot build plans');
+      const sent = wirePlan(fromReference(base, hostId), steps);
+      return machines[submitPlan](tag, sent, planOptions(steps, options));
     },
   };
   return Object.freeze(plan);

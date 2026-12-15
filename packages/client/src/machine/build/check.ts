@@ -1,3 +1,5 @@
+// Local pre-flight for the arguments of a fluent plan: a wrong value fails here, with the argument's
+// name, before anything is sent. The host applies the same rules to the plan it receives.
 import { InvalidReferenceError, MachineConfigError } from '../errors';
 import { isImage } from '../../facade/machines_ops';
 
@@ -67,22 +69,4 @@ export function checkStep(step: Step): void {
   else if (step.kind === 'env') checkEnv(step.vars);
   else if (step.kind === 'workdir') checkWorkdir(step.path);
   else checkCopyPaths(step.source, step.destination);
-}
-
-const quoted = (value: string) => `"${value.replace(/[\\"$]/g, '\\$&')}"`;
-
-function instructions(step: Step): string[] {
-  if (step.kind === 'run')
-    return [
-      `RUN ${typeof step.command === 'string' ? step.command : JSON.stringify(step.command)}`,
-    ];
-  if (step.kind === 'env')
-    return Object.entries(step.vars).map(([key, value]) => `ENV ${key}=${quoted(value)}`);
-  if (step.kind === 'workdir') return [`WORKDIR ${step.path}`];
-  return [`COPY ${JSON.stringify([step.source, step.destination])}`];
-}
-
-/** The Dockerfile of a plan: `FROM`, then the steps in the order they were declared. */
-export function dockerfileOf(from: string, steps: readonly Step[]): string {
-  return `${[`FROM ${from}`, ...steps.flatMap(instructions)].join('\n')}\n`;
 }

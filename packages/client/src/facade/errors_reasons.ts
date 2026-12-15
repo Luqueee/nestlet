@@ -35,4 +35,5 @@ export const errorReasonKinds = {
   unsupported_capability: "unsupported-capability",
   build_failed: "build-failed",
   commit_failed: "commit-failed",
+  build_context_invalid: "build-context-invalid",
 } as const;

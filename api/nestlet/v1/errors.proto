@@ -70,4 +70,8 @@ enum ErrorReason {
   ERROR_REASON_BUILD_FAILED = 38 [(nestlet.error_kind) = "build-failed"];
   // ABORTED. A machine commit failed; the message is the host's diagnostics.
   ERROR_REASON_COMMIT_FAILED = 39 [(nestlet.error_kind) = "commit-failed"];
+  // INVALID_ARGUMENT. The build context or the plan's use of it is refused before any step runs: an
+  // entry path that leaves the context, an unsupported entry, or a `copy` source that is missing,
+  // behind a link or excluded. Metadata: `path`, the offending path; never file contents.
+  ERROR_REASON_BUILD_CONTEXT_INVALID = 40 [(nestlet.error_kind) = "build-context-invalid"];
 }

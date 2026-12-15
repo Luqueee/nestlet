@@ -4,9 +4,9 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InvalidReferenceError, MachineConfigError } from '../../../dist/index.js';
-import { dockerfileOf, fromReference } from '../../../dist/machine/build/render.js';
+import { fromReference } from '../../../dist/machine/build/check.js';
 import { dockerfilePlan, imagePlan } from '../../../dist/machine/build/plan.js';
-import { buildHost, digest, hostId } from '../../support/build-host.mjs';
+import { buildHost, digest, hostId, sentPlan } from '../../support/build-host.mjs';
 import { field } from '../../support/machines-host.mjs';
 
 /** Passes a value of the wrong type where the SDK expects another. @param {unknown} value */
@@ -24,32 +24,6 @@ async function inDirectory(body) {
 
 const handle = { kind: /** @type {const} */ ('image'), hostId, digest };
 
-await test('a fluent plan becomes a Dockerfile in declaration order', () => {
-  const text = dockerfileOf('debian:12', [
-    { kind: 'run', command: 'apt-get update && apt-get install -y curl' },
-    { kind: 'env', vars: { A: 'say "hi" $HOME \\ done', B: '' } },
-    { kind: 'workdir', path: '/srv/app' },
-    { kind: 'copy', source: 'my app/main.js', destination: '/srv/app/' },
-    { kind: 'run', command: ['node', '-e', 'console.log("a b")'] },
-    { kind: 'run', command: 'echo after' },
-  ]);
-  assert.equal(
-    text,
-    [
-      'FROM debian:12',
-      'RUN apt-get update && apt-get install -y curl',
-      'ENV A="say \\"hi\\" \\$HOME \\\\ done"',
-      'ENV B=""',
-      'WORKDIR /srv/app',
-      'COPY ["my app/main.js","/srv/app/"]',
-      'RUN ["node","-e","console.log(\\"a b\\")"]',
-      'RUN echo after',
-      '',
-    ].join('\n'),
-  );
-  assert.equal(dockerfileOf('x', []), 'FROM x\n');
-});
-
 await test('the base is a handle digest of this host or a string as given', () => {
   assert.equal(fromReference(handle, hostId), digest);
   assert.equal(fromReference('app:1', hostId), 'app:1');
@@ -61,7 +35,7 @@ await test('the base is a handle digest of this host or a string as given', () =
   assert.throws(() => fromReference('a\nRUN x', hostId), field('base'));
 });
 
-await test('plans are immutable and send the Dockerfile and header', async () => {
+await test('plans are immutable and send the plan and header', async () => {
   const host = await buildHost();
   try {
     const base = imagePlan(() => host.client.machines, handle);
@@ -73,22 +47,56 @@ await test('plans are immutable and send the Dockerfile and header', async () =>
       timeoutMs: 90_000,
     });
     const [sent] = host.builds;
-    assert.deepEqual(sent?.header, {
-      tag: 'app:1',
-      dockerfile: `FROM ${digest}\nRUN make\nWORKDIR /w\n`,
-      network: 'egress',
-      noCache: true,
-      timeoutMs: 90_000,
+    assert.deepEqual(
+      { ...sent?.header, source: undefined },
+      {
+        tag: 'app:1',
+        source: undefined,
+        network: 'egress',
+        noCache: true,
+        timeoutMs: 90_000,
+        ignore: [],
+      },
+    );
+    assert.deepEqual(sentPlan(sent), {
+      base: digest,
+      steps: [
+        ['run', 'shell', 'make'],
+        ['workdir', '/w'],
+      ],
     });
     assert.equal(sent?.headerFirst, true);
     assert.equal(built.network, 'egress');
     await base.build('plain');
-    assert.deepEqual(host.builds[1]?.header, {
-      tag: 'plain',
-      dockerfile: `FROM ${digest}\n`,
-      network: '',
-      noCache: false,
-      timeoutMs: 0,
+    assert.deepEqual(host.builds[1]?.header?.tag, 'plain');
+    assert.deepEqual(sentPlan(host.builds[1]), { base: digest, steps: [] });
+    assert.equal(host.builds[1]?.header?.network, '');
+    assert.equal(host.builds[1]?.header?.timeoutMs, 0);
+  } finally {
+    await host.close();
+  }
+});
+
+await test('a plan keeps its steps, env pairs and copy paths as given', async () => {
+  const host = await buildHost();
+  try {
+    await inDirectory(async (dir) => {
+      await imagePlan(() => host.client.machines, 'b')
+        .env({ A: 'say "hi" $HOME', B: '' })
+        .run(['node', '-e', 'x'])
+        .copy('my app/main.js', '/srv/')
+        .build('t', { context: dir });
+      assert.deepEqual(sentPlan(host.builds[0]).steps, [
+        [
+          'env',
+          [
+            ['A', 'say "hi" $HOME'],
+            ['B', ''],
+          ],
+        ],
+        ['run', 'exec', ['node', '-e', 'x']],
+        ['copy', 'my app/main.js', '/srv/'],
+      ]);
     });
   } finally {
     await host.close();
@@ -167,17 +175,14 @@ await test('a wrong or foreign base is rejected before any build', async () => {
   }
 });
 
-await test('copy needs a context whose files exist, are not links and are not ignored', async () => {
+await test('copy needs a context directory, which is then sent for the host to check', async () => {
   const host = await buildHost();
   try {
     await inDirectory(async (dir) => {
       await mkdir(join(dir, 'ctx/real'), { recursive: true });
       await writeFile(join(dir, 'ctx/real/f'), 'x');
-      await writeFile(join(dir, 'ctx/skipped.log'), 'x');
       await writeFile(join(dir, 'ctx/.dockerignore'), '*.log\n');
-      await writeFile(join(dir, 'secret'), 'outside');
       await symlink(join(dir, 'ctx/real'), join(dir, 'ctx/viaLink'));
-      await symlink(dir, join(dir, 'ctx/up'));
       const ctx = join(dir, 'ctx');
       const plan = (/** @type {string} */ source) =>
         imagePlan(() => host.client.machines, 'b').copy(source, '/x');
@@ -186,17 +191,17 @@ await test('copy needs a context whose files exist, are not links and are not ig
         plan('real/f').build('t', { context: join(dir, 'none') }),
         field('context'),
       );
-      for (const source of ['missing', 'skipped.log', 'viaLink/f', 'up/secret', 'real/f/more'])
-        await assert.rejects(plan(source).build('t', { context: ctx }), field('copy'), source);
-      await assert.rejects(
-        plan('real').build('t', { context: ctx, ignore: ['real/'] }),
-        field('copy'),
-      );
       assert.equal(host.builds.length, 0);
-      // A link at the last component is stored as a link, so it may be named.
-      await plan('viaLink').build('t', { context: ctx });
-      await plan('.').build('t', { context: ctx });
-      assert.equal(host.builds.length, 2);
+      // Whether a source exists, is a link or is excluded is the host's rule, applied to the
+      // files it receives: the SDK sends them all and the patterns.
+      await plan('missing').build('t', { context: ctx, ignore: ['real/'] });
+      const [sent] = host.builds;
+      assert.deepEqual(
+        sent?.entries.map((entry) => entry.path),
+        ['.dockerignore', 'real', 'real/f', 'viaLink'],
+      );
+      assert.deepEqual(sent?.header?.ignore, ['*.log', '', 'real/']);
+      assert.deepEqual(sentPlan(sent).steps, [['copy', 'missing', '/x']]);
     });
   } finally {
     await host.close();
@@ -213,15 +218,21 @@ await test('a Dockerfile plan sends the file text, the context default and the o
       const path = join(dir, 'app/Dockerfile');
       const plan = dockerfilePlan(() => host.client.machines, path);
       const built = await plan.build('d:1', { network: 'egress' });
-      assert.equal(host.builds[0]?.header?.dockerfile, 'FROM base\nCOPY a /a\n');
+      assert.deepEqual(host.builds[0]?.header?.source, {
+        case: 'dockerfile',
+        value: 'FROM base\nCOPY a /a\n',
+      });
       assert.equal(host.builds[0]?.header?.network, 'egress');
-      assert.ok(host.builds[0]?.tar.includes('Dockerfile'));
+      assert.deepEqual(
+        host.builds[0]?.entries.map((entry) => entry.path),
+        ['Dockerfile', 'a'],
+      );
       assert.equal(built.tags[0], 'd:1');
       await mkdir(join(dir, 'other'));
       await dockerfilePlan(() => host.client.machines, path, { context: join(dir, 'other') }).build(
         'd:2',
       );
-      assert.ok(!host.builds[1]?.tar.includes('Dockerfile'));
+      assert.deepEqual(host.builds[1]?.entries, []);
       await plan.build('d:3', { context: join(dir, 'app') });
       await symlink(path, join(dir, 'link'));
       for (const bad of [join(dir, 'link'), join(dir, 'app'), join(dir, 'missing'), '']) {

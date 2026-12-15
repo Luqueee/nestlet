@@ -18,14 +18,42 @@ export const digest = `sha256:${'ab'.repeat(32)}`;
 export const maxContextBytes = 4 * 1024 * 1024;
 
 /**
- * @typedef {{ tag: string, dockerfile: string, network: string, noCache: boolean, timeoutMs: number }} Header
- * @typedef {{ header: Header | undefined, headerFirst: boolean, sizes: number[], tar: Buffer, completed: boolean, cancelled: boolean }} Build
+ * @import { BuildEntryKind, BuildHeaderSchema } from '../../dist/generated/build_pb.js'
+ * @typedef {{ source: MessageShape<typeof BuildHeaderSchema>['source'], tag: string, network: string, noCache: boolean, timeoutMs: number, ignore: string[] }} Header
+ * @typedef {{ path: string, kind: BuildEntryKind, mode: number, size: bigint, linkTarget: string, data: Buffer }} Entry
+ * @typedef {{ header: Header | undefined, headerFirst: boolean, sizes: number[], entries: Entry[], completed: boolean, cancelled: boolean }} Build
  * @typedef {{ onChunk?: (count: number) => void, outcome?: (build: Build) => { code: number, message: string } | undefined }} Hooks
  */
 
-/** @param {Build} build @param {Buffer[]} data @param {Hooks} hooks @param {(error: object | null, reply?: MessageShape<typeof method.buildImage.output>) => void} callback */
-function answer(build, data, hooks, callback) {
-  build.tar = Buffer.concat(data);
+/**
+ * The plan a fluent build sent, as its base and its steps as plain arrays: `['run', 'shell', text]`,
+ * `['run', 'exec', argv]`, `['env', [[name, value]]]`, `['workdir', path]`, `['copy', source, destination]`.
+ * @param {Build | undefined} build
+ */
+export function sentPlan(build) {
+  const source = build?.header?.source;
+  if (source?.case !== 'plan') throw new Error('the build did not send a plan');
+  const steps = source.value.steps.map(({ step }) => {
+    switch (step.case) {
+      case 'run':
+        return step.value.form.case === 'shell'
+          ? ['run', 'shell', step.value.form.value]
+          : ['run', 'exec', step.value.form.value?.argv];
+      case 'env':
+        return ['env', step.value.vars.map(({ name, value }) => [name, value])];
+      case 'workdir':
+        return ['workdir', step.value];
+      case 'copy':
+        return ['copy', step.value.source, step.value.destination];
+      default:
+        throw new Error(`unexpected step ${step.case}`);
+    }
+  });
+  return { base: source.value.base, steps };
+}
+
+/** @param {Build} build @param {Hooks} hooks @param {(error: object | null, reply?: MessageShape<typeof method.buildImage.output>) => void} callback */
+function answer(build, hooks, callback) {
   const failure = hooks.outcome?.(build);
   if (failure) return callback(statusOf(failure));
   build.completed = true;
@@ -48,15 +76,20 @@ function answer(build, data, hooks, callback) {
   );
 }
 
-/** @param {Build} build @param {Buffer[]} data @param {Hooks} hooks @param {MessageShape<typeof method.buildImage.input>['part']} part */
-function receive(build, data, hooks, part) {
+/** @param {Build} build @param {Hooks} hooks @param {MessageShape<typeof method.buildImage.input>['part']} part */
+function receive(build, hooks, part) {
   if (part.case === 'header') {
-    build.headerFirst = build.sizes.length === 0 && build.header === undefined;
-    const { tag, dockerfile, network, noCache, timeoutMs } = part.value;
-    build.header = { tag, dockerfile, network, noCache, timeoutMs };
+    build.headerFirst =
+      build.sizes.length === 0 && build.entries.length === 0 && build.header === undefined;
+    const { tag, source, network, noCache, timeoutMs, ignore } = part.value;
+    build.header = { tag, source, network, noCache, timeoutMs, ignore: [...ignore] };
+  } else if (part.case === 'entry') {
+    const { path, kind, mode, size, linkTarget } = part.value;
+    build.entries.push({ path, kind, mode, size, linkTarget, data: Buffer.alloc(0) });
   } else if (part.case === 'data') {
     build.sizes.push(part.value.length);
-    data.push(Buffer.from(part.value));
+    const last = build.entries.at(-1);
+    if (last) last.data = Buffer.concat([last.data, part.value]);
     hooks.onChunk?.(build.sizes.length);
   }
 }
@@ -79,20 +112,18 @@ export function buildStore(hooks = {}) {
       header: undefined,
       headerFirst: false,
       sizes: [],
-      tar: Buffer.alloc(0),
+      entries: [],
       completed: false,
       cancelled: false,
     };
     builds.push(build);
-    /** @type {Buffer[]} */
-    const data = [];
     call.on('cancelled', () => (build.cancelled = true));
     call.on('data', (/** @type {MessageShape<typeof method.buildImage.input>} */ message) =>
-      receive(build, data, hooks, message.part),
+      receive(build, hooks, message.part),
     );
     call.on('end', () =>
       setTimeout(() => {
-        if (!build.cancelled && !call.cancelled) answer(build, data, hooks, callback);
+        if (!build.cancelled && !call.cancelled) answer(build, hooks, callback);
       }, 20),
     );
   };
