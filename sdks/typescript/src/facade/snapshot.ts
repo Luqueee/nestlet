@@ -9,8 +9,6 @@ export interface Snapshot {
   readonly sourceMachineId: string;
   /** The sealed generation the source was started from, empty for a fork or a restore. */
   readonly diskId?: string;
-  /** When the snapshot was taken, milliseconds since the Unix epoch. */
-  readonly createdAt: Date;
   /** Virtual CPUs of the source machine. */
   readonly cpus: number;
   /** Memory of the source machine, in MiB. */
@@ -21,6 +19,8 @@ export interface Snapshot {
   readonly containsMemory: true;
   /** Issued by the host when the snapshot is taken; never reused. */
   readonly id: string;
+  /** When the snapshot was taken. */
+  readonly createdAt: Date;
 }
 
 /** A machine restored from a snapshot and what it still shares with its source. */

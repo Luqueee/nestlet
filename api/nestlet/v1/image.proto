@@ -1,6 +1,7 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
+import "google/protobuf/timestamp.proto";
 import "nestlet/options.proto";
 
 // Publishes the disk of a machine as a local image under a tag.
@@ -84,6 +85,8 @@ message LoadHeader {
 // An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
 // accepts it. It is not a system disk; a machine boots it with `image`.
 message Image {
+  reserved 5;
+  reserved "created_unix_ms";
   option (nestlet.handle) = { kind: "image" id_field: "digest" };
   option (nestlet.model) = { invalid: "image" kind: "image" };
   // Identity of the host that issued this handle.
@@ -95,7 +98,7 @@ message Image {
   // Sum of the manifest's config and layer sizes.
   uint64 size_bytes = 4;
   // Zero when the config records no creation time.
-  int64 created_unix_ms = 5 [(nestlet.field) = {
+  google.protobuf.Timestamp create_time = 8 [(nestlet.field) = {
     public_name: "createdAt"
     repr: "timestamp"
     omit_empty: true

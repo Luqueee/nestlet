@@ -1,6 +1,7 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
+import "google/protobuf/timestamp.proto";
 import "nestlet/options.proto";
 import "machine.proto";
 
@@ -55,6 +56,8 @@ message Fact {
 }
 // A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
 message Snapshot {
+  reserved 4;
+  reserved "created_unix_ms";
   option (nestlet.handle) = { kind: "snapshot" id_field: "id" name_field: "name" };
   option (nestlet.model) = { invalid: "snapshot" kind: "snapshot" };
   // Name given by the caller; unique among live snapshots.
@@ -63,8 +66,8 @@ message Snapshot {
   string source_machine_id = 2 [(nestlet.field) = { validate: { required: true } }];
   // The sealed generation the source was started from, empty for a fork or a restore.
   string disk_id = 3 [(nestlet.field) = { omit_empty: true }];
-  // When the snapshot was taken, milliseconds since the Unix epoch.
-  int64 created_unix_ms = 4 [(nestlet.field) = { public_name: "createdAt" repr: "timestamp" }];
+  // When the snapshot was taken.
+  google.protobuf.Timestamp create_time = 10 [(nestlet.field) = { public_name: "createdAt" repr: "timestamp" }];
   // Virtual CPUs of the source machine.
   uint32 cpus = 5;
   // Memory of the source machine, in MiB.

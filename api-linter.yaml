@@ -50,14 +50,14 @@
   disabled_rules:
     - core::0216::state-field-output-only
 
-# pending task 4.1: integer `*_unix_ms` timestamps versus google.protobuf.Timestamp.
+# The instants of the API are google.protobuf.Timestamp. The fields rule 142 still reports are
+# durations in milliseconds (`*_timeout_ms`, `*_lease_ms`, `lease_remaining_ms`), which the rule
+# takes for instants by their name; AIP-142 does not cover durations, and the unit is in the name.
 - included_paths:
     - build.proto
     - capabilities.proto
     - exec.proto
-    - image.proto
     - machine.proto
-    - network.proto
     - snapshot.proto
     - system_disk.proto
     - workspaces.proto

@@ -93,13 +93,28 @@ pub(super) fn map_field(
                 ),
             )
         }
-        ("timestamp", Kind::Int64) if !f.is_list() => Mapped {
-            ts_type: "Date".into(),
-            expr: format!("new Date(Number({access}))"),
-            keep_key: flag(opts, "omit_empty"),
-            checks: Vec::new(),
-            local: None,
-        },
+        ("timestamp", Kind::Message(m))
+            if !f.is_list() && m.full_name() == "google.protobuf.Timestamp" =>
+        {
+            let date = format!(
+                "new Date(Number({access}.seconds) * 1000 + Math.floor({access}.nanos / 1e6))"
+            );
+            let omit = flag(opts, "omit_empty");
+            if !omit {
+                checks.push(format!("!{access}"));
+            }
+            Mapped {
+                ts_type: "Date".into(),
+                expr: if omit {
+                    format!("{access} ? {date} : undefined")
+                } else {
+                    date
+                },
+                keep_key: omit,
+                checks: Vec::new(),
+                local: None,
+            }
+        }
         ("number", Kind::Int64 | Kind::Uint64) if !f.is_list() => {
             plain("number".into(), format!("Number({access})"))
         }

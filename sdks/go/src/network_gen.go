@@ -53,14 +53,15 @@ type MachineNetwork struct {
 	Mac string `json:"mac"`
 	// Short reason when the state is not CONFIGURED (for example "duplicate address").
 	Detail string `json:"detail,omitempty"`
-	// When the host last heard from the guest, milliseconds since the Unix epoch.
+	// When the host last heard from the guest.
 	ObservedAt time.Time `json:"observedAt"`
 }
 
 func machineNetworkFromWire(v *wire.NetworkStatus) (*MachineNetwork, error) {
 	if v == nil ||
 		!oneOf(v.GetMode(), "dhcp", "static", "nat") ||
-		v.GetMac() == "" {
+		v.GetMac() == "" ||
+		v.GetObserveTime() == nil {
 		return nil, invalidReply("machine network")
 	}
 	state, ok := networkStateFromWire(v.GetState())
@@ -96,6 +97,6 @@ func machineNetworkFromWire(v *wire.NetworkStatus) (*MachineNetwork, error) {
 		DNS:        dns,
 		Mac:        v.GetMac(),
 		Detail:     v.GetDetail(),
-		ObservedAt: time.UnixMilli(v.GetObservedUnixMs()).UTC(),
+		ObservedAt: v.GetObserveTime().AsTime(),
 	}, nil
 }

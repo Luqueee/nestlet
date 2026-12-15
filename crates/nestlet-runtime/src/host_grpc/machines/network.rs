@@ -265,7 +265,7 @@ impl Cell {
             status.detail = "the guest has not been observed yet".to_owned();
             return status;
         };
-        status.observed_unix_ms = seen.unix_ms;
+        status.observe_time = Some(super::timestamp(seen.unix_ms));
         match &seen.outcome {
             Err(reason) => status.detail = format!("the guest cannot be asked: {reason}"),
             Ok(_) if seen.at.elapsed() > FRESH => {

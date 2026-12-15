@@ -10,7 +10,7 @@ export interface Widget {
   readonly name: string;
   readonly memoryMiB: number;
   readonly labels: Readonly<Record<string, string>>;
-  /** Zero when the widget has no creation time. */
+  /** Absent when the widget has no creation time. */
   readonly createdAt: Date | undefined;
   /** The widget's parts, in assembly order. */
   readonly parts: readonly Part[];

@@ -19,9 +19,9 @@ export function toImage(value: WireImage): Image {
     digest: value.digest,
     tags: Object.freeze([...value.tags]),
     sizeBytes: value.sizeBytes,
-    createdAt: value.createdUnixMs ? new Date(Number(value.createdUnixMs)) : undefined,
     os: value.os,
     architecture: value.architecture,
+    createdAt: value.createTime ? value.createTime ? new Date(Number(value.createTime.seconds) * 1000 + Math.floor(value.createTime.nanos / 1e6)) : undefined : undefined,
   });
 }
 

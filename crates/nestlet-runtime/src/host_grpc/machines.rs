@@ -963,7 +963,7 @@ impl Saved {
             name: self.name.clone(),
             source_machine_id: self.source_machine_id.clone(),
             disk_id: self.disk_id.clone(),
-            created_unix_ms: self.created_unix_ms,
+            create_time: Some(timestamp(self.created_unix_ms)),
             cpus: self.shape.cpus,
             memory_mib: self.shape.memory_mib,
             compatibility: self
@@ -1389,13 +1389,21 @@ fn chain_digest(store: &SystemDiskStore, id: &str) -> io::Result<String> {
         .collect())
 }
 
+/// A wire instant from milliseconds since the Unix epoch.
+fn timestamp(unix_ms: i64) -> prost_types::Timestamp {
+    prost_types::Timestamp {
+        seconds: unix_ms.div_euclid(1000),
+        nanos: unix_ms.rem_euclid(1000) as i32 * 1_000_000,
+    }
+}
+
 fn image(info: &ImageInfo, host_id: &str) -> wire::Image {
     wire::Image {
         host_id: host_id.to_owned(),
         digest: info.digest.clone(),
         tags: info.tags.clone(),
         size_bytes: info.size_bytes,
-        created_unix_ms: info.created_unix_ms,
+        create_time: (info.created_unix_ms != 0).then(|| timestamp(info.created_unix_ms)),
         os: info.os.clone(),
         architecture: info.architecture.clone(),
     }

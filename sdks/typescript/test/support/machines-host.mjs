@@ -71,7 +71,7 @@ export const stored = (/** @type {string} */ name, source = 'm-1', id = `s-${nam
   id,
   sourceMachineId: source,
   diskId: 'base',
-  createdUnixMs: 1_700_000_000_000n,
+  createTime: { seconds: 1_700_000_000n, nanos: 0 },
   cpus: 2,
   memoryMib: 512,
   compatibility: [

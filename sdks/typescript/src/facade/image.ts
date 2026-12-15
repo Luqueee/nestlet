@@ -14,12 +14,12 @@ export interface Image {
   readonly tags: readonly string[];
   /** Sum of the manifest's config and layer sizes. */
   readonly sizeBytes: bigint;
-  /** Zero when the config records no creation time. */
-  readonly createdAt: Date | undefined;
   /** Operating system the image runs on, from its config. */
   readonly os: string;
   /** CPU architecture the image runs on, from its config. */
   readonly architecture: string;
+  /** Zero when the config records no creation time. */
+  readonly createdAt: Date | undefined;
 }
 
 /** One layer of an image. */

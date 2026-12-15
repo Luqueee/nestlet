@@ -32,6 +32,6 @@ export interface MachineNetwork {
   readonly mac: string;
   /** Short reason when the state is not CONFIGURED (for example "duplicate address"). */
   readonly detail?: string;
-  /** When the host last heard from the guest, milliseconds since the Unix epoch. */
+  /** When the host last heard from the guest. */
   readonly observedAt: Date;
 }

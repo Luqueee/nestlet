@@ -226,19 +226,22 @@ fn map_field(
                 checks: Vec::new(),
             }
         }
-        ("timestamp", Kind::Int64) if !f.is_list() => {
+        ("timestamp", Kind::Message(m))
+            if !f.is_list() && m.full_name() == "google.protobuf.Timestamp" =>
+        {
             let ty = "time.Time";
             if omit {
                 Mapped {
                     ty: ty.into(),
                     pre: format!(
-                        "var {local_name} time.Time\nif {get} != 0 {{\n\t{local_name} = time.UnixMilli({get}).UTC()\n}}\n"
+                        "var {local_name} time.Time\nif {get} != nil {{\n\t{local_name} = {get}.AsTime()\n}}\n"
                     ),
                     value: local_name.to_owned(),
                     checks: Vec::new(),
                 }
             } else {
-                plain(ty, format!("time.UnixMilli({get}).UTC()"))
+                checks.push(format!("{get} == nil"));
+                plain(ty, format!("{get}.AsTime()"))
             }
         }
         ("number", Kind::Int64 | Kind::Uint64) if !f.is_list() => {

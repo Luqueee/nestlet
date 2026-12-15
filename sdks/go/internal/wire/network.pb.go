@@ -10,6 +10,7 @@ import (
 	_ "github.com/Luqueee/nestlet/sdks/go/internal/wire/options"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -105,10 +106,10 @@ type NetworkStatus struct {
 	Mac string `protobuf:"bytes,7,opt,name=mac,proto3" json:"mac,omitempty"`
 	// Short reason when the state is not CONFIGURED (for example "duplicate address").
 	Detail string `protobuf:"bytes,8,opt,name=detail,proto3" json:"detail,omitempty"`
-	// When the host last heard from the guest, milliseconds since the Unix epoch.
-	ObservedUnixMs int64 `protobuf:"varint,9,opt,name=observed_unix_ms,json=observedUnixMs,proto3" json:"observed_unix_ms,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// When the host last heard from the guest.
+	ObserveTime   *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=observe_time,json=observeTime,proto3" json:"observe_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *NetworkStatus) Reset() {
@@ -197,11 +198,11 @@ func (x *NetworkStatus) GetDetail() string {
 	return ""
 }
 
-func (x *NetworkStatus) GetObservedUnixMs() int64 {
+func (x *NetworkStatus) GetObserveTime() *timestamppb.Timestamp {
 	if x != nil {
-		return x.ObservedUnixMs
+		return x.ObserveTime
 	}
-	return 0
+	return nil
 }
 
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
@@ -445,7 +446,7 @@ var File_network_proto protoreflect.FileDescriptor
 
 const file_network_proto_rawDesc = "" +
 	"\n" +
-	"\rnetwork.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xe9\x04\n" +
+	"\rnetwork.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x96\x05\n" +
 	"\rNetworkStatus\x12>\n" +
 	"\x05state\x18\x01 \x01(\x0e2(.nestlet.machines.v1.NetworkStatus.StateR\x05state\x12-\n" +
 	"\x04mode\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x13*\x04dhcp*\x06static*\x03natR\x04mode\x12 \n" +
@@ -454,9 +455,10 @@ const file_network_proto_rawDesc = "" +
 	"\agateway\x18\x05 \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\agateway\x12\x10\n" +
 	"\x03dns\x18\x06 \x03(\tR\x03dns\x12\x1a\n" +
 	"\x03mac\x18\a \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x03mac\x12\x1e\n" +
-	"\x06detail\x18\b \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\x06detail\x12E\n" +
-	"\x10observed_unix_ms\x18\t \x01(\x03B\x1b\xa2\xb5\x18\x17:\n" +
-	"observedAtB\ttimestampR\x0eobservedUnixMs\"\x82\x01\n" +
+	"\x06detail\x18\b \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\x06detail\x12Z\n" +
+	"\fobserve_time\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampB\x1b\xa2\xb5\x18\x17:\n" +
+	"observedAtB\ttimestampR\vobserveTime\"\x82\x01\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11STATE_CONFIGURING\x10\x01\x12\x14\n" +
@@ -467,7 +469,8 @@ const file_network_proto_rawDesc = "" +
 	"\fNetworkState:k\xaa\xb5\x18g\n" +
 	"\x0eMachineNetwork\x12\x0fmachine network*D\n" +
 	"\x05state\x12\n" +
-	"configured\x1a\aaddress\"\aunknown*\aaddress*\x06prefix*\agateway*\x03dns\"\x89\x03\n" +
+	"configured\x1a\aaddress\"\aunknown*\aaddress*\x06prefix*\agateway*\x03dnsJ\x04\b\t\x10\n" +
+	"R\x10observed_unix_ms\"\x89\x03\n" +
 	"\rBridgeNetwork\x12\x8f\x01\n" +
 	"\x06bridge\x18\x01 \x01(\tBw\xa2\xb5\x18s\x12$NegotiateCapabilities.default_bridge*K\x1a\x14[A-Za-z0-9_.-]{1,15}23bridge must be 1 to 15 characters of [A-Za-z0-9_.-]R\x06bridge\x12E\n" +
 	"\x04dhcp\x18\x02 \x01(\v2#.nestlet.machines.v1.DhcpAddressingB\n" +
@@ -503,22 +506,24 @@ func file_network_proto_rawDescGZIP() []byte {
 var file_network_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_network_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_network_proto_goTypes = []any{
-	(NetworkStatus_State)(0), // 0: nestlet.machines.v1.NetworkStatus.State
-	(*NetworkStatus)(nil),    // 1: nestlet.machines.v1.NetworkStatus
-	(*BridgeNetwork)(nil),    // 2: nestlet.machines.v1.BridgeNetwork
-	(*DhcpAddressing)(nil),   // 3: nestlet.machines.v1.DhcpAddressing
-	(*StaticIpv4)(nil),       // 4: nestlet.machines.v1.StaticIpv4
-	(*NatNetwork)(nil),       // 5: nestlet.machines.v1.NatNetwork
+	(NetworkStatus_State)(0),      // 0: nestlet.machines.v1.NetworkStatus.State
+	(*NetworkStatus)(nil),         // 1: nestlet.machines.v1.NetworkStatus
+	(*BridgeNetwork)(nil),         // 2: nestlet.machines.v1.BridgeNetwork
+	(*DhcpAddressing)(nil),        // 3: nestlet.machines.v1.DhcpAddressing
+	(*StaticIpv4)(nil),            // 4: nestlet.machines.v1.StaticIpv4
+	(*NatNetwork)(nil),            // 5: nestlet.machines.v1.NatNetwork
+	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_network_proto_depIdxs = []int32{
 	0, // 0: nestlet.machines.v1.NetworkStatus.state:type_name -> nestlet.machines.v1.NetworkStatus.State
-	3, // 1: nestlet.machines.v1.BridgeNetwork.dhcp:type_name -> nestlet.machines.v1.DhcpAddressing
-	4, // 2: nestlet.machines.v1.BridgeNetwork.static_ipv4:type_name -> nestlet.machines.v1.StaticIpv4
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	6, // 1: nestlet.machines.v1.NetworkStatus.observe_time:type_name -> google.protobuf.Timestamp
+	3, // 2: nestlet.machines.v1.BridgeNetwork.dhcp:type_name -> nestlet.machines.v1.DhcpAddressing
+	4, // 3: nestlet.machines.v1.BridgeNetwork.static_ipv4:type_name -> nestlet.machines.v1.StaticIpv4
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_network_proto_init() }

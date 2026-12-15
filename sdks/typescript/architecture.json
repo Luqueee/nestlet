@@ -168,6 +168,7 @@
   "src/generated/image_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt",
     "src/generated/nestlet/options_pb.ts"
   ],
   "src/generated/machine_pb.ts": [
@@ -206,11 +207,13 @@
   "src/generated/network_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt",
     "src/generated/nestlet/options_pb.ts"
   ],
   "src/generated/snapshot_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt",
     "src/generated/machine_pb.ts",
     "src/generated/nestlet/options_pb.ts"
   ],

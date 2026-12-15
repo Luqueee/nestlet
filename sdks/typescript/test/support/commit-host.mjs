@@ -25,7 +25,7 @@ function commitHandler(onCommit, commits, state) {
       digest,
       tags: [call.request.tag],
       sizeBytes: 7n,
-      createdUnixMs: 1_700_000_000_000n,
+      createTime: { seconds: 1_700_000_000n, nanos: 0 },
       os: 'linux',
       architecture: 'amd64',
     });

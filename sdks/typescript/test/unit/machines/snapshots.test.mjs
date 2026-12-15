@@ -159,7 +159,13 @@ await test('retries snapshot and restore once with the same request id and never
   const host = await fakeHost({
     snapshot: (r) => {
       if (r.name === 'down' || ++snapshots === 1) throw new Fail(UNAVAILABLE);
-      return { name: r.name, id: `s-${r.name}`, sourceMachineId: 'm-1', containsMemory: true };
+      return {
+        name: r.name,
+        id: `s-${r.name}`,
+        sourceMachineId: 'm-1',
+        containsMemory: true,
+        createTime: { seconds: 1n, nanos: 0 },
+      };
     },
     restore: (r) => {
       if (r.snapshot === 'down' || ++restores === 1) throw new Fail(UNAVAILABLE);

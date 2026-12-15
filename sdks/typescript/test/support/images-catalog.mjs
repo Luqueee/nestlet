@@ -45,7 +45,7 @@ export class Catalog {
       digest,
       tags: Array.from(found.tags).toSorted(),
       sizeBytes: BigInt(found.bytes.length),
-      createdUnixMs: 1_700_000_000_000n,
+      createTime: { seconds: 1_700_000_000n, nanos: 0 },
       os: 'linux',
       architecture: 'amd64',
     };
