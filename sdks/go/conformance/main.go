@@ -208,15 +208,19 @@ func normalize(v any) any {
 	return v
 }
 
-func execute(ctx context.Context, sc scenario, bin, files string) (o outcome, err error) {
-	if slices.ContainsFunc(sc.Fixtures, func(string) bool { return true }) {
-		return outcome{Status: "skipped", Cause: "fixture", Reason: "the fake host provides no " + sc.Fixtures[0]}, nil
-	}
-	host, err := startFake(ctx, bin, sc.Setup.System)
+type starter func(ctx context.Context, limits map[string]float64) (*runningHost, error)
+
+func execute(ctx context.Context, sc scenario, kind, files string, start starter) (o outcome, err error) {
+	host, err := start(ctx, sc.Setup.System)
 	if err != nil {
 		return o, err
 	}
 	defer host.stop()
+	for _, name := range sc.Fixtures {
+		if host.fixtures[name] == "" {
+			return outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no %s", kind, name)}, nil
+		}
+	}
 	scratch, err := os.MkdirTemp("", "nc-scratch-")
 	if err != nil {
 		return o, err
@@ -235,7 +239,7 @@ func execute(ctx context.Context, sc scenario, bin, files string) (o outcome, er
 			return outcome{Status: "skipped", Cause: "capability", Reason: "the host does not report " + name}, nil
 		}
 	}
-	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: map[string]string{}, files: files}
+	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files}
 	table := operations()
 	for i, s := range sc.Steps {
 		if err := runStep(ctx, host.client, table, s, cx, fmt.Sprintf("step %d (%s)", i+1, s.Call)); err != nil {
@@ -245,7 +249,7 @@ func execute(ctx context.Context, sc scenario, bin, files string) (o outcome, er
 	return outcome{Status: "passed"}, nil
 }
 
-func outcomeOf(sc scenario, kind, bin, files string) outcome {
+func outcomeOf(sc scenario, kind, files string, start starter) outcome {
 	began := time.Now()
 	var o outcome
 	if !slices.Contains(sc.Host, kind) {
@@ -254,7 +258,7 @@ func outcomeOf(sc scenario, kind, bin, files string) outcome {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		var err error
-		if o, err = execute(ctx, sc, bin, files); err != nil {
+		if o, err = execute(ctx, sc, kind, files, start); err != nil {
 			o = outcome{Status: "failed", Reason: err.Error()}
 		}
 	}
@@ -299,17 +303,25 @@ func hostBinary() (string, error) {
 }
 
 func run() (int, error) {
-	kind := flag.String("host", "", "host kind: fake")
+	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
 	reportFile := flag.String("report", "", "where to write the JSON report")
 	only := flag.String("only", "", "run the scenarios whose id contains this text")
 	dir := flag.String("conformance", "../../api/conformance", "the api/conformance directory")
 	flag.Parse()
-	if *kind != "fake" {
-		return 1, errors.New("--host fake is required: this runner starts fake hosts only")
-	}
-	bin, err := hostBinary()
-	if err != nil {
-		return 1, err
+	var start starter
+	switch *kind {
+	case "fake":
+		bin, err := hostBinary()
+		if err != nil {
+			return 1, err
+		}
+		start = func(ctx context.Context, limits map[string]float64) (*runningHost, error) {
+			return startFake(ctx, bin, limits)
+		}
+	case "real":
+		start = startReal
+	default:
+		return 1, errors.New("--host fake|real is required")
 	}
 	scenarios, err := load(*dir)
 	if err != nil {
@@ -320,7 +332,7 @@ func run() (int, error) {
 		if !strings.Contains(sc.ID, *only) {
 			continue
 		}
-		o := outcomeOf(sc, *kind, bin, *dir)
+		o := outcomeOf(sc, *kind, *dir, start)
 		outcomes = append(outcomes, o)
 		line := fmt.Sprintf("%-7s %s", strings.ToUpper(o.Status), o.ID)
 		if o.Reason != "" {

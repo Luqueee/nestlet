@@ -81,7 +81,7 @@ func networkPlan(v any) (nestlet.NetworkPlan, error) {
 func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 	b := c.Builder(a.str("name"))
 	if a.has("system") {
-		b.System(a.str("system"))
+		b.System(systemRef(a["system"]))
 	}
 	if a.has("image") {
 		b.Image(imageRef(a["image"]))
@@ -131,7 +131,7 @@ func build(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 		return c.BuildImage(ctx, a.str("tag"), a.str("dockerfile"), options)
 	}
 	plan := a.obj("plan")
-	steps := nestlet.From(nestlet.ImageName(plan.str("base")))
+	steps := nestlet.From(imageRef(plan["base"]))
 	for _, s := range plan.list("steps") {
 		step := args(s.(map[string]any))
 		switch {
@@ -284,4 +284,14 @@ func camel(snake string) string {
 		}
 	}
 	return string(out)
+}
+
+func systemRef(v any) nestlet.SystemDiskRef {
+	switch x := v.(type) {
+	case *nestlet.SystemDisk:
+		return x
+	case string:
+		return nestlet.DiskID(x)
+	}
+	return nil
 }

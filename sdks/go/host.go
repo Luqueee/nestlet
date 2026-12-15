@@ -48,7 +48,7 @@ type HostConfig struct {
 const maxConfigBytes = 64 * 1024
 
 // socketWait bounds how long a launched host has to create its socket.
-const socketWait = 10 * time.Second
+const socketWait = 20 * time.Second
 
 // Launch starts a nestlet-host with cfg in a private temporary directory, waits for its socket and
 // returns a client for it. Close stops the host and removes the directory.

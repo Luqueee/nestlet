@@ -43,11 +43,15 @@ func (b *MachineBuilder) fail(err error) *MachineBuilder {
 	return b
 }
 
-func (b *MachineBuilder) System(disk string) *MachineBuilder {
-	if disk == "" {
-		return b.fail(&ConfigError{Field: "system", Problem: "must be a SystemDisk id"})
+func (b *MachineBuilder) System(disk SystemDiskRef) *MachineBuilder {
+	var id string
+	if disk != nil {
+		id = disk.systemDiskID()
 	}
-	b.system = disk
+	if id == "" {
+		return b.fail(&ConfigError{Field: "system", Problem: "must be a SystemDisk or its id"})
+	}
+	b.system = id
 	return b
 }
 
@@ -110,6 +114,18 @@ func (b *MachineBuilder) NetworkTimeoutMs(networkTimeoutMs uint32) *MachineBuild
 	b.networkTimeoutMs = networkTimeoutMs
 	return b
 }
+
+// SystemDiskRef names a system disk: a *SystemDisk, or a DiskID.
+type SystemDiskRef interface {
+	systemDiskID() string
+}
+
+// DiskID is a system disk referred to by its id.
+type DiskID string
+
+func (d DiskID) systemDiskID() string { return string(d) }
+
+func (d *SystemDisk) systemDiskID() string { return d.ID }
 
 // addMount validates one more mount of a machine against those already given.
 func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {

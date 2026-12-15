@@ -16,25 +16,29 @@ import (
 
 const mib = 1024 * 1024
 
-// fakeHost is a real nestlet-host over placeholder assets, with a stand-in for QEMU that exits at
+// runningHost is a real nestlet-host over placeholder assets, with a stand-in for QEMU that exits at
 // once: nothing boots, so only what the host decides on its own (catalog, volumes, refusals) is
 // served. It approves the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
-type fakeHost struct {
+type runningHost struct {
 	client *nestlet.Client
 	dir    string
+	// fixtures are the values the host provides to `$fixture` (none on a fake host).
+	fixtures map[string]string
 }
 
-func (h *fakeHost) stop() {
+func (h *runningHost) stop() {
 	_ = h.client.Close()
-	_ = os.RemoveAll(h.dir)
+	if h.dir != "" {
+		_ = os.RemoveAll(h.dir)
+	}
 }
 
-func startFake(ctx context.Context, bin string, limits map[string]float64) (*fakeHost, error) {
+func startFake(ctx context.Context, bin string, limits map[string]float64) (*runningHost, error) {
 	dir, err := os.MkdirTemp("", "nh-")
 	if err != nil {
 		return nil, err
 	}
-	fail := func(err error) (*fakeHost, error) {
+	fail := func(err error) (*runningHost, error) {
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
@@ -81,7 +85,7 @@ func startFake(ctx context.Context, bin string, limits map[string]float64) (*fak
 	if err != nil {
 		return fail(fmt.Errorf("starting nestlet-host: %w", err))
 	}
-	return &fakeHost{client: client, dir: dir}, nil
+	return &runningHost{client: client, dir: dir, fixtures: map[string]string{}}, nil
 }
 
 // ociLayout writes a valid single-layer linux/amd64 OCI layout whose layer is an empty tar.

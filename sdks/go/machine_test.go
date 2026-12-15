@@ -2,7 +2,12 @@ package nestlet
 
 import (
 	"context"
+	"errors"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -149,5 +154,51 @@ func TestNegotiateIsMemoizedOnSuccessOnly(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("calls=%d", calls)
+	}
+}
+
+type builder struct {
+	wire.UnimplementedMachinesServer
+	err error
+}
+
+func (b *builder) Negotiate(context.Context, *wire.NegotiateRequest) (*wire.NegotiateResponse, error) {
+	return &wire.NegotiateResponse{Build: true}, nil
+}
+
+func (b *builder) BuildImage(s grpc.ClientStreamingServer[wire.BuildChunk, wire.BuildResult]) error {
+	if _, err := s.Recv(); err != nil {
+		return err
+	}
+	return b.err
+}
+
+func TestBuildFailureExposesTheHostDiagnostics(t *testing.T) {
+	st, err := status.New(codes.InvalidArgument, "line 2: ADD is not supported").WithDetails(&errdetails.ErrorInfo{Reason: "invalid_argument"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "s.sock")
+	lis, _ := net.Listen("unix", path)
+	s := grpc.NewServer()
+	wire.RegisterMachinesServer(s, &builder{err: st.Err()})
+	go func() { _ = s.Serve(lis) }()
+	defer s.Stop()
+	c, _ := Dial(path)
+	defer c.Close()
+	ctx := context.Background()
+	for name, run := range map[string]func() error{
+		"dockerfile": func() error { _, err := c.BuildImage(ctx, "t:1", "FROM x\nADD x /y\n", nil); return err },
+		"context": func() error {
+			dir := t.TempDir()
+			_ = os.WriteFile(filepath.Join(dir, "hello.txt"), []byte("hi"), 0o644)
+			_, err := c.BuildImage(ctx, "t:1", "FROM x\nADD x /y\n", &BuildOptions{Context: dir})
+			return err
+		},
+	} {
+		var e *Error
+		if err := run(); !errors.As(err, &e) || e.Reason != "invalid_argument" || e.Detail != "line 2: ADD is not supported" {
+			t.Errorf("%s: %v %+v", name, err, e)
+		}
 	}
 }

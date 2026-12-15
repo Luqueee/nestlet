@@ -194,8 +194,9 @@ pub fn build(
         let p = local(&s.name);
         match s.kind.as_str() {
             "system_disk" => {
+                prelude += "\n// SystemDiskRef names a system disk: a *SystemDisk, or a DiskID.\ntype SystemDiskRef interface {\n\tsystemDiskID() string\n}\n\n// DiskID is a system disk referred to by its id.\ntype DiskID string\n\nfunc (d DiskID) systemDiskID() string { return string(d) }\n\nfunc (d *SystemDisk) systemDiskID() string { return d.ID }\n";
                 out += &format!(
-                    "\n{doc}func (b *{name}) {go}(disk string) *{name} {{\n\tif disk == \"\" {{\n\t\treturn b.fail(&ConfigError{{Field: {}, Problem: \"must be a SystemDisk id\"}})\n\t}}\n\tb.{k} = disk\n\treturn b\n}}\n",
+                    "\n{doc}func (b *{name}) {go}(disk SystemDiskRef) *{name} {{\n\tvar id string\n\tif disk != nil {{\n\t\tid = disk.systemDiskID()\n\t}}\n\tif id == \"\" {{\n\t\treturn b.fail(&ConfigError{{Field: {}, Problem: \"must be a SystemDisk or its id\"}})\n\t}}\n\tb.{k} = id\n\treturn b\n}}\n",
                     quote(&s.name)
                 );
             }

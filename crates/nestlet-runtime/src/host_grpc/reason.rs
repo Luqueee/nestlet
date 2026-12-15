@@ -52,10 +52,11 @@ fn encode(
         domain: DOMAIN.to_owned(),
         metadata,
     };
-    // The message stays out of the details: it may be long, and the details carry no free text.
+    // The details carry the message too: a gRPC client that decodes `grpc-status-details-bin`
+    // (grpc-go) takes its status from it and would otherwise lose the `grpc-message` text.
     let details = rpc::Status {
         code: code as i32,
-        message: String::new(),
+        message: message.clone(),
         details: vec![prost_types::Any {
             type_url: ERROR_INFO.to_owned(),
             value: info.encode_to_vec(),

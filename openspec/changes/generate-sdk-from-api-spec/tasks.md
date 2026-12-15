@@ -31,5 +31,5 @@
 
 ## 6. Second language
 
-- [ ] 6.1 Generate and hand-write the L2 runtime of the proof language; verify the conformance run passes and record its hand-written line count against the TypeScript baseline.
+- [x] 6.1 Generate and hand-write the L2 runtime of the proof language; verify the conformance run passes and record its hand-written line count against the TypeScript baseline.
 - [ ] 6.2 Document how to add a language; verify by reading it against the proof SDK and listing any step it missed.

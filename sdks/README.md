@@ -23,6 +23,8 @@ Go counts the same way: non-blank lines, generated output excluded. Counted sepa
 | conformance, fake host | run the scenarios against the fake host | `npm run conformance:fake` | `make conformance-fake` |
 | verify | every check of the SDK, including the two above | `npm run verify` | `make verify` (`gofmt -l`, `go vet`, `go test`, the two above) |
 
+The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conformance:real` for TypeScript and `make conformance-real` for Go; see [`go/README.md`](go/README.md).
+
 The Go SDK needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two; the Go runner checks the exact error `reason` and the `metadata` a scenario lists, where the TypeScript one sees the error kind and only `property`.
 
 ## The host
