@@ -9,8 +9,8 @@ use std::{
 };
 
 use serde::Deserialize;
-use tokio::net::UnixListener;
-use tokio_stream::wrappers::UnixListenerStream;
+use tokio::net::{UnixListener, UnixStream};
+use tokio_stream::{Stream, StreamExt, wrappers::UnixListenerStream};
 
 use crate::{
     BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
@@ -411,6 +411,33 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
     Ok(listener)
 }
 
+/// Whether a peer may use the socket: only the user the host runs as. A peer whose credentials
+/// cannot be read (`None`) is refused, and root is not special.
+fn peer_allowed(peer_uid: Option<u32>, host_uid: u32) -> bool {
+    peer_uid == Some(host_uid)
+}
+
+/// Keeps the connections of `host_uid` and closes every other one before a request is read: the
+/// check behind the directory and socket modes, for a mode relaxed after start or a descriptor
+/// handed to another user's process. Processes of the same user are not told apart.
+fn only_host_user(
+    incoming: impl Stream<Item = io::Result<UnixStream>>,
+    host_uid: u32,
+) -> impl Stream<Item = io::Result<UnixStream>> {
+    incoming.filter(move |accepted| {
+        let Ok(stream) = accepted else { return true };
+        let uid = stream.peer_cred().ok().map(|credentials| credentials.uid());
+        let allowed = peer_allowed(uid, host_uid);
+        if !allowed {
+            match uid {
+                Some(uid) => eprintln!("nestlet-host: refused a connection from uid {uid}"),
+                None => eprintln!("nestlet-host: refused a connection with unreadable credentials"),
+            }
+        }
+        allowed
+    })
+}
+
 /// Start the private per-session host service from the launcher's JSON configuration.
 pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load(config_file)?;
@@ -445,7 +472,10 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
             machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
-        .serve_with_incoming(UnixListenerStream::new(listener));
+        .serve_with_incoming(only_host_user(
+            UnixListenerStream::new(listener),
+            rustix::process::geteuid().as_raw(),
+        ));
     tokio::pin!(server);
     let mut timer = tokio::time::interval(machines::sweep(ttl));
     loop {

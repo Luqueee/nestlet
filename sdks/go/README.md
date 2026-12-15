@@ -68,6 +68,7 @@ func main() {
 
 The same code is `src/example_test.go`, which `go vet` compiles, so it cannot drift from the API.
 
+- `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
 - `Exec` returns the exit code and output; a nonzero exit is not an error. Transport and host
