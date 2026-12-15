@@ -45,11 +45,24 @@ message Volume {
 // A volume mounted in a machine at a guest path.
 message Mount {
   option (nestlet.model) = { name: "MachineMount" };
-  string volume = 1 [(nestlet.field) = { validate: { required: true } }];
+  string volume = 1 [(nestlet.field) = {
+    from: "volume.name"
+    validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
+  }];
   // Optional, as VolumeRef.id.
   string volume_id = 3 [(nestlet.field) = {
+    from: "volume.id"
     internal: "set from the Volume handle when one is given"
   }];
   // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
-  string path = 2 [(nestlet.field) = { validate: { required: true } }];
+  string path = 2 [(nestlet.field) = {
+    from: "path"
+    validate: {
+      required: true
+      max: 255
+      pattern: "/[A-Za-z0-9_./-]+"
+      format: "abs_path"
+      reason: "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]"
+    }
+  }];
 }

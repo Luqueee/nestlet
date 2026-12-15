@@ -80,11 +80,12 @@ pub struct Operation {
 /// The extensions of `nestlet/options.proto`, looked up once per pool.
 pub(crate) struct Extensions {
     pub(crate) handle: ExtensionDescriptor,
-    builder: ExtensionDescriptor,
+    pub(crate) builder: ExtensionDescriptor,
     pub(crate) method: ExtensionDescriptor,
     pub(crate) field: ExtensionDescriptor,
     pub(crate) model: ExtensionDescriptor,
     pub(crate) enum_model: ExtensionDescriptor,
+    pub(crate) plan: ExtensionDescriptor,
 }
 
 impl Extensions {
@@ -101,6 +102,7 @@ impl Extensions {
             field: get("nestlet.field")?,
             model: get("nestlet.model")?,
             enum_model: get("nestlet.enum_model")?,
+            plan: get("nestlet.plan")?,
         })
     }
 }

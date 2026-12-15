@@ -13,8 +13,6 @@ const units = new Map<string, bigint>([
   ['TiB', 1n << 40n],
 ]);
 const shape = /^(\d+)(?:\.(\d+))?(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)?$/;
-const mebibyte = 1n << 20n;
-const u32 = 0xffff_ffff;
 
 function invalid(field: string, reason: string): never {
   throw new MachineConfigError(field, reason);
@@ -45,12 +43,4 @@ function fromString(field: string, text: string): bigint {
   const divisor = 10n ** BigInt(fraction.length);
   if (scaled % divisor !== 0n) return invalid(field, 'must be a whole number of bytes');
   return scaled / divisor;
-}
-
-/** A memory size as whole MiB, rounded up, within the host's 32-bit limit. */
-export function mebibytes(field: string, value: ByteSize): number {
-  const bytes = parseSize(field, value);
-  const mib = (bytes + mebibyte - 1n) / mebibyte;
-  if (mib > BigInt(u32)) invalid(field, 'is too large');
-  return Number(mib);
 }

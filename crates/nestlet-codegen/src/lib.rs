@@ -13,6 +13,7 @@
 mod model;
 mod models;
 mod ops;
+mod plans;
 
 use std::path::Path;
 
@@ -55,6 +56,7 @@ pub type Output = (String, String);
 struct Params {
     models: bool,
     client: bool,
+    plans: bool,
     requests: bool,
     wire: String,
 }
@@ -64,6 +66,7 @@ impl Params {
         let mut params = Params {
             models: false,
             client: false,
+            plans: false,
             requests: false,
             wire: ".".into(),
         };
@@ -71,6 +74,7 @@ impl Params {
             match item {
                 "models" => params.models = true,
                 "client" => params.client = true,
+                "plans" => params.plans = true,
                 "requests" => params.requests = true,
                 _ => match item.strip_prefix("wire=") {
                     Some(dir) => params.wire = dir.trim_end_matches('/').to_owned(),
@@ -78,8 +82,9 @@ impl Params {
                 },
             }
         }
-        if !params.models && !params.requests && !params.client {
+        if !params.models && !params.requests && !params.client && !params.plans {
             params.models = true;
+            params.plans = true;
             params.client = true;
             params.requests = true;
         }
@@ -112,6 +117,9 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
                     format!("{stem}.ts"),
                     template("models.ts.j2")?.render(&models).map_err(fail)?,
                 ));
+                if let Some(builder) = &models.builder_file {
+                    outputs.push((format!("{stem}_builder.ts"), builder.clone()));
+                }
                 if !models.models.is_empty() || !models.enums.is_empty() {
                     outputs.push((
                         format!("{stem}_wire.ts"),
@@ -127,6 +135,14 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
                     format!("{stem}_ops.ts"),
                     template("ops.ts.j2")?.render(&client).map_err(fail)?,
                 ));
+            }
+        }
+        if params.plans {
+            let wire_module = params.wire.clone();
+            if let Some(plan) = plans::generate(pool, &file, &wire_module)? {
+                outputs.push((format!("{stem}_plan.ts"), plan.types));
+                outputs.push((format!("{stem}_planner.ts"), plan.planner));
+                outputs.push((format!("{stem}_plan_wire.ts"), plan.wire));
             }
         }
         if params.requests {

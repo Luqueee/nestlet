@@ -3,7 +3,7 @@ import { Machines } from "../generated/machines_pb";
 import type { HostCapabilities } from "./capabilities";
 import type { Image, ImageDetail, PruneReport, RemoveReport } from "./image";
 import type { MachineReply } from "./machine";
-import type { ByteSize, ImageOptions, PullImageOptions, RestoreOptions, SnapshotOptions } from "./machines";
+import type { ByteSize, ForkOptions, ImageOptions, PullImageOptions, RestoreOptions, SnapshotOptions } from "./machines";
 import type { RestoreReport, Snapshot } from "./snapshot";
 import type { SystemDisk } from "./system_disk";
 import type { Volume } from "./volume";
@@ -14,7 +14,11 @@ import { toSystemDisk } from "./system_disk_wire";
 import { toVolume } from "./volume_wire";
 import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, permissionDenied, replayed } from "../machine/errors";
 import type { Transport } from "../machine/machine";
+import type { MachineBuilder } from "./machines_builder";
 import { parseSize } from "../machine/size";
+import type { NetworkPlan } from "./network_plan";
+import { networkPlan, requireNetwork } from "./network_planner";
+import { attachment } from "./network_plan_wire";
 import { randomUUID } from "node:crypto";
 import type { Machine } from "../model/core";
 
@@ -30,11 +34,14 @@ function size64(field: string, value: ByteSize): bigint {
   return size;
 }
 
-function bounded(field: string, value: number | undefined, min: number, max: number, reason: string): number {
-  if (value === undefined) return 0;
+function integer(field: string, value: unknown, min: number, max: number, reason: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
     throw new MachineConfigError(field, reason);
   return value;
+}
+
+function bounded(field: string, value: number | undefined, min: number, max: number, reason: string): number {
+  return value === undefined ? 0 : integer(field, value, min, max, reason);
 }
 
 /**
@@ -98,17 +105,59 @@ function optionalText(field: string, value: string | undefined, shape: RegExp | 
   return value;
 }
 
+function mebibytes(field: string, value: ByteSize): number {
+  const mib = (parseSize(field, value) + 1048575n) / 1048576n;
+  if (mib > 0xffff_ffffn) throw new MachineConfigError(field, 'is too large');
+  return Number(mib);
+}
+
+function exclusive(field: string, other: string, otherValue: unknown): void {
+  if (otherValue !== undefined) throw new MachineConfigError(field, `cannot be combined with ${other}`);
+}
+
 /** The registry a reference names: docker's rule, a first component with `.` or `:` or `localhost`. */
 function registryOf(reference: string): string {
   const [first = '', ...rest] = reference.split('/');
   return rest.length > 0 && /[.:]|^localhost$/.test(first) ? first : 'docker.io';
 }
 
+interface MountSpec { readonly volume: string; readonly volumeId: string; readonly path: string }
+
+interface StartSpec {
+  readonly system?: string;
+  readonly cpus?: number;
+  readonly memoryMiB?: number;
+  readonly network?: NetworkPlan;
+  readonly mounts: readonly MountSpec[];
+  readonly image?: Image | string;
+  readonly networkTimeoutMs?: number;
+}
+
+function mountPath(value: unknown): string {
+  const ok =
+    typeof value === 'string' &&
+    value.length <= 255 &&
+    /^(?:\/[A-Za-z0-9_.\/-]+)$/.test(value) &&
+    value.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+  if (!ok) throw new MachineConfigError('mount', "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]");
+  return value;
+}
+
+/** Validates one more mount of a machine against those already given. */
+function addMount(existing: readonly MountSpec[], volume: unknown, path: unknown): readonly MountSpec[] {
+  const { name, id } = reference('mount', 'volume', volume, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/);
+  const mount = { volume: name, volumeId: id, path: mountPath(path) };
+  for (const other of existing)
+    if (other.path === mount.path || other.path.startsWith(`${mount.path}/`) || mount.path.startsWith(`${other.path}/`))
+      throw new MachineConfigError('mount', "paths must not be equal or nested");
+  return [...existing, mount];
+}
+
 /** Operations of the machines client, bound to one host connection. */
 export function machineOperations(
   t: Transport,
   negotiate: () => Promise<HostCapabilities>,
-  hooks: { adopt: (reply: MachineReply, report: RestoreReport) => Machine },
+  hooks: { adopt: (reply: MachineReply, report?: RestoreReport) => Machine },
 ) {
   const gate = async (
     operation: string,
@@ -126,6 +175,77 @@ export function machineOperations(
       const request = { diskId: idValue };
       await gate("openDisk", "systemDisks");
       return mapped("openDisk", async () => toSystemDisk(await (await t.machines()).call(Machines.method.openDisk, request, t.signal, 120000)));
+    },
+    /**
+     * Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
+     * identical input returns the original machine; with different input, ALREADY_EXISTS.
+     */
+    builder(name?: string): MachineBuilder {
+      const nameValue = optionalText("name", name, undefined, "must be a non-empty string when given");
+      const send = (request: object) =>
+        replayed("start", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Machines.method.start, request, t.signal, 180000))));
+      const make = (spec: StartSpec): MachineBuilder => {
+      const next = (change: Partial<StartSpec>) => make({ ...spec, ...change });
+      return {
+    system(disk) {
+      const id = typeof disk === 'string' ? disk : disk?.kind === 'system-disk' ? disk.id : '';
+      if (!id) throw new InvalidReferenceError("system", 'must be a SystemDisk or a disk id');
+      return next({ system: id });
+    },
+    cpus(cpus) {
+      return next({ cpus: integer("cpus", cpus, 1, 4294967295, "must be a positive 32-bit integer") });
+    },
+    memoryMiB(memoryMiB) {
+      return next({ memoryMiB: integer("memoryMiB", memoryMiB, 1, 4294967295, "must be a positive 32-bit integer") });
+    },
+    memory(size) {
+      return next({ memoryMiB: mebibytes("memory", size) });
+    },
+    network(plan) {
+      return next({ network: networkPlan(plan) });
+    },
+    mount(volume, path) {
+      return next({ mounts: addMount(spec.mounts, volume, path) });
+    },
+    image(image) {
+      imageTarget("image", image);
+      return next({ image });
+    },
+    networkTimeoutMs(networkTimeoutMs) {
+      return next({ networkTimeoutMs: integer("networkTimeoutMs", networkTimeoutMs, 1, 600000, "must be a positive integer of at most 600000") });
+    }, 
+    async start() {
+      if (spec.system !== undefined && spec.image !== undefined) throw new MachineConfigError("image", 'cannot be combined with system');
+      if (spec.image !== undefined) {
+        if (spec.network) throw new MachineConfigError("network", 'is unsupported for image machines');
+        if (spec.mounts.length) throw new MachineConfigError("mounts", 'are unsupported for image machines');
+      } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
+      const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus ?? 1, memoryMib: spec.memoryMiB ?? 512, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0 };
+      const capabilities = await gate("start", "systemDisks");
+      requireNetwork("start", spec.network, capabilities);
+      if (spec.image === undefined) return send({ ...request, diskId: spec.system });
+      const target = imageTarget("image", spec.image);
+      const images = await gate("start", "images");
+      if (target.hostId !== '' && target.hostId !== images.hostId) throw new MachineConfigError("image", 'was issued by another host');
+      return send({ ...request, image: target });
+    },
+      };
+    };
+      return make({ mounts: [] });
+    },
+    /**
+     * Cold boots a new machine from a consistent view of a running machine's disk. Never copies
+     * RAM or processes, never publishes a disk or snapshot, and leaves the source running.
+     * Replay rules are those of Start.
+     */
+    async fork(source: Machine | string, options: ForkOptions = {}): Promise<Machine> {
+      const sourceValue = sourceId("source", source);
+      const planValue = options.network === undefined ? undefined : networkPlan(options.network);
+      const request = { requestId: randomUUID(), source: sourceValue, name: optionalText("name", options.name, undefined, "must be a non-empty string when given"), cpus: bounded("cpus", options.cpus, 1, 4294967295, "must be a positive 32-bit integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 1, 4294967295, "must be a positive 32-bit integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
+      if (typeof source !== 'string' && source.state !== 'running') throw new MachineError("fork", failedPrecondition);
+      const capabilities = await gate("fork", "liveDiskCapture");
+      requireNetwork("fork", planValue, capabilities);
+      return replayed("fork", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Machines.method.fork, request, t.signal, 400000))));
     },
     /**
      * Saves a running machine's disk and memory at one paused instant under a host-scoped name

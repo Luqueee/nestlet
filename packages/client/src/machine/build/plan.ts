@@ -2,7 +2,7 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../../model/build';
-import type { MachineClient } from '../../model/core';
+import type { MachineClient } from '../../model/client';
 import { checkCopy, contextDirectory, ignoreRules } from './context';
 import { checkStep, dockerfileOf, fromReference, type Step } from './render';
 import { MachineConfigError } from '../errors';

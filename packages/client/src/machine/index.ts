@@ -1,9 +1,9 @@
-import type { HostCapabilities, Machine, MachineClient } from '../model/core';
+import type { HostCapabilities, Machine } from '../model/core';
+import type { MachineClient } from '../model/client';
 import type { HostConnection, MachinesApi } from '../rpc/connection';
-import { builder } from './builder';
 import { owned } from './fork';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors';
-import { imageBinding, imageOps } from './images';
+import { mapped } from './errors';
+import { imageOps } from './images';
 import { machineOperations } from '../facade/machines_ops';
 
 export {
@@ -13,7 +13,7 @@ export {
   UnsupportedHostError,
 } from './errors';
 export type { MachineFailureKind } from './errors';
-export { Network } from './network';
+export { Network } from '../facade/network_planner';
 
 /** The host's capabilities, asked once; a failure is not remembered. */
 function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortSignal) {
@@ -25,12 +25,6 @@ function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortS
         throw error;
       },
     ));
-}
-
-async function withDisks(negotiate: () => Promise<HostCapabilities>, operation: string) {
-  const capabilities = await negotiate();
-  if (!capabilities.systemDisks) throw new MachineError(operation, failedPrecondition);
-  return capabilities;
 }
 
 /**
@@ -48,26 +42,12 @@ export function machineClient(
   const operations = machineOperations(transport, negotiate, {
     adopt: (reply, report) => owner.adopt(reply, report),
   });
-  const disks = (operation: string) => withDisks(negotiate, operation);
-  const { bound } = imageBinding(negotiate);
   const owner = owned(transport, negotiate, live, operations);
   return {
     client: {
       negotiate,
-      fork: owner.fork,
       ...operations,
       ...imageOps(transport, negotiate),
-      builder(name) {
-        if (name !== undefined && (typeof name !== 'string' || !name))
-          throw new MachineConfigError('name', 'must be a non-empty string when given');
-        const context = {
-          transport,
-          ready: () => disks('start'),
-          adopt: owner.adopt,
-          bind: bound,
-        };
-        return builder(context, name === undefined ? {} : { name });
-      },
     },
     async close() {
       const results = await Promise.allSettled([...live].map((machine) => machine.destroy()));

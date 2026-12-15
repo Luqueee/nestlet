@@ -10,14 +10,12 @@ import { Machines } from '../generated/machines_pb';
 import { toHostCapabilities as capabilities } from '../facade/capabilities_wire';
 import { toExecResult, toMachineReply } from '../facade/machine_wire';
 import { toSystemDisk } from '../facade/system_disk_wire';
-import type { NetworkPlan } from '../model/network';
 import type { ExecOptions } from '../model/exec';
 import type { MachinesApi } from './connection';
 import { shortMs, type Call } from './call';
 import { buildApi } from './build';
 import { fileApi } from './files';
 import { imageApi } from './images';
-import { attachment } from './network';
 import type { Streams } from './streams';
 
 export type Rpc = <Request, Response>(
@@ -29,8 +27,6 @@ export type Rpc = <Request, Response>(
 
 const startMs = 180_000;
 const stopMs = 60_000;
-// Two boots: one from the captured disk and one more after the identity is regenerated.
-const forkMs = 400_000;
 const sealMs = 300_000;
 // The host's own default bound is unknown to the client; this only keeps the call from hanging.
 const execDefaultMs = 600_000;
@@ -52,18 +48,6 @@ function unary<I extends DescMessage, O extends DescMessage>(
     request,
     options,
   );
-}
-
-function networked<
-  T extends { readonly name?: string; readonly memoryMiB: number; readonly network?: NetworkPlan },
->(request: T) {
-  const { network, memoryMiB, ...rest } = request;
-  return {
-    ...rest,
-    name: request.name ?? '',
-    memoryMib: memoryMiB,
-    ...attachment(network),
-  };
 }
 
 function execRequest(
@@ -105,10 +89,6 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
   return {
     call,
     negotiate: async (signal) => capabilities(await call(method.negotiate, {}, signal, shortMs)),
-    async start(request, signal) {
-      const wire = { ...networked(request), mounts: request.mounts.map((m) => ({ ...m })) };
-      return toMachineReply(await call(method.start, wire, signal, startMs));
-    },
     async inspect(id, signal) {
       return toMachineReply(await call(method.inspect, ref(id), signal, shortMs), id);
     },
@@ -124,9 +104,6 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
       const timeout = Math.max(startMs, startTimeoutMs + graceMs);
       const request = { machineId: id, startTimeoutMs, requestId: randomUUID() };
       return toMachineReply(await call(method.restart, request, signal, timeout), id);
-    },
-    async fork(request, signal) {
-      return toMachineReply(await call(method.fork, networked(request), signal, forkMs));
     },
     ...imageApi(call, streams),
     ...fileApi(streams),

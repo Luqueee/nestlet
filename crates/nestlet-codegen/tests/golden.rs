@@ -126,7 +126,7 @@ fn committed_sdk_output_is_current() {
     let stale = nestlet_codegen::check(
         &set,
         &root().join("../../packages/client/src/facade"),
-        "models,client,wire=../generated",
+        "models,client,plans,wire=../generated",
     )
     .unwrap();
     assert!(

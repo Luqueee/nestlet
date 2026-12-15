@@ -25,7 +25,7 @@ service Machines {
   // Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
   // identical input returns the original machine; with different input, ALREADY_EXISTS.
   rpc Start(StartRequest) returns (Machine) {
-    option (nestlet.method) = { operation: "start" idempotent: true reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "DEADLINE_EXCEEDED" };
+    option (nestlet.method) = { operation: "start" idempotent: true requires: "system_disks" builder: "MachineBuilder" deadline: { base_ms: 180000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "DEADLINE_EXCEEDED" };
   }
   rpc Inspect(MachineRef) returns (Machine) {
     option (nestlet.method) = { operation: "inspect" };
@@ -72,7 +72,7 @@ service Machines {
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
   // Replay rules are those of Start.
   rpc Fork(ForkRequest) returns (Machine) {
-    option (nestlet.method) = { operation: "fork" idempotent: true requires: "live_disk_capture" reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" };
+    option (nestlet.method) = { operation: "fork" idempotent: true requires: "live_disk_capture" client: "fork" args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "ForkOptions" } adopt: "fork result" deadline: { base_ms: 400000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" };
   }
   // Saves a running machine's disk and memory at one paused instant under a host-scoped name
   // and keeps the machine running. Snapshots live for the host session, not beyond it.

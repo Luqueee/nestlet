@@ -1,11 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { HostConnection, HostConnector } from '../rpc/connection';
-import type {
-  NestletClient,
-  WorkspaceLease,
-  WorkspaceOptions,
-  WorkspaceStatus,
-} from '../model/core';
+import type { WorkspaceLease, WorkspaceOptions, WorkspaceStatus } from '../model/core';
+import type { NestletClient } from '../model/client';
 import { aborted, call, cleanup, cleanupMs } from '../workspace/operations';
 import { lease } from '../workspace/lease';
 import { machineClient } from '../machine/index';

@@ -50,13 +50,27 @@ message NetworkStatus {
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
 message BridgeNetwork {
+  option (nestlet.plan) = {
+    factory: "Network"
+    method: "bridge"
+    error_field: "network"
+    plan_type: "NetworkPlan"
+    input_type: "NetworkInput"
+    shorthand: "dhcp"
+  };
   // One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
   // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
-  string bridge = 1 [(nestlet.field) = { default_value: "Negotiate.default_bridge" }];
+  string bridge = 1 [(nestlet.field) = {
+    default_value: "Negotiate.default_bridge"
+    validate: {
+      pattern: "[A-Za-z0-9_.-]{1,15}"
+      reason: "bridge must be 1 to 15 characters of [A-Za-z0-9_.-]"
+    }
+  }];
   // Exactly one is required (INVALID_ARGUMENT otherwise).
   oneof addressing {
-    DhcpAddressing dhcp = 2 [(nestlet.field) = {}];
-    StaticIpv4 static_ipv4 = 3 [(nestlet.field) = {}];
+    DhcpAddressing dhcp = 2 [(nestlet.field) = { plan_method: "dhcp" }];
+    StaticIpv4 static_ipv4 = 3 [(nestlet.field) = { plan_method: "static" }];
   }
 }
 // The guest acquires and renews its address from the DHCP service already on the bridge.
@@ -64,12 +78,25 @@ message DhcpAddressing {}
 // The guest applies this configuration without DHCP.
 message StaticIpv4 {
   // IPv4 address in CIDR form, a usable host address of its subnet (prefix 1..=30).
-  string address = 1 [(nestlet.field) = { validate: { required: true } }];
+  string address = 1 [(nestlet.field) = {
+    validate: { required: true format: "ipv4_cidr_host" }
+  }];
   // IPv4 gateway, on the address's subnet and different from it.
-  string gateway = 2 [(nestlet.field) = { validate: { required: true } }];
+  string gateway = 2 [(nestlet.field) = {
+    validate: { required: true format: "ipv4" same_subnet_as: "address" differs_from: "address" }
+  }];
   // IPv4 resolvers, at most three.
-  repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 } }];
+  repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 format: "ipv4" distinct: true } }];
 }
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
 // never a fallback and is only offered when Negotiate.nat_network is true.
-message NatNetwork {}
+message NatNetwork {
+  option (nestlet.plan) = {
+    factory: "Network"
+    method: "nat"
+    mode: "nat"
+    error_field: "network"
+    plan_type: "NetworkPlan"
+    input_type: "NetworkInput"
+  };
+}

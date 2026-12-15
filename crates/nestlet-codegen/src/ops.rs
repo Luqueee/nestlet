@@ -6,8 +6,11 @@ use prost_reflect::{
 };
 use serde::Serialize;
 
+use crate::model::number;
 use crate::model::{Extensions, field_options_type, flag, js_regex, option, option_message, text};
 use crate::models::Context;
+
+mod builder;
 
 #[derive(Serialize)]
 pub struct Client {
@@ -15,6 +18,7 @@ pub struct Client {
     pub imports: String,
     pub support: String,
     pub adopts: bool,
+    pub prelude: String,
     pub ops: Vec<Op>,
 }
 
@@ -25,6 +29,8 @@ pub struct Op {
     pub params: String,
     pub ret: String,
     pub body: Vec<String>,
+    /// Not a promise: the operation returns its value at once.
+    pub sync: bool,
 }
 
 /// An argument after resolution.
@@ -157,6 +163,10 @@ struct Uses {
     host_check: bool,
     optional_text: bool,
     registry: bool,
+    mebibytes: bool,
+    report: bool,
+    /// Stem of the file that declares the plan constructors a request uses.
+    plan: Option<String>,
 }
 
 fn lower_first(name: &str) -> String {
@@ -166,7 +176,7 @@ fn lower_first(name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn camel(snake: &str) -> String {
+pub(crate) fn camel(snake: &str) -> String {
     let mut out = String::new();
     let mut up = false;
     for c in snake.chars() {
@@ -217,11 +227,14 @@ function size64(field: string, value: ByteSize): bigint {
 "#;
 
 const SUPPORT_BOUNDED: &str = r#"
-function bounded(field: string, value: number | undefined, min: number, max: number, reason: string): number {
-  if (value === undefined) return 0;
+function integer(field: string, value: unknown, min: number, max: number, reason: string): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max)
     throw new MachineConfigError(field, reason);
   return value;
+}
+
+function bounded(field: string, value: number | undefined, min: number, max: number, reason: string): number {
+  return value === undefined ? 0 : integer(field, value, min, max, reason);
 }
 "#;
 
@@ -252,6 +265,18 @@ function sourceId(field: string, source: Machine | string): string {
   if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
     throw new InvalidReferenceError(field, 'must be a Machine or a machine ID or name');
   return id;
+}
+"#;
+
+const SUPPORT_MEBIBYTES: &str = r#"
+function mebibytes(field: string, value: ByteSize): number {
+  const mib = (parseSize(field, value) + 1048575n) / 1048576n;
+  if (mib > 0xffff_ffffn) throw new MachineConfigError(field, 'is too large');
+  return Number(mib);
+}
+
+function exclusive(field: string, other: string, otherValue: unknown): void {
+  if (otherValue !== undefined) throw new MachineConfigError(field, `cannot be combined with ${other}`);
 }
 "#;
 
@@ -301,6 +326,18 @@ function handleOf(kind: string, value: unknown): { name: unknown; id: string } |
     : undefined;
 }
 "#;
+
+/// The file that declares the plan constructors for a field of a plan message, and their input.
+fn plan_of(cx: &Context, f: &FieldDescriptor) -> Option<(String, String)> {
+    let Kind::Message(m) = f.kind() else {
+        return None;
+    };
+    let o = option(&m.options(), &cx.ext.plan)?;
+    Some((
+        crate::models::stem(&m.parent_file()),
+        text(&o, "input_type"),
+    ))
+}
 
 /// The value a request field takes, as TypeScript, from its `from` annotation.
 fn source_value(
@@ -358,8 +395,15 @@ fn source_value(
             }
         };
         uses.bounded = true;
+        let bound = format!("bounded({member:?}, options.{member}, {min}, {max}, {reason:?})");
+        let alt = option_message(&opts, "alt").map(|a| text(&a, "name"));
+        let Some(alt) = alt else {
+            return Ok(bound);
+        };
+        uses.mebibytes = true;
+        uses.size = true;
         return Ok(format!(
-            "bounded({member:?}, options.{member}, {min}, {max}, {reason:?})"
+            "options.{alt} === undefined ? {bound} : (exclusive({alt:?}, {member:?}, options.{member}), mebibytes({alt:?}, options.{alt}))"
         ));
     }
     Ok(match from.split_once('.') {
@@ -381,8 +425,10 @@ fn op(
     let arguments = args(o);
     let unwrap = text(o, "unwrap");
     let adopt = text(o, "adopt");
+    let wrapped = output.get_field_by_name("machine").is_some();
     let ret = if !adopt.is_empty() {
         uses.machine = true;
+        uses.report |= wrapped;
         "Machine".to_owned()
     } else if unwrap.is_empty() {
         cx.model_name(&output)
@@ -433,8 +479,18 @@ fn op(
         }
     }
     let mut entries = Vec::new();
+    let mut plan_local = None;
     for f in request.fields() {
         let from = text(&field_opts(cx, &f), "from");
+        if let (Some((stem, _)), Some(member)) = (plan_of(cx, &f), from.strip_prefix("options.")) {
+            uses.plan = Some(stem);
+            body.push(format!(
+                "const planValue = options.{member} === undefined ? undefined : networkPlan(options.{member});"
+            ));
+            entries.push("...attachment(planValue)".to_owned());
+            plan_local = Some(());
+            continue;
+        }
         if !from.is_empty() {
             entries.push(format!(
                 "{}: {}",
@@ -447,6 +503,7 @@ fn op(
     let requires = text(o, "requires");
     let image = arguments.iter().find(|a| a.kind == "image");
     let needs_capabilities = image.is_some()
+        || plan_local.is_some()
         || request
             .fields()
             .any(|f| !text(&field_opts(cx, &f), "permitted_by").is_empty());
@@ -478,6 +535,11 @@ fn op(
         return Err(format!(
             "{}: a capability check needs `requires`",
             method.full_name()
+        ));
+    }
+    if plan_local.is_some() {
+        body.push(format!(
+            "requireNetwork({name:?}, planValue, capabilities);"
         ));
     }
     if let Some(a) = image {
@@ -515,7 +577,9 @@ fn op(
         "await (await t.machines()).call(Machines.method.{rpc}, request, {signal}, {})",
         deadline(o)
     );
-    let mapped = if !adopt.is_empty() {
+    let mapped = if !adopt.is_empty() && !wrapped {
+        format!("hooks.adopt(toMachineReply({reply}))")
+    } else if !adopt.is_empty() {
         format!(
             "{{\n  const reply = {reply};\n  if (!reply.machine) throw new Error({:?});\n  return hooks.adopt(toMachineReply(reply.machine), toRestoreReport(reply));\n}}",
             format!("Invalid Nestlet {adopt}")
@@ -533,6 +597,7 @@ fn op(
         params,
         ret,
         body,
+        sync: false,
     })
 }
 
@@ -571,16 +636,22 @@ fn collect_options(
         let opts = field_opts(cx, &f);
         let from = text(&opts, "from");
         if let Some(member) = from.strip_prefix("options.") {
-            let ty = match f.kind() {
-                Kind::String => "string",
-                Kind::Uint32 | Kind::Int32 => "number",
+            let ty = match (f.kind(), plan_of(cx, &f)) {
+                (_, Some((_, input))) => input,
+                (Kind::String, _) => "string".to_owned(),
+                (Kind::Uint32 | Kind::Int32, _) => "number".to_owned(),
                 _ => return Err(format!("{}: unsupported option type", f.full_name())),
             };
-            members.push((
-                member.to_owned(),
-                ty.to_owned(),
-                cx.docs.jsdoc(f.path(), "  "),
-            ));
+            let docs = crate::models::Docs::new(&f.parent_file());
+            members.push((member.to_owned(), ty, docs.jsdoc(f.path(), "  ")));
+            if let Some(alt) = option_message(&opts, "alt") {
+                members.push((
+                    text(&alt, "name"),
+                    "ByteSize".to_owned(),
+                    "  /** Like the member above but as a size; not combinable with it. */"
+                        .to_owned(),
+                ));
+            }
         }
     }
     out.push(OptionType {
@@ -613,6 +684,28 @@ pub fn option_types(
     Ok(found)
 }
 
+/// The interface of each builder of `file`, and the models it mentions.
+pub fn builder_types(
+    pool: &DescriptorPool,
+    file: &FileDescriptor,
+) -> Result<(String, Vec<&'static str>), String> {
+    let ext = Extensions::new(pool)?;
+    let cx = Context::new(&ext, file);
+    let (mut types, mut models) = (String::new(), Vec::new());
+    for service in file.services() {
+        for method in service.methods() {
+            if let Some(o) = option(&method.options(), &ext.method)
+                && !text(&o, "builder").is_empty()
+            {
+                let built = builder::build(&cx, &method, &o, &mut Uses::default())?;
+                types += &built.types;
+                models.extend(built.models);
+            }
+        }
+    }
+    Ok((types, models))
+}
+
 pub fn client(
     pool: &DescriptorPool,
     file: &FileDescriptor,
@@ -622,11 +715,17 @@ pub fn client(
     let cx = Context::new(&ext, file);
     let mut uses = Uses::default();
     let mut ops = Vec::new();
+    let mut prelude = String::new();
     for service in file.services() {
         for method in service.methods() {
             let Some(o) = option(&method.options(), &ext.method) else {
                 continue;
             };
+            if !text(&o, "builder").is_empty() {
+                let built = builder::build(&cx, &method, &o, &mut uses)?;
+                prelude += &built.prelude;
+                ops.push(built.op);
+            }
             if !text(&o, "client").is_empty() {
                 ops.push(op(&cx, &method, &o, &mut uses, &mut Vec::new())?);
             }
@@ -644,6 +743,7 @@ pub fn client(
         (uses.image, SUPPORT_IMAGE),
         (uses.machine, SUPPORT_SOURCE),
         (uses.optional_text, SUPPORT_OPTIONAL_TEXT),
+        (uses.mebibytes, SUPPORT_MEBIBYTES),
         (uses.registry, SUPPORT_REGISTRY),
     ] {
         if used {
@@ -654,7 +754,7 @@ pub fn client(
     let own = crate::models::stem(file);
     let mut types: Vec<String> = ops
         .iter()
-        .filter(|o| o.ret != "Machine")
+        .filter(|o| o.ret != "Machine" && !o.sync)
         .map(|o| {
             o.ret
                 .trim_start_matches("readonly ")
@@ -664,10 +764,16 @@ pub fn client(
         .collect();
     if ops.iter().any(|o| o.ret == "Machine") {
         types.push("MachineReply".into());
+    }
+    if uses.report {
         types.push("RestoreReport".into());
     }
     let wired = types.clone();
+    if ops.iter().any(|o| o.ret == "Machine") && !uses.report {
+        types.push("RestoreReport".into());
+    }
     types.push("HostCapabilities".into());
+
     for (flag, name) in [
         (uses.size, "ByteSize"),
         (uses.volume, "Volume"),
@@ -717,14 +823,25 @@ pub fn client(
         errors.push("InvalidReferenceError");
     }
     errors.sort_unstable();
+    let builders: String = ops
+        .iter()
+        .filter(|o| o.sync)
+        .map(|o| format!("\nimport type {{ {} }} from \"./{own}_builder\";", o.ret))
+        .collect();
     let mut imports = format!(
         "import {{ Machines }} from {wire_module:?};\n{}\n{}\nimport {{ {} }} from \"../machine/errors\";\nimport type {{ Transport }} from \"../machine/machine\";",
         group(&types, "", "", "type "),
         group(&wired, "_wire", "to", ""),
         errors.join(", ")
     );
+    imports += &builders;
     if uses.size {
         imports += "\nimport { parseSize } from \"../machine/size\";";
+    }
+    if let Some(plan) = &uses.plan {
+        imports += &format!(
+            "\nimport type {{ NetworkPlan }} from \"./{plan}_plan\";\nimport {{ networkPlan, requireNetwork }} from \"./{plan}_planner\";\nimport {{ attachment }} from \"./{plan}_plan_wire\";"
+        );
     }
     if uses.uuid {
         imports += "\nimport { randomUUID } from \"node:crypto\";";
@@ -734,6 +851,7 @@ pub fn client(
     }
     Ok(Some(Client {
         adopts: ops.iter().any(|o| o.ret == "Machine"),
+        prelude,
         source: file.name().to_owned(),
         imports,
         support,

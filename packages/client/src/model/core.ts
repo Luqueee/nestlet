@@ -1,20 +1,20 @@
-import type { ByteSize, RestoreOptions, SnapshotOptions } from '../facade/machines';
+import type { ByteSize, ForkOptions, RestoreOptions, SnapshotOptions } from '../facade/machines';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineMount, Volume } from '../facade/volume';
 import type { MachineState } from '../facade/machine';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
-import type { BuildClient } from './build';
 import type { MachineFiles } from './files';
 import type { Restartable } from './restart';
-import type { MachineNetwork, NetworkInput } from './network';
+import type { MachineNetwork } from './network';
 import type { SystemOptions } from './system';
 import type { ExecOptions, ExecResult } from './exec';
-import type { CommitClient, Committable } from './commit';
-import type { ImageBoot, ImageBooted, ImageClient } from './images';
+import type { Committable } from './commit';
+import type { ImageBooted } from './images';
 
 export type {
   ByteSize,
+  ForkOptions,
   HostCapabilities,
   MachineMount,
   MachineState,
@@ -97,49 +97,6 @@ export interface WorkspaceLease {
   release(): Promise<void>;
 }
 
-export interface NestletClient {
-  /** Machines booted from system disks. Nothing connects until the first call. */
-  readonly machines: MachineClient;
-  acquire(
-    workspace: WorkspaceOptions,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<WorkspaceLease>;
-  close(): Promise<void>;
-}
-
-export interface MachineBuilder extends ImageBoot<MachineBuilder> {
-  /** The disk to boot, as returned by `openDisk` or `seal`, or its id. */
-  system(disk: SystemDisk | string): MachineBuilder;
-  cpus(count: number): MachineBuilder;
-  memoryMiB(mebibytes: number): MachineBuilder;
-  /** Memory in bytes or as a size string, rounded up to whole MiB. Default 512 MiB. */
-  memory(size: ByteSize): MachineBuilder;
-  network(plan: NetworkInput): MachineBuilder;
-  /** How long `start()` waits for the guest's network, 1 to 600000 ms; default 30 s. Expiry is `network-timeout`. */
-  networkTimeoutMs(ms: number): MachineBuilder;
-  /**
-   * Mounts a volume, or the volume the host knows by that name, at an absolute normalized guest
-   * path of at most 255 characters from `[A-Za-z0-9_./-]`, not `/`. Repeatable; no two mounts
-   * of one machine may be equal or nested.
-   */
-  mount(volume: Volume | string, path: string): MachineBuilder;
-  /** Retries once after a lost connection; the host replays the original machine. */
-  start(): Promise<Machine>;
-}
-
-export interface ForkOptions {
-  /** The child never inherits the source's name. */
-  readonly name?: string;
-  /** Absent inherits the source's CPU count. */
-  readonly cpus?: number;
-  /** Absent inherits the source's memory. */
-  readonly memoryMiB?: number;
-  /** Like `memoryMiB` but as a size; not combinable with it. */
-  readonly memory?: ByteSize;
-  /** Absent means no network; the source's attachment is never inherited. */
-  readonly network?: NetworkInput;
-}
-
 export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Committable {
   /** Assigned by the host. */
   readonly id: string;
@@ -172,24 +129,4 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Comm
   readonly restored?: RestoreReport;
   /** Idempotent. */
   destroy(): Promise<void>;
-}
-
-export interface MachineClient extends ImageClient, BuildClient, CommitClient<Machine> {
-  negotiate(): Promise<HostCapabilities>;
-  openDisk(id: string): Promise<SystemDisk>;
-  builder(name?: string): MachineBuilder;
-  /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
-  fork(source: Machine | string, options?: ForkOptions): Promise<Machine>;
-  /** `source` is a machine of this client, or the ID or name of a running machine on the host. */
-  snapshot(source: Machine | string, name: string, options?: SnapshotOptions): Promise<Snapshot>;
-  openSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
-  /** Machines already restored from it keep running. Resolves with the removed snapshot. */
-  removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
-  /** Boots a new machine from the snapshot's disk and memory, with no network; retries once. */
-  restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine>;
-  /** Needs `negotiate().volumes`. Not retried after a lost connection. */
-  createVolume(name: string, size: ByteSize): Promise<Volume>;
-  openVolume(volume: Volume | string): Promise<Volume>;
-  /** Deletes the volume's data. Resolves with the removed volume. */
-  removeVolume(volume: Volume | string): Promise<Volume>;
 }
