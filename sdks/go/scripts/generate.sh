@@ -6,7 +6,7 @@
 # Tools: PROTOC, the two protoc plugins on PATH (or in NESTLET_GO_BIN) and cargo, or NESTLET_CODEGEN.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
-sdk=$PWD
+sdk=$PWD/src   # the package directory: the facade is generated into it
 repo=$(cd ../.. && pwd)
 api=$repo/api
 module=github.com/Luqueee/nestlet/sdks/go
