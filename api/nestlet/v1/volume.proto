@@ -21,8 +21,22 @@ message CreateVolumeRequest {
     validate: { required: true min: 1 }
   }];
 }
-// Selects a volume by name, optionally pinned to the id the host issued for it.
-message VolumeRef {
+// Selects the volume GetVolume resolves by name, optionally pinned to the id the host issued for it.
+message GetVolumeRequest {
+  // Volume name, in the format of CreateVolumeRequest.name.
+  string name = 1 [(nestlet.field) = {
+    from: "volume.name"
+    validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
+  }];
+  // Optional. When set, the volume named `name` must be the one this id was issued for;
+  // a volume removed and created again under the same name is NOT_FOUND, not a match.
+  string id = 2 [(nestlet.field) = {
+    from: "volume.id"
+    internal: "set from the Volume handle when one is given"
+  }];
+}
+// Selects the volume DeleteVolume deletes by name, optionally pinned to the id the host issued for it.
+message DeleteVolumeRequest {
   // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
     from: "volume.name"
@@ -51,12 +65,12 @@ message Volume {
 // A volume mounted in a machine at a guest path.
 message Mount {
   option (nestlet.model) = { name: "MachineMount" };
-  // Name of the volume to mount, in the format of VolumeRef.name.
+  // Name of the volume to mount, in the format of CreateVolumeRequest.name.
   string volume = 1 [(nestlet.field) = {
     from: "volume.name"
     validate: { required: true pattern: "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}" }
   }];
-  // Optional, as VolumeRef.id.
+  // Optional, as GetVolumeRequest.id.
   string volume_id = 3 [(nestlet.field) = {
     from: "volume.id"
     internal: "set from the Volume handle when one is given"

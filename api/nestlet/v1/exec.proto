@@ -1,0 +1,58 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/options.proto";
+
+// Runs one command in the guest of a running machine and waits for it to end.
+message ExecMachineCommandRequest {
+  // ID of the machine to run the command in.
+  string machine_id = 1 [(nestlet.field) = {
+    from: "id"
+    internal: "bound by the machine handle the operation is called on"
+  }];
+  // Literal arguments, no shell. Mutually exclusive with shell.
+  repeated string argv = 2 [(nestlet.field) = {from: "command.argv"}];
+  // Run through the guest's /bin/sh -c.
+  string shell = 3 [(nestlet.field) = {from: "command.shell"}];
+  // Zero selects the host default.
+  uint32 timeout_ms = 4 [(nestlet.field) = {
+    from: "options.timeoutMs"
+    unit: "ms"
+    default_value: "host default"
+    validate: {
+      min: 1
+      max: 4294967295
+    }
+  }];
+  // Per-stream cap; zero selects the host default. Excess is dropped and reported.
+  uint32 max_output_bytes = 5 [(nestlet.field) = {
+    from: "options.maxOutputBytes"
+    unit: "bytes"
+    default_value: "host default"
+    validate: {
+      min: 1
+      max: 4294967295
+    }
+  }];
+}
+// How a command ended and what it wrote.
+message ExecMachineCommandResponse {
+  option (nestlet.model) = {
+    name: "ExecResult"
+    invalid: "exec result"
+  };
+  oneof outcome {
+    // Exit status, set when the process exited by itself.
+    int32 code = 1 [(nestlet.field) = {public_name: "exitCode"}];
+    // Number of the signal that ended the process, set when a signal did.
+    int32 signal = 2 [(nestlet.field) = {public_name: "signal"}];
+  }
+  // Standard output, up to the request's per-stream cap.
+  bytes stdout = 3;
+  // Standard error, up to the request's per-stream cap.
+  bytes stderr = 4;
+  // True when standard output went over the cap and the excess was dropped.
+  bool stdout_truncated = 5;
+  // True when standard error went over the cap and the excess was dropped.
+  bool stderr_truncated = 6;
+}

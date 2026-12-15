@@ -23,7 +23,7 @@ const cleanup = 30 * time.Second
 // it still holds.
 type Client struct {
 	conn *grpc.ClientConn
-	wire wire.MachinesClient
+	wire wire.MachinesServiceClient
 	// stop ends the host this client launched; nil for a host it did not start.
 	stop func() error
 
@@ -51,7 +51,7 @@ func connect(target string, stop func() error) (*Client, error) {
 	}
 	owners, closed := context.WithCancel(context.Background())
 	return &Client{
-		conn: conn, wire: wire.NewMachinesClient(conn), stop: stop,
+		conn: conn, wire: wire.NewMachinesServiceClient(conn), stop: stop,
 		owners: owners, closed: closed, machines: map[*Machine]struct{}{},
 	}, nil
 }

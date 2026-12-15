@@ -34,31 +34,37 @@ impl Client {
             .map_err(Into::into)
     }
 
-    pub(super) async fn list(&mut self) -> Result<wire::ListResponse, Box<Status>> {
-        self.unary("/nestlet.host.v1.Workspaces/List", wire::ListRequest {})
-            .await
+    pub(super) async fn list(&mut self) -> Result<wire::ListWorkspacesResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
+            wire::ListWorkspacesRequest {},
+        )
+        .await
     }
 
     pub(super) async fn inspect(
         &mut self,
-        reference: wire::WorkspaceRef,
-    ) -> Result<wire::WorkspaceStatus, Box<Status>> {
-        self.unary("/nestlet.host.v1.Workspaces/Inspect", reference)
+        reference: wire::GetWorkspaceRequest,
+    ) -> Result<wire::Workspace, Box<Status>> {
+        self.unary("/nestlet.host.v1.WorkspacesService/GetWorkspace", reference)
             .await
     }
 
     pub(super) async fn release(
         &mut self,
-        reference: wire::WorkspaceRef,
-    ) -> Result<wire::WorkspaceStatus, Box<Status>> {
-        self.unary("/nestlet.host.v1.Workspaces/Release", reference)
-            .await
+        reference: wire::ReleaseWorkspaceRequest,
+    ) -> Result<wire::Workspace, Box<Status>> {
+        self.unary(
+            "/nestlet.host.v1.WorkspacesService/ReleaseWorkspace",
+            reference,
+        )
+        .await
     }
 
     pub(super) async fn attach(
         &mut self,
-        input: ReceiverStream<wire::AttachInput>,
-    ) -> Result<Streaming<wire::AttachEvent>, Box<Status>> {
+        input: ReceiverStream<wire::AttachWorkspaceRequest>,
+    ) -> Result<Streaming<wire::AttachWorkspaceResponse>, Box<Status>> {
         self.0
             .ready()
             .await
@@ -66,7 +72,7 @@ impl Client {
         self.0
             .streaming(
                 Request::new(input),
-                PathAndQuery::from_static("/nestlet.host.v1.Workspaces/Attach"),
+                PathAndQuery::from_static("/nestlet.host.v1.WorkspacesService/AttachWorkspace"),
                 ProstCodec::default(),
             )
             .await

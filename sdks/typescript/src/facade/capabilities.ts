@@ -2,20 +2,20 @@
 
 /** What the host reports it can do. */
 export interface HostCapabilities {
-  /** Machines can be booted from sealed system disks (OpenDisk, Start, Seal). */
+  /** Machines can be booted from sealed system disks (GetDisk, CreateMachine, SealMachine). */
   readonly systemDisks: boolean;
   /** Machines can be attached to an approved host bridge; see `bridges`. */
   readonly bridgeNetwork: boolean;
   /** Bridges the administrator approved. Empty when bridge networking is off. */
   readonly bridges: readonly string[];
-  /** A running machine's disk can be captured live, so Fork is available. */
+  /** A running machine's disk can be captured live, so ForkMachine is available. */
   readonly liveDiskCapture: boolean;
   /**
-   * A running machine's memory can be saved and restored, so Snapshot and Restore are
+   * A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
    * available. Implies live_disk_capture.
    */
   readonly memoryCheckpoint: boolean;
-  /** CreateVolume and mounts in Start are available. */
+  /** CreateVolume and mounts in CreateMachine are available. */
   readonly volumes: boolean;
   /** Largest single volume, in bytes. Zero when volumes are unavailable. */
   readonly maxVolumeBytes: bigint;
@@ -26,7 +26,7 @@ export interface HostCapabilities {
   /** Largest archive LoadImage accepts, in bytes. Zero when images are unavailable. */
   readonly maxArchiveBytes: bigint;
   /**
-   * Upper bound, in milliseconds, between the loss of a machine's owner (its `Own` stream
+   * Upper bound, in milliseconds, between the loss of a machine's owner (its `OwnMachine` stream
    * ending or the connection going silent) and the host starting to destroy the running or
    * stopped machine; it also bounds how long a new machine waits for its first owner.
    */
@@ -35,9 +35,9 @@ export interface HostCapabilities {
   readonly imagePull: boolean;
   /** Registries a pull may contact, as references name them. */
   readonly registries: readonly string[];
-  /** ReadFile and WriteFile are available. */
+  /** DownloadMachineFile and UploadMachineFile are available. */
   readonly files: boolean;
-  /** Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable. */
+  /** Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable. */
   readonly maxFileBytes: number;
   /** BuildImage is available. */
   readonly build: boolean;
@@ -45,7 +45,7 @@ export interface HostCapabilities {
   readonly buildNetworks: readonly string[];
   /** Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable. */
   readonly maxContextBytes: number;
-  /** CommitMachine is available (it needs the build VM). */
+  /** PublishMachineImage is available (it needs the build VM). */
   readonly commit: boolean;
   /** The bridge a network without a name selects; empty when none is configured. */
   readonly defaultBridge?: string;

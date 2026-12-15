@@ -22,8 +22,9 @@ use tonic::{
 };
 
 use super::host::{
-    FailureKind, LoopbackEndpoint, RenewResponse, StartRequest, WorkspaceRef, WorkspaceState,
-    WorkspaceStatus,
+    CreateWorkspaceRequest, FailureKind, GetWorkspaceRequest, LoopbackEndpoint,
+    ReleaseWorkspaceRequest, RenewWorkspaceRequest, RenewWorkspaceResponse, Workspace,
+    WorkspaceState,
 };
 
 const EXPIRED: &str = "58abb619-2c9b-4c0c-bd30-9b39a8b53423";
@@ -221,10 +222,10 @@ where
 }
 
 async fn start(channel: &Channel, id: &str, body: &str) {
-    let status: WorkspaceStatus = rpc(
+    let status: Workspace = rpc(
         channel,
-        "/nestlet.host.v1.Workspaces/Start",
-        StartRequest {
+        "/nestlet.host.v1.WorkspacesService/CreateWorkspace",
+        CreateWorkspaceRequest {
             workspace_id: id.into(),
             image_id: "fixture".into(),
             argv: vec!["/workload".into(), "serve-http".into()],
@@ -236,11 +237,11 @@ async fn start(channel: &Channel, id: &str, body: &str) {
     assert_eq!(status.state(), WorkspaceState::Starting);
 }
 
-async fn inspect(channel: &Channel, id: &str) -> WorkspaceStatus {
+async fn inspect(channel: &Channel, id: &str) -> Workspace {
     rpc(
         channel,
-        "/nestlet.host.v1.Workspaces/Inspect",
-        WorkspaceRef {
+        "/nestlet.host.v1.WorkspacesService/GetWorkspace",
+        GetWorkspaceRequest {
             workspace_id: id.into(),
         },
     )
@@ -248,10 +249,10 @@ async fn inspect(channel: &Channel, id: &str) -> WorkspaceStatus {
 }
 
 async fn renew(channel: &Channel, id: &str) {
-    let reply: RenewResponse = rpc(
+    let reply: RenewWorkspaceResponse = rpc(
         channel,
-        "/nestlet.host.v1.Workspaces/Renew",
-        WorkspaceRef {
+        "/nestlet.host.v1.WorkspacesService/RenewWorkspace",
+        RenewWorkspaceRequest {
             workspace_id: id.into(),
         },
     )
@@ -309,10 +310,10 @@ async fn http(channel: &Channel, id: &str, endpoint: &LoopbackEndpoint, body: &s
 }
 
 async fn release(channel: &Channel, id: &str) {
-    let status: WorkspaceStatus = rpc(
+    let status: Workspace = rpc(
         channel,
-        "/nestlet.host.v1.Workspaces/Release",
-        WorkspaceRef {
+        "/nestlet.host.v1.WorkspacesService/ReleaseWorkspace",
+        ReleaseWorkspaceRequest {
             workspace_id: id.into(),
         },
     )

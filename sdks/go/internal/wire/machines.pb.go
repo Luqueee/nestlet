@@ -25,104 +25,107 @@ var File_machines_proto protoreflect.FileDescriptor
 
 const file_machines_proto_rawDesc = "" +
 	"\n" +
-	"\x0emachines.proto\x12\x13nestlet.machines.v1\x1a\x14nestlet/method.proto\x1a\vbuild.proto\x1a\x12capabilities.proto\x1a\vfiles.proto\x1a\vimage.proto\x1a\rmachine.proto\x1a\x0esnapshot.proto\x1a\x11system_disk.proto\x1a\fvolume.proto2\xa71\n" +
-	"\bMachines\x12m\n" +
-	"\tNegotiate\x12%.nestlet.machines.v1.NegotiateRequest\x1a&.nestlet.machines.v1.NegotiateResponse\"\x11\x9a\xb5\x18\r\n" +
-	"\tnegotiatex\x01\x12\x85\x01\n" +
-	"\bOpenDisk\x12\x1c.nestlet.machines.v1.DiskRef\x1a\x19.nestlet.machines.v1.Disk\"@\x9a\xb5\x18<\n" +
+	"\x0emachines.proto\x12\x13nestlet.machines.v1\x1a\x14nestlet/method.proto\x1a\vbuild.proto\x1a\x12capabilities.proto\x1a\n" +
+	"exec.proto\x1a\vfiles.proto\x1a\vimage.proto\x1a\rmachine.proto\x1a\x0esnapshot.proto\x1a\x11system_disk.proto\x1a\fvolume.proto2\xd74\n" +
+	"\x0fMachinesService\x12\x91\x01\n" +
+	"\x15NegotiateCapabilities\x121.nestlet.machines.v1.NegotiateCapabilitiesRequest\x1a2.nestlet.machines.v1.NegotiateCapabilitiesResponse\"\x11\x9a\xb5\x18\r\n" +
+	"\tnegotiatex\x01\x12\x8b\x01\n" +
+	"\aGetDisk\x12#.nestlet.machines.v1.GetDiskRequest\x1a\x19.nestlet.machines.v1.Disk\"@\x9a\xb5\x18<\n" +
 	"\bopenDisk\x1a\fsystem_disks*\bopenDisk2\x12\n" +
-	"\x02id\x12\x04text\x1a\x06diskId:\x04\b\xc0\xa9\a\x12\xc5\x01\n" +
-	"\x05Start\x12!.nestlet.machines.v1.StartRequest\x1a\x1c.nestlet.machines.v1.Machine\"{\x9a\xb5\x18w\n" +
+	"\x02id\x12\x04text\x1a\x06diskId:\x04\b\xc0\xa9\a\x12\xd5\x01\n" +
+	"\rCreateMachine\x12).nestlet.machines.v1.CreateMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"{\x9a\xb5\x18w\n" +
 	"\x05start\x10\x01\x1a\fsystem_disks\"\x0eALREADY_EXISTS\"\x13FAILED_PRECONDITION\"\x10INVALID_ARGUMENT\"\x11DEADLINE_EXCEEDED:\x04\b\xa0\xfe\n" +
-	"Z\x0eMachineBuilder\x12d\n" +
-	"\aInspect\x12\x1f.nestlet.machines.v1.MachineRef\x1a\x1c.nestlet.machines.v1.Machine\"\x1a\x9a\xb5\x18\x16\n" +
+	"Z\x0eMachineBuilder\x12n\n" +
+	"\n" +
+	"GetMachine\x12&.nestlet.machines.v1.GetMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"\x1a\x9a\xb5\x18\x16\n" +
 	"\ainspectb\v\n" +
-	"\arefresh\x10\x01\x12\xaa\x01\n" +
-	"\x04Exec\x12 .nestlet.machines.v1.ExecRequest\x1a\x1f.nestlet.machines.v1.ExecResult\"_\x9a\xb5\x18[\n" +
+	"\arefresh\x10\x01\x12\xd6\x01\n" +
+	"\x12ExecMachineCommand\x12..nestlet.machines.v1.ExecMachineCommandRequest\x1a/.nestlet.machines.v1.ExecMachineCommandResponse\"_\x9a\xb5\x18[\n" +
 	"\x04exec2\x12\n" +
 	"\acommand\x12\acommand2\x1f\n" +
 	"\aoptions\x12\aoptions\"\vExecOptions:\x16\b\xc0\xcf$\x12\n" +
 	"timeout_ms\x18\xb0\xea\x01 \x01b\x06\n" +
-	"\x04exec\x12\x9a\x02\n" +
-	"\bReadFile\x12$.nestlet.machines.v1.ReadFileRequest\x1a\x1e.nestlet.machines.v1.FileChunk\"\xc5\x01\x9a\xb5\x18\xc0\x01\n" +
+	"\x04exec\x12\xc2\x02\n" +
+	"\x13DownloadMachineFile\x12/.nestlet.machines.v1.DownloadMachineFileRequest\x1a0.nestlet.machines.v1.DownloadMachineFileResponse\"\xc5\x01\x9a\xb5\x18\xc0\x01\n" +
 	"\n" +
 	"files.read\x1a\x05files\"\x11PERMISSION_DENIED\"\x12RESOURCE_EXHAUSTED\"\x10INVALID_ARGUMENT:\x04\b\xc0\xcf$jl\n" +
 	"\n" +
-	"files.read\x12\tbytes_out\x18\x01\"\x05files*\fmaxFileBytes:!Reads the whole file into memory.B\x0fFileReadOptionsR\breadFile0\x01\x12\xe3\x05\n" +
-	"\tWriteFile\x12#.nestlet.machines.v1.WriteFileChunk\x1a$.nestlet.machines.v1.WriteFileResult\"\x88\x05\x9a\xb5\x18\x83\x05\n" +
+	"files.read\x12\tbytes_out\x18\x01\"\x05files*\fmaxFileBytes:!Reads the whole file into memory.B\x0fFileReadOptionsR\breadFile0\x01\x12\xff\x05\n" +
+	"\x11UploadMachineFile\x12-.nestlet.machines.v1.UploadMachineFileRequest\x1a..nestlet.machines.v1.UploadMachineFileResponse\"\x88\x05\x9a\xb5\x18\x83\x05\n" +
 	"\vfiles.write\x1a\x05files\"\x11PERMISSION_DENIED\"\x10INVALID_ARGUMENT:\x04\b\xc0\xcf$j\xe7\x01\n" +
 	"\vfiles.write\x12\bbytes_in\x18\x01\"\x05files*\fmaxFileBytes2\x0efile-too-large:\x89\x01Creates the file or atomically replaces it; the parent directory must exist. A string is UTF-8. A link at the final component is refused.B\x10FileWriteOptionsR\twriteFilej\xd7\x02\n" +
 	"\ffiles.upload\x12\n" +
-	"local_file\x18\x01\"\x05files*\fmaxFileBytes2\x0efile-too-large:\xf6\x01Streams the local regular file `localPath` (never a link, directory or pipe) to `remotePath` like `write`. A file that changes size while it is sent aborts the upload and leaves nothing. The only operation that reads a caller-selected local path.B\x10FileWriteOptionsR\twriteFile(\x01\x12a\n" +
-	"\x04Stop\x12\x1f.nestlet.machines.v1.MachineRef\x1a\x1c.nestlet.machines.v1.Machine\"\x1a\x9a\xb5\x18\x16\n" +
+	"local_file\x18\x01\"\x05files*\fmaxFileBytes2\x0efile-too-large:\xf6\x01Streams the local regular file `localPath` (never a link, directory or pipe) to `remotePath` like `write`. A file that changes size while it is sent aborts the upload and leaves nothing. The only operation that reads a caller-selected local path.B\x10FileWriteOptionsR\twriteFile(\x01\x12p\n" +
+	"\vStopMachine\x12'.nestlet.machines.v1.StopMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"\x1a\x9a\xb5\x18\x16\n" +
 	"\x04stop:\x04\b\xe0\xd4\x03b\b\n" +
-	"\x04stop\x10\x01\x12\x96\x01\n" +
-	"\x04Seal\x12 .nestlet.machines.v1.SealRequest\x1a\x19.nestlet.machines.v1.Disk\"Q\x9a\xb5\x18M\n" +
+	"\x04stop\x10\x01\x12\xa7\x01\n" +
+	"\vSealMachine\x12'.nestlet.machines.v1.SealMachineRequest\x1a\x19.nestlet.machines.v1.Disk\"T\x9a\xb5\x18P\n" +
 	"\x04seal\x10\x01\x1a\fsystem_disks\"\x0eALREADY_EXISTS2\x0e\n" +
-	"\x06diskId\x12\x04text:\x04\b\xe0\xa7\x12b\x0f\n" +
-	"\x04seal\"\aInspect\x12e\n" +
-	"\x03Own\x12\x1f.nestlet.machines.v1.MachineRef\x1a\x1c.nestlet.machines.v1.Machine\"\x1d\x9a\xb5\x18\x19\n" +
-	"\x03own\"\tNOT_FOUND\"\aABORTED0\x01\x12n\n" +
-	"\aDestroy\x12\x1f.nestlet.machines.v1.MachineRef\x1a\x1c.nestlet.machines.v1.Machine\"$\x9a\xb5\x18 \n" +
+	"\x06diskId\x12\x04text:\x04\b\xe0\xa7\x12b\x12\n" +
+	"\x04seal\"\n" +
+	"GetMachine\x12s\n" +
+	"\n" +
+	"OwnMachine\x12&.nestlet.machines.v1.OwnMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"\x1d\x9a\xb5\x18\x19\n" +
+	"\x03own\"\tNOT_FOUND\"\aABORTED0\x01\x12~\n" +
+	"\rDeleteMachine\x12).nestlet.machines.v1.DeleteMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"$\x9a\xb5\x18 \n" +
 	"\adestroy\x10\x01:\x04\b\xe0\xd4\x03b\r\n" +
-	"\adestroy\x10\x01\x18\x01\x12\xd2\x01\n" +
-	"\aRestart\x12#.nestlet.machines.v1.RestartRequest\x1a\x1c.nestlet.machines.v1.Machine\"\x83\x01\x9a\xb5\x18\x7f\n" +
+	"\adestroy\x10\x01\x18\x01\x12\xe0\x01\n" +
+	"\x0eRestartMachine\x12*.nestlet.machines.v1.RestartMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"\x83\x01\x9a\xb5\x18\x7f\n" +
 	"\arestart\x10\x01\"\x0eALREADY_EXISTS\"\x13FAILED_PRECONDITION2$\n" +
 	"\aoptions\x12\aoptions\"\x0eRestartOptions(\x01:\x1a\b\xa0\xfe\n" +
 	"\x12\x10start_timeout_ms\x18\xb0\xea\x01b\v\n" +
-	"\arestart\x10\x01\x12\xf3\x01\n" +
-	"\x04Fork\x12 .nestlet.machines.v1.ForkRequest\x1a\x1c.nestlet.machines.v1.Machine\"\xaa\x01\x9a\xb5\x18\xa5\x01\n" +
+	"\arestart\x10\x01\x12\x81\x02\n" +
+	"\vForkMachine\x12'.nestlet.machines.v1.ForkMachineRequest\x1a\x1c.nestlet.machines.v1.Machine\"\xaa\x01\x9a\xb5\x18\xa5\x01\n" +
 	"\x04fork\x10\x01\x1a\x11live_disk_capture\"\x0eALREADY_EXISTS\"\x13FAILED_PRECONDITION\"\x10INVALID_ARGUMENT*\x04fork2\x11\n" +
 	"\x06source\x12\amachine2\x1f\n" +
-	"\aoptions\x12\aoptions\"\vForkOptions:\x04\b\x80\xb5\x18R\vfork resultr\x04fork\x12\xf6\x01\n" +
-	"\bSnapshot\x12$.nestlet.machines.v1.SnapshotRequest\x1a\x1d.nestlet.machines.v1.Snapshot\"\xa4\x01\x9a\xb5\x18\x9f\x01\n" +
+	"\aoptions\x12\aoptions\"\vForkOptions:\x04\b\x80\xb5\x18R\vfork resultr\x04fork\x12\x82\x02\n" +
+	"\x0eCreateSnapshot\x12*.nestlet.machines.v1.CreateSnapshotRequest\x1a\x1d.nestlet.machines.v1.Snapshot\"\xa4\x01\x9a\xb5\x18\x9f\x01\n" +
 	"\bsnapshot\x10\x01\x1a\x11memory_checkpoint\"\x0eALREADY_EXISTS*\bsnapshot2\x11\n" +
 	"\x06source\x12\amachine2\f\n" +
 	"\x04name\x12\x04text2#\n" +
 	"\aoptions\x12\aoptions\"\x0fSnapshotOptions:\x14\b\xe0\xa7\x12\x12\n" +
-	"timeout_ms\x18\xb0\xea\x01r\bsnapshot\x12\x8d\x01\n" +
-	"\fOpenSnapshot\x12 .nestlet.machines.v1.SnapshotRef\x1a\x1d.nestlet.machines.v1.Snapshot\"<\x9a\xb5\x188\n" +
+	"timeout_ms\x18\xb0\xea\x01r\bsnapshot\x12\x93\x01\n" +
+	"\vGetSnapshot\x12'.nestlet.machines.v1.GetSnapshotRequest\x1a\x1d.nestlet.machines.v1.Snapshot\"<\x9a\xb5\x188\n" +
 	"\fopenSnapshot*\fopenSnapshot2\x1a\n" +
-	"\bsnapshot\x12\bsnapshot\x1a\x04name\x12\x8d\x01\n" +
-	"\x0eRemoveSnapshot\x12 .nestlet.machines.v1.SnapshotRef\x1a\x1d.nestlet.machines.v1.Snapshot\":\x9a\xb5\x186\n" +
+	"\bsnapshot\x12\bsnapshot\x1a\x04name\x12\x97\x01\n" +
+	"\x0eDeleteSnapshot\x12*.nestlet.machines.v1.DeleteSnapshotRequest\x1a\x1d.nestlet.machines.v1.Snapshot\":\x9a\xb5\x186\n" +
 	"\x0eremoveSnapshot*\x0eremoveSnapshot2\x14\n" +
-	"\bsnapshot\x12\bsnapshot\x12\xe7\x01\n" +
-	"\aRestore\x12#.nestlet.machines.v1.RestoreRequest\x1a\".nestlet.machines.v1.RestoreResult\"\x92\x01\x9a\xb5\x18\x8d\x01\n" +
+	"\bsnapshot\x12\bsnapshot\x12\x81\x02\n" +
+	"\x0fRestoreSnapshot\x12+.nestlet.machines.v1.RestoreSnapshotRequest\x1a,.nestlet.machines.v1.RestoreSnapshotResponse\"\x92\x01\x9a\xb5\x18\x8d\x01\n" +
 	"\arestore\x10\x01\x1a\x11memory_checkpoint*\arestore2\x14\n" +
 	"\bsnapshot\x12\bsnapshot2\"\n" +
 	"\aoptions\x12\aoptions\"\x0eRestoreOptions:\x1a\b\xc0\xfc\x15\x12\x10start_timeout_ms\x18\xb0\xea\x01R\x0erestore result\x12\xd0\x01\n" +
 	"\fCreateVolume\x12(.nestlet.machines.v1.CreateVolumeRequest\x1a\x1b.nestlet.machines.v1.Volume\"y\x9a\xb5\x18u\n" +
 	"\fcreateVolume\x1a\avolumes\"\x0eALREADY_EXISTS\"\x12RESOURCE_EXHAUSTED*\fcreateVolume2\f\n" +
 	"\x04name\x12\x04text2\x16\n" +
-	"\tsizeBytes\x12\tbyte_size:\x04\b\xe0\xd4\x03\x12\x88\x01\n" +
-	"\n" +
-	"OpenVolume\x12\x1e.nestlet.machines.v1.VolumeRef\x1a\x1b.nestlet.machines.v1.Volume\"=\x9a\xb5\x189\n" +
+	"\tsizeBytes\x12\tbyte_size:\x04\b\xe0\xd4\x03\x12\x8e\x01\n" +
+	"\tGetVolume\x12%.nestlet.machines.v1.GetVolumeRequest\x1a\x1b.nestlet.machines.v1.Volume\"=\x9a\xb5\x189\n" +
 	"\n" +
 	"openVolume\x1a\avolumes*\n" +
 	"openVolume2\x16\n" +
-	"\x06volume\x12\x06volume\x1a\x04name\x12\xa3\x01\n" +
-	"\fRemoveVolume\x12\x1e.nestlet.machines.v1.VolumeRef\x1a\x1b.nestlet.machines.v1.Volume\"V\x9a\xb5\x18R\n" +
+	"\x06volume\x12\x06volume\x1a\x04name\x12\xad\x01\n" +
+	"\fDeleteVolume\x12(.nestlet.machines.v1.DeleteVolumeRequest\x1a\x1b.nestlet.machines.v1.Volume\"V\x9a\xb5\x18R\n" +
 	"\fremoveVolume\x1a\avolumes\"\x13FAILED_PRECONDITION*\fremoveVolume2\x10\n" +
-	"\x06volume\x12\x06volume:\x04\b\xe0\xd4\x03\x12\xea\x02\n" +
-	"\tLoadImage\x12\x1f.nestlet.machines.v1.ImageChunk\x1a\x1a.nestlet.machines.v1.Image\"\x9d\x02\x9a\xb5\x18\x98\x02\n" +
+	"\x06volume\x12\x06volume:\x04\b\xe0\xd4\x03\x12\xf0\x02\n" +
+	"\tLoadImage\x12%.nestlet.machines.v1.LoadImageRequest\x1a\x1a.nestlet.machines.v1.Image\"\x9d\x02\x9a\xb5\x18\x98\x02\n" +
 	"\vimages.load\x1a\x06images\"\x10INVALID_ARGUMENT:\x04\b\xc0\xeemj\xe8\x01\n" +
-	"\tloadImage\x12\farchive_file\"\x06images*\x0fmaxArchiveBytes:\x94\x01Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection.B\x10LoadImageOptionsH\x01R\tloadImage(\x01\x12\xc0\x02\n" +
-	"\tSaveImage\x12\x1d.nestlet.machines.v1.ImageRef\x1a\x1f.nestlet.machines.v1.ImageChunk\"\xf0\x01\x9a\xb5\x18\xeb\x01\n" +
+	"\tloadImage\x12\farchive_file\"\x06images*\x0fmaxArchiveBytes:\x94\x01Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection.B\x10LoadImageOptionsH\x01R\tloadImage(\x01\x12\xcf\x02\n" +
+	"\tSaveImage\x12%.nestlet.machines.v1.SaveImageRequest\x1a&.nestlet.machines.v1.SaveImageResponse\"\xf0\x01\x9a\xb5\x18\xeb\x01\n" +
 	"\vimages.save\x1a\x06images:\x04\b\xc0\xeemj\xcd\x01\n" +
 	"\tsaveImage\x12\bnew_file\"\x06images:\x92\x01Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file.B\fImageOptionsH\x01R\tsaveImage0\x01\x12\x8c\x01\n" +
 	"\n" +
 	"ListImages\x12&.nestlet.machines.v1.ListImagesRequest\x1a'.nestlet.machines.v1.ListImagesResponse\"-\x9a\xb5\x18)\n" +
 	"\vimages.list\x1a\x06images*\n" +
-	"listImagesJ\x06images\x12\x8b\x01\n" +
-	"\fInspectImage\x12\x1d.nestlet.machines.v1.ImageRef\x1a .nestlet.machines.v1.ImageDetail\":\x9a\xb5\x186\n" +
+	"listImagesJ\x06images\x12\x9f\x01\n" +
+	"\fInspectImage\x12(.nestlet.machines.v1.InspectImageRequest\x1a).nestlet.machines.v1.InspectImageResponse\":\x9a\xb5\x186\n" +
 	"\x0eimages.inspect\x1a\x06images*\finspectImage2\x0e\n" +
 	"\x05image\x12\x05image\x12\x93\x01\n" +
 	"\bTagImage\x12$.nestlet.machines.v1.TagImageRequest\x1a\x1a.nestlet.machines.v1.Image\"E\x9a\xb5\x18A\n" +
 	"\n" +
 	"images.tag\x1a\x06images*\btagImage2\x0e\n" +
 	"\x05image\x12\x05image2\v\n" +
-	"\x03tag\x12\x04text:\x04\b\xc0\xa9\a\x12\xab\x01\n" +
-	"\vRemoveImage\x12\x1d.nestlet.machines.v1.ImageRef\x1a(.nestlet.machines.v1.RemoveImageResponse\"S\x9a\xb5\x18O\n" +
+	"\x03tag\x12\x04text:\x04\b\xc0\xa9\a\x12\xb5\x01\n" +
+	"\vRemoveImage\x12'.nestlet.machines.v1.RemoveImageRequest\x1a(.nestlet.machines.v1.RemoveImageResponse\"S\x9a\xb5\x18O\n" +
 	"\rimages.remove\x1a\x06images\"\x13FAILED_PRECONDITION*\vremoveImage2\x0e\n" +
 	"\x05image\x12\x05image:\x04\b\xc0\xa9\a\x12\xba\x01\n" +
 	"\tPullImage\x12%.nestlet.machines.v1.PullImageRequest\x1a\x1a.nestlet.machines.v1.Image\"j\x9a\xb5\x18f\n" +
@@ -131,120 +134,128 @@ const file_machines_proto_rawDesc = "" +
 	"\treference\x12\x04text2&\n" +
 	"\aoptions\x12\aoptions\"\x10PullImageOptions(\x01:\x05\b\xa0\x96\x80\x01\x12\x8f\x01\n" +
 	"\vPruneImages\x12'.nestlet.machines.v1.PruneImagesRequest\x1a(.nestlet.machines.v1.PruneImagesResponse\"-\x9a\xb5\x18)\n" +
-	"\fimages.prune\x1a\x06images*\vpruneImages:\x04\b\xc0\xa9\a\x12\xf5\x02\n" +
+	"\fimages.prune\x1a\x06images*\vpruneImages:\x04\b\xc0\xa9\a\x12\x83\x03\n" +
 	"\n" +
-	"BuildImage\x12\x1f.nestlet.machines.v1.BuildChunk\x1a .nestlet.machines.v1.BuildResult\"\xa1\x02\x9a\xb5\x18\x9c\x02\n" +
+	"BuildImage\x12&.nestlet.machines.v1.BuildImageRequest\x1a'.nestlet.machines.v1.BuildImageResponse\"\xa1\x02\x9a\xb5\x18\x9c\x02\n" +
 	"\fimages.build\x1a\x05build\"\x13FAILED_PRECONDITION\"\x10INVALID_ARGUMENT\"\tNOT_FOUND\"\aABORTED\"\x11DEADLINE_EXCEEDED\"\tCANCELLED\"\x12RESOURCE_EXHAUSTED:\x17\b\x80\xdd\xdb\x01\x12\n" +
 	"timeout_ms\x18\xc0\xa9\a \x01j\x7f\n" +
 	"\vuploadBuild\x12\x05parts:[Sends the build header, then the context entries and file data; the build runs on the host.R\n" +
-	"buildImageX\x01(\x01\x12\xc8\x02\n" +
-	"\rCommitMachine\x12\".nestlet.machines.v1.CommitRequest\x1a\x1a.nestlet.machines.v1.Image\"\xf6\x01\x9a\xb5\x18\xf1\x01\n" +
+	"buildImageX\x01(\x01\x12\xdb\x02\n" +
+	"\x13PublishMachineImage\x12/.nestlet.machines.v1.PublishMachineImageRequest\x1a\x1a.nestlet.machines.v1.Image\"\xf6\x01\x9a\xb5\x18\xf1\x01\n" +
 	"\x06commit\x1a\x06commit\"\x13FAILED_PRECONDITION\"\x10INVALID_ARGUMENT\"\tNOT_FOUND\"\aABORTED\"\x11DEADLINE_EXCEEDED\"\x12RESOURCE_EXHAUSTED*\rcommitMachine2\x1a\n" +
 	"\amachine\x12\amachine\x1a\x06source2\v\n" +
 	"\x03tag\x12\x04text2\x1f\n" +
 	"\aoptions\x12\x06cancel\"\fImageOptions:\x04\b\xc0\xcf$B\x16unsupported-capabilityr\x06commitb\x06proto3"
 
 var file_machines_proto_goTypes = []any{
-	(*NegotiateRequest)(nil),    // 0: nestlet.machines.v1.NegotiateRequest
-	(*DiskRef)(nil),             // 1: nestlet.machines.v1.DiskRef
-	(*StartRequest)(nil),        // 2: nestlet.machines.v1.StartRequest
-	(*MachineRef)(nil),          // 3: nestlet.machines.v1.MachineRef
-	(*ExecRequest)(nil),         // 4: nestlet.machines.v1.ExecRequest
-	(*ReadFileRequest)(nil),     // 5: nestlet.machines.v1.ReadFileRequest
-	(*WriteFileChunk)(nil),      // 6: nestlet.machines.v1.WriteFileChunk
-	(*SealRequest)(nil),         // 7: nestlet.machines.v1.SealRequest
-	(*RestartRequest)(nil),      // 8: nestlet.machines.v1.RestartRequest
-	(*ForkRequest)(nil),         // 9: nestlet.machines.v1.ForkRequest
-	(*SnapshotRequest)(nil),     // 10: nestlet.machines.v1.SnapshotRequest
-	(*SnapshotRef)(nil),         // 11: nestlet.machines.v1.SnapshotRef
-	(*RestoreRequest)(nil),      // 12: nestlet.machines.v1.RestoreRequest
-	(*CreateVolumeRequest)(nil), // 13: nestlet.machines.v1.CreateVolumeRequest
-	(*VolumeRef)(nil),           // 14: nestlet.machines.v1.VolumeRef
-	(*ImageChunk)(nil),          // 15: nestlet.machines.v1.ImageChunk
-	(*ImageRef)(nil),            // 16: nestlet.machines.v1.ImageRef
-	(*ListImagesRequest)(nil),   // 17: nestlet.machines.v1.ListImagesRequest
-	(*TagImageRequest)(nil),     // 18: nestlet.machines.v1.TagImageRequest
-	(*PullImageRequest)(nil),    // 19: nestlet.machines.v1.PullImageRequest
-	(*PruneImagesRequest)(nil),  // 20: nestlet.machines.v1.PruneImagesRequest
-	(*BuildChunk)(nil),          // 21: nestlet.machines.v1.BuildChunk
-	(*CommitRequest)(nil),       // 22: nestlet.machines.v1.CommitRequest
-	(*NegotiateResponse)(nil),   // 23: nestlet.machines.v1.NegotiateResponse
-	(*Disk)(nil),                // 24: nestlet.machines.v1.Disk
-	(*Machine)(nil),             // 25: nestlet.machines.v1.Machine
-	(*ExecResult)(nil),          // 26: nestlet.machines.v1.ExecResult
-	(*FileChunk)(nil),           // 27: nestlet.machines.v1.FileChunk
-	(*WriteFileResult)(nil),     // 28: nestlet.machines.v1.WriteFileResult
-	(*Snapshot)(nil),            // 29: nestlet.machines.v1.Snapshot
-	(*RestoreResult)(nil),       // 30: nestlet.machines.v1.RestoreResult
-	(*Volume)(nil),              // 31: nestlet.machines.v1.Volume
-	(*Image)(nil),               // 32: nestlet.machines.v1.Image
-	(*ListImagesResponse)(nil),  // 33: nestlet.machines.v1.ListImagesResponse
-	(*ImageDetail)(nil),         // 34: nestlet.machines.v1.ImageDetail
-	(*RemoveImageResponse)(nil), // 35: nestlet.machines.v1.RemoveImageResponse
-	(*PruneImagesResponse)(nil), // 36: nestlet.machines.v1.PruneImagesResponse
-	(*BuildResult)(nil),         // 37: nestlet.machines.v1.BuildResult
+	(*NegotiateCapabilitiesRequest)(nil),  // 0: nestlet.machines.v1.NegotiateCapabilitiesRequest
+	(*GetDiskRequest)(nil),                // 1: nestlet.machines.v1.GetDiskRequest
+	(*CreateMachineRequest)(nil),          // 2: nestlet.machines.v1.CreateMachineRequest
+	(*GetMachineRequest)(nil),             // 3: nestlet.machines.v1.GetMachineRequest
+	(*ExecMachineCommandRequest)(nil),     // 4: nestlet.machines.v1.ExecMachineCommandRequest
+	(*DownloadMachineFileRequest)(nil),    // 5: nestlet.machines.v1.DownloadMachineFileRequest
+	(*UploadMachineFileRequest)(nil),      // 6: nestlet.machines.v1.UploadMachineFileRequest
+	(*StopMachineRequest)(nil),            // 7: nestlet.machines.v1.StopMachineRequest
+	(*SealMachineRequest)(nil),            // 8: nestlet.machines.v1.SealMachineRequest
+	(*OwnMachineRequest)(nil),             // 9: nestlet.machines.v1.OwnMachineRequest
+	(*DeleteMachineRequest)(nil),          // 10: nestlet.machines.v1.DeleteMachineRequest
+	(*RestartMachineRequest)(nil),         // 11: nestlet.machines.v1.RestartMachineRequest
+	(*ForkMachineRequest)(nil),            // 12: nestlet.machines.v1.ForkMachineRequest
+	(*CreateSnapshotRequest)(nil),         // 13: nestlet.machines.v1.CreateSnapshotRequest
+	(*GetSnapshotRequest)(nil),            // 14: nestlet.machines.v1.GetSnapshotRequest
+	(*DeleteSnapshotRequest)(nil),         // 15: nestlet.machines.v1.DeleteSnapshotRequest
+	(*RestoreSnapshotRequest)(nil),        // 16: nestlet.machines.v1.RestoreSnapshotRequest
+	(*CreateVolumeRequest)(nil),           // 17: nestlet.machines.v1.CreateVolumeRequest
+	(*GetVolumeRequest)(nil),              // 18: nestlet.machines.v1.GetVolumeRequest
+	(*DeleteVolumeRequest)(nil),           // 19: nestlet.machines.v1.DeleteVolumeRequest
+	(*LoadImageRequest)(nil),              // 20: nestlet.machines.v1.LoadImageRequest
+	(*SaveImageRequest)(nil),              // 21: nestlet.machines.v1.SaveImageRequest
+	(*ListImagesRequest)(nil),             // 22: nestlet.machines.v1.ListImagesRequest
+	(*InspectImageRequest)(nil),           // 23: nestlet.machines.v1.InspectImageRequest
+	(*TagImageRequest)(nil),               // 24: nestlet.machines.v1.TagImageRequest
+	(*RemoveImageRequest)(nil),            // 25: nestlet.machines.v1.RemoveImageRequest
+	(*PullImageRequest)(nil),              // 26: nestlet.machines.v1.PullImageRequest
+	(*PruneImagesRequest)(nil),            // 27: nestlet.machines.v1.PruneImagesRequest
+	(*BuildImageRequest)(nil),             // 28: nestlet.machines.v1.BuildImageRequest
+	(*PublishMachineImageRequest)(nil),    // 29: nestlet.machines.v1.PublishMachineImageRequest
+	(*NegotiateCapabilitiesResponse)(nil), // 30: nestlet.machines.v1.NegotiateCapabilitiesResponse
+	(*Disk)(nil),                          // 31: nestlet.machines.v1.Disk
+	(*Machine)(nil),                       // 32: nestlet.machines.v1.Machine
+	(*ExecMachineCommandResponse)(nil),    // 33: nestlet.machines.v1.ExecMachineCommandResponse
+	(*DownloadMachineFileResponse)(nil),   // 34: nestlet.machines.v1.DownloadMachineFileResponse
+	(*UploadMachineFileResponse)(nil),     // 35: nestlet.machines.v1.UploadMachineFileResponse
+	(*Snapshot)(nil),                      // 36: nestlet.machines.v1.Snapshot
+	(*RestoreSnapshotResponse)(nil),       // 37: nestlet.machines.v1.RestoreSnapshotResponse
+	(*Volume)(nil),                        // 38: nestlet.machines.v1.Volume
+	(*Image)(nil),                         // 39: nestlet.machines.v1.Image
+	(*SaveImageResponse)(nil),             // 40: nestlet.machines.v1.SaveImageResponse
+	(*ListImagesResponse)(nil),            // 41: nestlet.machines.v1.ListImagesResponse
+	(*InspectImageResponse)(nil),          // 42: nestlet.machines.v1.InspectImageResponse
+	(*RemoveImageResponse)(nil),           // 43: nestlet.machines.v1.RemoveImageResponse
+	(*PruneImagesResponse)(nil),           // 44: nestlet.machines.v1.PruneImagesResponse
+	(*BuildImageResponse)(nil),            // 45: nestlet.machines.v1.BuildImageResponse
 }
 var file_machines_proto_depIdxs = []int32{
-	0,  // 0: nestlet.machines.v1.Machines.Negotiate:input_type -> nestlet.machines.v1.NegotiateRequest
-	1,  // 1: nestlet.machines.v1.Machines.OpenDisk:input_type -> nestlet.machines.v1.DiskRef
-	2,  // 2: nestlet.machines.v1.Machines.Start:input_type -> nestlet.machines.v1.StartRequest
-	3,  // 3: nestlet.machines.v1.Machines.Inspect:input_type -> nestlet.machines.v1.MachineRef
-	4,  // 4: nestlet.machines.v1.Machines.Exec:input_type -> nestlet.machines.v1.ExecRequest
-	5,  // 5: nestlet.machines.v1.Machines.ReadFile:input_type -> nestlet.machines.v1.ReadFileRequest
-	6,  // 6: nestlet.machines.v1.Machines.WriteFile:input_type -> nestlet.machines.v1.WriteFileChunk
-	3,  // 7: nestlet.machines.v1.Machines.Stop:input_type -> nestlet.machines.v1.MachineRef
-	7,  // 8: nestlet.machines.v1.Machines.Seal:input_type -> nestlet.machines.v1.SealRequest
-	3,  // 9: nestlet.machines.v1.Machines.Own:input_type -> nestlet.machines.v1.MachineRef
-	3,  // 10: nestlet.machines.v1.Machines.Destroy:input_type -> nestlet.machines.v1.MachineRef
-	8,  // 11: nestlet.machines.v1.Machines.Restart:input_type -> nestlet.machines.v1.RestartRequest
-	9,  // 12: nestlet.machines.v1.Machines.Fork:input_type -> nestlet.machines.v1.ForkRequest
-	10, // 13: nestlet.machines.v1.Machines.Snapshot:input_type -> nestlet.machines.v1.SnapshotRequest
-	11, // 14: nestlet.machines.v1.Machines.OpenSnapshot:input_type -> nestlet.machines.v1.SnapshotRef
-	11, // 15: nestlet.machines.v1.Machines.RemoveSnapshot:input_type -> nestlet.machines.v1.SnapshotRef
-	12, // 16: nestlet.machines.v1.Machines.Restore:input_type -> nestlet.machines.v1.RestoreRequest
-	13, // 17: nestlet.machines.v1.Machines.CreateVolume:input_type -> nestlet.machines.v1.CreateVolumeRequest
-	14, // 18: nestlet.machines.v1.Machines.OpenVolume:input_type -> nestlet.machines.v1.VolumeRef
-	14, // 19: nestlet.machines.v1.Machines.RemoveVolume:input_type -> nestlet.machines.v1.VolumeRef
-	15, // 20: nestlet.machines.v1.Machines.LoadImage:input_type -> nestlet.machines.v1.ImageChunk
-	16, // 21: nestlet.machines.v1.Machines.SaveImage:input_type -> nestlet.machines.v1.ImageRef
-	17, // 22: nestlet.machines.v1.Machines.ListImages:input_type -> nestlet.machines.v1.ListImagesRequest
-	16, // 23: nestlet.machines.v1.Machines.InspectImage:input_type -> nestlet.machines.v1.ImageRef
-	18, // 24: nestlet.machines.v1.Machines.TagImage:input_type -> nestlet.machines.v1.TagImageRequest
-	16, // 25: nestlet.machines.v1.Machines.RemoveImage:input_type -> nestlet.machines.v1.ImageRef
-	19, // 26: nestlet.machines.v1.Machines.PullImage:input_type -> nestlet.machines.v1.PullImageRequest
-	20, // 27: nestlet.machines.v1.Machines.PruneImages:input_type -> nestlet.machines.v1.PruneImagesRequest
-	21, // 28: nestlet.machines.v1.Machines.BuildImage:input_type -> nestlet.machines.v1.BuildChunk
-	22, // 29: nestlet.machines.v1.Machines.CommitMachine:input_type -> nestlet.machines.v1.CommitRequest
-	23, // 30: nestlet.machines.v1.Machines.Negotiate:output_type -> nestlet.machines.v1.NegotiateResponse
-	24, // 31: nestlet.machines.v1.Machines.OpenDisk:output_type -> nestlet.machines.v1.Disk
-	25, // 32: nestlet.machines.v1.Machines.Start:output_type -> nestlet.machines.v1.Machine
-	25, // 33: nestlet.machines.v1.Machines.Inspect:output_type -> nestlet.machines.v1.Machine
-	26, // 34: nestlet.machines.v1.Machines.Exec:output_type -> nestlet.machines.v1.ExecResult
-	27, // 35: nestlet.machines.v1.Machines.ReadFile:output_type -> nestlet.machines.v1.FileChunk
-	28, // 36: nestlet.machines.v1.Machines.WriteFile:output_type -> nestlet.machines.v1.WriteFileResult
-	25, // 37: nestlet.machines.v1.Machines.Stop:output_type -> nestlet.machines.v1.Machine
-	24, // 38: nestlet.machines.v1.Machines.Seal:output_type -> nestlet.machines.v1.Disk
-	25, // 39: nestlet.machines.v1.Machines.Own:output_type -> nestlet.machines.v1.Machine
-	25, // 40: nestlet.machines.v1.Machines.Destroy:output_type -> nestlet.machines.v1.Machine
-	25, // 41: nestlet.machines.v1.Machines.Restart:output_type -> nestlet.machines.v1.Machine
-	25, // 42: nestlet.machines.v1.Machines.Fork:output_type -> nestlet.machines.v1.Machine
-	29, // 43: nestlet.machines.v1.Machines.Snapshot:output_type -> nestlet.machines.v1.Snapshot
-	29, // 44: nestlet.machines.v1.Machines.OpenSnapshot:output_type -> nestlet.machines.v1.Snapshot
-	29, // 45: nestlet.machines.v1.Machines.RemoveSnapshot:output_type -> nestlet.machines.v1.Snapshot
-	30, // 46: nestlet.machines.v1.Machines.Restore:output_type -> nestlet.machines.v1.RestoreResult
-	31, // 47: nestlet.machines.v1.Machines.CreateVolume:output_type -> nestlet.machines.v1.Volume
-	31, // 48: nestlet.machines.v1.Machines.OpenVolume:output_type -> nestlet.machines.v1.Volume
-	31, // 49: nestlet.machines.v1.Machines.RemoveVolume:output_type -> nestlet.machines.v1.Volume
-	32, // 50: nestlet.machines.v1.Machines.LoadImage:output_type -> nestlet.machines.v1.Image
-	15, // 51: nestlet.machines.v1.Machines.SaveImage:output_type -> nestlet.machines.v1.ImageChunk
-	33, // 52: nestlet.machines.v1.Machines.ListImages:output_type -> nestlet.machines.v1.ListImagesResponse
-	34, // 53: nestlet.machines.v1.Machines.InspectImage:output_type -> nestlet.machines.v1.ImageDetail
-	32, // 54: nestlet.machines.v1.Machines.TagImage:output_type -> nestlet.machines.v1.Image
-	35, // 55: nestlet.machines.v1.Machines.RemoveImage:output_type -> nestlet.machines.v1.RemoveImageResponse
-	32, // 56: nestlet.machines.v1.Machines.PullImage:output_type -> nestlet.machines.v1.Image
-	36, // 57: nestlet.machines.v1.Machines.PruneImages:output_type -> nestlet.machines.v1.PruneImagesResponse
-	37, // 58: nestlet.machines.v1.Machines.BuildImage:output_type -> nestlet.machines.v1.BuildResult
-	32, // 59: nestlet.machines.v1.Machines.CommitMachine:output_type -> nestlet.machines.v1.Image
+	0,  // 0: nestlet.machines.v1.MachinesService.NegotiateCapabilities:input_type -> nestlet.machines.v1.NegotiateCapabilitiesRequest
+	1,  // 1: nestlet.machines.v1.MachinesService.GetDisk:input_type -> nestlet.machines.v1.GetDiskRequest
+	2,  // 2: nestlet.machines.v1.MachinesService.CreateMachine:input_type -> nestlet.machines.v1.CreateMachineRequest
+	3,  // 3: nestlet.machines.v1.MachinesService.GetMachine:input_type -> nestlet.machines.v1.GetMachineRequest
+	4,  // 4: nestlet.machines.v1.MachinesService.ExecMachineCommand:input_type -> nestlet.machines.v1.ExecMachineCommandRequest
+	5,  // 5: nestlet.machines.v1.MachinesService.DownloadMachineFile:input_type -> nestlet.machines.v1.DownloadMachineFileRequest
+	6,  // 6: nestlet.machines.v1.MachinesService.UploadMachineFile:input_type -> nestlet.machines.v1.UploadMachineFileRequest
+	7,  // 7: nestlet.machines.v1.MachinesService.StopMachine:input_type -> nestlet.machines.v1.StopMachineRequest
+	8,  // 8: nestlet.machines.v1.MachinesService.SealMachine:input_type -> nestlet.machines.v1.SealMachineRequest
+	9,  // 9: nestlet.machines.v1.MachinesService.OwnMachine:input_type -> nestlet.machines.v1.OwnMachineRequest
+	10, // 10: nestlet.machines.v1.MachinesService.DeleteMachine:input_type -> nestlet.machines.v1.DeleteMachineRequest
+	11, // 11: nestlet.machines.v1.MachinesService.RestartMachine:input_type -> nestlet.machines.v1.RestartMachineRequest
+	12, // 12: nestlet.machines.v1.MachinesService.ForkMachine:input_type -> nestlet.machines.v1.ForkMachineRequest
+	13, // 13: nestlet.machines.v1.MachinesService.CreateSnapshot:input_type -> nestlet.machines.v1.CreateSnapshotRequest
+	14, // 14: nestlet.machines.v1.MachinesService.GetSnapshot:input_type -> nestlet.machines.v1.GetSnapshotRequest
+	15, // 15: nestlet.machines.v1.MachinesService.DeleteSnapshot:input_type -> nestlet.machines.v1.DeleteSnapshotRequest
+	16, // 16: nestlet.machines.v1.MachinesService.RestoreSnapshot:input_type -> nestlet.machines.v1.RestoreSnapshotRequest
+	17, // 17: nestlet.machines.v1.MachinesService.CreateVolume:input_type -> nestlet.machines.v1.CreateVolumeRequest
+	18, // 18: nestlet.machines.v1.MachinesService.GetVolume:input_type -> nestlet.machines.v1.GetVolumeRequest
+	19, // 19: nestlet.machines.v1.MachinesService.DeleteVolume:input_type -> nestlet.machines.v1.DeleteVolumeRequest
+	20, // 20: nestlet.machines.v1.MachinesService.LoadImage:input_type -> nestlet.machines.v1.LoadImageRequest
+	21, // 21: nestlet.machines.v1.MachinesService.SaveImage:input_type -> nestlet.machines.v1.SaveImageRequest
+	22, // 22: nestlet.machines.v1.MachinesService.ListImages:input_type -> nestlet.machines.v1.ListImagesRequest
+	23, // 23: nestlet.machines.v1.MachinesService.InspectImage:input_type -> nestlet.machines.v1.InspectImageRequest
+	24, // 24: nestlet.machines.v1.MachinesService.TagImage:input_type -> nestlet.machines.v1.TagImageRequest
+	25, // 25: nestlet.machines.v1.MachinesService.RemoveImage:input_type -> nestlet.machines.v1.RemoveImageRequest
+	26, // 26: nestlet.machines.v1.MachinesService.PullImage:input_type -> nestlet.machines.v1.PullImageRequest
+	27, // 27: nestlet.machines.v1.MachinesService.PruneImages:input_type -> nestlet.machines.v1.PruneImagesRequest
+	28, // 28: nestlet.machines.v1.MachinesService.BuildImage:input_type -> nestlet.machines.v1.BuildImageRequest
+	29, // 29: nestlet.machines.v1.MachinesService.PublishMachineImage:input_type -> nestlet.machines.v1.PublishMachineImageRequest
+	30, // 30: nestlet.machines.v1.MachinesService.NegotiateCapabilities:output_type -> nestlet.machines.v1.NegotiateCapabilitiesResponse
+	31, // 31: nestlet.machines.v1.MachinesService.GetDisk:output_type -> nestlet.machines.v1.Disk
+	32, // 32: nestlet.machines.v1.MachinesService.CreateMachine:output_type -> nestlet.machines.v1.Machine
+	32, // 33: nestlet.machines.v1.MachinesService.GetMachine:output_type -> nestlet.machines.v1.Machine
+	33, // 34: nestlet.machines.v1.MachinesService.ExecMachineCommand:output_type -> nestlet.machines.v1.ExecMachineCommandResponse
+	34, // 35: nestlet.machines.v1.MachinesService.DownloadMachineFile:output_type -> nestlet.machines.v1.DownloadMachineFileResponse
+	35, // 36: nestlet.machines.v1.MachinesService.UploadMachineFile:output_type -> nestlet.machines.v1.UploadMachineFileResponse
+	32, // 37: nestlet.machines.v1.MachinesService.StopMachine:output_type -> nestlet.machines.v1.Machine
+	31, // 38: nestlet.machines.v1.MachinesService.SealMachine:output_type -> nestlet.machines.v1.Disk
+	32, // 39: nestlet.machines.v1.MachinesService.OwnMachine:output_type -> nestlet.machines.v1.Machine
+	32, // 40: nestlet.machines.v1.MachinesService.DeleteMachine:output_type -> nestlet.machines.v1.Machine
+	32, // 41: nestlet.machines.v1.MachinesService.RestartMachine:output_type -> nestlet.machines.v1.Machine
+	32, // 42: nestlet.machines.v1.MachinesService.ForkMachine:output_type -> nestlet.machines.v1.Machine
+	36, // 43: nestlet.machines.v1.MachinesService.CreateSnapshot:output_type -> nestlet.machines.v1.Snapshot
+	36, // 44: nestlet.machines.v1.MachinesService.GetSnapshot:output_type -> nestlet.machines.v1.Snapshot
+	36, // 45: nestlet.machines.v1.MachinesService.DeleteSnapshot:output_type -> nestlet.machines.v1.Snapshot
+	37, // 46: nestlet.machines.v1.MachinesService.RestoreSnapshot:output_type -> nestlet.machines.v1.RestoreSnapshotResponse
+	38, // 47: nestlet.machines.v1.MachinesService.CreateVolume:output_type -> nestlet.machines.v1.Volume
+	38, // 48: nestlet.machines.v1.MachinesService.GetVolume:output_type -> nestlet.machines.v1.Volume
+	38, // 49: nestlet.machines.v1.MachinesService.DeleteVolume:output_type -> nestlet.machines.v1.Volume
+	39, // 50: nestlet.machines.v1.MachinesService.LoadImage:output_type -> nestlet.machines.v1.Image
+	40, // 51: nestlet.machines.v1.MachinesService.SaveImage:output_type -> nestlet.machines.v1.SaveImageResponse
+	41, // 52: nestlet.machines.v1.MachinesService.ListImages:output_type -> nestlet.machines.v1.ListImagesResponse
+	42, // 53: nestlet.machines.v1.MachinesService.InspectImage:output_type -> nestlet.machines.v1.InspectImageResponse
+	39, // 54: nestlet.machines.v1.MachinesService.TagImage:output_type -> nestlet.machines.v1.Image
+	43, // 55: nestlet.machines.v1.MachinesService.RemoveImage:output_type -> nestlet.machines.v1.RemoveImageResponse
+	39, // 56: nestlet.machines.v1.MachinesService.PullImage:output_type -> nestlet.machines.v1.Image
+	44, // 57: nestlet.machines.v1.MachinesService.PruneImages:output_type -> nestlet.machines.v1.PruneImagesResponse
+	45, // 58: nestlet.machines.v1.MachinesService.BuildImage:output_type -> nestlet.machines.v1.BuildImageResponse
+	39, // 59: nestlet.machines.v1.MachinesService.PublishMachineImage:output_type -> nestlet.machines.v1.Image
 	30, // [30:60] is the sub-list for method output_type
 	0,  // [0:30] is the sub-list for method input_type
 	0,  // [0:0] is the sub-list for extension type_name
@@ -259,6 +270,7 @@ func file_machines_proto_init() {
 	}
 	file_build_proto_init()
 	file_capabilities_proto_init()
+	file_exec_proto_init()
 	file_files_proto_init()
 	file_image_proto_init()
 	file_machine_proto_init()

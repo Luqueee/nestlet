@@ -32,35 +32,32 @@ Pinned 2.4.1 (Go binary, `go install` or the release asset). Starting classifica
 Exceptions are written next to the rule in `api-linter.yaml`, each with a reason. An unexplained disable fails review by a check that rejects config entries without a reason.
 
 ### Resource naming: standard methods plus custom methods
-Resources: Machine, Volume, Snapshot, Image (and Workspace in `workspaces.proto`). Standard methods map to today's calls; actions become AIP-136 custom methods named `VerbNoun`, with `VerbNounRequest` and `VerbNounResponse` messages. The SDK keeps its public names because the generator takes them from the `operation` annotation, not from the RPC name. Proposed mapping (names to be confirmed in review; `Machines` service):
+Resources: Machine, Volume, Snapshot, Image (and Workspace in `workspaces.proto`). Standard methods map to today's calls; actions become AIP-136 custom methods named `VerbNoun`, with a request `VerbNounRequest` of its own and a response `VerbNounResponse` or the resource itself when the call returns it. The services are `MachinesService` and `WorkspacesService` (`SERVICE_SUFFIX`). The SDK keeps its public names because the generator takes them from the `operation` annotation, not from the RPC name. Applied mapping (`MachinesService`):
 
-| Today | Proposed | Kind |
+| Before | After | Kind |
 |---|---|---|
 | `Start` | `CreateMachine` | standard create |
 | `Inspect` | `GetMachine` | standard get |
 | `Destroy` | `DeleteMachine` | standard delete |
-| `Stop`, `Restart`, `Renew` | `StopMachine`, `RestartMachine`, `RenewMachine` | custom |
-| `Exec` | `ExecMachine` | custom |
-| `Fork` | `ForkMachine` | custom |
-| `Seal` | `SealMachine` | custom |
-| `CommitMachine` | `CommitMachine` | custom (already conforms) |
-| `ReadFile`, `WriteFile` | `ReadMachineFile`, `WriteMachineFile` | custom (streaming) |
+| `Stop`, `Restart` | `StopMachine`, `RestartMachine` | custom |
+| `Exec` | `ExecMachineCommand` | custom (the noun is the command it runs) |
+| `Fork`, `Seal`, `Own` | `ForkMachine`, `SealMachine`, `OwnMachine` | custom |
+| `CommitMachine` | `PublishMachineImage` | custom (AIP-162 reserves `Commit` for revisions of a resource, with `name` and the resource as response) |
+| `ReadFile`, `WriteFile` | `DownloadMachineFile`, `UploadMachineFile` | custom, streaming (`Read` is an AIP-131 synonym of `Get`) |
 | `OpenDisk` | `GetDisk` | standard get |
 | `Snapshot` | `CreateSnapshot` | standard create |
-| `OpenSnapshot` | `GetSnapshot` | standard get |
-| `RemoveSnapshot` | `DeleteSnapshot` | standard delete |
-| `Restore` | `RestoreSnapshot` | custom |
+| `OpenSnapshot`, `RemoveSnapshot` | `GetSnapshot`, `DeleteSnapshot` | standard get, delete |
+| `Restore` | `RestoreSnapshot` | custom (its response is a report, not the machine) |
+| `OpenVolume`, `RemoveVolume` | `GetVolume`, `DeleteVolume` | standard get, delete |
 | `CreateVolume` | `CreateVolume` | standard create |
-| `OpenVolume` | `GetVolume` | standard get |
-| `RemoveVolume` | `DeleteVolume` | standard delete |
 | `ListImages` | `ListImages` | standard list |
-| `InspectImage` | `GetImage` | standard get |
-| `RemoveImage` | `DeleteImage` | standard delete |
-| `PullImage`, `LoadImage`, `BuildImage` | `PullImage`, `LoadImage`, `BuildImage` | custom (create from a source) |
-| `SaveImage`, `TagImage`, `PruneImages` | `SaveImage`, `TagImage`, `PruneImages` | custom |
-| `Negotiate` | `Negotiate` | custom, not tied to a resource |
+| `InspectImage` | `InspectImage` | custom: it returns the image with its layers and config, not the `Image` resource, which AIP-131 requires of a `Get` |
+| `RemoveImage` | `RemoveImage` | custom: its report says whether the content went with the tag, so it is neither `Empty` nor the image that AIP-135 requires of a `Delete` |
+| `PullImage`, `LoadImage`, `BuildImage`, `SaveImage`, `TagImage`, `PruneImages` | unchanged | custom |
+| `Negotiate` | `NegotiateCapabilities` | custom, not tied to a resource (`VerbNoun`) |
 
-Workspace service: `Start`, `Inspect`, `Renew`, `Release`, `Attach`, `List` follow the same rules (`CreateWorkspace`, `GetWorkspace`, `RenewWorkspace`, `ReleaseWorkspace`, `AttachWorkspace`, `ListWorkspaces`).
+Workspace service: `Start`, `Inspect`, `Renew`, `Release`, `Attach`, `List` become `CreateWorkspace`, `GetWorkspace`, `RenewWorkspace`, `ReleaseWorkspace`, `AttachWorkspace`, `ListWorkspaces`; its `WorkspaceStatus` message becomes `Workspace`.
+Requests are never shared between methods (`RPC_REQUEST_RESPONSE_UNIQUE`): `MachineRef`, `SnapshotRef`, `VolumeRef`, `ImageRef` and `WorkspaceRef` split into one request per method, with the same fields and numbers. A standard method returns the resource itself, so `buf` keeps `RPC_REQUEST_RESPONSE_UNIQUE` and `RPC_RESPONSE_STANDARD_NAME` off for the two service files, and `api-linter` keeps the request-shape rules of AIP-131, 133 and 135 (resource names, `parent`) and the resource annotations off, each with its reason, because the ids stay flat. `buf breaking` adds `SERVICE_NO_DELETE` and `RPC_NO_DELETE`: `WIRE_JSON` does not see a renamed gRPC path.
 Alternatives considered: keep the current verbs and disable the naming rules (rejected: every new method would need its own naming decision and the linter would stop protecting names); reduce actions to `Update` with a field mask (rejected: `Seal` and `Restore` power off a machine or publish a disk, which an `Update` would hide). A message-level rename is a wire break; pre-1.0 and `buf breaking` acknowledged for that one commit.
 
 ### Wire-affecting decisions are changes of their own

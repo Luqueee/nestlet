@@ -17,7 +17,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::super::host::{ListRequest, ListResponse, WorkspaceState};
+use super::super::host::{ListWorkspacesRequest, ListWorkspacesResponse, WorkspaceState};
 use super::{POLL, WAIT, channel, inspect, launch, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
@@ -412,10 +412,10 @@ async fn real_qemu_native_cli() {
         .await
         .expect("networked guest did not connect")
         .unwrap();
-    let inventory: ListResponse = rpc(
+    let inventory: ListWorkspacesResponse = rpc(
         &observer,
-        "/nestlet.host.v1.Workspaces/List",
-        ListRequest {},
+        "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
+        ListWorkspacesRequest {},
     )
     .await;
     assert_eq!(inventory.workspaces.len(), 1);

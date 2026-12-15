@@ -3,24 +3,24 @@ syntax = "proto3";
 package nestlet.host.v1;
 
 // Host-side workspace ownership; not the guest control protocol.
-service Workspaces {
+service WorkspacesService {
   // Accepts an acquisition or returns the status of an equivalent prior start.
-  rpc Start(StartRequest) returns (WorkspaceStatus);
+  rpc CreateWorkspace(CreateWorkspaceRequest) returns (Workspace);
   // Returns the current status of a workspace.
-  rpc Inspect(WorkspaceRef) returns (WorkspaceStatus);
+  rpc GetWorkspace(GetWorkspaceRequest) returns (Workspace);
   // Renews the lease of a workspace and reports how much of it remains.
-  rpc Renew(WorkspaceRef) returns (RenewResponse);
+  rpc RenewWorkspace(RenewWorkspaceRequest) returns (RenewWorkspaceResponse);
   // Returns the current status; only RELEASED confirms cleanup.
-  rpc Release(WorkspaceRef) returns (WorkspaceStatus);
+  rpc ReleaseWorkspace(ReleaseWorkspaceRequest) returns (Workspace);
   // Runs a workload attached to the caller: its input, output and exit status travel over one call.
   // The first input message must be `start`.
-  rpc Attach(stream AttachInput) returns (stream AttachEvent);
+  rpc AttachWorkspace(stream AttachWorkspaceRequest) returns (stream AttachWorkspaceResponse);
   // Lists the workspaces the host knows, with their state.
-  rpc List(ListRequest) returns (ListResponse);
+  rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
 }
 
 // Acquires a workspace that runs an image workload with one loopback TCP forward.
-message StartRequest {
+message CreateWorkspaceRequest {
   // Caller-generated UUID, unique within this host session.
   string workspace_id = 1;
   // ID from the host's configured catalog of local OCI layouts.
@@ -60,7 +60,7 @@ message AttachStart {
 }
 
 // One message from the caller during an attach call.
-message AttachInput {
+message AttachWorkspaceRequest {
   oneof input {
     // Must be the first message of the call and appear only there.
     AttachStart start = 1;
@@ -74,7 +74,7 @@ message AttachInput {
 }
 
 // One message from the host during an attach call.
-message AttachEvent {
+message AttachWorkspaceResponse {
   oneof event {
     // The workload was started; sent once, before any output.
     WorkspaceRef started = 1;
@@ -90,7 +90,7 @@ message AttachEvent {
 }
 
 // Lists workspaces; it has no fields.
-message ListRequest {}
+message ListWorkspacesRequest {}
 
 // A workspace in a listing.
 message WorkspaceSummary {
@@ -103,7 +103,7 @@ message WorkspaceSummary {
 }
 
 // The workspaces the host knows.
-message ListResponse {
+message ListWorkspacesResponse {
   // One entry per workspace.
   repeated WorkspaceSummary workspaces = 1;
 }
@@ -113,9 +113,24 @@ message WorkspaceRef {
   // ID of the workspace, as given when it was started.
   string workspace_id = 1;
 }
+// Selects the workspace GetWorkspace returns.
+message GetWorkspaceRequest {
+  // ID of the workspace, as given when it was started.
+  string workspace_id = 1;
+}
+// Selects the workspace RenewWorkspace renews.
+message RenewWorkspaceRequest {
+  // ID of the workspace, as given when it was started.
+  string workspace_id = 1;
+}
+// Selects the workspace ReleaseWorkspace releases.
+message ReleaseWorkspaceRequest {
+  // ID of the workspace, as given when it was started.
+  string workspace_id = 1;
+}
 
 // The lease of a workspace after a renewal.
-message RenewResponse {
+message RenewWorkspaceResponse {
   // Remaining duration when the host generated the response; not a timestamp.
   uint32 lease_remaining_ms = 1;
 }
@@ -147,7 +162,7 @@ message Failure {
 }
 
 // The current status of a workspace.
-message WorkspaceStatus {
+message Workspace {
   // ID of the workspace.
   string workspace_id = 1;
   // Lifecycle state of the workspace.

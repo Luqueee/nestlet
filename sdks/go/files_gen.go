@@ -12,7 +12,7 @@ type FileWriteResult struct {
 	SizeBytes uint64 `json:"sizeBytes"`
 }
 
-func fileWriteResultFromWire(v *wire.WriteFileResult) (*FileWriteResult, error) {
+func fileWriteResultFromWire(v *wire.UploadMachineFileResponse) (*FileWriteResult, error) {
 	return &FileWriteResult{
 		SizeBytes: v.GetSizeBytes(),
 	}, nil

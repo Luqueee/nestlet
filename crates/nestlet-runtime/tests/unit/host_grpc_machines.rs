@@ -590,7 +590,7 @@ fn fixture_with_lease(bridges: &[&str], max_machines: usize, lease: Duration) ->
 
 impl Fixture {
     async fn start(&self, request_id: &str, name: &str) -> Result<wire::Machine, Status> {
-        self.start_with(wire::StartRequest {
+        self.start_with(wire::CreateMachineRequest {
             request_id: request_id.into(),
             name: name.into(),
             ..request()
@@ -598,8 +598,11 @@ impl Fixture {
         .await
     }
 
-    async fn start_with(&self, request: wire::StartRequest) -> Result<wire::Machine, Status> {
-        Machines::start(&self.service, Request::new(request))
+    async fn start_with(
+        &self,
+        request: wire::CreateMachineRequest,
+    ) -> Result<wire::Machine, Status> {
+        MachinesService::create_machine(&self.service, Request::new(request))
             .await
             .map(Response::into_inner)
     }
@@ -610,7 +613,7 @@ impl Fixture {
         source: &str,
         name: &str,
     ) -> Result<wire::Machine, Status> {
-        self.fork_with(wire::ForkRequest {
+        self.fork_with(wire::ForkMachineRequest {
             request_id: request_id.into(),
             source: source.into(),
             name: name.into(),
@@ -619,8 +622,8 @@ impl Fixture {
         .await
     }
 
-    async fn fork_with(&self, request: wire::ForkRequest) -> Result<wire::Machine, Status> {
-        Machines::fork(&self.service, Request::new(request))
+    async fn fork_with(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
+        MachinesService::fork_machine(&self.service, Request::new(request))
             .await
             .map(Response::into_inner)
     }
@@ -631,9 +634,9 @@ impl Fixture {
         source: &str,
         name: &str,
     ) -> Result<wire::Snapshot, Status> {
-        Machines::snapshot(
+        MachinesService::create_snapshot(
             &self.service,
-            Request::new(wire::SnapshotRequest {
+            Request::new(wire::CreateSnapshotRequest {
                 request_id: request_id.into(),
                 source: source.into(),
                 name: name.into(),
@@ -649,10 +652,10 @@ impl Fixture {
         request_id: &str,
         snapshot: &str,
         name: &str,
-    ) -> Result<wire::RestoreResult, Status> {
-        Machines::restore(
+    ) -> Result<wire::RestoreSnapshotResponse, Status> {
+        MachinesService::restore_snapshot(
             &self.service,
-            Request::new(wire::RestoreRequest {
+            Request::new(wire::RestoreSnapshotRequest {
                 request_id: request_id.into(),
                 snapshot: snapshot.into(),
                 snapshot_id: String::new(),
@@ -665,13 +668,13 @@ impl Fixture {
     }
 
     async fn open_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
-        Machines::open_snapshot(&self.service, Request::new(snapshot_ref(name)))
+        MachinesService::get_snapshot(&self.service, Request::new(snapshot_ref(name)))
             .await
             .map(Response::into_inner)
     }
 
     async fn remove_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
-        Machines::remove_snapshot(&self.service, Request::new(snapshot_ref(name)))
+        MachinesService::delete_snapshot(&self.service, Request::new(snapshot_ref(name)))
             .await
             .map(Response::into_inner)
     }
@@ -687,7 +690,7 @@ impl Fixture {
     }
 
     async fn state(&self, id: &str) -> i32 {
-        Machines::inspect(&self.service, Request::new(machine_ref(id)))
+        MachinesService::get_machine(&self.service, Request::new(machine_ref(id)))
             .await
             .unwrap()
             .into_inner()
@@ -695,27 +698,30 @@ impl Fixture {
     }
 
     async fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
-        Machines::destroy(&self.service, Request::new(machine_ref(id)))
+        MachinesService::delete_machine(&self.service, Request::new(machine_ref(id)))
             .await
             .map(Response::into_inner)
     }
 
     async fn stop(&self, id: &str) -> Result<wire::Machine, Status> {
-        Machines::stop(&self.service, Request::new(machine_ref(id)))
+        MachinesService::stop_machine(&self.service, Request::new(machine_ref(id)))
             .await
             .map(Response::into_inner)
     }
 
-    async fn exec(&self, request: wire::ExecRequest) -> Result<wire::ExecResult, Status> {
-        Machines::exec(&self.service, Request::new(request))
+    async fn exec(
+        &self,
+        request: wire::ExecMachineCommandRequest,
+    ) -> Result<wire::ExecMachineCommandResponse, Status> {
+        MachinesService::exec_machine_command(&self.service, Request::new(request))
             .await
             .map(Response::into_inner)
     }
 
     async fn seal(&self, id: &str, disk_id: &str) -> Result<wire::Disk, Status> {
-        Machines::seal(
+        MachinesService::seal_machine(
             &self.service,
-            Request::new(wire::SealRequest {
+            Request::new(wire::SealMachineRequest {
                 machine_id: id.into(),
                 disk_id: disk_id.into(),
                 timeout_ms: 0,
@@ -745,11 +751,41 @@ impl Fixture {
     }
 }
 
-fn snapshot_ref(name: &str) -> wire::SnapshotRef {
-    wire::SnapshotRef {
-        name: name.into(),
-        id: String::new(),
-    }
+/// The requests that select a snapshot by name and id.
+trait SnapshotKey {
+    fn key(name: &str, id: &str) -> Self;
+}
+/// The requests that select a volume by name and id.
+trait VolumeKey {
+    fn key(name: &str, id: &str) -> Self;
+}
+/// The requests that select a machine by id.
+trait MachineKey {
+    fn key(id: &str) -> Self;
+}
+macro_rules! keys {
+    ($($trait:ident: $($request:ty),*;)*) => {$($(
+        impl $trait for $request {
+            keys!(@body $trait);
+        }
+    )*)*};
+    (@body SnapshotKey) => { fn key(name: &str, id: &str) -> Self { Self { name: name.into(), id: id.into() } } };
+    (@body VolumeKey) => { fn key(name: &str, id: &str) -> Self { Self { name: name.into(), id: id.into() } } };
+    (@body MachineKey) => { fn key(id: &str) -> Self { Self { machine_id: id.into() } } };
+}
+keys! {
+    SnapshotKey: wire::GetSnapshotRequest, wire::DeleteSnapshotRequest;
+    VolumeKey: wire::GetVolumeRequest, wire::DeleteVolumeRequest;
+    MachineKey: wire::GetMachineRequest, wire::StopMachineRequest, wire::OwnMachineRequest, wire::DeleteMachineRequest;
+}
+fn snapshot_key<T: SnapshotKey>(name: &str, id: &str) -> T {
+    T::key(name, id)
+}
+fn volume_key<T: VolumeKey>(name: &str, id: &str) -> T {
+    T::key(name, id)
+}
+fn snapshot_ref<T: SnapshotKey>(name: &str) -> T {
+    T::key(name, "")
 }
 
 fn facts(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -759,14 +795,12 @@ fn facts(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn machine_ref(id: &str) -> wire::MachineRef {
-    wire::MachineRef {
-        machine_id: id.into(),
-    }
+fn machine_ref<T: MachineKey>(id: &str) -> T {
+    T::key(id)
 }
 
-fn request() -> wire::StartRequest {
-    wire::StartRequest {
+fn request() -> wire::CreateMachineRequest {
+    wire::CreateMachineRequest {
         request_id: "r1".into(),
         name: String::new(),
         disk_id: "base".into(),
@@ -826,8 +860,8 @@ fn held(f: &Fixture) -> usize {
         .len()
 }
 
-fn argv(args: &[&str]) -> wire::ExecRequest {
-    wire::ExecRequest {
+fn argv(args: &[&str]) -> wire::ExecMachineCommandRequest {
+    wire::ExecMachineCommandRequest {
         argv: args.iter().map(|a| (*a).to_owned()).collect(),
         ..Default::default()
     }
@@ -837,45 +871,57 @@ fn argv(args: &[&str]) -> wire::ExecRequest {
 async fn a_host_without_system_disks_answers_every_call_unimplemented() {
     let service = Service::unconfigured();
     let codes = [
-        Machines::negotiate(&service, Request::new(wire::NegotiateRequest {}))
+        MachinesService::negotiate_capabilities(
+            &service,
+            Request::new(wire::NegotiateCapabilitiesRequest {}),
+        )
+        .await
+        .unwrap_err(),
+        MachinesService::get_disk(&service, Request::new(wire::GetDiskRequest::default()))
             .await
             .unwrap_err(),
-        Machines::open_disk(&service, Request::new(wire::DiskRef::default()))
+        MachinesService::create_machine(&service, Request::new(request()))
             .await
             .unwrap_err(),
-        Machines::start(&service, Request::new(request()))
+        MachinesService::get_machine(&service, Request::new(machine_ref("m")))
             .await
             .unwrap_err(),
-        Machines::inspect(&service, Request::new(machine_ref("m")))
+        MachinesService::exec_machine_command(&service, Request::new(argv(&["true"])))
             .await
             .unwrap_err(),
-        Machines::exec(&service, Request::new(argv(&["true"])))
+        MachinesService::stop_machine(&service, Request::new(machine_ref("m")))
             .await
             .unwrap_err(),
-        Machines::stop(&service, Request::new(machine_ref("m")))
+        MachinesService::seal_machine(&service, Request::new(wire::SealMachineRequest::default()))
             .await
             .unwrap_err(),
-        Machines::seal(&service, Request::new(wire::SealRequest::default()))
+        MachinesService::delete_machine(&service, Request::new(machine_ref("m")))
             .await
             .unwrap_err(),
-        Machines::destroy(&service, Request::new(machine_ref("m")))
+        MachinesService::fork_machine(&service, Request::new(wire::ForkMachineRequest::default()))
             .await
             .unwrap_err(),
-        Machines::fork(&service, Request::new(wire::ForkRequest::default()))
+        MachinesService::create_snapshot(
+            &service,
+            Request::new(wire::CreateSnapshotRequest::default()),
+        )
+        .await
+        .unwrap_err(),
+        MachinesService::get_snapshot(&service, Request::new(wire::GetSnapshotRequest::default()))
             .await
             .unwrap_err(),
-        Machines::snapshot(&service, Request::new(wire::SnapshotRequest::default()))
-            .await
-            .unwrap_err(),
-        Machines::open_snapshot(&service, Request::new(wire::SnapshotRef::default()))
-            .await
-            .unwrap_err(),
-        Machines::remove_snapshot(&service, Request::new(wire::SnapshotRef::default()))
-            .await
-            .unwrap_err(),
-        Machines::restore(&service, Request::new(wire::RestoreRequest::default()))
-            .await
-            .unwrap_err(),
+        MachinesService::delete_snapshot(
+            &service,
+            Request::new(wire::DeleteSnapshotRequest::default()),
+        )
+        .await
+        .unwrap_err(),
+        MachinesService::restore_snapshot(
+            &service,
+            Request::new(wire::RestoreSnapshotRequest::default()),
+        )
+        .await
+        .unwrap_err(),
     ]
     .map(|status| status.code());
     assert_eq!(codes, [Code::Unimplemented; 13]);
@@ -884,26 +930,32 @@ async fn a_host_without_system_disks_answers_every_call_unimplemented() {
 #[tokio::test]
 async fn negotiate_reports_the_approved_bridges() {
     let with = fixture(&["br0", "br1"], 1);
-    let report = Machines::negotiate(&with.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let report = MachinesService::negotiate_capabilities(
+        &with.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(report.system_disks && report.bridge_network);
     assert_eq!(report.bridges, ["br0", "br1"]);
     let without = fixture(&[], 1);
-    let report = Machines::negotiate(&without.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let report = MachinesService::negotiate_capabilities(
+        &without.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(report.system_disks && !report.bridge_network && report.bridges.is_empty());
 }
 
 #[tokio::test]
 async fn open_disk_reports_the_generation_and_rejects_unknown_ones() {
     let f = fixture(&[], 1);
-    let disk = Machines::open_disk(
+    let disk = MachinesService::get_disk(
         &f.service,
-        Request::new(wire::DiskRef {
+        Request::new(wire::GetDiskRequest {
             disk_id: "base".into(),
         }),
     )
@@ -919,9 +971,9 @@ async fn open_disk_reports_the_generation_and_rejects_unknown_ones() {
         ("missing", Code::NotFound),
         ("../base", Code::InvalidArgument),
     ] {
-        let error = Machines::open_disk(
+        let error = MachinesService::get_disk(
             &f.service,
-            Request::new(wire::DiskRef { disk_id: id.into() }),
+            Request::new(wire::GetDiskRequest { disk_id: id.into() }),
         )
         .await
         .unwrap_err();
@@ -967,35 +1019,35 @@ async fn names_are_unique_among_live_machines_only() {
 async fn start_validates_input_before_booting() {
     let f = fixture(&["br0"], 4);
     let bad = [
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             request_id: String::new(),
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             disk_id: String::new(),
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             cpus: 0,
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             memory_mib: 0,
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             name: "a\nb".into(),
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             start_timeout_ms: u32::MAX,
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             network: Some(dhcp("br9")),
             ..request()
         },
-        wire::StartRequest {
+        wire::CreateMachineRequest {
             disk_id: "../base".into(),
             ..request()
         },
@@ -1004,7 +1056,7 @@ async fn start_validates_input_before_booting() {
         let error = f.start_with(request.clone()).await.unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{request:?}: {error}");
     }
-    let missing = wire::StartRequest {
+    let missing = wire::CreateMachineRequest {
         disk_id: "missing".into(),
         ..request()
     };
@@ -1021,7 +1073,7 @@ async fn start_validates_input_before_booting() {
 async fn a_bridge_machine_reports_its_own_mac_and_no_network_reports_none() {
     let f = networked(&["br0"], None, false);
     let bridged = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             network: Some(dhcp("br0")),
             ..request()
         })
@@ -1048,15 +1100,18 @@ async fn the_machine_limit_counts_live_machines_and_frees_on_destroy() {
 async fn exec_takes_argv_or_shell_and_bounds_output() {
     let f = fixture(&[], 1);
     let id = f.start("r1", "").await.unwrap().machine_id;
-    let with = |request: wire::ExecRequest| wire::ExecRequest {
+    let with = |request: wire::ExecMachineCommandRequest| wire::ExecMachineCommandRequest {
         machine_id: id.clone(),
         ..request
     };
     let run = f.exec(with(argv(&["echo", "hi"]))).await.unwrap();
-    assert_eq!(run.outcome, Some(wire::exec_result::Outcome::Code(2)));
+    assert_eq!(
+        run.outcome,
+        Some(wire::exec_machine_command_response::Outcome::Code(2))
+    );
     assert_eq!(run.stdout, b"echo hi");
     let shell = f
-        .exec(with(wire::ExecRequest {
+        .exec(with(wire::ExecMachineCommandRequest {
             shell: "echo hi".into(),
             ..Default::default()
         }))
@@ -1064,7 +1119,7 @@ async fn exec_takes_argv_or_shell_and_bounds_output() {
         .unwrap();
     assert_eq!(shell.stdout, b"/bin/sh -c echo hi");
     let capped = f
-        .exec(with(wire::ExecRequest {
+        .exec(with(wire::ExecMachineCommandRequest {
             max_output_bytes: 4,
             ..argv(&["echo", "hi"])
         }))
@@ -1073,17 +1128,17 @@ async fn exec_takes_argv_or_shell_and_bounds_output() {
     assert_eq!(capped.stdout, b"echo");
     assert!(capped.stdout_truncated && !capped.stderr_truncated);
     for request in [
-        wire::ExecRequest::default(),
-        wire::ExecRequest {
+        wire::ExecMachineCommandRequest::default(),
+        wire::ExecMachineCommandRequest {
             shell: "true".into(),
             ..argv(&["true"])
         },
         argv(&[""]),
-        wire::ExecRequest {
+        wire::ExecMachineCommandRequest {
             timeout_ms: u32::MAX,
             ..argv(&["true"])
         },
-        wire::ExecRequest {
+        wire::ExecMachineCommandRequest {
             max_output_bytes: u32::MAX,
             ..argv(&["true"])
         },
@@ -1092,7 +1147,7 @@ async fn exec_takes_argv_or_shell_and_bounds_output() {
         assert_eq!(error.code(), Code::InvalidArgument, "{error}");
     }
     let unknown = f
-        .exec(wire::ExecRequest {
+        .exec(wire::ExecMachineCommandRequest {
             machine_id: "nope".into(),
             ..argv(&["true"])
         })
@@ -1107,7 +1162,7 @@ async fn a_command_whose_caller_went_away_is_stopped_and_frees_the_machine() {
     let id = f.start("r1", "").await.unwrap().machine_id;
     let gone = tokio::time::timeout(
         Duration::from_millis(200),
-        f.exec(wire::ExecRequest {
+        f.exec(wire::ExecMachineCommandRequest {
             machine_id: id.clone(),
             ..argv(&["hang"])
         }),
@@ -1117,7 +1172,7 @@ async fn a_command_whose_caller_went_away_is_stopped_and_frees_the_machine() {
     // The next command would wait for the lock for the full ten seconds otherwise.
     let started = Instant::now();
     let next = f
-        .exec(wire::ExecRequest {
+        .exec(wire::ExecMachineCommandRequest {
             machine_id: id.clone(),
             ..argv(&["true"])
         })
@@ -1143,7 +1198,7 @@ async fn files_are_bounded_and_need_a_running_machine() {
         mode,
     };
     let read = |machine_id: &str, path: &str, max_bytes: u64| {
-        inner.read_file(wire::ReadFileRequest {
+        inner.read_file(wire::DownloadMachineFileRequest {
             machine_id: machine_id.into(),
             path: path.into(),
             max_bytes,
@@ -1211,7 +1266,7 @@ async fn a_stopped_machine_keeps_its_disk_and_refuses_commands() {
     );
     assert!(f.base_is_pinned());
     let error = f
-        .exec(wire::ExecRequest {
+        .exec(wire::ExecMachineCommandRequest {
             machine_id: id.clone(),
             ..argv(&["true"])
         })
@@ -1222,7 +1277,7 @@ async fn a_stopped_machine_keeps_its_disk_and_refuses_commands() {
         f.seal(&id, "next").await.unwrap_err().code(),
         Code::FailedPrecondition
     );
-    let inspected = Machines::inspect(&f.service, Request::new(machine_ref(&id)))
+    let inspected = MachinesService::get_machine(&f.service, Request::new(machine_ref(&id)))
         .await
         .unwrap()
         .into_inner();
@@ -1318,7 +1373,7 @@ async fn seal_publishes_a_child_of_the_machines_disk() {
     assert_eq!(disk.disk_id, "next");
     assert_eq!(disk.digest.len(), 64);
     assert_eq!(*f.probe.parents.lock().unwrap(), ["base"]);
-    let machine = Machines::inspect(&f.service, Request::new(machine_ref(&id)))
+    let machine = MachinesService::get_machine(&f.service, Request::new(machine_ref(&id)))
         .await
         .unwrap()
         .into_inner();
@@ -1334,7 +1389,7 @@ async fn a_seal_that_cannot_power_off_leaves_the_machine_running() {
         f.seal(&id, "next").await.unwrap_err().code(),
         Code::DeadlineExceeded
     );
-    let machine = Machines::inspect(&f.service, Request::new(machine_ref(&id)))
+    let machine = MachinesService::get_machine(&f.service, Request::new(machine_ref(&id)))
         .await
         .unwrap()
         .into_inner();
@@ -1484,7 +1539,7 @@ async fn a_fork_boots_a_child_twice_inherits_the_shape_and_leaves_the_source_run
     assert!(commands[1].contains("/etc/machine-id") && commands[1].contains("ssh_host_"));
     // Source and child both answer.
     for id in [&source.machine_id, &child.machine_id] {
-        f.exec(wire::ExecRequest {
+        f.exec(wire::ExecMachineCommandRequest {
             machine_id: id.clone(),
             ..argv(&["true"])
         })
@@ -1493,7 +1548,7 @@ async fn a_fork_boots_a_child_twice_inherits_the_shape_and_leaves_the_source_run
     }
     // Forking by ID, with overrides and a name of its own.
     let sized = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f2".into(),
             source: source.machine_id.clone(),
             name: "big".into(),
@@ -1529,7 +1584,7 @@ async fn a_fork_source_must_be_one_running_unbridged_machine() {
     assert_eq!(code_of(f.fork("f2", "nobody", "").await), Code::NotFound);
     assert_eq!(code_of(f.fork("f3", "", "").await), Code::InvalidArgument);
     let bridged = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "r3".into(),
             name: "net".into(),
             network: Some(dhcp("br0")),
@@ -1555,10 +1610,13 @@ async fn a_fork_is_refused_when_the_host_cannot_capture_a_running_disk() {
     let f = fixture(&[], 4);
     f.start("r1", "web").await.unwrap();
     f.probe.no_capture.store(true, Ordering::SeqCst);
-    let report = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let report = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(!report.live_disk_capture);
     let error = f.fork("f1", "web", "").await.unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
@@ -1581,7 +1639,7 @@ async fn a_fork_obeys_names_capacity_and_the_bridge_policy() {
         Code::AlreadyExists
     );
     let child = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f2".into(),
             source: "web".into(),
             name: "kid".into(),
@@ -1610,7 +1668,7 @@ async fn a_fork_obeys_names_capacity_and_the_bridge_policy() {
     );
     assert_eq!(
         code_of(
-            f.fork_with(wire::ForkRequest {
+            f.fork_with(wire::ForkMachineRequest {
                 request_id: "f4".into(),
                 source: "web".into(),
                 network: Some(dhcp("br9")),
@@ -1664,7 +1722,7 @@ async fn a_replayed_fork_returns_its_child_and_a_changed_one_is_refused() {
     for changed in [
         f.fork("f1", "web", "other").await,
         f.fork("f1", "kid", "kid").await,
-        f.fork_with(wire::ForkRequest {
+        f.fork_with(wire::ForkMachineRequest {
             request_id: "f1".into(),
             source: "web".into(),
             name: "kid".into(),
@@ -1700,7 +1758,7 @@ async fn a_fork_that_cannot_reset_the_identity_fails_closed() {
     let web = f.start("r1", "web").await.unwrap();
     *f.probe.failing.lock().unwrap() = Some("machine-id");
     let error = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f1".into(),
             source: "web".into(),
             name: "kid".into(),
@@ -1804,10 +1862,13 @@ async fn negotiate_reports_memory_checkpoints_only_with_both_capabilities() {
     let report = |f: &Fixture| {
         let service = f.service.clone();
         async move {
-            Machines::negotiate(&service, Request::new(wire::NegotiateRequest {}))
-                .await
-                .unwrap()
-                .into_inner()
+            MachinesService::negotiate_capabilities(
+                &service,
+                Request::new(wire::NegotiateCapabilitiesRequest {}),
+            )
+            .await
+            .unwrap()
+            .into_inner()
         }
     };
     let f = fixture(&[], 1);
@@ -1889,7 +1950,7 @@ async fn a_snapshot_of_a_fork_reports_no_disk() {
 async fn a_bridged_or_stopped_source_cannot_be_snapshotted_and_leaves_nothing() {
     let f = networked(&["br0"], None, false);
     let bridged = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             name: "net".into(),
             network: Some(dhcp("br0")),
             ..request()
@@ -2010,7 +2071,7 @@ async fn removing_a_snapshot_deletes_its_files_but_not_the_restored_machines() {
     for id in [&a.machine_id, &b.machine_id] {
         assert_eq!(f.state(id).await, MachineState::Running as i32);
         let run = f
-            .exec(wire::ExecRequest {
+            .exec(wire::ExecMachineCommandRequest {
                 machine_id: id.clone(),
                 ..argv(&["true"])
             })
@@ -2118,7 +2179,7 @@ async fn two_restores_are_independent_machines_that_can_be_forked_and_snapshotte
 async fn nat_connections_are_never_carried_into_a_restore_or_a_fork() {
     let f = networked(&["br0"], None, true);
     let nat = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "n".into(),
             name: "nat".into(),
             nat: Some(wire::NatNetwork {}),
@@ -2151,7 +2212,7 @@ async fn nat_connections_are_never_carried_into_a_restore_or_a_fork() {
     // gets a user-mode network of its own, attached only to its second boot.
     let boots = f.probe.boots.load(Ordering::SeqCst);
     let child = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f1".into(),
             source: "nat".into(),
             nat: Some(wire::NatNetwork {}),
@@ -2289,7 +2350,7 @@ const MIB: u64 = 1 << 20;
 
 impl Fixture {
     async fn create_volume(&self, name: &str, size: u64) -> Result<wire::Volume, Status> {
-        Machines::create_volume(
+        MachinesService::create_volume(
             &self.service,
             Request::new(wire::CreateVolumeRequest {
                 name: name.into(),
@@ -2301,27 +2362,15 @@ impl Fixture {
     }
 
     async fn volume(&self, name: &str) -> Result<wire::Volume, Status> {
-        Machines::open_volume(
-            &self.service,
-            Request::new(wire::VolumeRef {
-                name: name.into(),
-                id: String::new(),
-            }),
-        )
-        .await
-        .map(Response::into_inner)
+        MachinesService::get_volume(&self.service, Request::new(volume_key(name, "")))
+            .await
+            .map(Response::into_inner)
     }
 
     async fn remove_volume(&self, name: &str) -> Result<wire::Volume, Status> {
-        Machines::remove_volume(
-            &self.service,
-            Request::new(wire::VolumeRef {
-                name: name.into(),
-                id: String::new(),
-            }),
-        )
-        .await
-        .map(Response::into_inner)
+        MachinesService::delete_volume(&self.service, Request::new(volume_key(name, "")))
+            .await
+            .map(Response::into_inner)
     }
 
     async fn start_mounting(
@@ -2329,7 +2378,7 @@ impl Fixture {
         request_id: &str,
         mounts: &[(&str, &str)],
     ) -> Result<wire::Machine, Status> {
-        self.start_with(wire::StartRequest {
+        self.start_with(wire::CreateMachineRequest {
             request_id: request_id.into(),
             mounts: mounts
                 .iter()
@@ -2515,10 +2564,13 @@ async fn volume_creation_reports_duplicates_quota_and_bad_input() {
         Code::ResourceExhausted
     );
     assert_eq!(f.volume("data").await.unwrap().size_bytes, 16 * MIB);
-    let negotiated = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let negotiated = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(negotiated.volumes);
     assert_eq!(negotiated.max_volume_bytes, limits.max_volume_bytes);
 }
@@ -2539,7 +2591,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         reference: reference.into(),
     };
     let started = |request_id: &str, reference: &str| {
-        f.start_with(wire::StartRequest {
+        f.start_with(wire::CreateMachineRequest {
             request_id: request_id.into(),
             disk_id: String::new(),
             image: Some(image(reference)),
@@ -2567,7 +2619,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         ("", Some("absent"), tonic::Code::NotFound),
     ] {
         let error = f
-            .start_with(wire::StartRequest {
+            .start_with(wire::CreateMachineRequest {
                 request_id: "bad".into(),
                 disk_id: disk.into(),
                 image: reference.map(image),
@@ -2579,7 +2631,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     }
     // An image machine has no network, volumes, seal, snapshot or fork.
     let error = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "net".into(),
             disk_id: String::new(),
             image: Some(image("app")),
@@ -2594,9 +2646,9 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .unwrap_err();
     assert_eq!(error.code(), tonic::Code::FailedPrecondition);
     for error in [
-        Machines::seal(
+        MachinesService::seal_machine(
             &f.service,
-            Request::new(wire::SealRequest {
+            Request::new(wire::SealMachineRequest {
                 machine_id: machine.machine_id.clone(),
                 disk_id: "new".into(),
                 timeout_ms: 0,
@@ -2606,9 +2658,9 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .await
         .map(|_| ())
         .unwrap_err(),
-        Machines::fork(
+        MachinesService::fork_machine(
             &f.service,
-            Request::new(wire::ForkRequest {
+            Request::new(wire::ForkMachineRequest {
                 request_id: "f".into(),
                 source: machine.machine_id.clone(),
                 ..Default::default()
@@ -2628,11 +2680,11 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         );
     }
     // The pin is held until the last machine is destroyed.
-    Machines::destroy(&f.service, Request::new(machine_ref(&machine.machine_id)))
+    MachinesService::delete_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
         .await
         .unwrap();
     assert!(catalog.remove(&digest).is_err());
-    Machines::destroy(&f.service, Request::new(machine_ref(&second.machine_id)))
+    MachinesService::delete_machine(&f.service, Request::new(machine_ref(&second.machine_id)))
         .await
         .unwrap();
     catalog.remove(&digest).unwrap();
@@ -2644,9 +2696,9 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     let machine = f.start("r1", "web").await.unwrap();
     let attempts = AtomicUsize::new(0);
     let restart = |id: &str| {
-        Machines::restart(
+        MachinesService::restart_machine(
             &f.service,
-            Request::new(wire::RestartRequest {
+            Request::new(wire::RestartMachineRequest {
                 machine_id: id.into(),
                 start_timeout_ms: 0,
                 request_id: format!("restart-{}", attempts.fetch_add(1, Ordering::SeqCst)),
@@ -2663,11 +2715,12 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
         restart(&machine.machine_id).await.unwrap_err().code(),
         tonic::Code::Internal
     );
-    let state = Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)))
-        .await
-        .unwrap()
-        .into_inner()
-        .state;
+    let state =
+        MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
+            .await
+            .unwrap()
+            .into_inner()
+            .state;
     assert_eq!(state, wire::MachineState::Stopped as i32);
     f.probe.restart_fails.store(false, Ordering::SeqCst);
     let again = restart(&machine.machine_id).await.unwrap().into_inner();
@@ -2683,9 +2736,9 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     // It can be stopped and restarted again, and runs commands.
     f.stop(&machine.machine_id).await.unwrap();
     restart(&machine.machine_id).await.unwrap();
-    Machines::exec(
+    MachinesService::exec_machine_command(
         &f.service,
-        Request::new(wire::ExecRequest {
+        Request::new(wire::ExecMachineCommandRequest {
             machine_id: machine.machine_id.clone(),
             ..argv(&["true"])
         }),
@@ -2698,7 +2751,7 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     let refused = restart(&machine.machine_id).await.unwrap_err();
     assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
     assert_eq!(reason_of(&refused), "restart_unsupported");
-    Machines::destroy(&f.service, Request::new(machine_ref(&machine.machine_id)))
+    MachinesService::delete_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
         .await
         .unwrap();
     assert_eq!(
@@ -2707,11 +2760,11 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     );
 }
 
-type Owner = <Service as Machines>::OwnStream;
+type Owner = <Service as MachinesService>::OwnMachineStream;
 
 impl Fixture {
     async fn own(&self, id: &str) -> Owner {
-        Machines::own(&self.service, Request::new(machine_ref(id)))
+        MachinesService::own_machine(&self.service, Request::new(machine_ref(id)))
             .await
             .unwrap()
             .into_inner()
@@ -2785,7 +2838,8 @@ async fn a_machine_lives_while_its_owner_stream_is_open_and_is_reclaimed_when_it
         MachineState::Destroyed as i32
     );
     assert!(next_state(&mut kept_owner).await.is_none());
-    let unknown = Machines::own(&f.service, Request::new(machine_ref("nobody"))).await;
+    let unknown =
+        MachinesService::own_machine(&f.service, Request::new(machine_ref("nobody"))).await;
     assert_eq!(unknown.err().unwrap().code(), Code::NotFound);
 }
 
@@ -2854,10 +2908,11 @@ async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() 
     drop(owner);
     f.sweep_after(Duration::from_millis(300)).await;
     // Reported, and everything the machine owns stays held.
-    let stuck = Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)))
-        .await
-        .unwrap()
-        .into_inner();
+    let stuck =
+        MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
+            .await
+            .unwrap()
+            .into_inner();
     assert_eq!(stuck.state, MachineState::CleanupFailed as i32);
     assert!(stuck.cleanup_failure.contains("qemu did not exit"));
     assert!(f.volume("data").await.unwrap().mounted);
@@ -2886,7 +2941,7 @@ async fn a_connection_that_goes_silent_loses_its_machines_within_the_advertised_
         tonic::transport::Server::builder()
             .http2_keepalive_interval(Some(interval))
             .http2_keepalive_timeout(Some(timeout))
-            .add_service(wire::machines_server::MachinesServer::new(
+            .add_service(wire::machines_service_server::MachinesServiceServer::new(
                 f.service.clone(),
             ))
             .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
@@ -2919,9 +2974,10 @@ async fn a_connection_that_goes_silent_loses_its_machines_within_the_advertised_
                     .server_streaming(
                         Request::new(machine_ref(&id)),
                         tonic::codegen::http::uri::PathAndQuery::from_static(
-                            "/nestlet.machines.v1.Machines/Own",
+                            "/nestlet.machines.v1.MachinesService/OwnMachine",
                         ),
-                        tonic::codec::ProstCodec::<wire::MachineRef, wire::Machine>::default(),
+                        tonic::codec::ProstCodec::<wire::OwnMachineRequest, wire::Machine>::default(
+                        ),
                     )
                     .await
                     .unwrap()
@@ -2963,7 +3019,8 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
     f.probe.stop_fails.store(true, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(250));
     f.service.expire();
-    let inspect = || Machines::inspect(&f.service, Request::new(machine_ref(&machine.machine_id)));
+    let inspect =
+        || MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)));
     let stuck = inspect().await.unwrap().into_inner();
     assert_eq!(stuck.state, wire::MachineState::CleanupFailed as i32);
     assert!(stuck.cleanup_failure.contains("qemu did not exit"));
@@ -2981,9 +3038,9 @@ async fn a_repeated_restart_or_seal_returns_the_first_outcome_and_a_changed_one_
     let f = fixture(&[], 4);
     let machine = f.start("p1", "web").await.unwrap();
     let seal = |disk: &str, request: &str| {
-        Machines::seal(
+        MachinesService::seal_machine(
             &f.service,
-            Request::new(wire::SealRequest {
+            Request::new(wire::SealMachineRequest {
                 machine_id: machine.machine_id.clone(),
                 disk_id: disk.into(),
                 timeout_ms: 0,
@@ -3003,9 +3060,9 @@ async fn a_repeated_restart_or_seal_returns_the_first_outcome_and_a_changed_one_
         tonic::Code::InvalidArgument
     );
     let restart = |request: &str, timeout: u32| {
-        Machines::restart(
+        MachinesService::restart_machine(
             &f.service,
-            Request::new(wire::RestartRequest {
+            Request::new(wire::RestartMachineRequest {
                 machine_id: machine.machine_id.clone(),
                 start_timeout_ms: timeout,
                 request_id: request.into(),
@@ -3036,7 +3093,7 @@ async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() 
         let id = id.to_owned();
         let service = f.service.clone();
         async move {
-            Machines::inspect(&service, Request::new(machine_ref(&id)))
+            MachinesService::get_machine(&service, Request::new(machine_ref(&id)))
                 .await
                 .unwrap()
                 .into_inner()
@@ -3046,7 +3103,7 @@ async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() 
     f.probe.exited.store(true, Ordering::SeqCst);
     // Operations on the dead guest say so instead of failing inside the host.
     let error = f
-        .exec(wire::ExecRequest {
+        .exec(wire::ExecMachineCommandRequest {
             machine_id: machine.machine_id.clone(),
             argv: vec!["true".into()],
             ..Default::default()
@@ -3061,9 +3118,9 @@ async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() 
     );
     // Nothing is stuck: it restarts from its retained disks and runs again.
     f.probe.exited.store(false, Ordering::SeqCst);
-    let restarted = Machines::restart(
+    let restarted = MachinesService::restart_machine(
         &f.service,
-        Request::new(wire::RestartRequest {
+        Request::new(wire::RestartMachineRequest {
             machine_id: machine.machine_id.clone(),
             start_timeout_ms: 0,
             request_id: "g-restart".into(),
@@ -3097,7 +3154,7 @@ async fn a_guest_that_exits_on_its_own_leaves_a_stopped_machine_that_restarts() 
 async fn pulling_is_refused_without_a_registry_or_with_a_bad_reference() {
     let f = fixture(&[], 1);
     let pull = |reference: &str| {
-        Machines::pull_image(
+        MachinesService::pull_image(
             &f.service,
             Request::new(wire::PullImageRequest {
                 reference: reference.into(),
@@ -3113,11 +3170,13 @@ async fn pulling_is_refused_without_a_registry_or_with_a_bad_reference() {
         pull("Not A Reference").await.unwrap_err().code(),
         tonic::Code::InvalidArgument
     );
-    let negotiated =
-        Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest::default()))
-            .await
-            .unwrap()
-            .into_inner();
+    let negotiated = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest::default()),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(!negotiated.image_pull);
     assert!(negotiated.registries.is_empty());
 }
@@ -3178,15 +3237,8 @@ async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
     f.remove_volume("data").await.unwrap();
     let second = f.create_volume("data", 16 * MIB).await.unwrap();
     assert_ne!(first.id, second.id);
-    let open = |id: &str| {
-        Machines::open_volume(
-            &f.service,
-            Request::new(wire::VolumeRef {
-                name: "data".into(),
-                id: id.into(),
-            }),
-        )
-    };
+    let open =
+        |id: &str| MachinesService::get_volume(&f.service, Request::new(volume_key("data", id)));
     assert_eq!(open(&first.id).await.unwrap_err().code(), Code::NotFound);
     assert_eq!(open(&second.id).await.unwrap().into_inner().id, second.id);
     assert_eq!(open("").await.unwrap().into_inner().id, second.id);
@@ -3196,7 +3248,7 @@ async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
         path: "/data".into(),
     };
     let stale = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "stale".into(),
             mounts: vec![mount(&first.id)],
             ..request()
@@ -3204,18 +3256,13 @@ async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
         .await
         .unwrap_err();
     assert_eq!(stale.code(), Code::NotFound);
-    let removal = Machines::remove_volume(
-        &f.service,
-        Request::new(wire::VolumeRef {
-            name: "data".into(),
-            id: first.id.clone(),
-        }),
-    )
-    .await;
+    let removal =
+        MachinesService::delete_volume(&f.service, Request::new(volume_key("data", &first.id)))
+            .await;
     assert_eq!(removal.unwrap_err().code(), Code::NotFound);
     assert!(f.volume("data").await.is_ok(), "the new volume survived");
     let machine = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "fresh".into(),
             mounts: vec![mount(&second.id)],
             ..request()
@@ -3234,20 +3281,16 @@ async fn a_snapshot_handle_goes_stale_when_its_name_is_taken_again() {
     let second = f.snapshot("s2", &machine.machine_id, "snap").await.unwrap();
     assert!(!first.id.is_empty());
     assert_ne!(first.id, second.id);
-    let reference = |id: &str| wire::SnapshotRef {
-        name: "snap".into(),
-        id: id.into(),
-    };
     for stale in [
-        Machines::open_snapshot(&f.service, Request::new(reference(&first.id)))
+        MachinesService::get_snapshot(&f.service, Request::new(snapshot_key("snap", &first.id)))
             .await
             .unwrap_err(),
-        Machines::remove_snapshot(&f.service, Request::new(reference(&first.id)))
+        MachinesService::delete_snapshot(&f.service, Request::new(snapshot_key("snap", &first.id)))
             .await
             .unwrap_err(),
-        Machines::restore(
+        MachinesService::restore_snapshot(
             &f.service,
-            Request::new(wire::RestoreRequest {
+            Request::new(wire::RestoreSnapshotRequest {
                 request_id: "r-stale".into(),
                 snapshot: "snap".into(),
                 snapshot_id: first.id.clone(),
@@ -3260,9 +3303,9 @@ async fn a_snapshot_handle_goes_stale_when_its_name_is_taken_again() {
         assert_eq!(stale.code(), Code::NotFound, "{}", stale.message());
     }
     assert_eq!(f.open_snapshot("snap").await.unwrap().id, second.id);
-    let restored = Machines::restore(
+    let restored = MachinesService::restore_snapshot(
         &f.service,
-        Request::new(wire::RestoreRequest {
+        Request::new(wire::RestoreSnapshotRequest {
             request_id: "r-ok".into(),
             snapshot: "snap".into(),
             snapshot_id: second.id.clone(),
@@ -3299,7 +3342,7 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
     catalog.load(&file, Some("app")).unwrap();
-    let request = wire::StartRequest {
+    let request = wire::CreateMachineRequest {
         request_id: "image".into(),
         disk_id: String::new(),
         image: Some(wire::ImageRef {
@@ -3349,7 +3392,7 @@ fn run_build(
     f: &Fixture,
     header: wire::BuildHeader,
     cancel: &AtomicBool,
-) -> Result<wire::BuildResult, Status> {
+) -> Result<wire::BuildImageResponse, Status> {
     let inner = f.service.inner().unwrap();
     let dir = inner.begin_build()?;
     fs::write(dir.input().join("context.tar"), [0u8; 1024]).unwrap();
@@ -3363,10 +3406,13 @@ async fn a_host_without_build_settings_says_so() {
     assert_eq!(error.code(), Code::FailedPrecondition);
     assert!(error.message().starts_with("unsupported capability: build"));
     assert_reason(&error, "unsupported_capability", &[("capability", "build")]);
-    let negotiated = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let negotiated = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(!negotiated.build);
     assert_eq!(negotiated.max_context_bytes, 0);
 }
@@ -3529,7 +3575,7 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
     fs::write(&file, bytes).unwrap();
     catalog.load(&file, Some("app")).unwrap();
     let machine = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "img".into(),
             disk_id: String::new(),
             image: Some(wire::ImageRef {
@@ -3545,7 +3591,7 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
 
 fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> {
     f.service.inner().unwrap().commit(
-        wire::CommitRequest {
+        wire::PublishMachineImageRequest {
             machine_id: machine.into(),
             tag: tag.into(),
         },
@@ -3579,9 +3625,9 @@ async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
     assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
     // The machine still answers, and the new image boots like any other.
-    let shown = Machines::exec(
+    let shown = MachinesService::exec_machine_command(
         &f.service,
-        Request::new(wire::ExecRequest {
+        Request::new(wire::ExecMachineCommandRequest {
             machine_id: machine.machine_id.clone(),
             argv: vec!["echo".into()],
             ..Default::default()
@@ -3591,7 +3637,7 @@ async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
     .unwrap();
     assert!(!shown.into_inner().stdout.is_empty());
     let again = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "img2".into(),
             disk_id: String::new(),
             image: Some(wire::ImageRef {
@@ -3672,15 +3718,15 @@ async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
     );
 }
 
-fn on(network: wire::BridgeNetwork) -> wire::StartRequest {
-    wire::StartRequest {
+fn on(network: wire::BridgeNetwork) -> wire::CreateMachineRequest {
+    wire::CreateMachineRequest {
         network: Some(network),
         ..request()
     }
 }
 
-fn start_on(id: &str, network: wire::BridgeNetwork) -> wire::StartRequest {
-    wire::StartRequest {
+fn start_on(id: &str, network: wire::BridgeNetwork) -> wire::CreateMachineRequest {
+    wire::CreateMachineRequest {
         request_id: id.into(),
         ..on(network)
     }
@@ -3694,7 +3740,7 @@ async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
     let offline = f.start("r1", "").await.unwrap();
     assert!(offline.mac.is_empty());
     let nat = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "r2".into(),
             nat: Some(wire::NatNetwork {}),
             ..request()
@@ -3715,7 +3761,7 @@ async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
 async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bridge() {
     let f = networked(&["br0"], Some("br0"), false);
     let error = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             nat: Some(wire::NatNetwork {}),
             ..request()
         })
@@ -3724,7 +3770,7 @@ async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bri
     assert_eq!(error.code(), Code::FailedPrecondition);
     assert_eq!(error.message(), "nat network is not available");
     assert_reason(&error, "network_unavailable", &[]);
-    let both = wire::StartRequest {
+    let both = wire::CreateMachineRequest {
         nat: Some(wire::NatNetwork {}),
         ..on(dhcp("br0"))
     };
@@ -4034,7 +4080,7 @@ async fn a_fork_takes_its_address_from_the_request_and_releases_it_with_the_chil
     let (address, gateway) = STATIC_A;
     let source = f.start("src", "").await.unwrap();
     let child = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f1".into(),
             source: source.machine_id.clone(),
             network: Some(static_on("br0", address, gateway, &[])),
@@ -4044,7 +4090,7 @@ async fn a_fork_takes_its_address_from_the_request_and_releases_it_with_the_chil
         .unwrap();
     assert_eq!(child.mac.len(), 17);
     let conflict = f
-        .fork_with(wire::ForkRequest {
+        .fork_with(wire::ForkMachineRequest {
             request_id: "f2".into(),
             source: source.machine_id.clone(),
             network: Some(static_on("br0", address, gateway, &[])),
@@ -4063,7 +4109,7 @@ async fn three_concurrent_forks_each_get_their_own_mac_address_and_identity_rese
     let f = networked(&["br0"], Some("br0"), true);
     let source = f.start("src", "").await.unwrap().machine_id;
     let fork = |id: &str, network: wire::BridgeNetwork| {
-        f.fork_with(wire::ForkRequest {
+        f.fork_with(wire::ForkMachineRequest {
             request_id: id.into(),
             source: source.clone(),
             network: Some(network),
@@ -4115,22 +4161,28 @@ async fn three_concurrent_forks_each_get_their_own_mac_address_and_identity_rese
 #[tokio::test]
 async fn negotiate_reports_the_default_bridge_and_whether_nat_is_offered() {
     let f = networked(&["br0", "br1"], Some("br1"), true);
-    let report = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let report = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert_eq!(report.default_bridge, "br1");
     assert!(report.nat_network && report.bridge_network);
     let plain = fixture(&["br0"], 1);
-    let report = Machines::negotiate(&plain.service, Request::new(wire::NegotiateRequest {}))
-        .await
-        .unwrap()
-        .into_inner();
+    let report = MachinesService::negotiate_capabilities(
+        &plain.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
     assert!(report.default_bridge.is_empty() && !report.nat_network);
 }
 
-fn on_bridge(request_id: &str, network: wire::BridgeNetwork) -> wire::StartRequest {
-    wire::StartRequest {
+fn on_bridge(request_id: &str, network: wire::BridgeNetwork) -> wire::CreateMachineRequest {
+    wire::CreateMachineRequest {
         request_id: request_id.into(),
         network: Some(network),
         ..request()
@@ -4138,7 +4190,7 @@ fn on_bridge(request_id: &str, network: wire::BridgeNetwork) -> wire::StartReque
 }
 
 async fn inspect(f: &Fixture, id: &str) -> wire::Machine {
-    Machines::inspect(&f.service, Request::new(machine_ref(id)))
+    MachinesService::get_machine(&f.service, Request::new(machine_ref(id)))
         .await
         .unwrap()
         .into_inner()
@@ -4199,7 +4251,7 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
     }
 
     let nat = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "c".into(),
             nat: Some(wire::NatNetwork {}),
             ..request()
@@ -4210,7 +4262,7 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
     assert!(status_of_machine(&nat).mac.is_empty());
     assert!(inspect(&f, &fixed.machine_id).await.network.is_some());
     let none = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "d".into(),
             ..request()
         })
@@ -4225,7 +4277,7 @@ async fn a_start_whose_network_never_comes_up_fails_within_the_bound_and_release
     f.probe.lan.say(Guest::Configuring, "", "no lease");
     let begun = Instant::now();
     let error = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             network_timeout_ms: 500,
             ..on_bridge(
                 "a",
@@ -4299,7 +4351,7 @@ async fn an_agent_without_lan_networking_is_refused_for_a_bridge_and_unobserved_
     assert!(f.probe.lan.requests.lock().unwrap().is_empty());
     // NAT has always worked without the agent's help: nothing to wait for, nothing claimed.
     let nat = f
-        .start_with(wire::StartRequest {
+        .start_with(wire::CreateMachineRequest {
             request_id: "b".into(),
             nat: Some(wire::NatNetwork {}),
             ..request()
@@ -4359,9 +4411,9 @@ async fn a_restart_applies_the_same_network_again_and_cleans_up_when_it_does_not
     let id = machine.machine_id.clone();
     let attempts = AtomicUsize::new(0);
     let restart = || {
-        Machines::restart(
+        MachinesService::restart_machine(
             &f.service,
-            Request::new(wire::RestartRequest {
+            Request::new(wire::RestartMachineRequest {
                 machine_id: id.clone(),
                 start_timeout_ms: 0,
                 request_id: format!("restart-{}", attempts.fetch_add(1, Ordering::SeqCst)),

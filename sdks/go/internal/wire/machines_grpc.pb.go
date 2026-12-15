@@ -19,67 +19,67 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Machines_Negotiate_FullMethodName      = "/nestlet.machines.v1.Machines/Negotiate"
-	Machines_OpenDisk_FullMethodName       = "/nestlet.machines.v1.Machines/OpenDisk"
-	Machines_Start_FullMethodName          = "/nestlet.machines.v1.Machines/Start"
-	Machines_Inspect_FullMethodName        = "/nestlet.machines.v1.Machines/Inspect"
-	Machines_Exec_FullMethodName           = "/nestlet.machines.v1.Machines/Exec"
-	Machines_ReadFile_FullMethodName       = "/nestlet.machines.v1.Machines/ReadFile"
-	Machines_WriteFile_FullMethodName      = "/nestlet.machines.v1.Machines/WriteFile"
-	Machines_Stop_FullMethodName           = "/nestlet.machines.v1.Machines/Stop"
-	Machines_Seal_FullMethodName           = "/nestlet.machines.v1.Machines/Seal"
-	Machines_Own_FullMethodName            = "/nestlet.machines.v1.Machines/Own"
-	Machines_Destroy_FullMethodName        = "/nestlet.machines.v1.Machines/Destroy"
-	Machines_Restart_FullMethodName        = "/nestlet.machines.v1.Machines/Restart"
-	Machines_Fork_FullMethodName           = "/nestlet.machines.v1.Machines/Fork"
-	Machines_Snapshot_FullMethodName       = "/nestlet.machines.v1.Machines/Snapshot"
-	Machines_OpenSnapshot_FullMethodName   = "/nestlet.machines.v1.Machines/OpenSnapshot"
-	Machines_RemoveSnapshot_FullMethodName = "/nestlet.machines.v1.Machines/RemoveSnapshot"
-	Machines_Restore_FullMethodName        = "/nestlet.machines.v1.Machines/Restore"
-	Machines_CreateVolume_FullMethodName   = "/nestlet.machines.v1.Machines/CreateVolume"
-	Machines_OpenVolume_FullMethodName     = "/nestlet.machines.v1.Machines/OpenVolume"
-	Machines_RemoveVolume_FullMethodName   = "/nestlet.machines.v1.Machines/RemoveVolume"
-	Machines_LoadImage_FullMethodName      = "/nestlet.machines.v1.Machines/LoadImage"
-	Machines_SaveImage_FullMethodName      = "/nestlet.machines.v1.Machines/SaveImage"
-	Machines_ListImages_FullMethodName     = "/nestlet.machines.v1.Machines/ListImages"
-	Machines_InspectImage_FullMethodName   = "/nestlet.machines.v1.Machines/InspectImage"
-	Machines_TagImage_FullMethodName       = "/nestlet.machines.v1.Machines/TagImage"
-	Machines_RemoveImage_FullMethodName    = "/nestlet.machines.v1.Machines/RemoveImage"
-	Machines_PullImage_FullMethodName      = "/nestlet.machines.v1.Machines/PullImage"
-	Machines_PruneImages_FullMethodName    = "/nestlet.machines.v1.Machines/PruneImages"
-	Machines_BuildImage_FullMethodName     = "/nestlet.machines.v1.Machines/BuildImage"
-	Machines_CommitMachine_FullMethodName  = "/nestlet.machines.v1.Machines/CommitMachine"
+	MachinesService_NegotiateCapabilities_FullMethodName = "/nestlet.machines.v1.MachinesService/NegotiateCapabilities"
+	MachinesService_GetDisk_FullMethodName               = "/nestlet.machines.v1.MachinesService/GetDisk"
+	MachinesService_CreateMachine_FullMethodName         = "/nestlet.machines.v1.MachinesService/CreateMachine"
+	MachinesService_GetMachine_FullMethodName            = "/nestlet.machines.v1.MachinesService/GetMachine"
+	MachinesService_ExecMachineCommand_FullMethodName    = "/nestlet.machines.v1.MachinesService/ExecMachineCommand"
+	MachinesService_DownloadMachineFile_FullMethodName   = "/nestlet.machines.v1.MachinesService/DownloadMachineFile"
+	MachinesService_UploadMachineFile_FullMethodName     = "/nestlet.machines.v1.MachinesService/UploadMachineFile"
+	MachinesService_StopMachine_FullMethodName           = "/nestlet.machines.v1.MachinesService/StopMachine"
+	MachinesService_SealMachine_FullMethodName           = "/nestlet.machines.v1.MachinesService/SealMachine"
+	MachinesService_OwnMachine_FullMethodName            = "/nestlet.machines.v1.MachinesService/OwnMachine"
+	MachinesService_DeleteMachine_FullMethodName         = "/nestlet.machines.v1.MachinesService/DeleteMachine"
+	MachinesService_RestartMachine_FullMethodName        = "/nestlet.machines.v1.MachinesService/RestartMachine"
+	MachinesService_ForkMachine_FullMethodName           = "/nestlet.machines.v1.MachinesService/ForkMachine"
+	MachinesService_CreateSnapshot_FullMethodName        = "/nestlet.machines.v1.MachinesService/CreateSnapshot"
+	MachinesService_GetSnapshot_FullMethodName           = "/nestlet.machines.v1.MachinesService/GetSnapshot"
+	MachinesService_DeleteSnapshot_FullMethodName        = "/nestlet.machines.v1.MachinesService/DeleteSnapshot"
+	MachinesService_RestoreSnapshot_FullMethodName       = "/nestlet.machines.v1.MachinesService/RestoreSnapshot"
+	MachinesService_CreateVolume_FullMethodName          = "/nestlet.machines.v1.MachinesService/CreateVolume"
+	MachinesService_GetVolume_FullMethodName             = "/nestlet.machines.v1.MachinesService/GetVolume"
+	MachinesService_DeleteVolume_FullMethodName          = "/nestlet.machines.v1.MachinesService/DeleteVolume"
+	MachinesService_LoadImage_FullMethodName             = "/nestlet.machines.v1.MachinesService/LoadImage"
+	MachinesService_SaveImage_FullMethodName             = "/nestlet.machines.v1.MachinesService/SaveImage"
+	MachinesService_ListImages_FullMethodName            = "/nestlet.machines.v1.MachinesService/ListImages"
+	MachinesService_InspectImage_FullMethodName          = "/nestlet.machines.v1.MachinesService/InspectImage"
+	MachinesService_TagImage_FullMethodName              = "/nestlet.machines.v1.MachinesService/TagImage"
+	MachinesService_RemoveImage_FullMethodName           = "/nestlet.machines.v1.MachinesService/RemoveImage"
+	MachinesService_PullImage_FullMethodName             = "/nestlet.machines.v1.MachinesService/PullImage"
+	MachinesService_PruneImages_FullMethodName           = "/nestlet.machines.v1.MachinesService/PruneImages"
+	MachinesService_BuildImage_FullMethodName            = "/nestlet.machines.v1.MachinesService/BuildImage"
+	MachinesService_PublishMachineImage_FullMethodName   = "/nestlet.machines.v1.MachinesService/PublishMachineImage"
 )
 
-// MachinesClient is the client API for Machines service.
+// MachinesServiceClient is the client API for MachinesService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.
-type MachinesClient interface {
-	// Reports what this host can do. Must be called before Start.
-	Negotiate(ctx context.Context, in *NegotiateRequest, opts ...grpc.CallOption) (*NegotiateResponse, error)
+type MachinesServiceClient interface {
+	// Reports what this host can do. Must be called before CreateMachine.
+	NegotiateCapabilities(ctx context.Context, in *NegotiateCapabilitiesRequest, opts ...grpc.CallOption) (*NegotiateCapabilitiesResponse, error)
 	// Resolves a system disk generation in the host's store.
-	OpenDisk(ctx context.Context, in *DiskRef, opts ...grpc.CallOption) (*Disk, error)
+	GetDisk(ctx context.Context, in *GetDiskRequest, opts ...grpc.CallOption) (*Disk, error)
 	// Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
 	// identical input returns the original machine; with different input, ALREADY_EXISTS.
-	Start(ctx context.Context, in *StartRequest, opts ...grpc.CallOption) (*Machine, error)
+	CreateMachine(ctx context.Context, in *CreateMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Returns a machine as the host last observed it.
-	Inspect(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error)
+	GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
-	Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResult, error)
+	ExecMachineCommand(ctx context.Context, in *ExecMachineCommandRequest, opts ...grpc.CallOption) (*ExecMachineCommandResponse, error)
 	// Reads one regular file of the running machine, confined beneath its file root: a link or
 	// `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
-	ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error)
+	DownloadMachineFile(ctx context.Context, in *DownloadMachineFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadMachineFileResponse], error)
 	// Creates or replaces one regular file; the parent directory must exist and a link at the
 	// final component is refused. The first message carries the header, the rest the bytes.
 	// Nothing is left behind when any step fails.
-	WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileChunk, WriteFileResult], error)
+	UploadMachineFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadMachineFileRequest, UploadMachineFileResponse], error)
 	// Powers the guest off gracefully and keeps the machine's disk under the host.
-	Stop(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error)
+	StopMachine(ctx context.Context, in *StopMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Gracefully shuts down and publishes the machine's overlay as a new generation.
-	Seal(ctx context.Context, in *SealRequest, opts ...grpc.CallOption) (*Disk, error)
+	SealMachine(ctx context.Context, in *SealMachineRequest, opts ...grpc.CallOption) (*Disk, error)
 	// Keeps the machine alive for as long as this call is open: its owner stream. The host sends
 	// the machine at once and again after every change of its state, and ends the stream after a
 	// destroyed machine (a reclaimed one included). When the stream ends (the caller cancelled,
@@ -89,49 +89,49 @@ type MachinesClient interface {
 	// the previous owner, whose stream then fails with ABORTED. A machine nobody attached to
 	// within the lease of its creation or last change is reclaimed the same way.
 	// NOT_FOUND for an unknown machine. Hand-written in the SDK (the owner stream of its runtime).
-	Own(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Machine], error)
+	OwnMachine(ctx context.Context, in *OwnMachineRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Machine], error)
 	// Stops the machine if needed and discards everything it owns. Idempotent.
-	Destroy(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error)
+	DeleteMachine(ctx context.Context, in *DeleteMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
 	// are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
 	// machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
 	// A failed boot leaves the machine STOPPED with its disks, ready for another try.
-	Restart(ctx context.Context, in *RestartRequest, opts ...grpc.CallOption) (*Machine, error)
+	RestartMachine(ctx context.Context, in *RestartMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Cold boots a new machine from a consistent view of a running machine's disk. Never copies
 	// RAM or processes, never publishes a disk or snapshot, and leaves the source running.
-	// Replay rules are those of Start.
-	Fork(ctx context.Context, in *ForkRequest, opts ...grpc.CallOption) (*Machine, error)
+	// Replay rules are those of CreateMachine.
+	ForkMachine(ctx context.Context, in *ForkMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
 	// and keeps the machine running. Snapshots live for the host session, not beyond it.
-	Snapshot(ctx context.Context, in *SnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
+	CreateSnapshot(ctx context.Context, in *CreateSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
 	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
-	OpenSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error)
+	GetSnapshot(ctx context.Context, in *GetSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
 	// Deletes the snapshot. Machines already restored from it keep running.
-	RemoveSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error)
+	DeleteSnapshot(ctx context.Context, in *DeleteSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
 	// Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
-	Restore(ctx context.Context, in *RestoreRequest, opts ...grpc.CallOption) (*RestoreResult, error)
+	RestoreSnapshot(ctx context.Context, in *RestoreSnapshotRequest, opts ...grpc.CallOption) (*RestoreSnapshotResponse, error)
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
 	CreateVolume(ctx context.Context, in *CreateVolumeRequest, opts ...grpc.CallOption) (*Volume, error)
 	// Resolves a volume by name, optionally pinned to the id it was issued for.
-	OpenVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error)
+	GetVolume(ctx context.Context, in *GetVolumeRequest, opts ...grpc.CallOption) (*Volume, error)
 	// Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
-	RemoveVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error)
+	DeleteVolume(ctx context.Context, in *DeleteVolumeRequest, opts ...grpc.CallOption) (*Volume, error)
 	// Verifies an OCI layout archive (a tar) and adds the image to the host's catalog, optionally
 	// tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
 	// added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
-	LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImageChunk, Image], error)
+	LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadImageRequest, Image], error)
 	// Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
-	SaveImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ImageChunk], error)
+	SaveImage(ctx context.Context, in *SaveImageRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SaveImageResponse], error)
 	// Lists the images in the host's catalog.
 	ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error)
 	// Returns an image with its layers and config.
-	InspectImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (*ImageDetail, error)
+	InspectImage(ctx context.Context, in *InspectImageRequest, opts ...grpc.CallOption) (*InspectImageResponse, error)
 	// Points a tag at the image; a moved tag leaves the old content in place.
 	TagImage(ctx context.Context, in *TagImageRequest, opts ...grpc.CallOption) (*Image, error)
 	// A tag reference only removes that tag. A digest reference deletes the content and every tag
 	// on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
-	RemoveImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (*RemoveImageResponse, error)
+	RemoveImage(ctx context.Context, in *RemoveImageRequest, opts ...grpc.CallOption) (*RemoveImageResponse, error)
 	// Download an image from a registry the host's policy names, verify every digest and add
 	// it to the catalog under its reference as a tag (none for a reference by digest).
 	PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*Image, error)
@@ -152,7 +152,7 @@ type MachinesClient interface {
 	//	pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
 	//	output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
 	//	RESOURCE_EXHAUSTED when the context or the result is too large.
-	BuildImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[BuildChunk, BuildResult], error)
+	BuildImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[BuildImageRequest, BuildImageResponse], error)
 	// Publishes the filesystem of a running image machine as a new local image: one layer over
 	// the image the machine booted, holding what it added, changed and deleted, taken from one
 	// crash-consistent view of its disk (the guest is told to sync and its CPUs pause while the
@@ -164,74 +164,74 @@ type MachinesClient interface {
 	//	disk machine is sealed, not committed); INVALID_ARGUMENT for a bad tag; NOT_FOUND for an
 	//	unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
 	//	RESOURCE_EXHAUSTED when storage runs out.
-	CommitMachine(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*Image, error)
+	PublishMachineImage(ctx context.Context, in *PublishMachineImageRequest, opts ...grpc.CallOption) (*Image, error)
 }
 
-type machinesClient struct {
+type machinesServiceClient struct {
 	cc grpc.ClientConnInterface
 }
 
-func NewMachinesClient(cc grpc.ClientConnInterface) MachinesClient {
-	return &machinesClient{cc}
+func NewMachinesServiceClient(cc grpc.ClientConnInterface) MachinesServiceClient {
+	return &machinesServiceClient{cc}
 }
 
-func (c *machinesClient) Negotiate(ctx context.Context, in *NegotiateRequest, opts ...grpc.CallOption) (*NegotiateResponse, error) {
+func (c *machinesServiceClient) NegotiateCapabilities(ctx context.Context, in *NegotiateCapabilitiesRequest, opts ...grpc.CallOption) (*NegotiateCapabilitiesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(NegotiateResponse)
-	err := c.cc.Invoke(ctx, Machines_Negotiate_FullMethodName, in, out, cOpts...)
+	out := new(NegotiateCapabilitiesResponse)
+	err := c.cc.Invoke(ctx, MachinesService_NegotiateCapabilities_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) OpenDisk(ctx context.Context, in *DiskRef, opts ...grpc.CallOption) (*Disk, error) {
+func (c *machinesServiceClient) GetDisk(ctx context.Context, in *GetDiskRequest, opts ...grpc.CallOption) (*Disk, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Disk)
-	err := c.cc.Invoke(ctx, Machines_OpenDisk_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_GetDisk_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Start(ctx context.Context, in *StartRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) CreateMachine(ctx context.Context, in *CreateMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Start_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_CreateMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Inspect(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Inspect_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_GetMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Exec(ctx context.Context, in *ExecRequest, opts ...grpc.CallOption) (*ExecResult, error) {
+func (c *machinesServiceClient) ExecMachineCommand(ctx context.Context, in *ExecMachineCommandRequest, opts ...grpc.CallOption) (*ExecMachineCommandResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ExecResult)
-	err := c.cc.Invoke(ctx, Machines_Exec_FullMethodName, in, out, cOpts...)
+	out := new(ExecMachineCommandResponse)
+	err := c.cc.Invoke(ctx, MachinesService_ExecMachineCommand_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error) {
+func (c *machinesServiceClient) DownloadMachineFile(ctx context.Context, in *DownloadMachineFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadMachineFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[0], Machines_ReadFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[0], MachinesService_DownloadMachineFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[ReadFileRequest, FileChunk]{ClientStream: stream}
+	x := &grpc.GenericClientStream[DownloadMachineFileRequest, DownloadMachineFileResponse]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -242,48 +242,48 @@ func (c *machinesClient) ReadFile(ctx context.Context, in *ReadFileRequest, opts
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_ReadFileClient = grpc.ServerStreamingClient[FileChunk]
+type MachinesService_DownloadMachineFileClient = grpc.ServerStreamingClient[DownloadMachineFileResponse]
 
-func (c *machinesClient) WriteFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[WriteFileChunk, WriteFileResult], error) {
+func (c *machinesServiceClient) UploadMachineFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadMachineFileRequest, UploadMachineFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[1], Machines_WriteFile_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[1], MachinesService_UploadMachineFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[WriteFileChunk, WriteFileResult]{ClientStream: stream}
+	x := &grpc.GenericClientStream[UploadMachineFileRequest, UploadMachineFileResponse]{ClientStream: stream}
 	return x, nil
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_WriteFileClient = grpc.ClientStreamingClient[WriteFileChunk, WriteFileResult]
+type MachinesService_UploadMachineFileClient = grpc.ClientStreamingClient[UploadMachineFileRequest, UploadMachineFileResponse]
 
-func (c *machinesClient) Stop(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) StopMachine(ctx context.Context, in *StopMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Stop_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_StopMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Seal(ctx context.Context, in *SealRequest, opts ...grpc.CallOption) (*Disk, error) {
+func (c *machinesServiceClient) SealMachine(ctx context.Context, in *SealMachineRequest, opts ...grpc.CallOption) (*Disk, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Disk)
-	err := c.cc.Invoke(ctx, Machines_Seal_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_SealMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Own(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Machine], error) {
+func (c *machinesServiceClient) OwnMachine(ctx context.Context, in *OwnMachineRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Machine], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[2], Machines_Own_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[2], MachinesService_OwnMachine_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[MachineRef, Machine]{ClientStream: stream}
+	x := &grpc.GenericClientStream[OwnMachineRequest, Machine]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -294,128 +294,128 @@ func (c *machinesClient) Own(ctx context.Context, in *MachineRef, opts ...grpc.C
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_OwnClient = grpc.ServerStreamingClient[Machine]
+type MachinesService_OwnMachineClient = grpc.ServerStreamingClient[Machine]
 
-func (c *machinesClient) Destroy(ctx context.Context, in *MachineRef, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) DeleteMachine(ctx context.Context, in *DeleteMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Destroy_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_DeleteMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Restart(ctx context.Context, in *RestartRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) RestartMachine(ctx context.Context, in *RestartMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Restart_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_RestartMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Fork(ctx context.Context, in *ForkRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *machinesServiceClient) ForkMachine(ctx context.Context, in *ForkMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
-	err := c.cc.Invoke(ctx, Machines_Fork_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_ForkMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Snapshot(ctx context.Context, in *SnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error) {
+func (c *machinesServiceClient) CreateSnapshot(ctx context.Context, in *CreateSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Snapshot)
-	err := c.cc.Invoke(ctx, Machines_Snapshot_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_CreateSnapshot_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) OpenSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error) {
+func (c *machinesServiceClient) GetSnapshot(ctx context.Context, in *GetSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Snapshot)
-	err := c.cc.Invoke(ctx, Machines_OpenSnapshot_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_GetSnapshot_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) RemoveSnapshot(ctx context.Context, in *SnapshotRef, opts ...grpc.CallOption) (*Snapshot, error) {
+func (c *machinesServiceClient) DeleteSnapshot(ctx context.Context, in *DeleteSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Snapshot)
-	err := c.cc.Invoke(ctx, Machines_RemoveSnapshot_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_DeleteSnapshot_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) Restore(ctx context.Context, in *RestoreRequest, opts ...grpc.CallOption) (*RestoreResult, error) {
+func (c *machinesServiceClient) RestoreSnapshot(ctx context.Context, in *RestoreSnapshotRequest, opts ...grpc.CallOption) (*RestoreSnapshotResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RestoreResult)
-	err := c.cc.Invoke(ctx, Machines_Restore_FullMethodName, in, out, cOpts...)
+	out := new(RestoreSnapshotResponse)
+	err := c.cc.Invoke(ctx, MachinesService_RestoreSnapshot_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) CreateVolume(ctx context.Context, in *CreateVolumeRequest, opts ...grpc.CallOption) (*Volume, error) {
-	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Volume)
-	err := c.cc.Invoke(ctx, Machines_CreateVolume_FullMethodName, in, out, cOpts...)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (c *machinesClient) OpenVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error) {
+func (c *machinesServiceClient) CreateVolume(ctx context.Context, in *CreateVolumeRequest, opts ...grpc.CallOption) (*Volume, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Volume)
-	err := c.cc.Invoke(ctx, Machines_OpenVolume_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_CreateVolume_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) RemoveVolume(ctx context.Context, in *VolumeRef, opts ...grpc.CallOption) (*Volume, error) {
+func (c *machinesServiceClient) GetVolume(ctx context.Context, in *GetVolumeRequest, opts ...grpc.CallOption) (*Volume, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Volume)
-	err := c.cc.Invoke(ctx, Machines_RemoveVolume_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_GetVolume_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[ImageChunk, Image], error) {
+func (c *machinesServiceClient) DeleteVolume(ctx context.Context, in *DeleteVolumeRequest, opts ...grpc.CallOption) (*Volume, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[3], Machines_LoadImage_FullMethodName, cOpts...)
+	out := new(Volume)
+	err := c.cc.Invoke(ctx, MachinesService_DeleteVolume_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[ImageChunk, Image]{ClientStream: stream}
+	return out, nil
+}
+
+func (c *machinesServiceClient) LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadImageRequest, Image], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[3], MachinesService_LoadImage_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[LoadImageRequest, Image]{ClientStream: stream}
 	return x, nil
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_LoadImageClient = grpc.ClientStreamingClient[ImageChunk, Image]
+type MachinesService_LoadImageClient = grpc.ClientStreamingClient[LoadImageRequest, Image]
 
-func (c *machinesClient) SaveImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ImageChunk], error) {
+func (c *machinesServiceClient) SaveImage(ctx context.Context, in *SaveImageRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SaveImageResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[4], Machines_SaveImage_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[4], MachinesService_SaveImage_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[ImageRef, ImageChunk]{ClientStream: stream}
+	x := &grpc.GenericClientStream[SaveImageRequest, SaveImageResponse]{ClientStream: stream}
 	if err := x.ClientStream.SendMsg(in); err != nil {
 		return nil, err
 	}
@@ -426,120 +426,120 @@ func (c *machinesClient) SaveImage(ctx context.Context, in *ImageRef, opts ...gr
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_SaveImageClient = grpc.ServerStreamingClient[ImageChunk]
+type MachinesService_SaveImageClient = grpc.ServerStreamingClient[SaveImageResponse]
 
-func (c *machinesClient) ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error) {
+func (c *machinesServiceClient) ListImages(ctx context.Context, in *ListImagesRequest, opts ...grpc.CallOption) (*ListImagesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListImagesResponse)
-	err := c.cc.Invoke(ctx, Machines_ListImages_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_ListImages_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) InspectImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (*ImageDetail, error) {
+func (c *machinesServiceClient) InspectImage(ctx context.Context, in *InspectImageRequest, opts ...grpc.CallOption) (*InspectImageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(ImageDetail)
-	err := c.cc.Invoke(ctx, Machines_InspectImage_FullMethodName, in, out, cOpts...)
+	out := new(InspectImageResponse)
+	err := c.cc.Invoke(ctx, MachinesService_InspectImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) TagImage(ctx context.Context, in *TagImageRequest, opts ...grpc.CallOption) (*Image, error) {
+func (c *machinesServiceClient) TagImage(ctx context.Context, in *TagImageRequest, opts ...grpc.CallOption) (*Image, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Image)
-	err := c.cc.Invoke(ctx, Machines_TagImage_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_TagImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) RemoveImage(ctx context.Context, in *ImageRef, opts ...grpc.CallOption) (*RemoveImageResponse, error) {
+func (c *machinesServiceClient) RemoveImage(ctx context.Context, in *RemoveImageRequest, opts ...grpc.CallOption) (*RemoveImageResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(RemoveImageResponse)
-	err := c.cc.Invoke(ctx, Machines_RemoveImage_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_RemoveImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*Image, error) {
+func (c *machinesServiceClient) PullImage(ctx context.Context, in *PullImageRequest, opts ...grpc.CallOption) (*Image, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Image)
-	err := c.cc.Invoke(ctx, Machines_PullImage_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_PullImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) PruneImages(ctx context.Context, in *PruneImagesRequest, opts ...grpc.CallOption) (*PruneImagesResponse, error) {
+func (c *machinesServiceClient) PruneImages(ctx context.Context, in *PruneImagesRequest, opts ...grpc.CallOption) (*PruneImagesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(PruneImagesResponse)
-	err := c.cc.Invoke(ctx, Machines_PruneImages_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_PruneImages_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *machinesClient) BuildImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[BuildChunk, BuildResult], error) {
+func (c *machinesServiceClient) BuildImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[BuildImageRequest, BuildImageResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &Machines_ServiceDesc.Streams[5], Machines_BuildImage_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[5], MachinesService_BuildImage_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	x := &grpc.GenericClientStream[BuildChunk, BuildResult]{ClientStream: stream}
+	x := &grpc.GenericClientStream[BuildImageRequest, BuildImageResponse]{ClientStream: stream}
 	return x, nil
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_BuildImageClient = grpc.ClientStreamingClient[BuildChunk, BuildResult]
+type MachinesService_BuildImageClient = grpc.ClientStreamingClient[BuildImageRequest, BuildImageResponse]
 
-func (c *machinesClient) CommitMachine(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*Image, error) {
+func (c *machinesServiceClient) PublishMachineImage(ctx context.Context, in *PublishMachineImageRequest, opts ...grpc.CallOption) (*Image, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Image)
-	err := c.cc.Invoke(ctx, Machines_CommitMachine_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, MachinesService_PublishMachineImage_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// MachinesServer is the server API for Machines service.
-// All implementations must embed UnimplementedMachinesServer
+// MachinesServiceServer is the server API for MachinesService service.
+// All implementations must embed UnimplementedMachinesServiceServer
 // for forward compatibility.
 //
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.
-type MachinesServer interface {
-	// Reports what this host can do. Must be called before Start.
-	Negotiate(context.Context, *NegotiateRequest) (*NegotiateResponse, error)
+type MachinesServiceServer interface {
+	// Reports what this host can do. Must be called before CreateMachine.
+	NegotiateCapabilities(context.Context, *NegotiateCapabilitiesRequest) (*NegotiateCapabilitiesResponse, error)
 	// Resolves a system disk generation in the host's store.
-	OpenDisk(context.Context, *DiskRef) (*Disk, error)
+	GetDisk(context.Context, *GetDiskRequest) (*Disk, error)
 	// Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
 	// identical input returns the original machine; with different input, ALREADY_EXISTS.
-	Start(context.Context, *StartRequest) (*Machine, error)
+	CreateMachine(context.Context, *CreateMachineRequest) (*Machine, error)
 	// Returns a machine as the host last observed it.
-	Inspect(context.Context, *MachineRef) (*Machine, error)
+	GetMachine(context.Context, *GetMachineRequest) (*Machine, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
-	Exec(context.Context, *ExecRequest) (*ExecResult, error)
+	ExecMachineCommand(context.Context, *ExecMachineCommandRequest) (*ExecMachineCommandResponse, error)
 	// Reads one regular file of the running machine, confined beneath its file root: a link or
 	// `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
-	ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[FileChunk]) error
+	DownloadMachineFile(*DownloadMachineFileRequest, grpc.ServerStreamingServer[DownloadMachineFileResponse]) error
 	// Creates or replaces one regular file; the parent directory must exist and a link at the
 	// final component is refused. The first message carries the header, the rest the bytes.
 	// Nothing is left behind when any step fails.
-	WriteFile(grpc.ClientStreamingServer[WriteFileChunk, WriteFileResult]) error
+	UploadMachineFile(grpc.ClientStreamingServer[UploadMachineFileRequest, UploadMachineFileResponse]) error
 	// Powers the guest off gracefully and keeps the machine's disk under the host.
-	Stop(context.Context, *MachineRef) (*Machine, error)
+	StopMachine(context.Context, *StopMachineRequest) (*Machine, error)
 	// Gracefully shuts down and publishes the machine's overlay as a new generation.
-	Seal(context.Context, *SealRequest) (*Disk, error)
+	SealMachine(context.Context, *SealMachineRequest) (*Disk, error)
 	// Keeps the machine alive for as long as this call is open: its owner stream. The host sends
 	// the machine at once and again after every change of its state, and ends the stream after a
 	// destroyed machine (a reclaimed one included). When the stream ends (the caller cancelled,
@@ -549,49 +549,49 @@ type MachinesServer interface {
 	// the previous owner, whose stream then fails with ABORTED. A machine nobody attached to
 	// within the lease of its creation or last change is reclaimed the same way.
 	// NOT_FOUND for an unknown machine. Hand-written in the SDK (the owner stream of its runtime).
-	Own(*MachineRef, grpc.ServerStreamingServer[Machine]) error
+	OwnMachine(*OwnMachineRequest, grpc.ServerStreamingServer[Machine]) error
 	// Stops the machine if needed and discards everything it owns. Idempotent.
-	Destroy(context.Context, *MachineRef) (*Machine, error)
+	DeleteMachine(context.Context, *DeleteMachineRequest) (*Machine, error)
 	// Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
 	// are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
 	// machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
 	// A failed boot leaves the machine STOPPED with its disks, ready for another try.
-	Restart(context.Context, *RestartRequest) (*Machine, error)
+	RestartMachine(context.Context, *RestartMachineRequest) (*Machine, error)
 	// Cold boots a new machine from a consistent view of a running machine's disk. Never copies
 	// RAM or processes, never publishes a disk or snapshot, and leaves the source running.
-	// Replay rules are those of Start.
-	Fork(context.Context, *ForkRequest) (*Machine, error)
+	// Replay rules are those of CreateMachine.
+	ForkMachine(context.Context, *ForkMachineRequest) (*Machine, error)
 	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
 	// and keeps the machine running. Snapshots live for the host session, not beyond it.
-	Snapshot(context.Context, *SnapshotRequest) (*Snapshot, error)
+	CreateSnapshot(context.Context, *CreateSnapshotRequest) (*Snapshot, error)
 	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
-	OpenSnapshot(context.Context, *SnapshotRef) (*Snapshot, error)
+	GetSnapshot(context.Context, *GetSnapshotRequest) (*Snapshot, error)
 	// Deletes the snapshot. Machines already restored from it keep running.
-	RemoveSnapshot(context.Context, *SnapshotRef) (*Snapshot, error)
+	DeleteSnapshot(context.Context, *DeleteSnapshotRequest) (*Snapshot, error)
 	// Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
-	Restore(context.Context, *RestoreRequest) (*RestoreResult, error)
+	RestoreSnapshot(context.Context, *RestoreSnapshotRequest) (*RestoreSnapshotResponse, error)
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
 	CreateVolume(context.Context, *CreateVolumeRequest) (*Volume, error)
 	// Resolves a volume by name, optionally pinned to the id it was issued for.
-	OpenVolume(context.Context, *VolumeRef) (*Volume, error)
+	GetVolume(context.Context, *GetVolumeRequest) (*Volume, error)
 	// Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
-	RemoveVolume(context.Context, *VolumeRef) (*Volume, error)
+	DeleteVolume(context.Context, *DeleteVolumeRequest) (*Volume, error)
 	// Verifies an OCI layout archive (a tar) and adds the image to the host's catalog, optionally
 	// tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
 	// added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
-	LoadImage(grpc.ClientStreamingServer[ImageChunk, Image]) error
+	LoadImage(grpc.ClientStreamingServer[LoadImageRequest, Image]) error
 	// Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
-	SaveImage(*ImageRef, grpc.ServerStreamingServer[ImageChunk]) error
+	SaveImage(*SaveImageRequest, grpc.ServerStreamingServer[SaveImageResponse]) error
 	// Lists the images in the host's catalog.
 	ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error)
 	// Returns an image with its layers and config.
-	InspectImage(context.Context, *ImageRef) (*ImageDetail, error)
+	InspectImage(context.Context, *InspectImageRequest) (*InspectImageResponse, error)
 	// Points a tag at the image; a moved tag leaves the old content in place.
 	TagImage(context.Context, *TagImageRequest) (*Image, error)
 	// A tag reference only removes that tag. A digest reference deletes the content and every tag
 	// on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
-	RemoveImage(context.Context, *ImageRef) (*RemoveImageResponse, error)
+	RemoveImage(context.Context, *RemoveImageRequest) (*RemoveImageResponse, error)
 	// Download an image from a registry the host's policy names, verify every digest and add
 	// it to the catalog under its reference as a tag (none for a reference by digest).
 	PullImage(context.Context, *PullImageRequest) (*Image, error)
@@ -612,7 +612,7 @@ type MachinesServer interface {
 	//	pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
 	//	output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
 	//	RESOURCE_EXHAUSTED when the context or the result is too large.
-	BuildImage(grpc.ClientStreamingServer[BuildChunk, BuildResult]) error
+	BuildImage(grpc.ClientStreamingServer[BuildImageRequest, BuildImageResponse]) error
 	// Publishes the filesystem of a running image machine as a new local image: one layer over
 	// the image the machine booted, holding what it added, changed and deleted, taken from one
 	// crash-consistent view of its disk (the guest is told to sync and its CPUs pause while the
@@ -624,747 +624,747 @@ type MachinesServer interface {
 	//	disk machine is sealed, not committed); INVALID_ARGUMENT for a bad tag; NOT_FOUND for an
 	//	unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
 	//	RESOURCE_EXHAUSTED when storage runs out.
-	CommitMachine(context.Context, *CommitRequest) (*Image, error)
-	mustEmbedUnimplementedMachinesServer()
+	PublishMachineImage(context.Context, *PublishMachineImageRequest) (*Image, error)
+	mustEmbedUnimplementedMachinesServiceServer()
 }
 
-// UnimplementedMachinesServer must be embedded to have
+// UnimplementedMachinesServiceServer must be embedded to have
 // forward compatible implementations.
 //
 // NOTE: this should be embedded by value instead of pointer to avoid a nil
 // pointer dereference when methods are called.
-type UnimplementedMachinesServer struct{}
+type UnimplementedMachinesServiceServer struct{}
 
-func (UnimplementedMachinesServer) Negotiate(context.Context, *NegotiateRequest) (*NegotiateResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Negotiate not implemented")
+func (UnimplementedMachinesServiceServer) NegotiateCapabilities(context.Context, *NegotiateCapabilitiesRequest) (*NegotiateCapabilitiesResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method NegotiateCapabilities not implemented")
 }
-func (UnimplementedMachinesServer) OpenDisk(context.Context, *DiskRef) (*Disk, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method OpenDisk not implemented")
+func (UnimplementedMachinesServiceServer) GetDisk(context.Context, *GetDiskRequest) (*Disk, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetDisk not implemented")
 }
-func (UnimplementedMachinesServer) Start(context.Context, *StartRequest) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Start not implemented")
+func (UnimplementedMachinesServiceServer) CreateMachine(context.Context, *CreateMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateMachine not implemented")
 }
-func (UnimplementedMachinesServer) Inspect(context.Context, *MachineRef) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Inspect not implemented")
+func (UnimplementedMachinesServiceServer) GetMachine(context.Context, *GetMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetMachine not implemented")
 }
-func (UnimplementedMachinesServer) Exec(context.Context, *ExecRequest) (*ExecResult, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Exec not implemented")
+func (UnimplementedMachinesServiceServer) ExecMachineCommand(context.Context, *ExecMachineCommandRequest) (*ExecMachineCommandResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ExecMachineCommand not implemented")
 }
-func (UnimplementedMachinesServer) ReadFile(*ReadFileRequest, grpc.ServerStreamingServer[FileChunk]) error {
-	return status.Errorf(codes.Unimplemented, "method ReadFile not implemented")
+func (UnimplementedMachinesServiceServer) DownloadMachineFile(*DownloadMachineFileRequest, grpc.ServerStreamingServer[DownloadMachineFileResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method DownloadMachineFile not implemented")
 }
-func (UnimplementedMachinesServer) WriteFile(grpc.ClientStreamingServer[WriteFileChunk, WriteFileResult]) error {
-	return status.Errorf(codes.Unimplemented, "method WriteFile not implemented")
+func (UnimplementedMachinesServiceServer) UploadMachineFile(grpc.ClientStreamingServer[UploadMachineFileRequest, UploadMachineFileResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method UploadMachineFile not implemented")
 }
-func (UnimplementedMachinesServer) Stop(context.Context, *MachineRef) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Stop not implemented")
+func (UnimplementedMachinesServiceServer) StopMachine(context.Context, *StopMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method StopMachine not implemented")
 }
-func (UnimplementedMachinesServer) Seal(context.Context, *SealRequest) (*Disk, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Seal not implemented")
+func (UnimplementedMachinesServiceServer) SealMachine(context.Context, *SealMachineRequest) (*Disk, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SealMachine not implemented")
 }
-func (UnimplementedMachinesServer) Own(*MachineRef, grpc.ServerStreamingServer[Machine]) error {
-	return status.Errorf(codes.Unimplemented, "method Own not implemented")
+func (UnimplementedMachinesServiceServer) OwnMachine(*OwnMachineRequest, grpc.ServerStreamingServer[Machine]) error {
+	return status.Errorf(codes.Unimplemented, "method OwnMachine not implemented")
 }
-func (UnimplementedMachinesServer) Destroy(context.Context, *MachineRef) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Destroy not implemented")
+func (UnimplementedMachinesServiceServer) DeleteMachine(context.Context, *DeleteMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteMachine not implemented")
 }
-func (UnimplementedMachinesServer) Restart(context.Context, *RestartRequest) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Restart not implemented")
+func (UnimplementedMachinesServiceServer) RestartMachine(context.Context, *RestartMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RestartMachine not implemented")
 }
-func (UnimplementedMachinesServer) Fork(context.Context, *ForkRequest) (*Machine, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Fork not implemented")
+func (UnimplementedMachinesServiceServer) ForkMachine(context.Context, *ForkMachineRequest) (*Machine, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ForkMachine not implemented")
 }
-func (UnimplementedMachinesServer) Snapshot(context.Context, *SnapshotRequest) (*Snapshot, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Snapshot not implemented")
+func (UnimplementedMachinesServiceServer) CreateSnapshot(context.Context, *CreateSnapshotRequest) (*Snapshot, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateSnapshot not implemented")
 }
-func (UnimplementedMachinesServer) OpenSnapshot(context.Context, *SnapshotRef) (*Snapshot, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method OpenSnapshot not implemented")
+func (UnimplementedMachinesServiceServer) GetSnapshot(context.Context, *GetSnapshotRequest) (*Snapshot, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetSnapshot not implemented")
 }
-func (UnimplementedMachinesServer) RemoveSnapshot(context.Context, *SnapshotRef) (*Snapshot, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RemoveSnapshot not implemented")
+func (UnimplementedMachinesServiceServer) DeleteSnapshot(context.Context, *DeleteSnapshotRequest) (*Snapshot, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteSnapshot not implemented")
 }
-func (UnimplementedMachinesServer) Restore(context.Context, *RestoreRequest) (*RestoreResult, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method Restore not implemented")
+func (UnimplementedMachinesServiceServer) RestoreSnapshot(context.Context, *RestoreSnapshotRequest) (*RestoreSnapshotResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method RestoreSnapshot not implemented")
 }
-func (UnimplementedMachinesServer) CreateVolume(context.Context, *CreateVolumeRequest) (*Volume, error) {
+func (UnimplementedMachinesServiceServer) CreateVolume(context.Context, *CreateVolumeRequest) (*Volume, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CreateVolume not implemented")
 }
-func (UnimplementedMachinesServer) OpenVolume(context.Context, *VolumeRef) (*Volume, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method OpenVolume not implemented")
+func (UnimplementedMachinesServiceServer) GetVolume(context.Context, *GetVolumeRequest) (*Volume, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetVolume not implemented")
 }
-func (UnimplementedMachinesServer) RemoveVolume(context.Context, *VolumeRef) (*Volume, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RemoveVolume not implemented")
+func (UnimplementedMachinesServiceServer) DeleteVolume(context.Context, *DeleteVolumeRequest) (*Volume, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteVolume not implemented")
 }
-func (UnimplementedMachinesServer) LoadImage(grpc.ClientStreamingServer[ImageChunk, Image]) error {
+func (UnimplementedMachinesServiceServer) LoadImage(grpc.ClientStreamingServer[LoadImageRequest, Image]) error {
 	return status.Errorf(codes.Unimplemented, "method LoadImage not implemented")
 }
-func (UnimplementedMachinesServer) SaveImage(*ImageRef, grpc.ServerStreamingServer[ImageChunk]) error {
+func (UnimplementedMachinesServiceServer) SaveImage(*SaveImageRequest, grpc.ServerStreamingServer[SaveImageResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method SaveImage not implemented")
 }
-func (UnimplementedMachinesServer) ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error) {
+func (UnimplementedMachinesServiceServer) ListImages(context.Context, *ListImagesRequest) (*ListImagesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListImages not implemented")
 }
-func (UnimplementedMachinesServer) InspectImage(context.Context, *ImageRef) (*ImageDetail, error) {
+func (UnimplementedMachinesServiceServer) InspectImage(context.Context, *InspectImageRequest) (*InspectImageResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method InspectImage not implemented")
 }
-func (UnimplementedMachinesServer) TagImage(context.Context, *TagImageRequest) (*Image, error) {
+func (UnimplementedMachinesServiceServer) TagImage(context.Context, *TagImageRequest) (*Image, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method TagImage not implemented")
 }
-func (UnimplementedMachinesServer) RemoveImage(context.Context, *ImageRef) (*RemoveImageResponse, error) {
+func (UnimplementedMachinesServiceServer) RemoveImage(context.Context, *RemoveImageRequest) (*RemoveImageResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method RemoveImage not implemented")
 }
-func (UnimplementedMachinesServer) PullImage(context.Context, *PullImageRequest) (*Image, error) {
+func (UnimplementedMachinesServiceServer) PullImage(context.Context, *PullImageRequest) (*Image, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PullImage not implemented")
 }
-func (UnimplementedMachinesServer) PruneImages(context.Context, *PruneImagesRequest) (*PruneImagesResponse, error) {
+func (UnimplementedMachinesServiceServer) PruneImages(context.Context, *PruneImagesRequest) (*PruneImagesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method PruneImages not implemented")
 }
-func (UnimplementedMachinesServer) BuildImage(grpc.ClientStreamingServer[BuildChunk, BuildResult]) error {
+func (UnimplementedMachinesServiceServer) BuildImage(grpc.ClientStreamingServer[BuildImageRequest, BuildImageResponse]) error {
 	return status.Errorf(codes.Unimplemented, "method BuildImage not implemented")
 }
-func (UnimplementedMachinesServer) CommitMachine(context.Context, *CommitRequest) (*Image, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method CommitMachine not implemented")
+func (UnimplementedMachinesServiceServer) PublishMachineImage(context.Context, *PublishMachineImageRequest) (*Image, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PublishMachineImage not implemented")
 }
-func (UnimplementedMachinesServer) mustEmbedUnimplementedMachinesServer() {}
-func (UnimplementedMachinesServer) testEmbeddedByValue()                  {}
+func (UnimplementedMachinesServiceServer) mustEmbedUnimplementedMachinesServiceServer() {}
+func (UnimplementedMachinesServiceServer) testEmbeddedByValue()                         {}
 
-// UnsafeMachinesServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to MachinesServer will
+// UnsafeMachinesServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to MachinesServiceServer will
 // result in compilation errors.
-type UnsafeMachinesServer interface {
-	mustEmbedUnimplementedMachinesServer()
+type UnsafeMachinesServiceServer interface {
+	mustEmbedUnimplementedMachinesServiceServer()
 }
 
-func RegisterMachinesServer(s grpc.ServiceRegistrar, srv MachinesServer) {
-	// If the following call pancis, it indicates UnimplementedMachinesServer was
+func RegisterMachinesServiceServer(s grpc.ServiceRegistrar, srv MachinesServiceServer) {
+	// If the following call pancis, it indicates UnimplementedMachinesServiceServer was
 	// embedded by pointer and is nil.  This will cause panics if an
 	// unimplemented method is ever invoked, so we test this at initialization
 	// time to prevent it from happening at runtime later due to I/O.
 	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
 		t.testEmbeddedByValue()
 	}
-	s.RegisterService(&Machines_ServiceDesc, srv)
+	s.RegisterService(&MachinesService_ServiceDesc, srv)
 }
 
-func _Machines_Negotiate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(NegotiateRequest)
+func _MachinesService_NegotiateCapabilities_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(NegotiateCapabilitiesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Negotiate(ctx, in)
+		return srv.(MachinesServiceServer).NegotiateCapabilities(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Negotiate_FullMethodName,
+		FullMethod: MachinesService_NegotiateCapabilities_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Negotiate(ctx, req.(*NegotiateRequest))
+		return srv.(MachinesServiceServer).NegotiateCapabilities(ctx, req.(*NegotiateCapabilitiesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_OpenDisk_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DiskRef)
+func _MachinesService_GetDisk_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDiskRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).OpenDisk(ctx, in)
+		return srv.(MachinesServiceServer).GetDisk(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_OpenDisk_FullMethodName,
+		FullMethod: MachinesService_GetDisk_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).OpenDisk(ctx, req.(*DiskRef))
+		return srv.(MachinesServiceServer).GetDisk(ctx, req.(*GetDiskRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Start_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(StartRequest)
+func _MachinesService_CreateMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Start(ctx, in)
+		return srv.(MachinesServiceServer).CreateMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Start_FullMethodName,
+		FullMethod: MachinesService_CreateMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Start(ctx, req.(*StartRequest))
+		return srv.(MachinesServiceServer).CreateMachine(ctx, req.(*CreateMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Inspect_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(MachineRef)
+func _MachinesService_GetMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Inspect(ctx, in)
+		return srv.(MachinesServiceServer).GetMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Inspect_FullMethodName,
+		FullMethod: MachinesService_GetMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Inspect(ctx, req.(*MachineRef))
+		return srv.(MachinesServiceServer).GetMachine(ctx, req.(*GetMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Exec_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ExecRequest)
+func _MachinesService_ExecMachineCommand_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExecMachineCommandRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Exec(ctx, in)
+		return srv.(MachinesServiceServer).ExecMachineCommand(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Exec_FullMethodName,
+		FullMethod: MachinesService_ExecMachineCommand_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Exec(ctx, req.(*ExecRequest))
+		return srv.(MachinesServiceServer).ExecMachineCommand(ctx, req.(*ExecMachineCommandRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_ReadFile_Handler(srv interface{}, stream grpc.ServerStream) error {
-	m := new(ReadFileRequest)
+func _MachinesService_DownloadMachineFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(DownloadMachineFileRequest)
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(MachinesServer).ReadFile(m, &grpc.GenericServerStream[ReadFileRequest, FileChunk]{ServerStream: stream})
+	return srv.(MachinesServiceServer).DownloadMachineFile(m, &grpc.GenericServerStream[DownloadMachineFileRequest, DownloadMachineFileResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_ReadFileServer = grpc.ServerStreamingServer[FileChunk]
+type MachinesService_DownloadMachineFileServer = grpc.ServerStreamingServer[DownloadMachineFileResponse]
 
-func _Machines_WriteFile_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(MachinesServer).WriteFile(&grpc.GenericServerStream[WriteFileChunk, WriteFileResult]{ServerStream: stream})
+func _MachinesService_UploadMachineFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(MachinesServiceServer).UploadMachineFile(&grpc.GenericServerStream[UploadMachineFileRequest, UploadMachineFileResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_WriteFileServer = grpc.ClientStreamingServer[WriteFileChunk, WriteFileResult]
+type MachinesService_UploadMachineFileServer = grpc.ClientStreamingServer[UploadMachineFileRequest, UploadMachineFileResponse]
 
-func _Machines_Stop_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(MachineRef)
+func _MachinesService_StopMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StopMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Stop(ctx, in)
+		return srv.(MachinesServiceServer).StopMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Stop_FullMethodName,
+		FullMethod: MachinesService_StopMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Stop(ctx, req.(*MachineRef))
+		return srv.(MachinesServiceServer).StopMachine(ctx, req.(*StopMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Seal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SealRequest)
+func _MachinesService_SealMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SealMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Seal(ctx, in)
+		return srv.(MachinesServiceServer).SealMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Seal_FullMethodName,
+		FullMethod: MachinesService_SealMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Seal(ctx, req.(*SealRequest))
+		return srv.(MachinesServiceServer).SealMachine(ctx, req.(*SealMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Own_Handler(srv interface{}, stream grpc.ServerStream) error {
-	m := new(MachineRef)
+func _MachinesService_OwnMachine_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(OwnMachineRequest)
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(MachinesServer).Own(m, &grpc.GenericServerStream[MachineRef, Machine]{ServerStream: stream})
+	return srv.(MachinesServiceServer).OwnMachine(m, &grpc.GenericServerStream[OwnMachineRequest, Machine]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_OwnServer = grpc.ServerStreamingServer[Machine]
+type MachinesService_OwnMachineServer = grpc.ServerStreamingServer[Machine]
 
-func _Machines_Destroy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(MachineRef)
+func _MachinesService_DeleteMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Destroy(ctx, in)
+		return srv.(MachinesServiceServer).DeleteMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Destroy_FullMethodName,
+		FullMethod: MachinesService_DeleteMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Destroy(ctx, req.(*MachineRef))
+		return srv.(MachinesServiceServer).DeleteMachine(ctx, req.(*DeleteMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Restart_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RestartRequest)
+func _MachinesService_RestartMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestartMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Restart(ctx, in)
+		return srv.(MachinesServiceServer).RestartMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Restart_FullMethodName,
+		FullMethod: MachinesService_RestartMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Restart(ctx, req.(*RestartRequest))
+		return srv.(MachinesServiceServer).RestartMachine(ctx, req.(*RestartMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Fork_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ForkRequest)
+func _MachinesService_ForkMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ForkMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Fork(ctx, in)
+		return srv.(MachinesServiceServer).ForkMachine(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Fork_FullMethodName,
+		FullMethod: MachinesService_ForkMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Fork(ctx, req.(*ForkRequest))
+		return srv.(MachinesServiceServer).ForkMachine(ctx, req.(*ForkMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Snapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SnapshotRequest)
+func _MachinesService_CreateSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateSnapshotRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Snapshot(ctx, in)
+		return srv.(MachinesServiceServer).CreateSnapshot(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Snapshot_FullMethodName,
+		FullMethod: MachinesService_CreateSnapshot_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Snapshot(ctx, req.(*SnapshotRequest))
+		return srv.(MachinesServiceServer).CreateSnapshot(ctx, req.(*CreateSnapshotRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_OpenSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SnapshotRef)
+func _MachinesService_GetSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSnapshotRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).OpenSnapshot(ctx, in)
+		return srv.(MachinesServiceServer).GetSnapshot(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_OpenSnapshot_FullMethodName,
+		FullMethod: MachinesService_GetSnapshot_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).OpenSnapshot(ctx, req.(*SnapshotRef))
+		return srv.(MachinesServiceServer).GetSnapshot(ctx, req.(*GetSnapshotRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_RemoveSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(SnapshotRef)
+func _MachinesService_DeleteSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteSnapshotRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).RemoveSnapshot(ctx, in)
+		return srv.(MachinesServiceServer).DeleteSnapshot(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_RemoveSnapshot_FullMethodName,
+		FullMethod: MachinesService_DeleteSnapshot_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).RemoveSnapshot(ctx, req.(*SnapshotRef))
+		return srv.(MachinesServiceServer).DeleteSnapshot(ctx, req.(*DeleteSnapshotRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_Restore_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RestoreRequest)
+func _MachinesService_RestoreSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RestoreSnapshotRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).Restore(ctx, in)
+		return srv.(MachinesServiceServer).RestoreSnapshot(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_Restore_FullMethodName,
+		FullMethod: MachinesService_RestoreSnapshot_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).Restore(ctx, req.(*RestoreRequest))
+		return srv.(MachinesServiceServer).RestoreSnapshot(ctx, req.(*RestoreSnapshotRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_CreateVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _MachinesService_CreateVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(CreateVolumeRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).CreateVolume(ctx, in)
+		return srv.(MachinesServiceServer).CreateVolume(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_CreateVolume_FullMethodName,
+		FullMethod: MachinesService_CreateVolume_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).CreateVolume(ctx, req.(*CreateVolumeRequest))
+		return srv.(MachinesServiceServer).CreateVolume(ctx, req.(*CreateVolumeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_OpenVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(VolumeRef)
+func _MachinesService_GetVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetVolumeRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).OpenVolume(ctx, in)
+		return srv.(MachinesServiceServer).GetVolume(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_OpenVolume_FullMethodName,
+		FullMethod: MachinesService_GetVolume_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).OpenVolume(ctx, req.(*VolumeRef))
+		return srv.(MachinesServiceServer).GetVolume(ctx, req.(*GetVolumeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_RemoveVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(VolumeRef)
+func _MachinesService_DeleteVolume_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteVolumeRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).RemoveVolume(ctx, in)
+		return srv.(MachinesServiceServer).DeleteVolume(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_RemoveVolume_FullMethodName,
+		FullMethod: MachinesService_DeleteVolume_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).RemoveVolume(ctx, req.(*VolumeRef))
+		return srv.(MachinesServiceServer).DeleteVolume(ctx, req.(*DeleteVolumeRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_LoadImage_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(MachinesServer).LoadImage(&grpc.GenericServerStream[ImageChunk, Image]{ServerStream: stream})
+func _MachinesService_LoadImage_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(MachinesServiceServer).LoadImage(&grpc.GenericServerStream[LoadImageRequest, Image]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_LoadImageServer = grpc.ClientStreamingServer[ImageChunk, Image]
+type MachinesService_LoadImageServer = grpc.ClientStreamingServer[LoadImageRequest, Image]
 
-func _Machines_SaveImage_Handler(srv interface{}, stream grpc.ServerStream) error {
-	m := new(ImageRef)
+func _MachinesService_SaveImage_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(SaveImageRequest)
 	if err := stream.RecvMsg(m); err != nil {
 		return err
 	}
-	return srv.(MachinesServer).SaveImage(m, &grpc.GenericServerStream[ImageRef, ImageChunk]{ServerStream: stream})
+	return srv.(MachinesServiceServer).SaveImage(m, &grpc.GenericServerStream[SaveImageRequest, SaveImageResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_SaveImageServer = grpc.ServerStreamingServer[ImageChunk]
+type MachinesService_SaveImageServer = grpc.ServerStreamingServer[SaveImageResponse]
 
-func _Machines_ListImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _MachinesService_ListImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListImagesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).ListImages(ctx, in)
+		return srv.(MachinesServiceServer).ListImages(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_ListImages_FullMethodName,
+		FullMethod: MachinesService_ListImages_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).ListImages(ctx, req.(*ListImagesRequest))
+		return srv.(MachinesServiceServer).ListImages(ctx, req.(*ListImagesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_InspectImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ImageRef)
+func _MachinesService_InspectImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(InspectImageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).InspectImage(ctx, in)
+		return srv.(MachinesServiceServer).InspectImage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_InspectImage_FullMethodName,
+		FullMethod: MachinesService_InspectImage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).InspectImage(ctx, req.(*ImageRef))
+		return srv.(MachinesServiceServer).InspectImage(ctx, req.(*InspectImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_TagImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _MachinesService_TagImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(TagImageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).TagImage(ctx, in)
+		return srv.(MachinesServiceServer).TagImage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_TagImage_FullMethodName,
+		FullMethod: MachinesService_TagImage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).TagImage(ctx, req.(*TagImageRequest))
+		return srv.(MachinesServiceServer).TagImage(ctx, req.(*TagImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_RemoveImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(ImageRef)
+func _MachinesService_RemoveImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RemoveImageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).RemoveImage(ctx, in)
+		return srv.(MachinesServiceServer).RemoveImage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_RemoveImage_FullMethodName,
+		FullMethod: MachinesService_RemoveImage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).RemoveImage(ctx, req.(*ImageRef))
+		return srv.(MachinesServiceServer).RemoveImage(ctx, req.(*RemoveImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_PullImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _MachinesService_PullImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PullImageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).PullImage(ctx, in)
+		return srv.(MachinesServiceServer).PullImage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_PullImage_FullMethodName,
+		FullMethod: MachinesService_PullImage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).PullImage(ctx, req.(*PullImageRequest))
+		return srv.(MachinesServiceServer).PullImage(ctx, req.(*PullImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_PruneImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _MachinesService_PruneImages_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(PruneImagesRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).PruneImages(ctx, in)
+		return srv.(MachinesServiceServer).PruneImages(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_PruneImages_FullMethodName,
+		FullMethod: MachinesService_PruneImages_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).PruneImages(ctx, req.(*PruneImagesRequest))
+		return srv.(MachinesServiceServer).PruneImages(ctx, req.(*PruneImagesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Machines_BuildImage_Handler(srv interface{}, stream grpc.ServerStream) error {
-	return srv.(MachinesServer).BuildImage(&grpc.GenericServerStream[BuildChunk, BuildResult]{ServerStream: stream})
+func _MachinesService_BuildImage_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(MachinesServiceServer).BuildImage(&grpc.GenericServerStream[BuildImageRequest, BuildImageResponse]{ServerStream: stream})
 }
 
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
-type Machines_BuildImageServer = grpc.ClientStreamingServer[BuildChunk, BuildResult]
+type MachinesService_BuildImageServer = grpc.ClientStreamingServer[BuildImageRequest, BuildImageResponse]
 
-func _Machines_CommitMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(CommitRequest)
+func _MachinesService_PublishMachineImage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PublishMachineImageRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(MachinesServer).CommitMachine(ctx, in)
+		return srv.(MachinesServiceServer).PublishMachineImage(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Machines_CommitMachine_FullMethodName,
+		FullMethod: MachinesService_PublishMachineImage_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(MachinesServer).CommitMachine(ctx, req.(*CommitRequest))
+		return srv.(MachinesServiceServer).PublishMachineImage(ctx, req.(*PublishMachineImageRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-// Machines_ServiceDesc is the grpc.ServiceDesc for Machines service.
+// MachinesService_ServiceDesc is the grpc.ServiceDesc for MachinesService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
-var Machines_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "nestlet.machines.v1.Machines",
-	HandlerType: (*MachinesServer)(nil),
+var MachinesService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "nestlet.machines.v1.MachinesService",
+	HandlerType: (*MachinesServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
-			MethodName: "Negotiate",
-			Handler:    _Machines_Negotiate_Handler,
+			MethodName: "NegotiateCapabilities",
+			Handler:    _MachinesService_NegotiateCapabilities_Handler,
 		},
 		{
-			MethodName: "OpenDisk",
-			Handler:    _Machines_OpenDisk_Handler,
+			MethodName: "GetDisk",
+			Handler:    _MachinesService_GetDisk_Handler,
 		},
 		{
-			MethodName: "Start",
-			Handler:    _Machines_Start_Handler,
+			MethodName: "CreateMachine",
+			Handler:    _MachinesService_CreateMachine_Handler,
 		},
 		{
-			MethodName: "Inspect",
-			Handler:    _Machines_Inspect_Handler,
+			MethodName: "GetMachine",
+			Handler:    _MachinesService_GetMachine_Handler,
 		},
 		{
-			MethodName: "Exec",
-			Handler:    _Machines_Exec_Handler,
+			MethodName: "ExecMachineCommand",
+			Handler:    _MachinesService_ExecMachineCommand_Handler,
 		},
 		{
-			MethodName: "Stop",
-			Handler:    _Machines_Stop_Handler,
+			MethodName: "StopMachine",
+			Handler:    _MachinesService_StopMachine_Handler,
 		},
 		{
-			MethodName: "Seal",
-			Handler:    _Machines_Seal_Handler,
+			MethodName: "SealMachine",
+			Handler:    _MachinesService_SealMachine_Handler,
 		},
 		{
-			MethodName: "Destroy",
-			Handler:    _Machines_Destroy_Handler,
+			MethodName: "DeleteMachine",
+			Handler:    _MachinesService_DeleteMachine_Handler,
 		},
 		{
-			MethodName: "Restart",
-			Handler:    _Machines_Restart_Handler,
+			MethodName: "RestartMachine",
+			Handler:    _MachinesService_RestartMachine_Handler,
 		},
 		{
-			MethodName: "Fork",
-			Handler:    _Machines_Fork_Handler,
+			MethodName: "ForkMachine",
+			Handler:    _MachinesService_ForkMachine_Handler,
 		},
 		{
-			MethodName: "Snapshot",
-			Handler:    _Machines_Snapshot_Handler,
+			MethodName: "CreateSnapshot",
+			Handler:    _MachinesService_CreateSnapshot_Handler,
 		},
 		{
-			MethodName: "OpenSnapshot",
-			Handler:    _Machines_OpenSnapshot_Handler,
+			MethodName: "GetSnapshot",
+			Handler:    _MachinesService_GetSnapshot_Handler,
 		},
 		{
-			MethodName: "RemoveSnapshot",
-			Handler:    _Machines_RemoveSnapshot_Handler,
+			MethodName: "DeleteSnapshot",
+			Handler:    _MachinesService_DeleteSnapshot_Handler,
 		},
 		{
-			MethodName: "Restore",
-			Handler:    _Machines_Restore_Handler,
+			MethodName: "RestoreSnapshot",
+			Handler:    _MachinesService_RestoreSnapshot_Handler,
 		},
 		{
 			MethodName: "CreateVolume",
-			Handler:    _Machines_CreateVolume_Handler,
+			Handler:    _MachinesService_CreateVolume_Handler,
 		},
 		{
-			MethodName: "OpenVolume",
-			Handler:    _Machines_OpenVolume_Handler,
+			MethodName: "GetVolume",
+			Handler:    _MachinesService_GetVolume_Handler,
 		},
 		{
-			MethodName: "RemoveVolume",
-			Handler:    _Machines_RemoveVolume_Handler,
+			MethodName: "DeleteVolume",
+			Handler:    _MachinesService_DeleteVolume_Handler,
 		},
 		{
 			MethodName: "ListImages",
-			Handler:    _Machines_ListImages_Handler,
+			Handler:    _MachinesService_ListImages_Handler,
 		},
 		{
 			MethodName: "InspectImage",
-			Handler:    _Machines_InspectImage_Handler,
+			Handler:    _MachinesService_InspectImage_Handler,
 		},
 		{
 			MethodName: "TagImage",
-			Handler:    _Machines_TagImage_Handler,
+			Handler:    _MachinesService_TagImage_Handler,
 		},
 		{
 			MethodName: "RemoveImage",
-			Handler:    _Machines_RemoveImage_Handler,
+			Handler:    _MachinesService_RemoveImage_Handler,
 		},
 		{
 			MethodName: "PullImage",
-			Handler:    _Machines_PullImage_Handler,
+			Handler:    _MachinesService_PullImage_Handler,
 		},
 		{
 			MethodName: "PruneImages",
-			Handler:    _Machines_PruneImages_Handler,
+			Handler:    _MachinesService_PruneImages_Handler,
 		},
 		{
-			MethodName: "CommitMachine",
-			Handler:    _Machines_CommitMachine_Handler,
+			MethodName: "PublishMachineImage",
+			Handler:    _MachinesService_PublishMachineImage_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
-			StreamName:    "ReadFile",
-			Handler:       _Machines_ReadFile_Handler,
+			StreamName:    "DownloadMachineFile",
+			Handler:       _MachinesService_DownloadMachineFile_Handler,
 			ServerStreams: true,
 		},
 		{
-			StreamName:    "WriteFile",
-			Handler:       _Machines_WriteFile_Handler,
+			StreamName:    "UploadMachineFile",
+			Handler:       _MachinesService_UploadMachineFile_Handler,
 			ClientStreams: true,
 		},
 		{
-			StreamName:    "Own",
-			Handler:       _Machines_Own_Handler,
+			StreamName:    "OwnMachine",
+			Handler:       _MachinesService_OwnMachine_Handler,
 			ServerStreams: true,
 		},
 		{
 			StreamName:    "LoadImage",
-			Handler:       _Machines_LoadImage_Handler,
+			Handler:       _MachinesService_LoadImage_Handler,
 			ClientStreams: true,
 		},
 		{
 			StreamName:    "SaveImage",
-			Handler:       _Machines_SaveImage_Handler,
+			Handler:       _MachinesService_SaveImage_Handler,
 			ServerStreams: true,
 		},
 		{
 			StreamName:    "BuildImage",
-			Handler:       _Machines_BuildImage_Handler,
+			Handler:       _MachinesService_BuildImage_Handler,
 			ClientStreams: true,
 		},
 	},

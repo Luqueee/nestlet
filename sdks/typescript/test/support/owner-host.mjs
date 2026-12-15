@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { Machines } from '../../dist/generated/machines_pb.js';
+
 import { Fail, statusOf } from './fail.mjs';
+import { methods, typeName } from './methods.mjs';
 
 /** @import { MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { Handlers, Requests } from './machines-host.mjs' */
@@ -8,7 +9,7 @@ import { Fail, statusOf } from './fail.mjs';
 /**
  * An owner stream of the fake host, open until the client cancels it or a test ends it. `own`
  * of the handlers answers with the first message.
- * @typedef {{ machineId: string, open: boolean, send: (reply: MessageInitShape<typeof Machines.method.own.output>) => void, end: (error?: Fail) => void }} Owner
+ * @typedef {{ machineId: string, open: boolean, send: (reply: MessageInitShape<typeof methods.own.output>) => void, end: (error?: Fail) => void }} Owner
  */
 
 /**
@@ -18,9 +19,9 @@ import { Fail, statusOf } from './fail.mjs';
  * @param {Owner[]} owners
  */
 function ownerEntry(handler, requests, owners) {
-  const method = Machines.method.own;
+  const method = methods.own;
   const definition = {
-    path: `/${Machines.typeName}/${method.name}`,
+    path: `/${typeName}/${method.name}`,
     requestStream: false,
     responseStream: true,
     requestSerialize: (/** @type {MessageShape<typeof method.input>} */ v) =>

@@ -70,7 +70,12 @@ impl Driver for RuntimeDriver {
         Ok((channel, Box::new(workspace)))
     }
 
-    fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion {
+    fn run(
+        &self,
+        layout: &Path,
+        request: &wire::CreateWorkspaceRequest,
+        control: &Control,
+    ) -> Completion {
         if control.cancelled() {
             return complete(None, None, None);
         }

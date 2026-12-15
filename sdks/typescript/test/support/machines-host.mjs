@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
-import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
 import { Fail, statusOf } from './fail.mjs';
 import { withOwner } from './owner-host.mjs';
+import { methods, typeName } from './methods.mjs';
 
 export { Fail, statusOf };
 
@@ -16,7 +17,7 @@ export { Fail, statusOf };
 
 /** The image catalog, file and build RPCs are served by `machines-images-host.mjs`, `machines-files-host.mjs` and `machines-build-host.mjs`. */
 /** @typedef {'loadImage' | 'saveImage' | 'pullImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages' | 'readFile' | 'writeFile' | 'buildImage' | 'commitMachine'} ImageMethod */
-/** @typedef {Omit<typeof Machines.method, ImageMethod>} Methods */
+/** @typedef {Omit<typeof methods, ImageMethod>} Methods */
 /**
  * @template {keyof Methods} K
  * @typedef {(request: MessageShape<Methods[K]['input']>) => MessageInitShape<Methods[K]['output']>} Handler
@@ -33,7 +34,7 @@ export { Fail, statusOf };
  */
 function entry(method, handler, record) {
   const definition = {
-    path: `/${Machines.typeName}/${method.name}`,
+    path: `/${typeName}/${method.name}`,
     requestStream: false,
     responseStream: false,
     requestSerialize: (/** @type {MessageShape<I>} */ v) => Buffer.from(toBinary(method.input, v)),
@@ -144,46 +145,40 @@ const defaults = {
 
 /** @param {Handlers} h @param {Requests} requests */
 const volumeEntries = (h, requests) => ({
-  CreateVolume: entry(Machines.method.createVolume, h.createVolume, (r) =>
-    requests.createVolume.push(r),
-  ),
-  OpenVolume: entry(Machines.method.openVolume, h.openVolume, (r) => requests.openVolume.push(r)),
-  RemoveVolume: entry(Machines.method.removeVolume, h.removeVolume, (r) =>
-    requests.removeVolume.push(r),
-  ),
+  CreateVolume: entry(methods.createVolume, h.createVolume, (r) => requests.createVolume.push(r)),
+  OpenVolume: entry(methods.openVolume, h.openVolume, (r) => requests.openVolume.push(r)),
+  RemoveVolume: entry(methods.removeVolume, h.removeVolume, (r) => requests.removeVolume.push(r)),
 });
 
 /** @param {Handlers} h @param {Requests} requests @param {string[]} order @param {Extra} extra */
 function serve(h, requests, order, extra) {
   const rec = (/** @type {string} */ name) => () => order.push(name);
   const e = {
-    Negotiate: entry(Machines.method.negotiate, h.negotiate, (r) => {
+    Negotiate: entry(methods.negotiate, h.negotiate, (r) => {
       rec('Negotiate')();
       requests.negotiate.push(r);
     }),
-    OpenDisk: entry(Machines.method.openDisk, h.openDisk, (r) => requests.openDisk.push(r)),
-    Start: entry(Machines.method.start, h.start, (r) => {
+    OpenDisk: entry(methods.openDisk, h.openDisk, (r) => requests.openDisk.push(r)),
+    Start: entry(methods.start, h.start, (r) => {
       rec('Start')();
       requests.start.push(r);
     }),
-    Inspect: entry(Machines.method.inspect, h.inspect, (r) => requests.inspect.push(r)),
-    Exec: entry(Machines.method.exec, h.exec, (r) => requests.exec.push(r)),
-    Fork: entry(Machines.method.fork, h.fork, (r) => requests.fork.push(r)),
-    Snapshot: entry(Machines.method.snapshot, h.snapshot, (r) => requests.snapshot.push(r)),
-    OpenSnapshot: entry(Machines.method.openSnapshot, h.openSnapshot, (r) =>
-      requests.openSnapshot.push(r),
-    ),
-    RemoveSnapshot: entry(Machines.method.removeSnapshot, h.removeSnapshot, (r) =>
+    Inspect: entry(methods.inspect, h.inspect, (r) => requests.inspect.push(r)),
+    Exec: entry(methods.exec, h.exec, (r) => requests.exec.push(r)),
+    Fork: entry(methods.fork, h.fork, (r) => requests.fork.push(r)),
+    Snapshot: entry(methods.snapshot, h.snapshot, (r) => requests.snapshot.push(r)),
+    OpenSnapshot: entry(methods.openSnapshot, h.openSnapshot, (r) => requests.openSnapshot.push(r)),
+    RemoveSnapshot: entry(methods.removeSnapshot, h.removeSnapshot, (r) =>
       requests.removeSnapshot.push(r),
     ),
-    Restore: entry(Machines.method.restore, h.restore, (r) => {
+    Restore: entry(methods.restore, h.restore, (r) => {
       rec('Restore')();
       requests.restore.push(r);
     }),
-    Stop: entry(Machines.method.stop, h.stop, (r) => requests.stop.push(r)),
-    Restart: entry(Machines.method.restart, h.restart, (r) => requests.restart.push(r)),
-    Seal: entry(Machines.method.seal, h.seal, (r) => requests.seal.push(r)),
-    Destroy: entry(Machines.method.destroy, h.destroy, (r) => requests.destroy.push(r)),
+    Stop: entry(methods.stop, h.stop, (r) => requests.stop.push(r)),
+    Restart: entry(methods.restart, h.restart, (r) => requests.restart.push(r)),
+    Seal: entry(methods.seal, h.seal, (r) => requests.seal.push(r)),
+    Destroy: entry(methods.destroy, h.destroy, (r) => requests.destroy.push(r)),
     ...volumeEntries(h, requests),
   };
   const server = new Server();
@@ -200,7 +195,7 @@ function serve(h, requests, order, extra) {
 }
 
 /**
- * An in-process Machines service over a Unix socket. `handlers` override the defaults; the owner
+ * An in-process MachinesService over a Unix socket. `handlers` override the defaults; the owner
  * streams clients opened are in `owners`.
  * @param {Partial<Handlers>} [handlers]
  * @param {Extra} [extra] more service methods, e.g. the streaming image catalog

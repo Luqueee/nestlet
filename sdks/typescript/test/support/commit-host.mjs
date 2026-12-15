@@ -1,11 +1,12 @@
 import { create } from '@bufbuild/protobuf';
-import { Machines } from '../../dist/generated/machines_pb.js';
+
 import { Fail, fakeHost, statusOf } from './machines-host.mjs';
 import { definition } from './images-host.mjs';
+import { methods } from './methods.mjs';
 
 /** @import { MessageShape } from '@bufbuild/protobuf' */
 
-const { method } = Machines;
+const method = methods;
 export const digest = `sha256:${'cd'.repeat(32)}`;
 
 /** @typedef {MessageShape<typeof method.commitMachine.input>} Request */

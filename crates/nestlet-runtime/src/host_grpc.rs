@@ -437,11 +437,11 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         .http2_keepalive_interval(Some(interval))
         .http2_keepalive_timeout(Some(timeout))
         .add_service(
-            wire::workspaces_server::WorkspacesServer::new(service.clone())
+            wire::workspaces_service_server::WorkspacesServiceServer::new(service.clone())
                 .max_decoding_message_size(MAX_MESSAGE_BYTES),
         )
         .add_service(
-            machines::wire::machines_server::MachinesServer::new(machines.clone())
+            machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
         .serve_with_incoming(UnixListenerStream::new(listener));

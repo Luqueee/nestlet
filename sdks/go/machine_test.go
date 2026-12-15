@@ -52,17 +52,17 @@ func TestStoppedMachineHasNoAddress(t *testing.T) {
 }
 
 type host struct {
-	wire.UnimplementedMachinesServer
-	own     func(*wire.MachineRef, grpc.ServerStreamingServer[wire.Machine]) error
+	wire.UnimplementedMachinesServiceServer
+	own     func(*wire.OwnMachineRequest, grpc.ServerStreamingServer[wire.Machine]) error
 	inspect func() *wire.Machine
 	mu      sync.Mutex
 }
 
-func (h *host) Own(r *wire.MachineRef, s grpc.ServerStreamingServer[wire.Machine]) error {
+func (h *host) OwnMachine(r *wire.OwnMachineRequest, s grpc.ServerStreamingServer[wire.Machine]) error {
 	return h.own(r, s)
 }
 
-func (h *host) Inspect(context.Context, *wire.MachineRef) (*wire.Machine, error) {
+func (h *host) GetMachine(context.Context, *wire.GetMachineRequest) (*wire.Machine, error) {
 	return h.inspect(), nil
 }
 
@@ -74,7 +74,7 @@ func serve(t *testing.T, h *host) *Client {
 		t.Fatal(err)
 	}
 	s := grpc.NewServer()
-	wire.RegisterMachinesServer(s, h)
+	wire.RegisterMachinesServiceServer(s, h)
 	go func() { _ = s.Serve(lis) }()
 	t.Cleanup(s.Stop)
 	c, err := Dial(path)
@@ -101,7 +101,7 @@ func running(id string) *wire.Machine {
 
 func TestOwnerStreamFeedsObservationAndClientCloseEndsIt(t *testing.T) {
 	ended := make(chan struct{})
-	h := &host{own: func(r *wire.MachineRef, s grpc.ServerStreamingServer[wire.Machine]) error {
+	h := &host{own: func(r *wire.OwnMachineRequest, s grpc.ServerStreamingServer[wire.Machine]) error {
 		m := running(r.GetMachineId())
 		m.Network = &wire.NetworkStatus{State: wire.NetworkStatus_STATE_CONFIGURED, Mode: "dhcp", Mac: "m", Address: "10.0.0.9", ObservedUnixMs: 5}
 		if err := s.Send(m); err != nil {
@@ -124,7 +124,7 @@ func TestOwnerStreamFeedsObservationAndClientCloseEndsIt(t *testing.T) {
 
 func TestOwnerStreamEndingAsksTheHost(t *testing.T) {
 	h := &host{
-		own: func(*wire.MachineRef, grpc.ServerStreamingServer[wire.Machine]) error { return nil },
+		own: func(*wire.OwnMachineRequest, grpc.ServerStreamingServer[wire.Machine]) error { return nil },
 		inspect: func() *wire.Machine {
 			return &wire.Machine{MachineId: "m2", State: wire.MachineState_MACHINE_STATE_DESTROYED}
 		},
@@ -158,15 +158,15 @@ func TestNegotiateIsMemoizedOnSuccessOnly(t *testing.T) {
 }
 
 type builder struct {
-	wire.UnimplementedMachinesServer
+	wire.UnimplementedMachinesServiceServer
 	err error
 }
 
-func (b *builder) Negotiate(context.Context, *wire.NegotiateRequest) (*wire.NegotiateResponse, error) {
-	return &wire.NegotiateResponse{Build: true}, nil
+func (b *builder) NegotiateCapabilities(context.Context, *wire.NegotiateCapabilitiesRequest) (*wire.NegotiateCapabilitiesResponse, error) {
+	return &wire.NegotiateCapabilitiesResponse{Build: true}, nil
 }
 
-func (b *builder) BuildImage(s grpc.ClientStreamingServer[wire.BuildChunk, wire.BuildResult]) error {
+func (b *builder) BuildImage(s grpc.ClientStreamingServer[wire.BuildImageRequest, wire.BuildImageResponse]) error {
 	if _, err := s.Recv(); err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func TestBuildFailureExposesTheHostDiagnostics(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.sock")
 	lis, _ := net.Listen("unix", path)
 	s := grpc.NewServer()
-	wire.RegisterMachinesServer(s, &builder{err: st.Err()})
+	wire.RegisterMachinesServiceServer(s, &builder{err: st.Err()})
 	go func() { _ = s.Serve(lis) }()
 	defer s.Stop()
 	c, _ := Dial(path)

@@ -12,7 +12,7 @@ One command runs them all: `bash scripts/check-api.sh`.
 | `buf format` | none | a file under `api/` is in `buf format` style; the files listed in `scripts/check-api.sh` are exempt, with the reason |
 | `buf lint` | `buf.yaml` | STANDARD, minus the written exceptions |
 | `api-linter` | `api-linter.yaml` | AIP design rules; zero findings, every exception written down |
-| `buf breaking` | `buf.yaml` | `WIRE_JSON` against the base branch |
+| `buf breaking` | `buf.yaml` | `WIRE_JSON` and no deleted or renamed service or method, against the base branch |
 
 Tools are pinned: `buf` 1.76.0 and `api-linter` 2.4.1. Install them with Go 1.25 or later (the `api-linter` module asks for Go 1.26, which the `go` command downloads):
 
@@ -37,12 +37,16 @@ The files stay in `api/nestlet/v1` although the packages are `nestlet.machines.v
 
 `buf format` is not yet applied to the domain files of `nestlet/v1`: it sorts their imports, which changes the descriptor bytes of the generated Go SDK, and it expands the one-line `option (nestlet.method)` literals past the size ceiling.
 
+## Names
+
+Services are named `<Name>Service` (`MachinesService`, `WorkspacesService`). A call that creates, reads or deletes one resource is a standard method of AIP-131, 133 and 135: `CreateMachine`, `GetVolume`, `DeleteSnapshot`, `ListImages`. Every other call is a custom method of AIP-136 named `VerbNoun` (`StopMachine`, `RestoreSnapshot`, `PullImage`) with a request `VerbNounRequest` of its own, and a response `VerbNounResponse` or the resource itself when the call returns it. The SDKs keep their public names: they come from `(nestlet.method).operation`, not from the RPC name, and the conformance scenarios use those names. `Machines.Start`, `Inspect`, `Destroy`, `OpenX` and `RemoveX` became `CreateMachine`, `GetMachine`, `DeleteMachine`, `GetX` and `DeleteX`; `Negotiate` became `NegotiateCapabilities`, `ReadFile` and `WriteFile` `DownloadMachineFile` and `UploadMachineFile`, `CommitMachine` `PublishMachineImage` (AIP-162 reserves `Commit` for revisions); `RemoveImage` stays because its report is neither `Empty` nor the image (AIP-135).
+
 ## Wire compatibility
 
-`buf breaking` compares the working tree with the base branch (`origin/main` locally; set `API_BASE` for another revision; in CI the base of the pull request). It fails on a removed or renumbered field, a changed field type, a removed method and the other `WIRE_JSON` breaks, and passes for an added field. A deliberate break is acknowledged by a trailer line in a commit of the branch (`origin/main..HEAD`), which names the reason:
+`buf breaking` compares the working tree with the base branch (`origin/main` locally; set `API_BASE` for another revision; in CI the base of the pull request). It fails on a removed or renumbered field, a changed field type, a removed or renamed service or method (the gRPC path) and the other `WIRE_JSON` breaks, and passes for an added field. A deliberate break is acknowledged by a trailer line in a commit of the branch (`origin/main..HEAD`), which names the reason:
 
 ```
-Breaking-API: Start is renamed CreateMachine (task 4.4)
+Breaking-API: Machines.Start is renamed MachinesService.CreateMachine (task 4.4)
 ```
 
 The checked commits are those of the pull request, so a squash merge must keep the trailer in the message of the squashed commit that the pull request is judged on. The push to `main` skips `buf breaking`: its pull request already passed it.

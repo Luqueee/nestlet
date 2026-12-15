@@ -54,6 +54,7 @@
 - included_paths:
     - build.proto
     - capabilities.proto
+    - exec.proto
     - image.proto
     - machine.proto
     - network.proto
@@ -67,6 +68,7 @@
 - included_paths:
     - build.proto
     - capabilities.proto
+    - exec.proto
     - files.proto
     - image.proto
     - machine.proto
@@ -95,30 +97,56 @@
     - core::0158::request-page-token-field
     - core::0158::response-next-page-token-field
 
-# pending task 4.4: resource-oriented names of services, methods, requests and responses.
+# The standard methods (Create, Get, Delete) take the AIP names, but AIP-131, 133 and 135 also
+# describe their request through a resource-name vocabulary: a `name` such as `machines/{id}`, a
+# `parent`, a `{resource}_id`, a `Machine machine` field and the `google.api.resource_reference`
+# and `method_signature` annotations of vendored google/api files. The identifiers of this API
+# are flat ids and names the host assigns (`machine_id`, a volume's `name` and `id`, `disk_id`,
+# `workspace_id`), and a request carries the SDK's own arguments beside them (`cpus`,
+# `memory_mib`, `request_id`, `timeout_ms`). Reshaping the requests to the resource-name model
+# would change every identifier on the wire and in the SDKs for no consumer, so the methods keep
+# their own request fields.
 - included_paths:
+    - machine.proto
     - machines.proto
+    - snapshot.proto
+    - system_disk.proto
+    - volume.proto
     - workspaces.proto
   disabled_rules:
-    - core::0131::synonyms
-    - core::0136::request-message-name
-    - core::0136::response-message-name
-    - core::0136::verb-noun
-    - core::0144::request-message-name
-    - core::0162::commit-request-message-name
-    - core::0162::commit-response-message-name
-
-# pending task 4.4: the shape of CreateVolumeRequest follows the standard create method.
-- included_paths:
-    - volume.proto
-  disabled_rules:
+    - core::0131::method-signature
+    - core::0131::request-name-behavior
+    - core::0131::request-name-reference
+    - core::0131::request-name-required
+    - core::0131::request-unknown-fields
     - core::0133::request-id-field
     - core::0133::request-parent-required
     - core::0133::request-resource-field
     - core::0133::request-unknown-fields
+    - core::0135::method-signature
+    - core::0135::request-name-behavior
+    - core::0135::request-name-reference
+    - core::0135::request-name-required
+    - core::0135::request-unknown-fields
 
-# pending task 4.4: resource annotations and the nesting and name of MachineState, which come
-# with the resource model of the renamed methods.
+# A custom method answers with `<Method>Response` or with the resource it acts on (AIP-136), and
+# the linter recognises a resource only through `google.api.resource`. `StopMachine`,
+# `RestartMachine`, `ForkMachine`, `OwnMachine`, `SealMachine` (the sealed Disk), `LoadImage`,
+# `TagImage`, `PullImage`, `PublishMachineImage` and the workspace methods return the Machine,
+# Disk, Image or Workspace itself, which the SDK already adopts as that handle; a wrapper message
+# per method would change the wire and the SDK for nothing. See the next entry for why the
+# messages carry no `google.api.resource`.
+- included_paths:
+    - machines.proto
+    - workspaces.proto
+  disabled_rules:
+    - core::0136::response-message-name
+
+# The linter takes any message with a string `name` field for a resource (`Machine`, `Snapshot`,
+# `Volume`, even the name and value pair `BuildVar`). Declaring them resources needs
+# `google.api.resource` with a `pattern` such as `machines/{machine}` that nothing in this API
+# resolves, from a vendored google/api/resource.proto and, in the Go SDK, a new module
+# dependency: the same cost as the `state` exception above, for a promise this API does not keep.
 - included_paths:
     - build.proto
     - machine.proto
@@ -126,4 +154,13 @@
     - volume.proto
   disabled_rules:
     - core::0123::resource-annotation
+
+# AIP-216 asks for `Machine.State` and `Workspace.State` nested in their resource. The enums are
+# top-level types named `MachineState` and `WorkspaceState` in every generated SDK (the Go
+# package, the TypeScript state unions), and nesting them renames those types in code that uses
+# them for a naming preference only.
+- included_paths:
+    - machine.proto
+    - workspaces.proto
+  disabled_rules:
     - core::0216::nesting

@@ -17,7 +17,7 @@ import (
 type NetworkPlan struct {
 	// Mode is "dhcp", "static" or "nat".
 	Mode string
-	// One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
+	// One of the bridges NegotiateCapabilities reports. Empty selects NegotiateCapabilities.default_bridge; with no
 	// default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
 	Bridge string
 	// IPv4 address in CIDR form, a usable host address of its subnet (prefix 1..=30).
@@ -94,7 +94,7 @@ func (p BridgePlans) Static(o StaticIPv4) (NetworkPlan, error) {
 }
 
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
-// never a fallback and is only offered when Negotiate.nat_network is true.
+// never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
 func NAT() NetworkPlan {
 	return NetworkPlan{Mode: "nat"}
 }

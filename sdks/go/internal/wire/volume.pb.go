@@ -77,8 +77,8 @@ func (x *CreateVolumeRequest) GetSizeBytes() uint64 {
 	return 0
 }
 
-// Selects a volume by name, optionally pinned to the id the host issued for it.
-type VolumeRef struct {
+// Selects the volume GetVolume resolves by name, optionally pinned to the id the host issued for it.
+type GetVolumeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Volume name, in the format of CreateVolumeRequest.name.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -89,20 +89,20 @@ type VolumeRef struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *VolumeRef) Reset() {
-	*x = VolumeRef{}
+func (x *GetVolumeRequest) Reset() {
+	*x = GetVolumeRequest{}
 	mi := &file_volume_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *VolumeRef) String() string {
+func (x *GetVolumeRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*VolumeRef) ProtoMessage() {}
+func (*GetVolumeRequest) ProtoMessage() {}
 
-func (x *VolumeRef) ProtoReflect() protoreflect.Message {
+func (x *GetVolumeRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_volume_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -114,19 +114,75 @@ func (x *VolumeRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use VolumeRef.ProtoReflect.Descriptor instead.
-func (*VolumeRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetVolumeRequest.ProtoReflect.Descriptor instead.
+func (*GetVolumeRequest) Descriptor() ([]byte, []int) {
 	return file_volume_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *VolumeRef) GetName() string {
+func (x *GetVolumeRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *VolumeRef) GetId() string {
+func (x *GetVolumeRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Selects the volume DeleteVolume deletes by name, optionally pinned to the id the host issued for it.
+type DeleteVolumeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Volume name, in the format of CreateVolumeRequest.name.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Optional. When set, the volume named `name` must be the one this id was issued for;
+	// a volume removed and created again under the same name is NOT_FOUND, not a match.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteVolumeRequest) Reset() {
+	*x = DeleteVolumeRequest{}
+	mi := &file_volume_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteVolumeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteVolumeRequest) ProtoMessage() {}
+
+func (x *DeleteVolumeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_volume_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteVolumeRequest.ProtoReflect.Descriptor instead.
+func (*DeleteVolumeRequest) Descriptor() ([]byte, []int) {
+	return file_volume_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DeleteVolumeRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DeleteVolumeRequest) GetId() string {
 	if x != nil {
 		return x.Id
 	}
@@ -150,7 +206,7 @@ type Volume struct {
 
 func (x *Volume) Reset() {
 	*x = Volume{}
-	mi := &file_volume_proto_msgTypes[2]
+	mi := &file_volume_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -162,7 +218,7 @@ func (x *Volume) String() string {
 func (*Volume) ProtoMessage() {}
 
 func (x *Volume) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[2]
+	mi := &file_volume_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -175,7 +231,7 @@ func (x *Volume) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Volume.ProtoReflect.Descriptor instead.
 func (*Volume) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{2}
+	return file_volume_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Volume) GetName() string {
@@ -209,9 +265,9 @@ func (x *Volume) GetId() string {
 // A volume mounted in a machine at a guest path.
 type Mount struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the volume to mount, in the format of VolumeRef.name.
+	// Name of the volume to mount, in the format of CreateVolumeRequest.name.
 	Volume string `protobuf:"bytes,1,opt,name=volume,proto3" json:"volume,omitempty"`
-	// Optional, as VolumeRef.id.
+	// Optional, as GetVolumeRequest.id.
 	VolumeId string `protobuf:"bytes,3,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
 	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
@@ -221,7 +277,7 @@ type Mount struct {
 
 func (x *Mount) Reset() {
 	*x = Mount{}
-	mi := &file_volume_proto_msgTypes[3]
+	mi := &file_volume_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -233,7 +289,7 @@ func (x *Mount) String() string {
 func (*Mount) ProtoMessage() {}
 
 func (x *Mount) ProtoReflect() protoreflect.Message {
-	mi := &file_volume_proto_msgTypes[3]
+	mi := &file_volume_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -246,7 +302,7 @@ func (x *Mount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Mount.ProtoReflect.Descriptor instead.
 func (*Mount) Descriptor() ([]byte, []int) {
-	return file_volume_proto_rawDescGZIP(), []int{3}
+	return file_volume_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Mount) GetVolume() string {
@@ -278,8 +334,11 @@ const file_volume_proto_rawDesc = "" +
 	"\x13CreateVolumeRequest\x12}\n" +
 	"\x04name\x18\x01 \x01(\tBi\xa2\xb5\x18e*]\x1a [A-Za-z0-9_][A-Za-z0-9_.-]{0,63} \x0127must be 1-64 of [A-Za-z0-9_.-], not starting with a dotR\x04nameR\x04name\x12;\n" +
 	"\n" +
-	"size_bytes\x18\x02 \x01(\x04B\x1c\xa2\xb5\x18\x18\x1a\x05bytes*\x04\b\x01 \x01R\tsizeBytesR\tsizeBytes\"\xa7\x01\n" +
-	"\tVolumeRef\x12K\n" +
+	"size_bytes\x18\x02 \x01(\x04B\x1c\xa2\xb5\x18\x18\x1a\x05bytes*\x04\b\x01 \x01R\tsizeBytesR\tsizeBytes\"\xae\x01\n" +
+	"\x10GetVolumeRequest\x12K\n" +
+	"\x04name\x18\x01 \x01(\tB7\xa2\xb5\x183*$\x1a [A-Za-z0-9_][A-Za-z0-9_.-]{0,63} \x01R\vvolume.nameR\x04name\x12M\n" +
+	"\x02id\x18\x02 \x01(\tB=\xa2\xb5\x1892,set from the Volume handle when one is givenR\tvolume.idR\x02id\"\xb1\x01\n" +
+	"\x13DeleteVolumeRequest\x12K\n" +
 	"\x04name\x18\x01 \x01(\tB7\xa2\xb5\x183*$\x1a [A-Za-z0-9_][A-Za-z0-9_.-]{0,63} \x01R\vvolume.nameR\x04name\x12M\n" +
 	"\x02id\x18\x02 \x01(\tB=\xa2\xb5\x1892,set from the Volume handle when one is givenR\tvolume.idR\x02id\"\xaf\x01\n" +
 	"\x06Volume\x12\x1c\n" +
@@ -307,12 +366,13 @@ func file_volume_proto_rawDescGZIP() []byte {
 	return file_volume_proto_rawDescData
 }
 
-var file_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_volume_proto_goTypes = []any{
 	(*CreateVolumeRequest)(nil), // 0: nestlet.machines.v1.CreateVolumeRequest
-	(*VolumeRef)(nil),           // 1: nestlet.machines.v1.VolumeRef
-	(*Volume)(nil),              // 2: nestlet.machines.v1.Volume
-	(*Mount)(nil),               // 3: nestlet.machines.v1.Mount
+	(*GetVolumeRequest)(nil),    // 1: nestlet.machines.v1.GetVolumeRequest
+	(*DeleteVolumeRequest)(nil), // 2: nestlet.machines.v1.DeleteVolumeRequest
+	(*Volume)(nil),              // 3: nestlet.machines.v1.Volume
+	(*Mount)(nil),               // 4: nestlet.machines.v1.Mount
 }
 var file_volume_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -333,7 +393,7 @@ func file_volume_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_volume_proto_rawDesc), len(file_volume_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   4,
+			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

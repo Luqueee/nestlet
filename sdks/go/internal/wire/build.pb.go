@@ -81,32 +81,32 @@ func (BuildEntryKind) EnumDescriptor() ([]byte, []int) {
 
 // One message of a build upload: the header first, then context entries, each file entry followed
 // by its data parts.
-type BuildChunk struct {
+type BuildImageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
 	//
-	//	*BuildChunk_Header
-	//	*BuildChunk_Entry
-	//	*BuildChunk_Data
-	Part          isBuildChunk_Part `protobuf_oneof:"part"`
+	//	*BuildImageRequest_Header
+	//	*BuildImageRequest_Entry
+	//	*BuildImageRequest_Data
+	Part          isBuildImageRequest_Part `protobuf_oneof:"part"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BuildChunk) Reset() {
-	*x = BuildChunk{}
+func (x *BuildImageRequest) Reset() {
+	*x = BuildImageRequest{}
 	mi := &file_build_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BuildChunk) String() string {
+func (x *BuildImageRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BuildChunk) ProtoMessage() {}
+func (*BuildImageRequest) ProtoMessage() {}
 
-func (x *BuildChunk) ProtoReflect() protoreflect.Message {
+func (x *BuildImageRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_build_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -118,70 +118,70 @@ func (x *BuildChunk) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BuildChunk.ProtoReflect.Descriptor instead.
-func (*BuildChunk) Descriptor() ([]byte, []int) {
+// Deprecated: Use BuildImageRequest.ProtoReflect.Descriptor instead.
+func (*BuildImageRequest) Descriptor() ([]byte, []int) {
 	return file_build_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *BuildChunk) GetPart() isBuildChunk_Part {
+func (x *BuildImageRequest) GetPart() isBuildImageRequest_Part {
 	if x != nil {
 		return x.Part
 	}
 	return nil
 }
 
-func (x *BuildChunk) GetHeader() *BuildHeader {
+func (x *BuildImageRequest) GetHeader() *BuildHeader {
 	if x != nil {
-		if x, ok := x.Part.(*BuildChunk_Header); ok {
+		if x, ok := x.Part.(*BuildImageRequest_Header); ok {
 			return x.Header
 		}
 	}
 	return nil
 }
 
-func (x *BuildChunk) GetEntry() *BuildEntry {
+func (x *BuildImageRequest) GetEntry() *BuildEntry {
 	if x != nil {
-		if x, ok := x.Part.(*BuildChunk_Entry); ok {
+		if x, ok := x.Part.(*BuildImageRequest_Entry); ok {
 			return x.Entry
 		}
 	}
 	return nil
 }
 
-func (x *BuildChunk) GetData() []byte {
+func (x *BuildImageRequest) GetData() []byte {
 	if x != nil {
-		if x, ok := x.Part.(*BuildChunk_Data); ok {
+		if x, ok := x.Part.(*BuildImageRequest_Data); ok {
 			return x.Data
 		}
 	}
 	return nil
 }
 
-type isBuildChunk_Part interface {
-	isBuildChunk_Part()
+type isBuildImageRequest_Part interface {
+	isBuildImageRequest_Part()
 }
 
-type BuildChunk_Header struct {
+type BuildImageRequest_Header struct {
 	// Must be the first message of the stream and appear only there.
 	Header *BuildHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
-type BuildChunk_Entry struct {
+type BuildImageRequest_Entry struct {
 	// Starts one entry of the build context. A file entry is followed by `data` parts that hold
 	// exactly `size` bytes; any other entry is followed by the next entry or the end.
 	Entry *BuildEntry `protobuf:"bytes,2,opt,name=entry,proto3,oneof"`
 }
 
-type BuildChunk_Data struct {
+type BuildImageRequest_Data struct {
 	// Bytes of the file entry that was started last; the data parts of an entry total its `size`.
 	Data []byte `protobuf:"bytes,3,opt,name=data,proto3,oneof"`
 }
 
-func (*BuildChunk_Header) isBuildChunk_Part() {}
+func (*BuildImageRequest_Header) isBuildImageRequest_Part() {}
 
-func (*BuildChunk_Entry) isBuildChunk_Part() {}
+func (*BuildImageRequest_Entry) isBuildImageRequest_Part() {}
 
-func (*BuildChunk_Data) isBuildChunk_Part() {}
+func (*BuildImageRequest_Data) isBuildImageRequest_Part() {}
 
 // First message of a build: what to build and how.
 type BuildHeader struct {
@@ -944,7 +944,7 @@ func (x *BuildEntry) GetLinkTarget() string {
 }
 
 // The image a build produced and how the build went.
-type BuildResult struct {
+type BuildImageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The image now in the host's catalog under the requested tag.
 	Image *Image `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -958,20 +958,20 @@ type BuildResult struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *BuildResult) Reset() {
-	*x = BuildResult{}
+func (x *BuildImageResponse) Reset() {
+	*x = BuildImageResponse{}
 	mi := &file_build_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *BuildResult) String() string {
+func (x *BuildImageResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*BuildResult) ProtoMessage() {}
+func (*BuildImageResponse) ProtoMessage() {}
 
-func (x *BuildResult) ProtoReflect() protoreflect.Message {
+func (x *BuildImageResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_build_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -983,33 +983,33 @@ func (x *BuildResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use BuildResult.ProtoReflect.Descriptor instead.
-func (*BuildResult) Descriptor() ([]byte, []int) {
+// Deprecated: Use BuildImageResponse.ProtoReflect.Descriptor instead.
+func (*BuildImageResponse) Descriptor() ([]byte, []int) {
 	return file_build_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *BuildResult) GetImage() *Image {
+func (x *BuildImageResponse) GetImage() *Image {
 	if x != nil {
 		return x.Image
 	}
 	return nil
 }
 
-func (x *BuildResult) GetNetwork() string {
+func (x *BuildImageResponse) GetNetwork() string {
 	if x != nil {
 		return x.Network
 	}
 	return ""
 }
 
-func (x *BuildResult) GetCachedSteps() uint32 {
+func (x *BuildImageResponse) GetCachedSteps() uint32 {
 	if x != nil {
 		return x.CachedSteps
 	}
 	return 0
 }
 
-func (x *BuildResult) GetTotalSteps() uint32 {
+func (x *BuildImageResponse) GetTotalSteps() uint32 {
 	if x != nil {
 		return x.TotalSteps
 	}
@@ -1020,9 +1020,8 @@ var File_build_proto protoreflect.FileDescriptor
 
 const file_build_proto_rawDesc = "" +
 	"\n" +
-	"\vbuild.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\vimage.proto\"\xff\x02\n" +
-	"\n" +
-	"BuildChunk\x12\x84\x01\n" +
+	"\vbuild.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\vimage.proto\"\x86\x03\n" +
+	"\x11BuildImageRequest\x12\x84\x01\n" +
 	"\x06header\x18\x01 \x01(\v2 .nestlet.machines.v1.BuildHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12\x81\x01\n" +
 	"\x05entry\x18\x02 \x01(\v2\x1f.nestlet.machines.v1.BuildEntryBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x05entry\x12^\n" +
 	"\x04data\x18\x03 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +
@@ -1076,8 +1075,8 @@ const file_build_proto_rawDesc = "" +
 	"\x04mode\x18\x03 \x01(\rBF\xa2\xb5\x18B2@one context entry; the SDK sends it for each local file it walksR\x04mode\x12Z\n" +
 	"\x04size\x18\x04 \x01(\x04BF\xa2\xb5\x18B2@one context entry; the SDK sends it for each local file it walksR\x04size\x12g\n" +
 	"\vlink_target\x18\x05 \x01(\tBF\xa2\xb5\x18B2@one context entry; the SDK sends it for each local file it walksR\n" +
-	"linkTarget\"\xc4\x01\n" +
-	"\vBuildResult\x120\n" +
+	"linkTarget\"\xcb\x01\n" +
+	"\x12BuildImageResponse\x120\n" +
 	"\x05image\x18\x01 \x01(\v2\x1a.nestlet.machines.v1.ImageR\x05image\x12\x18\n" +
 	"\anetwork\x18\x02 \x01(\tR\anetwork\x12!\n" +
 	"\fcached_steps\x18\x03 \x01(\rR\vcachedSteps\x12\x1f\n" +
@@ -1106,23 +1105,23 @@ func file_build_proto_rawDescGZIP() []byte {
 var file_build_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_build_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_build_proto_goTypes = []any{
-	(BuildEntryKind)(0), // 0: nestlet.machines.v1.BuildEntryKind
-	(*BuildChunk)(nil),  // 1: nestlet.machines.v1.BuildChunk
-	(*BuildHeader)(nil), // 2: nestlet.machines.v1.BuildHeader
-	(*BuildPlan)(nil),   // 3: nestlet.machines.v1.BuildPlan
-	(*BuildStep)(nil),   // 4: nestlet.machines.v1.BuildStep
-	(*BuildRun)(nil),    // 5: nestlet.machines.v1.BuildRun
-	(*BuildExec)(nil),   // 6: nestlet.machines.v1.BuildExec
-	(*BuildCopy)(nil),   // 7: nestlet.machines.v1.BuildCopy
-	(*BuildVars)(nil),   // 8: nestlet.machines.v1.BuildVars
-	(*BuildVar)(nil),    // 9: nestlet.machines.v1.BuildVar
-	(*BuildEntry)(nil),  // 10: nestlet.machines.v1.BuildEntry
-	(*BuildResult)(nil), // 11: nestlet.machines.v1.BuildResult
-	(*Image)(nil),       // 12: nestlet.machines.v1.Image
+	(BuildEntryKind)(0),        // 0: nestlet.machines.v1.BuildEntryKind
+	(*BuildImageRequest)(nil),  // 1: nestlet.machines.v1.BuildImageRequest
+	(*BuildHeader)(nil),        // 2: nestlet.machines.v1.BuildHeader
+	(*BuildPlan)(nil),          // 3: nestlet.machines.v1.BuildPlan
+	(*BuildStep)(nil),          // 4: nestlet.machines.v1.BuildStep
+	(*BuildRun)(nil),           // 5: nestlet.machines.v1.BuildRun
+	(*BuildExec)(nil),          // 6: nestlet.machines.v1.BuildExec
+	(*BuildCopy)(nil),          // 7: nestlet.machines.v1.BuildCopy
+	(*BuildVars)(nil),          // 8: nestlet.machines.v1.BuildVars
+	(*BuildVar)(nil),           // 9: nestlet.machines.v1.BuildVar
+	(*BuildEntry)(nil),         // 10: nestlet.machines.v1.BuildEntry
+	(*BuildImageResponse)(nil), // 11: nestlet.machines.v1.BuildImageResponse
+	(*Image)(nil),              // 12: nestlet.machines.v1.Image
 }
 var file_build_proto_depIdxs = []int32{
-	2,  // 0: nestlet.machines.v1.BuildChunk.header:type_name -> nestlet.machines.v1.BuildHeader
-	10, // 1: nestlet.machines.v1.BuildChunk.entry:type_name -> nestlet.machines.v1.BuildEntry
+	2,  // 0: nestlet.machines.v1.BuildImageRequest.header:type_name -> nestlet.machines.v1.BuildHeader
+	10, // 1: nestlet.machines.v1.BuildImageRequest.entry:type_name -> nestlet.machines.v1.BuildEntry
 	3,  // 2: nestlet.machines.v1.BuildHeader.plan:type_name -> nestlet.machines.v1.BuildPlan
 	4,  // 3: nestlet.machines.v1.BuildPlan.steps:type_name -> nestlet.machines.v1.BuildStep
 	9,  // 4: nestlet.machines.v1.BuildPlan.args:type_name -> nestlet.machines.v1.BuildVar
@@ -1135,7 +1134,7 @@ var file_build_proto_depIdxs = []int32{
 	6,  // 11: nestlet.machines.v1.BuildRun.exec:type_name -> nestlet.machines.v1.BuildExec
 	9,  // 12: nestlet.machines.v1.BuildVars.vars:type_name -> nestlet.machines.v1.BuildVar
 	0,  // 13: nestlet.machines.v1.BuildEntry.kind:type_name -> nestlet.machines.v1.BuildEntryKind
-	12, // 14: nestlet.machines.v1.BuildResult.image:type_name -> nestlet.machines.v1.Image
+	12, // 14: nestlet.machines.v1.BuildImageResponse.image:type_name -> nestlet.machines.v1.Image
 	15, // [15:15] is the sub-list for method output_type
 	15, // [15:15] is the sub-list for method input_type
 	15, // [15:15] is the sub-list for extension type_name
@@ -1150,9 +1149,9 @@ func file_build_proto_init() {
 	}
 	file_image_proto_init()
 	file_build_proto_msgTypes[0].OneofWrappers = []any{
-		(*BuildChunk_Header)(nil),
-		(*BuildChunk_Entry)(nil),
-		(*BuildChunk_Data)(nil),
+		(*BuildImageRequest_Header)(nil),
+		(*BuildImageRequest_Entry)(nil),
+		(*BuildImageRequest_Data)(nil),
 	}
 	file_build_proto_msgTypes[1].OneofWrappers = []any{
 		(*BuildHeader_Dockerfile)(nil),

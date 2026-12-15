@@ -4,7 +4,7 @@ package nestlet.machines.v1;
 import "nestlet/options.proto";
 
 // Selects one system disk generation in the host's store.
-message DiskRef {
+message GetDiskRequest {
   // ID of the generation to resolve.
   string disk_id = 1 [(nestlet.field) = { from: "id" validate: { required: true } }];
 }
@@ -19,7 +19,7 @@ message Disk {
   string digest = 3 [(nestlet.field) = { validate: { required: true } }];
 }
 // Powers a machine off and publishes its disk as a new system disk generation.
-message SealRequest {
+message SealMachineRequest {
   // ID of the machine to seal.
   string machine_id = 1 [(nestlet.field) = {
     from: "id"

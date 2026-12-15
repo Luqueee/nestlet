@@ -23,26 +23,26 @@ const (
 )
 
 // Asks what the host can do; it carries no fields.
-type NegotiateRequest struct {
+type NegotiateCapabilitiesRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NegotiateRequest) Reset() {
-	*x = NegotiateRequest{}
+func (x *NegotiateCapabilitiesRequest) Reset() {
+	*x = NegotiateCapabilitiesRequest{}
 	mi := &file_capabilities_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NegotiateRequest) String() string {
+func (x *NegotiateCapabilitiesRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NegotiateRequest) ProtoMessage() {}
+func (*NegotiateCapabilitiesRequest) ProtoMessage() {}
 
-func (x *NegotiateRequest) ProtoReflect() protoreflect.Message {
+func (x *NegotiateCapabilitiesRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_capabilities_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -54,15 +54,15 @@ func (x *NegotiateRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NegotiateRequest.ProtoReflect.Descriptor instead.
-func (*NegotiateRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use NegotiateCapabilitiesRequest.ProtoReflect.Descriptor instead.
+func (*NegotiateCapabilitiesRequest) Descriptor() ([]byte, []int) {
 	return file_capabilities_proto_rawDescGZIP(), []int{0}
 }
 
 // What the host reports it can do.
-type NegotiateResponse struct {
+type NegotiateCapabilitiesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Machines can be booted from sealed system disks (OpenDisk, Start, Seal).
+	// Machines can be booted from sealed system disks (GetDisk, CreateMachine, SealMachine).
 	SystemDisks bool `protobuf:"varint,1,opt,name=system_disks,json=systemDisks,proto3" json:"system_disks,omitempty"`
 	// Machines can be attached to an approved host bridge; see `bridges`.
 	BridgeNetwork bool `protobuf:"varint,2,opt,name=bridge_network,json=bridgeNetwork,proto3" json:"bridge_network,omitempty"`
@@ -72,12 +72,12 @@ type NegotiateResponse struct {
 	DefaultBridge string `protobuf:"bytes,20,opt,name=default_bridge,json=defaultBridge,proto3" json:"default_bridge,omitempty"`
 	// Explicit user-mode NAT is available.
 	NatNetwork bool `protobuf:"varint,21,opt,name=nat_network,json=natNetwork,proto3" json:"nat_network,omitempty"`
-	// A running machine's disk can be captured live, so Fork is available.
+	// A running machine's disk can be captured live, so ForkMachine is available.
 	LiveDiskCapture bool `protobuf:"varint,4,opt,name=live_disk_capture,json=liveDiskCapture,proto3" json:"live_disk_capture,omitempty"`
-	// A running machine's memory can be saved and restored, so Snapshot and Restore are
+	// A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
 	// available. Implies live_disk_capture.
 	MemoryCheckpoint bool `protobuf:"varint,5,opt,name=memory_checkpoint,json=memoryCheckpoint,proto3" json:"memory_checkpoint,omitempty"`
-	// CreateVolume and mounts in Start are available.
+	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `protobuf:"varint,6,opt,name=volumes,proto3" json:"volumes,omitempty"`
 	// Largest single volume, in bytes. Zero when volumes are unavailable.
 	MaxVolumeBytes uint64 `protobuf:"varint,7,opt,name=max_volume_bytes,json=maxVolumeBytes,proto3" json:"max_volume_bytes,omitempty"`
@@ -87,7 +87,7 @@ type NegotiateResponse struct {
 	HostId string `protobuf:"bytes,9,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
 	// Largest archive LoadImage accepts, in bytes. Zero when images are unavailable.
 	MaxArchiveBytes uint64 `protobuf:"varint,10,opt,name=max_archive_bytes,json=maxArchiveBytes,proto3" json:"max_archive_bytes,omitempty"`
-	// Upper bound, in milliseconds, between the loss of a machine's owner (its `Own` stream
+	// Upper bound, in milliseconds, between the loss of a machine's owner (its `OwnMachine` stream
 	// ending or the connection going silent) and the host starting to destroy the running or
 	// stopped machine; it also bounds how long a new machine waits for its first owner.
 	MachineLeaseMs uint32 `protobuf:"varint,11,opt,name=machine_lease_ms,json=machineLeaseMs,proto3" json:"machine_lease_ms,omitempty"`
@@ -95,7 +95,7 @@ type NegotiateResponse struct {
 	ImagePull bool `protobuf:"varint,12,opt,name=image_pull,json=imagePull,proto3" json:"image_pull,omitempty"`
 	// Registries a pull may contact, as references name them.
 	Registries []string `protobuf:"bytes,13,rep,name=registries,proto3" json:"registries,omitempty"`
-	// CommitMachine is available (it needs the build VM).
+	// PublishMachineImage is available (it needs the build VM).
 	Commit bool `protobuf:"varint,19,opt,name=commit,proto3" json:"commit,omitempty"`
 	// BuildImage is available.
 	Build bool `protobuf:"varint,16,opt,name=build,proto3" json:"build,omitempty"`
@@ -103,28 +103,28 @@ type NegotiateResponse struct {
 	BuildNetworks []string `protobuf:"bytes,17,rep,name=build_networks,json=buildNetworks,proto3" json:"build_networks,omitempty"`
 	// Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
 	MaxContextBytes uint64 `protobuf:"varint,18,opt,name=max_context_bytes,json=maxContextBytes,proto3" json:"max_context_bytes,omitempty"`
-	// ReadFile and WriteFile are available.
+	// DownloadMachineFile and UploadMachineFile are available.
 	Files bool `protobuf:"varint,14,opt,name=files,proto3" json:"files,omitempty"`
-	// Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.
+	// Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable.
 	MaxFileBytes  uint64 `protobuf:"varint,15,opt,name=max_file_bytes,json=maxFileBytes,proto3" json:"max_file_bytes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *NegotiateResponse) Reset() {
-	*x = NegotiateResponse{}
+func (x *NegotiateCapabilitiesResponse) Reset() {
+	*x = NegotiateCapabilitiesResponse{}
 	mi := &file_capabilities_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *NegotiateResponse) String() string {
+func (x *NegotiateCapabilitiesResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*NegotiateResponse) ProtoMessage() {}
+func (*NegotiateCapabilitiesResponse) ProtoMessage() {}
 
-func (x *NegotiateResponse) ProtoReflect() protoreflect.Message {
+func (x *NegotiateCapabilitiesResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_capabilities_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -136,152 +136,152 @@ func (x *NegotiateResponse) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use NegotiateResponse.ProtoReflect.Descriptor instead.
-func (*NegotiateResponse) Descriptor() ([]byte, []int) {
+// Deprecated: Use NegotiateCapabilitiesResponse.ProtoReflect.Descriptor instead.
+func (*NegotiateCapabilitiesResponse) Descriptor() ([]byte, []int) {
 	return file_capabilities_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *NegotiateResponse) GetSystemDisks() bool {
+func (x *NegotiateCapabilitiesResponse) GetSystemDisks() bool {
 	if x != nil {
 		return x.SystemDisks
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetBridgeNetwork() bool {
+func (x *NegotiateCapabilitiesResponse) GetBridgeNetwork() bool {
 	if x != nil {
 		return x.BridgeNetwork
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetBridges() []string {
+func (x *NegotiateCapabilitiesResponse) GetBridges() []string {
 	if x != nil {
 		return x.Bridges
 	}
 	return nil
 }
 
-func (x *NegotiateResponse) GetDefaultBridge() string {
+func (x *NegotiateCapabilitiesResponse) GetDefaultBridge() string {
 	if x != nil {
 		return x.DefaultBridge
 	}
 	return ""
 }
 
-func (x *NegotiateResponse) GetNatNetwork() bool {
+func (x *NegotiateCapabilitiesResponse) GetNatNetwork() bool {
 	if x != nil {
 		return x.NatNetwork
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetLiveDiskCapture() bool {
+func (x *NegotiateCapabilitiesResponse) GetLiveDiskCapture() bool {
 	if x != nil {
 		return x.LiveDiskCapture
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetMemoryCheckpoint() bool {
+func (x *NegotiateCapabilitiesResponse) GetMemoryCheckpoint() bool {
 	if x != nil {
 		return x.MemoryCheckpoint
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetVolumes() bool {
+func (x *NegotiateCapabilitiesResponse) GetVolumes() bool {
 	if x != nil {
 		return x.Volumes
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetMaxVolumeBytes() uint64 {
+func (x *NegotiateCapabilitiesResponse) GetMaxVolumeBytes() uint64 {
 	if x != nil {
 		return x.MaxVolumeBytes
 	}
 	return 0
 }
 
-func (x *NegotiateResponse) GetImages() bool {
+func (x *NegotiateCapabilitiesResponse) GetImages() bool {
 	if x != nil {
 		return x.Images
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetHostId() string {
+func (x *NegotiateCapabilitiesResponse) GetHostId() string {
 	if x != nil {
 		return x.HostId
 	}
 	return ""
 }
 
-func (x *NegotiateResponse) GetMaxArchiveBytes() uint64 {
+func (x *NegotiateCapabilitiesResponse) GetMaxArchiveBytes() uint64 {
 	if x != nil {
 		return x.MaxArchiveBytes
 	}
 	return 0
 }
 
-func (x *NegotiateResponse) GetMachineLeaseMs() uint32 {
+func (x *NegotiateCapabilitiesResponse) GetMachineLeaseMs() uint32 {
 	if x != nil {
 		return x.MachineLeaseMs
 	}
 	return 0
 }
 
-func (x *NegotiateResponse) GetImagePull() bool {
+func (x *NegotiateCapabilitiesResponse) GetImagePull() bool {
 	if x != nil {
 		return x.ImagePull
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetRegistries() []string {
+func (x *NegotiateCapabilitiesResponse) GetRegistries() []string {
 	if x != nil {
 		return x.Registries
 	}
 	return nil
 }
 
-func (x *NegotiateResponse) GetCommit() bool {
+func (x *NegotiateCapabilitiesResponse) GetCommit() bool {
 	if x != nil {
 		return x.Commit
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetBuild() bool {
+func (x *NegotiateCapabilitiesResponse) GetBuild() bool {
 	if x != nil {
 		return x.Build
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetBuildNetworks() []string {
+func (x *NegotiateCapabilitiesResponse) GetBuildNetworks() []string {
 	if x != nil {
 		return x.BuildNetworks
 	}
 	return nil
 }
 
-func (x *NegotiateResponse) GetMaxContextBytes() uint64 {
+func (x *NegotiateCapabilitiesResponse) GetMaxContextBytes() uint64 {
 	if x != nil {
 		return x.MaxContextBytes
 	}
 	return 0
 }
 
-func (x *NegotiateResponse) GetFiles() bool {
+func (x *NegotiateCapabilitiesResponse) GetFiles() bool {
 	if x != nil {
 		return x.Files
 	}
 	return false
 }
 
-func (x *NegotiateResponse) GetMaxFileBytes() uint64 {
+func (x *NegotiateCapabilitiesResponse) GetMaxFileBytes() uint64 {
 	if x != nil {
 		return x.MaxFileBytes
 	}
@@ -292,9 +292,9 @@ var File_capabilities_proto protoreflect.FileDescriptor
 
 const file_capabilities_proto_rawDesc = "" +
 	"\n" +
-	"\x12capabilities.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x12\n" +
-	"\x10NegotiateRequest\"\x9b\x06\n" +
-	"\x11NegotiateResponse\x12!\n" +
+	"\x12capabilities.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x1e\n" +
+	"\x1cNegotiateCapabilitiesRequest\"\xa7\x06\n" +
+	"\x1dNegotiateCapabilitiesResponse\x12!\n" +
 	"\fsystem_disks\x18\x01 \x01(\bR\vsystemDisks\x12%\n" +
 	"\x0ebridge_network\x18\x02 \x01(\bR\rbridgeNetwork\x12\x18\n" +
 	"\abridges\x18\x03 \x03(\tR\abridges\x12-\n" +
@@ -337,8 +337,8 @@ func file_capabilities_proto_rawDescGZIP() []byte {
 
 var file_capabilities_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_capabilities_proto_goTypes = []any{
-	(*NegotiateRequest)(nil),  // 0: nestlet.machines.v1.NegotiateRequest
-	(*NegotiateResponse)(nil), // 1: nestlet.machines.v1.NegotiateResponse
+	(*NegotiateCapabilitiesRequest)(nil),  // 0: nestlet.machines.v1.NegotiateCapabilitiesRequest
+	(*NegotiateCapabilitiesResponse)(nil), // 1: nestlet.machines.v1.NegotiateCapabilitiesResponse
 }
 var file_capabilities_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type

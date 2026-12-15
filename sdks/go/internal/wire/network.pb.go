@@ -208,7 +208,7 @@ func (x *NetworkStatus) GetObservedUnixMs() int64 {
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
 type BridgeNetwork struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
+	// One of the bridges NegotiateCapabilities reports. Empty selects NegotiateCapabilities.default_bridge; with no
 	// default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
 	Bridge string `protobuf:"bytes,1,opt,name=bridge,proto3" json:"bridge,omitempty"`
 	// Exactly one is required (INVALID_ARGUMENT otherwise).
@@ -404,7 +404,7 @@ func (x *StaticIpv4) GetDns() []string {
 }
 
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
-// never a fallback and is only offered when Negotiate.nat_network is true.
+// never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
 type NatNetwork struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -467,9 +467,9 @@ const file_network_proto_rawDesc = "" +
 	"\fNetworkState:k\xaa\xb5\x18g\n" +
 	"\x0eMachineNetwork\x12\x0fmachine network*D\n" +
 	"\x05state\x12\n" +
-	"configured\x1a\aaddress\"\aunknown*\aaddress*\x06prefix*\agateway*\x03dns\"\xfd\x02\n" +
-	"\rBridgeNetwork\x12\x83\x01\n" +
-	"\x06bridge\x18\x01 \x01(\tBk\xa2\xb5\x18g\x12\x18Negotiate.default_bridge*K\x1a\x14[A-Za-z0-9_.-]{1,15}23bridge must be 1 to 15 characters of [A-Za-z0-9_.-]R\x06bridge\x12E\n" +
+	"configured\x1a\aaddress\"\aunknown*\aaddress*\x06prefix*\agateway*\x03dns\"\x89\x03\n" +
+	"\rBridgeNetwork\x12\x8f\x01\n" +
+	"\x06bridge\x18\x01 \x01(\tBw\xa2\xb5\x18s\x12$NegotiateCapabilities.default_bridge*K\x1a\x14[A-Za-z0-9_.-]{1,15}23bridge must be 1 to 15 characters of [A-Za-z0-9_.-]R\x06bridge\x12E\n" +
 	"\x04dhcp\x18\x02 \x01(\v2#.nestlet.machines.v1.DhcpAddressingB\n" +
 	"\xa2\xb5\x18\x06b\x04dhcpH\x00R\x04dhcp\x12P\n" +
 	"\vstatic_ipv4\x18\x03 \x01(\v2\x1f.nestlet.machines.v1.StaticIpv4B\f\xa2\xb5\x18\bb\x06staticH\x00R\n" +

@@ -220,7 +220,7 @@ impl Inner {
         header: wire::BuildHeader,
         dir: &BuildDir,
         cancel: &AtomicBool,
-    ) -> Result<wire::BuildResult, Status> {
+    ) -> Result<wire::BuildImageResponse, Status> {
         let settings = self.build_settings()?;
         let tag = crate::images::normalize_tag(&header.tag).map_err(status_of)?;
         let timeout = bounded(header.timeout_ms, DEFAULT_BUILD, MAX_BUILD, "timeout_ms")?;
@@ -318,7 +318,7 @@ impl Inner {
             .images
             .load(&dir.result(), Some(&tag))
             .map_err(status_of)?;
-        Ok(wire::BuildResult {
+        Ok(wire::BuildImageResponse {
             image: Some(self.image_message(&info)),
             network: network.to_owned(),
             cached_steps: cached,

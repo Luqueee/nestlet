@@ -53,7 +53,7 @@ func (v *Volume) volumeTarget() (string, string) {
 
 // A volume mounted in a machine at a guest path.
 type MachineMount struct {
-	// Name of the volume to mount, in the format of VolumeRef.name.
+	// Name of the volume to mount, in the format of CreateVolumeRequest.name.
 	Volume string `json:"volume"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
 	Path string `json:"path"`

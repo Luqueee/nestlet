@@ -4,9 +4,10 @@ import { status } from '@grpc/grpc-js';
 import { MachineError } from '../../../dist/index.js';
 import { Fail, kind } from '../../support/machines-host.mjs';
 import { create } from '@bufbuild/protobuf';
-import { Machines } from '../../../dist/generated/machines_pb.js';
+
 import { fakeHost } from '../../support/machines-host.mjs';
 import { definition, failure, hostId } from '../../support/images-host.mjs';
+import { methods } from '../../support/methods.mjs';
 
 /** @import { MessageInitShape } from '@bufbuild/protobuf' */
 /** @typedef {{ reference: string, platform: string }} PullRequest */
@@ -30,14 +31,14 @@ const negotiate = (/** @type {object} */ more = {}) => ({
 
 /**
  * A fake host whose PullImage runs `pull`; `pulls` records what it was asked.
- * @param {(request: PullRequest) => MessageInitShape<typeof Machines.method.pullImage.output> | Promise<MessageInitShape<typeof Machines.method.pullImage.output>>} pull
+ * @param {(request: PullRequest) => MessageInitShape<typeof methods.pullImage.output> | Promise<MessageInitShape<typeof methods.pullImage.output>>} pull
  * @param {object} [caps]
  */
 async function withHost(pull, caps) {
   /** @type {PullRequest[]} */
   const pulls = [];
   const state = { cancelled: 0 };
-  const { method } = Machines;
+  const method = methods;
   const host = await fakeHost(
     { negotiate: () => negotiate(caps) },
     {

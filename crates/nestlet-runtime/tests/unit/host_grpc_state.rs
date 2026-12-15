@@ -61,7 +61,7 @@ impl Driver for Gate {
         })
     }
 
-    fn run(&self, _: &Path, _: &wire::StartRequest, control: &Control) -> Completion {
+    fn run(&self, _: &Path, _: &wire::CreateWorkspaceRequest, control: &Control) -> Completion {
         self.entered.fetch_add(1, Ordering::SeqCst);
         let mut proceed = self.proceed.lock().unwrap();
         while !*proceed {
@@ -115,8 +115,8 @@ fn setup(max_records: usize, max_active: usize, fail_first: bool) -> (Service, O
     );
     (service, OpenOnDrop(driver))
 }
-fn start_request(id: &str) -> wire::StartRequest {
-    wire::StartRequest {
+fn start_request(id: &str) -> wire::CreateWorkspaceRequest {
+    wire::CreateWorkspaceRequest {
         workspace_id: id.into(),
         image_id: "image".into(),
         argv: vec!["server".into()],
@@ -124,10 +124,26 @@ fn start_request(id: &str) -> wire::StartRequest {
         guest_tcp_port: 80,
     }
 }
-fn reference(id: &str) -> Request<wire::WorkspaceRef> {
-    Request::new(wire::WorkspaceRef {
-        workspace_id: id.into(),
-    })
+/// The requests that select a workspace by id.
+trait ById {
+    fn by(id: &str) -> Self;
+}
+macro_rules! by_id {
+    ($($request:ty),*) => {$(
+        impl ById for $request {
+            fn by(id: &str) -> Self {
+                Self { workspace_id: id.into() }
+            }
+        }
+    )*};
+}
+by_id!(
+    wire::GetWorkspaceRequest,
+    wire::RenewWorkspaceRequest,
+    wire::ReleaseWorkspaceRequest
+);
+fn reference<T: ById>(id: &str) -> Request<T> {
+    Request::new(T::by(id))
 }
 fn open(gate: &Gate) {
     *gate.proceed.lock().unwrap() = true;
@@ -160,9 +176,9 @@ async fn exercise_attachment(network: bool) {
     let listener = tokio::net::UnixListener::bind(&socket).unwrap();
     let server = tokio::spawn(
         tonic::transport::Server::builder()
-            .add_service(wire::workspaces_server::WorkspacesServer::new(
-                service.clone(),
-            ))
+            .add_service(
+                wire::workspaces_service_server::WorkspacesServiceServer::new(service.clone()),
+            )
             .serve_with_incoming(tokio_stream::wrappers::UnixListenerStream::new(listener)),
     );
     let channel = tonic::transport::Endpoint::from_static("http://[::]:50051")
@@ -179,24 +195,26 @@ async fn exercise_attachment(network: bool) {
     let mut client = tonic::client::Grpc::new(channel);
     client.ready().await.unwrap();
     let (tx, rx) = tokio::sync::mpsc::channel(4);
-    tx.send(wire::AttachInput {
-        input: Some(wire::attach_input::Input::Start(wire::AttachStart {
-            workspace_id: ID.into(),
-            image_id: "image".into(),
-            argv: vec!["shell".into()],
-            env: Default::default(),
-            stdin: true,
-            terminal: None,
-            network,
-        })),
+    tx.send(wire::AttachWorkspaceRequest {
+        input: Some(wire::attach_workspace_request::Input::Start(
+            wire::AttachStart {
+                workspace_id: ID.into(),
+                image_id: "image".into(),
+                argv: vec!["shell".into()],
+                env: Default::default(),
+                stdin: true,
+                terminal: None,
+                network,
+            },
+        )),
     })
     .await
     .unwrap();
-    let response: Response<tonic::Streaming<wire::AttachEvent>> = client
+    let response: Response<tonic::Streaming<wire::AttachWorkspaceResponse>> = client
         .streaming(
             Request::new(tokio_stream::wrappers::ReceiverStream::new(rx)),
             tonic::codegen::http::uri::PathAndQuery::from_static(
-                "/nestlet.host.v1.Workspaces/Attach",
+                "/nestlet.host.v1.WorkspacesService/AttachWorkspace",
             ),
             tonic::codec::ProstCodec::default(),
         )
@@ -210,39 +228,42 @@ async fn exercise_attachment(network: bool) {
     client.ready().await.unwrap();
     let (duplicate_tx, duplicate_rx) = tokio::sync::mpsc::channel(1);
     duplicate_tx
-        .send(wire::AttachInput {
-            input: Some(wire::attach_input::Input::Start(wire::AttachStart {
-                workspace_id: ID.into(),
-                image_id: "image".into(),
-                argv: vec!["shell".into()],
-                env: Default::default(),
-                stdin: true,
-                terminal: None,
-                network: !network,
-            })),
+        .send(wire::AttachWorkspaceRequest {
+            input: Some(wire::attach_workspace_request::Input::Start(
+                wire::AttachStart {
+                    workspace_id: ID.into(),
+                    image_id: "image".into(),
+                    argv: vec!["shell".into()],
+                    env: Default::default(),
+                    stdin: true,
+                    terminal: None,
+                    network: !network,
+                },
+            )),
         })
         .await
         .unwrap();
-    let duplicate: Result<Response<tonic::Streaming<wire::AttachEvent>>, Status> = client
-        .streaming(
-            Request::new(tokio_stream::wrappers::ReceiverStream::new(duplicate_rx)),
-            tonic::codegen::http::uri::PathAndQuery::from_static(
-                "/nestlet.host.v1.Workspaces/Attach",
-            ),
-            tonic::codec::ProstCodec::default(),
-        )
-        .await;
+    let duplicate: Result<Response<tonic::Streaming<wire::AttachWorkspaceResponse>>, Status> =
+        client
+            .streaming(
+                Request::new(tokio_stream::wrappers::ReceiverStream::new(duplicate_rx)),
+                tonic::codegen::http::uri::PathAndQuery::from_static(
+                    "/nestlet.host.v1.WorkspacesService/AttachWorkspace",
+                ),
+                tonic::codec::ProstCodec::default(),
+            )
+            .await;
     assert_eq!(duplicate.unwrap_err().code(), tonic::Code::AlreadyExists);
     assert_eq!(
         service
-            .start(Request::new(start_request(ID)))
+            .create_workspace(Request::new(start_request(ID)))
             .await
             .unwrap_err()
             .code(),
         tonic::Code::AlreadyExists
     );
     let list = service
-        .list(Request::new(wire::ListRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
         .await
         .unwrap()
         .into_inner();
@@ -269,7 +290,11 @@ async fn exercise_attachment(network: bool) {
     until(|| service.inner.records.lock().unwrap()[ID].state == wire::WorkspaceState::Released)
         .await;
     assert_eq!(
-        service.renew(reference(ID)).await.unwrap_err().code(),
+        service
+            .renew_workspace(reference(ID))
+            .await
+            .unwrap_err()
+            .code(),
         tonic::Code::FailedPrecondition
     );
     server.abort();
@@ -279,17 +304,20 @@ async fn exercise_attachment(network: bool) {
 async fn list_is_sorted_and_omits_released_tombstones() {
     let (service, gate) = setup(4, 3, false);
     service
-        .start(Request::new(start_request(OTHER)))
+        .create_workspace(Request::new(start_request(OTHER)))
         .await
         .unwrap();
     service
-        .start(Request::new(start_request(ID)))
+        .create_workspace(Request::new(start_request(ID)))
         .await
         .unwrap();
     let tombstone = "00000000-0000-4000-8000-000000000003";
-    service.release(reference(tombstone)).await.unwrap();
+    service
+        .release_workspace(reference(tombstone))
+        .await
+        .unwrap();
     let list = service
-        .list(Request::new(wire::ListRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
         .await
         .unwrap()
         .into_inner();
@@ -308,13 +336,19 @@ async fn list_is_sorted_and_omits_released_tombstones() {
 async fn duplicate_capacity_and_release_fence() {
     let (service, gate) = setup(1, 1, false);
     let request = start_request(ID);
-    service.start(Request::new(request.clone())).await.unwrap();
-    service.start(Request::new(request.clone())).await.unwrap();
+    service
+        .create_workspace(Request::new(request.clone()))
+        .await
+        .unwrap();
+    service
+        .create_workspace(Request::new(request.clone()))
+        .await
+        .unwrap();
     let mut conflicting = request;
     conflicting.argv.push("different".into());
     assert_eq!(
         service
-            .start(Request::new(conflicting))
+            .create_workspace(Request::new(conflicting))
             .await
             .unwrap_err()
             .code(),
@@ -322,7 +356,7 @@ async fn duplicate_capacity_and_release_fence() {
     );
     assert_eq!(
         service
-            .start(Request::new(start_request(OTHER)))
+            .create_workspace(Request::new(start_request(OTHER)))
             .await
             .unwrap_err()
             .code(),
@@ -331,7 +365,7 @@ async fn duplicate_capacity_and_release_fence() {
     until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
     assert_eq!(
         service
-            .release(reference(ID))
+            .release_workspace(reference(ID))
             .await
             .unwrap()
             .into_inner()
@@ -339,7 +373,11 @@ async fn duplicate_capacity_and_release_fence() {
         wire::WorkspaceState::Releasing as i32
     );
     assert_eq!(
-        service.renew(reference(ID)).await.unwrap_err().code(),
+        service
+            .renew_workspace(reference(ID))
+            .await
+            .unwrap_err()
+            .code(),
         tonic::Code::FailedPrecondition
     );
     open(&gate);
@@ -353,7 +391,7 @@ async fn duplicate_capacity_and_release_fence() {
     assert_eq!(gate.entered.load(Ordering::SeqCst), 1);
     assert_eq!(
         service
-            .start(Request::new(start_request(ID)))
+            .create_workspace(Request::new(start_request(ID)))
             .await
             .unwrap()
             .into_inner()
@@ -366,7 +404,7 @@ async fn duplicate_capacity_and_release_fence() {
 async fn expiry_is_checked_before_renew_and_publish() {
     let (service, gate) = setup(2, 1, false);
     service
-        .start(Request::new(start_request(ID)))
+        .create_workspace(Request::new(start_request(ID)))
         .await
         .unwrap();
     until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
@@ -380,7 +418,11 @@ async fn expiry_is_checked_before_renew_and_publish() {
         .unwrap()
         .deadline = Some(deadline);
     assert_eq!(
-        service.renew(reference(ID)).await.unwrap_err().code(),
+        service
+            .renew_workspace(reference(ID))
+            .await
+            .unwrap_err()
+            .code(),
         tonic::Code::FailedPrecondition
     );
     service.expire_at(deadline);
@@ -389,7 +431,7 @@ async fn expiry_is_checked_before_renew_and_publish() {
     assert_eq!(gate.published.load(Ordering::SeqCst), 0);
     assert_eq!(
         service
-            .inspect(reference(ID))
+            .get_workspace(reference(ID))
             .await
             .unwrap()
             .into_inner()
@@ -404,11 +446,15 @@ async fn expiry_is_checked_before_renew_and_publish() {
 async fn timer_fences_an_in_flight_start_without_an_rpc() {
     let (service, gate) = setup(2, 1, false);
     service
-        .start(Request::new(start_request(ID)))
+        .create_workspace(Request::new(start_request(ID)))
         .await
         .unwrap();
     until(|| gate.entered.load(Ordering::SeqCst) == 1).await;
-    let renewed = service.renew(reference(ID)).await.unwrap().into_inner();
+    let renewed = service
+        .renew_workspace(reference(ID))
+        .await
+        .unwrap()
+        .into_inner();
     assert_eq!(renewed.lease_remaining_ms, 60_000);
     let expired = service.inner.records.lock().unwrap()[ID].deadline.unwrap();
     service.expire_at(expired);
@@ -425,7 +471,7 @@ async fn timer_fences_an_in_flight_start_without_an_rpc() {
 async fn cleanup_retry_preserves_primary_and_exit() {
     let (service, gate) = setup(2, 1, true);
     service
-        .start(Request::new(start_request(ID)))
+        .create_workspace(Request::new(start_request(ID)))
         .await
         .unwrap();
     open(&gate);
@@ -435,7 +481,7 @@ async fn cleanup_retry_preserves_primary_and_exit() {
     })
     .await;
     let active = service
-        .list(Request::new(wire::ListRequest {}))
+        .list_workspaces(Request::new(wire::ListWorkspacesRequest {}))
         .await
         .unwrap()
         .into_inner();
@@ -445,7 +491,11 @@ async fn cleanup_retry_preserves_primary_and_exit() {
         active.workspaces[0].state,
         wire::WorkspaceState::CleanupFailed as i32
     );
-    let status = service.inspect(reference(ID)).await.unwrap().into_inner();
+    let status = service
+        .get_workspace(reference(ID))
+        .await
+        .unwrap()
+        .into_inner();
     assert_eq!(
         status.primary_failure.unwrap().kind,
         wire::FailureKind::WorkloadExit as i32
@@ -460,19 +510,23 @@ async fn cleanup_retry_preserves_primary_and_exit() {
     );
     assert_eq!(
         service
-            .start(Request::new(start_request(OTHER)))
+            .create_workspace(Request::new(start_request(OTHER)))
             .await
             .unwrap_err()
             .code(),
         tonic::Code::ResourceExhausted
     );
-    service.release(reference(ID)).await.unwrap();
+    service.release_workspace(reference(ID)).await.unwrap();
     until(|| {
         service.inner.records.lock().unwrap().get(ID).unwrap().state
             == wire::WorkspaceState::Released
     })
     .await;
-    let status = service.inspect(reference(ID)).await.unwrap().into_inner();
+    let status = service
+        .get_workspace(reference(ID))
+        .await
+        .unwrap()
+        .into_inner();
     assert_eq!(
         status.primary_failure.unwrap().kind,
         wire::FailureKind::WorkloadExit as i32
@@ -486,7 +540,7 @@ async fn release_marker_blocks_late_start() {
     let (service, _) = setup(1, 1, false);
     assert_eq!(
         service
-            .release(reference(ID))
+            .release_workspace(reference(ID))
             .await
             .unwrap()
             .into_inner()
@@ -495,14 +549,18 @@ async fn release_marker_blocks_late_start() {
     );
     assert_eq!(
         service
-            .start(Request::new(start_request(ID)))
+            .create_workspace(Request::new(start_request(ID)))
             .await
             .unwrap_err()
             .code(),
         tonic::Code::FailedPrecondition
     );
     assert_eq!(
-        service.release(reference(OTHER)).await.unwrap_err().code(),
+        service
+            .release_workspace(reference(OTHER))
+            .await
+            .unwrap_err()
+            .code(),
         tonic::Code::ResourceExhausted
     );
 }

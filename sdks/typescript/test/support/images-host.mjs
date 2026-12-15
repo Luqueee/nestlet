@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
-import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, statusOf, stored, wire } from './machines-host.mjs';
 import {
   Catalog,
@@ -11,6 +11,7 @@ import {
   magic,
   maxArchiveBytes,
 } from './images-catalog.mjs';
+import { methods, typeName } from './methods.mjs';
 
 export { archive, hostId, magic, maxArchiveBytes } from './images-catalog.mjs';
 
@@ -18,7 +19,7 @@ export { archive, hostId, magic, maxArchiveBytes } from './images-catalog.mjs';
 /** @import { ServerReadableStream, ServerWritableStream } from '@grpc/grpc-js' */
 /** @import { Ref } from './images-catalog.mjs' */
 
-const { method } = Machines;
+const method = methods;
 /** @typedef {MessageShape<typeof method.loadImage.input>} Chunk */
 /** @typedef {{ loads: { tag?: string, parts: string[], chunks: Buffer[] }[], state: { cancelled: number, savedChunks: number } }} Record */
 /** @typedef {{ onLoadChunk?: (count: number) => void, saveFault?: number, holdSave?: Promise<void> }} Hooks */
@@ -28,7 +29,7 @@ const { method } = Machines;
  * @param {boolean} requestStream @param {boolean} responseStream
  */
 export const definition = (m, requestStream, responseStream) => ({
-  path: `/${Machines.typeName}/${m.name}`,
+  path: `/${typeName}/${m.name}`,
   requestStream,
   responseStream,
   requestSerialize: (/** @type {never} */ v) => Buffer.from(toBinary(m.input, v)),

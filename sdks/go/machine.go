@@ -126,7 +126,7 @@ func (m *Machine) release() {
 	m.client.forget(m)
 }
 
-// keepAlive holds the owner stream, `Machines.Own`: the host keeps the machine alive while the
+// keepAlive holds the owner stream, `MachinesService.OwnMachine`: the host keeps the machine alive while the
 // stream is open and reclaims it after it ends, so no timer is needed. A stream that ends on its
 // own (the host replaced this owner or the connection dropped) leaves the host to say what
 // became of the machine: Refresh asks it.
@@ -135,7 +135,7 @@ func (m *Machine) keepAlive(parent context.Context) {
 	m.stopOwner = cancel
 	go func() {
 		// No deadline: the stream lives as long as its owner.
-		stream, err := m.client.wire.Own(ctx, &wire.MachineRef{MachineId: m.id})
+		stream, err := m.client.wire.OwnMachine(ctx, &wire.OwnMachineRequest{MachineId: m.id})
 		for err == nil {
 			var reply *wire.Machine
 			if reply, err = stream.Recv(); err != nil {

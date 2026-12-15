@@ -6,7 +6,7 @@ import "image.proto";
 
 // One message of a build upload: the header first, then context entries, each file entry followed
 // by its data parts.
-message BuildChunk {
+message BuildImageRequest {
   oneof part {
     // Must be the first message of the stream and appear only there.
     BuildHeader header = 1 [(nestlet.field) = {
@@ -138,7 +138,7 @@ message BuildEntry {
   string link_target = 5 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
 }
 // The image a build produced and how the build went.
-message BuildResult {
+message BuildImageResponse {
   option (nestlet.model) = { name: "BuiltImage" invalid: "build result" flatten: "image" };
   // The image now in the host's catalog under the requested tag.
   Image image = 1;

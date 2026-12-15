@@ -67,18 +67,20 @@ pub(super) async fn run(
 
 async fn cleanup(client: &mut Client, id: &str, release: bool) -> Result<(), Error> {
     tokio::time::timeout(CLEANUP_TIMEOUT, async {
-        let reference = || wire::WorkspaceRef {
-            workspace_id: id.to_owned(),
-        };
+        let workspace_id = || id.to_owned();
         let mut state = if release {
             client
-                .release(reference())
+                .release(wire::ReleaseWorkspaceRequest {
+                    workspace_id: workspace_id(),
+                })
                 .await
                 .map_err(|_| error("release failed"))?
                 .state
         } else {
             client
-                .inspect(reference())
+                .inspect(wire::GetWorkspaceRequest {
+                    workspace_id: workspace_id(),
+                })
                 .await
                 .map_err(|_| error("inspect failed"))?
                 .state
@@ -92,7 +94,9 @@ async fn cleanup(client: &mut Client, id: &str, release: bool) -> Result<(), Err
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
             state = client
-                .inspect(reference())
+                .inspect(wire::GetWorkspaceRequest {
+                    workspace_id: workspace_id(),
+                })
                 .await
                 .map_err(|_| error("inspect failed"))?
                 .state;
@@ -115,8 +119,8 @@ async fn attach(
     let id = start.workspace_id.clone();
     let (request, request_rx) = mpsc::channel(QUEUE);
     request
-        .send(wire::AttachInput {
-            input: Some(wire::attach_input::Input::Start(start)),
+        .send(wire::AttachWorkspaceRequest {
+            input: Some(wire::attach_workspace_request::Input::Start(start)),
         })
         .await
         .map_err(|_| (error("attachment failed"), false))?;
@@ -144,15 +148,15 @@ async fn attach(
             loop {
                 let mut buf = vec![0; 8192];
                 let next = match input.read(&mut buf) {
-                    Ok(0) => Ok(wire::attach_input::Input::Eof(true)),
+                    Ok(0) => Ok(wire::attach_workspace_request::Input::Eof(true)),
                     Ok(n) => {
                         buf.truncate(n);
-                        Ok(wire::attach_input::Input::Stdin(buf))
+                        Ok(wire::attach_workspace_request::Input::Stdin(buf))
                     }
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => Err(()),
                 };
-                let done = !matches!(&next, Ok(wire::attach_input::Input::Stdin(_)));
+                let done = !matches!(&next, Ok(wire::attach_workspace_request::Input::Stdin(_)));
                 if input_tx.blocking_send(next).is_err() || done {
                     break;
                 }
@@ -181,8 +185,8 @@ async fn attach(
             _ = &mut stdout_done => return Err((error("cannot write standard output"), false)),
             _ = &mut stderr_done => return Err((error("cannot write standard error"), false)),
             permit = request.reserve(), if pending_resize.is_some() || pending_input.is_some() => {
-                let input = if let Some(size) = pending_resize.take() { wire::attach_input::Input::Resize(size) } else { pending_input.take().unwrap() };
-                permit.map_err(|_| (error("attachment input closed"), false))?.send(wire::AttachInput { input: Some(input) });
+                let input = if let Some(size) = pending_resize.take() { wire::attach_workspace_request::Input::Resize(size) } else { pending_input.take().unwrap() };
+                permit.map_err(|_| (error("attachment input closed"), false))?.send(wire::AttachWorkspaceRequest { input: Some(input) });
             }
             permit = stdout.reserve(), if pending_output.as_ref().is_some_and(|(err, _)| !err) => {
                 permit.map_err(|_| (error("cannot write standard output"), false))?.send(pending_output.take().unwrap().1);
@@ -191,19 +195,19 @@ async fn attach(
                 permit.map_err(|_| (error("cannot write standard error"), false))?.send(pending_output.take().unwrap().1);
             }
             event = stream.message(), if pending_output.is_none() => {
-                use wire::attach_event::Event;
+                use wire::attach_workspace_response::Event;
                 match event.map_err(|_| (error(if network && !started {
                     "network-enabled workspace failed to start"
                 } else {
                     "attachment lost"
                 }), false))? {
-                    Some(wire::AttachEvent { event: Some(Event::Started(reference)), network_enabled }) if !started && reference.workspace_id == id => {
+                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Started(reference)), network_enabled }) if !started && reference.workspace_id == id => {
                         check_network_ack(network, network_enabled).map_err(|err| (err, false))?;
                         started = true;
                     }
-                    Some(wire::AttachEvent { event: Some(Event::Stdout(data)), .. }) if started => pending_output = Some((false, data)),
-                    Some(wire::AttachEvent { event: Some(Event::Stderr(data)), .. }) if started => pending_output = Some((true, data)),
-                    Some(wire::AttachEvent { event: Some(Event::Exit(exit)), .. }) if started => break exit,
+                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Stdout(data)), .. }) if started => pending_output = Some((false, data)),
+                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Stderr(data)), .. }) if started => pending_output = Some((true, data)),
+                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Exit(exit)), .. }) if started => break exit,
                     _ => return Err((error("invalid attachment response"), false)),
                 }
             }

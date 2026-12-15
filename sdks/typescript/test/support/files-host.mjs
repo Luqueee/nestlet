@@ -1,13 +1,14 @@
 import { create } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
-import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
 import { fakeHost, mib, statusOf, wire } from './machines-host.mjs';
 import { definition } from './images-host.mjs';
+import { methods } from './methods.mjs';
 
 /** @import { ServerReadableStream, ServerWritableStream } from '@grpc/grpc-js' */
 /** @import { MessageShape } from '@bufbuild/protobuf' */
 
-const { method } = Machines;
+const method = methods;
 export const maxFileBytes = 5n * mib;
 const hostDefault = 2 * 1024 * 1024;
 const chunkBytes = 1 << 20;

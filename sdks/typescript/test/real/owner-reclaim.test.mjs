@@ -8,7 +8,8 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials } from '@grpc/grpc-js';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
-import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
+import { methods, typeName } from '../support/methods.mjs';
 
 const test = t.test(nodeTest);
 // What QEMU may take to exit once the host has decided, beyond the advertised bound.
@@ -40,7 +41,7 @@ setInterval(() => {}, 1 << 30);
 const unary = (client, method, request) =>
   new Promise((resolve, reject) =>
     client.makeUnaryRequest(
-      `/${Machines.typeName}/${method.name}`,
+      `/${typeName}/${method.name}`,
       (/** @type {import('@bufbuild/protobuf').MessageInitShape<I>} */ value) =>
         Buffer.from(toBinary(method.input, create(method.input, value))),
       (/** @type {Buffer} */ bytes) => fromBinary(method.output, bytes),
@@ -78,7 +79,7 @@ test(
     /** @type {import('node:child_process').ChildProcess | undefined} */
     let owner;
     try {
-      const { machineLeaseMs } = await unary(api, Machines.method.negotiate, {});
+      const { machineLeaseMs } = await unary(api, methods.negotiate, {});
       assert.ok(machineLeaseMs > 0, 'the host advertises its bound');
       owner = spawn(process.execPath, ['--input-type=module', '-e', ownerScript], {
         env: {
@@ -89,8 +90,7 @@ test(
         stdio: ['ignore', 'pipe', 'inherit'],
       });
       const id = await firstLine(owner.stdout);
-      const state = async () =>
-        (await unary(api, Machines.method.inspect, { machineId: id })).state;
+      const state = async () => (await unary(api, methods.inspect, { machineId: id })).state;
       assert.equal(await state(), MachineState.RUNNING);
       assert.ok(qemus.count() >= 1, 'the machine has its QEMU');
       // Long enough for the machine to be reclaimed if its stream did not hold it.

@@ -1,19 +1,19 @@
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import {
+  create,
+  fromBinary,
+  toBinary,
+  type DescMessage,
+  type DescMethodUnary,
+  type MessageInitShape,
+  type MessageShape,
+} from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
 import { machinesApi } from './machines';
 import { createStreams } from './streams';
 import type { HostConnection } from './connection';
 import { hostRpcError } from './reason';
-import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model/core';
-import {
-  StartRequestSchema,
-  WorkspaceRefSchema,
-  WorkspaceStatusSchema,
-  RenewResponseSchema,
-  Workspaces,
-  type WorkspaceRef,
-  type WorkspaceStatus as WireStatus,
-} from '../generated/workspaces_pb';
+import type { WorkspaceFailure, WorkspaceStatus } from '../model/core';
+import { WorkspacesService, type Workspace as WireStatus } from '../generated/workspaces_pb';
 
 export const probeId = '00000000-0000-4000-8000-000000000000';
 
@@ -33,11 +33,6 @@ function failure(value: WireStatus['primaryFailure']): WorkspaceFailure | undefi
   if (!name) throw new Error('Invalid Nestlet failure');
   return name;
 }
-
-const rpcPath = (name: string) => `/${Workspaces.typeName}/${name}`;
-const ref = (id: string) => create(WorkspaceRefSchema, { workspaceId: id });
-const encodeRef = (value: WorkspaceRef) => Buffer.from(toBinary(WorkspaceRefSchema, value));
-const decodeStatus = (value: Buffer) => fromBinary(WorkspaceStatusSchema, value);
 
 function checkEndpoint(endpoint: WireStatus['endpoint'], running: boolean): void {
   if (
@@ -109,62 +104,55 @@ function createRpc(client: Client) {
   };
 }
 
-async function start(
+function unary<I extends DescMessage, O extends DescMessage>(
   rpc: ReturnType<typeof createRpc>,
-  id: string,
-  options: WorkspaceOptions,
-  signal: AbortSignal,
-): Promise<WorkspaceStatus> {
-  const request = create(StartRequestSchema, {
-    workspaceId: id,
-    imageId: options.imageId,
-    argv: [...options.argv],
-    env: { ...options.env },
-    guestTcpPort: options.guestTcpPort,
-  });
-  return status(
-    await rpc(
-      rpcPath(Workspaces.method.start.name),
-      {
-        encode: (value) => Buffer.from(toBinary(StartRequestSchema, value)),
-        decode: decodeStatus,
-      },
-      request,
-      { signal },
-    ),
-    id,
+  method: DescMethodUnary<I, O>,
+  init: MessageInitShape<I>,
+  options: { signal: AbortSignal; timeout?: number | undefined },
+): Promise<MessageShape<O>> {
+  return rpc(
+    `/${method.parent.typeName}/${method.name}`,
+    {
+      encode: (value: MessageShape<I>) => Buffer.from(toBinary(method.input, value)),
+      decode: (bytes) => fromBinary(method.output, bytes),
+    },
+    create(method.input, init),
+    options,
   );
 }
 
 export function channel(socketPath: string): HostConnection {
   const client = new Client(`unix:${socketPath}`, credentials.createInsecure());
   const rpc = createRpc(client);
-  async function get(name: string, id: string, signal: AbortSignal, timeout?: number) {
-    return status(
-      await rpc(rpcPath(name), { encode: encodeRef, decode: decodeStatus }, ref(id), {
-        signal,
-        timeout,
-      }),
-      id,
-    );
-  }
+  const method = WorkspacesService.method;
   return {
     socketPath,
     machines: machinesApi(rpc, createStreams(client)),
-    start: (id, options, signal) => start(rpc, id, options, signal),
-    inspect: (id, signal) =>
-      get(Workspaces.method.inspect.name, id, signal, id === probeId ? 250 : undefined),
-    async renew(id, signal) {
-      const result = await rpc(
-        rpcPath(Workspaces.method.renew.name),
-        { encode: encodeRef, decode: (value) => fromBinary(RenewResponseSchema, value) },
-        ref(id),
-        { signal },
+    async start(id, options, signal) {
+      const init = {
+        workspaceId: id,
+        imageId: options.imageId,
+        argv: [...options.argv],
+        env: { ...options.env },
+        guestTcpPort: options.guestTcpPort,
+      };
+      return status(await unary(rpc, method.createWorkspace, init, { signal }), id);
+    },
+    async inspect(id, signal) {
+      const timeout = id === probeId ? 250 : undefined;
+      return status(
+        await unary(rpc, method.getWorkspace, { workspaceId: id }, { signal, timeout }),
+        id,
       );
+    },
+    async renew(id, signal) {
+      const result = await unary(rpc, method.renewWorkspace, { workspaceId: id }, { signal });
       if (result.leaseRemainingMs < 1) throw new Error('Invalid Nestlet renewal');
       return result.leaseRemainingMs;
     },
-    release: (id, signal) => get(Workspaces.method.release.name, id, signal),
+    async release(id, signal) {
+      return status(await unary(rpc, method.releaseWorkspace, { workspaceId: id }, { signal }), id);
+    },
     async close() {
       client.close();
     },

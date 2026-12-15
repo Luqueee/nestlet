@@ -8,32 +8,33 @@ import { Server, ServerCredentials, status } from '@grpc/grpc-js';
 import { UnsupportedHostError, createNestletClient } from '../../dist/index.js';
 import { hostConnector } from '../../dist/host/index.js';
 import {
-  WorkspaceRefSchema,
+  GetWorkspaceRequestSchema,
   WorkspaceState,
-  WorkspaceStatusSchema,
+  WorkspaceSchema,
 } from '../../dist/generated/workspaces_pb.js';
-import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { MachineState } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, kind, stored, wire } from '../support/machines-host.mjs';
+import { methods, typeName } from '../support/methods.mjs';
 
 const inspect = {
-  path: '/nestlet.host.v1.Workspaces/Inspect',
+  path: '/nestlet.host.v1.WorkspacesService/GetWorkspace',
   requestStream: false,
   responseStream: false,
   requestSerialize: (
-    /** @type {import('@bufbuild/protobuf').MessageShape<typeof WorkspaceRefSchema>} */ v,
-  ) => Buffer.from(toBinary(WorkspaceRefSchema, v)),
-  requestDeserialize: (/** @type {Buffer} */ b) => fromBinary(WorkspaceRefSchema, b),
+    /** @type {import('@bufbuild/protobuf').MessageShape<typeof GetWorkspaceRequestSchema>} */ v,
+  ) => Buffer.from(toBinary(GetWorkspaceRequestSchema, v)),
+  requestDeserialize: (/** @type {Buffer} */ b) => fromBinary(GetWorkspaceRequestSchema, b),
   responseSerialize: (
-    /** @type {import('@bufbuild/protobuf').MessageShape<typeof WorkspaceStatusSchema>} */ v,
-  ) => Buffer.from(toBinary(WorkspaceStatusSchema, v)),
-  responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(WorkspaceStatusSchema, b),
+    /** @type {import('@bufbuild/protobuf').MessageShape<typeof WorkspaceSchema>} */ v,
+  ) => Buffer.from(toBinary(WorkspaceSchema, v)),
+  responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(WorkspaceSchema, b),
 };
 
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
 const inspectWorkspace = (call, callback) =>
   callback(
     null,
-    create(WorkspaceStatusSchema, {
+    create(WorkspaceSchema, {
       workspaceId: call.request.workspaceId,
       state: WorkspaceState.RUNNING,
       endpoint: { host: '127.0.0.1', port: 4321 },
@@ -240,16 +241,16 @@ await test('a changed request under a reused id is already-exists and never retr
   }
 });
 
-/** Serves only `Negotiate`, under the given service name, answering with `reply`. */
+/** Serves only `NegotiateCapabilities`, under the given service name, answering with `reply`. */
 async function negotiateOnly(/** @type {string} */ service, /** @type {object} */ reply) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-version-'));
   const socket = join(directory, 'host.sock');
   const server = new Server();
-  const { input, output } = Machines.method.negotiate;
+  const { input, output } = methods.negotiate;
   server.addService(
     {
       Negotiate: {
-        path: `/${service}/Negotiate`,
+        path: `/${service}/NegotiateCapabilities`,
         requestStream: false,
         responseStream: false,
         requestSerialize: (/** @type {object} */ v) => Buffer.from(toBinary(input, v)),
@@ -292,7 +293,7 @@ await test('a peer serving only another contract version is an unsupported host'
 });
 
 await test('a capability the peer advertises but does not implement is an unsupported host', async () => {
-  const peer = await negotiateOnly(Machines.typeName, {
+  const peer = await negotiateOnly(typeName, {
     systemDisks: true,
     volumes: true,
   });

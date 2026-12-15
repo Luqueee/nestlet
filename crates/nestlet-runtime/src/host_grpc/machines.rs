@@ -1,4 +1,4 @@
-//! `nestlet.machines.v1.Machines`: machines booted from sealed system disks.
+//! `nestlet.machines.v1.MachinesService`: machines booted from sealed system disks.
 //!
 //! Machines live for the host session. Every blocking QEMU or guest call runs on the blocking
 //! pool, and a dropped host drops its workspaces, which stops them.
@@ -33,7 +33,7 @@ use crate::{
 use nestlet_protocol::v3::{
     ConfigureLanRequest, DhcpLan, StaticLan, configure_lan_request as lan_request,
 };
-use wire::{MachineState, machines_server::Machines};
+use wire::{MachineState, machines_service_server::MachinesService};
 
 pub(crate) mod wire {
     tonic::include_proto!("nestlet.machines.v1");
@@ -1412,7 +1412,7 @@ impl Drop for Staged {
 
 /// Sends what `save` writes as stream chunks of at most 1 MiB, in order.
 struct ChunkWriter {
-    sender: tokio::sync::mpsc::Sender<Result<wire::ImageChunk, Status>>,
+    sender: tokio::sync::mpsc::Sender<Result<wire::SaveImageResponse, Status>>,
     buffer: Vec<u8>,
 }
 
@@ -1424,9 +1424,9 @@ impl ChunkWriter {
             return Ok(());
         }
         let data = std::mem::take(&mut self.buffer);
-        let part = wire::image_chunk::Part::Data(data);
+        let part = wire::save_image_response::Part::Data(data);
         self.sender
-            .blocking_send(Ok(wire::ImageChunk { part: Some(part) }))
+            .blocking_send(Ok(wire::SaveImageResponse { part: Some(part) }))
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the caller went away"))
     }
 }
@@ -1830,7 +1830,7 @@ impl Inner {
         registry.replay_order.retain(|id| id != request_id);
     }
 
-    fn start(&self, request: wire::StartRequest) -> Result<wire::Machine, Status> {
+    fn start(&self, request: wire::CreateMachineRequest) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2023,7 +2023,7 @@ impl Inner {
         }
     }
 
-    fn fork(&self, request: wire::ForkRequest) -> Result<wire::Machine, Status> {
+    fn fork(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2070,7 +2070,7 @@ impl Inner {
         let fingerprint = format!(
             "fork {} {:?}",
             source.id,
-            wire::ForkRequest {
+            wire::ForkMachineRequest {
                 source: String::new(),
                 ..request.clone()
             }
@@ -2269,7 +2269,7 @@ impl Inner {
         registry.snapshot_replay_order.retain(|id| id != request_id);
     }
 
-    fn snapshot(&self, request: wire::SnapshotRequest) -> Result<wire::Snapshot, Status> {
+    fn snapshot(&self, request: wire::CreateSnapshotRequest) -> Result<wire::Snapshot, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2294,7 +2294,7 @@ impl Inner {
         let fingerprint = format!(
             "snapshot {} {:?}",
             source.id,
-            wire::SnapshotRequest {
+            wire::CreateSnapshotRequest {
                 source: String::new(),
                 ..request.clone()
             }
@@ -2333,7 +2333,7 @@ impl Inner {
     fn save(
         &self,
         source: &Slot,
-        request: &wire::SnapshotRequest,
+        request: &wire::CreateSnapshotRequest,
         timeout: Duration,
     ) -> Result<Saved, Status> {
         let compatibility = self.runtime.compatibility().map_err(status_of)?;
@@ -2388,7 +2388,10 @@ impl Inner {
         })
     }
 
-    fn remove_snapshot(&self, reference: wire::SnapshotRef) -> Result<wire::Snapshot, Status> {
+    fn remove_snapshot(
+        &self,
+        reference: wire::DeleteSnapshotRequest,
+    ) -> Result<wire::Snapshot, Status> {
         let saved = self.snapshot_ready(&reference.name, &reference.id)?;
         self.registry
             .lock()
@@ -2398,7 +2401,10 @@ impl Inner {
         Ok(saved.wire())
     }
 
-    fn restore(&self, request: wire::RestoreRequest) -> Result<wire::RestoreResult, Status> {
+    fn restore(
+        &self,
+        request: wire::RestoreSnapshotRequest,
+    ) -> Result<wire::RestoreSnapshotResponse, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2440,7 +2446,7 @@ impl Inner {
         let fingerprint = format!(
             "restore {} {:?}",
             saved.id,
-            wire::RestoreRequest {
+            wire::RestoreSnapshotRequest {
                 snapshot: String::new(),
                 ..request.clone()
             }
@@ -2451,7 +2457,7 @@ impl Inner {
             &request.request_id,
             fingerprint,
         )?;
-        let result = |slot: &Slot| wire::RestoreResult {
+        let result = |slot: &Slot| wire::RestoreSnapshotResponse {
             machine: Some(slot.machine()),
             clock_refreshed: slot.clock_refreshed.load(Ordering::SeqCst),
             shared_identity: SHARED_IDENTITY.map(str::to_owned).to_vec(),
@@ -2516,9 +2522,9 @@ impl Inner {
 
     fn exec(
         &self,
-        request: wire::ExecRequest,
+        request: wire::ExecMachineCommandRequest,
         cancel: &AtomicBool,
-    ) -> Result<wire::ExecResult, Status> {
+    ) -> Result<wire::ExecMachineCommandResponse, Status> {
         let argv = match (request.argv.is_empty(), request.shell.is_empty()) {
             (false, true) if !request.argv[0].is_empty() => request.argv,
             (true, false) => vec!["/bin/sh".into(), "-c".into(), request.shell],
@@ -2572,10 +2578,12 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
-        Ok(wire::ExecResult {
+        Ok(wire::ExecMachineCommandResponse {
             outcome: Some(match run.status {
-                ExitStatus::Code(code) => wire::exec_result::Outcome::Code(code),
-                ExitStatus::Signal(signal) => wire::exec_result::Outcome::Signal(signal),
+                ExitStatus::Code(code) => wire::exec_machine_command_response::Outcome::Code(code),
+                ExitStatus::Signal(signal) => {
+                    wire::exec_machine_command_response::Outcome::Signal(signal)
+                }
             }),
             stdout: run.stdout.bytes,
             stderr: run.stderr.bytes,
@@ -2612,7 +2620,7 @@ impl Inner {
         Ok(slot.machine())
     }
 
-    fn seal(&self, request: wire::SealRequest) -> Result<wire::Disk, Status> {
+    fn seal(&self, request: wire::SealMachineRequest) -> Result<wire::Disk, Status> {
         crate::system_disks::valid_name(&request.disk_id).map_err(status_of)?;
         let timeout = bounded(request.timeout_ms, DEFAULT_SEAL, MAX_SEAL, "timeout_ms")?;
         let fingerprint = format!(
@@ -2654,7 +2662,7 @@ impl Inner {
         Ok(done)
     }
 
-    fn restart(&self, request: wire::RestartRequest) -> Result<wire::Machine, Status> {
+    fn restart(&self, request: wire::RestartMachineRequest) -> Result<wire::Machine, Status> {
         let timeout = bounded(
             request.start_timeout_ms,
             DEFAULT_START,
@@ -2779,14 +2787,30 @@ impl Inner {
     }
 }
 
+// The requests that name an image carry the same two fields as the `ImageRef` nested in others.
+macro_rules! image_ref_from {
+    ($($request:ty),*) => {$(
+        impl From<$request> for wire::ImageRef {
+            fn from(request: $request) -> Self {
+                Self { host_id: request.host_id, reference: request.reference }
+            }
+        }
+    )*};
+}
+image_ref_from!(
+    wire::SaveImageRequest,
+    wire::InspectImageRequest,
+    wire::RemoveImageRequest
+);
+
 #[tonic::async_trait]
-impl Machines for Service {
-    async fn negotiate(
+impl MachinesService for Service {
+    async fn negotiate_capabilities(
         &self,
-        _: Request<wire::NegotiateRequest>,
-    ) -> Result<Response<wire::NegotiateResponse>, Status> {
+        _: Request<wire::NegotiateCapabilitiesRequest>,
+    ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
         let inner = self.inner()?;
-        Ok(Response::new(wire::NegotiateResponse {
+        Ok(Response::new(wire::NegotiateCapabilitiesResponse {
             system_disks: true,
             bridge_network: !inner.bridges.is_empty(),
             bridges: inner.bridges.clone(),
@@ -2820,9 +2844,9 @@ impl Machines for Service {
 
     async fn load_image(
         &self,
-        request: Request<tonic::Streaming<wire::ImageChunk>>,
+        request: Request<tonic::Streaming<wire::LoadImageRequest>>,
     ) -> Result<Response<wire::Image>, Status> {
-        use wire::image_chunk::Part;
+        use wire::load_image_request::Part;
         let inner = self.inner()?;
         let mut stream = request.into_inner();
         let tag = match stream
@@ -2877,14 +2901,15 @@ impl Machines for Service {
         .await
     }
 
-    type SaveImageStream = tokio_stream::wrappers::ReceiverStream<Result<wire::ImageChunk, Status>>;
+    type SaveImageStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>;
 
     async fn save_image(
         &self,
-        request: Request<wire::ImageRef>,
+        request: Request<wire::SaveImageRequest>,
     ) -> Result<Response<Self::SaveImageStream>, Status> {
         let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner()))?;
+        let reference = inner.image_reference(Some(request.into_inner().into()))?;
         // Resolve now so that an unknown image is an RPC error, not a broken stream.
         let known = reference.clone();
         let lookup = inner.clone();
@@ -2927,13 +2952,13 @@ impl Machines for Service {
 
     async fn inspect_image(
         &self,
-        request: Request<wire::ImageRef>,
-    ) -> Result<Response<wire::ImageDetail>, Status> {
+        request: Request<wire::InspectImageRequest>,
+    ) -> Result<Response<wire::InspectImageResponse>, Status> {
         let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner()))?;
+        let reference = inner.image_reference(Some(request.into_inner().into()))?;
         blocking(move || {
             let detail = inner.images.inspect(&reference).map_err(status_of)?;
-            Ok(wire::ImageDetail {
+            Ok(wire::InspectImageResponse {
                 image: Some(inner.image_message(&detail.info)),
                 layers: detail
                     .layers
@@ -3026,10 +3051,10 @@ impl Machines for Service {
 
     async fn remove_image(
         &self,
-        request: Request<wire::ImageRef>,
+        request: Request<wire::RemoveImageRequest>,
     ) -> Result<Response<wire::RemoveImageResponse>, Status> {
         let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner()))?;
+        let reference = inner.image_reference(Some(request.into_inner().into()))?;
         blocking(move || {
             let (info, content_deleted) = inner.images.remove(&reference).map_err(status_of)?;
             Ok(wire::RemoveImageResponse {
@@ -3071,9 +3096,9 @@ impl Machines for Service {
         .await
     }
 
-    async fn open_volume(
+    async fn get_volume(
         &self,
-        request: Request<wire::VolumeRef>,
+        request: Request<wire::GetVolumeRequest>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
@@ -3087,9 +3112,9 @@ impl Machines for Service {
         .await
     }
 
-    async fn remove_volume(
+    async fn delete_volume(
         &self,
-        request: Request<wire::VolumeRef>,
+        request: Request<wire::DeleteVolumeRequest>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
@@ -3103,9 +3128,9 @@ impl Machines for Service {
         .await
     }
 
-    async fn open_disk(
+    async fn get_disk(
         &self,
-        request: Request<wire::DiskRef>,
+        request: Request<wire::GetDiskRequest>,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
         let id = request.into_inner().disk_id;
@@ -3116,27 +3141,27 @@ impl Machines for Service {
         .await
     }
 
-    async fn start(
+    async fn create_machine(
         &self,
-        request: Request<wire::StartRequest>,
+        request: Request<wire::CreateMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.start(request)).await
     }
 
-    async fn fork(
+    async fn fork_machine(
         &self,
-        request: Request<wire::ForkRequest>,
+        request: Request<wire::ForkMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.fork(request)).await
     }
 
-    async fn inspect(
+    async fn get_machine(
         &self,
-        request: Request<wire::MachineRef>,
+        request: Request<wire::GetMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let slot = inner.slot(&request.into_inner().machine_id)?;
@@ -3151,10 +3176,10 @@ impl Machines for Service {
         .await
     }
 
-    async fn exec(
+    async fn exec_machine_command(
         &self,
-        request: Request<wire::ExecRequest>,
-    ) -> Result<Response<wire::ExecResult>, Status> {
+        request: Request<wire::ExecMachineCommandRequest>,
+    ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         // A caller that goes away drops this future; the command is then stopped and the
@@ -3176,9 +3201,9 @@ impl Machines for Service {
 
     async fn build_image(
         &self,
-        request: Request<tonic::Streaming<wire::BuildChunk>>,
-    ) -> Result<Response<wire::BuildResult>, Status> {
-        use wire::build_chunk::Part;
+        request: Request<tonic::Streaming<wire::BuildImageRequest>>,
+    ) -> Result<Response<wire::BuildImageResponse>, Status> {
+        use wire::build_image_request::Part;
         let inner = self.inner()?;
         let settings = inner.build_settings()?.clone();
         let mut stream = request.into_inner();
@@ -3253,9 +3278,9 @@ impl Machines for Service {
         result
     }
 
-    async fn commit_machine(
+    async fn publish_machine_image(
         &self,
-        request: Request<wire::CommitRequest>,
+        request: Request<wire::PublishMachineImageRequest>,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
@@ -3275,12 +3300,13 @@ impl Machines for Service {
         result
     }
 
-    type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<wire::FileChunk, Status>>;
+    type DownloadMachineFileStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::DownloadMachineFileResponse, Status>>;
 
-    async fn read_file(
+    async fn download_machine_file(
         &self,
-        request: Request<wire::ReadFileRequest>,
-    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        request: Request<wire::DownloadMachineFileRequest>,
+    ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         let data = blocking(move || inner.read_file(request))
@@ -3289,7 +3315,7 @@ impl Machines for Service {
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
         tokio::spawn(async move {
             for chunk in data.chunks(FILE_CHUNK) {
-                let chunk = wire::FileChunk {
+                let chunk = wire::DownloadMachineFileResponse {
                     data: chunk.to_vec(),
                 };
                 if sender.send(Ok(chunk)).await.is_err() {
@@ -3302,11 +3328,11 @@ impl Machines for Service {
         )))
     }
 
-    async fn write_file(
+    async fn upload_machine_file(
         &self,
-        request: Request<tonic::Streaming<wire::WriteFileChunk>>,
-    ) -> Result<Response<wire::WriteFileResult>, Status> {
-        use wire::write_file_chunk::Part;
+        request: Request<tonic::Streaming<wire::UploadMachineFileRequest>>,
+    ) -> Result<Response<wire::UploadMachineFileResponse>, Status> {
+        use wire::upload_machine_file_request::Part;
         let inner = self.inner()?;
         let mut stream = request.into_inner();
         let header = match stream
@@ -3339,38 +3365,38 @@ impl Machines for Service {
         blocking(move || inner.write_file(header, data)).await
     }
 
-    async fn stop(
+    async fn stop_machine(
         &self,
-        request: Request<wire::MachineRef>,
+        request: Request<wire::StopMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let id = request.into_inner().machine_id;
         blocking(move || inner.stop(&id)).await
     }
 
-    async fn seal(
+    async fn seal_machine(
         &self,
-        request: Request<wire::SealRequest>,
+        request: Request<wire::SealMachineRequest>,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.seal(request)).await
     }
 
-    async fn restart(
+    async fn restart_machine(
         &self,
-        request: Request<wire::RestartRequest>,
+        request: Request<wire::RestartMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         blocking(move || inner.restart(request.into_inner())).await
     }
 
-    type OwnStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
+    type OwnMachineStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
 
-    async fn own(
+    async fn own_machine(
         &self,
-        request: Request<wire::MachineRef>,
-    ) -> Result<Response<Self::OwnStream>, Status> {
+        request: Request<wire::OwnMachineRequest>,
+    ) -> Result<Response<Self::OwnMachineStream>, Status> {
         let slot = self.inner()?.slot(&request.into_inner().machine_id)?;
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         // Subscribed before the first read, so that no change in between is missed.
@@ -3409,27 +3435,27 @@ impl Machines for Service {
         )))
     }
 
-    async fn destroy(
+    async fn delete_machine(
         &self,
-        request: Request<wire::MachineRef>,
+        request: Request<wire::DeleteMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let id = request.into_inner().machine_id;
         blocking(move || inner.destroy(&id)).await
     }
 
-    async fn snapshot(
+    async fn create_snapshot(
         &self,
-        request: Request<wire::SnapshotRequest>,
+        request: Request<wire::CreateSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.snapshot(request)).await
     }
 
-    async fn open_snapshot(
+    async fn get_snapshot(
         &self,
-        request: Request<wire::SnapshotRef>,
+        request: Request<wire::GetSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
@@ -3437,19 +3463,19 @@ impl Machines for Service {
         Ok(Response::new(saved.wire()))
     }
 
-    async fn remove_snapshot(
+    async fn delete_snapshot(
         &self,
-        request: Request<wire::SnapshotRef>,
+        request: Request<wire::DeleteSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.remove_snapshot(request)).await
     }
 
-    async fn restore(
+    async fn restore_snapshot(
         &self,
-        request: Request<wire::RestoreRequest>,
-    ) -> Result<Response<wire::RestoreResult>, Status> {
+        request: Request<wire::RestoreSnapshotRequest>,
+    ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
         blocking(move || inner.restore(request)).await

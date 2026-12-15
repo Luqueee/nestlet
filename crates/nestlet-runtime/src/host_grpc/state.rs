@@ -6,7 +6,7 @@ use std::{
 };
 use tonic::{Request, Response, Status};
 
-use super::wire::{self, workspaces_server::Workspaces};
+use super::wire::{self, workspaces_service_server::WorkspacesService};
 
 #[path = "attach.rs"]
 mod attach;
@@ -26,7 +26,12 @@ pub(super) struct Completion {
 }
 
 pub(super) trait Driver: Send + Sync + 'static {
-    fn run(&self, layout: &Path, request: &wire::StartRequest, control: &Control) -> Completion;
+    fn run(
+        &self,
+        layout: &Path,
+        request: &wire::CreateWorkspaceRequest,
+        control: &Control,
+    ) -> Completion;
     fn attach(
         &self,
         _layout: &Path,
@@ -62,7 +67,7 @@ struct Inner {
     runtime: tokio::runtime::Handle,
 }
 enum Reservation {
-    Forwarded(wire::StartRequest),
+    Forwarded(wire::CreateWorkspaceRequest),
     Attached { image_id: String },
 }
 
@@ -206,8 +211,8 @@ fn failure(kind: wire::FailureKind) -> wire::Failure {
         message: message.into(),
     }
 }
-fn snapshot(id: &str, record: &Record, now: Instant) -> wire::WorkspaceStatus {
-    wire::WorkspaceStatus {
+fn snapshot(id: &str, record: &Record, now: Instant) -> wire::Workspace {
+    wire::Workspace {
         workspace_id: id.into(),
         state: record.state as i32,
         endpoint: record.endpoint.map(|port| wire::LoopbackEndpoint {
@@ -277,22 +282,23 @@ fn validate_workload(
 }
 
 #[tonic::async_trait]
-impl Workspaces for Service {
-    type AttachStream = tokio_stream::wrappers::ReceiverStream<Result<wire::AttachEvent, Status>>;
+impl WorkspacesService for Service {
+    type AttachWorkspaceStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::AttachWorkspaceResponse, Status>>;
 
-    async fn attach(
+    async fn attach_workspace(
         &self,
-        request: Request<tonic::Streaming<wire::AttachInput>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
+        request: Request<tonic::Streaming<wire::AttachWorkspaceRequest>>,
+    ) -> Result<Response<Self::AttachWorkspaceStream>, Status> {
         self.attach_stream(request.into_inner())
             .await
             .map_err(|status| *status)
     }
 
-    async fn list(
+    async fn list_workspaces(
         &self,
-        _: Request<wire::ListRequest>,
-    ) -> Result<Response<wire::ListResponse>, Status> {
+        _: Request<wire::ListWorkspacesRequest>,
+    ) -> Result<Response<wire::ListWorkspacesResponse>, Status> {
         let now = Instant::now();
         let mut records = self.inner.records.lock().unwrap();
         let mut workspaces = Vec::new();
@@ -309,13 +315,13 @@ impl Workspaces for Service {
                 });
             }
         }
-        Ok(Response::new(wire::ListResponse { workspaces }))
+        Ok(Response::new(wire::ListWorkspacesResponse { workspaces }))
     }
 
-    async fn start(
+    async fn create_workspace(
         &self,
-        request: Request<wire::StartRequest>,
-    ) -> Result<Response<wire::WorkspaceStatus>, Status> {
+        request: Request<wire::CreateWorkspaceRequest>,
+    ) -> Result<Response<wire::Workspace>, Status> {
         let request = request.into_inner();
         validate_workload(
             &request.workspace_id,
@@ -393,10 +399,10 @@ impl Workspaces for Service {
         });
         Ok(Response::new(status))
     }
-    async fn inspect(
+    async fn get_workspace(
         &self,
-        request: Request<wire::WorkspaceRef>,
-    ) -> Result<Response<wire::WorkspaceStatus>, Status> {
+        request: Request<wire::GetWorkspaceRequest>,
+    ) -> Result<Response<wire::Workspace>, Status> {
         let id = request.into_inner().workspace_id;
         valid_ref(&id).map_err(Status::invalid_argument)?;
         let mut records = self.inner.records.lock().unwrap();
@@ -408,10 +414,10 @@ impl Workspaces for Service {
         self.cleanup(&id, record);
         Ok(Response::new(snapshot(&id, record, now)))
     }
-    async fn renew(
+    async fn renew_workspace(
         &self,
-        request: Request<wire::WorkspaceRef>,
-    ) -> Result<Response<wire::RenewResponse>, Status> {
+        request: Request<wire::RenewWorkspaceRequest>,
+    ) -> Result<Response<wire::RenewWorkspaceResponse>, Status> {
         let id = request.into_inner().workspace_id;
         valid_ref(&id).map_err(Status::invalid_argument)?;
         let mut records = self.inner.records.lock().unwrap();
@@ -425,14 +431,14 @@ impl Workspaces for Service {
             return Err(Status::failed_precondition("workspace lease is closed"));
         }
         record.deadline = Some(now + self.inner.ttl);
-        Ok(Response::new(wire::RenewResponse {
+        Ok(Response::new(wire::RenewWorkspaceResponse {
             lease_remaining_ms: self.inner.ttl.as_millis().min(u32::MAX as u128) as u32,
         }))
     }
-    async fn release(
+    async fn release_workspace(
         &self,
-        request: Request<wire::WorkspaceRef>,
-    ) -> Result<Response<wire::WorkspaceStatus>, Status> {
+        request: Request<wire::ReleaseWorkspaceRequest>,
+    ) -> Result<Response<wire::Workspace>, Status> {
         let id = request.into_inner().workspace_id;
         valid_ref(&id).map_err(Status::invalid_argument)?;
         let mut records = self.inner.records.lock().unwrap();
