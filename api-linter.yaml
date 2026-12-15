@@ -64,7 +64,11 @@
   disabled_rules:
     - core::0142::time-field-type
 
-# pending task 4.2: unsigned versus signed integers (`uint32` and `uint64` on the wire).
+# Sizes, counts and durations are `uint32`/`uint64` on purpose: the type says they are never
+# negative, the SDKs (Go, TypeScript with bigint) handle unsigned, and moving to signed integers
+# would change public Go types and need non-negative checks in the host and both SDKs for no
+# gain (the rule exists for languages without unsigned types). The test
+# `unsigned_integers_are_sizes_counts_and_durations` keeps the exception to those fields.
 - included_paths:
     - build.proto
     - capabilities.proto

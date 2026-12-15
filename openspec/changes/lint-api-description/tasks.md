@@ -20,6 +20,6 @@
 ## 4. Wire decisions
 
 - [x] 4.1 Decide and apply integer timestamps versus `google.protobuf.Timestamp` (`142`), with host, generator and SDK changes and `buf breaking` acknowledged for that commit.
-- [ ] 4.2 Decide and apply unsigned versus signed integers (`141`), including the 64-bit mapping in the generators.
+- [x] 4.2 Decide and apply unsigned versus signed integers (`141`): unsigned stays (sizes, counts, durations) with a written exception and a descriptor test that keeps it to those fields; no wire or SDK change.
 - [ ] 4.3 Decide the request id format (`155`) and pagination for list calls (`158`).
 - [x] 4.4 Rename services, methods and their request and response messages to the resource-oriented mapping of the design (standard methods plus `VerbNoun` custom methods) across host, generator, `operation` annotations and SDKs; keep every SDK public name; acknowledge `buf breaking` for that commit; verify with the unit tests unedited, the real tests and a clean `api-linter` run with the naming rules on.

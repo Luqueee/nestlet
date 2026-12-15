@@ -233,3 +233,44 @@ fn every_api_file_is_compiled() {
     }
     assert!(count > 1);
 }
+
+/// Rule 141 is switched off for the API (api-linter.yaml): sizes, counts and durations are
+/// unsigned on purpose, so the type says they are never negative. This keeps the exception
+/// narrow: any other unsigned field needs a decision, not a silent pass.
+#[test]
+fn unsigned_integers_are_sizes_counts_and_durations() {
+    use prost_reflect::Kind;
+    let by_name = [
+        "cpus",
+        "mode",
+        "size",
+        "rows",
+        "cols",
+        "prefix",
+        "port",
+        "guest_tcp_port",
+        "total_steps",
+        "cached_steps",
+    ];
+    let d = description();
+    let mut unsigned = 0;
+    for message in d.pool.all_messages() {
+        if !message.parent_file().package_name().starts_with("nestlet.") {
+            continue;
+        }
+        for field in message.fields() {
+            if !matches!(field.kind(), Kind::Uint32 | Kind::Uint64) {
+                continue;
+            }
+            unsigned += 1;
+            let name = field.name();
+            assert!(
+                ["_bytes", "_ms", "_mib"].iter().any(|s| name.ends_with(s))
+                    || by_name.contains(&name),
+                "{}.{name} is unsigned but is not a size, count or duration; see lint-api-description 4.2",
+                message.full_name()
+            );
+        }
+    }
+    assert!(unsigned > 0);
+}
