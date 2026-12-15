@@ -1,0 +1,174 @@
+// Package nestlet is the Go SDK of the Nestlet host: machines, volumes, images, snapshots and
+// builds over the host's gRPC API. The operations and models are generated from the API
+// description (the `*_gen.go` files); this file and its siblings are the runtime they run on.
+package nestlet
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+)
+
+// cleanup bounds how long Close waits for the machines it destroys.
+const cleanup = 30 * time.Second
+
+// Client talks to one host. It is safe for concurrent use. Close it: that destroys the machines
+// it still holds.
+type Client struct {
+	conn *grpc.ClientConn
+	wire wire.MachinesClient
+	// stop ends the host this client launched; nil for a host it did not start.
+	stop func() error
+
+	negotiated memo[HostCapabilities]
+
+	// owners ends the owner streams of the machines when the client closes.
+	owners context.Context
+	closed context.CancelFunc
+
+	mu       sync.Mutex
+	machines map[*Machine]struct{}
+	done     bool
+}
+
+// Dial connects to a host listening on the Unix socket at path.
+func Dial(path string) (*Client, error) { return connect("unix:"+path, nil) }
+
+// DialTCP connects to a host listening on a TCP address.
+func DialTCP(address string) (*Client, error) { return connect(address, nil) }
+
+func connect(target string, stop func() error) (*Client, error) {
+	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, err
+	}
+	owners, closed := context.WithCancel(context.Background())
+	return &Client{
+		conn: conn, wire: wire.NewMachinesClient(conn), stop: stop,
+		owners: owners, closed: closed, machines: map[*Machine]struct{}{},
+	}, nil
+}
+
+// Close destroys the machines the client still holds, then closes the connection and stops the
+// host it launched. The host destroys any machine that remains once its owner is gone.
+func (c *Client) Close() error {
+	c.mu.Lock()
+	if c.done {
+		c.mu.Unlock()
+		return nil
+	}
+	c.done = true
+	live := make([]*Machine, 0, len(c.machines))
+	for m := range c.machines {
+		live = append(live, m)
+	}
+	c.mu.Unlock()
+	c.closed()
+	ctx, cancel := context.WithTimeout(context.Background(), cleanup)
+	defer cancel()
+	var errs []error
+	for _, m := range live {
+		errs = append(errs, m.Destroy(ctx))
+	}
+	errs = append(errs, c.conn.Close())
+	if c.stop != nil {
+		errs = append(errs, c.stop())
+	}
+	return errors.Join(errs...)
+}
+
+// gate refuses an operation the host does not offer, before any request: the failed-precondition
+// the host itself would answer with (or `refusal`, when the operation has a kind of its own).
+func (c *Client) gate(ctx context.Context, operation string, offered func(*HostCapabilities) bool, refusal ErrorKind) (*HostCapabilities, error) {
+	capabilities, err := c.Negotiate(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !offered(capabilities) {
+		if refusal == "" {
+			refusal = KindFailedPrecondition
+		}
+		return nil, refuse(operation, codes.FailedPrecondition, refusal)
+	}
+	return capabilities, nil
+}
+
+// adopt makes the handle of a machine the host answered with and starts keeping it alive.
+func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
+	m := &Machine{
+		client: c, id: reply.ID, name: reply.Name, imageDigest: reply.ImageDigest, restored: report,
+		state: reply.State, mounts: reply.Mounts,
+	}
+	m.observe(reply.Network, true)
+	if m.state == MachineStateDestroyed {
+		return m
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.done {
+		c.machines[m] = struct{}{}
+		m.keepAlive(c.owners)
+	}
+	return m
+}
+
+func (c *Client) forget(m *Machine) {
+	c.mu.Lock()
+	delete(c.machines, m)
+	c.mu.Unlock()
+}
+
+// memo keeps the first successful result of a call; a failure is not kept.
+type memo[T any] struct {
+	mu sync.Mutex
+	v  *T
+}
+
+func (m *memo[T]) get(call func() (*T, error)) (*T, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.v == nil {
+		v, err := call()
+		if err != nil {
+			return nil, err
+		}
+		m.v = v
+	}
+	return m.v, nil
+}
+
+// flight shares one run of a call among concurrent callers; a later call runs again.
+type flight struct {
+	mu   sync.Mutex
+	call *flightCall
+}
+
+type flightCall struct {
+	done chan struct{}
+	err  error
+}
+
+func (f *flight) do(run func() error) error {
+	f.mu.Lock()
+	if c := f.call; c != nil {
+		f.mu.Unlock()
+		<-c.done
+		return c.err
+	}
+	c := &flightCall{done: make(chan struct{})}
+	f.call = c
+	f.mu.Unlock()
+	c.err = run()
+	f.mu.Lock()
+	f.call = nil
+	f.mu.Unlock()
+	close(c.done)
+	return c.err
+}

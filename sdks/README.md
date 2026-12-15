@@ -5,6 +5,9 @@ One folder per language: `sdks/<language>/`. Every SDK is generated from the API
 | SDK | Folder | Hand-written (non-blank lines, `src` without generated output) | Generated (committed) |
 |---|---|---|---|
 | TypeScript | [`typescript`](typescript) | 2625 | 1547 (`src/facade`) |
+| Go | [`go`](go) | 843 (the runtime: `*.go` without `*_gen.go` and tests) | 2297 (`*_gen.go`) |
+
+Go counts the same way: non-blank lines, generated output excluded. Counted separately and not in the column: the conformance runner (`go/conformance`, 1102; the TypeScript one is `test/conformance`, 705) and the tests (442). The Go wire bindings (`go/internal/wire`, 8248) come from `protoc-gen-go` and `protoc-gen-go-grpc` and are committed because `go get` needs them; they are not counted for either language (TypeScript's protobuf-es output is git-ignored).
 
 ## What every SDK provides
 
@@ -13,12 +16,14 @@ One folder per language: `sdks/<language>/`. Every SDK is generated from the API
 3. **A conformance runner** for the scenario format of `api/conformance`, using only the SDK's public API, that reports per scenario passed, failed or skipped and the host kind (`fake` or `real`).
 4. **The same four commands**, through the language's own tooling:
 
-| Command | What it does | TypeScript |
-|---|---|---|
-| generate | rewrite the generated output | `npm run generate` |
-| check generated | fail when the generated output is stale | `npm run check:generated` |
-| conformance, fake host | run the scenarios against the fake host | `npm run conformance:fake` |
-| verify | every check of the SDK, including the two above | `npm run verify` |
+| Command | What it does | TypeScript (`sdks/typescript`) | Go (`sdks/go`) |
+|---|---|---|---|
+| generate | rewrite the generated output | `npm run generate` | `make generate` |
+| check generated | fail when the generated output is stale | `npm run check:generated` | `make check-generated` |
+| conformance, fake host | run the scenarios against the fake host | `npm run conformance:fake` | `make conformance-fake` |
+| verify | every check of the SDK, including the two above | `npm run verify` | `make verify` (`gofmt -l`, `go vet`, `go test`, the two above) |
+
+The Go SDK needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two; the Go runner checks the exact error `reason` and the `metadata` a scenario lists, where the TypeScript one sees the error kind and only `property`.
 
 ## The host
 

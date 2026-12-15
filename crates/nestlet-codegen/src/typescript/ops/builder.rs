@@ -165,8 +165,7 @@ pub(super) fn build(
     let mut implementations = Vec::new();
     let mut spec = Vec::new();
     let mut models: Vec<&'static str> = Vec::new();
-    let docs =
-        |f: &FieldDescriptor| crate::models::Docs::new(&f.parent_file()).jsdoc(f.path(), "  ");
+    let docs = |f: &FieldDescriptor| crate::core::Docs::new(&f.parent_file()).jsdoc(f.path(), "  ");
     let mut prelude = String::new();
     for s in &setters {
         let key = spec_key(s);
@@ -376,7 +375,7 @@ pub(super) fn build(
     );
     let types = format!(
         "{}\nexport interface {name} {{\n{}\n  /** Retries once after a lost connection; the host replays the original machine. */\n  start(): Promise<Machine>;\n}}\n",
-        crate::models::Docs::new(&request.parent_file()).jsdoc(request.path(), ""),
+        crate::core::Docs::new(&request.parent_file()).jsdoc(request.path(), ""),
         interface.join("\n")
     );
     Ok(Built {

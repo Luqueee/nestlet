@@ -4,8 +4,8 @@
 
 use prost_reflect::{DynamicMessage, Kind, MessageDescriptor, MethodDescriptor};
 
-use crate::model::{flag, text};
-use crate::models::Context;
+use crate::core::Context;
+use crate::core::model::{flag, text};
 
 use super::{Arg, Op, OptionType, Uses, collect_options};
 
@@ -349,7 +349,7 @@ pub fn build(
             let mut schema = |m: &MessageDescriptor| {
                 let name = format!("{}Schema", m.name());
                 uses.parts
-                    .push((crate::models::stem(&m.parent_file()), name.clone()));
+                    .push((crate::core::stem(&m.parent_file()), name.clone()));
                 format!("MessageInitShape<typeof {name}>")
             };
             let mut variants = Vec::new();
