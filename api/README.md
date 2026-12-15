@@ -1,6 +1,6 @@
 # API description
 
-`nestlet/*.proto` is the annotation vocabulary, `nestlet/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` a vendored copy, and `conformance/` language-neutral test data. Domain files import each other by bare name (`import "machine.proto"`), as protoc is invoked with `-I api -I api/nestlet/v1`; each file stays under 250 non-blank lines.
+`nestlet/*.proto` is the annotation vocabulary, `nestlet/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Domain files import each other by bare name (`import "machine.proto"`), as protoc is invoked with `-I api -I api/nestlet/v1`; each file stays under 250 non-blank lines.
 
 ## Checks
 
@@ -40,6 +40,10 @@ The files stay in `api/nestlet/v1` although the packages are `nestlet.machines.v
 ## Names
 
 Services are named `<Name>Service` (`MachinesService`, `WorkspacesService`). A call that creates, reads or deletes one resource is a standard method of AIP-131, 133 and 135: `CreateMachine`, `GetVolume`, `DeleteSnapshot`, `ListImages`. Every other call is a custom method of AIP-136 named `VerbNoun` (`StopMachine`, `RestoreSnapshot`, `PullImage`) with a request `VerbNounRequest` of its own, and a response `VerbNounResponse` or the resource itself when the call returns it. The SDKs keep their public names: they come from `(nestlet.method).operation`, not from the RPC name, and the conformance scenarios use those names. `Machines.Start`, `Inspect`, `Destroy`, `OpenX` and `RemoveX` became `CreateMachine`, `GetMachine`, `DeleteMachine`, `GetX` and `DeleteX`; `Negotiate` became `NegotiateCapabilities`, `ReadFile` and `WriteFile` `DownloadMachineFile` and `UploadMachineFile`, `CommitMachine` `PublishMachineImage` (AIP-162 reserves `Commit` for revisions); `RemoveImage` stays because its report is neither `Empty` nor the image (AIP-135).
+
+## Lists
+
+A list call is paged (AIP-158): the request has `page_size` (0 selects the host default of 100; the host caps it at 1000) and `page_token`, the reply `next_page_token` (empty on the last page). A token is opaque and names the last item returned, so items added or removed between two pages are never repeated or skipped; a token the host did not issue for that call is `INVALID_ARGUMENT`. `(nestlet.method).paginate` makes an SDK operation follow the tokens and return the complete list.
 
 ## Wire compatibility
 

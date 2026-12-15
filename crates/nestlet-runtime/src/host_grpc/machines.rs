@@ -2943,16 +2943,27 @@ impl MachinesService for Service {
 
     async fn list_images(
         &self,
-        _: Request<wire::ListImagesRequest>,
+        request: Request<wire::ListImagesRequest>,
     ) -> Result<Response<wire::ListImagesResponse>, Status> {
         let inner = self.inner()?;
+        let request = request.into_inner();
         blocking(move || {
+            // Sorted by digest, which is unique: the cursor of the walk.
             let images = inner.images.list().map_err(status_of)?;
+            let (images, next_page_token) = super::paging::page(
+                "images",
+                request.page_size,
+                &request.page_token,
+                images,
+                |info| info.digest.as_str(),
+            )
+            .map_err(|status| *status)?;
             Ok(wire::ListImagesResponse {
                 images: images
                     .iter()
                     .map(|info| inner.image_message(info))
                     .collect(),
+                next_page_token,
             })
         })
         .await

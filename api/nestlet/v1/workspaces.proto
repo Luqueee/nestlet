@@ -89,8 +89,14 @@ message AttachWorkspaceResponse {
   bool network_enabled = 5;
 }
 
-// Lists workspaces; it has no fields.
-message ListWorkspacesRequest {}
+// Lists workspaces, one page at a time, in the order of their IDs.
+message ListWorkspacesRequest {
+  // Most workspaces in the reply: 0 selects the host default of 100 and the host caps it at 1000.
+  int32 page_size = 1;
+  // The `next_page_token` of the previous reply; empty selects the first page. The token is
+  // opaque; one the host did not issue for this call is INVALID_ARGUMENT.
+  string page_token = 2;
+}
 
 // A workspace in a listing.
 message WorkspaceSummary {
@@ -102,10 +108,12 @@ message WorkspaceSummary {
   WorkspaceState state = 3;
 }
 
-// The workspaces the host knows.
+// One page of the workspaces the host knows.
 message ListWorkspacesResponse {
   // One entry per workspace.
   repeated WorkspaceSummary workspaces = 1;
+  // `page_token` of the request for the next page; empty on the last page.
+  string next_page_token = 2;
 }
 
 // Selects a workspace.

@@ -25,7 +25,7 @@ lint:
     # Same decision as PACKAGE_DIRECTORY_MATCH: two packages share api/nestlet/v1 until the move.
     - DIRECTORY_SAME_PACKAGE
   ignore:
-    # Vendored copies of google/rpc/status.proto and error_details.proto; not ours to edit.
+    # Vendored copies of google/rpc/status.proto, error_details.proto and google/api/field_info.proto; not ours to edit.
     - api/google
   ignore_only:
     # `nestlet` is the annotation vocabulary (extensions and option messages), not a versioned

@@ -442,6 +442,17 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
     let arguments = args(o);
     let unwrap = text(o, "unwrap");
     let adopt = text(o, "adopt");
+    let paginate = flag(o, "paginate");
+    if paginate
+        && (unwrap.is_empty()
+            || request.get_field_by_name("page_token").is_none()
+            || output.get_field_by_name("next_page_token").is_none())
+    {
+        return Err(format!(
+            "{}: paginate needs unwrap, `page_token` and `next_page_token`",
+            method.full_name()
+        ));
+    }
     let wrapped = output.get_field_by_name("machine").is_some();
     let ret =
         if adopts_in_place {
@@ -611,10 +622,28 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             ret.fail("err")
         )
     };
-    body += &call;
+    if paginate {
+        let Ret::List(n) = &ret else {
+            return Err(format!("{}: paginate needs unwrap", method.full_name()));
+        };
+        // Every page's own deadline; the walk ends on an empty token, and a token seen twice
+        // would never end.
+        body += &format!(
+            "items := make([]{n}, 0)\nseen := map[string]struct{{}}{{}}\nfor {{\n\tcallCtx, cancel := context.WithTimeout(ctx, {dl})\n\treply, err := c.wire.{rpc}(callCtx, req)\n\tcancel()\n\tif err := failure(ctx, {}, err); err != nil {{\n\t\t{}\n\t}}\n\tfor _, entry := range reply.Get{}() {{\n\t\tconverted, err := {}FromWire(entry)\n\t\tif err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n\t\titems = append(items, *converted)\n\t}}\n\treq.PageToken = reply.GetNextPageToken()\n\tif req.PageToken == \"\" {{\n\t\treturn items, nil\n\t}}\n\tif _, repeated := seen[req.PageToken]; repeated {{\n\t\treturn nil, invalidReply(\"page token\")\n\t}}\n\tseen[req.PageToken] = struct{{}}{{}}\n}}\n",
+            quote(&name),
+            ret.fail("err"),
+            pb_field(&unwrap),
+            local(n)
+        );
+    } else {
+        body += &call;
+    }
     // The result.
     let item = |n: &str| format!("{}FromWire", local(n));
-    let result = match &ret {
+    let result = if paginate {
+        String::new()
+    } else {
+        match &ret {
         Ret::Machine if !wrapped => "state, err := machineReplyFromWire(reply, \"\")\nif err != nil {\n\treturn nil, err\n}\nreturn c.adopt(state, nil), nil\n".to_owned(),
         Ret::Machine => format!(
             "state, err := machineReplyFromWire(reply.GetMachine(), \"\")\nif err != nil {{\n\treturn nil, err\n}}\nreport, err := {}(reply)\nif err != nil {{\n\treturn nil, err\n}}\nreturn c.adopt(state, report), nil\n",
@@ -651,6 +680,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             pb_field(&unwrap),
             item(n)
         ),
+    }
     };
     body += &result;
     if once {

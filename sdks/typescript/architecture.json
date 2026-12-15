@@ -156,6 +156,11 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
   ],
+  "src/generated/google/api/field_info_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt"
+  ],
   "src/generated/google/rpc/error_details_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2"
@@ -174,6 +179,7 @@
   "src/generated/machine_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
+    "src/generated/google/api/field_info_pb.ts",
     "src/generated/image_pb.ts",
     "src/generated/nestlet/options_pb.ts",
     "src/generated/network_pb.ts",
@@ -214,12 +220,14 @@
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
     "@bufbuild/protobuf/wkt",
+    "src/generated/google/api/field_info_pb.ts",
     "src/generated/machine_pb.ts",
     "src/generated/nestlet/options_pb.ts"
   ],
   "src/generated/system_disk_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
+    "src/generated/google/api/field_info_pb.ts",
     "src/generated/nestlet/options_pb.ts"
   ],
   "src/generated/volume_pb.ts": [

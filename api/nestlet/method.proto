@@ -46,6 +46,10 @@ message MethodOptions {
   // The SDK asks once and keeps the reply, which is what `negotiate()` returns; a failure is not
   // kept. The reply's model is the capabilities.
   bool memoize = 15;
+  // With `unwrap`: the reply is one page. The SDK asks again with the reply's `next_page_token` as
+  // `page_token` until the token is empty and returns every page's list as one; a host that sends
+  // a token it sent before fails the call as an invalid reply.
+  bool paginate = 16;
 }
 
 // An operation over a streaming method. `via` names how the data crosses between the caller and

@@ -84,23 +84,6 @@
   disabled_rules:
     - core::0141::forbidden-types
 
-# pending task 4.3: the format of `request_id`.
-- included_paths:
-    - machine.proto
-    - snapshot.proto
-    - system_disk.proto
-  disabled_rules:
-    - core::0155::request-id-format
-
-# pending task 4.3: pagination of the two list calls.
-- included_paths:
-    - image.proto
-    - workspaces.proto
-  disabled_rules:
-    - core::0158::request-page-size-field
-    - core::0158::request-page-token-field
-    - core::0158::response-next-page-token-field
-
 # The standard methods (Create, Get, Delete) take the AIP names, but AIP-131, 133 and 135 also
 # describe their request through a resource-name vocabulary: a `name` such as `machines/{id}`, a
 # `parent`, a `{resource}_id`, a `Machine machine` field and the `google.api.resource_reference`

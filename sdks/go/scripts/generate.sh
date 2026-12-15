@@ -35,6 +35,8 @@ for f in $files; do mapping+=("--go_opt=M$f=$wire;wire" "--go-grpc_opt=M$f=$wire
 for f in nestlet/options.proto nestlet/method.proto; do
   mapping+=("--go_opt=M$f=$wire/options;options" "--go-grpc_opt=M$f=$wire/options;options")
 done
+# The vendored google/api/field_info.proto has no language options: it is the genproto package.
+for plugin in go go-grpc; do mapping+=("--${plugin}_opt=Mgoogle/api/field_info.proto=google.golang.org/genproto/googleapis/api/annotations;annotations"); done
 mkdir -p "$scratch/wire"
 # shellcheck disable=SC2086
 "$protoc" "${include[@]}" \

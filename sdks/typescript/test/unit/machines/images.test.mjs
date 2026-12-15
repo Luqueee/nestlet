@@ -211,6 +211,38 @@ await test('a failed or aborted save leaves no file behind', async () => {
   );
 });
 
+await test('list follows the page tokens until the host sends none and keeps the order', async () => {
+  await withImages(
+    async ({ dir, host }) => {
+      const { machines } = host.client;
+      const loaded = [];
+      for (const size of [100, 200, 300, 400, 500]) {
+        loaded.push(await machines.loadImage((await archiveFile(dir, size, `${size}.tar`)).path));
+      }
+      const listed = await machines.listImages();
+      assert.deepEqual(
+        listed.map((image) => image.digest),
+        loaded.map((image) => image.digest),
+      );
+      assert.deepEqual(host.catalog.pageTokens, ['', '2', '4']);
+    },
+    { pageSize: 2 },
+  );
+});
+
+await test('list fails instead of following a page token the host sends again', async () => {
+  await withImages(
+    async ({ dir, host }) => {
+      const { machines } = host.client;
+      await machines.loadImage((await archiveFile(dir, 100, 'a.tar')).path);
+      await machines.loadImage((await archiveFile(dir, 200, 'b.tar')).path);
+      await assert.rejects(machines.listImages(), /Invalid Nestlet page token/);
+      assert.deepEqual(host.catalog.pageTokens, ['', 'same']);
+    },
+    { pageSize: 1, stuckToken: true },
+  );
+});
+
 await test('list, inspect, tag, remove and prune follow the catalog', async () => {
   await withImages(async ({ dir, host }) => {
     const { machines } = host.client;

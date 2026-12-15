@@ -729,9 +729,15 @@ func (x *InspectImageResponse) GetConfigJson() string {
 	return ""
 }
 
-// Lists the images in the host's catalog; it has no fields.
+// Lists the images in the host's catalog, one page at a time. Pages are in the order of the
+// catalog's digests, so a walk returns every image that exists throughout it exactly once.
 type ListImagesRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Most images in the reply: 0 selects the host default of 100 and the host caps it at 1000.
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The `next_page_token` of the previous reply; empty selects the first page. The token is
+	// opaque; one the host did not issue for this call is INVALID_ARGUMENT.
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -766,11 +772,27 @@ func (*ListImagesRequest) Descriptor() ([]byte, []int) {
 	return file_image_proto_rawDescGZIP(), []int{11}
 }
 
-// The images in the host's catalog.
+func (x *ListImagesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListImagesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// One page of the images in the host's catalog.
 type ListImagesResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// One entry per image, with its tags.
-	Images        []*Image `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`
+	Images []*Image `protobuf:"bytes,1,rep,name=images,proto3" json:"images,omitempty"`
+	// `page_token` of the request for the next page; empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -810,6 +832,13 @@ func (x *ListImagesResponse) GetImages() []*Image {
 		return x.Images
 	}
 	return nil
+}
+
+func (x *ListImagesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
 }
 
 // Adds a tag to an image of the host's catalog.
@@ -1123,10 +1152,14 @@ const file_image_proto_rawDesc = "" +
 	"\x06layers\x18\x02 \x03(\v2\x1f.nestlet.machines.v1.ImageLayerR\x06layers\x123\n" +
 	"\vconfig_json\x18\x03 \x01(\tB\x12\xa2\xb5\x18\x0e:\x06configB\x04jsonR\n" +
 	"configJson:\x1f\xaa\xb5\x18\x1b\n" +
-	"\vImageDetail\x12\fimage detail\"\x13\n" +
-	"\x11ListImagesRequest\"H\n" +
+	"\vImageDetail\x12\fimage detail\"\xcf\x01\n" +
+	"\x11ListImagesRequest\x12l\n" +
+	"\tpage_size\x18\x01 \x01(\x05BO\xa2\xb5\x18K2Ithe SDK follows next_page_token itself and asks for the host default sizeR\bpageSize\x12L\n" +
+	"\n" +
+	"page_token\x18\x02 \x01(\tB-\xa2\xb5\x18)2'the SDK sets it from the previous replyR\tpageToken\"p\n" +
 	"\x12ListImagesResponse\x122\n" +
-	"\x06images\x18\x01 \x03(\v2\x1a.nestlet.machines.v1.ImageR\x06images\"x\n" +
+	"\x06images\x18\x01 \x03(\v2\x1a.nestlet.machines.v1.ImageR\x06images\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"x\n" +
 	"\x0fTagImageRequest\x12D\n" +
 	"\x05image\x18\x01 \x01(\v2\x1d.nestlet.machines.v1.ImageRefB\x0f\xa2\xb5\x18\v*\x02 \x01R\x05imageR\x05image\x12\x1f\n" +
 	"\x03tag\x18\x02 \x01(\tB\r\xa2\xb5\x18\t*\x02 \x01R\x03tagR\x03tag\"\x93\x01\n" +

@@ -297,8 +297,9 @@ impl WorkspacesService for Service {
 
     async fn list_workspaces(
         &self,
-        _: Request<wire::ListWorkspacesRequest>,
+        request: Request<wire::ListWorkspacesRequest>,
     ) -> Result<Response<wire::ListWorkspacesResponse>, Status> {
+        let request = request.into_inner();
         let now = Instant::now();
         let mut records = self.inner.records.lock().unwrap();
         let mut workspaces = Vec::new();
@@ -315,7 +316,20 @@ impl WorkspacesService for Service {
                 });
             }
         }
-        Ok(Response::new(wire::ListWorkspacesResponse { workspaces }))
+        drop(records);
+        // `records` is a BTreeMap: already sorted by the unique workspace ID.
+        let (workspaces, next_page_token) = super::paging::page(
+            "workspaces",
+            request.page_size,
+            &request.page_token,
+            workspaces,
+            |w| w.workspace_id.as_str(),
+        )
+        .map_err(|status| *status)?;
+        Ok(Response::new(wire::ListWorkspacesResponse {
+            workspaces,
+            next_page_token,
+        }))
     }
 
     async fn create_workspace(

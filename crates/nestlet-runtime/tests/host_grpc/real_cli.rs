@@ -415,7 +415,7 @@ async fn real_qemu_native_cli() {
     let inventory: ListWorkspacesResponse = rpc(
         &observer,
         "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
-        ListWorkspacesRequest {},
+        ListWorkspacesRequest::default(),
     )
     .await;
     assert_eq!(inventory.workspaces.len(), 1);

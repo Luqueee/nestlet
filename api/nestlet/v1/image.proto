@@ -128,12 +128,21 @@ message InspectImageResponse {
   // The image config as JSON; it is never executed.
   string config_json = 3 [(nestlet.field) = { public_name: "config" repr: "json" }];
 }
-// Lists the images in the host's catalog; it has no fields.
-message ListImagesRequest {}
-// The images in the host's catalog.
+// Lists the images in the host's catalog, one page at a time. Pages are in the order of the
+// catalog's digests, so a walk returns every image that exists throughout it exactly once.
+message ListImagesRequest {
+  // Most images in the reply: 0 selects the host default of 100 and the host caps it at 1000.
+  int32 page_size = 1 [(nestlet.field) = { internal: "the SDK follows next_page_token itself and asks for the host default size" }];
+  // The `next_page_token` of the previous reply; empty selects the first page. The token is
+  // opaque; one the host did not issue for this call is INVALID_ARGUMENT.
+  string page_token = 2 [(nestlet.field) = { internal: "the SDK sets it from the previous reply" }];
+}
+// One page of the images in the host's catalog.
 message ListImagesResponse {
   // One entry per image, with its tags.
   repeated Image images = 1;
+  // `page_token` of the request for the next page; empty on the last page.
+  string next_page_token = 2;
 }
 // Adds a tag to an image of the host's catalog.
 message TagImageRequest {

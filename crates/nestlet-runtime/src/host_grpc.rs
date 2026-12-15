@@ -19,6 +19,7 @@ use crate::{
 
 mod driver;
 mod machines;
+mod paging;
 pub(crate) mod reason;
 mod state;
 pub(crate) mod wire {
