@@ -695,6 +695,7 @@ dependencies = [
 name = "nestlet-vmm"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "rustix",
  "serde",
  "serde_json",

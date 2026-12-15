@@ -1,6 +1,7 @@
 import type { BuildCapabilities, BuildClient } from './build';
 import type { FileCapabilities, MachineFiles } from './files';
 import type { LeaseCapabilities, Restartable } from './restart';
+import type { NetworkInput } from './network';
 import type { SystemOptions } from './system';
 import type { ExecOptions, ExecResult } from './exec';
 import type { CommitCapabilities, CommitClient, Committable } from './commit';
@@ -97,6 +98,10 @@ export interface HostCapabilities
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
+  /** The bridge `Network.bridge()` and `'dhcp'` use without a name; absent when none is configured. */
+  readonly defaultBridge?: string;
+  /** `Network.nat()` is offered. */
+  readonly natNetwork: boolean;
   /** A running machine can be forked. */
   readonly liveDiskCapture: boolean;
   /** A running machine can be snapshotted and restored, memory included. */
@@ -172,13 +177,6 @@ export interface SystemDisk {
   readonly digest: string;
 }
 
-/** A network attachment plan. Describes the attachment; nothing happens until start. */
-export interface NetworkPlan {
-  readonly kind: 'network-plan';
-  readonly bridge: string;
-  readonly addressing: 'dhcp';
-}
-
 /** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
 export type ByteSize = number | bigint | string;
 
@@ -189,7 +187,7 @@ export interface MachineBuilder extends ImageBoot<MachineBuilder> {
   memoryMiB(mebibytes: number): MachineBuilder;
   /** Memory in bytes or as a size string, rounded up to whole MiB. Default 512 MiB. */
   memory(size: ByteSize): MachineBuilder;
-  network(plan: NetworkPlan): MachineBuilder;
+  network(plan: NetworkInput): MachineBuilder;
   /**
    * Mounts a volume, or the volume the host knows by that name, at an absolute normalized guest
    * path of at most 255 characters from `[A-Za-z0-9_./-]`, not `/`. Repeatable; no two mounts
@@ -210,7 +208,7 @@ export interface ForkOptions {
   /** Like `memoryMiB` but as a size; not combinable with it. */
   readonly memory?: ByteSize;
   /** Absent means no network; the source's attachment is never inherited. */
-  readonly network?: NetworkPlan;
+  readonly network?: NetworkInput;
 }
 
 export type MachineState = 'running' | 'stopped' | 'destroyed' | 'cleanup-failed';

@@ -5,8 +5,9 @@
 // tonic's `Status` is the error type of every handler here.
 #![allow(clippy::result_large_err)]
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     io,
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
@@ -22,11 +23,10 @@ use crate::build::BuildSettings;
 use crate::pull_layout;
 use crate::volumes::check_mount_paths;
 use crate::{
-    Backend, BridgeAttachment, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host,
-    ImageCatalog, ImageInfo, ImagePin, LogMode, MachineResources, MemoryImage, NetworkConfig,
-    OutputCallback, ProcessOutcome, ProcessRequest, PullLimits, Reference, Registries,
-    SystemDiskStore, SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace,
-    WorkspaceProcessRequest,
+    Backend, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host, ImageCatalog,
+    ImageInfo, ImagePin, LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback,
+    ProcessOutcome, ProcessRequest, PullLimits, Reference, Registries, SystemDiskStore,
+    SystemWorkspaceConfig, VolumeLease, VolumeStore, Workspace, WorkspaceProcessRequest,
 };
 use wire::{MachineState, machines_server::Machines};
 
@@ -111,7 +111,7 @@ pub(super) trait Runtime: Send + Sync + 'static {
         &self,
         disk: &Path,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
@@ -140,7 +140,7 @@ pub(super) trait Runtime: Send + Sync + 'static {
         &self,
         view: Arc<FrozenDisk>,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Whether instances can save and restore their memory (see [`Instance::checkpoint`]).
@@ -274,7 +274,7 @@ impl QemuRuntime {
         disk: &Path,
         Origin { pin, restore }: Origin,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
@@ -293,10 +293,7 @@ impl QemuRuntime {
             run_root: Some(self.disk_root.join("run")),
             pin,
             restore,
-            network: bridge.map(|bridge| NetworkConfig {
-                bridge: Some(bridge),
-                ..NetworkConfig::default()
-            }),
+            network,
             volumes: volumes.iter().map(|volume| volume.image.clone()).collect(),
             startup_timeout: timeout,
             shutdown_timeout: SHUTDOWN_TIMEOUT,
@@ -364,11 +361,18 @@ impl Runtime for QemuRuntime {
         &self,
         disk: &Path,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
-        self.launch(disk, Origin::default(), resources, bridge, volumes, timeout)
+        self.launch(
+            disk,
+            Origin::default(),
+            resources,
+            network,
+            volumes,
+            timeout,
+        )
     }
 
     fn flatten_for_commit(
@@ -406,7 +410,7 @@ impl Runtime for QemuRuntime {
         &self,
         view: Arc<FrozenDisk>,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
@@ -414,7 +418,7 @@ impl Runtime for QemuRuntime {
             pin: Some(view),
             restore: None,
         };
-        self.launch(&path, origin, resources, bridge, &[], timeout)
+        self.launch(&path, origin, resources, network, &[], timeout)
     }
 
     fn memory_checkpoint(&self) -> bool {
@@ -636,6 +640,8 @@ struct Resources {
     instance: Option<Box<dyn Instance>>,
     /// Owned until the machine has stopped; after the instance, which must be gone first.
     volumes: Vec<VolumeLease>,
+    /// The static address held on a bridge, released with the volumes.
+    address: Option<Reservation>,
     _lease: Option<DiskLease>,
     /// Keeps the booted image from being deleted; after the instance, like the lease.
     _image: Option<ImagePin>,
@@ -648,6 +654,8 @@ struct Slot {
     /// Digest of the image it booted; empty for a system disk.
     image_digest: String,
     mac: String,
+    /// Attached to user-mode NAT, which a memory snapshot cannot restore.
+    nat: bool,
     /// What the machine was started with; a fork inherits it.
     shape: MachineResources,
     /// The disk was captured for a fork or a snapshot, or the machine booted from a captured
@@ -672,17 +680,21 @@ impl Slot {
         name: String,
         disk_id: String,
         image_digest: String,
-        bridge: Option<&BridgeAttachment>,
+        network: Option<&NetworkConfig>,
         shape: MachineResources,
         frozen: bool,
         ttl: Duration,
     ) -> io::Result<Arc<Self>> {
+        let bridge = network.and_then(|network| network.bridge.as_ref());
         Ok(Arc::new(Self {
             id: new_id()?,
             name,
             disk_id,
             image_digest,
-            mac: bridge.map(BridgeAttachment::mac_string).unwrap_or_default(),
+            mac: bridge
+                .map(crate::BridgeAttachment::mac_string)
+                .unwrap_or_default(),
+            nat: network.is_some_and(|network| network.bridge.is_none()),
             shape,
             frozen: AtomicBool::new(frozen),
             derived: frozen,
@@ -711,7 +723,7 @@ impl Slot {
                 .as_mut()
                 .is_some_and(|instance| instance.exited());
         if gone {
-            self.release_volumes(owned);
+            self.release_stopped(owned);
             self.set(MachineState::Stopped, String::new());
             return Err(Status::failed_precondition("the guest exited"));
         }
@@ -745,9 +757,10 @@ impl Slot {
         }
     }
 
-    /// End the machine's ownership of its volumes. Only after its VM has exited.
-    fn release_volumes(&self, owned: &mut Resources) {
+    /// End the machine's ownership of its volumes and address. Only after its VM has exited.
+    fn release_stopped(&self, owned: &mut Resources) {
         owned.volumes.clear();
+        owned.address = None;
         self.mounts.lock().unwrap().clear();
     }
 
@@ -935,10 +948,107 @@ struct Inner {
     /// Pulls in progress; a few at once bound bandwidth and staging disk.
     pulls: AtomicUsize,
     bridges: Vec<String>,
+    /// What `network { dhcp }` and an empty bridge name resolve to; one of `bridges`.
+    default_bridge: Option<String>,
+    /// User-mode NAT is offered.
+    nat: bool,
+    tap_source: nestlet_vmm::tap::TapSource,
+    /// Static addresses held per bridge, from admission until the machine has stopped.
+    addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
     max_machines: usize,
     /// Lease of every machine; renewing is the owner's job.
     ttl: Duration,
     registry: Mutex<Registry>,
+}
+
+/// A static IPv4 address held by one machine on one bridge; dropping it frees the address.
+struct Reservation {
+    held: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
+    key: (String, Ipv4Addr),
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.held.lock().unwrap().remove(&self.key);
+    }
+}
+
+/// A request's network once validated, before anything is attached.
+struct Planned {
+    config: Option<NetworkConfig>,
+    address: Option<(String, Ipv4Addr)>,
+}
+
+fn invalid_network(reason: impl std::fmt::Display) -> Status {
+    Status::invalid_argument(format!("invalid network: {reason}"))
+}
+
+/// The usable host address of a static configuration, after checking all of it.
+fn static_ipv4(config: &wire::StaticIpv4) -> Result<Ipv4Addr, Status> {
+    let (text, prefix) = config
+        .address
+        .split_once('/')
+        .ok_or_else(|| invalid_network("address must be an IPv4 CIDR such as 192.168.50.10/24"))?;
+    let address: Ipv4Addr = text
+        .parse()
+        .map_err(|_| invalid_network(format!("invalid IPv4 address {text:?}")))?;
+    let prefix: u32 = Some(prefix)
+        .filter(|prefix| prefix.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|prefix| prefix.parse().ok())
+        .filter(|prefix| (1..=30).contains(prefix))
+        .ok_or_else(|| invalid_network("prefix must be 1 to 30"))?;
+    let mask = u32::MAX << (32 - prefix);
+    let network = u32::from(address) & mask;
+    let broadcast = network | !mask;
+    if address.is_unspecified()
+        || address.is_loopback()
+        || address.is_multicast()
+        || u32::from(address) >= 0xf000_0000
+    {
+        return Err(invalid_network("address is not a unicast address"));
+    }
+    if u32::from(address) == network {
+        return Err(invalid_network("address is the network address"));
+    }
+    if u32::from(address) == broadcast {
+        return Err(invalid_network("address is the broadcast address"));
+    }
+    let gateway: Ipv4Addr = config
+        .gateway
+        .parse()
+        .map_err(|_| invalid_network(format!("invalid gateway {:?}", config.gateway)))?;
+    if gateway == address {
+        return Err(invalid_network("gateway equals the address"));
+    }
+    let gateway = u32::from(gateway);
+    if gateway & mask != network || gateway == network || gateway == broadcast {
+        return Err(invalid_network("gateway is not an on-link host address"));
+    }
+    if config.dns.len() > 3 {
+        return Err(invalid_network("at most 3 DNS servers"));
+    }
+    for server in &config.dns {
+        let server: Ipv4Addr = server
+            .parse()
+            .map_err(|_| invalid_network(format!("invalid DNS server {server:?}")))?;
+        if server.is_unspecified()
+            || server.is_loopback()
+            || server.is_multicast()
+            || server.is_broadcast()
+        {
+            return Err(invalid_network(format!("unusable DNS server {server}")));
+        }
+    }
+    Ok(address)
+}
+
+/// A TAP the host could not create is the host's setup, not an internal fault.
+fn boot_status(message: String) -> Status {
+    const CANNOT: &str = "cannot attach the network: ";
+    match message.find(CANNOT) {
+        Some(at) => Status::failed_precondition(&message[at..]),
+        None => Status::internal(message),
+    }
 }
 
 /// A host without a `system` section answers every call with UNIMPLEMENTED.
@@ -948,6 +1058,24 @@ pub(super) struct Service {
 }
 
 impl Service {
+    /// Offer `default_bridge` (one of the approved bridges) and, with `nat`, user-mode NAT.
+    pub(super) fn with_networks(mut self, default_bridge: Option<String>, nat: bool) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.default_bridge = default_bridge;
+            inner.nat = nat;
+        }
+        self
+    }
+
+    /// Create TAP devices with `source` instead of the host's.
+    #[cfg(test)]
+    pub(super) fn with_tap_source(mut self, source: nestlet_vmm::tap::TapSource) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.tap_source = source;
+        }
+        self
+    }
+
     /// Allow pulls from the registries the host's policy names.
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1006,6 +1134,10 @@ impl Service {
                 build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
                 bridges,
+                default_bridge: None,
+                nat: false,
+                tap_source: nestlet_vmm::tap::create,
+                addresses: Arc::default(),
                 max_machines,
                 ttl,
                 registry: Mutex::default(),
@@ -1268,19 +1400,92 @@ impl Inner {
             .ok_or_else(|| Status::not_found("unknown machine"))
     }
 
-    fn bridge(
+    /// A NIC on `bridge` with a fresh MAC and this host's TAP source.
+    fn attach(&self, bridge: &str) -> Result<NetworkConfig, Status> {
+        let mut attachment = crate::BridgeAttachment::new(bridge).map_err(status_of)?;
+        attachment.tap_source = self.tap_source;
+        Ok(NetworkConfig {
+            bridge: Some(attachment),
+            ..NetworkConfig::default()
+        })
+    }
+
+    /// Validate a request's network without attaching or reserving anything: exclusivity,
+    /// bridge resolution, approval, addressing, then NAT.
+    fn network(
         &self,
-        network: Option<&wire::BridgeNetwork>,
-    ) -> Result<Option<BridgeAttachment>, Status> {
-        match network {
-            Some(network) if !self.bridges.contains(&network.bridge) => {
-                Err(Status::invalid_argument("bridge is not approved"))
+        bridge: Option<&wire::BridgeNetwork>,
+        nat: Option<&wire::NatNetwork>,
+    ) -> Result<Planned, Status> {
+        let (name, addressing) = match (bridge, nat) {
+            (None, None) => {
+                return Ok(Planned {
+                    config: None,
+                    address: None,
+                });
             }
-            Some(network) => BridgeAttachment::new(&network.bridge)
-                .map(Some)
-                .map_err(status_of),
-            None => Ok(None),
+            (Some(_), Some(_)) => {
+                return Err(Status::invalid_argument(
+                    "network and nat are mutually exclusive",
+                ));
+            }
+            (None, Some(_)) if self.nat => {
+                return Ok(Planned {
+                    config: Some(NetworkConfig::default()),
+                    address: None,
+                });
+            }
+            (None, Some(_)) => {
+                return Err(Status::failed_precondition("nat network is not available"));
+            }
+            (Some(bridge), None) => (&bridge.bridge, bridge.addressing.as_ref()),
+        };
+        let name = match (name.as_str(), &self.default_bridge) {
+            ("", Some(default)) => default,
+            ("", None) => {
+                return Err(Status::failed_precondition(
+                    "no default bridge is configured",
+                ));
+            }
+            _ => name,
+        };
+        if !self.bridges.contains(name) {
+            return Err(Status::invalid_argument(format!(
+                "bridge is not approved: {name}"
+            )));
         }
+        let address = match addressing {
+            Some(wire::bridge_network::Addressing::Dhcp(_)) => None,
+            Some(wire::bridge_network::Addressing::StaticIpv4(config)) => {
+                Some((name.clone(), static_ipv4(config)?))
+            }
+            None => {
+                return Err(invalid_network(
+                    "choose exactly one of dhcp and static_ipv4",
+                ));
+            }
+        };
+        Ok(Planned {
+            config: Some(self.attach(name)?),
+            address,
+        })
+    }
+
+    /// Hold `address` for a machine, or FAILED_PRECONDITION when another machine has it.
+    fn reserve(&self, address: Option<(String, Ipv4Addr)>) -> Result<Option<Reservation>, Status> {
+        let Some(key) = address else {
+            return Ok(None);
+        };
+        if !self.addresses.lock().unwrap().insert(key.clone()) {
+            return Err(Status::failed_precondition(format!(
+                "address already in use: {} on {}",
+                key.1, key.0
+            )));
+        }
+        Ok(Some(Reservation {
+            held: self.addresses.clone(),
+            key,
+        }))
     }
 
     /// Reserve `slot` under the registry lock: its name and a place under `max_machines`.
@@ -1376,7 +1581,9 @@ impl Inner {
                 "exactly one of disk_id and image is required",
             ));
         }
-        if request.image.is_some() && (request.network.is_some() || !request.mounts.is_empty()) {
+        if request.image.is_some()
+            && (request.network.is_some() || request.nat.is_some() || !request.mounts.is_empty())
+        {
             return Err(Status::failed_precondition(
                 "unsupported for image machines: network and volumes",
             ));
@@ -1396,7 +1603,7 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
-        let bridge = self.bridge(request.network.as_ref())?;
+        let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         check_mount_paths(request.mounts.iter().map(|mount| mount.path.as_str()))
             .map_err(status_of)?;
         let mut names: Vec<&str> = request.mounts.iter().map(|m| m.volume.as_str()).collect();
@@ -1434,7 +1641,7 @@ impl Inner {
             pin.as_ref()
                 .map(|pin| pin.digest().to_owned())
                 .unwrap_or_default(),
-            bridge.as_ref(),
+            planned.config.as_ref(),
             resources,
             false,
             self.ttl,
@@ -1453,6 +1660,14 @@ impl Inner {
             return replayed(&original);
         }
         let discard = || self.discard(&slot, &request.request_id);
+        // Held until the machine has stopped; any failure below drops it with this frame.
+        let address = match self.reserve(planned.address) {
+            Ok(address) => address,
+            Err(status) => {
+                discard();
+                return Err(status);
+            }
+        };
         let lease = if pin.is_some() {
             None
         } else {
@@ -1487,7 +1702,7 @@ impl Inner {
             (Some(pin), _) => self.runtime.boot_image(pin.layout(), resources, timeout),
             (None, Some(lease)) => {
                 self.runtime
-                    .boot(lease.path(), resources, bridge, &attach, timeout)
+                    .boot(lease.path(), resources, planned.config, &attach, timeout)
             }
             (None, None) => unreachable!("a start has an image or a disk"),
         };
@@ -1496,6 +1711,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     volumes,
+                    address,
                     _lease: lease,
                     _image: pin,
                 };
@@ -1508,7 +1724,7 @@ impl Inner {
                 retained: None,
             }) => {
                 discard();
-                Err(Status::internal(message))
+                Err(boot_status(message))
             }
             Err(BootFailure {
                 message,
@@ -1517,6 +1733,7 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     volumes,
+                    address,
                     _lease: lease,
                     _image: pin,
                 };
@@ -1545,7 +1762,7 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
-        let bridge = self.bridge(request.network.as_ref())?;
+        let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source)?;
         source.require_system_disk("forked")?;
@@ -1564,7 +1781,7 @@ impl Inner {
             request.name.clone(),
             source.disk_id.clone(),
             String::new(),
-            bridge.as_ref(),
+            planned.config.as_ref(),
             shape,
             true,
             self.ttl,
@@ -1588,6 +1805,13 @@ impl Inner {
             return replayed(&original);
         }
         let discard = || self.discard(&slot, &request.request_id);
+        let address = match self.reserve(planned.address) {
+            Ok(address) => address,
+            Err(status) => {
+                discard();
+                return Err(status);
+            }
+        };
         // The child's chain runs through the source's base disk.
         let lease = match self.store.lease(&source.disk_id) {
             Ok(lease) => lease,
@@ -1596,10 +1820,11 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
-        match self.fork_child(&source, shape, bridge, timeout) {
+        match self.fork_child(&source, shape, planned.config, timeout) {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    address,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
@@ -1619,6 +1844,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    address,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
@@ -1638,7 +1864,7 @@ impl Inner {
         &self,
         source: &Slot,
         shape: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, Failed> {
         let view = {
@@ -1667,7 +1893,7 @@ impl Inner {
             view
         };
         let boot = |failure: BootFailure| Failed {
-            status: Status::internal(failure.message),
+            status: boot_status(failure.message),
             retained: failure.retained,
         };
         let mut first = self
@@ -1689,7 +1915,7 @@ impl Inner {
         }
         drop(first);
         self.runtime
-            .boot_view(reset, shape, bridge, timeout)
+            .boot_view(reset, shape, network, timeout)
             .map_err(boot)
     }
 
@@ -1835,6 +2061,11 @@ impl Inner {
         if !source.mac.is_empty() {
             return Err(Status::failed_precondition(
                 "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
+            ));
+        }
+        if source.nat {
+            return Err(Status::failed_precondition(
+                "a machine with NAT networking cannot be snapshotted",
             ));
         }
         source.require_no_volumes("snapshotted")?;
@@ -2048,7 +2279,7 @@ impl Inner {
                     exited = instance.exited();
                 }
                 if exited {
-                    slot.release_volumes(&mut owned);
+                    slot.release_stopped(&mut owned);
                     slot.set(MachineState::Stopped, String::new());
                     return Err(Status::failed_precondition("the guest exited"));
                 }
@@ -2081,8 +2312,8 @@ impl Inner {
                 if !instance.exited() {
                     instance.shutdown(STOP_TIMEOUT).map_err(status_of)?;
                 }
-                // The VM has exited, so the volumes are no longer written.
-                slot.release_volumes(&mut owned);
+                // The VM has exited, so the volumes are no longer written and the TAP is gone.
+                slot.release_stopped(&mut owned);
                 slot.set(MachineState::Stopped, String::new());
             }
             state => {
@@ -2124,7 +2355,7 @@ impl Inner {
         let sealed = instance.seal(&self.store, &request.disk_id, &slot.disk_id, timeout);
         // A seal that fails before power off leaves the guest running; otherwise it is stopped.
         if sealed.is_ok() || !instance.running() {
-            slot.release_volumes(&mut owned);
+            slot.release_stopped(&mut owned);
             slot.set(MachineState::Stopped, String::new());
         }
         let manifest = sealed.map_err(status_of)?;
@@ -2260,6 +2491,8 @@ impl Machines for Service {
             system_disks: true,
             bridge_network: !inner.bridges.is_empty(),
             bridges: inner.bridges.clone(),
+            default_bridge: inner.default_bridge.clone().unwrap_or_default(),
+            nat_network: inner.nat,
             live_disk_capture: inner.runtime.live_disk_capture(),
             memory_checkpoint: inner.checkpoints_available().is_ok(),
             volumes: true,

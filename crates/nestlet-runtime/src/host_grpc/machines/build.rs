@@ -61,7 +61,7 @@ impl Inner {
     pub(super) fn run_in_builder(
         &self,
         settings: &BuildSettings,
-        bridge: Option<crate::BridgeAttachment>,
+        network: Option<crate::NetworkConfig>,
         mounts: &[VolumeMount],
         command: &str,
         unmount: &str,
@@ -80,7 +80,7 @@ impl Inner {
         };
         let vm = match self
             .runtime
-            .boot(disk.path(), resources, bridge, mounts, DEFAULT_START)
+            .boot(disk.path(), resources, network, mounts, DEFAULT_START)
         {
             Ok(instance) => Booted(instance),
             Err(failure) => {
@@ -168,11 +168,9 @@ impl Inner {
                 ));
             }
         };
-        let bridge = match network {
+        let attached = match network {
             "none" => None,
-            name => self.bridge(Some(&wire::BridgeNetwork {
-                bridge: name.to_owned(),
-            }))?,
+            name => Some(self.attach(name)?),
         };
         let plan = dockerfile::parse(&header.dockerfile)
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
@@ -238,7 +236,7 @@ impl Inner {
         ];
         let execution = self.run_in_builder(
             settings,
-            bridge,
+            attached,
             &mounts,
             "/usr/local/bin/nestlet-build",
             "umount /out /var/lib/buildkit",

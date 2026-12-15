@@ -28,6 +28,12 @@ function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortS
     ));
 }
 
+async function withDisks(negotiate: () => Promise<HostCapabilities>, operation: string) {
+  const capabilities = await negotiate();
+  if (!capabilities.systemDisks) throw new MachineError(operation, failedPrecondition);
+  return capabilities;
+}
+
 /**
  * Machine operations over the client's shared host connection, which `host` opens on first use.
  * `close` destroys the machines still live; the host destroys any that remain with the session.
@@ -40,9 +46,7 @@ export function machineClient(
   const transport = { machines, signal: closing };
   const live = new Set<Machine>();
   const negotiate = memoizedNegotiate(machines, closing);
-  const disks = async (operation: string) => {
-    if (!(await negotiate()).systemDisks) throw new MachineError(operation, failedPrecondition);
-  };
+  const disks = (operation: string) => withDisks(negotiate, operation);
   const { bound } = imageBinding(negotiate);
   const snapshots = snapshotOps(transport, negotiate);
   const { adopt, fork, commitMachine } = owned(transport, negotiate, live, snapshots.snapshot);

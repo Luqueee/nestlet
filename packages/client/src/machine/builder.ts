@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Image } from '../model/images';
-import type { Machine, MachineBuilder, NetworkPlan, SystemDisk } from '../model/core';
+import type { NetworkInput, NetworkPlan } from '../model/network';
+import type { HostCapabilities, Machine, MachineBuilder, SystemDisk } from '../model/core';
 import { target } from './images';
 import { InvalidReferenceError, MachineConfigError, replayed } from './errors';
 import type { ImageTarget, MachineMountRequest, MachineReply } from '../rpc/connection';
 import type { Transport } from './machine';
+import { networkPlan, requireNetwork } from './network';
 import { mebibytes as toMebibytes } from './size';
 import { addMount } from './volume';
 
@@ -30,16 +32,10 @@ export function positive(field: string, value: unknown): number {
   return value;
 }
 
-export function networkPlan(plan: NetworkPlan): NetworkPlan {
-  if (plan?.kind !== 'network-plan' || !plan.bridge)
-    throw new MachineConfigError('network', 'must be a plan from Network.bridge(..).dhcp()');
-  return plan;
-}
-
 /** What a builder needs from its client. */
 export interface BuilderContext {
   readonly transport: Transport;
-  readonly ready: () => Promise<void>;
+  readonly ready: () => Promise<HostCapabilities>;
   readonly adopt: (reply: MachineReply) => Machine;
   /** Checks an image against the host and returns what the request carries. */
   readonly bind: (operation: string, image: unknown) => Promise<ImageTarget>;
@@ -76,7 +72,7 @@ export function builder(context: BuilderContext, spec: Spec): MachineBuilder {
     cpus: (count) => next({ cpus: positive('cpus', count) }),
     memoryMiB: (mebibytes) => next({ memoryMiB: positive('memoryMiB', mebibytes) }),
     memory: (size) => next({ memoryMiB: toMebibytes('memory', size) }),
-    network: (plan: NetworkPlan) => next({ network: networkPlan(plan) }),
+    network: (plan: NetworkInput) => next({ network: networkPlan(plan) }),
     mount: (volume, path) => next({ mounts: addMount(spec.mounts ?? [], volume, path) }),
     async start() {
       const boot = bootSource(spec);
@@ -85,10 +81,10 @@ export function builder(context: BuilderContext, spec: Spec): MachineBuilder {
         ...(spec.name === undefined ? {} : { name: spec.name }),
         cpus: spec.cpus ?? defaultCpus,
         memoryMiB: spec.memoryMiB ?? defaultMemoryMiB,
-        ...(spec.network ? { bridge: spec.network.bridge } : {}),
+        ...(spec.network ? { network: spec.network } : {}),
         mounts: spec.mounts ?? [],
       };
-      await ready();
+      requireNetwork('start', spec.network, await ready());
       const request =
         'image' in boot
           ? { ...common, image: await bind('start', boot.image) }

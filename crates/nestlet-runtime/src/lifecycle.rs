@@ -140,11 +140,6 @@ fn check_network(
         if bridge.mac[0] & 1 != 0 {
             return Err(invalid("bridge MAC must be unicast".to_owned()));
         }
-        if let Some(tap) = &bridge.tap
-            && !crate::BridgeAttachment::is_valid_bridge_name(tap)
-        {
-            return Err(invalid(format!("invalid TAP name {tap:?}")));
-        }
     }
     let user_network = capabilities.user_network.ok_or_else(|| {
         invalid(format!(

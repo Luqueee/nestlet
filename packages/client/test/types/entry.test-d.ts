@@ -200,3 +200,15 @@ export async function rejected(): Promise<void> {
   // @ts-expect-error a Dockerfile plan takes no steps
   Image.dockerfile('/d/Dockerfile').run('x');
 }
+
+export async function networks(): Promise<void> {
+  await Machine.start('base', { network: 'dhcp' });
+  await Machine.start('base', { network: Network.nat() });
+  await Machine.start('base', {
+    network: Network.bridge().static({
+      address: '10.0.0.5/24',
+      gateway: '10.0.0.1',
+      dns: ['9.9.9.9'],
+    }),
+  });
+}

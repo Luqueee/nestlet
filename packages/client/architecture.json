@@ -9,7 +9,8 @@
     "src/model/restart.ts",
     "src/model/system.ts",
     "src/model/build.ts",
-    "src/model/exec.ts"
+    "src/model/exec.ts",
+    "src/model/network.ts"
   ],
   "src/entry.ts": [
     "node:path",
@@ -22,7 +23,8 @@
     "src/model/system.ts",
     "src/model/build.ts",
     "src/machine/build/plan.ts",
-    "src/model/exec.ts"
+    "src/model/exec.ts",
+    "src/model/network.ts"
   ],
   "src/model/core.ts": [
     "src/model/files.ts",
@@ -31,7 +33,8 @@
     "src/model/system.ts",
     "src/model/build.ts",
     "src/model/commit.ts",
-    "src/model/exec.ts"
+    "src/model/exec.ts",
+    "src/model/network.ts"
   ],
   "src/model/system.ts": [],
   "src/model/restart.ts": [],
@@ -96,7 +99,8 @@
     "src/model/images.ts",
     "src/model/core.ts",
     "src/model/build.ts",
-    "src/model/exec.ts"
+    "src/model/exec.ts",
+    "src/model/network.ts"
   ],
   "src/rpc/channel.ts": [
     "@bufbuild/protobuf",
@@ -151,7 +155,9 @@
     "src/machine/size.ts",
     "src/model/core.ts",
     "src/rpc/connection.ts",
-    "node:crypto"
+    "node:crypto",
+    "src/machine/network.ts",
+    "src/model/network.ts"
   ],
   "src/machine/fork.ts": [
     "node:crypto",
@@ -163,7 +169,8 @@
     "src/model/core.ts",
     "src/rpc/connection.ts",
     "src/machine/commit.ts",
-    "src/machine/references.ts"
+    "src/machine/references.ts",
+    "src/machine/network.ts"
   ],
   "src/machine/machine.ts": [
     "src/model/files.ts",
@@ -178,7 +185,7 @@
   "src/machine/errors.ts": ["src/rpc/connection.ts"],
   "src/machine/renewal.ts": ["src/rpc/connection.ts"],
   "src/machine/size.ts": ["src/machine/errors.ts", "src/model/core.ts"],
-  "src/machine/network.ts": ["src/machine/errors.ts", "src/model/core.ts"],
+  "src/machine/network.ts": ["src/machine/errors.ts", "src/model/core.ts", "src/model/network.ts"],
   "src/rpc/machines.ts": [
     "@bufbuild/protobuf",
     "node:crypto",
@@ -192,7 +199,9 @@
     "src/rpc/streams.ts",
     "src/rpc/volumes.ts",
     "src/rpc/build.ts",
-    "src/model/exec.ts"
+    "src/model/exec.ts",
+    "src/model/network.ts",
+    "src/rpc/network.ts"
   ],
   "src/rpc/call.ts": ["@bufbuild/protobuf"],
   "src/rpc/volumes.ts": [
@@ -288,5 +297,11 @@
     "src/machine/machine.ts",
     "src/machine/references.ts",
     "src/model/core.ts"
+  ],
+  "src/model/network.ts": [],
+  "src/rpc/network.ts": [
+    "@bufbuild/protobuf",
+    "src/generated/machines_pb.ts",
+    "src/model/network.ts"
   ]
 }

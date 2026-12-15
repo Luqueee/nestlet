@@ -33,6 +33,9 @@ export type MachineFailureKind =
   | 'unavailable'
   | 'incompatible-snapshot'
   | 'volume-in-use'
+  | 'network-unavailable'
+  | 'address-in-use'
+  | 'bridge-not-approved'
   | 'unsupported-with-volumes'
   | 'unsupported-for-image-machines'
   | 'restart-unsupported'
@@ -52,6 +55,9 @@ export type MachineFailureKind =
 /** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
 type Refusal =
   | 'volume-in-use'
+  | 'network-unavailable'
+  | 'address-in-use'
+  | 'bridge-not-approved'
   | 'unsupported-with-volumes'
   | 'unsupported-for-image-machines'
   | 'restart-unsupported'
@@ -107,6 +113,10 @@ export class MachineError extends Error {
 // The only host text that is interpreted, and only the captured property name leaves.
 const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
 const inUse = /^volume in use\b/;
+const networkUnavailable =
+  /^(no default bridge is configured|nat network is not available|cannot attach the network)/;
+const addressInUse = /^address already in use\b/;
+const bridgeNotApproved = /^bridge is not approved/;
 const unsupportedWithVolumes = /^unsupported with volumes\b/;
 const unsupportedForImageMachines = /^unsupported for image machines\b/;
 const restartRefused = /^a machine that had a network or a volume cannot restart/;
@@ -158,6 +168,12 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
 const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['start', failedPrecondition, inUse, 'volume-in-use'],
   ['start', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
+  ['start', failedPrecondition, networkUnavailable, 'network-unavailable'],
+  ['fork', failedPrecondition, networkUnavailable, 'network-unavailable'],
+  ['start', failedPrecondition, addressInUse, 'address-in-use'],
+  ['fork', failedPrecondition, addressInUse, 'address-in-use'],
+  ['start', invalidArgument, bridgeNotApproved, 'bridge-not-approved'],
+  ['fork', invalidArgument, bridgeNotApproved, 'bridge-not-approved'],
   ['removeVolume', failedPrecondition, inUse, 'volume-in-use'],
   ['snapshot', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],
   ['fork', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],

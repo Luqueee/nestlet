@@ -4,8 +4,36 @@ use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
 
+/// Stand-in TAP devices: the peer end of a socket pair reads end of file once the machine
+/// has dropped its end, as a real TAP disappears with its last descriptor.
+static PEERS: Mutex<BTreeMap<String, std::os::unix::net::UnixStream>> = Mutex::new(BTreeMap::new());
+static NEXT_TAP: AtomicUsize = AtomicUsize::new(0);
+
+fn fake_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
+    let (ours, peer) = std::os::unix::net::UnixStream::pair()?;
+    peer.set_nonblocking(true)?;
+    let name = format!("nstfake{:04}", NEXT_TAP.fetch_add(1, Ordering::SeqCst));
+    PEERS.lock().unwrap().insert(name.clone(), peer);
+    Ok(nestlet_vmm::tap::Tap::from_parts(name, ours.into()))
+}
+
+fn refusing_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
+    Err(io::Error::other(
+        "cannot attach the network: open /dev/net/tun: permission denied",
+    ))
+}
+
+fn tap_is_open(name: &str) -> bool {
+    use std::io::Read;
+    let peers = PEERS.lock().unwrap();
+    !matches!((&peers[name]).read(&mut [0u8; 1]), Ok(0))
+}
+
 #[derive(Default)]
 struct Probe {
+    /// The network of each `boot`, and the TAPs it created.
+    networks: Mutex<Vec<Option<NetworkConfig>>>,
+    taps: Mutex<Vec<String>>,
     boots: AtomicUsize,
     live: AtomicUsize,
     /// `Some(retain)` makes the next boot fail, keeping the machine when `retain`.
@@ -67,6 +95,8 @@ struct FakeInstance {
     layer: PathBuf,
     root: PathBuf,
     last: Option<Arc<FrozenDisk>>,
+    /// Released when the machine is dropped.
+    _tap: Option<nestlet_vmm::tap::Tap>,
 }
 
 impl FakeInstance {
@@ -75,12 +105,22 @@ impl FakeInstance {
         layer: &Path,
         last: Option<Arc<FrozenDisk>>,
     ) -> Box<dyn Instance> {
+        Self::tapped(runtime, layer, last, None)
+    }
+
+    fn tapped(
+        runtime: &FakeRuntime,
+        layer: &Path,
+        last: Option<Arc<FrozenDisk>>,
+        tap: Option<nestlet_vmm::tap::Tap>,
+    ) -> Box<dyn Instance> {
         runtime.0.live.fetch_add(1, Ordering::SeqCst);
         Box::new(Self {
             probe: runtime.0.clone(),
             layer: layer.to_owned(),
             root: runtime.1.clone(),
             last,
+            _tap: tap,
         })
     }
 }
@@ -96,11 +136,28 @@ impl Runtime for FakeRuntime {
         &self,
         disk: &Path,
         _: MachineResources,
-        _: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        // The VM creates its TAP when it launches, before it can fail for any other reason.
+        let tap = match network.as_ref().and_then(|network| network.bridge.as_ref()) {
+            Some(bridge) => match (bridge.tap_source)(&bridge.bridge) {
+                Ok(tap) => {
+                    self.0.taps.lock().unwrap().push(tap.name().to_owned());
+                    Some(tap)
+                }
+                Err(error) => {
+                    return Err(BootFailure {
+                        message: format!("launch QEMU: {error}"),
+                        retained: None,
+                    });
+                }
+            },
+            None => None,
+        };
+        self.0.networks.lock().unwrap().push(network);
         *self.0.out_image.lock().unwrap() = volumes
             .iter()
             .find(|v| v.guest_path == "/out")
@@ -116,10 +173,10 @@ impl Runtime for FakeRuntime {
         );
         let failure = self.0.boot_failure.lock().unwrap().take();
         match failure {
-            None => Ok(FakeInstance::boxed(self, disk, None)),
+            None => Ok(FakeInstance::tapped(self, disk, None, tap)),
             Some(retain) => Err(BootFailure {
                 message: "boot failed".into(),
-                retained: retain.then(|| FakeInstance::boxed(self, disk, None)),
+                retained: retain.then(|| FakeInstance::tapped(self, disk, None, tap)),
             }),
         }
     }
@@ -193,7 +250,7 @@ impl Runtime for FakeRuntime {
         &self,
         view: Arc<FrozenDisk>,
         resources: MachineResources,
-        bridge: Option<BridgeAttachment>,
+        network: Option<NetworkConfig>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
@@ -201,7 +258,7 @@ impl Runtime for FakeRuntime {
             .view_boot_args
             .lock()
             .unwrap()
-            .push((resources, bridge.is_some()));
+            .push((resources, network.is_some()));
         let nth = self.0.view_boots.fetch_add(1, Ordering::SeqCst);
         let failure = {
             let mut planned = self.0.view_boot_failure.lock().unwrap();
@@ -618,10 +675,56 @@ fn request() -> wire::StartRequest {
         cpus: 2,
         memory_mib: 512,
         network: None,
+        nat: None,
         start_timeout_ms: 0,
         mounts: vec![],
         image: None,
     }
+}
+
+fn dhcp(bridge: &str) -> wire::BridgeNetwork {
+    wire::BridgeNetwork {
+        bridge: bridge.into(),
+        addressing: Some(wire::bridge_network::Addressing::Dhcp(
+            wire::DhcpAddressing {},
+        )),
+    }
+}
+
+fn static_on(bridge: &str, address: &str, gateway: &str, dns: &[&str]) -> wire::BridgeNetwork {
+    wire::BridgeNetwork {
+        bridge: bridge.into(),
+        addressing: Some(wire::bridge_network::Addressing::StaticIpv4(
+            wire::StaticIpv4 {
+                address: address.into(),
+                gateway: gateway.into(),
+                dns: dns.iter().map(|d| (*d).to_owned()).collect(),
+            },
+        )),
+    }
+}
+
+/// A host offering `bridges`, with the TAP devices faked.
+fn networked(bridges: &[&str], default: Option<&str>, nat: bool) -> Fixture {
+    let f = fixture(bridges, 8);
+    Fixture {
+        service: f
+            .service
+            .with_networks(default.map(str::to_owned), nat)
+            .with_tap_source(fake_tap),
+        ..f
+    }
+}
+
+fn held(f: &Fixture) -> usize {
+    f.service
+        .inner
+        .as_ref()
+        .unwrap()
+        .addresses
+        .lock()
+        .unwrap()
+        .len()
 }
 
 fn argv(args: &[&str]) -> wire::ExecRequest {
@@ -790,9 +893,7 @@ async fn start_validates_input_before_booting() {
             ..request()
         },
         wire::StartRequest {
-            network: Some(wire::BridgeNetwork {
-                bridge: "br9".into(),
-            }),
+            network: Some(dhcp("br9")),
             ..request()
         },
         wire::StartRequest {
@@ -819,12 +920,10 @@ async fn start_validates_input_before_booting() {
 
 #[tokio::test]
 async fn a_bridge_machine_reports_its_own_mac_and_no_network_reports_none() {
-    let f = fixture(&["br0"], 4);
+    let f = networked(&["br0"], None, false);
     let bridged = f
         .start_with(wire::StartRequest {
-            network: Some(wire::BridgeNetwork {
-                bridge: "br0".into(),
-            }),
+            network: Some(dhcp("br0")),
             ..request()
         })
         .await
@@ -1246,7 +1345,7 @@ async fn a_fork_boots_a_child_twice_inherits_the_shape_and_leaves_the_source_run
 
 #[tokio::test]
 async fn a_fork_source_must_be_one_running_unbridged_machine() {
-    let f = fixture(&["br0"], 8);
+    let f = networked(&["br0"], None, false);
     let web = f.start("r1", "web").await.unwrap();
     // The second machine is named like the first one's ID.
     f.start("r2", &web.machine_id).await.unwrap();
@@ -1260,9 +1359,7 @@ async fn a_fork_source_must_be_one_running_unbridged_machine() {
         .start_with(wire::StartRequest {
             request_id: "r3".into(),
             name: "net".into(),
-            network: Some(wire::BridgeNetwork {
-                bridge: "br0".into(),
-            }),
+            network: Some(dhcp("br0")),
             ..request()
         })
         .await
@@ -1315,9 +1412,7 @@ async fn a_fork_obeys_names_capacity_and_the_bridge_policy() {
             request_id: "f2".into(),
             source: "web".into(),
             name: "kid".into(),
-            network: Some(wire::BridgeNetwork {
-                bridge: "br0".into(),
-            }),
+            network: Some(dhcp("br0")),
             ..Default::default()
         })
         .await
@@ -1345,9 +1440,7 @@ async fn a_fork_obeys_names_capacity_and_the_bridge_policy() {
             f.fork_with(wire::ForkRequest {
                 request_id: "f4".into(),
                 source: "web".into(),
-                network: Some(wire::BridgeNetwork {
-                    bridge: "br9".into()
-                }),
+                network: Some(dhcp("br9")),
                 ..Default::default()
             })
             .await
@@ -1438,9 +1531,7 @@ async fn a_fork_that_cannot_reset_the_identity_fails_closed() {
             request_id: "f1".into(),
             source: "web".into(),
             name: "kid".into(),
-            network: Some(wire::BridgeNetwork {
-                bridge: "br0".into(),
-            }),
+            network: Some(dhcp("br0")),
             ..Default::default()
         })
         .await
@@ -1623,13 +1714,11 @@ async fn a_snapshot_of_a_fork_reports_no_disk() {
 
 #[tokio::test]
 async fn a_bridged_or_stopped_source_cannot_be_snapshotted_and_leaves_nothing() {
-    let f = fixture(&["br0"], 4);
+    let f = networked(&["br0"], None, false);
     let bridged = f
         .start_with(wire::StartRequest {
             name: "net".into(),
-            network: Some(wire::BridgeNetwork {
-                bridge: "br0".into(),
-            }),
+            network: Some(dhcp("br0")),
             ..request()
         })
         .await
@@ -3068,4 +3157,398 @@ async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
             .message()
             .starts_with("unsupported capability: commit")
     );
+}
+
+fn on(network: wire::BridgeNetwork) -> wire::StartRequest {
+    wire::StartRequest {
+        network: Some(network),
+        ..request()
+    }
+}
+
+fn start_on(id: &str, network: wire::BridgeNetwork) -> wire::StartRequest {
+    wire::StartRequest {
+        request_id: id.into(),
+        ..on(network)
+    }
+}
+
+const STATIC_A: (&str, &str) = ("192.168.50.10/24", "192.168.50.1");
+
+#[tokio::test]
+async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
+    let f = networked(&["br0"], Some("br0"), true);
+    let offline = f.start("r1", "").await.unwrap();
+    assert!(offline.mac.is_empty());
+    let nat = f
+        .start_with(wire::StartRequest {
+            request_id: "r2".into(),
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap();
+    // NAT is the backend's user-mode netdev: no bridge, no MAC of the host's making, no TAP.
+    assert!(nat.mac.is_empty());
+    let networks = f.probe.networks.lock().unwrap();
+    assert!(networks[0].is_none());
+    assert!(
+        matches!(&networks[1], Some(config) if config.bridge.is_none() && config.forwards.is_empty())
+    );
+    assert!(f.probe.taps.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bridge() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let error = f
+        .start_with(wire::StartRequest {
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_eq!(error.message(), "nat network is not available");
+    let both = wire::StartRequest {
+        nat: Some(wire::NatNetwork {}),
+        ..on(dhcp("br0"))
+    };
+    let both_nat = networked(&["br0"], Some("br0"), true);
+    for host in [&f, &both_nat] {
+        let error = host.start_with(both.clone()).await.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{error}");
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    assert_eq!(both_nat.probe.boots.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn an_empty_bridge_uses_the_default_and_without_one_fails_before_any_tap() {
+    let without = networked(&["br0", "br1"], None, false);
+    let error = without.start_with(on(dhcp(""))).await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_eq!(error.message(), "no default bridge is configured");
+    assert_eq!(without.probe.boots.load(Ordering::SeqCst), 0);
+    assert!(without.probe.taps.lock().unwrap().is_empty());
+    // The named bridge still works: nothing fell back to or from the default.
+    without.start_with(on(dhcp("br1"))).await.unwrap();
+
+    let with = networked(&["br0", "br1"], Some("br1"), false);
+    with.start_with(on(dhcp(""))).await.unwrap();
+    let networks = with.probe.networks.lock().unwrap();
+    let bridge = networks[0].as_ref().unwrap().bridge.as_ref().unwrap();
+    assert_eq!(bridge.bridge, "br1");
+}
+
+#[tokio::test]
+async fn a_bridge_outside_the_approved_list_is_named_in_the_refusal() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let error = f.start_with(on(dhcp("br9"))).await.unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(error.message(), "bridge is not approved: br9");
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    assert_eq!(held(&f), 0);
+}
+
+#[tokio::test]
+async fn invalid_addressing_is_refused_before_any_attachment() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let neither = wire::BridgeNetwork {
+        bridge: "br0".into(),
+        addressing: None,
+    };
+    let cases = [
+        (neither, "exactly one"),
+        (
+            static_on("br0", "192.168.50.10", "192.168.50.1", &[]),
+            "CIDR",
+        ),
+        (
+            static_on("br0", "192.168.50.10/31", "192.168.50.1", &[]),
+            "prefix",
+        ),
+        (
+            static_on("br0", "192.168.50.10/0", "192.168.50.1", &[]),
+            "prefix",
+        ),
+        (
+            static_on("br0", "192.168.50.10/+24", "192.168.50.1", &[]),
+            "prefix",
+        ),
+        (
+            static_on("br0", "300.1.1.1/24", "192.168.50.1", &[]),
+            "IPv4 address",
+        ),
+        (
+            static_on("br0", "192.168.50.0/24", "192.168.50.1", &[]),
+            "network address",
+        ),
+        (
+            static_on("br0", "192.168.50.255/24", "192.168.50.1", &[]),
+            "broadcast",
+        ),
+        (
+            static_on("br0", "127.0.0.2/24", "127.0.0.1", &[]),
+            "unicast",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "192.168.50.10", &[]),
+            "equals the address",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "192.168.51.1", &[]),
+            "on-link",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "192.168.50.255", &[]),
+            "on-link",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "gw", &[]),
+            "invalid gateway",
+        ),
+        (
+            static_on(
+                "br0",
+                "192.168.50.10/24",
+                "192.168.50.1",
+                &["1.1.1.1", "8.8.8.8", "9.9.9.9", "4.4.4.4"],
+            ),
+            "at most 3",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "192.168.50.1", &["dns"]),
+            "invalid DNS",
+        ),
+        (
+            static_on("br0", "192.168.50.10/24", "192.168.50.1", &["0.0.0.0"]),
+            "unusable DNS",
+        ),
+    ];
+    for (network, reason) in cases {
+        let error = f.start_with(on(network.clone())).await.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{network:?}: {error}");
+        assert!(
+            error.message().starts_with("invalid network: ") && error.message().contains(reason),
+            "{network:?}: {error}"
+        );
+    }
+    let ok = static_on(
+        "br0",
+        "192.168.50.2/30",
+        "192.168.50.1",
+        &["1.1.1.1", "8.8.8.8", "9.9.9.9"],
+    );
+    f.start_with(on(ok)).await.unwrap();
+    assert_eq!(
+        f.probe.boots.load(Ordering::SeqCst),
+        1,
+        "only the valid one booted"
+    );
+    assert_eq!(f.probe.taps.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_address_belongs_to_one_machine_per_bridge_until_it_has_stopped() {
+    let f = networked(&["br0", "br1"], Some("br0"), false);
+    let (address, gateway) = STATIC_A;
+    let first = f
+        .start_with(start_on("a", static_on("br0", address, gateway, &[])))
+        .await
+        .unwrap();
+    let error = f
+        .start_with(start_on("b", static_on("br0", address, gateway, &[])))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_eq!(
+        error.message(),
+        "address already in use: 192.168.50.10 on br0"
+    );
+    assert_eq!(
+        f.probe.boots.load(Ordering::SeqCst),
+        1,
+        "no second machine was attempted"
+    );
+    assert_eq!(
+        f.state(&first.machine_id).await,
+        MachineState::Running as i32
+    );
+    // Other addresses, the same address on another bridge, and any number of DHCP machines
+    // are unaffected.
+    f.start_with(start_on(
+        "c",
+        static_on("br0", "192.168.50.11/24", gateway, &[]),
+    ))
+    .await
+    .unwrap();
+    f.start_with(start_on("d", static_on("br1", address, gateway, &[])))
+        .await
+        .unwrap();
+    f.start_with(start_on("e", dhcp("br0"))).await.unwrap();
+    f.start_with(start_on("f", dhcp("br0"))).await.unwrap();
+    assert_eq!(held(&f), 3);
+    // The owner stops: its address frees, the others stay held.
+    f.stop(&first.machine_id).await.unwrap();
+    assert_eq!(held(&f), 2);
+    let again = f
+        .start_with(start_on("g", static_on("br0", address, gateway, &[])))
+        .await
+        .unwrap();
+    f.destroy(&again.machine_id).await.unwrap();
+    assert_eq!(held(&f), 2);
+    // A replay of the original request returns its machine rather than a conflict.
+    let replay = f
+        .start_with(start_on(
+            "c",
+            static_on("br0", "192.168.50.11/24", gateway, &[]),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay.state, MachineState::Running as i32);
+}
+
+#[tokio::test]
+async fn a_failed_start_releases_its_tap_and_address_but_a_failed_cleanup_keeps_them() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let (address, gateway) = STATIC_A;
+    let static_a = |id: &str| start_on(id, static_on("br0", address, gateway, &[]));
+    // The boot fails after its TAP exists.
+    *f.probe.boot_failure.lock().unwrap() = Some(false);
+    assert!(f.start_with(static_a("a")).await.is_err());
+    let tap = f.probe.taps.lock().unwrap()[0].clone();
+    assert!(!tap_is_open(&tap), "the TAP went with the failed VM");
+    assert_eq!(held(&f), 0);
+    // The VM cannot be terminated: it keeps its TAP and its address until destroyed.
+    *f.probe.boot_failure.lock().unwrap() = Some(true);
+    let error = f.start_with(static_a("b")).await.unwrap_err();
+    assert!(error.message().contains("keeps its resources"), "{error}");
+    let kept = f.probe.taps.lock().unwrap()[1].clone();
+    assert!(tap_is_open(&kept));
+    let conflict = f.start_with(static_a("c")).await.unwrap_err();
+    assert_eq!(conflict.code(), Code::FailedPrecondition);
+    let id = f
+        .service
+        .inner
+        .as_ref()
+        .unwrap()
+        .registry
+        .lock()
+        .unwrap()
+        .machines
+        .values()
+        .find(|slot| slot.state() == MachineState::CleanupFailed)
+        .map(|slot| slot.id.clone())
+        .unwrap();
+    f.destroy(&id).await.unwrap();
+    assert!(!tap_is_open(&kept));
+    assert_eq!(held(&f), 0);
+    f.start_with(static_a("d")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
+    let f = fixture(&["br0"], 4);
+    let f = Fixture {
+        service: f
+            .service
+            .with_networks(Some("br0".into()), false)
+            .with_tap_source(refusing_tap),
+        ..f
+    };
+    let (address, gateway) = STATIC_A;
+    let error = f
+        .start_with(on(static_on("br0", address, gateway, &[])))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(
+        error.message().starts_with("cannot attach the network: "),
+        "{error}"
+    );
+    assert_eq!(held(&f), 0);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn concurrent_machines_get_their_own_mac_and_tap_and_a_failure_leaves_the_others() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let (address, gateway) = STATIC_A;
+    let (a, b) = tokio::join!(
+        f.start_with(start_on("a", static_on("br0", address, gateway, &[]))),
+        f.start_with(start_on("b", dhcp("br0"))),
+    );
+    let (a, b) = (a.unwrap(), b.unwrap());
+    assert_ne!(a.mac, b.mac);
+    assert_eq!(a.mac.len(), 17);
+    let first_octet = u8::from_str_radix(&a.mac[..2], 16).unwrap();
+    assert_eq!(first_octet & 3, 2, "locally administered unicast");
+    let taps = f.probe.taps.lock().unwrap().clone();
+    assert_eq!(taps.len(), 2);
+    assert_ne!(taps[0], taps[1]);
+    // A third machine fails (same address): the two keep running with their TAPs and addresses.
+    let error = f
+        .start_with(start_on("c", static_on("br0", address, gateway, &[])))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    // And a boot failure of a fourth, after its own TAP exists, touches nobody else's.
+    *f.probe.boot_failure.lock().unwrap() = Some(false);
+    assert!(f.start_with(start_on("d", dhcp("br0"))).await.is_err());
+    for machine in [&a, &b] {
+        assert_eq!(
+            f.state(&machine.machine_id).await,
+            MachineState::Running as i32
+        );
+    }
+    assert!(tap_is_open(&taps[0]) && tap_is_open(&taps[1]));
+    assert_eq!(held(&f), 1);
+}
+
+#[tokio::test]
+async fn a_fork_takes_its_address_from_the_request_and_releases_it_with_the_child() {
+    let f = networked(&["br0"], Some("br0"), false);
+    let (address, gateway) = STATIC_A;
+    let source = f.start("src", "").await.unwrap();
+    let child = f
+        .fork_with(wire::ForkRequest {
+            request_id: "f1".into(),
+            source: source.machine_id.clone(),
+            network: Some(static_on("br0", address, gateway, &[])),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(child.mac.len(), 17);
+    let conflict = f
+        .fork_with(wire::ForkRequest {
+            request_id: "f2".into(),
+            source: source.machine_id.clone(),
+            network: Some(static_on("br0", address, gateway, &[])),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(conflict.code(), Code::FailedPrecondition);
+    assert_eq!(held(&f), 1);
+    f.stop(&child.machine_id).await.unwrap();
+    assert_eq!(held(&f), 0);
+}
+
+#[tokio::test]
+async fn negotiate_reports_the_default_bridge_and_whether_nat_is_offered() {
+    let f = networked(&["br0", "br1"], Some("br1"), true);
+    let report = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(report.default_bridge, "br1");
+    assert!(report.nat_network && report.bridge_network);
+    let plain = fixture(&["br0"], 1);
+    let report = Machines::negotiate(&plain.service, Request::new(wire::NegotiateRequest {}))
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(report.default_bridge.is_empty() && !report.nat_network);
 }

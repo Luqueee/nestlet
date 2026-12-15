@@ -194,6 +194,10 @@ message NegotiateResponse {
   bool bridge_network = 2;
   // Bridges the administrator approved. Empty when bridge networking is off.
   repeated string bridges = 3;
+  // The bridge a network without a name selects; empty when none is configured.
+  string default_bridge = 20;
+  // Explicit user-mode NAT is available.
+  bool nat_network = 21;
   // A running machine's disk can be captured live, so Fork is available.
   bool live_disk_capture = 4;
   // A running machine's memory can be saved and restored, so Snapshot and Restore are
@@ -308,6 +312,8 @@ message StartRequest {
   uint32 memory_mib = 5;
   // Absent means no network.
   optional BridgeNetwork network = 6;
+  // Absent means no NAT. Exclusive with network (INVALID_ARGUMENT).
+  optional NatNetwork nat = 10;
   // Bounds on boot and guest control readiness. Zero selects the host default.
   uint32 start_timeout_ms = 7;
   // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
@@ -318,10 +324,32 @@ message StartRequest {
   // machine cannot be sealed, snapshotted or forked. Image commands are never run.
   optional ImageRef image = 9;
 }
+// A NIC on an administrator-approved host bridge. The host creates one TAP per running
+// machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
 message BridgeNetwork {
-  // Must be one of the bridges reported by Negotiate.
+  // One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
+  // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
   string bridge = 1;
+  // Exactly one is required (INVALID_ARGUMENT otherwise).
+  oneof addressing {
+    DhcpAddressing dhcp = 2;
+    StaticIpv4 static_ipv4 = 3;
+  }
 }
+// The guest acquires and renews its address from the DHCP service already on the bridge.
+message DhcpAddressing {}
+// The guest applies this configuration without DHCP.
+message StaticIpv4 {
+  // IPv4 address in CIDR form, a usable host address of its subnet (prefix 1..=30).
+  string address = 1;
+  // IPv4 gateway, on the address's subnet and different from it.
+  string gateway = 2;
+  // IPv4 resolvers, at most three.
+  repeated string dns = 3;
+}
+// Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
+// never a fallback and is only offered when Negotiate.nat_network is true.
+message NatNetwork {}
 
 message MachineRef {
   // The machine_id assigned by the host, never a name.
@@ -396,6 +424,8 @@ message ForkRequest {
   // Absent means no network. The source's network is never inherited and a source attached
   // to a bridge is rejected with FAILED_PRECONDITION.
   optional BridgeNetwork network = 6;
+  // Absent means no NAT. Exclusive with network (INVALID_ARGUMENT).
+  optional NatNetwork nat = 8;
   // Bounds each of the child's two boots. Zero selects the host default.
   uint32 start_timeout_ms = 7;
 }

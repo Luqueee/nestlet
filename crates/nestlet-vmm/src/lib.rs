@@ -10,6 +10,7 @@ use std::time::Duration;
 mod diagnostics;
 pub mod macos_bundle;
 pub mod qemu;
+pub mod tap;
 mod tool;
 pub mod vz;
 
@@ -126,16 +127,15 @@ pub struct NetworkConfig {
     pub bridge: Option<BridgeAttachment>,
 }
 
-/// A NIC on an administrator-prepared host bridge with its own MAC address.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// A NIC on an existing host bridge with its own MAC address. Each launch creates a TAP of
+/// its own on the bridge with `tap_source` and keeps it only as long as that VM lives.
+#[derive(Clone, Debug)]
 pub struct BridgeAttachment {
     /// Existing Linux bridge interface name.
     pub bridge: String,
-    /// Guest MAC address; keep it stable across restarts so DHCP reservations match.
+    /// Guest MAC address; every launch of the machine reuses it.
     pub mac: [u8; 6],
-    /// An administrator-prepared TAP interface already enslaved to `bridge`. When set, the
-    /// backend attaches to it directly instead of asking a privileged bridge helper.
-    pub tap: Option<String>,
+    pub tap_source: tap::TapSource,
 }
 
 impl BridgeAttachment {
@@ -148,7 +148,7 @@ impl BridgeAttachment {
         Ok(Self {
             bridge: bridge.into(),
             mac,
-            tap: None,
+            tap_source: tap::create,
         })
     }
 

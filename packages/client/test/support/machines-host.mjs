@@ -103,6 +103,8 @@ const defaults = {
     systemDisks: true,
     bridgeNetwork: true,
     bridges: ['br0'],
+    defaultBridge: 'br0',
+    natNetwork: true,
     liveDiskCapture: true,
     memoryCheckpoint: true,
     volumes: true,

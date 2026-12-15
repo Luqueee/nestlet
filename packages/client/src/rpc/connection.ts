@@ -11,6 +11,7 @@ import type {
   WorkspaceOptions,
   WorkspaceStatus,
 } from '../model/core';
+import type { NetworkPlan } from '../model/network';
 import type { ExecOptions, ExecResult } from '../model/exec';
 
 /** What a request sends to select a volume or snapshot; an empty `id` selects by name alone. */
@@ -48,7 +49,7 @@ export interface MachinesApi {
       readonly name?: string;
       readonly cpus: number;
       readonly memoryMiB: number;
-      readonly bridge?: string;
+      readonly network?: NetworkPlan;
       readonly mounts: readonly MachineMountRequest[];
     } & ({ readonly diskId: string } | { readonly image: ImageTarget }),
     signal: AbortSignal,
@@ -69,7 +70,7 @@ export interface MachinesApi {
       readonly name?: string;
       readonly cpus: number;
       readonly memoryMiB: number;
-      readonly bridge?: string;
+      readonly network?: NetworkPlan;
     },
     signal: AbortSignal,
   ): Promise<MachineReply>;

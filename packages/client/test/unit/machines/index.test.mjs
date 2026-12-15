@@ -15,6 +15,8 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       systemDisks: true,
       bridgeNetwork: true,
       bridges: ['br0'],
+      defaultBridge: 'br0',
+      natNetwork: true,
       liveDiskCapture: true,
       memoryCheckpoint: true,
       volumes: true,
@@ -124,7 +126,7 @@ await test('validates builders before sending anything', async () => {
     assert.throws(() => machines.builder().system(''), field('system'));
     // @ts-expect-error a disk id or SystemDisk is required
     assert.throws(() => machines.builder().system({ id: 'base' }), field('system'));
-    // @ts-expect-error only plans from Network.bridge(..).dhcp() are accepted
+    // @ts-expect-error only a plan from Network or 'dhcp' is accepted
     assert.throws(() => machines.builder().network({ bridge: 'br0' }), field('network'));
     assert.throws(() => Network.bridge(''), field('network'));
     await assert.rejects(machines.builder().cpus(1).memoryMiB(1).start(), field('system'));
@@ -315,7 +317,7 @@ await test('fork rejects wrong sources and options before sending anything', asy
     await assert.rejects(source.fork({ name: '' }), field('name'));
     await assert.rejects(source.fork({ cpus: 0 }), field('cpus'));
     await assert.rejects(source.fork({ memoryMiB: 1.5 }), field('memoryMiB'));
-    // @ts-expect-error only plans from Network.bridge(..).dhcp() are accepted
+    // @ts-expect-error only a plan from Network or 'dhcp' is accepted
     await assert.rejects(source.fork({ network: { bridge: 'br0' } }), field('network'));
     assert.equal(host.requests.fork.length, 0);
   } finally {

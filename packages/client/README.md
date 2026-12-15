@@ -49,14 +49,14 @@ For a private launcher, replace `socketPath` with `host: { executable, assets, b
 import { Network, createNestletClient } from '@nestlet/client';
 
 const { machines } = client;
-const { bridges } = await machines.negotiate();
+const { bridges } = await machines.negotiate(); // also defaultBridge? and natNetwork
 const disk = await machines.openDisk('base');
 await using machine = await machines
   .builder('web') // the name is optional and unique among live machines
   .system(disk) // a SystemDisk or its id
   .cpus(2)
   .memoryMiB(1024)
-  .network(Network.bridge(bridges[0]).dhcp()) // optional; DHCP is the only mode
+  .network(Network.bridge(bridges[0]).dhcp()) // optional; no network by default
   .start();
 const { exitCode, stdout } = await machine.exec('uname -a', { timeoutMs: 10_000 }); // a string runs through the guest shell
 await machine.exec(['ls', '-l', '/']); // an array is literal argv
@@ -65,6 +65,35 @@ const next = await machine.seal('base-2'); // a new generation, parent 'base'
 ```
 
 A builder that sets no `cpus` or memory uses 1 CPU and 512 MiB; `system` is required. Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
+
+### Networks
+
+A machine has no network unless a plan says otherwise. `.network()` (also `network` in `StartOptions` and in fork options) takes one of:
+
+```ts
+Network.bridge('br0').dhcp(); // an approved bridge, DHCP requested
+Network.bridge().dhcp(); // the host's default bridge (`negotiate().defaultBridge`)
+('dhcp'); // shorthand for the line above, never NAT
+Network.bridge('br0').static({
+  address: '192.168.50.10/24',
+  gateway: '192.168.50.1',
+  dns: ['9.9.9.9'],
+});
+Network.nat(); // only where `negotiate().natNetwork` is true
+```
+
+There is no default addressing: a bridge plan picks `dhcp()` or `static()` explicitly, and there is no `Network.dhcp()`. Plans are frozen plain objects. The SDK validates them before any request (`MachineConfigError`, `field === 'network'`): a bridge name of 1-15 characters of `[A-Za-z0-9_.-]`; a static `address` that is an IPv4 CIDR with prefix 1 to 30 and a host address of its subnet; a `gateway` on that subnet and different from the address; at most 3 distinct IPv4 `dns` entries. The host validates again. A host that does not offer the plan (`natNetwork` or `bridgeNetwork` false) rejects with `unsupported-capability` before the request. Forks never inherit the source's network.
+
+The host attaches a per-machine TAP to the bridge and reserves a static address on that bridge for the machine. These host refusals have their own `MachineError.kind`:
+
+| `kind`                | Host refusal                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `bridge-not-approved` | the bridge is not in the approved list                                                                                                |
+| `network-unavailable` | no default bridge is configured, NAT is not offered, or the host cannot create or attach the TAP (the host network is left unchanged) |
+| `address-in-use`      | another machine holds that static address on that bridge                                                                              |
+| `invalid-argument`    | the plan is malformed (the host repeats the checks above)                                                                             |
+
+What this does not do yet: the addressing is requested and carried to the host, but nothing applies it inside the guest or reports it back. There is no `vm.ip` or `vm.network`, so a machine's actual address is not observable through this SDK.
 
 ### Leases
 

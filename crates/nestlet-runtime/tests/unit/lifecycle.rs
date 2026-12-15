@@ -596,37 +596,66 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
     }
 }
 
+/// A descriptor to stand in for a TAP, so no privileges are needed.
+fn stand_in_tap(bridge: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
+    assert_eq!(bridge, "br0");
+    Ok(nestlet_vmm::tap::Tap::from_parts(
+        "nsttest".into(),
+        fs::File::open("/dev/null")?.into(),
+    ))
+}
+
+fn failing_tap(_: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
+    Err(std::io::Error::other(
+        "cannot attach the network: attach to bridge br0: no such interface",
+    ))
+}
+
 #[test]
-fn qemu_bridge_attaches_its_own_mac_without_forwards() {
+fn qemu_bridge_hands_its_tap_descriptor_and_own_mac_to_the_vm() {
     let fixture = Fixture::new("ready");
     let mut config = fixture.config();
     let bridge = crate::BridgeAttachment {
         bridge: "br0".into(),
         mac: [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
-        tap: None,
+        tap_source: stand_in_tap,
     };
     config.network = Some(NetworkConfig {
         bridge: Some(bridge),
         ..Default::default()
     });
-    let mut tapped = config.network.clone();
-    tapped.as_mut().unwrap().bridge.as_mut().unwrap().tap = Some("tap-a".into());
     let mut workspace = Workspace::start(config).unwrap();
     let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
-    assert!(argv.contains("-netdev\nbridge,id=net0,br=br0\n"));
+    let netdev = argv
+        .lines()
+        .skip_while(|line| *line != "-netdev")
+        .nth(1)
+        .unwrap();
+    let fd = netdev.strip_prefix("tap,id=net0,fd=").expect(netdev);
+    assert!(fd.parse::<i32>().unwrap() > 2, "{netdev}");
     assert!(argv.contains("-device\nvirtio-net-pci,netdev=net0,mac=02:aa:bb:cc:dd:ee\n"));
-    assert!(!argv.contains("hostfwd"));
+    assert!(!argv.contains("hostfwd") && !argv.contains("br=br0"));
     workspace.stop().unwrap();
+}
 
-    // A prepared TAP is attached directly, without the privileged bridge helper.
+#[test]
+fn a_tap_that_cannot_be_created_fails_the_start_before_qemu_runs() {
     let fixture = Fixture::new("ready");
     let mut config = fixture.config();
-    config.network = tapped;
-    let mut workspace = Workspace::start(config).unwrap();
-    let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
-    assert!(argv.contains("-netdev\ntap,id=net0,ifname=tap-a,script=no,downscript=no\n"));
-    assert!(!argv.contains("br=br0"));
-    workspace.stop().unwrap();
+    config.network = Some(NetworkConfig {
+        bridge: Some(crate::BridgeAttachment {
+            bridge: "br0".into(),
+            mac: [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee],
+            tap_source: failing_tap,
+        }),
+        ..Default::default()
+    });
+    let error = Workspace::start(config).err().unwrap();
+    assert!(
+        error.to_string().contains("cannot attach the network: "),
+        "{error}"
+    );
+    assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
 }
 
 #[test]
@@ -648,14 +677,6 @@ fn invalid_bridge_requests_fail_before_launch() {
             },
             vec![],
             "invalid bridge name",
-        ),
-        (
-            crate::BridgeAttachment {
-                tap: Some("tap,script=/bin/sh".into()),
-                ..ok.clone()
-            },
-            vec![],
-            "invalid TAP name",
         ),
         (multicast, vec![], "unicast"),
     ] {
@@ -708,7 +729,7 @@ fn system_disk_boots_through_firmware_without_a_kernel() {
         bridge: Some(crate::BridgeAttachment {
             bridge: "br0".into(),
             mac: [0x02, 1, 2, 3, 4, 5],
-            tap: None,
+            tap_source: stand_in_tap,
         }),
         ..Default::default()
     });
@@ -742,7 +763,7 @@ fn system_disk_boots_through_firmware_without_a_kernel() {
         "unix:{},server=on,wait=off\n",
         directory.join("control.qmp").display()
     )));
-    assert!(argv.contains("bridge,id=net0,br=br0"));
+    assert!(argv.contains("-netdev\ntap,id=net0,fd="));
     workspace.stop().unwrap();
 }
 

@@ -51,6 +51,11 @@ struct System {
     firmware: SystemFirmware,
     #[serde(default)]
     bridges: Vec<String>,
+    /// What a DHCP or empty-bridge request attaches to; must be one of `bridges`.
+    default_bridge: Option<String>,
+    /// Offer user-mode NAT to machines; only where the backend provides it.
+    #[serde(default)]
+    nat: bool,
     #[serde(default = "default_max_machines")]
     max_machines: usize,
     /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
@@ -175,6 +180,13 @@ impl System {
         {
             return Err(invalid("system bridges must be unique interface names"));
         }
+        if self
+            .default_bridge
+            .as_ref()
+            .is_some_and(|default| !self.bridges.contains(default))
+        {
+            return Err(invalid("system default_bridge must be one of the bridges"));
+        }
         Ok(())
     }
 
@@ -200,6 +212,10 @@ impl System {
             tool("qemu-img", qemu_img.clone())?,
         )
         .with_firmware(firmware);
+        let nat = self.nat
+            && nestlet_vmm::Backend::capabilities(&backend)
+                .user_network
+                .is_some();
         let runtime = machines::QemuRuntime::new(
             Arc::new(backend),
             store.root().to_owned(),
@@ -265,7 +281,9 @@ impl System {
             ttl,
         )
         .map(|service| {
-            let service = service.with_registries(registries);
+            let service = service
+                .with_registries(registries)
+                .with_networks(self.default_bridge, nat);
             match build {
                 Some(settings) => service.with_build(settings),
                 None => service,

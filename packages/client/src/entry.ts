@@ -8,6 +8,7 @@ import {
   UnsupportedHostError,
 } from './machine/index';
 import { dockerfilePlan, imagePlan } from './machine/build/plan';
+import type { NetworkInput } from './model/network';
 import type { DockerfileOptions, DockerfilePlan, ImagePlan } from './model/build';
 import type {
   Image as ImageHandle,
@@ -22,7 +23,6 @@ import type {
   MachineBuilder,
   MachineClient,
   NestletClient,
-  NetworkPlan,
   RestoreOptions,
   Snapshot as SnapshotHandle,
   SystemDisk as SystemDiskHandle,
@@ -31,6 +31,7 @@ import type {
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index';
+export type { NetworkInput, NetworkPlan, StaticIpv4 } from './model/network';
 export type {
   BuildOptions,
   BuiltImage,
@@ -54,7 +55,6 @@ export type {
   MachineBuilder,
   MachineMount,
   MachineState,
-  NetworkPlan,
   RestoreOptions,
   RestoreReport,
   SnapshotOptions,
@@ -92,7 +92,7 @@ export interface StartOptions {
   readonly cpus?: number;
   /** Bytes or a size string like `"2GB"`; default 512 MiB. */
   readonly memory?: ByteSize;
-  readonly network?: NetworkPlan;
+  readonly network?: NetworkInput;
   readonly mounts?: readonly { readonly volume: Volume | string; readonly path: string }[];
 }
 

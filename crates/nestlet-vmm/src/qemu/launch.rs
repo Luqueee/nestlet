@@ -1,13 +1,15 @@
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::QemuMachine;
 use crate::diagnostics::Diagnostics;
+use crate::tap::Tap;
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
@@ -29,7 +31,13 @@ fn monitored(spec: &MachineSpec<'_>) -> bool {
     matches!(spec.boot, Boot::SystemDisk(_)) || (has(DiskRole::Workspace) && !has(DiskRole::Input))
 }
 
-fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Command> {
+/// `tap` is the open device of a bridge attachment; QEMU receives its descriptor number.
+fn command(
+    executable: &Path,
+    spec: &MachineSpec<'_>,
+    socket: &Path,
+    tap: Option<&Tap>,
+) -> io::Result<Command> {
     let mut command = Command::new(executable);
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
@@ -45,10 +53,8 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
         let mut netdev = String::from("user,id=net0");
         let mut device = String::from("virtio-net-pci,netdev=net0");
         if let Some(bridge) = &network.bridge {
-            netdev = match &bridge.tap {
-                Some(tap) => format!("tap,id=net0,ifname={tap},script=no,downscript=no"),
-                None => format!("bridge,id=net0,br={}", bridge.bridge),
-            };
+            let tap = tap.ok_or_else(|| io::Error::other("a bridge attachment needs its TAP"))?;
+            netdev = format!("tap,id=net0,fd={}", tap.fd().as_raw_fd());
             write!(device, ",mac={}", bridge.mac_string()).unwrap();
         }
         for forward in &network.forwards {
@@ -154,7 +160,24 @@ pub(super) fn launch(
     spec: &MachineSpec<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
-    let mut command = command(executable, spec, socket)?;
+    // Dropped on every exit, so the device exists only while the child holds it.
+    let tap = match spec.network.and_then(|network| network.bridge.as_ref()) {
+        Some(bridge) => Some((bridge.tap_source)(&bridge.bridge)?),
+        None => None,
+    };
+    let mut command = command(executable, spec, socket, tap.as_ref())?;
+    if let Some(tap) = &tap {
+        let fd = tap.fd().as_raw_fd();
+        // SAFETY: only fcntl runs between fork and exec; it is async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+    }
     let (reader, writer) = UnixStream::pair()?;
     let stderr = Diagnostics::start(reader)?;
     let (network, stdout) = if spec.network.is_some() {
@@ -178,4 +201,63 @@ pub(super) fn launch(
         qmp: monitored(spec).then(|| socket.with_extension("qmp")),
         captures: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BridgeAttachment, DirectBoot, MachineResources, NetworkConfig, Platform};
+
+    fn stand_in(_: &str) -> io::Result<Tap> {
+        Ok(Tap::from_parts(
+            "nsttest".into(),
+            std::fs::File::open("/dev/null")?.into(),
+        ))
+    }
+
+    fn args_for(network: &NetworkConfig) -> Vec<String> {
+        let path = Path::new("/x");
+        let spec = MachineSpec {
+            platform: Platform::LINUX_X86_64,
+            resources: MachineResources::default(),
+            boot: Boot::Direct(DirectBoot {
+                kernel: path,
+                initramfs: path,
+                cmdline: "",
+            }),
+            disks: &[],
+            network: Some(network),
+            restore: false,
+        };
+        let tap = (network.bridge.as_ref().unwrap().tap_source)("br0").unwrap();
+        command(path, &spec, path, Some(&tap))
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn every_launch_of_a_machine_reuses_its_mac_and_gets_a_descriptor_not_a_helper() {
+        let mut bridge = BridgeAttachment::new("br0").unwrap();
+        bridge.tap_source = stand_in;
+        let network = NetworkConfig {
+            bridge: Some(bridge),
+            ..Default::default()
+        };
+        let (first, second) = (args_for(&network), args_for(&network));
+        let device = |args: &[String]| {
+            args.iter()
+                .find(|arg| arg.starts_with("virtio-net-pci"))
+                .cloned()
+                .unwrap()
+        };
+        assert_eq!(device(&first), device(&second));
+        assert!(device(&first).contains(&format!(
+            "mac={}",
+            network.bridge.as_ref().unwrap().mac_string()
+        )));
+        assert!(first.iter().any(|arg| arg.starts_with("tap,id=net0,fd=")));
+        assert!(!first.iter().any(|arg| arg.contains("bridge,id=")));
+    }
 }

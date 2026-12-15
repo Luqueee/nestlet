@@ -15,6 +15,7 @@ import {
   type Snapshot as WireSnapshot,
 } from '../generated/machines_pb';
 import type { MachineState as State, Snapshot, SystemDisk } from '../model/core';
+import type { NetworkPlan } from '../model/network';
 import type { ExecOptions, ExecResult } from '../model/exec';
 import type { MachineReply, MachinesApi } from './connection';
 import { capabilities } from './capabilities';
@@ -22,6 +23,7 @@ import { shortMs, type Call } from './call';
 import { buildApi } from './build';
 import { fileApi } from './files';
 import { image, imageApi } from './images';
+import { attachment } from './network';
 import type { Streams } from './streams';
 import { mounts, volumeApi } from './volumes';
 
@@ -114,14 +116,14 @@ function unary<I extends DescMessage, O extends DescMessage>(
 }
 
 function networked<
-  T extends { readonly name?: string; readonly memoryMiB: number; readonly bridge?: string },
+  T extends { readonly name?: string; readonly memoryMiB: number; readonly network?: NetworkPlan },
 >(request: T) {
-  const { bridge, memoryMiB, ...rest } = request;
+  const { network, memoryMiB, ...rest } = request;
   return {
     ...rest,
     name: request.name ?? '',
     memoryMib: memoryMiB,
-    ...(bridge === undefined ? {} : { network: { bridge } }),
+    ...attachment(network),
   };
 }
 

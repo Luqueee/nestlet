@@ -11,6 +11,7 @@ export {
   type MachineFailureKind,
 } from './machine/index';
 
+export type { NetworkInput, NetworkPlan, StaticIpv4 } from './model/network';
 export type {
   BuildCapabilities,
   BuildClient,
@@ -57,7 +58,6 @@ export type {
   MachineState,
   NestletClient,
   NestletClientOptions,
-  NetworkPlan,
   RestoreOptions,
   RestoreReport,
   Snapshot,

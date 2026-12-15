@@ -6,6 +6,8 @@ export function capabilities(reply: NegotiateResponse): HostCapabilities {
     systemDisks: reply.systemDisks,
     bridgeNetwork: reply.bridgeNetwork,
     bridges: [...reply.bridges],
+    ...(reply.defaultBridge ? { defaultBridge: reply.defaultBridge } : {}),
+    natNetwork: reply.natNetwork,
     liveDiskCapture: reply.liveDiskCapture,
     memoryCheckpoint: reply.memoryCheckpoint,
     volumes: reply.volumes,

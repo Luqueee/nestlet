@@ -10,7 +10,8 @@ import type {
 import { commitOps } from './commit';
 import { sourceId } from './references';
 import type { MachineReply } from '../rpc/connection';
-import { networkPlan, positive } from './builder';
+import { positive } from './builder';
+import { networkPlan, requireNetwork } from './network';
 import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors';
 import { mebibytes } from './size';
 import { machineFiles } from './files';
@@ -35,7 +36,7 @@ function request(source: string, options: ForkOptions) {
     // Zero inherits the source's value on the host.
     cpus: cpus === undefined ? 0 : positive('cpus', cpus),
     memoryMiB: memoryRequest(options),
-    ...(network === undefined ? {} : { bridge: networkPlan(network).bridge }),
+    ...(network === undefined ? {} : { network: networkPlan(network) }),
   };
 }
 
@@ -71,7 +72,9 @@ export function owned(
     // A machine this client stopped or destroyed is no source; the host would refuse it too.
     if (typeof source !== 'string' && source.state !== 'running')
       throw new MachineError('fork', failedPrecondition);
-    if (!(await negotiate()).liveDiskCapture) throw new MachineError('fork', failedPrecondition);
+    const capabilities = await negotiate();
+    if (!capabilities.liveDiskCapture) throw new MachineError('fork', failedPrecondition);
+    requireNetwork('fork', wire.network, capabilities);
     return adopt(
       await replayed('fork', async () => (await transport.machines()).fork(wire, transport.signal)),
     );
