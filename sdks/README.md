@@ -34,4 +34,4 @@ The Go SDK needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `s
 
 ## Adding a language
 
-Add `sdks/<language>/`, extend the generator with that language's templates, implement the runtime and the conformance runner, and provide the four commands. The `sdk-layout` capability of `openspec/changes/organize-sdks` is the checklist; task 6.2 of `generate-sdk-from-api-spec` turns the first real attempt into a longer guide.
+Follow [`ADDING_A_LANGUAGE.md`](ADDING_A_LANGUAGE.md): the steps in order, with the Go SDK as the worked example and the steps that were missing before it was written. The `sdk-layout` capability of `openspec/changes/organize-sdks` is the checklist of what an SDK must provide.
