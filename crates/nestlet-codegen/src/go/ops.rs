@@ -634,12 +634,13 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
                     .methods()
                     .find(|m| m.name() == refresh)
                     .ok_or("refresh_after names no method")?;
+                let again_request = pb_message(&again.input());
                 let again_deadline = option(&again.options(), &cx.ext.method).map_or_else(
                     || "5000*time.Millisecond".to_owned(),
                     |o| deadline(&o, "nil"),
                 );
                 format!(
-                    "result, err := {}(reply)\nif err != nil {{\n\treturn nil, err\n}}\n// The result exists already; a failed read must not hide it.\nagainCtx, againCancel := context.WithTimeout(ctx, {again_deadline})\ndefer againCancel()\nif again, err := c.wire.{refresh}(againCtx, &wire.MachineRef{{MachineId: m.id}}); err == nil {{\n\tif state, err := machineReplyFromWire(again, m.id); err == nil {{\n\t\tm.take(state)\n\t}}\n}}\nreturn result, nil\n",
+                    "result, err := {}(reply)\nif err != nil {{\n\treturn nil, err\n}}\n// The result exists already; a failed read must not hide it.\nagainCtx, againCancel := context.WithTimeout(ctx, {again_deadline})\ndefer againCancel()\nif again, err := c.wire.{refresh}(againCtx, &wire.{again_request}{{MachineId: m.id}}); err == nil {{\n\tif state, err := machineReplyFromWire(again, m.id); err == nil {{\n\t\tm.take(state)\n\t}}\n}}\nreturn result, nil\n",
                     item(n)
                 )
             }
@@ -653,7 +654,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
     };
     body += &result;
     if once {
-        let flight = format!("{}Flight", lower_first(&rpc));
+        let flight = format!("{}Flight", lower_first(&label));
         // The outcome is shared and the call outlives the caller's cancellation: the client closing
         // is when machines get destroyed.
         body = format!(

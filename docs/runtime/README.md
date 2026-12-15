@@ -146,7 +146,7 @@ entry must be made writable.
 ## Host gRPC wire contract
 
 The [host proto](../../api/nestlet/v1/workspaces.proto) defines
-`nestlet.host.v1.Workspaces`. The runtime build generates the server bindings
+`nestlet.host.v1.WorkspacesService`. The runtime build generates the server bindings
 and `nestlet.host.v1.bin` descriptor with the repository's pinned `protoc`.
 The guest agent uses the separate `nestlet.control.v3` protocol. Upgrade the
 host with a matching agent, initramfs and preparation helper; v1/v2 guests
@@ -170,11 +170,11 @@ JSON object with these fields:
 | `max_active` | Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
 | `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop`. Does not affect unary workspaces or enable network access. |
 
-`Start` reserves an ID and begins preparation. `Inspect` distinguishes workload
+`CreateWorkspace` reserves an ID and begins preparation. `GetWorkspace` distinguishes workload
 acknowledgement from application readiness; probe HTTP separately. Renew during
 preparation as well as execution. If a call is cancelled or times out, send
-`Release` with the same workspace ID and an independent deadline. A completed
-RPC is not proof of cleanup: wait for `RELEASED`. If cleanup fails, `Release`
+`ReleaseWorkspace` with the same workspace ID and an independent deadline. A completed
+RPC is not proof of cleanup: wait for `RELEASED`. If cleanup fails, `ReleaseWorkspace`
 retries it and status preserves the original failure separately.
 
 A released or expired lease can fence startup and prevent endpoint publication
@@ -212,13 +212,13 @@ listener, not the shared cache.
 
 ### Foreground workspaces and inventory
 
-The local host socket supports the additive `Workspaces.Attach` and `Workspaces.List` RPCs. `Attach` creates one workspace for the caller's UUID, without a TCP forward. Send a `Start` input with explicit image and argv before input bytes, EOF or resize. The host renews the lease while the attachment is alive. Send an explicit `eof: true` to end stdin while keeping the gRPC request stream open; closing the attachment initiates release. A UUID cannot be attached twice. An exit event confirms guest completion, not disposal; use `Inspect` to confirm `RELEASED`.
+The local host socket supports the additive `WorkspacesService.AttachWorkspace` and `WorkspacesService.ListWorkspaces` RPCs. `AttachWorkspace` creates one workspace for the caller's UUID, without a TCP forward. Send a `Start` input with explicit image and argv before input bytes, EOF or resize. The host renews the lease while the attachment is alive. Send an explicit `eof: true` to end stdin while keeping the gRPC request stream open; closing the attachment initiates release. A UUID cannot be attached twice. An exit event confirms guest completion, not disposal; use `Inspect` to confirm `RELEASED`.
 
 An initial terminal size enables a real guest PTY. Terminal output is then combined; resize updates that terminal and Ctrl-C has guest terminal semantics. A PTY cannot half-close its input: explicit EOF sends ASCII EOT, interpreted by the guest line discipline in canonical mode and delivered as a byte in raw mode. Without a PTY, stdout and stderr stay separate, and EOF closes the stdin pipe. Foreground execution requires a matching guest agent that advertises the capability. Existing unary workspaces still work with older guests.
 
-`Attach` is disconnected by default. An explicit network opt-in (`nestlet run --network`) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
+`AttachWorkspace` is disconnected by default. An explicit network opt-in (`nestlet run --network`) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
 
-`List` returns a snapshot of the workspace IDs, image IDs and states on this host. It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
+`ListWorkspaces` returns a snapshot of the workspace IDs, image IDs and states on this host. It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
 
 For the opt-in foreground smoke, build a matching static `nestlet-agent` using the [control fixture build instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md) and supply it with the original fixture and matching static OCI helper:
 
@@ -761,15 +761,15 @@ needs `CAPABILITY_LAN_NETWORK`. See the
 [system disk fixture](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)
 for the guest side and the checks run against real guests.
 
-A machine of that service lives while its owner holds a `Machines.Own` stream open; there
+A machine of that service lives while its owner holds a `MachinesService.OwnMachine` stream open; there
 is no renew call. The stream sends the machine at once and after each change of its state.
 When it ends (the caller cancelled, the process died, or the connection went silent beyond
-the HTTP/2 keepalive of the host) the host reclaims the machine like `Destroy`, after the
+the HTTP/2 keepalive of the host) the host reclaims the machine like `DeleteMachine`, after the
 `lease_ms` grace and the next sweep: it stops the VM first and releases volumes, TAPs,
 addresses and disks only once the exit is confirmed, and a termination that fails keeps
 them held, reports `CLEANUP_FAILED` and is retried after another grace. A machine nobody
 attached to within that grace is reclaimed the same way, so an owner must open the stream
-right after `Start`, `Fork` or `Restore`. A newer `Own` call for the same machine replaces
+right after `CreateMachine`, `ForkMachine` or `RestoreSnapshot`. A newer `OwnMachine` call for the same machine replaces
 the previous owner, whose stream fails with `ABORTED`. Keepalive is HTTP/2 PING on the
 host's Unix socket; `tcp_keepalive` does not apply to it.
 

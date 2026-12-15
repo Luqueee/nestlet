@@ -9,14 +9,15 @@ const QUEUE: usize = 4;
 impl Service {
     pub(super) async fn attach_stream(
         &self,
-        mut input: tonic::Streaming<wire::AttachInput>,
-    ) -> Result<Response<ReceiverStream<Result<wire::AttachEvent, Status>>>, Box<Status>> {
+        mut input: tonic::Streaming<wire::AttachWorkspaceRequest>,
+    ) -> Result<Response<ReceiverStream<Result<wire::AttachWorkspaceResponse, Status>>>, Box<Status>>
+    {
         let first = tokio::time::timeout(HEADER_TIMEOUT, input.message())
             .await
             .map_err(|_| Status::deadline_exceeded("attachment header timed out"))?
             .map_err(|_| Status::invalid_argument("invalid attachment header"))?
             .ok_or_else(|| Status::invalid_argument("missing attachment header"))?;
-        let Some(wire::attach_input::Input::Start(start)) = first.input else {
+        let Some(wire::attach_workspace_request::Input::Start(start)) = first.input else {
             return Err(Status::invalid_argument("missing attachment header").into());
         };
         validate_workload(
@@ -83,8 +84,8 @@ impl Service {
         id: String,
         layout: PathBuf,
         start: wire::AttachStart,
-        mut input: tonic::Streaming<wire::AttachInput>,
-        output: mpsc::Sender<Result<wire::AttachEvent, Status>>,
+        mut input: tonic::Streaming<wire::AttachWorkspaceRequest>,
+        output: mpsc::Sender<Result<wire::AttachWorkspaceResponse, Status>>,
     ) {
         let (tx, rx) = mpsc::channel(QUEUE);
         let tty = start.terminal.is_some();
@@ -128,7 +129,9 @@ impl Service {
                     Err(_) => break Some(Status::invalid_argument("attachment input lost")),
                 };
                 let next = match item.input {
-                    Some(wire::attach_input::Input::Stdin(data)) if !eof && start.stdin => {
+                    Some(wire::attach_workspace_request::Input::Stdin(data))
+                        if !eof && start.stdin =>
+                    {
                         for chunk in data.chunks(8192) {
                             if tx
                                 .send(guest::RunInput {
@@ -142,11 +145,15 @@ impl Service {
                         }
                         continue;
                     }
-                    Some(wire::attach_input::Input::Eof(true)) if !eof && start.stdin => {
+                    Some(wire::attach_workspace_request::Input::Eof(true))
+                        if !eof && start.stdin =>
+                    {
                         eof = true;
                         guest::run_input::Input::Eof(true)
                     }
-                    Some(wire::attach_input::Input::Resize(size)) if tty && valid_size(&size) => {
+                    Some(wire::attach_workspace_request::Input::Resize(size))
+                        if tty && valid_size(&size) =>
+                    {
                         guest::run_input::Input::Resize(guest::TerminalSize {
                             rows: size.rows,
                             cols: size.cols,
@@ -272,10 +279,10 @@ impl Service {
                             let record = records.get_mut(&id).unwrap();
                             if record.deadline.is_none() { break; }
                             record.state = wire::WorkspaceState::Running;
-                            wire::attach_event::Event::Started(wire::WorkspaceRef { workspace_id: id.clone() })
+                            wire::attach_workspace_response::Event::Started(wire::WorkspaceRef { workspace_id: id.clone() })
                         }
-                        Some(guest::process_event::Event::Stdout(data)) if started => wire::attach_event::Event::Stdout(data),
-                        Some(guest::process_event::Event::Stderr(data)) if started => wire::attach_event::Event::Stderr(data),
+                        Some(guest::process_event::Event::Stdout(data)) if started => wire::attach_workspace_response::Event::Stdout(data),
+                        Some(guest::process_event::Event::Stderr(data)) if started => wire::attach_workspace_response::Event::Stderr(data),
                         Some(guest::process_event::Event::Exited(exit)) if started => {
                             let outcome = match exit.outcome {
                                 Some(guest::exited::Outcome::Code(code)) => wire::exit_status::Outcome::Code(code),
@@ -289,8 +296,8 @@ impl Service {
                         }
                         _ => { completion.failure = Some(wire::FailureKind::ObservationLost); let _ = output.try_send(Err(Status::unavailable("workload observation lost"))); break; }
                     };
-                    let network_enabled = network && matches!(event, wire::attach_event::Event::Started(_));
-                    pending = Some(wire::AttachEvent { event: Some(event), network_enabled });
+                    let network_enabled = network && matches!(event, wire::attach_workspace_response::Event::Started(_));
+                    pending = Some(wire::AttachWorkspaceResponse { event: Some(event), network_enabled });
                 }
             }
         }
@@ -299,8 +306,8 @@ impl Service {
         self.finish_attachment(&id, completion);
         if let Some(exit) = exit {
             let _ = output
-                .send(Ok(wire::AttachEvent {
-                    event: Some(wire::attach_event::Event::Exit(exit)),
+                .send(Ok(wire::AttachWorkspaceResponse {
+                    event: Some(wire::attach_workspace_response::Event::Exit(exit)),
                     network_enabled: false,
                 }))
                 .await;

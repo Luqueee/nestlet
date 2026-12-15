@@ -18,36 +18,37 @@ const WORKSPACE_ID: &str = "58abb619-2c9b-4c0c-bd30-9b39a8b53423";
 struct InspectFixture;
 
 #[tonic::async_trait]
-impl host::workspaces_server::Workspaces for InspectFixture {
-    type AttachStream = tokio_stream::wrappers::ReceiverStream<Result<host::AttachEvent, Status>>;
+impl host::workspaces_service_server::WorkspacesService for InspectFixture {
+    type AttachWorkspaceStream =
+        tokio_stream::wrappers::ReceiverStream<Result<host::AttachWorkspaceResponse, Status>>;
 
-    async fn attach(
+    async fn attach_workspace(
         &self,
-        _: Request<tonic::Streaming<host::AttachInput>>,
-    ) -> Result<Response<Self::AttachStream>, Status> {
+        _: Request<tonic::Streaming<host::AttachWorkspaceRequest>>,
+    ) -> Result<Response<Self::AttachWorkspaceStream>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",
         ))
     }
 
-    async fn list(
+    async fn list_workspaces(
         &self,
-        _: Request<host::ListRequest>,
-    ) -> Result<Response<host::ListResponse>, Status> {
+        _: Request<host::ListWorkspacesRequest>,
+    ) -> Result<Response<host::ListWorkspacesResponse>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",
         ))
     }
 
-    async fn inspect(
+    async fn get_workspace(
         &self,
-        request: Request<host::WorkspaceRef>,
-    ) -> Result<Response<host::WorkspaceStatus>, Status> {
+        request: Request<host::GetWorkspaceRequest>,
+    ) -> Result<Response<host::Workspace>, Status> {
         let id = request.into_inner().workspace_id;
         if id != WORKSPACE_ID {
             return Err(Status::not_found("unknown workspace"));
         }
-        Ok(Response::new(host::WorkspaceStatus {
+        Ok(Response::new(host::Workspace {
             workspace_id: id,
             state: host::WorkspaceState::Running as i32,
             endpoint: Some(host::LoopbackEndpoint {
@@ -58,28 +59,28 @@ impl host::workspaces_server::Workspaces for InspectFixture {
         }))
     }
 
-    async fn start(
+    async fn create_workspace(
         &self,
-        _: Request<host::StartRequest>,
-    ) -> Result<Response<host::WorkspaceStatus>, Status> {
+        _: Request<host::CreateWorkspaceRequest>,
+    ) -> Result<Response<host::Workspace>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",
         ))
     }
 
-    async fn renew(
+    async fn renew_workspace(
         &self,
-        _: Request<host::WorkspaceRef>,
-    ) -> Result<Response<host::RenewResponse>, Status> {
+        _: Request<host::RenewWorkspaceRequest>,
+    ) -> Result<Response<host::RenewWorkspaceResponse>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",
         ))
     }
 
-    async fn release(
+    async fn release_workspace(
         &self,
-        _: Request<host::WorkspaceRef>,
-    ) -> Result<Response<host::WorkspaceStatus>, Status> {
+        _: Request<host::ReleaseWorkspaceRequest>,
+    ) -> Result<Response<host::Workspace>, Status> {
         Err(Status::unimplemented(
             "transport fixture only supports Inspect",
         ))
@@ -99,9 +100,9 @@ async fn bun_inspects_over_unix_socket() {
     fs::set_permissions(&socket, fs::Permissions::from_mode(0o600)).unwrap();
     let server = tokio::spawn(
         tonic::transport::Server::builder()
-            .add_service(host::workspaces_server::WorkspacesServer::new(
-                InspectFixture,
-            ))
+            .add_service(
+                host::workspaces_service_server::WorkspacesServiceServer::new(InspectFixture),
+            )
             .serve_with_incoming(UnixListenerStream::new(listener)),
     );
     let client = tokio::task::spawn_blocking(move || {

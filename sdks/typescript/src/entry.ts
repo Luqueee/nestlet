@@ -71,7 +71,7 @@ export type {
   MachineFiles,
 } from './model/files';
 
-export type { ExecResult } from './facade/machine';
+export type { ExecResult } from './facade/exec';
 export type { ExecOptions, RestartOptions } from './facade/machines';
 export type { RegistryPolicy } from './model/system';
 

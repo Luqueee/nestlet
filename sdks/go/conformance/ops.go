@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	nestlet "github.com/Luqueee/nestlet/sdks/go"
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 // The Go SDK as the scenarios see it: each neutral operation name mapped to a call of the public

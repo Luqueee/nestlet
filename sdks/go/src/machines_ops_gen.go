@@ -99,10 +99,10 @@ func (f MachineFiles) Read(ctx context.Context, path string, options *FileReadOp
 	if options.MaxBytes > capabilities.MaxFileBytes {
 		return nil, &ConfigError{Field: "maxBytes", Problem: "must not exceed the host maxFileBytes"}
 	}
-	req := &wire.ReadFileRequest{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}
+	req := &wire.DownloadMachineFileRequest{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}
 	callCtx, cancel := context.WithTimeout(ctx, 600000*time.Millisecond)
 	defer cancel()
-	stream, err := c.wire.ReadFile(callCtx, req)
+	stream, err := c.wire.DownloadMachineFile(callCtx, req)
 	if err != nil {
 		return nil, failure(ctx, "readFile", err)
 	}
@@ -136,16 +136,16 @@ func (f MachineFiles) Write(ctx context.Context, path string, data []byte, optio
 	header := &wire.WriteFileHeader{MachineId: m.id, Path: path, Mode: options.Mode}
 	callCtx, cancel := context.WithTimeout(ctx, 600000*time.Millisecond)
 	defer cancel()
-	stream, err := c.wire.WriteFile(callCtx)
+	stream, err := c.wire.UploadMachineFile(callCtx)
 	if err != nil {
 		return nil, failure(ctx, "writeFile", err)
 	}
-	reply, err := upload(stream, func(send func(*wire.WriteFileChunk) error) error {
-		if err := send(&wire.WriteFileChunk{Part: &wire.WriteFileChunk_Header{Header: header}}); err != nil {
+	reply, err := upload(stream, func(send func(*wire.UploadMachineFileRequest) error) error {
+		if err := send(&wire.UploadMachineFileRequest{Part: &wire.UploadMachineFileRequest_Header{Header: header}}); err != nil {
 			return err
 		}
 		return pump(data, func(chunk []byte) error {
-			return send(&wire.WriteFileChunk{Part: &wire.WriteFileChunk_Data{Data: chunk}})
+			return send(&wire.UploadMachineFileRequest{Part: &wire.UploadMachineFileRequest_Data{Data: chunk}})
 		})
 	})
 	if err != nil {
@@ -182,16 +182,16 @@ func (f MachineFiles) Upload(ctx context.Context, localPath, remotePath string, 
 	header := &wire.WriteFileHeader{MachineId: m.id, Path: remotePath, Mode: options.Mode}
 	callCtx, cancel := context.WithTimeout(ctx, 600000*time.Millisecond)
 	defer cancel()
-	stream, err := c.wire.WriteFile(callCtx)
+	stream, err := c.wire.UploadMachineFile(callCtx)
 	if err != nil {
 		return nil, failure(ctx, "writeFile", err)
 	}
-	reply, err := upload(stream, func(send func(*wire.WriteFileChunk) error) error {
-		if err := send(&wire.WriteFileChunk{Part: &wire.WriteFileChunk_Header{Header: header}}); err != nil {
+	reply, err := upload(stream, func(send func(*wire.UploadMachineFileRequest) error) error {
+		if err := send(&wire.UploadMachineFileRequest{Part: &wire.UploadMachineFileRequest_Header{Header: header}}); err != nil {
 			return err
 		}
 		return pumpFile("localPath", file, size, func(chunk []byte) error {
-			return send(&wire.WriteFileChunk{Part: &wire.WriteFileChunk_Data{Data: chunk}})
+			return send(&wire.UploadMachineFileRequest{Part: &wire.UploadMachineFileRequest_Data{Data: chunk}})
 		})
 	})
 	if err != nil {
@@ -200,12 +200,12 @@ func (f MachineFiles) Upload(ctx context.Context, localPath, remotePath string, 
 	return fileWriteResultFromWire(reply)
 }
 
-// Reports what this host can do. Must be called before Start.
+// Reports what this host can do. Must be called before CreateMachine.
 func (c *Client) Negotiate(ctx context.Context) (*HostCapabilities, error) {
 	return c.negotiated.get(func() (*HostCapabilities, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 		defer cancel()
-		reply, err := c.wire.Negotiate(callCtx, &wire.NegotiateRequest{})
+		reply, err := c.wire.NegotiateCapabilities(callCtx, &wire.NegotiateCapabilitiesRequest{})
 		if err := failure(ctx, "negotiate", err); err != nil {
 			return nil, err
 		}
@@ -218,7 +218,7 @@ func (c *Client) OpenDisk(ctx context.Context, id string) (*SystemDisk, error) {
 	if err := checkText("diskId", id, "", ""); err != nil {
 		return nil, err
 	}
-	req := &wire.DiskRef{
+	req := &wire.GetDiskRequest{
 		DiskId: id,
 	}
 	if _, err := c.gate(ctx, "openDisk", func(h *HostCapabilities) bool { return h.SystemDisks }, ""); err != nil {
@@ -226,7 +226,7 @@ func (c *Client) OpenDisk(ctx context.Context, id string) (*SystemDisk, error) {
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 120000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.OpenDisk(callCtx, req)
+	reply, err := c.wire.GetDisk(callCtx, req)
 	if err := failure(ctx, "openDisk", err); err != nil {
 		return nil, err
 	}
@@ -236,12 +236,12 @@ func (c *Client) OpenDisk(ctx context.Context, id string) (*SystemDisk, error) {
 // Returns a machine as the host last observed it.
 func (m *Machine) Refresh(ctx context.Context) error {
 	c := m.client
-	req := &wire.MachineRef{
+	req := &wire.GetMachineRequest{
 		MachineId: m.id,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.Inspect(callCtx, req)
+	reply, err := c.wire.GetMachine(callCtx, req)
 	if err := failure(ctx, "inspect", err); err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func (m *Machine) Exec(ctx context.Context, command Command, options *ExecOption
 	if options == nil {
 		options = &ExecOptions{}
 	}
-	req := &wire.ExecRequest{
+	req := &wire.ExecMachineCommandRequest{
 		MachineId:      m.id,
 		Argv:           commandArgv,
 		Shell:          commandShell,
@@ -272,7 +272,7 @@ func (m *Machine) Exec(ctx context.Context, command Command, options *ExecOption
 	}
 	callCtx, cancel := context.WithTimeout(ctx, deadlineOf(600000, req.GetTimeoutMs(), 30000, true))
 	defer cancel()
-	reply, err := c.wire.Exec(callCtx, req)
+	reply, err := c.wire.ExecMachineCommand(callCtx, req)
 	if err := failure(ctx, "exec", err); err != nil {
 		return nil, err
 	}
@@ -282,12 +282,12 @@ func (m *Machine) Exec(ctx context.Context, command Command, options *ExecOption
 // Powers the guest off gracefully and keeps the machine's disk under the host.
 func (m *Machine) Stop(ctx context.Context) error {
 	c := m.client
-	req := &wire.MachineRef{
+	req := &wire.StopMachineRequest{
 		MachineId: m.id,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 60000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.Stop(callCtx, req)
+	reply, err := c.wire.StopMachine(callCtx, req)
 	if err := failure(ctx, "stop", err); err != nil {
 		return err
 	}
@@ -305,14 +305,14 @@ func (m *Machine) Seal(ctx context.Context, diskID string) (*SystemDisk, error) 
 	if err := checkText("diskId", diskID, "", ""); err != nil {
 		return nil, err
 	}
-	req := &wire.SealRequest{
+	req := &wire.SealMachineRequest{
 		MachineId: m.id,
 		DiskId:    diskID,
 		RequestId: newRequestID(),
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 300000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.Seal(callCtx, req)
+	reply, err := c.wire.SealMachine(callCtx, req)
 	if err := failure(ctx, "seal", err); err != nil {
 		return nil, err
 	}
@@ -323,7 +323,7 @@ func (m *Machine) Seal(ctx context.Context, diskID string) (*SystemDisk, error) 
 	// The result exists already; a failed read must not hide it.
 	againCtx, againCancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer againCancel()
-	if again, err := c.wire.Inspect(againCtx, &wire.MachineRef{MachineId: m.id}); err == nil {
+	if again, err := c.wire.GetMachine(againCtx, &wire.GetMachineRequest{MachineId: m.id}); err == nil {
 		if state, err := machineReplyFromWire(again, m.id); err == nil {
 			m.take(state)
 		}
@@ -339,12 +339,12 @@ func (m *Machine) Destroy(ctx context.Context) error {
 	return m.destroyFlight.do(func() error {
 		ctx := context.WithoutCancel(ctx)
 		c := m.client
-		req := &wire.MachineRef{
+		req := &wire.DeleteMachineRequest{
 			MachineId: m.id,
 		}
 		callCtx, cancel := context.WithTimeout(ctx, 60000*time.Millisecond)
 		defer cancel()
-		reply, err := c.wire.Destroy(callCtx, req)
+		reply, err := c.wire.DeleteMachine(callCtx, req)
 		if err := failure(ctx, "destroy", err); err != nil {
 			return err
 		}
@@ -366,14 +366,14 @@ func (m *Machine) Restart(ctx context.Context, options *RestartOptions) error {
 	if options == nil {
 		options = &RestartOptions{}
 	}
-	req := &wire.RestartRequest{
+	req := &wire.RestartMachineRequest{
 		MachineId:      m.id,
 		StartTimeoutMs: options.StartTimeoutMs,
 		RequestId:      newRequestID(),
 	}
 	callCtx, cancel := context.WithTimeout(ctx, deadlineOf(180000, req.GetStartTimeoutMs(), 30000, false))
 	defer cancel()
-	reply, err := c.wire.Restart(callCtx, req)
+	reply, err := c.wire.RestartMachine(callCtx, req)
 	if err := failure(ctx, "restart", err); err != nil {
 		return err
 	}
@@ -387,7 +387,7 @@ func (m *Machine) Restart(ctx context.Context, options *RestartOptions) error {
 
 // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
 // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
-// Replay rules are those of Start.
+// Replay rules are those of CreateMachine.
 func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptions) (*Machine, error) {
 	sourceID, sourceState, err := machineTarget("source", source)
 	if err != nil {
@@ -416,7 +416,7 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 		planValue = &checked
 	}
 	network, nat := attachment(planValue)
-	req := &wire.ForkRequest{
+	req := &wire.ForkMachineRequest{
 		RequestId: newRequestID(),
 		Source:    sourceID,
 		Name:      options.Name,
@@ -438,7 +438,7 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 	reply, err := replayed(ctx, func() (*wire.Machine, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 400000*time.Millisecond)
 		defer cancel()
-		reply, err := c.wire.Fork(callCtx, req)
+		reply, err := c.wire.ForkMachine(callCtx, req)
 		return reply, failure(ctx, "fork", err)
 	})
 	if err != nil {
@@ -453,7 +453,7 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 
 // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
 // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
-// Replay rules are those of Start.
+// Replay rules are those of CreateMachine.
 func (m *Machine) Fork(ctx context.Context, options *ForkOptions) (*Machine, error) {
 	return m.client.Fork(ctx, m, options)
 }
@@ -471,7 +471,7 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	if options == nil {
 		options = &SnapshotOptions{}
 	}
-	req := &wire.SnapshotRequest{
+	req := &wire.CreateSnapshotRequest{
 		RequestId: newRequestID(),
 		Source:    sourceID,
 		Name:      name,
@@ -486,7 +486,7 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	reply, err := replayed(ctx, func() (*wire.Snapshot, error) {
 		callCtx, cancel := context.WithTimeout(ctx, deadlineOf(300000, req.GetTimeoutMs(), 30000, false))
 		defer cancel()
-		reply, err := c.wire.Snapshot(callCtx, req)
+		reply, err := c.wire.CreateSnapshot(callCtx, req)
 		return reply, failure(ctx, "snapshot", err)
 	})
 	if err != nil {
@@ -510,13 +510,13 @@ func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snaps
 	if err := checkReference("name", "Snapshot", snapshotName, ""); err != nil {
 		return nil, err
 	}
-	req := &wire.SnapshotRef{
+	req := &wire.GetSnapshotRequest{
 		Name: snapshotName,
 		Id:   snapshotID,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.OpenSnapshot(callCtx, req)
+	reply, err := c.wire.GetSnapshot(callCtx, req)
 	if err := failure(ctx, "openSnapshot", err); err != nil {
 		return nil, err
 	}
@@ -532,13 +532,13 @@ func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Sna
 	if err := checkReference("snapshot", "Snapshot", snapshotName, ""); err != nil {
 		return nil, err
 	}
-	req := &wire.SnapshotRef{
+	req := &wire.DeleteSnapshotRequest{
 		Name: snapshotName,
 		Id:   snapshotID,
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.RemoveSnapshot(callCtx, req)
+	reply, err := c.wire.DeleteSnapshot(callCtx, req)
 	if err := failure(ctx, "removeSnapshot", err); err != nil {
 		return nil, err
 	}
@@ -557,7 +557,7 @@ func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *Res
 	if options == nil {
 		options = &RestoreOptions{}
 	}
-	req := &wire.RestoreRequest{
+	req := &wire.RestoreSnapshotRequest{
 		RequestId:      newRequestID(),
 		Snapshot:       snapshotName,
 		Name:           options.Name,
@@ -567,10 +567,10 @@ func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *Res
 	if _, err := c.gate(ctx, "restore", func(h *HostCapabilities) bool { return h.MemoryCheckpoint }, ""); err != nil {
 		return nil, err
 	}
-	reply, err := replayed(ctx, func() (*wire.RestoreResult, error) {
+	reply, err := replayed(ctx, func() (*wire.RestoreSnapshotResponse, error) {
 		callCtx, cancel := context.WithTimeout(ctx, deadlineOf(360000, req.GetStartTimeoutMs(), 30000, false))
 		defer cancel()
-		reply, err := c.wire.Restore(callCtx, req)
+		reply, err := c.wire.RestoreSnapshot(callCtx, req)
 		return reply, failure(ctx, "restore", err)
 	})
 	if err != nil {
@@ -618,7 +618,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	if err := checkReference("name", "Volume", volumeName, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"); err != nil {
 		return nil, err
 	}
-	req := &wire.VolumeRef{
+	req := &wire.GetVolumeRequest{
 		Name: volumeName,
 		Id:   volumeID,
 	}
@@ -627,7 +627,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.OpenVolume(callCtx, req)
+	reply, err := c.wire.GetVolume(callCtx, req)
 	if err := failure(ctx, "openVolume", err); err != nil {
 		return nil, err
 	}
@@ -643,7 +643,7 @@ func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, e
 	if err := checkReference("volume", "Volume", volumeName, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"); err != nil {
 		return nil, err
 	}
-	req := &wire.VolumeRef{
+	req := &wire.DeleteVolumeRequest{
 		Name: volumeName,
 		Id:   volumeID,
 	}
@@ -652,7 +652,7 @@ func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, e
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 60000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.RemoveVolume(callCtx, req)
+	reply, err := c.wire.DeleteVolume(callCtx, req)
 	if err := failure(ctx, "removeVolume", err); err != nil {
 		return nil, err
 	}
@@ -682,13 +682,13 @@ func (c *Client) LoadImage(ctx context.Context, path string, options *LoadImageO
 	if err != nil {
 		return nil, failure(ctx, "loadImage", err)
 	}
-	reply, err := upload(stream, func(send func(*wire.ImageChunk) error) error {
+	reply, err := upload(stream, func(send func(*wire.LoadImageRequest) error) error {
 		header := &wire.LoadHeader{Tag: options.Tag}
-		if err := send(&wire.ImageChunk{Part: &wire.ImageChunk_Header{Header: header}}); err != nil {
+		if err := send(&wire.LoadImageRequest{Part: &wire.LoadImageRequest_Header{Header: header}}); err != nil {
 			return err
 		}
 		return pumpReader(file, func(chunk []byte) error {
-			return send(&wire.ImageChunk{Part: &wire.ImageChunk_Data{Data: chunk}})
+			return send(&wire.LoadImageRequest{Part: &wire.LoadImageRequest_Data{Data: chunk}})
 		})
 	})
 	if err != nil {
@@ -716,7 +716,7 @@ func (c *Client) SaveImage(ctx context.Context, image ImageRef, path string) err
 	if imageHost != "" && imageHost != capabilities.HostID {
 		return &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
-	req := &wire.ImageRef{HostId: imageHost, Reference: imageReference}
+	req := &wire.SaveImageRequest{HostId: imageHost, Reference: imageReference}
 	callCtx, cancel := context.WithTimeout(ctx, 1800000*time.Millisecond)
 	defer cancel()
 	stream, err := c.wire.SaveImage(callCtx, req)
@@ -732,7 +732,7 @@ func (c *Client) SaveImage(ctx context.Context, image ImageRef, path string) err
 			if err != nil {
 				return err
 			}
-			data, ok := chunk.GetPart().(*wire.ImageChunk_Data)
+			data, ok := chunk.GetPart().(*wire.SaveImageResponse_Data)
 			if !ok {
 				return invalidReply("image archive")
 			}
@@ -773,7 +773,7 @@ func (c *Client) InspectImage(ctx context.Context, image ImageRef) (*ImageDetail
 	if err != nil {
 		return nil, err
 	}
-	req := &wire.ImageRef{
+	req := &wire.InspectImageRequest{
 		HostId:    imageHost,
 		Reference: imageReference,
 	}
@@ -829,7 +829,7 @@ func (c *Client) RemoveImage(ctx context.Context, image ImageRef) (*RemoveReport
 	if err != nil {
 		return nil, err
 	}
-	req := &wire.ImageRef{
+	req := &wire.RemoveImageRequest{
 		HostId:    imageHost,
 		Reference: imageReference,
 	}
@@ -897,15 +897,15 @@ func (c *Client) PruneImages(ctx context.Context) (*PruneReport, error) {
 }
 
 // Sends the build header, then the context entries and file data; the build runs on the host.
-func (c *Client) uploadBuild(ctx context.Context, header *wire.BuildHeader, fill func(send func(*wire.BuildChunk) error) error) (*BuiltImage, error) {
+func (c *Client) uploadBuild(ctx context.Context, header *wire.BuildHeader, fill func(send func(*wire.BuildImageRequest) error) error) (*BuiltImage, error) {
 	callCtx, cancel := context.WithTimeout(ctx, deadlineOf(3600000, header.GetTimeoutMs(), 120000, true))
 	defer cancel()
 	stream, err := c.wire.BuildImage(callCtx)
 	if err != nil {
 		return nil, failure(ctx, "buildImage", err)
 	}
-	reply, err := upload(stream, func(send func(*wire.BuildChunk) error) error {
-		if err := send(&wire.BuildChunk{Part: &wire.BuildChunk_Header{Header: header}}); err != nil {
+	reply, err := upload(stream, func(send func(*wire.BuildImageRequest) error) error {
+		if err := send(&wire.BuildImageRequest{Part: &wire.BuildImageRequest_Header{Header: header}}); err != nil {
 			return err
 		}
 		return fill(send)
@@ -934,7 +934,7 @@ func (c *Client) CommitMachine(ctx context.Context, machine MachineRef, tag stri
 	if err := checkText("tag", tag, "", ""); err != nil {
 		return nil, err
 	}
-	req := &wire.CommitRequest{
+	req := &wire.PublishMachineImageRequest{
 		MachineId: machineID,
 		Tag:       tag,
 	}
@@ -946,7 +946,7 @@ func (c *Client) CommitMachine(ctx context.Context, machine MachineRef, tag stri
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 600000*time.Millisecond)
 	defer cancel()
-	reply, err := c.wire.CommitMachine(callCtx, req)
+	reply, err := c.wire.PublishMachineImage(callCtx, req)
 	if err := failure(ctx, "commitMachine", err); err != nil {
 		return nil, err
 	}

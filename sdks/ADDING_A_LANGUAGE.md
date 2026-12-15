@@ -45,7 +45,7 @@ Write it by contract, not by translation:
 
 1. **Transport.** gRPC over a Unix socket (the host's default) and TCP; unary and streaming calls; cancellation through the language's own mechanism (Go: `context.Context`).
 2. **Error details.** Decode the `google.rpc.ErrorInfo` in `grpc-status-details-bin` into the reason, its metadata and, through the generated table, the SDK error kind. An unknown reason, an old host without details, or undecodable bytes falls back to the kind of the gRPC code and never throws. Expose the reason, not only the kind, so conformance can check it exactly.
-3. **Owner stream.** Open `Machines.Own(machine)` when a handle is created and keep it open until destroy or close, including while the machine is stopped; cancelling it releases the machine to the host's grace period. No timers.
+3. **Owner stream.** Open `MachinesService.OwnMachine(machine)` when a handle is created and keep it open until destroy or close, including while the machine is stopped; cancelling it releases the machine to the host's grace period. No timers.
 4. **Observation policy.** The newest network observation wins; a stopped machine's address is cleared.
 5. **Build contexts.** Walk the local directory in byte order without following links, skip special files, stream entries and data; the host applies ignore patterns and path rules.
 6. **Host launch.** Start `nestlet-host` from `NESTLET_HOST_BIN` with its config, wait for the socket, check the private directory (`0700`), the config (`0600`) and the socket (`0600`) belong to the current user, and stop it with a signal, killing the process group after a bound.

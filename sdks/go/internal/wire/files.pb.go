@@ -22,8 +22,8 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Reads one file from the guest of a running machine; the host answers with a stream of FileChunk.
-type ReadFileRequest struct {
+// Reads one file from the guest of a running machine; the host answers with a stream of DownloadMachineFileResponse.
+type DownloadMachineFileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the machine to read from.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -36,20 +36,20 @@ type ReadFileRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ReadFileRequest) Reset() {
-	*x = ReadFileRequest{}
+func (x *DownloadMachineFileRequest) Reset() {
+	*x = DownloadMachineFileRequest{}
 	mi := &file_files_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ReadFileRequest) String() string {
+func (x *DownloadMachineFileRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ReadFileRequest) ProtoMessage() {}
+func (*DownloadMachineFileRequest) ProtoMessage() {}
 
-func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
+func (x *DownloadMachineFileRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_files_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -61,26 +61,26 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
-func (*ReadFileRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use DownloadMachineFileRequest.ProtoReflect.Descriptor instead.
+func (*DownloadMachineFileRequest) Descriptor() ([]byte, []int) {
 	return file_files_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *ReadFileRequest) GetMachineId() string {
+func (x *DownloadMachineFileRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
 	return ""
 }
 
-func (x *ReadFileRequest) GetPath() string {
+func (x *DownloadMachineFileRequest) GetPath() string {
 	if x != nil {
 		return x.Path
 	}
 	return ""
 }
 
-func (x *ReadFileRequest) GetMaxBytes() uint64 {
+func (x *DownloadMachineFileRequest) GetMaxBytes() uint64 {
 	if x != nil {
 		return x.MaxBytes
 	}
@@ -88,7 +88,7 @@ func (x *ReadFileRequest) GetMaxBytes() uint64 {
 }
 
 // A part of a file's contents, in file order.
-type FileChunk struct {
+type DownloadMachineFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// File bytes; the parts of a stream concatenate to the file.
 	Data          []byte `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
@@ -96,20 +96,20 @@ type FileChunk struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *FileChunk) Reset() {
-	*x = FileChunk{}
+func (x *DownloadMachineFileResponse) Reset() {
+	*x = DownloadMachineFileResponse{}
 	mi := &file_files_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *FileChunk) String() string {
+func (x *DownloadMachineFileResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*FileChunk) ProtoMessage() {}
+func (*DownloadMachineFileResponse) ProtoMessage() {}
 
-func (x *FileChunk) ProtoReflect() protoreflect.Message {
+func (x *DownloadMachineFileResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_files_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -121,12 +121,12 @@ func (x *FileChunk) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use FileChunk.ProtoReflect.Descriptor instead.
-func (*FileChunk) Descriptor() ([]byte, []int) {
+// Deprecated: Use DownloadMachineFileResponse.ProtoReflect.Descriptor instead.
+func (*DownloadMachineFileResponse) Descriptor() ([]byte, []int) {
 	return file_files_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *FileChunk) GetData() []byte {
+func (x *DownloadMachineFileResponse) GetData() []byte {
 	if x != nil {
 		return x.Data
 	}
@@ -138,7 +138,7 @@ type WriteFileHeader struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the machine to write to.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	// Absolute path in the guest, as in ReadFileRequest.path. An existing file is replaced.
+	// Absolute path in the guest, as in DownloadMachineFileRequest.path. An existing file is replaced.
 	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
 	// Permission bits; zero means 0644.
 	Mode          uint32 `protobuf:"varint,3,opt,name=mode,proto3" json:"mode,omitempty"`
@@ -198,31 +198,31 @@ func (x *WriteFileHeader) GetMode() uint32 {
 }
 
 // One message of a file write stream: the header first, then data parts in file order.
-type WriteFileChunk struct {
+type UploadMachineFileRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Part:
 	//
-	//	*WriteFileChunk_Header
-	//	*WriteFileChunk_Data
-	Part          isWriteFileChunk_Part `protobuf_oneof:"part"`
+	//	*UploadMachineFileRequest_Header
+	//	*UploadMachineFileRequest_Data
+	Part          isUploadMachineFileRequest_Part `protobuf_oneof:"part"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *WriteFileChunk) Reset() {
-	*x = WriteFileChunk{}
+func (x *UploadMachineFileRequest) Reset() {
+	*x = UploadMachineFileRequest{}
 	mi := &file_files_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *WriteFileChunk) String() string {
+func (x *UploadMachineFileRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*WriteFileChunk) ProtoMessage() {}
+func (*UploadMachineFileRequest) ProtoMessage() {}
 
-func (x *WriteFileChunk) ProtoReflect() protoreflect.Message {
+func (x *UploadMachineFileRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_files_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -234,56 +234,56 @@ func (x *WriteFileChunk) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use WriteFileChunk.ProtoReflect.Descriptor instead.
-func (*WriteFileChunk) Descriptor() ([]byte, []int) {
+// Deprecated: Use UploadMachineFileRequest.ProtoReflect.Descriptor instead.
+func (*UploadMachineFileRequest) Descriptor() ([]byte, []int) {
 	return file_files_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *WriteFileChunk) GetPart() isWriteFileChunk_Part {
+func (x *UploadMachineFileRequest) GetPart() isUploadMachineFileRequest_Part {
 	if x != nil {
 		return x.Part
 	}
 	return nil
 }
 
-func (x *WriteFileChunk) GetHeader() *WriteFileHeader {
+func (x *UploadMachineFileRequest) GetHeader() *WriteFileHeader {
 	if x != nil {
-		if x, ok := x.Part.(*WriteFileChunk_Header); ok {
+		if x, ok := x.Part.(*UploadMachineFileRequest_Header); ok {
 			return x.Header
 		}
 	}
 	return nil
 }
 
-func (x *WriteFileChunk) GetData() []byte {
+func (x *UploadMachineFileRequest) GetData() []byte {
 	if x != nil {
-		if x, ok := x.Part.(*WriteFileChunk_Data); ok {
+		if x, ok := x.Part.(*UploadMachineFileRequest_Data); ok {
 			return x.Data
 		}
 	}
 	return nil
 }
 
-type isWriteFileChunk_Part interface {
-	isWriteFileChunk_Part()
+type isUploadMachineFileRequest_Part interface {
+	isUploadMachineFileRequest_Part()
 }
 
-type WriteFileChunk_Header struct {
+type UploadMachineFileRequest_Header struct {
 	// Must be the first message of the stream and appear only there.
 	Header *WriteFileHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
-type WriteFileChunk_Data struct {
+type UploadMachineFileRequest_Data struct {
 	// File bytes; the host concatenates the data parts in order.
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
-func (*WriteFileChunk_Header) isWriteFileChunk_Part() {}
+func (*UploadMachineFileRequest_Header) isUploadMachineFileRequest_Part() {}
 
-func (*WriteFileChunk_Data) isWriteFileChunk_Part() {}
+func (*UploadMachineFileRequest_Data) isUploadMachineFileRequest_Part() {}
 
 // What a file write stored.
-type WriteFileResult struct {
+type UploadMachineFileResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Number of bytes stored.
 	SizeBytes     uint64 `protobuf:"varint,1,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
@@ -291,20 +291,20 @@ type WriteFileResult struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *WriteFileResult) Reset() {
-	*x = WriteFileResult{}
+func (x *UploadMachineFileResponse) Reset() {
+	*x = UploadMachineFileResponse{}
 	mi := &file_files_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *WriteFileResult) String() string {
+func (x *UploadMachineFileResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*WriteFileResult) ProtoMessage() {}
+func (*UploadMachineFileResponse) ProtoMessage() {}
 
-func (x *WriteFileResult) ProtoReflect() protoreflect.Message {
+func (x *UploadMachineFileResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_files_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -316,12 +316,12 @@ func (x *WriteFileResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use WriteFileResult.ProtoReflect.Descriptor instead.
-func (*WriteFileResult) Descriptor() ([]byte, []int) {
+// Deprecated: Use UploadMachineFileResponse.ProtoReflect.Descriptor instead.
+func (*UploadMachineFileResponse) Descriptor() ([]byte, []int) {
 	return file_files_proto_rawDescGZIP(), []int{4}
 }
 
-func (x *WriteFileResult) GetSizeBytes() uint64 {
+func (x *UploadMachineFileResponse) GetSizeBytes() uint64 {
 	if x != nil {
 		return x.SizeBytes
 	}
@@ -332,24 +332,24 @@ var File_files_proto protoreflect.FileDescriptor
 
 const file_files_proto_rawDesc = "" +
 	"\n" +
-	"\vfiles.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xd6\x01\n" +
-	"\x0fReadFileRequest\x12[\n" +
+	"\vfiles.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xe1\x01\n" +
+	"\x1aDownloadMachineFileRequest\x12[\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\x12\x1c\n" +
 	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12H\n" +
-	"\tmax_bytes\x18\x03 \x01(\x04B+\xa2\xb5\x18'\x12\fhost default\x1a\x05bytesR\x10options.maxBytesR\bmaxBytes\"\x1f\n" +
-	"\tFileChunk\x12\x12\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04B+\xa2\xb5\x18'\x12\fhost default\x1a\x05bytesR\x10options.maxBytesR\bmaxBytes\"1\n" +
+	"\x1bDownloadMachineFileResponse\x12\x12\n" +
 	"\x04data\x18\x01 \x01(\fR\x04data\"\xba\x01\n" +
 	"\x0fWriteFileHeader\x12[\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\x12\x1c\n" +
 	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12,\n" +
-	"\x04mode\x18\x03 \x01(\rB\x18\xa2\xb5\x18\x14\x12\x040644R\foptions.modeR\x04mode\"\x83\x02\n" +
-	"\x0eWriteFileChunk\x12\x88\x01\n" +
+	"\x04mode\x18\x03 \x01(\rB\x18\xa2\xb5\x18\x14\x12\x040644R\foptions.modeR\x04mode\"\x8d\x02\n" +
+	"\x18UploadMachineFileRequest\x12\x88\x01\n" +
 	"\x06header\x18\x01 \x01(\v2$.nestlet.machines.v1.WriteFileHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12^\n" +
 	"\x04data\x18\x02 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +
-	"\x04part\"U\n" +
-	"\x0fWriteFileResult\x12+\n" +
+	"\x04part\"_\n" +
+	"\x19UploadMachineFileResponse\x12+\n" +
 	"\n" +
 	"size_bytes\x18\x01 \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\tsizeBytes:\x15\xaa\xb5\x18\x11\n" +
 	"\x0fFileWriteResultb\x06proto3"
@@ -368,14 +368,14 @@ func file_files_proto_rawDescGZIP() []byte {
 
 var file_files_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_files_proto_goTypes = []any{
-	(*ReadFileRequest)(nil), // 0: nestlet.machines.v1.ReadFileRequest
-	(*FileChunk)(nil),       // 1: nestlet.machines.v1.FileChunk
-	(*WriteFileHeader)(nil), // 2: nestlet.machines.v1.WriteFileHeader
-	(*WriteFileChunk)(nil),  // 3: nestlet.machines.v1.WriteFileChunk
-	(*WriteFileResult)(nil), // 4: nestlet.machines.v1.WriteFileResult
+	(*DownloadMachineFileRequest)(nil),  // 0: nestlet.machines.v1.DownloadMachineFileRequest
+	(*DownloadMachineFileResponse)(nil), // 1: nestlet.machines.v1.DownloadMachineFileResponse
+	(*WriteFileHeader)(nil),             // 2: nestlet.machines.v1.WriteFileHeader
+	(*UploadMachineFileRequest)(nil),    // 3: nestlet.machines.v1.UploadMachineFileRequest
+	(*UploadMachineFileResponse)(nil),   // 4: nestlet.machines.v1.UploadMachineFileResponse
 }
 var file_files_proto_depIdxs = []int32{
-	2, // 0: nestlet.machines.v1.WriteFileChunk.header:type_name -> nestlet.machines.v1.WriteFileHeader
+	2, // 0: nestlet.machines.v1.UploadMachineFileRequest.header:type_name -> nestlet.machines.v1.WriteFileHeader
 	1, // [1:1] is the sub-list for method output_type
 	1, // [1:1] is the sub-list for method input_type
 	1, // [1:1] is the sub-list for extension type_name
@@ -389,8 +389,8 @@ func file_files_proto_init() {
 		return
 	}
 	file_files_proto_msgTypes[3].OneofWrappers = []any{
-		(*WriteFileChunk_Header)(nil),
-		(*WriteFileChunk_Data)(nil),
+		(*UploadMachineFileRequest_Header)(nil),
+		(*UploadMachineFileRequest_Data)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

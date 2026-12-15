@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	nestlet "github.com/Luqueee/nestlet/sdks/go"
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 // Values are nil, bool, float64, string, []byte, []any and map[string]any: the JSON of a scenario

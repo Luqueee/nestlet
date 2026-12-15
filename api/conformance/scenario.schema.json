@@ -46,7 +46,7 @@
           "$ref": "#/definitions/verifies"
         },
         "requires": {
-          "description": "Capabilities (NegotiateResponse field names) the host must report; a scenario whose host lacks one is skipped naming it.",
+          "description": "Capabilities (NegotiateCapabilitiesResponse field names) the host must report; a scenario whose host lacks one is skipped naming it.",
           "type": "array",
           "uniqueItems": true,
           "items": {

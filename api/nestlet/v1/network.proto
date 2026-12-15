@@ -63,10 +63,10 @@ message BridgeNetwork {
     input_type: "NetworkInput"
     shorthand: "dhcp"
   };
-  // One of the bridges Negotiate reports. Empty selects Negotiate.default_bridge; with no
+  // One of the bridges NegotiateCapabilities reports. Empty selects NegotiateCapabilities.default_bridge; with no
   // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
   string bridge = 1 [(nestlet.field) = {
-    default_value: "Negotiate.default_bridge"
+    default_value: "NegotiateCapabilities.default_bridge"
     validate: {
       pattern: "[A-Za-z0-9_.-]{1,15}"
       reason: "bridge must be 1 to 15 characters of [A-Za-z0-9_.-]"
@@ -96,7 +96,7 @@ message StaticIpv4 {
   repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 format: "ipv4" distinct: true } }];
 }
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
-// never a fallback and is only offered when Negotiate.nat_network is true.
+// never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
 message NatNetwork {
   option (nestlet.plan) = {
     factory: "Network"

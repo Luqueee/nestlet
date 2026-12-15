@@ -41,7 +41,7 @@ Output lives in each SDK's `src/generated/`; `nestlet-codegen --check` fails whe
 `google.rpc.ErrorInfo` with `reason` from a closed enum in the description and `metadata` for details. The host builds them in one place. SDKs map reason to kind from generated tables; the regular expressions in `machine/errors.ts` disappear.
 
 ### Leases tied to a stream
-A bidirectional `Own(machine)` stream keeps the machine alive; heartbeats are the stream's own HTTP/2 keepalive, with the host bound from `Negotiate`. Alternative: keep renewal RPCs and generate the timer. Rejected: the timer is per-language runtime code (cancellation, clock, drift) that a stream removes.
+A bidirectional `OwnMachine(machine)` stream keeps the machine alive; heartbeats are the stream's own HTTP/2 keepalive, with the host bound from `NegotiateCapabilities`. Alternative: keep renewal RPCs and generate the timer. Rejected: the timer is per-language runtime code (cancellation, clock, drift) that a stream removes.
 
 ### Build plans in the host
 The plan is a message; the host renders and runs it (it already owns the isolated build VM and the Dockerfile-text path). The SDK only enumerates local files and streams them. Alternative: FFI core for context packaging. Rejected for packaging cost per platform and language.

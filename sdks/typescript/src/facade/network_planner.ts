@@ -67,7 +67,7 @@ export const Network = {
   },
   /**
    * Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
-   * never a fallback and is only offered when Negotiate.nat_network is true.
+   * never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
    */
   nat: (): NetworkPlan => Object.freeze({ kind: "network-plan", mode: "nat" }),
 };

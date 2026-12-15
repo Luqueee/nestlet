@@ -11,9 +11,9 @@ import { validate } from '../../dist/host/config.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
 import {
   FailureKind,
-  WorkspaceRefSchema,
+  GetWorkspaceRequestSchema,
   WorkspaceState,
-  WorkspaceStatusSchema,
+  WorkspaceSchema,
 } from '../../dist/generated/workspaces_pb.js';
 
 await test('writes the explicit backend and rejects missing or unknown kinds', async () => {
@@ -181,24 +181,24 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
   );
 });
 
-/** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
 const inspect = {
-  path: '/nestlet.host.v1.Workspaces/Inspect',
+  path: '/nestlet.host.v1.WorkspacesService/GetWorkspace',
   requestStream: false,
   responseStream: false,
-  requestSerialize: (value) => Buffer.from(toBinary(WorkspaceRefSchema, value)),
-  requestDeserialize: (value) => fromBinary(WorkspaceRefSchema, value),
-  responseSerialize: (value) => Buffer.from(toBinary(WorkspaceStatusSchema, value)),
-  responseDeserialize: (value) => fromBinary(WorkspaceStatusSchema, value),
+  requestSerialize: (value) => Buffer.from(toBinary(GetWorkspaceRequestSchema, value)),
+  requestDeserialize: (value) => fromBinary(GetWorkspaceRequestSchema, value),
+  responseSerialize: (value) => Buffer.from(toBinary(WorkspaceSchema, value)),
+  responseDeserialize: (value) => fromBinary(WorkspaceSchema, value),
 };
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').WorkspaceRef, import('../../dist/generated/workspaces_pb.js').WorkspaceStatus>} */
+/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
 const inspectWorkspace = (call, callback) => {
   if (call.request.workspaceId === 'error')
     callback({ code: status.UNAVAILABLE, message: 'secret host detail' });
   else
     callback(
       null,
-      create(WorkspaceStatusSchema, {
+      create(WorkspaceSchema, {
         workspaceId: call.request.workspaceId,
         state: WorkspaceState.RUNNING,
         endpoint: { host: '127.0.0.1', port: 4321 },

@@ -361,7 +361,8 @@ pub(super) fn build(
     let body = vec![
         "const nameValue = optionalText(\"name\", name, undefined, \"must be a non-empty string when given\");".to_owned(),
         format!(
-            "const send = (request: object) =>\n        replayed(\"start\", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Machines.method.start, request, t.signal, {deadline_ms}))));"
+            "const send = (request: object) =>\n        replayed(\"start\", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Machines.method.{rpc}, request, t.signal, {deadline_ms}))));",
+            rpc = lower_first(method.name())
         ),
         format!(
             "const make = (spec: StartSpec): {name} => {{\n      const next = (change: Partial<StartSpec>) => make({{ ...spec, ...change }});\n      return {{\n    {} \n    {start}\n      }};\n    }};",

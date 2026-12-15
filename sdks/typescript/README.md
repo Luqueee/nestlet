@@ -1,6 +1,6 @@
 # `@nestlet/client`
 
-TypeScript client for Nestlet's `nestlet.host.v1.Workspaces` on a local Unix socket. It owns workspace lease renewal and release; callers own application-level readiness. Importing the package or creating a client does not start a host. This package is experimental.
+TypeScript client for Nestlet's `nestlet.host.v1.WorkspacesService` on a local Unix socket. It owns workspace lease renewal and release; callers own application-level readiness. Importing the package or creating a client does not start a host. This package is experimental.
 
 ## Build and pack locally
 
@@ -113,7 +113,7 @@ What this does not promise: a confirmed address does not mean a service on the m
 
 ### Leases
 
-A machine lives while its owner holds a stream open to the host (`Machines.Own`). The SDK opens it for every machine it returns, keeps it open while the machine is stopped and cancels it when the machine is destroyed or the client closes; there is no timer. When the stream ends (the process exited or was killed, or the connection went silent beyond the host's HTTP/2 keepalive) the host reclaims (destroys) the machine, running or stopped, within `machineLeaseMs` from `negotiate()`, the most it outlives its owner. A new machine has the same bound to get its first owner. A machine the host reclaimed has `state` `'destroyed'` and later calls reject with `MachineError`. A stopped machine retains its disk only while it is owned. The stream is not reopened if its connection drops: a machine whose owner lost its connection is reclaimed.
+A machine lives while its owner holds a stream open to the host (`MachinesService.OwnMachine`). The SDK opens it for every machine it returns, keeps it open while the machine is stopped and cancels it when the machine is destroyed or the client closes; there is no timer. When the stream ends (the process exited or was killed, or the connection went silent beyond the host's HTTP/2 keepalive) the host reclaims (destroys) the machine, running or stopped, within `machineLeaseMs` from `negotiate()`, the most it outlives its owner. A new machine has the same bound to get its first owner. A machine the host reclaimed has `state` `'destroyed'` and later calls reject with `MachineError`. A stopped machine retains its disk only while it is owned. The stream is not reopened if its connection drops: a machine whose owner lost its connection is reclaimed.
 
 ### Restart
 

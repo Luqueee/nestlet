@@ -23,7 +23,7 @@ const (
 )
 
 // Selects one system disk generation in the host's store.
-type DiskRef struct {
+type GetDiskRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the generation to resolve.
 	DiskId        string `protobuf:"bytes,1,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
@@ -31,20 +31,20 @@ type DiskRef struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *DiskRef) Reset() {
-	*x = DiskRef{}
+func (x *GetDiskRequest) Reset() {
+	*x = GetDiskRequest{}
 	mi := &file_system_disk_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *DiskRef) String() string {
+func (x *GetDiskRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*DiskRef) ProtoMessage() {}
+func (*GetDiskRequest) ProtoMessage() {}
 
-func (x *DiskRef) ProtoReflect() protoreflect.Message {
+func (x *GetDiskRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_system_disk_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -56,12 +56,12 @@ func (x *DiskRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DiskRef.ProtoReflect.Descriptor instead.
-func (*DiskRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetDiskRequest.ProtoReflect.Descriptor instead.
+func (*GetDiskRequest) Descriptor() ([]byte, []int) {
 	return file_system_disk_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *DiskRef) GetDiskId() string {
+func (x *GetDiskRequest) GetDiskId() string {
 	if x != nil {
 		return x.DiskId
 	}
@@ -133,7 +133,7 @@ func (x *Disk) GetDigest() string {
 }
 
 // Powers a machine off and publishes its disk as a new system disk generation.
-type SealRequest struct {
+type SealMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the machine to seal.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -148,20 +148,20 @@ type SealRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SealRequest) Reset() {
-	*x = SealRequest{}
+func (x *SealMachineRequest) Reset() {
+	*x = SealMachineRequest{}
 	mi := &file_system_disk_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SealRequest) String() string {
+func (x *SealMachineRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SealRequest) ProtoMessage() {}
+func (*SealMachineRequest) ProtoMessage() {}
 
-func (x *SealRequest) ProtoReflect() protoreflect.Message {
+func (x *SealMachineRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_system_disk_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -173,33 +173,33 @@ func (x *SealRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SealRequest.ProtoReflect.Descriptor instead.
-func (*SealRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use SealMachineRequest.ProtoReflect.Descriptor instead.
+func (*SealMachineRequest) Descriptor() ([]byte, []int) {
 	return file_system_disk_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *SealRequest) GetMachineId() string {
+func (x *SealMachineRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
 	return ""
 }
 
-func (x *SealRequest) GetDiskId() string {
+func (x *SealMachineRequest) GetDiskId() string {
 	if x != nil {
 		return x.DiskId
 	}
 	return ""
 }
 
-func (x *SealRequest) GetTimeoutMs() uint32 {
+func (x *SealMachineRequest) GetTimeoutMs() uint32 {
 	if x != nil {
 		return x.TimeoutMs
 	}
 	return 0
 }
 
-func (x *SealRequest) GetRequestId() string {
+func (x *SealMachineRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
@@ -210,16 +210,16 @@ var File_system_disk_proto protoreflect.FileDescriptor
 
 const file_system_disk_proto_rawDesc = "" +
 	"\n" +
-	"\x11system_disk.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"0\n" +
-	"\aDiskRef\x12%\n" +
+	"\x11system_disk.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"7\n" +
+	"\x0eGetDiskRequest\x12%\n" +
 	"\adisk_id\x18\x01 \x01(\tB\f\xa2\xb5\x18\b*\x02 \x01R\x02idR\x06diskId\"\xa0\x01\n" +
 	"\x04Disk\x12%\n" +
 	"\adisk_id\x18\x01 \x01(\tB\f\xa2\xb5\x18\b*\x02 \x01:\x02idR\x06diskId\x12#\n" +
 	"\tparent_id\x18\x02 \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\bparentId\x12 \n" +
 	"\x06digest\x18\x03 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x06digest:*\xaa\xb5\x18&\n" +
 	"\n" +
-	"SystemDisk\x12\vsystem disk\x1a\vsystem-disk\"\xcf\x02\n" +
-	"\vSealRequest\x12_\n" +
+	"SystemDisk\x12\vsystem disk\x1a\vsystem-disk\"\xd6\x02\n" +
+	"\x12SealMachineRequest\x12_\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\x12)\n" +
 	"\adisk_id\x18\x02 \x01(\tB\x10\xa2\xb5\x18\f*\x02 \x01R\x06diskIdR\x06diskId\x12?\n" +
@@ -242,9 +242,9 @@ func file_system_disk_proto_rawDescGZIP() []byte {
 
 var file_system_disk_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_system_disk_proto_goTypes = []any{
-	(*DiskRef)(nil),     // 0: nestlet.machines.v1.DiskRef
-	(*Disk)(nil),        // 1: nestlet.machines.v1.Disk
-	(*SealRequest)(nil), // 2: nestlet.machines.v1.SealRequest
+	(*GetDiskRequest)(nil),     // 0: nestlet.machines.v1.GetDiskRequest
+	(*Disk)(nil),               // 1: nestlet.machines.v1.Disk
+	(*SealMachineRequest)(nil), // 2: nestlet.machines.v1.SealMachineRequest
 }
 var file_system_disk_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type

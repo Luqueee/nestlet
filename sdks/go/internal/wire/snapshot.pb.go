@@ -23,11 +23,11 @@ const (
 )
 
 // Captures a running machine's disk and memory as a named snapshot.
-type SnapshotRequest struct {
+type CreateSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// Machine ID or name of a RUNNING machine, resolved as in Fork.
+	// Machine ID or name of a RUNNING machine, resolved as in ForkMachine.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
 	// Required, unique among live snapshots: ALREADY_EXISTS otherwise.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
@@ -37,20 +37,20 @@ type SnapshotRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SnapshotRequest) Reset() {
-	*x = SnapshotRequest{}
+func (x *CreateSnapshotRequest) Reset() {
+	*x = CreateSnapshotRequest{}
 	mi := &file_snapshot_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SnapshotRequest) String() string {
+func (x *CreateSnapshotRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SnapshotRequest) ProtoMessage() {}
+func (*CreateSnapshotRequest) ProtoMessage() {}
 
-func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
+func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_snapshot_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -62,41 +62,41 @@ func (x *SnapshotRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SnapshotRequest.ProtoReflect.Descriptor instead.
-func (*SnapshotRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CreateSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*CreateSnapshotRequest) Descriptor() ([]byte, []int) {
 	return file_snapshot_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *SnapshotRequest) GetRequestId() string {
+func (x *CreateSnapshotRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-func (x *SnapshotRequest) GetSource() string {
+func (x *CreateSnapshotRequest) GetSource() string {
 	if x != nil {
 		return x.Source
 	}
 	return ""
 }
 
-func (x *SnapshotRequest) GetName() string {
+func (x *CreateSnapshotRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *SnapshotRequest) GetTimeoutMs() uint32 {
+func (x *CreateSnapshotRequest) GetTimeoutMs() uint32 {
 	if x != nil {
 		return x.TimeoutMs
 	}
 	return 0
 }
 
-// Selects a snapshot by name, optionally pinned to the id the host issued for it.
-type SnapshotRef struct {
+// Selects the snapshot GetSnapshot resolves by name, optionally pinned to the id the host issued for it.
+type GetSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Snapshot name, as given when it was taken.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
@@ -106,20 +106,20 @@ type SnapshotRef struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *SnapshotRef) Reset() {
-	*x = SnapshotRef{}
+func (x *GetSnapshotRequest) Reset() {
+	*x = GetSnapshotRequest{}
 	mi := &file_snapshot_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SnapshotRef) String() string {
+func (x *GetSnapshotRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SnapshotRef) ProtoMessage() {}
+func (*GetSnapshotRequest) ProtoMessage() {}
 
-func (x *SnapshotRef) ProtoReflect() protoreflect.Message {
+func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_snapshot_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -131,19 +131,74 @@ func (x *SnapshotRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use SnapshotRef.ProtoReflect.Descriptor instead.
-func (*SnapshotRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*GetSnapshotRequest) Descriptor() ([]byte, []int) {
 	return file_snapshot_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *SnapshotRef) GetName() string {
+func (x *GetSnapshotRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *SnapshotRef) GetId() string {
+func (x *GetSnapshotRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// Selects the snapshot DeleteSnapshot deletes by name, optionally pinned to the id the host issued for it.
+type DeleteSnapshotRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Snapshot name, as given when it was taken.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Optional. When set, the snapshot named `name` must be the one this id was issued for.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteSnapshotRequest) Reset() {
+	*x = DeleteSnapshotRequest{}
+	mi := &file_snapshot_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteSnapshotRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteSnapshotRequest) ProtoMessage() {}
+
+func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_snapshot_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_snapshot_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *DeleteSnapshotRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *DeleteSnapshotRequest) GetId() string {
 	if x != nil {
 		return x.Id
 	}
@@ -163,7 +218,7 @@ type Fact struct {
 
 func (x *Fact) Reset() {
 	*x = Fact{}
-	mi := &file_snapshot_proto_msgTypes[2]
+	mi := &file_snapshot_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -175,7 +230,7 @@ func (x *Fact) String() string {
 func (*Fact) ProtoMessage() {}
 
 func (x *Fact) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[2]
+	mi := &file_snapshot_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -188,7 +243,7 @@ func (x *Fact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fact.ProtoReflect.Descriptor instead.
 func (*Fact) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{2}
+	return file_snapshot_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Fact) GetProperty() string {
@@ -232,7 +287,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_snapshot_proto_msgTypes[3]
+	mi := &file_snapshot_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -244,7 +299,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[3]
+	mi := &file_snapshot_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -257,7 +312,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{3}
+	return file_snapshot_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Snapshot) GetName() string {
@@ -324,37 +379,37 @@ func (x *Snapshot) GetId() string {
 }
 
 // Boots a new machine from a snapshot's disk and memory.
-type RestoreRequest struct {
+type RestoreSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// Name of the snapshot to restore, in the format of SnapshotRef.name.
+	// Name of the snapshot to restore, in the format of CreateSnapshotRequest.name.
 	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	// Optional name of the new machine; unique among live machines.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
 	// Bounds the boot of the restored machine; absent selects the host default.
 	StartTimeoutMs uint32 `protobuf:"varint,4,opt,name=start_timeout_ms,json=startTimeoutMs,proto3" json:"start_timeout_ms,omitempty"`
-	// Optional, as SnapshotRef.id.
+	// Optional, as GetSnapshotRequest.id.
 	SnapshotId    string `protobuf:"bytes,5,opt,name=snapshot_id,json=snapshotId,proto3" json:"snapshot_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RestoreRequest) Reset() {
-	*x = RestoreRequest{}
-	mi := &file_snapshot_proto_msgTypes[4]
+func (x *RestoreSnapshotRequest) Reset() {
+	*x = RestoreSnapshotRequest{}
+	mi := &file_snapshot_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RestoreRequest) String() string {
+func (x *RestoreSnapshotRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RestoreRequest) ProtoMessage() {}
+func (*RestoreSnapshotRequest) ProtoMessage() {}
 
-func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[4]
+func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_snapshot_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -365,40 +420,40 @@ func (x *RestoreRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RestoreRequest.ProtoReflect.Descriptor instead.
-func (*RestoreRequest) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{4}
+// Deprecated: Use RestoreSnapshotRequest.ProtoReflect.Descriptor instead.
+func (*RestoreSnapshotRequest) Descriptor() ([]byte, []int) {
+	return file_snapshot_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *RestoreRequest) GetRequestId() string {
+func (x *RestoreSnapshotRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-func (x *RestoreRequest) GetSnapshot() string {
+func (x *RestoreSnapshotRequest) GetSnapshot() string {
 	if x != nil {
 		return x.Snapshot
 	}
 	return ""
 }
 
-func (x *RestoreRequest) GetName() string {
+func (x *RestoreSnapshotRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *RestoreRequest) GetStartTimeoutMs() uint32 {
+func (x *RestoreSnapshotRequest) GetStartTimeoutMs() uint32 {
 	if x != nil {
 		return x.StartTimeoutMs
 	}
 	return 0
 }
 
-func (x *RestoreRequest) GetSnapshotId() string {
+func (x *RestoreSnapshotRequest) GetSnapshotId() string {
 	if x != nil {
 		return x.SnapshotId
 	}
@@ -406,7 +461,7 @@ func (x *RestoreRequest) GetSnapshotId() string {
 }
 
 // A machine restored from a snapshot and what it still shares with its source.
-type RestoreResult struct {
+type RestoreSnapshotResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The restored machine.
 	Machine *Machine `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
@@ -420,21 +475,21 @@ type RestoreResult struct {
 	sizeCache      protoimpl.SizeCache
 }
 
-func (x *RestoreResult) Reset() {
-	*x = RestoreResult{}
-	mi := &file_snapshot_proto_msgTypes[5]
+func (x *RestoreSnapshotResponse) Reset() {
+	*x = RestoreSnapshotResponse{}
+	mi := &file_snapshot_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RestoreResult) String() string {
+func (x *RestoreSnapshotResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RestoreResult) ProtoMessage() {}
+func (*RestoreSnapshotResponse) ProtoMessage() {}
 
-func (x *RestoreResult) ProtoReflect() protoreflect.Message {
-	mi := &file_snapshot_proto_msgTypes[5]
+func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_snapshot_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -445,26 +500,26 @@ func (x *RestoreResult) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RestoreResult.ProtoReflect.Descriptor instead.
-func (*RestoreResult) Descriptor() ([]byte, []int) {
-	return file_snapshot_proto_rawDescGZIP(), []int{5}
+// Deprecated: Use RestoreSnapshotResponse.ProtoReflect.Descriptor instead.
+func (*RestoreSnapshotResponse) Descriptor() ([]byte, []int) {
+	return file_snapshot_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *RestoreResult) GetMachine() *Machine {
+func (x *RestoreSnapshotResponse) GetMachine() *Machine {
 	if x != nil {
 		return x.Machine
 	}
 	return nil
 }
 
-func (x *RestoreResult) GetClockRefreshed() bool {
+func (x *RestoreSnapshotResponse) GetClockRefreshed() bool {
 	if x != nil {
 		return x.ClockRefreshed
 	}
 	return false
 }
 
-func (x *RestoreResult) GetSharedIdentity() []string {
+func (x *RestoreSnapshotResponse) GetSharedIdentity() []string {
 	if x != nil {
 		return x.SharedIdentity
 	}
@@ -475,16 +530,19 @@ var File_snapshot_proto protoreflect.FileDescriptor
 
 const file_snapshot_proto_rawDesc = "" +
 	"\n" +
-	"\x0esnapshot.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\rmachine.proto\"\xdc\x02\n" +
-	"\x0fSnapshotRequest\x12s\n" +
+	"\x0esnapshot.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\rmachine.proto\"\xe2\x02\n" +
+	"\x15CreateSnapshotRequest\x12s\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\x12\\\n" +
 	"\x06source\x18\x02 \x01(\tBD\xa2\xb5\x18@26bound by the machine handle the operation is called onR\x06sourceR\x06source\x12\"\n" +
 	"\x04name\x18\x03 \x01(\tB\x0e\xa2\xb5\x18\n" +
 	"*\x02 \x01R\x04nameR\x04name\x12R\n" +
 	"\n" +
-	"timeout_ms\x18\x04 \x01(\rB3\xa2\xb5\x18/\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x11options.timeoutMsR\ttimeoutMs\"\x8d\x01\n" +
-	"\vSnapshotRef\x12+\n" +
+	"timeout_ms\x18\x04 \x01(\rB3\xa2\xb5\x18/\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x11options.timeoutMsR\ttimeoutMs\"\x94\x01\n" +
+	"\x12GetSnapshotRequest\x12+\n" +
+	"\x04name\x18\x01 \x01(\tB\x17\xa2\xb5\x18\x13*\x02 \x01R\rsnapshot.nameR\x04name\x12Q\n" +
+	"\x02id\x18\x02 \x01(\tBA\xa2\xb5\x18=2.set from the Snapshot handle when one is givenR\vsnapshot.idR\x02id\"\x97\x01\n" +
+	"\x15DeleteSnapshotRequest\x12+\n" +
 	"\x04name\x18\x01 \x01(\tB\x17\xa2\xb5\x18\x13*\x02 \x01R\rsnapshot.nameR\x04name\x12Q\n" +
 	"\x02id\x18\x02 \x01(\tBA\xa2\xb5\x18=2.set from the Snapshot handle when one is givenR\vsnapshot.idR\x02id\"8\n" +
 	"\x04Fact\x12\x1a\n" +
@@ -501,16 +559,16 @@ const file_snapshot_proto_rawDesc = "" +
 	"\rcompatibility\x18\a \x03(\v2\x19.nestlet.machines.v1.FactB\t\xa2\xb5\x18\x05B\x03mapR\rcompatibility\x121\n" +
 	"\x0fcontains_memory\x18\b \x01(\bB\b\xa2\xb5\x18\x04*\x02 \x01R\x0econtainsMemory\x12\x18\n" +
 	"\x02id\x18\t \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x02id:0\x8a\xb5\x18\x14\n" +
-	"\bsnapshot\x12\x02id\x1a\x04name\xaa\xb5\x18\x14\x12\bsnapshot\x1a\bsnapshot\"\xaa\x03\n" +
-	"\x0eRestoreRequest\x12s\n" +
+	"\bsnapshot\x12\x02id\x1a\x04name\xaa\xb5\x18\x14\x12\bsnapshot\x1a\bsnapshot\"\xb2\x03\n" +
+	"\x16RestoreSnapshotRequest\x12s\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\x123\n" +
 	"\bsnapshot\x18\x02 \x01(\tB\x17\xa2\xb5\x18\x13*\x02 \x01R\rsnapshot.nameR\bsnapshot\x12&\n" +
 	"\x04name\x18\x03 \x01(\tB\x12\xa2\xb5\x18\x0eR\foptions.nameR\x04name\x12b\n" +
 	"\x10start_timeout_ms\x18\x04 \x01(\rB8\xa2\xb5\x184\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x16options.startTimeoutMsR\x0estartTimeoutMs\x12b\n" +
 	"\vsnapshot_id\x18\x05 \x01(\tBA\xa2\xb5\x18=2.set from the Snapshot handle when one is givenR\vsnapshot.idR\n" +
-	"snapshotId\"\xef\x01\n" +
-	"\rRestoreResult\x12w\n" +
+	"snapshotId\"\xf9\x01\n" +
+	"\x17RestoreSnapshotResponse\x12w\n" +
 	"\amachine\x18\x01 \x01(\v2\x1c.nestlet.machines.v1.MachineB?\xa2\xb5\x18;29adopted into a Machine by the SDK, not part of the reportR\amachine\x12'\n" +
 	"\x0fclock_refreshed\x18\x02 \x01(\bR\x0eclockRefreshed\x12'\n" +
 	"\x0fshared_identity\x18\x03 \x03(\tR\x0esharedIdentity:\x13\xaa\xb5\x18\x0f\n" +
@@ -528,19 +586,20 @@ func file_snapshot_proto_rawDescGZIP() []byte {
 	return file_snapshot_proto_rawDescData
 }
 
-var file_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_snapshot_proto_goTypes = []any{
-	(*SnapshotRequest)(nil), // 0: nestlet.machines.v1.SnapshotRequest
-	(*SnapshotRef)(nil),     // 1: nestlet.machines.v1.SnapshotRef
-	(*Fact)(nil),            // 2: nestlet.machines.v1.Fact
-	(*Snapshot)(nil),        // 3: nestlet.machines.v1.Snapshot
-	(*RestoreRequest)(nil),  // 4: nestlet.machines.v1.RestoreRequest
-	(*RestoreResult)(nil),   // 5: nestlet.machines.v1.RestoreResult
-	(*Machine)(nil),         // 6: nestlet.machines.v1.Machine
+	(*CreateSnapshotRequest)(nil),   // 0: nestlet.machines.v1.CreateSnapshotRequest
+	(*GetSnapshotRequest)(nil),      // 1: nestlet.machines.v1.GetSnapshotRequest
+	(*DeleteSnapshotRequest)(nil),   // 2: nestlet.machines.v1.DeleteSnapshotRequest
+	(*Fact)(nil),                    // 3: nestlet.machines.v1.Fact
+	(*Snapshot)(nil),                // 4: nestlet.machines.v1.Snapshot
+	(*RestoreSnapshotRequest)(nil),  // 5: nestlet.machines.v1.RestoreSnapshotRequest
+	(*RestoreSnapshotResponse)(nil), // 6: nestlet.machines.v1.RestoreSnapshotResponse
+	(*Machine)(nil),                 // 7: nestlet.machines.v1.Machine
 }
 var file_snapshot_proto_depIdxs = []int32{
-	2, // 0: nestlet.machines.v1.Snapshot.compatibility:type_name -> nestlet.machines.v1.Fact
-	6, // 1: nestlet.machines.v1.RestoreResult.machine:type_name -> nestlet.machines.v1.Machine
+	3, // 0: nestlet.machines.v1.Snapshot.compatibility:type_name -> nestlet.machines.v1.Fact
+	7, // 1: nestlet.machines.v1.RestoreSnapshotResponse.machine:type_name -> nestlet.machines.v1.Machine
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type
 	2, // [2:2] is the sub-list for extension type_name
@@ -560,7 +619,7 @@ func file_snapshot_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_snapshot_proto_rawDesc), len(file_snapshot_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -11,8 +11,9 @@ use tonic::{
 };
 
 use super::super::host::{
-    AttachEvent, AttachInput, AttachStart, ListRequest, ListResponse, TerminalSize, WorkspaceState,
-    attach_event::Event, attach_input::Input, exit_status::Outcome,
+    AttachStart, AttachWorkspaceRequest, AttachWorkspaceResponse, ListWorkspacesRequest,
+    ListWorkspacesResponse, TerminalSize, WorkspaceState, attach_workspace_request::Input,
+    attach_workspace_response::Event, exit_status::Outcome,
 };
 use super::{FIRST, POLL, SECOND, WAIT, channel, inspect, launch, rpc};
 
@@ -23,7 +24,10 @@ async fn attach(
     id: &str,
     command: &str,
     terminal: Option<TerminalSize>,
-) -> (mpsc::Sender<AttachInput>, Streaming<AttachEvent>) {
+) -> (
+    mpsc::Sender<AttachWorkspaceRequest>,
+    Streaming<AttachWorkspaceResponse>,
+) {
     let (send, receive) = mpsc::channel(2);
     input(
         &send,
@@ -39,10 +43,10 @@ async fn attach(
     .await;
     let mut client = Grpc::new(channel.clone());
     client.ready().await.unwrap();
-    let mut response: Streaming<AttachEvent> = client
+    let mut response: Streaming<AttachWorkspaceResponse> = client
         .streaming(
             Request::new(ReceiverStream::new(receive)),
-            PathAndQuery::from_static("/nestlet.host.v1.Workspaces/Attach"),
+            PathAndQuery::from_static("/nestlet.host.v1.WorkspacesService/AttachWorkspace"),
             ProstCodec::default(),
         )
         .await
@@ -55,13 +59,13 @@ async fn attach(
     (send, response)
 }
 
-async fn input(send: &mpsc::Sender<AttachInput>, input: Input) {
-    send.send(AttachInput { input: Some(input) })
+async fn input(send: &mpsc::Sender<AttachWorkspaceRequest>, input: Input) {
+    send.send(AttachWorkspaceRequest { input: Some(input) })
         .await
         .expect("send foreground input");
 }
 
-async fn event(stream: &mut Streaming<AttachEvent>) -> Event {
+async fn event(stream: &mut Streaming<AttachWorkspaceResponse>) -> Event {
     timeout(WAIT, stream.message())
         .await
         .expect("foreground event deadline")
@@ -71,7 +75,7 @@ async fn event(stream: &mut Streaming<AttachEvent>) -> Event {
         .expect("empty event")
 }
 
-async fn stdout(stream: &mut Streaming<AttachEvent>, text: &[u8]) {
+async fn stdout(stream: &mut Streaming<AttachWorkspaceResponse>, text: &[u8]) {
     let mut bytes = Vec::new();
     loop {
         match event(stream).await {
@@ -85,8 +89,13 @@ async fn stdout(stream: &mut Streaming<AttachEvent>, text: &[u8]) {
     }
 }
 
-async fn list(channel: &Channel) -> ListResponse {
-    rpc(channel, "/nestlet.host.v1.Workspaces/List", ListRequest {}).await
+async fn list(channel: &Channel) -> ListWorkspacesResponse {
+    rpc(
+        channel,
+        "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
+        ListWorkspacesRequest {},
+    )
+    .await
 }
 
 async fn automatically_released(channel: &Channel, id: &str) {

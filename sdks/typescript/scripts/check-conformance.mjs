@@ -53,7 +53,8 @@ export function apiVocabulary() {
     .map((file) => readFileSync(file, 'utf8'))
     .join('\n');
   const operations = new Set([...all.matchAll(/operation: "([A-Za-z.]+)"/g)].map((m) => m[1]));
-  const response = read('capabilities.proto').split('message NegotiateResponse')[1] ?? '';
+  const response =
+    read('capabilities.proto').split('message NegotiateCapabilitiesResponse')[1] ?? '';
   const capabilities = new Set(
     [...response.matchAll(/^\s+(?:repeated )?\w+ (\w+) = \d+/gm)].map((m) => m[1]),
   );

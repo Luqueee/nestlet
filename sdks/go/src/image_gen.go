@@ -95,7 +95,7 @@ type ImageDetail struct {
 	Config json.RawMessage `json:"config"`
 }
 
-func imageDetailFromWire(v *wire.ImageDetail) (*ImageDetail, error) {
+func imageDetailFromWire(v *wire.InspectImageResponse) (*ImageDetail, error) {
 	if v == nil ||
 		v.GetImage() == nil {
 		return nil, invalidReply("image detail")

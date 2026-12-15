@@ -15,7 +15,7 @@ func collect(t *testing.T, root string) (paths []string, kinds map[string]wire.B
 	t.Helper()
 	kinds, data = map[string]wire.BuildEntryKind{}, map[string]string{}
 	var last string
-	err = contextParts(context.Background(), root, "", func(c *wire.BuildChunk) error {
+	err = contextParts(context.Background(), root, "", func(c *wire.BuildImageRequest) error {
 		if e := c.GetEntry(); e != nil {
 			paths, last, kinds[e.Path] = append(paths, e.Path), e.Path, e.Kind
 		} else {

@@ -23,7 +23,7 @@ const (
 )
 
 // Publishes the disk of a machine as a local image under a tag.
-type CommitRequest struct {
+type PublishMachineImageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the machine to commit.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -33,20 +33,20 @@ type CommitRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *CommitRequest) Reset() {
-	*x = CommitRequest{}
+func (x *PublishMachineImageRequest) Reset() {
+	*x = PublishMachineImageRequest{}
 	mi := &file_image_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *CommitRequest) String() string {
+func (x *PublishMachineImageRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*CommitRequest) ProtoMessage() {}
+func (*PublishMachineImageRequest) ProtoMessage() {}
 
-func (x *CommitRequest) ProtoReflect() protoreflect.Message {
+func (x *PublishMachineImageRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_image_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -58,19 +58,19 @@ func (x *CommitRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use CommitRequest.ProtoReflect.Descriptor instead.
-func (*CommitRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use PublishMachineImageRequest.ProtoReflect.Descriptor instead.
+func (*PublishMachineImageRequest) Descriptor() ([]byte, []int) {
 	return file_image_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *CommitRequest) GetMachineId() string {
+func (x *PublishMachineImageRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
 	return ""
 }
 
-func (x *CommitRequest) GetTag() string {
+func (x *PublishMachineImageRequest) GetTag() string {
 	if x != nil {
 		return x.Tag
 	}
@@ -135,32 +135,31 @@ func (x *ImageRef) GetReference() string {
 	return ""
 }
 
-// One message of an image archive upload: the header first, then data parts in archive order.
-type ImageChunk struct {
+// Selects the image InspectImage acts on; an image reference as described on ImageRef.
+type InspectImageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Part:
-	//
-	//	*ImageChunk_Header
-	//	*ImageChunk_Data
-	Part          isImageChunk_Part `protobuf_oneof:"part"`
+	// Identity of the host that issued the image handle; empty for a reference a caller typed.
+	HostId string `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	// The tag or digest, as described on ImageRef.
+	Reference     string `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ImageChunk) Reset() {
-	*x = ImageChunk{}
+func (x *InspectImageRequest) Reset() {
+	*x = InspectImageRequest{}
 	mi := &file_image_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ImageChunk) String() string {
+func (x *InspectImageRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ImageChunk) ProtoMessage() {}
+func (*InspectImageRequest) ProtoMessage() {}
 
-func (x *ImageChunk) ProtoReflect() protoreflect.Message {
+func (x *InspectImageRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_image_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -172,53 +171,287 @@ func (x *ImageChunk) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ImageChunk.ProtoReflect.Descriptor instead.
-func (*ImageChunk) Descriptor() ([]byte, []int) {
+// Deprecated: Use InspectImageRequest.ProtoReflect.Descriptor instead.
+func (*InspectImageRequest) Descriptor() ([]byte, []int) {
 	return file_image_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *ImageChunk) GetPart() isImageChunk_Part {
+func (x *InspectImageRequest) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
+}
+
+func (x *InspectImageRequest) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+// Selects the image RemoveImage acts on; an image reference as described on ImageRef.
+type RemoveImageRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identity of the host that issued the image handle; empty for a reference a caller typed.
+	HostId string `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	// The tag or digest, as described on ImageRef.
+	Reference     string `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RemoveImageRequest) Reset() {
+	*x = RemoveImageRequest{}
+	mi := &file_image_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoveImageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoveImageRequest) ProtoMessage() {}
+
+func (x *RemoveImageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_image_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RemoveImageRequest.ProtoReflect.Descriptor instead.
+func (*RemoveImageRequest) Descriptor() ([]byte, []int) {
+	return file_image_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *RemoveImageRequest) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
+}
+
+func (x *RemoveImageRequest) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+// Selects the image SaveImage acts on; an image reference as described on ImageRef.
+type SaveImageRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Identity of the host that issued the image handle; empty for a reference a caller typed.
+	HostId string `protobuf:"bytes,1,opt,name=host_id,json=hostId,proto3" json:"host_id,omitempty"`
+	// The tag or digest, as described on ImageRef.
+	Reference     string `protobuf:"bytes,2,opt,name=reference,proto3" json:"reference,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveImageRequest) Reset() {
+	*x = SaveImageRequest{}
+	mi := &file_image_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveImageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveImageRequest) ProtoMessage() {}
+
+func (x *SaveImageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_image_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveImageRequest.ProtoReflect.Descriptor instead.
+func (*SaveImageRequest) Descriptor() ([]byte, []int) {
+	return file_image_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *SaveImageRequest) GetHostId() string {
+	if x != nil {
+		return x.HostId
+	}
+	return ""
+}
+
+func (x *SaveImageRequest) GetReference() string {
+	if x != nil {
+		return x.Reference
+	}
+	return ""
+}
+
+// One message of an image archive upload: the header first, then data parts in archive order.
+type LoadImageRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*LoadImageRequest_Header
+	//	*LoadImageRequest_Data
+	Part          isLoadImageRequest_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LoadImageRequest) Reset() {
+	*x = LoadImageRequest{}
+	mi := &file_image_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LoadImageRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LoadImageRequest) ProtoMessage() {}
+
+func (x *LoadImageRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_image_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LoadImageRequest.ProtoReflect.Descriptor instead.
+func (*LoadImageRequest) Descriptor() ([]byte, []int) {
+	return file_image_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *LoadImageRequest) GetPart() isLoadImageRequest_Part {
 	if x != nil {
 		return x.Part
 	}
 	return nil
 }
 
-func (x *ImageChunk) GetHeader() *LoadHeader {
+func (x *LoadImageRequest) GetHeader() *LoadHeader {
 	if x != nil {
-		if x, ok := x.Part.(*ImageChunk_Header); ok {
+		if x, ok := x.Part.(*LoadImageRequest_Header); ok {
 			return x.Header
 		}
 	}
 	return nil
 }
 
-func (x *ImageChunk) GetData() []byte {
+func (x *LoadImageRequest) GetData() []byte {
 	if x != nil {
-		if x, ok := x.Part.(*ImageChunk_Data); ok {
+		if x, ok := x.Part.(*LoadImageRequest_Data); ok {
 			return x.Data
 		}
 	}
 	return nil
 }
 
-type isImageChunk_Part interface {
-	isImageChunk_Part()
+type isLoadImageRequest_Part interface {
+	isLoadImageRequest_Part()
 }
 
-type ImageChunk_Header struct {
+type LoadImageRequest_Header struct {
 	// Must be the first message of the stream and appear only there.
 	Header *LoadHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
 }
 
-type ImageChunk_Data struct {
+type LoadImageRequest_Data struct {
 	// Archive bytes; the host concatenates the data parts in order.
 	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
 }
 
-func (*ImageChunk_Header) isImageChunk_Part() {}
+func (*LoadImageRequest_Header) isLoadImageRequest_Part() {}
 
-func (*ImageChunk_Data) isImageChunk_Part() {}
+func (*LoadImageRequest_Data) isLoadImageRequest_Part() {}
+
+// One part of an image archive download, in archive order.
+type SaveImageResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*SaveImageResponse_Data
+	Part          isSaveImageResponse_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SaveImageResponse) Reset() {
+	*x = SaveImageResponse{}
+	mi := &file_image_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SaveImageResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SaveImageResponse) ProtoMessage() {}
+
+func (x *SaveImageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_image_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SaveImageResponse.ProtoReflect.Descriptor instead.
+func (*SaveImageResponse) Descriptor() ([]byte, []int) {
+	return file_image_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SaveImageResponse) GetPart() isSaveImageResponse_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *SaveImageResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Part.(*SaveImageResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+type isSaveImageResponse_Part interface {
+	isSaveImageResponse_Part()
+}
+
+type SaveImageResponse_Data struct {
+	// Archive bytes; the parts of a stream concatenate to the archive.
+	Data []byte `protobuf:"bytes,2,opt,name=data,proto3,oneof"`
+}
+
+func (*SaveImageResponse_Data) isSaveImageResponse_Part() {}
 
 // First message of an image archive upload.
 type LoadHeader struct {
@@ -231,7 +464,7 @@ type LoadHeader struct {
 
 func (x *LoadHeader) Reset() {
 	*x = LoadHeader{}
-	mi := &file_image_proto_msgTypes[3]
+	mi := &file_image_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -243,7 +476,7 @@ func (x *LoadHeader) String() string {
 func (*LoadHeader) ProtoMessage() {}
 
 func (x *LoadHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[3]
+	mi := &file_image_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -256,7 +489,7 @@ func (x *LoadHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LoadHeader.ProtoReflect.Descriptor instead.
 func (*LoadHeader) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{3}
+	return file_image_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *LoadHeader) GetTag() string {
@@ -290,7 +523,7 @@ type Image struct {
 
 func (x *Image) Reset() {
 	*x = Image{}
-	mi := &file_image_proto_msgTypes[4]
+	mi := &file_image_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -302,7 +535,7 @@ func (x *Image) String() string {
 func (*Image) ProtoMessage() {}
 
 func (x *Image) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[4]
+	mi := &file_image_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -315,7 +548,7 @@ func (x *Image) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Image.ProtoReflect.Descriptor instead.
 func (*Image) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{4}
+	return file_image_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *Image) GetHostId() string {
@@ -382,7 +615,7 @@ type ImageLayer struct {
 
 func (x *ImageLayer) Reset() {
 	*x = ImageLayer{}
-	mi := &file_image_proto_msgTypes[5]
+	mi := &file_image_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +627,7 @@ func (x *ImageLayer) String() string {
 func (*ImageLayer) ProtoMessage() {}
 
 func (x *ImageLayer) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[5]
+	mi := &file_image_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +640,7 @@ func (x *ImageLayer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageLayer.ProtoReflect.Descriptor instead.
 func (*ImageLayer) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{5}
+	return file_image_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ImageLayer) GetDigest() string {
@@ -432,7 +665,7 @@ func (x *ImageLayer) GetMediaType() string {
 }
 
 // An image with its layers and its config.
-type ImageDetail struct {
+type InspectImageResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The image this detail describes.
 	Image *Image `protobuf:"bytes,1,opt,name=image,proto3" json:"image,omitempty"`
@@ -444,21 +677,21 @@ type ImageDetail struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *ImageDetail) Reset() {
-	*x = ImageDetail{}
-	mi := &file_image_proto_msgTypes[6]
+func (x *InspectImageResponse) Reset() {
+	*x = InspectImageResponse{}
+	mi := &file_image_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ImageDetail) String() string {
+func (x *InspectImageResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ImageDetail) ProtoMessage() {}
+func (*InspectImageResponse) ProtoMessage() {}
 
-func (x *ImageDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[6]
+func (x *InspectImageResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_image_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -469,26 +702,26 @@ func (x *ImageDetail) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ImageDetail.ProtoReflect.Descriptor instead.
-func (*ImageDetail) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{6}
+// Deprecated: Use InspectImageResponse.ProtoReflect.Descriptor instead.
+func (*InspectImageResponse) Descriptor() ([]byte, []int) {
+	return file_image_proto_rawDescGZIP(), []int{10}
 }
 
-func (x *ImageDetail) GetImage() *Image {
+func (x *InspectImageResponse) GetImage() *Image {
 	if x != nil {
 		return x.Image
 	}
 	return nil
 }
 
-func (x *ImageDetail) GetLayers() []*ImageLayer {
+func (x *InspectImageResponse) GetLayers() []*ImageLayer {
 	if x != nil {
 		return x.Layers
 	}
 	return nil
 }
 
-func (x *ImageDetail) GetConfigJson() string {
+func (x *InspectImageResponse) GetConfigJson() string {
 	if x != nil {
 		return x.ConfigJson
 	}
@@ -504,7 +737,7 @@ type ListImagesRequest struct {
 
 func (x *ListImagesRequest) Reset() {
 	*x = ListImagesRequest{}
-	mi := &file_image_proto_msgTypes[7]
+	mi := &file_image_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -516,7 +749,7 @@ func (x *ListImagesRequest) String() string {
 func (*ListImagesRequest) ProtoMessage() {}
 
 func (x *ListImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[7]
+	mi := &file_image_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -529,7 +762,7 @@ func (x *ListImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListImagesRequest.ProtoReflect.Descriptor instead.
 func (*ListImagesRequest) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{7}
+	return file_image_proto_rawDescGZIP(), []int{11}
 }
 
 // The images in the host's catalog.
@@ -543,7 +776,7 @@ type ListImagesResponse struct {
 
 func (x *ListImagesResponse) Reset() {
 	*x = ListImagesResponse{}
-	mi := &file_image_proto_msgTypes[8]
+	mi := &file_image_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -555,7 +788,7 @@ func (x *ListImagesResponse) String() string {
 func (*ListImagesResponse) ProtoMessage() {}
 
 func (x *ListImagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[8]
+	mi := &file_image_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -568,7 +801,7 @@ func (x *ListImagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListImagesResponse.ProtoReflect.Descriptor instead.
 func (*ListImagesResponse) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{8}
+	return file_image_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListImagesResponse) GetImages() []*Image {
@@ -591,7 +824,7 @@ type TagImageRequest struct {
 
 func (x *TagImageRequest) Reset() {
 	*x = TagImageRequest{}
-	mi := &file_image_proto_msgTypes[9]
+	mi := &file_image_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -603,7 +836,7 @@ func (x *TagImageRequest) String() string {
 func (*TagImageRequest) ProtoMessage() {}
 
 func (x *TagImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[9]
+	mi := &file_image_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -616,7 +849,7 @@ func (x *TagImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TagImageRequest.ProtoReflect.Descriptor instead.
 func (*TagImageRequest) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{9}
+	return file_image_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TagImageRequest) GetImage() *ImageRef {
@@ -646,7 +879,7 @@ type RemoveImageResponse struct {
 
 func (x *RemoveImageResponse) Reset() {
 	*x = RemoveImageResponse{}
-	mi := &file_image_proto_msgTypes[10]
+	mi := &file_image_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -658,7 +891,7 @@ func (x *RemoveImageResponse) String() string {
 func (*RemoveImageResponse) ProtoMessage() {}
 
 func (x *RemoveImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[10]
+	mi := &file_image_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -671,7 +904,7 @@ func (x *RemoveImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveImageResponse.ProtoReflect.Descriptor instead.
 func (*RemoveImageResponse) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{10}
+	return file_image_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RemoveImageResponse) GetImage() *Image {
@@ -697,7 +930,7 @@ type PruneImagesRequest struct {
 
 func (x *PruneImagesRequest) Reset() {
 	*x = PruneImagesRequest{}
-	mi := &file_image_proto_msgTypes[11]
+	mi := &file_image_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -709,7 +942,7 @@ func (x *PruneImagesRequest) String() string {
 func (*PruneImagesRequest) ProtoMessage() {}
 
 func (x *PruneImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[11]
+	mi := &file_image_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -722,7 +955,7 @@ func (x *PruneImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneImagesRequest.ProtoReflect.Descriptor instead.
 func (*PruneImagesRequest) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{11}
+	return file_image_proto_rawDescGZIP(), []int{15}
 }
 
 // What an image prune deleted.
@@ -738,7 +971,7 @@ type PruneImagesResponse struct {
 
 func (x *PruneImagesResponse) Reset() {
 	*x = PruneImagesResponse{}
-	mi := &file_image_proto_msgTypes[12]
+	mi := &file_image_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -750,7 +983,7 @@ func (x *PruneImagesResponse) String() string {
 func (*PruneImagesResponse) ProtoMessage() {}
 
 func (x *PruneImagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[12]
+	mi := &file_image_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -763,7 +996,7 @@ func (x *PruneImagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PruneImagesResponse.ProtoReflect.Descriptor instead.
 func (*PruneImagesResponse) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{12}
+	return file_image_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PruneImagesResponse) GetRemovedDigests() []string {
@@ -793,7 +1026,7 @@ type PullImageRequest struct {
 
 func (x *PullImageRequest) Reset() {
 	*x = PullImageRequest{}
-	mi := &file_image_proto_msgTypes[13]
+	mi := &file_image_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -805,7 +1038,7 @@ func (x *PullImageRequest) String() string {
 func (*PullImageRequest) ProtoMessage() {}
 
 func (x *PullImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_image_proto_msgTypes[13]
+	mi := &file_image_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -818,7 +1051,7 @@ func (x *PullImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PullImageRequest.ProtoReflect.Descriptor instead.
 func (*PullImageRequest) Descriptor() ([]byte, []int) {
-	return file_image_proto_rawDescGZIP(), []int{13}
+	return file_image_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PullImageRequest) GetReference() string {
@@ -839,18 +1072,29 @@ var File_image_proto protoreflect.FileDescriptor
 
 const file_image_proto_rawDesc = "" +
 	"\n" +
-	"\vimage.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x96\x01\n" +
-	"\rCommitRequest\x12d\n" +
+	"\vimage.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xa3\x01\n" +
+	"\x1aPublishMachineImageRequest\x12d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tBE\xa2\xb5\x18A26bound by the machine handle the operation is called onR\amachineR\tmachineId\x12\x1f\n" +
 	"\x03tag\x18\x02 \x01(\tB\r\xa2\xb5\x18\t*\x02 \x01R\x03tagR\x03tag\"\x9d\x01\n" +
 	"\bImageRef\x12X\n" +
 	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
-	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xfa\x01\n" +
-	"\n" +
-	"ImageChunk\x12\x83\x01\n" +
+	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa8\x01\n" +
+	"\x13InspectImageRequest\x12X\n" +
+	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
+	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa7\x01\n" +
+	"\x12RemoveImageRequest\x12X\n" +
+	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
+	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa5\x01\n" +
+	"\x10SaveImageRequest\x12X\n" +
+	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
+	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\x80\x02\n" +
+	"\x10LoadImageRequest\x12\x83\x01\n" +
 	"\x06header\x18\x01 \x01(\v2\x1f.nestlet.machines.v1.LoadHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12^\n" +
 	"\x04data\x18\x02 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +
+	"\x04part\"1\n" +
+	"\x11SaveImageResponse\x12\x14\n" +
+	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\x06\n" +
 	"\x04part\"1\n" +
 	"\n" +
 	"LoadHeader\x12#\n" +
@@ -871,12 +1115,13 @@ const file_image_proto_rawDesc = "" +
 	"\n" +
 	"size_bytes\x18\x02 \x01(\x04R\tsizeBytes\x12\x1d\n" +
 	"\n" +
-	"media_type\x18\x03 \x01(\tR\tmediaType:\x04\xaa\xb5\x18\x00\"\xc1\x01\n" +
-	"\vImageDetail\x120\n" +
+	"media_type\x18\x03 \x01(\tR\tmediaType:\x04\xaa\xb5\x18\x00\"\xd7\x01\n" +
+	"\x14InspectImageResponse\x120\n" +
 	"\x05image\x18\x01 \x01(\v2\x1a.nestlet.machines.v1.ImageR\x05image\x127\n" +
 	"\x06layers\x18\x02 \x03(\v2\x1f.nestlet.machines.v1.ImageLayerR\x06layers\x123\n" +
 	"\vconfig_json\x18\x03 \x01(\tB\x12\xa2\xb5\x18\x0e:\x06configB\x04jsonR\n" +
-	"configJson:\x12\xaa\xb5\x18\x0e\x12\fimage detail\"\x13\n" +
+	"configJson:\x1f\xaa\xb5\x18\x1b\n" +
+	"\vImageDetail\x12\fimage detail\"\x13\n" +
 	"\x11ListImagesRequest\"H\n" +
 	"\x12ListImagesResponse\x122\n" +
 	"\x06images\x18\x01 \x03(\v2\x1a.nestlet.machines.v1.ImageR\x06images\"x\n" +
@@ -909,30 +1154,34 @@ func file_image_proto_rawDescGZIP() []byte {
 	return file_image_proto_rawDescData
 }
 
-var file_image_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_image_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_image_proto_goTypes = []any{
-	(*CommitRequest)(nil),       // 0: nestlet.machines.v1.CommitRequest
-	(*ImageRef)(nil),            // 1: nestlet.machines.v1.ImageRef
-	(*ImageChunk)(nil),          // 2: nestlet.machines.v1.ImageChunk
-	(*LoadHeader)(nil),          // 3: nestlet.machines.v1.LoadHeader
-	(*Image)(nil),               // 4: nestlet.machines.v1.Image
-	(*ImageLayer)(nil),          // 5: nestlet.machines.v1.ImageLayer
-	(*ImageDetail)(nil),         // 6: nestlet.machines.v1.ImageDetail
-	(*ListImagesRequest)(nil),   // 7: nestlet.machines.v1.ListImagesRequest
-	(*ListImagesResponse)(nil),  // 8: nestlet.machines.v1.ListImagesResponse
-	(*TagImageRequest)(nil),     // 9: nestlet.machines.v1.TagImageRequest
-	(*RemoveImageResponse)(nil), // 10: nestlet.machines.v1.RemoveImageResponse
-	(*PruneImagesRequest)(nil),  // 11: nestlet.machines.v1.PruneImagesRequest
-	(*PruneImagesResponse)(nil), // 12: nestlet.machines.v1.PruneImagesResponse
-	(*PullImageRequest)(nil),    // 13: nestlet.machines.v1.PullImageRequest
+	(*PublishMachineImageRequest)(nil), // 0: nestlet.machines.v1.PublishMachineImageRequest
+	(*ImageRef)(nil),                   // 1: nestlet.machines.v1.ImageRef
+	(*InspectImageRequest)(nil),        // 2: nestlet.machines.v1.InspectImageRequest
+	(*RemoveImageRequest)(nil),         // 3: nestlet.machines.v1.RemoveImageRequest
+	(*SaveImageRequest)(nil),           // 4: nestlet.machines.v1.SaveImageRequest
+	(*LoadImageRequest)(nil),           // 5: nestlet.machines.v1.LoadImageRequest
+	(*SaveImageResponse)(nil),          // 6: nestlet.machines.v1.SaveImageResponse
+	(*LoadHeader)(nil),                 // 7: nestlet.machines.v1.LoadHeader
+	(*Image)(nil),                      // 8: nestlet.machines.v1.Image
+	(*ImageLayer)(nil),                 // 9: nestlet.machines.v1.ImageLayer
+	(*InspectImageResponse)(nil),       // 10: nestlet.machines.v1.InspectImageResponse
+	(*ListImagesRequest)(nil),          // 11: nestlet.machines.v1.ListImagesRequest
+	(*ListImagesResponse)(nil),         // 12: nestlet.machines.v1.ListImagesResponse
+	(*TagImageRequest)(nil),            // 13: nestlet.machines.v1.TagImageRequest
+	(*RemoveImageResponse)(nil),        // 14: nestlet.machines.v1.RemoveImageResponse
+	(*PruneImagesRequest)(nil),         // 15: nestlet.machines.v1.PruneImagesRequest
+	(*PruneImagesResponse)(nil),        // 16: nestlet.machines.v1.PruneImagesResponse
+	(*PullImageRequest)(nil),           // 17: nestlet.machines.v1.PullImageRequest
 }
 var file_image_proto_depIdxs = []int32{
-	3, // 0: nestlet.machines.v1.ImageChunk.header:type_name -> nestlet.machines.v1.LoadHeader
-	4, // 1: nestlet.machines.v1.ImageDetail.image:type_name -> nestlet.machines.v1.Image
-	5, // 2: nestlet.machines.v1.ImageDetail.layers:type_name -> nestlet.machines.v1.ImageLayer
-	4, // 3: nestlet.machines.v1.ListImagesResponse.images:type_name -> nestlet.machines.v1.Image
+	7, // 0: nestlet.machines.v1.LoadImageRequest.header:type_name -> nestlet.machines.v1.LoadHeader
+	8, // 1: nestlet.machines.v1.InspectImageResponse.image:type_name -> nestlet.machines.v1.Image
+	9, // 2: nestlet.machines.v1.InspectImageResponse.layers:type_name -> nestlet.machines.v1.ImageLayer
+	8, // 3: nestlet.machines.v1.ListImagesResponse.images:type_name -> nestlet.machines.v1.Image
 	1, // 4: nestlet.machines.v1.TagImageRequest.image:type_name -> nestlet.machines.v1.ImageRef
-	4, // 5: nestlet.machines.v1.RemoveImageResponse.image:type_name -> nestlet.machines.v1.Image
+	8, // 5: nestlet.machines.v1.RemoveImageResponse.image:type_name -> nestlet.machines.v1.Image
 	6, // [6:6] is the sub-list for method output_type
 	6, // [6:6] is the sub-list for method input_type
 	6, // [6:6] is the sub-list for extension type_name
@@ -945,9 +1194,12 @@ func file_image_proto_init() {
 	if File_image_proto != nil {
 		return
 	}
-	file_image_proto_msgTypes[2].OneofWrappers = []any{
-		(*ImageChunk_Header)(nil),
-		(*ImageChunk_Data)(nil),
+	file_image_proto_msgTypes[5].OneofWrappers = []any{
+		(*LoadImageRequest_Header)(nil),
+		(*LoadImageRequest_Data)(nil),
+	}
+	file_image_proto_msgTypes[6].OneofWrappers = []any{
+		(*SaveImageResponse_Data)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -955,7 +1207,7 @@ func file_image_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_image_proto_rawDesc), len(file_image_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   14,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

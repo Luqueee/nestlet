@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	nestlet "github.com/Luqueee/nestlet/sdks/go"
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 const mib = 1024 * 1024

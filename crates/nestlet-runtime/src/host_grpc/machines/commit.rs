@@ -38,7 +38,7 @@ pub(super) fn rfc3339(secs: u64) -> String {
 impl Inner {
     pub(super) fn commit(
         &self,
-        request: wire::CommitRequest,
+        request: wire::PublishMachineImageRequest,
         cancel: &AtomicBool,
     ) -> Result<wire::Image, Status> {
         let settings = self.build.as_ref().ok_or_else(|| {

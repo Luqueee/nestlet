@@ -15,7 +15,7 @@ export interface Volume {
 
 /** A volume mounted in a machine at a guest path. */
 export interface MachineMount {
-  /** Name of the volume to mount, in the format of VolumeRef.name. */
+  /** Name of the volume to mount, in the format of CreateVolumeRequest.name. */
   readonly volume: string;
   /** Absolute, normalized guest path with no traversal; mounts of one machine never overlap. */
   readonly path: string;

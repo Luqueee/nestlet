@@ -3,8 +3,8 @@ package nestlet.machines.v1;
 
 import "nestlet/options.proto";
 
-// Reads one file from the guest of a running machine; the host answers with a stream of FileChunk.
-message ReadFileRequest {
+// Reads one file from the guest of a running machine; the host answers with a stream of DownloadMachineFileResponse.
+message DownloadMachineFileRequest {
   // ID of the machine to read from.
   string machine_id = 1 [(nestlet.field) = {
     internal: "bound by the machine handle the operation is called on"
@@ -16,7 +16,7 @@ message ReadFileRequest {
   uint64 max_bytes = 3 [(nestlet.field) = { from: "options.maxBytes" unit: "bytes" default_value: "host default" }];
 }
 // A part of a file's contents, in file order.
-message FileChunk {
+message DownloadMachineFileResponse {
   // File bytes; the parts of a stream concatenate to the file.
   bytes data = 1;
 }
@@ -26,13 +26,13 @@ message WriteFileHeader {
   string machine_id = 1 [(nestlet.field) = {
     internal: "bound by the machine handle the operation is called on"
   }];
-  // Absolute path in the guest, as in ReadFileRequest.path. An existing file is replaced.
+  // Absolute path in the guest, as in DownloadMachineFileRequest.path. An existing file is replaced.
   string path = 2 [(nestlet.field) = { validate: { required: true } }];
   // Permission bits; zero means 0644.
   uint32 mode = 3 [(nestlet.field) = { from: "options.mode" default_value: "0644" }];
 }
 // One message of a file write stream: the header first, then data parts in file order.
-message WriteFileChunk {
+message UploadMachineFileRequest {
   oneof part {
     // Must be the first message of the stream and appear only there.
     WriteFileHeader header = 1 [(nestlet.field) = {
@@ -45,7 +45,7 @@ message WriteFileChunk {
   }
 }
 // What a file write stored.
-message WriteFileResult {
+message UploadMachineFileResponse {
   option (nestlet.model) = { name: "FileWriteResult" };
   // Number of bytes stored.
   uint64 size_bytes = 1 [(nestlet.field) = { repr: "number" }];

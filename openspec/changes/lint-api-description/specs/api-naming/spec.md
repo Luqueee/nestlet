@@ -6,11 +6,11 @@ A predictable naming scheme, so that a new method has an obvious name and shape 
 ## ADDED Requirements
 
 ### Requirement: Resources and standard methods
-Each resource (machine, volume, snapshot, image, workspace) SHALL be created, read, listed and deleted through methods named `CreateX`, `GetX`, `ListXs` and `DeleteX`, with request and response messages named after the method, wherever the operation exists.
+Each resource (machine, volume, snapshot, image, workspace) SHALL be created, read, listed and deleted through methods named `CreateX`, `GetX`, `ListXs` and `DeleteX`, with a request message named after the method and the resource itself as the response, wherever the operation exists.
 
 #### Scenario: A new resource operation
 - **WHEN** a method that reads one volume is added
-- **THEN** it is named `GetVolume` with `GetVolumeRequest` and the design lint accepts it without an exception
+- **THEN** it is named `GetVolume` with `GetVolumeRequest`, returns `Volume`, and the design lint accepts the name and the messages
 
 ### Requirement: Actions are explicit custom methods
 An operation that is not create, read, list or delete SHALL be a custom method named `VerbNoun`, with `VerbNounRequest` and `VerbNounResponse` messages, and SHALL NOT be folded into an update.

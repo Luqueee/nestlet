@@ -10,6 +10,7 @@
   ],
   "src/entry.ts": [
     "node:path",
+    "src/facade/exec.ts",
     "src/facade/machine.ts",
     "src/facade/machines.ts",
     "src/index.ts",
@@ -36,6 +37,8 @@
   ],
   "src/facade/capabilities.ts": [],
   "src/facade/errors_reasons.ts": [],
+  "src/facade/exec_wire.ts": ["src/facade/exec.ts", "src/generated/exec_pb.ts"],
+  "src/facade/exec.ts": [],
   "src/facade/files_wire.ts": ["src/facade/files.ts", "src/generated/files_pb.ts"],
   "src/facade/files.ts": [],
   "src/facade/image_wire.ts": ["src/facade/image.ts", "src/generated/image_pb.ts"],
@@ -51,6 +54,7 @@
   "src/facade/machine.ts": ["src/facade/network.ts", "src/facade/volume.ts"],
   "src/facade/machines_api.ts": [
     "src/facade/capabilities.ts",
+    "src/facade/exec.ts",
     "src/facade/files.ts",
     "src/facade/image.ts",
     "src/facade/machine.ts",
@@ -76,6 +80,8 @@
     "src/facade/build_wire.ts",
     "src/facade/capabilities.ts",
     "src/facade/capabilities_wire.ts",
+    "src/facade/exec.ts",
+    "src/facade/exec_wire.ts",
     "src/facade/files.ts",
     "src/facade/files_wire.ts",
     "src/facade/image.ts",
@@ -140,6 +146,11 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
   ],
+  "src/generated/exec_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "src/generated/nestlet/options_pb.ts"
+  ],
   "src/generated/files_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
@@ -172,6 +183,7 @@
     "src/generated/build_pb.ts",
     "src/generated/capabilities_pb.ts",
     "src/generated/errors_pb.ts",
+    "src/generated/exec_pb.ts",
     "src/generated/files_pb.ts",
     "src/generated/image_pb.ts",
     "src/generated/machine_pb.ts",
@@ -257,6 +269,7 @@
   ],
   "src/index.ts": [
     "src/client/index.ts",
+    "src/facade/exec.ts",
     "src/facade/machine.ts",
     "src/facade/machines.ts",
     "src/host/index.ts",

@@ -170,7 +170,7 @@ func (c *Client) submit(ctx context.Context, tag string, options *BuildOptions, 
 		Tag: tag, Network: options.Network, NoCache: options.NoCache, TimeoutMs: options.TimeoutMs, Ignore: ignore,
 	}
 	source(header)
-	return c.uploadBuild(ctx, header, func(send func(*wire.BuildChunk) error) error {
+	return c.uploadBuild(ctx, header, func(send func(*wire.BuildImageRequest) error) error {
 		if options.Context == "" {
 			return nil
 		}
@@ -204,13 +204,13 @@ func unixMode(m fs.FileMode) uint32 {
 
 // contextParts sends every directory, file and link below root/base, in byte order with a
 // directory before what it holds. Links are never followed; sockets, pipes and devices are skipped.
-func contextParts(ctx context.Context, root, base string, send func(*wire.BuildChunk) error) error {
+func contextParts(ctx context.Context, root, base string, send func(*wire.BuildImageRequest) error) error {
 	entries, err := os.ReadDir(filepath.Join(root, base))
 	if err != nil {
 		return &ConfigError{Field: "context", Problem: "cannot read " + base}
 	}
 	entry := func(e *wire.BuildEntry) error {
-		return send(&wire.BuildChunk{Part: &wire.BuildChunk_Entry{Entry: e}})
+		return send(&wire.BuildImageRequest{Part: &wire.BuildImageRequest_Entry{Entry: e}})
 	}
 	for _, e := range entries {
 		if err := ctx.Err(); err != nil {
@@ -247,7 +247,7 @@ func contextParts(ctx context.Context, root, base string, send func(*wire.BuildC
 	return nil
 }
 
-func contextFile(path, full string, send func(*wire.BuildChunk) error) error {
+func contextFile(path, full string, send func(*wire.BuildImageRequest) error) error {
 	file, _, err := openLocal("context", full)
 	if err != nil {
 		return &ConfigError{Field: "context", Problem: "cannot read " + path}
@@ -259,10 +259,10 @@ func contextFile(path, full string, send func(*wire.BuildChunk) error) error {
 	}
 	size := uint64(info.Size())
 	entry := &wire.BuildEntry{Path: path, Kind: wire.BuildEntryKind_BUILD_ENTRY_KIND_FILE, Mode: unixMode(info.Mode()), Size: size}
-	if err := send(&wire.BuildChunk{Part: &wire.BuildChunk_Entry{Entry: entry}}); err != nil {
+	if err := send(&wire.BuildImageRequest{Part: &wire.BuildImageRequest_Entry{Entry: entry}}); err != nil {
 		return err
 	}
 	return pumpFile("context", file, size, func(data []byte) error {
-		return send(&wire.BuildChunk{Part: &wire.BuildChunk_Data{Data: data}})
+		return send(&wire.BuildImageRequest{Part: &wire.BuildImageRequest_Data{Data: data}})
 	})
 }

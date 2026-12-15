@@ -17,7 +17,7 @@ type BuiltImage struct {
 	TotalSteps uint32 `json:"totalSteps"`
 }
 
-func builtImageFromWire(v *wire.BuildResult) (*BuiltImage, error) {
+func builtImageFromWire(v *wire.BuildImageResponse) (*BuiltImage, error) {
 	if v == nil ||
 		v.GetImage() == nil {
 		return nil, invalidReply("build result")

@@ -16,7 +16,7 @@ function transcode(mode: string, type: string, input: Buffer): Buffer {
   return result.stdout;
 }
 
-const message = transcode('encode', 'WorkspaceRef', Buffer.from(`workspace_id: "${workspaceId}"`));
+const message = transcode('encode', 'GetWorkspaceRequest', Buffer.from(`workspace_id: "${workspaceId}"`));
 const session = connect('http://localhost', { createConnection: () => connectSocket(socket) });
 const deadline = setTimeout(() => session.destroy(new Error('Inspect timed out')), 5000);
 try {
@@ -24,7 +24,7 @@ try {
   session.once('error', reject);
   const request = session.request({
     ':method': 'POST',
-    ':path': '/nestlet.host.v1.Workspaces/Inspect',
+    ':path': '/nestlet.host.v1.WorkspacesService/GetWorkspace',
     'content-type': 'application/grpc',
     te: 'trailers',
   });
@@ -45,7 +45,7 @@ try {
   assert.equal(trailers['grpc-status'], '0');
   assert.equal(body[0], 0);
   assert.equal(body.readUInt32BE(1), body.length - 5);
-  const status = transcode('decode', 'WorkspaceStatus', body.subarray(5)).toString();
+  const status = transcode('decode', 'Workspace', body.subarray(5)).toString();
   assert.ok(status.includes(`workspace_id: "${workspaceId}"`), status);
   assert.match(status, /state: WORKSPACE_STATE_RUNNING\b/);
   assert.match(status, /host: "127\.0\.0\.1"\s+port: 43210\b/);

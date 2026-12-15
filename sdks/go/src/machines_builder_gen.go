@@ -178,7 +178,7 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	for _, mount := range b.mounts {
 		mounts = append(mounts, &wire.Mount{Volume: mount.volume, VolumeId: mount.volumeID, Path: mount.path})
 	}
-	req := &wire.StartRequest{
+	req := &wire.CreateMachineRequest{
 		RequestId:        newRequestID(),
 		Name:             b.name,
 		Cpus:             cpus,
@@ -214,12 +214,12 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	return b.send(ctx, req)
 }
 
-func (b *MachineBuilder) send(ctx context.Context, req *wire.StartRequest) (*Machine, error) {
+func (b *MachineBuilder) send(ctx context.Context, req *wire.CreateMachineRequest) (*Machine, error) {
 	c := b.client
 	reply, err := replayed(ctx, func() (*wire.Machine, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 180000*time.Millisecond)
 		defer cancel()
-		reply, err := c.wire.Start(callCtx, req)
+		reply, err := c.wire.CreateMachine(callCtx, req)
 		return reply, failure(ctx, "start", err)
 	})
 	if err != nil {

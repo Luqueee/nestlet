@@ -83,7 +83,7 @@ type RestoreReport struct {
 	SharedIdentity []string `json:"sharedIdentity"`
 }
 
-func restoreReportFromWire(v *wire.RestoreResult) (*RestoreReport, error) {
+func restoreReportFromWire(v *wire.RestoreSnapshotResponse) (*RestoreReport, error) {
 	return &RestoreReport{
 		ClockRefreshed: v.GetClockRefreshed(),
 		SharedIdentity: append([]string(nil), v.GetSharedIdentity()...),

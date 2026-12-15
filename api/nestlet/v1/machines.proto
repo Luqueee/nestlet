@@ -4,6 +4,7 @@ package nestlet.machines.v1;
 import "nestlet/method.proto";
 import "build.proto";
 import "capabilities.proto";
+import "exec.proto";
 import "files.proto";
 import "image.proto";
 import "machine.proto";
@@ -13,46 +14,46 @@ import "volume.proto";
 
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.
-service Machines {
-  // Reports what this host can do. Must be called before Start.
-  rpc Negotiate(NegotiateRequest) returns (NegotiateResponse) {
+service MachinesService {
+  // Reports what this host can do. Must be called before CreateMachine.
+  rpc NegotiateCapabilities(NegotiateCapabilitiesRequest) returns (NegotiateCapabilitiesResponse) {
     option (nestlet.method) = { operation: "negotiate" memoize: true };
   }
   // Resolves a system disk generation in the host's store.
-  rpc OpenDisk(DiskRef) returns (Disk) {
+  rpc GetDisk(GetDiskRequest) returns (Disk) {
     option (nestlet.method) = { operation: "openDisk" requires: "system_disks" client: "openDisk" args: { name: "id" kind: "text" error_field: "diskId" } deadline: { base_ms: 120000 } };
   }
   // Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
   // identical input returns the original machine; with different input, ALREADY_EXISTS.
-  rpc Start(StartRequest) returns (Machine) {
+  rpc CreateMachine(CreateMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "start" idempotent: true requires: "system_disks" builder: "MachineBuilder" deadline: { base_ms: 180000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "DEADLINE_EXCEEDED" };
   }
   // Returns a machine as the host last observed it.
-  rpc Inspect(MachineRef) returns (Machine) {
+  rpc GetMachine(GetMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "inspect" bound: { name: "refresh" adopt: true } };
   }
   // Runs one command as guest root and returns when it ends or a bound is hit.
-  rpc Exec(ExecRequest) returns (ExecResult) {
+  rpc ExecMachineCommand(ExecMachineCommandRequest) returns (ExecMachineCommandResponse) {
     option (nestlet.method) = { operation: "exec" bound: { name: "exec" } args: { name: "command" kind: "command" } args: { name: "options" kind: "options" type: "ExecOptions" } deadline: { base_ms: 600000 extend: "timeout_ms" grace_ms: 30000 field_or_base: true } };
   }
   // Reads one regular file of the running machine, confined beneath its file root: a link or
   // `..` that leaves it is PERMISSION_DENIED. A file above `max_bytes` is RESOURCE_EXHAUSTED.
-  rpc ReadFile(ReadFileRequest) returns (stream FileChunk) {
+  rpc DownloadMachineFile(DownloadMachineFileRequest) returns (stream DownloadMachineFileResponse) {
     option (nestlet.method) = { streams: { name: "files.read" via: "bytes_out" handle: true gate: "files" limit: "maxFileBytes" options: "FileReadOptions" operation: "readFile" doc: "Reads the whole file into memory." } operation: "files.read" deadline: { base_ms: 600000 } requires: "files" reasons: "PERMISSION_DENIED" reasons: "RESOURCE_EXHAUSTED" reasons: "INVALID_ARGUMENT" };
   }
   // Creates or replaces one regular file; the parent directory must exist and a link at the
   // final component is refused. The first message carries the header, the rest the bytes.
   // Nothing is left behind when any step fails.
-  rpc WriteFile(stream WriteFileChunk) returns (WriteFileResult) {
+  rpc UploadMachineFile(stream UploadMachineFileRequest) returns (UploadMachineFileResponse) {
     option (nestlet.method) = { streams: { name: "files.write" via: "bytes_in" handle: true gate: "files" limit: "maxFileBytes" too_large: "file-too-large" options: "FileWriteOptions" operation: "writeFile" doc: "Creates the file or atomically replaces it; the parent directory must exist. A string is UTF-8. A link at the final component is refused." } streams: { name: "files.upload" via: "local_file" handle: true gate: "files" limit: "maxFileBytes" too_large: "file-too-large" options: "FileWriteOptions" operation: "writeFile" doc: "Streams the local regular file `localPath` (never a link, directory or pipe) to `remotePath` like `write`. A file that changes size while it is sent aborts the upload and leaves nothing. The only operation that reads a caller-selected local path." } operation: "files.write" deadline: { base_ms: 600000 } requires: "files" reasons: "PERMISSION_DENIED" reasons: "INVALID_ARGUMENT" };
   }
   // Powers the guest off gracefully and keeps the machine's disk under the host.
-  rpc Stop(MachineRef) returns (Machine) {
+  rpc StopMachine(StopMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "stop" bound: { name: "stop" adopt: true } deadline: { base_ms: 60000 } };
   }
   // Gracefully shuts down and publishes the machine's overlay as a new generation.
-  rpc Seal(SealRequest) returns (Disk) {
-    option (nestlet.method) = { operation: "seal" idempotent: true requires: "system_disks" reasons: "ALREADY_EXISTS" bound: { name: "seal" refresh_after: "Inspect" } args: { name: "diskId" kind: "text" } deadline: { base_ms: 300000 } };
+  rpc SealMachine(SealMachineRequest) returns (Disk) {
+    option (nestlet.method) = { operation: "seal" idempotent: true requires: "system_disks" reasons: "ALREADY_EXISTS" bound: { name: "seal" refresh_after: "GetMachine" } args: { name: "diskId" kind: "text" } deadline: { base_ms: 300000 } };
   }
   // Keeps the machine alive for as long as this call is open: its owner stream. The host sends
   // the machine at once and again after every change of its state, and ends the stream after a
@@ -63,41 +64,41 @@ service Machines {
   // the previous owner, whose stream then fails with ABORTED. A machine nobody attached to
   // within the lease of its creation or last change is reclaimed the same way.
   // NOT_FOUND for an unknown machine. Hand-written in the SDK (the owner stream of its runtime).
-  rpc Own(MachineRef) returns (stream Machine) {
+  rpc OwnMachine(OwnMachineRequest) returns (stream Machine) {
     option (nestlet.method) = { operation: "own" reasons: "NOT_FOUND" reasons: "ABORTED" };
   }
   // Stops the machine if needed and discards everything it owns. Idempotent.
-  rpc Destroy(MachineRef) returns (Machine) {
+  rpc DeleteMachine(DeleteMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "destroy" idempotent: true bound: { name: "destroy" adopt: true once: true } deadline: { base_ms: 60000 } };
   }
   // Boot a STOPPED machine again from the disks it kept: a cold boot, so memory and processes
   // are gone and the disk is as the guest left it. The machine keeps its id and name. Only a
   // machine that never had a volume can restart (FAILED_PRECONDITION otherwise).
   // A failed boot leaves the machine STOPPED with its disks, ready for another try.
-  rpc Restart(RestartRequest) returns (Machine) {
+  rpc RestartMachine(RestartMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "restart" idempotent: true reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" bound: { name: "restart" adopt: true } args: { name: "options" kind: "options" type: "RestartOptions" cancel: true } deadline: { base_ms: 180000 extend: "start_timeout_ms" grace_ms: 30000 } };
   }
   // Cold boots a new machine from a consistent view of a running machine's disk. Never copies
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
-  // Replay rules are those of Start.
-  rpc Fork(ForkRequest) returns (Machine) {
+  // Replay rules are those of CreateMachine.
+  rpc ForkMachine(ForkMachineRequest) returns (Machine) {
     option (nestlet.method) = { operation: "fork" idempotent: true requires: "live_disk_capture" client: "fork" on_handle: "fork" args: { name: "source" kind: "machine" } args: { name: "options" kind: "options" type: "ForkOptions" } adopt: "fork result" deadline: { base_ms: 400000 } reasons: "ALREADY_EXISTS" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" };
   }
   // Saves a running machine's disk and memory at one paused instant under a host-scoped name
   // and keeps the machine running. Snapshots live for the host session, not beyond it.
-  rpc Snapshot(SnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
+  rpc CreateSnapshot(CreateSnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "snapshot" idempotent: true requires: "memory_checkpoint" client: "snapshot" on_handle: "snapshot" args: { name: "source" kind: "machine" } args: { name: "name" kind: "text" } args: { name: "options" kind: "options" type: "SnapshotOptions" } deadline: { base_ms: 300000 extend: "timeout_ms" grace_ms: 30000 } reasons: "ALREADY_EXISTS" };
   }
   // Resolves a snapshot by name, optionally pinned to the id it was issued for.
-  rpc OpenSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
+  rpc GetSnapshot(GetSnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "openSnapshot" client: "openSnapshot" args: { name: "snapshot" kind: "snapshot" error_field: "name" } };
   }
   // Deletes the snapshot. Machines already restored from it keep running.
-  rpc RemoveSnapshot(SnapshotRef) returns (.nestlet.machines.v1.Snapshot) {
+  rpc DeleteSnapshot(DeleteSnapshotRequest) returns (.nestlet.machines.v1.Snapshot) {
     option (nestlet.method) = { operation: "removeSnapshot" client: "removeSnapshot" args: { name: "snapshot" kind: "snapshot" } };
   }
   // Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
-  rpc Restore(RestoreRequest) returns (RestoreResult) {
+  rpc RestoreSnapshot(RestoreSnapshotRequest) returns (RestoreSnapshotResponse) {
     option (nestlet.method) = { operation: "restore" idempotent: true requires: "memory_checkpoint" client: "restore" args: { name: "snapshot" kind: "snapshot" } args: { name: "options" kind: "options" type: "RestoreOptions" } adopt: "restore result" deadline: { base_ms: 360000 extend: "start_timeout_ms" grace_ms: 30000 } };
   }
   // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
@@ -106,21 +107,21 @@ service Machines {
     option (nestlet.method) = { operation: "createVolume" requires: "volumes" client: "createVolume" args: { name: "name" kind: "text" } args: { name: "sizeBytes" kind: "byte_size" } deadline: { base_ms: 60000 } reasons: "ALREADY_EXISTS" reasons: "RESOURCE_EXHAUSTED" };
   }
   // Resolves a volume by name, optionally pinned to the id it was issued for.
-  rpc OpenVolume(VolumeRef) returns (Volume) {
+  rpc GetVolume(GetVolumeRequest) returns (Volume) {
     option (nestlet.method) = { operation: "openVolume" requires: "volumes" client: "openVolume" args: { name: "volume" kind: "volume" error_field: "name" } };
   }
   // Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
-  rpc RemoveVolume(VolumeRef) returns (Volume) {
+  rpc DeleteVolume(DeleteVolumeRequest) returns (Volume) {
     option (nestlet.method) = { operation: "removeVolume" requires: "volumes" client: "removeVolume" args: { name: "volume" kind: "volume" } deadline: { base_ms: 60000 } reasons: "FAILED_PRECONDITION" };
   }
   // Verifies an OCI layout archive (a tar) and adds the image to the host's catalog, optionally
   // tagging it. The first message carries the header, the rest carry archive bytes. Nothing is
   // added when verification fails (INVALID_ARGUMENT "image verification failed: ...").
-  rpc LoadImage(stream ImageChunk) returns (Image) {
+  rpc LoadImage(stream LoadImageRequest) returns (Image) {
     option (nestlet.method) = { streams: { name: "loadImage" via: "archive_file" gate: "images" limit: "maxArchiveBytes" options: "LoadImageOptions" cancel: true operation: "loadImage" doc: "Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection." } operation: "images.load" deadline: { base_ms: 1800000 } requires: "images" reasons: "INVALID_ARGUMENT" };
   }
   // Streams the image as an OCI layout archive that LoadImage accepts, with the same digest.
-  rpc SaveImage(ImageRef) returns (stream ImageChunk) {
+  rpc SaveImage(SaveImageRequest) returns (stream SaveImageResponse) {
     option (nestlet.method) = { streams: { name: "saveImage" via: "new_file" gate: "images" options: "ImageOptions" cancel: true operation: "saveImage" doc: "Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file." } operation: "images.save" deadline: { base_ms: 1800000 } requires: "images" };
   }
   // Lists the images in the host's catalog.
@@ -128,7 +129,7 @@ service Machines {
     option (nestlet.method) = { operation: "images.list" requires: "images" client: "listImages" unwrap: "images" };
   }
   // Returns an image with its layers and config.
-  rpc InspectImage(ImageRef) returns (ImageDetail) {
+  rpc InspectImage(InspectImageRequest) returns (InspectImageResponse) {
     option (nestlet.method) = { operation: "images.inspect" requires: "images" client: "inspectImage" args: { name: "image" kind: "image" } };
   }
   // Points a tag at the image; a moved tag leaves the old content in place.
@@ -137,7 +138,7 @@ service Machines {
   }
   // A tag reference only removes that tag. A digest reference deletes the content and every tag
   // on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
-  rpc RemoveImage(ImageRef) returns (RemoveImageResponse) {
+  rpc RemoveImage(RemoveImageRequest) returns (RemoveImageResponse) {
     option (nestlet.method) = { operation: "images.remove" requires: "images" client: "removeImage" args: { name: "image" kind: "image" } deadline: { base_ms: 120000 } reasons: "FAILED_PRECONDITION" };
   }
   // Download an image from a registry the host's policy names, verify every digest and add
@@ -163,7 +164,7 @@ service Machines {
   //   pull); ABORTED when a step fails ("step N: <instruction>", exit status and its bounded
   //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
   //   RESOURCE_EXHAUSTED when the context or the result is too large.
-  rpc BuildImage(stream BuildChunk) returns (BuildResult) {
+  rpc BuildImage(stream BuildImageRequest) returns (BuildImageResponse) {
     option (nestlet.method) = { streams: { name: "uploadBuild" via: "parts" operation: "buildImage" internal: true doc: "Sends the build header, then the context entries and file data; the build runs on the host." } operation: "images.build" deadline: { base_ms: 3600000 extend: "timeout_ms" grace_ms: 120000 field_or_base: true } requires: "build" reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "CANCELLED" reasons: "RESOURCE_EXHAUSTED" };
   }
   // Publishes the filesystem of a running image machine as a new local image: one layer over
@@ -176,7 +177,7 @@ service Machines {
   //   disk machine is sealed, not committed); INVALID_ARGUMENT for a bad tag; NOT_FOUND for an
   //   unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
   //   RESOURCE_EXHAUSTED when storage runs out.
-  rpc CommitMachine(CommitRequest) returns (Image) {
+  rpc PublishMachineImage(PublishMachineImageRequest) returns (Image) {
     option (nestlet.method) = { operation: "commit" requires: "commit" client: "commitMachine" on_handle: "commit" args: { name: "machine" kind: "machine" error_field: "source" } args: { name: "tag" kind: "text" } args: { name: "options" kind: "cancel" type: "ImageOptions" } refusal: "unsupported-capability" deadline: { base_ms: 600000 } reasons: "FAILED_PRECONDITION" reasons: "INVALID_ARGUMENT" reasons: "NOT_FOUND" reasons: "ABORTED" reasons: "DEADLINE_EXCEEDED" reasons: "RESOURCE_EXHAUSTED" };
   }
 }

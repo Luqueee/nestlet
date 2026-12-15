@@ -73,12 +73,12 @@ fn options(message: &DynamicMessage, extension: &ExtensionDescriptor) -> Option<
     })
 }
 
-/// Capabilities the host reports: the boolean fields of `NegotiateResponse`.
+/// Capabilities the host reports: the boolean fields of `NegotiateCapabilitiesResponse`.
 fn capabilities(description: &Description) -> BTreeSet<String> {
     description
         .pool
-        .get_message_by_name("nestlet.machines.v1.NegotiateResponse")
-        .expect("NegotiateResponse")
+        .get_message_by_name("nestlet.machines.v1.NegotiateCapabilitiesResponse")
+        .expect("NegotiateCapabilitiesResponse")
         .fields()
         .filter(|field| field.kind() == Kind::Bool)
         .map(|field| field.name().to_owned())

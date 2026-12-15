@@ -8,18 +8,18 @@ import (
 
 // What the host reports it can do.
 type HostCapabilities struct {
-	// Machines can be booted from sealed system disks (OpenDisk, Start, Seal).
+	// Machines can be booted from sealed system disks (GetDisk, CreateMachine, SealMachine).
 	SystemDisks bool `json:"systemDisks"`
 	// Machines can be attached to an approved host bridge; see `bridges`.
 	BridgeNetwork bool `json:"bridgeNetwork"`
 	// Bridges the administrator approved. Empty when bridge networking is off.
 	Bridges []string `json:"bridges"`
-	// A running machine's disk can be captured live, so Fork is available.
+	// A running machine's disk can be captured live, so ForkMachine is available.
 	LiveDiskCapture bool `json:"liveDiskCapture"`
-	// A running machine's memory can be saved and restored, so Snapshot and Restore are
+	// A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
 	// available. Implies live_disk_capture.
 	MemoryCheckpoint bool `json:"memoryCheckpoint"`
-	// CreateVolume and mounts in Start are available.
+	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `json:"volumes"`
 	// Largest single volume, in bytes. Zero when volumes are unavailable.
 	MaxVolumeBytes uint64 `json:"maxVolumeBytes"`
@@ -29,7 +29,7 @@ type HostCapabilities struct {
 	HostID string `json:"hostId"`
 	// Largest archive LoadImage accepts, in bytes. Zero when images are unavailable.
 	MaxArchiveBytes uint64 `json:"maxArchiveBytes"`
-	// Upper bound, in milliseconds, between the loss of a machine's owner (its `Own` stream
+	// Upper bound, in milliseconds, between the loss of a machine's owner (its `OwnMachine` stream
 	// ending or the connection going silent) and the host starting to destroy the running or
 	// stopped machine; it also bounds how long a new machine waits for its first owner.
 	MachineLeaseMs uint32 `json:"machineLeaseMs"`
@@ -37,9 +37,9 @@ type HostCapabilities struct {
 	ImagePull bool `json:"imagePull"`
 	// Registries a pull may contact, as references name them.
 	Registries []string `json:"registries"`
-	// ReadFile and WriteFile are available.
+	// DownloadMachineFile and UploadMachineFile are available.
 	Files bool `json:"files"`
-	// Largest file ReadFile and WriteFile move, in bytes. Zero when files are unavailable.
+	// Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable.
 	MaxFileBytes uint64 `json:"maxFileBytes"`
 	// BuildImage is available.
 	Build bool `json:"build"`
@@ -47,7 +47,7 @@ type HostCapabilities struct {
 	BuildNetworks []string `json:"buildNetworks"`
 	// Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
 	MaxContextBytes uint64 `json:"maxContextBytes"`
-	// CommitMachine is available (it needs the build VM).
+	// PublishMachineImage is available (it needs the build VM).
 	Commit bool `json:"commit"`
 	// The bridge a network without a name selects; empty when none is configured.
 	DefaultBridge string `json:"defaultBridge,omitempty"`
@@ -55,7 +55,7 @@ type HostCapabilities struct {
 	NATNetwork bool `json:"natNetwork"`
 }
 
-func hostCapabilitiesFromWire(v *wire.NegotiateResponse) (*HostCapabilities, error) {
+func hostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapabilities, error) {
 	return &HostCapabilities{
 		SystemDisks:      v.GetSystemDisks(),
 		BridgeNetwork:    v.GetBridgeNetwork(),

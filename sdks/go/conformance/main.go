@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	nestlet "github.com/Luqueee/nestlet/sdks/go"
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 type scenario struct {

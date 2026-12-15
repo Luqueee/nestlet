@@ -1,10 +1,10 @@
-import { Machines } from '../generated/machines_pb';
+import { MachinesService } from '../generated/machines_pb';
 import { toMachineReply } from '../facade/machine_wire';
 import type { MachineReply } from '../facade/machine';
 import type { Transport } from './transport';
 
 /**
- * Holds the owner stream of a machine, `Machines.Own`: the host keeps the machine alive while the
+ * Holds the owner stream of a machine, `MachinesService.OwnMachine`: the host keeps the machine alive while the
  * stream is open and reclaims it after it ends, so no timer is needed. Hand-written because the
  * stream's lifetime is the runtime's (cancellation, the client closing); the wire call is not
  * an operation of the generated facade.
@@ -26,7 +26,7 @@ export function ownerStream(
       const api = await transport.machines();
       // No deadline: the stream lives as long as its owner.
       for await (const reply of api.download(
-        Machines.method.own,
+        MachinesService.method.ownMachine,
         { machineId: id },
         signal,
         Infinity,

@@ -33,20 +33,16 @@ lint:
     PACKAGE_VERSION_SUFFIX:
       - api/nestlet/method.proto
       - api/nestlet/options.proto
-    # pending task 4.4: names of services, methods, requests and responses.
+    # The standard methods return the resource itself (AIP-131, 133 and 135) and several custom
+    # methods return the resource they act on (AIP-136), so one message is the response of
+    # Create, Get, Delete and of the custom methods of its resource. buf asks for a response
+    # message of its own per method, which AIP-131 forbids for Get.
     RPC_REQUEST_RESPONSE_UNIQUE:
       - api/nestlet/v1/machines.proto
       - api/nestlet/v1/workspaces.proto
-    # pending task 4.4: as RPC_REQUEST_RESPONSE_UNIQUE.
-    RPC_REQUEST_STANDARD_NAME:
-      - api/nestlet/v1/machines.proto
-      - api/nestlet/v1/workspaces.proto
-    # pending task 4.4: as RPC_REQUEST_RESPONSE_UNIQUE.
+    # Same reason as RPC_REQUEST_RESPONSE_UNIQUE: a response named after the resource, not after
+    # the method.
     RPC_RESPONSE_STANDARD_NAME:
-      - api/nestlet/v1/machines.proto
-      - api/nestlet/v1/workspaces.proto
-    # pending task 4.4: the services `Machines` and `Workspaces` get their names with the rest.
-    SERVICE_SUFFIX:
       - api/nestlet/v1/machines.proto
       - api/nestlet/v1/workspaces.proto
 breaking:
@@ -54,3 +50,7 @@ breaking:
     # The wire is the contract: the binary encoding and its JSON mapping. Source compatibility of
     # generated code is not promised.
     - WIRE_JSON
+    # The gRPC path `/package.Service/Method` is part of the wire too, and WIRE_JSON does not look
+    # at it: a removed or renamed service or method fails every caller of the old path.
+    - SERVICE_NO_DELETE
+    - RPC_NO_DELETE

@@ -84,7 +84,7 @@ func (MachineState) EnumDescriptor() ([]byte, []int) {
 }
 
 // Boots a machine from a sealed system disk or from a local image.
-type StartRequest struct {
+type CreateMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -118,20 +118,20 @@ type StartRequest struct {
 	sizeCache        protoimpl.SizeCache
 }
 
-func (x *StartRequest) Reset() {
-	*x = StartRequest{}
+func (x *CreateMachineRequest) Reset() {
+	*x = CreateMachineRequest{}
 	mi := &file_machine_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *StartRequest) String() string {
+func (x *CreateMachineRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*StartRequest) ProtoMessage() {}
+func (*CreateMachineRequest) ProtoMessage() {}
 
-func (x *StartRequest) ProtoReflect() protoreflect.Message {
+func (x *CreateMachineRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_machine_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -143,90 +143,90 @@ func (x *StartRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use StartRequest.ProtoReflect.Descriptor instead.
-func (*StartRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use CreateMachineRequest.ProtoReflect.Descriptor instead.
+func (*CreateMachineRequest) Descriptor() ([]byte, []int) {
 	return file_machine_proto_rawDescGZIP(), []int{0}
 }
 
-func (x *StartRequest) GetRequestId() string {
+func (x *CreateMachineRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-func (x *StartRequest) GetName() string {
+func (x *CreateMachineRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *StartRequest) GetDiskId() string {
+func (x *CreateMachineRequest) GetDiskId() string {
 	if x != nil {
 		return x.DiskId
 	}
 	return ""
 }
 
-func (x *StartRequest) GetCpus() uint32 {
+func (x *CreateMachineRequest) GetCpus() uint32 {
 	if x != nil {
 		return x.Cpus
 	}
 	return 0
 }
 
-func (x *StartRequest) GetMemoryMib() uint32 {
+func (x *CreateMachineRequest) GetMemoryMib() uint32 {
 	if x != nil {
 		return x.MemoryMib
 	}
 	return 0
 }
 
-func (x *StartRequest) GetNetwork() *BridgeNetwork {
+func (x *CreateMachineRequest) GetNetwork() *BridgeNetwork {
 	if x != nil {
 		return x.Network
 	}
 	return nil
 }
 
-func (x *StartRequest) GetNat() *NatNetwork {
+func (x *CreateMachineRequest) GetNat() *NatNetwork {
 	if x != nil {
 		return x.Nat
 	}
 	return nil
 }
 
-func (x *StartRequest) GetStartTimeoutMs() uint32 {
+func (x *CreateMachineRequest) GetStartTimeoutMs() uint32 {
 	if x != nil {
 		return x.StartTimeoutMs
 	}
 	return 0
 }
 
-func (x *StartRequest) GetMounts() []*Mount {
+func (x *CreateMachineRequest) GetMounts() []*Mount {
 	if x != nil {
 		return x.Mounts
 	}
 	return nil
 }
 
-func (x *StartRequest) GetImage() *ImageRef {
+func (x *CreateMachineRequest) GetImage() *ImageRef {
 	if x != nil {
 		return x.Image
 	}
 	return nil
 }
 
-func (x *StartRequest) GetNetworkTimeoutMs() uint32 {
+func (x *CreateMachineRequest) GetNetworkTimeoutMs() uint32 {
 	if x != nil {
 		return x.NetworkTimeoutMs
 	}
 	return 0
 }
 
-// Selects a machine by the id the host assigned to it.
-type MachineRef struct {
+// Selects a machine for GetMachine by the id the host assigned to it.
+type GetMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The machine_id assigned by the host, never a name.
 	MachineId     string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -234,20 +234,20 @@ type MachineRef struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *MachineRef) Reset() {
-	*x = MachineRef{}
+func (x *GetMachineRequest) Reset() {
+	*x = GetMachineRequest{}
 	mi := &file_machine_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *MachineRef) String() string {
+func (x *GetMachineRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*MachineRef) ProtoMessage() {}
+func (*GetMachineRequest) ProtoMessage() {}
 
-func (x *MachineRef) ProtoReflect() protoreflect.Message {
+func (x *GetMachineRequest) ProtoReflect() protoreflect.Message {
 	mi := &file_machine_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -259,12 +259,150 @@ func (x *MachineRef) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use MachineRef.ProtoReflect.Descriptor instead.
-func (*MachineRef) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetMachineRequest.ProtoReflect.Descriptor instead.
+func (*GetMachineRequest) Descriptor() ([]byte, []int) {
 	return file_machine_proto_rawDescGZIP(), []int{1}
 }
 
-func (x *MachineRef) GetMachineId() string {
+func (x *GetMachineRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+// Selects the machine StopMachine powers off, by the id the host assigned to it.
+type StopMachineRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The machine_id assigned by the host, never a name.
+	MachineId     string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StopMachineRequest) Reset() {
+	*x = StopMachineRequest{}
+	mi := &file_machine_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StopMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StopMachineRequest) ProtoMessage() {}
+
+func (x *StopMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StopMachineRequest.ProtoReflect.Descriptor instead.
+func (*StopMachineRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *StopMachineRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+// Selects the machine OwnMachine keeps alive, by the id the host assigned to it.
+type OwnMachineRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The machine_id assigned by the host, never a name.
+	MachineId     string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OwnMachineRequest) Reset() {
+	*x = OwnMachineRequest{}
+	mi := &file_machine_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OwnMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OwnMachineRequest) ProtoMessage() {}
+
+func (x *OwnMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OwnMachineRequest.ProtoReflect.Descriptor instead.
+func (*OwnMachineRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *OwnMachineRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+// Selects the machine DeleteMachine discards, by the id the host assigned to it.
+type DeleteMachineRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The machine_id assigned by the host, never a name.
+	MachineId     string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteMachineRequest) Reset() {
+	*x = DeleteMachineRequest{}
+	mi := &file_machine_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteMachineRequest) ProtoMessage() {}
+
+func (x *DeleteMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteMachineRequest.ProtoReflect.Descriptor instead.
+func (*DeleteMachineRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *DeleteMachineRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
@@ -300,7 +438,7 @@ type Machine struct {
 
 func (x *Machine) Reset() {
 	*x = Machine{}
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_machine_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -312,7 +450,7 @@ func (x *Machine) String() string {
 func (*Machine) ProtoMessage() {}
 
 func (x *Machine) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[2]
+	mi := &file_machine_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -325,7 +463,7 @@ func (x *Machine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Machine.ProtoReflect.Descriptor instead.
 func (*Machine) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{2}
+	return file_machine_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Machine) GetMachineId() string {
@@ -392,7 +530,7 @@ func (x *Machine) GetNetwork() *NetworkStatus {
 }
 
 // Boots a stopped machine again.
-type RestartRequest struct {
+type RestartMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// ID of the machine to restart.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
@@ -405,21 +543,21 @@ type RestartRequest struct {
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *RestartRequest) Reset() {
-	*x = RestartRequest{}
-	mi := &file_machine_proto_msgTypes[3]
+func (x *RestartMachineRequest) Reset() {
+	*x = RestartMachineRequest{}
+	mi := &file_machine_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *RestartRequest) String() string {
+func (x *RestartMachineRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*RestartRequest) ProtoMessage() {}
+func (*RestartMachineRequest) ProtoMessage() {}
 
-func (x *RestartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[3]
+func (x *RestartMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -430,237 +568,34 @@ func (x *RestartRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use RestartRequest.ProtoReflect.Descriptor instead.
-func (*RestartRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{3}
+// Deprecated: Use RestartMachineRequest.ProtoReflect.Descriptor instead.
+func (*RestartMachineRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{6}
 }
 
-func (x *RestartRequest) GetMachineId() string {
+func (x *RestartMachineRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
 	return ""
 }
 
-func (x *RestartRequest) GetStartTimeoutMs() uint32 {
+func (x *RestartMachineRequest) GetStartTimeoutMs() uint32 {
 	if x != nil {
 		return x.StartTimeoutMs
 	}
 	return 0
 }
 
-func (x *RestartRequest) GetRequestId() string {
+func (x *RestartMachineRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-// Runs one command in the guest of a running machine and waits for it to end.
-type ExecRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// ID of the machine to run the command in.
-	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	// Literal arguments, no shell. Mutually exclusive with shell.
-	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
-	// Run through the guest's /bin/sh -c.
-	Shell string `protobuf:"bytes,3,opt,name=shell,proto3" json:"shell,omitempty"`
-	// Zero selects the host default.
-	TimeoutMs uint32 `protobuf:"varint,4,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
-	// Per-stream cap; zero selects the host default. Excess is dropped and reported.
-	MaxOutputBytes uint32 `protobuf:"varint,5,opt,name=max_output_bytes,json=maxOutputBytes,proto3" json:"max_output_bytes,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
-}
-
-func (x *ExecRequest) Reset() {
-	*x = ExecRequest{}
-	mi := &file_machine_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ExecRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ExecRequest) ProtoMessage() {}
-
-func (x *ExecRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ExecRequest.ProtoReflect.Descriptor instead.
-func (*ExecRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *ExecRequest) GetMachineId() string {
-	if x != nil {
-		return x.MachineId
-	}
-	return ""
-}
-
-func (x *ExecRequest) GetArgv() []string {
-	if x != nil {
-		return x.Argv
-	}
-	return nil
-}
-
-func (x *ExecRequest) GetShell() string {
-	if x != nil {
-		return x.Shell
-	}
-	return ""
-}
-
-func (x *ExecRequest) GetTimeoutMs() uint32 {
-	if x != nil {
-		return x.TimeoutMs
-	}
-	return 0
-}
-
-func (x *ExecRequest) GetMaxOutputBytes() uint32 {
-	if x != nil {
-		return x.MaxOutputBytes
-	}
-	return 0
-}
-
-// How a command ended and what it wrote.
-type ExecResult struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Types that are valid to be assigned to Outcome:
-	//
-	//	*ExecResult_Code
-	//	*ExecResult_Signal
-	Outcome isExecResult_Outcome `protobuf_oneof:"outcome"`
-	// Standard output, up to the request's per-stream cap.
-	Stdout []byte `protobuf:"bytes,3,opt,name=stdout,proto3" json:"stdout,omitempty"`
-	// Standard error, up to the request's per-stream cap.
-	Stderr []byte `protobuf:"bytes,4,opt,name=stderr,proto3" json:"stderr,omitempty"`
-	// True when standard output went over the cap and the excess was dropped.
-	StdoutTruncated bool `protobuf:"varint,5,opt,name=stdout_truncated,json=stdoutTruncated,proto3" json:"stdout_truncated,omitempty"`
-	// True when standard error went over the cap and the excess was dropped.
-	StderrTruncated bool `protobuf:"varint,6,opt,name=stderr_truncated,json=stderrTruncated,proto3" json:"stderr_truncated,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
-}
-
-func (x *ExecResult) Reset() {
-	*x = ExecResult{}
-	mi := &file_machine_proto_msgTypes[5]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ExecResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ExecResult) ProtoMessage() {}
-
-func (x *ExecResult) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[5]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ExecResult.ProtoReflect.Descriptor instead.
-func (*ExecResult) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *ExecResult) GetOutcome() isExecResult_Outcome {
-	if x != nil {
-		return x.Outcome
-	}
-	return nil
-}
-
-func (x *ExecResult) GetCode() int32 {
-	if x != nil {
-		if x, ok := x.Outcome.(*ExecResult_Code); ok {
-			return x.Code
-		}
-	}
-	return 0
-}
-
-func (x *ExecResult) GetSignal() int32 {
-	if x != nil {
-		if x, ok := x.Outcome.(*ExecResult_Signal); ok {
-			return x.Signal
-		}
-	}
-	return 0
-}
-
-func (x *ExecResult) GetStdout() []byte {
-	if x != nil {
-		return x.Stdout
-	}
-	return nil
-}
-
-func (x *ExecResult) GetStderr() []byte {
-	if x != nil {
-		return x.Stderr
-	}
-	return nil
-}
-
-func (x *ExecResult) GetStdoutTruncated() bool {
-	if x != nil {
-		return x.StdoutTruncated
-	}
-	return false
-}
-
-func (x *ExecResult) GetStderrTruncated() bool {
-	if x != nil {
-		return x.StderrTruncated
-	}
-	return false
-}
-
-type isExecResult_Outcome interface {
-	isExecResult_Outcome()
-}
-
-type ExecResult_Code struct {
-	// Exit status, set when the process exited by itself.
-	Code int32 `protobuf:"varint,1,opt,name=code,proto3,oneof"`
-}
-
-type ExecResult_Signal struct {
-	// Number of the signal that ended the process, set when a signal did.
-	Signal int32 `protobuf:"varint,2,opt,name=signal,proto3,oneof"`
-}
-
-func (*ExecResult_Code) isExecResult_Outcome() {}
-
-func (*ExecResult_Signal) isExecResult_Outcome() {}
-
 // Creates a running copy of a running machine from a live capture of its disk.
-type ForkRequest struct {
+type ForkMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -684,21 +619,21 @@ type ForkRequest struct {
 	sizeCache      protoimpl.SizeCache
 }
 
-func (x *ForkRequest) Reset() {
-	*x = ForkRequest{}
-	mi := &file_machine_proto_msgTypes[6]
+func (x *ForkMachineRequest) Reset() {
+	*x = ForkMachineRequest{}
+	mi := &file_machine_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *ForkRequest) String() string {
+func (x *ForkMachineRequest) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*ForkRequest) ProtoMessage() {}
+func (*ForkMachineRequest) ProtoMessage() {}
 
-func (x *ForkRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_machine_proto_msgTypes[6]
+func (x *ForkMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_machine_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -709,61 +644,61 @@ func (x *ForkRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use ForkRequest.ProtoReflect.Descriptor instead.
-func (*ForkRequest) Descriptor() ([]byte, []int) {
-	return file_machine_proto_rawDescGZIP(), []int{6}
+// Deprecated: Use ForkMachineRequest.ProtoReflect.Descriptor instead.
+func (*ForkMachineRequest) Descriptor() ([]byte, []int) {
+	return file_machine_proto_rawDescGZIP(), []int{7}
 }
 
-func (x *ForkRequest) GetRequestId() string {
+func (x *ForkMachineRequest) GetRequestId() string {
 	if x != nil {
 		return x.RequestId
 	}
 	return ""
 }
 
-func (x *ForkRequest) GetSource() string {
+func (x *ForkMachineRequest) GetSource() string {
 	if x != nil {
 		return x.Source
 	}
 	return ""
 }
 
-func (x *ForkRequest) GetName() string {
+func (x *ForkMachineRequest) GetName() string {
 	if x != nil {
 		return x.Name
 	}
 	return ""
 }
 
-func (x *ForkRequest) GetCpus() uint32 {
+func (x *ForkMachineRequest) GetCpus() uint32 {
 	if x != nil {
 		return x.Cpus
 	}
 	return 0
 }
 
-func (x *ForkRequest) GetMemoryMib() uint32 {
+func (x *ForkMachineRequest) GetMemoryMib() uint32 {
 	if x != nil {
 		return x.MemoryMib
 	}
 	return 0
 }
 
-func (x *ForkRequest) GetNetwork() *BridgeNetwork {
+func (x *ForkMachineRequest) GetNetwork() *BridgeNetwork {
 	if x != nil {
 		return x.Network
 	}
 	return nil
 }
 
-func (x *ForkRequest) GetNat() *NatNetwork {
+func (x *ForkMachineRequest) GetNat() *NatNetwork {
 	if x != nil {
 		return x.Nat
 	}
 	return nil
 }
 
-func (x *ForkRequest) GetStartTimeoutMs() uint32 {
+func (x *ForkMachineRequest) GetStartTimeoutMs() uint32 {
 	if x != nil {
 		return x.StartTimeoutMs
 	}
@@ -774,8 +709,8 @@ var File_machine_proto protoreflect.FileDescriptor
 
 const file_machine_proto_rawDesc = "" +
 	"\n" +
-	"\rmachine.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\vimage.proto\x1a\rnetwork.proto\x1a\fvolume.proto\"\xf2\b\n" +
-	"\fStartRequest\x12s\n" +
+	"\rmachine.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\vimage.proto\x1a\rnetwork.proto\x1a\fvolume.proto\"\xfa\b\n" +
+	"\x14CreateMachineRequest\x12s\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\x12G\n" +
 	"\x04name\x18\x02 \x01(\tB3\xa2\xb5\x18/*'2%must be a non-empty string when givenR\x04nameR\x04name\x12@\n" +
@@ -802,9 +737,17 @@ const file_machine_proto_rawDesc = "" +
 	"\n" +
 	"\b_networkB\x06\n" +
 	"\x04_natB\b\n" +
-	"\x06_image\"m\n" +
+	"\x06_image\"t\n" +
+	"\x11GetMachineRequest\x12_\n" +
 	"\n" +
-	"MachineRef\x12_\n" +
+	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\"u\n" +
+	"\x12StopMachineRequest\x12_\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\"t\n" +
+	"\x11OwnMachineRequest\x12_\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\"w\n" +
+	"\x14DeleteMachineRequest\x12_\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\"\xe4\x04\n" +
 	"\aMachine\x12+\n" +
@@ -823,32 +766,14 @@ const file_machine_proto_rawDesc = "" +
 	"\fMachineReply\x12\amachine\"\n" +
 	"machine_idB\n" +
 	"\n" +
-	"\b_network\"\xca\x02\n" +
-	"\x0eRestartRequest\x12_\n" +
+	"\b_network\"\xd1\x02\n" +
+	"\x15RestartMachineRequest\x12_\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\x12b\n" +
 	"\x10start_timeout_ms\x18\x02 \x01(\rB8\xa2\xb5\x184\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x16options.startTimeoutMsR\x0estartTimeoutMs\x12s\n" +
 	"\n" +
-	"request_id\x18\x03 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\"\xfc\x02\n" +
-	"\vExecRequest\x12_\n" +
-	"\n" +
-	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\x12&\n" +
-	"\x04argv\x18\x02 \x03(\tB\x12\xa2\xb5\x18\x0eR\fcommand.argvR\x04argv\x12)\n" +
-	"\x05shell\x18\x03 \x01(\tB\x13\xa2\xb5\x18\x0fR\rcommand.shellR\x05shell\x12R\n" +
-	"\n" +
-	"timeout_ms\x18\x04 \x01(\rB3\xa2\xb5\x18/\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x11options.timeoutMsR\ttimeoutMs\x12e\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\rB;\xa2\xb5\x187\x12\fhost default\x1a\x05bytes*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x16options.maxOutputBytesR\x0emaxOutputBytes\"\xfe\x01\n" +
-	"\n" +
-	"ExecResult\x12$\n" +
-	"\x04code\x18\x01 \x01(\x05B\x0e\xa2\xb5\x18\n" +
-	":\bexitCodeH\x00R\x04code\x12&\n" +
-	"\x06signal\x18\x02 \x01(\x05B\f\xa2\xb5\x18\b:\x06signalH\x00R\x06signal\x12\x16\n" +
-	"\x06stdout\x18\x03 \x01(\fR\x06stdout\x12\x16\n" +
-	"\x06stderr\x18\x04 \x01(\fR\x06stderr\x12)\n" +
-	"\x10stdout_truncated\x18\x05 \x01(\bR\x0fstdoutTruncated\x12)\n" +
-	"\x10stderr_truncated\x18\x06 \x01(\bR\x0fstderrTruncated:\x11\xaa\xb5\x18\r\x12\vexec resultB\t\n" +
-	"\aoutcome\"\x95\x06\n" +
-	"\vForkRequest\x12s\n" +
+	"request_id\x18\x03 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\"\x9c\x06\n" +
+	"\x12ForkMachineRequest\x12s\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tBT\xa2\xb5\x18P2Hgenerated by the SDK for every call and reused when the call is replayedR\x04uuidR\trequestId\x12\\\n" +
 	"\x06source\x18\x02 \x01(\tBD\xa2\xb5\x18@26bound by the machine handle the operation is called onR\x06sourceR\x06source\x12O\n" +
@@ -884,32 +809,33 @@ func file_machine_proto_rawDescGZIP() []byte {
 }
 
 var file_machine_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_machine_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
 var file_machine_proto_goTypes = []any{
-	(MachineState)(0),      // 0: nestlet.machines.v1.MachineState
-	(*StartRequest)(nil),   // 1: nestlet.machines.v1.StartRequest
-	(*MachineRef)(nil),     // 2: nestlet.machines.v1.MachineRef
-	(*Machine)(nil),        // 3: nestlet.machines.v1.Machine
-	(*RestartRequest)(nil), // 4: nestlet.machines.v1.RestartRequest
-	(*ExecRequest)(nil),    // 5: nestlet.machines.v1.ExecRequest
-	(*ExecResult)(nil),     // 6: nestlet.machines.v1.ExecResult
-	(*ForkRequest)(nil),    // 7: nestlet.machines.v1.ForkRequest
-	(*BridgeNetwork)(nil),  // 8: nestlet.machines.v1.BridgeNetwork
-	(*NatNetwork)(nil),     // 9: nestlet.machines.v1.NatNetwork
-	(*Mount)(nil),          // 10: nestlet.machines.v1.Mount
-	(*ImageRef)(nil),       // 11: nestlet.machines.v1.ImageRef
-	(*NetworkStatus)(nil),  // 12: nestlet.machines.v1.NetworkStatus
+	(MachineState)(0),             // 0: nestlet.machines.v1.MachineState
+	(*CreateMachineRequest)(nil),  // 1: nestlet.machines.v1.CreateMachineRequest
+	(*GetMachineRequest)(nil),     // 2: nestlet.machines.v1.GetMachineRequest
+	(*StopMachineRequest)(nil),    // 3: nestlet.machines.v1.StopMachineRequest
+	(*OwnMachineRequest)(nil),     // 4: nestlet.machines.v1.OwnMachineRequest
+	(*DeleteMachineRequest)(nil),  // 5: nestlet.machines.v1.DeleteMachineRequest
+	(*Machine)(nil),               // 6: nestlet.machines.v1.Machine
+	(*RestartMachineRequest)(nil), // 7: nestlet.machines.v1.RestartMachineRequest
+	(*ForkMachineRequest)(nil),    // 8: nestlet.machines.v1.ForkMachineRequest
+	(*BridgeNetwork)(nil),         // 9: nestlet.machines.v1.BridgeNetwork
+	(*NatNetwork)(nil),            // 10: nestlet.machines.v1.NatNetwork
+	(*Mount)(nil),                 // 11: nestlet.machines.v1.Mount
+	(*ImageRef)(nil),              // 12: nestlet.machines.v1.ImageRef
+	(*NetworkStatus)(nil),         // 13: nestlet.machines.v1.NetworkStatus
 }
 var file_machine_proto_depIdxs = []int32{
-	8,  // 0: nestlet.machines.v1.StartRequest.network:type_name -> nestlet.machines.v1.BridgeNetwork
-	9,  // 1: nestlet.machines.v1.StartRequest.nat:type_name -> nestlet.machines.v1.NatNetwork
-	10, // 2: nestlet.machines.v1.StartRequest.mounts:type_name -> nestlet.machines.v1.Mount
-	11, // 3: nestlet.machines.v1.StartRequest.image:type_name -> nestlet.machines.v1.ImageRef
+	9,  // 0: nestlet.machines.v1.CreateMachineRequest.network:type_name -> nestlet.machines.v1.BridgeNetwork
+	10, // 1: nestlet.machines.v1.CreateMachineRequest.nat:type_name -> nestlet.machines.v1.NatNetwork
+	11, // 2: nestlet.machines.v1.CreateMachineRequest.mounts:type_name -> nestlet.machines.v1.Mount
+	12, // 3: nestlet.machines.v1.CreateMachineRequest.image:type_name -> nestlet.machines.v1.ImageRef
 	0,  // 4: nestlet.machines.v1.Machine.state:type_name -> nestlet.machines.v1.MachineState
-	10, // 5: nestlet.machines.v1.Machine.mounts:type_name -> nestlet.machines.v1.Mount
-	12, // 6: nestlet.machines.v1.Machine.network:type_name -> nestlet.machines.v1.NetworkStatus
-	8,  // 7: nestlet.machines.v1.ForkRequest.network:type_name -> nestlet.machines.v1.BridgeNetwork
-	9,  // 8: nestlet.machines.v1.ForkRequest.nat:type_name -> nestlet.machines.v1.NatNetwork
+	11, // 5: nestlet.machines.v1.Machine.mounts:type_name -> nestlet.machines.v1.Mount
+	13, // 6: nestlet.machines.v1.Machine.network:type_name -> nestlet.machines.v1.NetworkStatus
+	9,  // 7: nestlet.machines.v1.ForkMachineRequest.network:type_name -> nestlet.machines.v1.BridgeNetwork
+	10, // 8: nestlet.machines.v1.ForkMachineRequest.nat:type_name -> nestlet.machines.v1.NatNetwork
 	9,  // [9:9] is the sub-list for method output_type
 	9,  // [9:9] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
@@ -926,19 +852,15 @@ func file_machine_proto_init() {
 	file_network_proto_init()
 	file_volume_proto_init()
 	file_machine_proto_msgTypes[0].OneofWrappers = []any{}
-	file_machine_proto_msgTypes[2].OneofWrappers = []any{}
-	file_machine_proto_msgTypes[5].OneofWrappers = []any{
-		(*ExecResult_Code)(nil),
-		(*ExecResult_Signal)(nil),
-	}
-	file_machine_proto_msgTypes[6].OneofWrappers = []any{}
+	file_machine_proto_msgTypes[5].OneofWrappers = []any{}
+	file_machine_proto_msgTypes[7].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_machine_proto_rawDesc), len(file_machine_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   7,
+			NumMessages:   8,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

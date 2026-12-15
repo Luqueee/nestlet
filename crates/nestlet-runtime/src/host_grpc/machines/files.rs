@@ -158,7 +158,10 @@ fn checked_path(path: &str) -> Result<(), Status> {
 }
 
 impl Inner {
-    pub(super) fn read_file(&self, request: wire::ReadFileRequest) -> Result<Vec<u8>, Status> {
+    pub(super) fn read_file(
+        &self,
+        request: wire::DownloadMachineFileRequest,
+    ) -> Result<Vec<u8>, Status> {
         checked_path(&request.path)?;
         let max = match request.max_bytes {
             0 => DEFAULT_FILE,
@@ -183,7 +186,7 @@ impl Inner {
         &self,
         header: wire::WriteFileHeader,
         data: Vec<u8>,
-    ) -> Result<wire::WriteFileResult, Status> {
+    ) -> Result<wire::UploadMachineFileResponse, Status> {
         checked_path(&header.path)?;
         if header.mode & !0o7777 != 0 {
             return Err(reason::invalid_argument("invalid file mode"));
@@ -198,6 +201,6 @@ impl Inner {
         let size_bytes = instance
             .write_file(&header.path, header.mode, data)
             .map_err(file_status)?;
-        Ok(wire::WriteFileResult { size_bytes })
+        Ok(wire::UploadMachineFileResponse { size_bytes })
     }
 }
