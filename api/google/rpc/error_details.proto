@@ -1,0 +1,14 @@
+// Subset of googleapis (google/rpc/error_details.proto, Apache-2.0): only `ErrorInfo`, the one
+// detail the Nestlet host attaches to a failure.
+syntax = "proto3";
+
+package google.rpc;
+
+message ErrorInfo {
+  // The stable reason of the failure: the lowercase name of a `nestlet.machines.v1.ErrorReason`.
+  string reason = 1;
+  // The logical grouping of the reason.
+  string domain = 2;
+  // Structured details of the failure.
+  map<string, string> metadata = 3;
+}

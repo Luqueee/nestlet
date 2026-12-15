@@ -7,13 +7,15 @@
 //! `<name>_wire.ts` for the reply messages annotated as models (the read-only values of the SDK
 //! and the functions that build them from the wire messages), and `<name>_requests.ts` for the
 //! request side (builders, handles, the operation table). The plugin parameter, a comma-separated
-//! list, selects what is written: `models`, `requests` (both when neither is given) and
+//! list, selects what is written: `models`, `requests` (both when neither is given),
+//! `reasons` (the reason-to-kind table of the error reasons, `<name>_reasons.ts`) and
 //! `wire=<dir>`, the directory of the wire bindings (`<name>_pb`) relative to the output file.
 
 mod model;
 mod models;
 mod ops;
 mod plans;
+mod reasons;
 
 use std::path::Path;
 
@@ -57,6 +59,7 @@ struct Params {
     models: bool,
     client: bool,
     plans: bool,
+    reasons: bool,
     requests: bool,
     wire: String,
 }
@@ -67,6 +70,7 @@ impl Params {
             models: false,
             client: false,
             plans: false,
+            reasons: false,
             requests: false,
             wire: ".".into(),
         };
@@ -75,6 +79,7 @@ impl Params {
                 "models" => params.models = true,
                 "client" => params.client = true,
                 "plans" => params.plans = true,
+                "reasons" => params.reasons = true,
                 "requests" => params.requests = true,
                 _ => match item.strip_prefix("wire=") {
                     Some(dir) => params.wire = dir.trim_end_matches('/').to_owned(),
@@ -82,8 +87,10 @@ impl Params {
                 },
             }
         }
-        if !params.models && !params.requests && !params.client && !params.plans {
+        if !params.models && !params.requests && !params.client && !params.plans && !params.reasons
+        {
             params.models = true;
+            params.reasons = true;
             params.plans = true;
             params.client = true;
             params.requests = true;
@@ -148,6 +155,11 @@ fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Ve
                 outputs.push((format!("{stem}_planner.ts"), plan.planner));
                 outputs.push((format!("{stem}_plan_wire.ts"), plan.wire));
             }
+        }
+        if params.reasons
+            && let Some(table) = reasons::table(pool, &file)?
+        {
+            outputs.push((format!("{stem}_reasons.ts"), table));
         }
         if params.requests {
             outputs.push((

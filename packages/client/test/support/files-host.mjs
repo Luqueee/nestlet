@@ -1,13 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
 import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
-import { fakeHost, mib, wire } from './machines-host.mjs';
+import { fakeHost, mib, statusOf, wire } from './machines-host.mjs';
 import { definition } from './images-host.mjs';
-
-const failure = (/** @type {{ code: number, message: string }} */ { code, message }) => ({
-  code,
-  message,
-});
 
 /** @import { ServerReadableStream, ServerWritableStream } from '@grpc/grpc-js' */
 /** @import { MessageShape } from '@bufbuild/protobuf' */
@@ -22,12 +17,16 @@ const secret = 'secret host detail';
 
 /** @param {string} path @returns {{ code: number, message: string } | undefined} */
 const refusal = (path) => {
-  if (!path.startsWith('/')) return { code: status.INVALID_ARGUMENT, message: 'path' };
-  if (path === '/outside') return { code: status.PERMISSION_DENIED, message: secret };
-  if (path === '/gone') return { code: status.NOT_FOUND, message: 'machine not found: x' };
-  if (path === '/stopped') return { code: status.FAILED_PRECONDITION, message: secret };
+  if (!path.startsWith('/'))
+    return { code: status.INVALID_ARGUMENT, message: 'path', reason: 'invalid_argument' };
+  if (path === '/outside')
+    return { code: status.PERMISSION_DENIED, message: secret, reason: 'path_escape' };
+  if (path === '/gone')
+    return { code: status.NOT_FOUND, message: 'machine not found: x', reason: 'not_found' };
+  if (path === '/stopped')
+    return { code: status.FAILED_PRECONDITION, message: secret, reason: 'failed_precondition' };
   if (path === '/missing' || path.startsWith('/nodir/'))
-    return { code: status.NOT_FOUND, message: 'file not found: secret' };
+    return { code: status.NOT_FOUND, message: 'file not found: secret', reason: 'file_not_found' };
   return undefined;
 };
 
@@ -44,15 +43,33 @@ const readFile =
     const refused = refusal(path);
     const entry = files.get(path);
     if (refused || !entry) {
-      const { code, message } = refused ?? { code: status.NOT_FOUND, message: 'file not found: x' };
-      call.emit('error', { code, details: message });
+      call.emit(
+        'error',
+        statusOf(
+          refused ?? {
+            code: status.NOT_FOUND,
+            message: 'file not found: x',
+            reason: 'file_not_found',
+          },
+        ),
+      );
       return;
     }
     const bound = maxBytes === 0n ? hostDefault : Number(maxBytes);
     if (bound > Number(limit))
-      call.emit('error', { code: status.INVALID_ARGUMENT, details: 'max_bytes' });
+      call.emit(
+        'error',
+        statusOf({
+          code: status.INVALID_ARGUMENT,
+          message: 'max_bytes',
+          reason: 'invalid_argument',
+        }),
+      );
     else if (entry.bytes.length > bound)
-      call.emit('error', { code: status.RESOURCE_EXHAUSTED, details: secret });
+      call.emit(
+        'error',
+        statusOf({ code: status.RESOURCE_EXHAUSTED, message: secret, reason: 'file_too_large' }),
+      );
     else {
       for (let at = 0; at < entry.bytes.length; at += chunkBytes) {
         call.write(
@@ -68,9 +85,15 @@ const readFile =
 function finish({ files, limit }, record, data) {
   const refused = refusal(record.path);
   const bytes = Buffer.concat(data);
-  if (refused) return { error: failure(refused) };
+  if (refused) return { error: statusOf(refused) };
   if (bytes.length > Number(limit))
-    return { error: failure({ code: status.RESOURCE_EXHAUSTED, message: secret }) };
+    return {
+      error: statusOf({
+        code: status.RESOURCE_EXHAUSTED,
+        message: secret,
+        reason: 'file_too_large',
+      }),
+    };
   files.set(record.path, { bytes, mode: record.mode || 0o644 });
   record.completed = true;
   return { reply: create(method.writeFile.output, { sizeBytes: BigInt(bytes.length) }) };

@@ -6,13 +6,14 @@ use std::sync::TryLockError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tonic::Status;
+use tonic::{Code, Status};
 
 use super::{
-    DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded, status_of,
-    wire,
+    DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded, reason,
+    status_of, wire,
 };
 use crate::build::{BuildSettings, dockerfile, stage, stage::BuildDir};
+use reason::ErrorReason;
 
 const DEFAULT_BUILD: Duration = Duration::from_secs(600);
 const MAX_BUILD: Duration = Duration::from_secs(1800);
@@ -30,7 +31,7 @@ impl Drop for Booted {
 }
 
 fn cancelled() -> Status {
-    Status::cancelled("the build was cancelled")
+    reason::cancelled("the build was cancelled")
 }
 
 impl Inner {
@@ -66,13 +67,17 @@ impl Inner {
         command: &str,
         unmount: &str,
         what: &str,
+        failure: ErrorReason,
         timeout: Duration,
         cancel: &AtomicBool,
     ) -> Result<super::Execution, Status> {
         let disk = self.store.lease(&settings.disk_id).map_err(|error| {
-            Status::failed_precondition(format!(
-                "unsupported capability: the build disk is unavailable: {error}"
-            ))
+            reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::UnsupportedCapability,
+                format!("unsupported capability: the build disk is unavailable: {error}"),
+                &[("capability", what)],
+            )
         })?;
         let resources = MachineResources {
             cpus: settings.cpus,
@@ -85,7 +90,7 @@ impl Inner {
             Ok(instance) => Booted(instance),
             Err(failure) => {
                 drop(failure.retained.map(Booted));
-                return Err(Status::unavailable(failure.message));
+                return Err(reason::unavailable(failure.message));
             }
         };
         if cancel.load(Ordering::SeqCst) {
@@ -109,11 +114,16 @@ impl Inner {
                 let tail = text.ceil_char_boundary(text.len() - MAX_DIAGNOSTICS);
                 text = format!("{first}\n...\n{}", &text[tail..]);
             }
-            return Err(Status::aborted(format!(
-                "the {what} failed ({:?})\n{}",
-                execution.status,
-                text.trim_end()
-            )));
+            return Err(reason::status(
+                Code::Aborted,
+                failure,
+                format!(
+                    "the {what} failed ({:?})\n{}",
+                    execution.status,
+                    text.trim_end()
+                ),
+                &[],
+            ));
         }
         Ok(execution)
     }
@@ -122,8 +132,11 @@ impl Inner {
 impl Inner {
     pub(super) fn build_settings(&self) -> Result<&BuildSettings, Status> {
         self.build.as_ref().ok_or_else(|| {
-            Status::failed_precondition(
+            reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::UnsupportedCapability,
                 "unsupported capability: build is not configured on this host",
+                &[("capability", "build")],
             )
         })
     }
@@ -163,7 +176,7 @@ impl Inner {
             "" => "none",
             name if settings.networks.iter().any(|allowed| allowed == name) => name,
             _ => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "that build network is not approved on this host",
                 ));
             }
@@ -173,14 +186,14 @@ impl Inner {
             name => Some(self.attach(name)?),
         };
         let plan = dockerfile::parse(&header.dockerfile)
-            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+            .map_err(|error| reason::invalid_argument(error.to_string()))?;
         // Bases come from the local catalog only; a pin keeps each from being removed.
         let mut pins = Vec::new();
         let mut aliases = BTreeMap::new();
         for (index, base) in plan.bases.iter().enumerate() {
             let pin = self.images.pin(base).map_err(|error| match error.kind() {
                 std::io::ErrorKind::NotFound => {
-                    Status::not_found(format!("base image {base} is not in the catalog"))
+                    reason::not_found(format!("base image {base} is not in the catalog"))
                 }
                 _ => status_of(error),
             })?;
@@ -241,6 +254,7 @@ impl Inner {
             "/usr/local/bin/nestlet-build",
             "umount /out /var/lib/buildkit",
             "build",
+            ErrorReason::BuildFailed,
             timeout,
             cancel,
         )?;

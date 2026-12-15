@@ -5,6 +5,7 @@
 //! `pins/<hex>` (lock files held by users of an image), `tmp/` (staging) and `.lock`, which
 //! serializes changes. An image is named by the digest of its manifest; a tag is a mutable
 //! pointer to one. Content is verified before it is published and never changes afterwards.
+use crate::host_grpc::reason::{self, ErrorReason};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -118,7 +119,12 @@ fn not_found(reference: &str) -> io::Error {
 }
 
 fn verification(error: OciError) -> io::Error {
-    invalid(format!("image verification failed: {error}"))
+    reason::io_error(
+        io::ErrorKind::InvalidInput,
+        ErrorReason::ImageVerificationFailed,
+        format!("image verification failed: {error}"),
+        &[],
+    )
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
@@ -735,9 +741,11 @@ impl ImageCatalog {
         let info = self.info(&self.meta(&hex)?, &tags);
         if reference.starts_with("sha256:") {
             if self.pinned(&hex)? {
-                return Err(io::Error::new(
+                return Err(reason::io_error(
                     io::ErrorKind::ResourceBusy,
+                    ErrorReason::ImageInUse,
                     format!("image in use: {reference}"),
+                    &[("image", reference)],
                 ));
             }
             tags.tags.retain(|_, digest| *digest != info.digest);

@@ -9,6 +9,7 @@ use nestlet_protocol::v3::{
 };
 use tonic::{Code, Status};
 
+use super::reason::{self, ErrorReason};
 use super::{DEFAULT_FILE, FILE_CHUNK, Inner, MAX_FILE, status_of, wire};
 use crate::control::GuestSession;
 
@@ -123,17 +124,33 @@ pub(super) fn write(
     })
 }
 
-/// A missing file is told apart from a missing machine by its message.
-fn file_status(error: io::Error) -> Status {
-    if error.kind() == io::ErrorKind::NotFound {
-        return Status::not_found(format!("file not found: {error}"));
-    }
-    status_of(error)
+/// What the guest agent said about a file, as the reason of the failure; anything else is the
+/// generic failure of its kind.
+pub(super) fn file_status(error: io::Error) -> Status {
+    let (code, reason, text) = match error.kind() {
+        io::ErrorKind::NotFound => (
+            Code::NotFound,
+            ErrorReason::FileNotFound,
+            format!("file not found: {error}"),
+        ),
+        io::ErrorKind::PermissionDenied => (
+            Code::PermissionDenied,
+            ErrorReason::PathEscape,
+            error.to_string(),
+        ),
+        io::ErrorKind::FileTooLarge => (
+            Code::ResourceExhausted,
+            ErrorReason::FileTooLarge,
+            error.to_string(),
+        ),
+        _ => return status_of(error),
+    };
+    reason::status(code, reason, text, &[])
 }
 
 fn checked_path(path: &str) -> Result<(), Status> {
     if !path.starts_with('/') || path.len() > 4096 || path.contains('\0') {
-        return Err(Status::invalid_argument(
+        return Err(reason::invalid_argument(
             "path must be absolute, at most 4096 bytes and free of NUL",
         ));
     }
@@ -146,7 +163,7 @@ impl Inner {
         let max = match request.max_bytes {
             0 => DEFAULT_FILE,
             n if n > MAX_FILE => {
-                return Err(Status::invalid_argument(format!(
+                return Err(reason::invalid_argument(format!(
                     "max_bytes exceeds {MAX_FILE}"
                 )));
             }
@@ -169,7 +186,7 @@ impl Inner {
     ) -> Result<wire::WriteFileResult, Status> {
         checked_path(&header.path)?;
         if header.mode & !0o7777 != 0 {
-            return Err(Status::invalid_argument("invalid file mode"));
+            return Err(reason::invalid_argument("invalid file mode"));
         }
         let slot = self.slot(&header.machine_id)?;
         let mut owned = slot.resources.lock().unwrap();

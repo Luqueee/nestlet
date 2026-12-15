@@ -696,6 +696,7 @@ dependencies = [
  "nestlet-vmm",
  "prost",
  "prost-reflect",
+ "prost-types",
  "rustix",
  "rustls",
  "rustls-pki-types",

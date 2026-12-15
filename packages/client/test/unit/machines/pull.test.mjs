@@ -139,7 +139,8 @@ await test('each host status maps to its kind without host text', async () => {
   const host = await withHost(() => {
     const failing = cases[next++];
     if (!failing) throw new Error('unexpected pull');
-    throw new Fail(failing.code, failing.message);
+    // The reason is the kind's own name, with underscores.
+    throw new Fail(failing.code, failing.message, failing.kind.replaceAll('-', '_'));
   });
   try {
     for (const { kind: expected } of cases)

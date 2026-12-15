@@ -35,6 +35,7 @@ export function lifecycleHandlers(boots = []) {
         throw new Fail(
           status.FAILED_PRECONDITION,
           'a machine that had a volume cannot restart: m-1',
+          'restart_unsupported',
         );
       const failure = boots.shift();
       if (failure !== undefined) throw new Fail(failure);

@@ -1,0 +1,73 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/options.proto";
+
+// Why a call of the machines service failed. Every failure carries a gRPC status and a
+// `google.rpc.ErrorInfo` in the `grpc-status-details-bin` trailer: `reason` is the lowercase name
+// of a value without its `ERROR_REASON_` prefix (`volume_in_use`), `domain` is
+// `nestlet.dev`, and `metadata` holds the structured details named on each value. Messages are
+// for people and never a contract; SDKs derive their error kind from the reason alone, through
+// the `error_kind` annotation. No detail carries guest output, credentials or host paths.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0 [(nestlet.error_kind) = "internal"];
+
+  // A failure with no more specific reason, named after its gRPC status.
+  ERROR_REASON_INVALID_ARGUMENT = 1 [(nestlet.error_kind) = "invalid-argument"];
+  ERROR_REASON_NOT_FOUND = 2 [(nestlet.error_kind) = "not-found"];
+  ERROR_REASON_ALREADY_EXISTS = 3 [(nestlet.error_kind) = "already-exists"];
+  ERROR_REASON_FAILED_PRECONDITION = 4 [(nestlet.error_kind) = "failed-precondition"];
+  ERROR_REASON_RESOURCE_EXHAUSTED = 5 [(nestlet.error_kind) = "resource-exhausted"];
+  ERROR_REASON_DEADLINE_EXCEEDED = 6 [(nestlet.error_kind) = "deadline-exceeded"];
+  ERROR_REASON_UNAVAILABLE = 7 [(nestlet.error_kind) = "unavailable"];
+  ERROR_REASON_INTERNAL = 8 [(nestlet.error_kind) = "internal"];
+  ERROR_REASON_ABORTED = 9 [(nestlet.error_kind) = "internal"];
+  ERROR_REASON_CANCELLED = 10 [(nestlet.error_kind) = "internal"];
+  ERROR_REASON_PERMISSION_DENIED = 11 [(nestlet.error_kind) = "internal"];
+  ERROR_REASON_UNIMPLEMENTED = 12 [(nestlet.error_kind) = "internal"];
+
+  // FAILED_PRECONDITION. Metadata: `volume`, the volume's name. Also when removing the volume.
+  ERROR_REASON_VOLUME_IN_USE = 20 [(nestlet.error_kind) = "volume-in-use"];
+  // FAILED_PRECONDITION. The bridge or NAT network cannot be attached.
+  ERROR_REASON_NETWORK_UNAVAILABLE = 21 [(nestlet.error_kind) = "network-unavailable"];
+  // DEADLINE_EXCEEDED. The guest did not confirm its network in time; the message is the guest's
+  // own reason, bounded.
+  ERROR_REASON_NETWORK_TIMEOUT = 22 [(nestlet.error_kind) = "network-timeout"];
+  // FAILED_PRECONDITION. Metadata: `address`, `bridge`.
+  ERROR_REASON_ADDRESS_IN_USE = 23 [(nestlet.error_kind) = "address-in-use"];
+  // INVALID_ARGUMENT. Metadata: `bridge`.
+  ERROR_REASON_BRIDGE_NOT_APPROVED = 24 [(nestlet.error_kind) = "bridge-not-approved"];
+  // FAILED_PRECONDITION. Metadata: `action`.
+  ERROR_REASON_UNSUPPORTED_WITH_VOLUMES = 25 [(nestlet.error_kind) = "unsupported-with-volumes"];
+  // FAILED_PRECONDITION. Metadata: `action`.
+  ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES = 26
+      [(nestlet.error_kind) = "unsupported-for-image-machines"];
+  // FAILED_PRECONDITION. A machine that had a volume cannot restart.
+  ERROR_REASON_RESTART_UNSUPPORTED = 27 [(nestlet.error_kind) = "restart-unsupported"];
+  // FAILED_PRECONDITION. Metadata: `property`, the host property that changed.
+  ERROR_REASON_INCOMPATIBLE_SNAPSHOT = 28 [(nestlet.error_kind) = "incompatible-snapshot"];
+  // INVALID_ARGUMENT. An image archive or registry document failed verification.
+  ERROR_REASON_IMAGE_VERIFICATION_FAILED = 29
+      [(nestlet.error_kind) = "image-verification-failed"];
+  // FAILED_PRECONDITION. Metadata: `image`, the reference.
+  ERROR_REASON_IMAGE_IN_USE = 30 [(nestlet.error_kind) = "image-in-use"];
+  // PERMISSION_DENIED. The host's policy does not allow the registry. Metadata: `registry`.
+  ERROR_REASON_REGISTRY_NOT_PERMITTED = 31 [(nestlet.error_kind) = "registry-not-permitted"];
+  // PERMISSION_DENIED. The registry refused the pull. Metadata: `registry`.
+  ERROR_REASON_REGISTRY_DENIED = 32 [(nestlet.error_kind) = "registry-denied"];
+  // NOT_FOUND. The registry has no such image. Metadata: `registry`.
+  ERROR_REASON_IMAGE_NOT_FOUND_IN_REGISTRY = 33
+      [(nestlet.error_kind) = "image-not-found-in-registry"];
+  // NOT_FOUND. The file does not exist in the guest.
+  ERROR_REASON_FILE_NOT_FOUND = 34 [(nestlet.error_kind) = "file-not-found"];
+  // PERMISSION_DENIED. The path leaves the allowed root.
+  ERROR_REASON_PATH_ESCAPE = 35 [(nestlet.error_kind) = "path-escape"];
+  // RESOURCE_EXHAUSTED. The file is larger than the limit.
+  ERROR_REASON_FILE_TOO_LARGE = 36 [(nestlet.error_kind) = "file-too-large"];
+  // FAILED_PRECONDITION. The host or guest lacks the capability. Metadata: `capability`.
+  ERROR_REASON_UNSUPPORTED_CAPABILITY = 37 [(nestlet.error_kind) = "unsupported-capability"];
+  // ABORTED. An image build failed; the message is the host's diagnostics.
+  ERROR_REASON_BUILD_FAILED = 38 [(nestlet.error_kind) = "build-failed"];
+  // ABORTED. A machine commit failed; the message is the host's diagnostics.
+  ERROR_REASON_COMMIT_FAILED = 39 [(nestlet.error_kind) = "commit-failed"];
+}

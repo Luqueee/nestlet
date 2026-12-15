@@ -107,6 +107,29 @@ fn parameter_selects_what_is_written() {
     assert!(!check("models").status.success());
 }
 
+/// Every `ErrorReason` of the API has an SDK kind: the table has one row per enum value.
+#[test]
+fn every_error_reason_has_a_kind_in_the_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
+    run(protoc()
+        .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
+        .arg(format!("--nestlet_out=reasons:{}", dir.path().display()))
+        .arg("nestlet/v1/errors.proto"));
+    let table = std::fs::read_to_string(dir.path().join("nestlet/v1/errors_reasons.ts")).unwrap();
+    let source = std::fs::read_to_string(root().join("../../api/nestlet/v1/errors.proto")).unwrap();
+    let values = source
+        .lines()
+        .filter(|line| line.trim_start().starts_with("ERROR_REASON_"))
+        .count();
+    let rows = table.lines().filter(|line| line.contains(": \"")).count();
+    assert_eq!(rows, values, "{table}");
+    assert!(
+        table.contains("  volume_in_use: \"volume-in-use\","),
+        "{table}"
+    );
+}
+
 /// The files `npm run generate` commits for the TypeScript SDK are what the generator writes now.
 #[test]
 fn committed_sdk_output_is_current() {

@@ -270,16 +270,19 @@ await test('networkTimeoutMs reaches the start wire and is bounded', async () =>
   }
 });
 
-await test('network not configured is network-timeout with the host detail', async () => {
+const timeout = (/** @type {string} */ detail) =>
+  new Fail(status.DEADLINE_EXCEEDED, detail, 'network_timeout');
+
+await test('a network timeout is network-timeout with the host detail', async () => {
   const host = await fakeHost({
     start: () => {
-      throw new Fail(status.DEADLINE_EXCEEDED, 'network not configured: duplicate address');
+      throw timeout('duplicate address');
     },
     fork: () => {
-      throw new Fail(status.DEADLINE_EXCEEDED, 'network not configured: no lease');
+      throw timeout('no lease');
     },
     restore: () => {
-      throw new Fail(status.DEADLINE_EXCEEDED, 'network not configured: no lease');
+      throw timeout('no lease');
     },
   });
   try {
@@ -293,14 +296,14 @@ await test('network not configured is network-timeout with the host detail', asy
     );
     await assert.rejects(
       host.client.machines.restore('s'),
-      (e) => e instanceof MachineError && e.kind === 'deadline-exceeded' && e.detail === undefined,
+      (e) => e instanceof MachineError && e.kind === 'network-timeout' && e.detail === 'no lease',
     );
   } finally {
     await host.close();
   }
   const other = await fakeHost({
     start: () => {
-      throw new Fail(status.DEADLINE_EXCEEDED, 'boot did not finish');
+      throw new Fail(status.DEADLINE_EXCEEDED, 'boot did not finish', 'deadline_exceeded');
     },
   });
   try {

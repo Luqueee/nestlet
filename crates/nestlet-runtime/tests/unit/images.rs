@@ -279,6 +279,12 @@ fn unsafe_layer_entries_and_foreign_archives_are_rejected() {
             error.to_string().starts_with("image verification failed:"),
             "{error}"
         );
+        let (reason, metadata) = crate::host_grpc::reason::details(
+            &crate::host_grpc::reason::from_io(tonic::Code::InvalidArgument, &error),
+        )
+        .unwrap();
+        assert_eq!(reason, "image_verification_failed");
+        assert!(metadata.is_empty());
     }
     // A confined relative link and an absolute link are fine (see `rootfs`).
     assert!(catalog.list().unwrap().is_empty());

@@ -3,10 +3,11 @@
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tonic::Status;
+use tonic::{Code, Status};
 
-use super::{Inner, VolumeMount, status_of, wire};
+use super::{Inner, VolumeMount, reason, status_of, wire};
 use crate::build::stage::{self, BuildDir};
+use reason::ErrorReason;
 
 /// Bounds the pause of the machine while its disk file is copied.
 const COPY: Duration = Duration::from_secs(60);
@@ -41,14 +42,17 @@ impl Inner {
         cancel: &AtomicBool,
     ) -> Result<wire::Image, Status> {
         let settings = self.build.as_ref().ok_or_else(|| {
-            Status::failed_precondition(
+            reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::UnsupportedCapability,
                 "unsupported capability: commit needs the build VM, which is not configured on this host",
+                &[("capability", "commit")],
             )
         })?;
         let tag = crate::images::normalize_tag(&request.tag).map_err(status_of)?;
         let slot = self.slot(&request.machine_id)?;
         if slot.image_digest.is_empty() {
-            return Err(Status::failed_precondition(
+            return Err(reason::failed_precondition(
                 "only a machine that runs an image can be committed; seal a system disk machine instead",
             ));
         }
@@ -100,6 +104,7 @@ impl Inner {
             "/usr/local/bin/nestlet-commit",
             "umount /out",
             "commit",
+            ErrorReason::CommitFailed,
             DIFF,
             cancel,
         )?;

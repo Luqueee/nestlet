@@ -19,6 +19,7 @@ use crate::{
 
 mod driver;
 mod machines;
+pub(crate) mod reason;
 mod state;
 pub(crate) mod wire {
     tonic::include_proto!("nestlet.host.v1");

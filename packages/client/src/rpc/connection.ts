@@ -26,8 +26,12 @@ export type HostConnector = (signal: AbortSignal) => Promise<HostConnection>;
 export class HostRpcError extends Error {
   constructor(
     readonly code: number,
-    /** The host's own text; only the machine layer may interpret it, never expose it. */
+    /** The host's own text, for people: never interpreted and never exposed, except as diagnostics. */
     readonly detail = '',
+    /** The stable reason of the failure (`google.rpc.ErrorInfo.reason`); absent from an old host. */
+    readonly reason?: string,
+    /** The structured details of the failure (`google.rpc.ErrorInfo.metadata`). */
+    readonly metadata: Readonly<Record<string, string>> = {},
   ) {
     super(`Nestlet host RPC failed (gRPC ${code})`);
   }

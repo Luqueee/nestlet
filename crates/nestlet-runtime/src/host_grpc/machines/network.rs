@@ -10,10 +10,11 @@ use nestlet_protocol::v3::{
     Capability, ConfigureLanRequest, LanObservation, ObserveLanRequest,
     control_client::ControlClient, lan_observation::State,
 };
-use tonic::Status;
+use tonic::{Code, Status};
 
-use super::wire;
+use super::{reason, wire};
 use crate::control::GuestSession;
+use reason::ErrorReason;
 
 /// How often the guest is asked while a start waits for its network.
 const SETTLE_POLL: Duration = Duration::from_millis(200);
@@ -129,12 +130,18 @@ impl Lan for GuestLan {
     }
 }
 
+/// The message is the guest's own reason, which the SDK reports as the detail.
 fn not_configured(detail: impl std::fmt::Display) -> Status {
-    Status::deadline_exceeded(format!("network not configured: {detail}"))
+    reason::status(
+        Code::DeadlineExceeded,
+        ErrorReason::NetworkTimeout,
+        detail.to_string(),
+        &[],
+    )
 }
 
 /// Send `plan` to the guest and wait, within `timeout`, until the guest confirms it. Any
-/// other outcome is DEADLINE_EXCEEDED "network not configured: <detail>": the guest's own
+/// other outcome is NETWORK_TIMEOUT with that detail as its message: the guest's own
 /// failure (a duplicate address) at once, anything else when the bound expires.
 pub(super) fn settle(
     lan: &dyn Lan,

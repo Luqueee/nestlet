@@ -683,7 +683,7 @@ fn gated(field: &mut Field, f: &FieldDescriptor, g: &Gate) -> Result<(), String>
 }
 
 /// Upper snake case of a CamelCase name: `MachineState` is `MACHINE_STATE`.
-fn upper_snake(name: &str) -> String {
+pub(crate) fn upper_snake(name: &str) -> String {
     let mut out = String::new();
     for (i, c) in name.chars().enumerate() {
         if c.is_uppercase() && i > 0 {

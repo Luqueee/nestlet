@@ -1,6 +1,7 @@
 //! One-shot HTTP/1.1 GETs with explicit trust decisions per hop: where credentials may go,
 //! which roots apply, and whether the destination address must be public.
 
+use crate::host_grpc::reason::{self, ErrorReason};
 use std::{
     io,
     net::{IpAddr, SocketAddr},
@@ -236,9 +237,11 @@ pub(super) async fn read_limited(body: &mut Incoming, limit: usize) -> io::Resul
     let mut bytes = Vec::new();
     while let Some(chunk) = next_chunk(body).await? {
         if bytes.len() + chunk.len() > limit {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
+            return Err(reason::io_error(
+                io::ErrorKind::InvalidInput,
+                ErrorReason::ImageVerificationFailed,
                 "image verification failed: a registry document is too large",
+                &[],
             ));
         }
         bytes.extend_from_slice(&chunk);

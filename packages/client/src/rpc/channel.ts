@@ -2,7 +2,8 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Client, credentials, type ClientUnaryCall, type ServiceError } from '@grpc/grpc-js';
 import { machinesApi } from './machines';
 import { createStreams } from './streams';
-import { HostRpcError, type HostConnection } from './connection';
+import type { HostConnection } from './connection';
+import { hostRpcError } from './reason';
 import type { WorkspaceFailure, WorkspaceOptions, WorkspaceStatus } from '../model/core';
 import {
   StartRequestSchema,
@@ -93,7 +94,7 @@ function createRpc(client: Client) {
           (error: ServiceError | null, response?: Response) => {
             signal.removeEventListener('abort', abort);
             if (signal.aborted) reject(signal.reason);
-            else if (error) reject(new HostRpcError(error.code, error.details));
+            else if (error) reject(hostRpcError(error));
             else if (response === undefined) reject(new Error('Invalid Nestlet RPC response'));
             else resolve(response);
           },

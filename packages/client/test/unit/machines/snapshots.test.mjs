@@ -11,10 +11,14 @@ const failing = (/** @type {import('@grpc/grpc-js').StatusObject['code']} */ cod
   throw new Fail(code);
 };
 
-const detail = (/** @type {string} */ text) =>
+const detail = (
+  /** @type {string} */ text,
+  /** @type {string | undefined} */ reason,
+  /** @type {Record<string, string>} */ metadata = {},
+) =>
   fakeHost({
     restore: () => {
-      throw new Fail(status.FAILED_PRECONDITION, text);
+      throw new Fail(status.FAILED_PRECONDITION, text, reason, metadata);
     },
   });
 
@@ -292,30 +296,45 @@ for (const [code, name] of [
 }
 
 await test('maps an incompatible snapshot to its property and nothing else', async () => {
-  const host = await detail('incompatible snapshot: cpu-flags-sha256');
+  // The message is reworded and says nothing of the property: the reason and metadata decide.
+  const host = await detail('the snapshot no longer fits', 'incompatible_snapshot', {
+    property: 'cpu-flags-sha256',
+  });
   try {
     await assert.rejects(host.client.machines.restore('s'), (error) => {
       assert.ok(error instanceof MachineError);
       assert.equal(error.kind, 'incompatible-snapshot');
       assert.equal(error.property, 'cpu-flags-sha256');
       assert.equal(error.code, status.FAILED_PRECONDITION);
-      assert.ok(!error.message.includes('incompatible snapshot'));
+      assert.ok(!error.message.includes('no longer fits'));
       return true;
     });
   } finally {
     await host.close();
   }
-  for (const text of [
-    'incompatible snapshot: CPU',
-    'incompatible snapshot: cpu extra',
-    'x incompatible snapshot: cpu',
-    'incompatible snapshot: ',
-    'incompatible snapshot: cpu\nmore',
-  ]) {
-    const other = await detail(text);
+  // A property that is not a plain name never leaves; the kind stays.
+  for (const property of ['CPU', 'cpu extra', 'cpu\nmore', '']) {
+    const other = await detail('x', 'incompatible_snapshot', { property });
     try {
       await assert.rejects(other.client.machines.restore('s'), (error) => {
-        assert.ok(kind('failed-precondition')(error), text);
+        assert.ok(kind('incompatible-snapshot')(error), property);
+        assert.equal(error.property, undefined);
+        return true;
+      });
+    } finally {
+      await other.close();
+    }
+  }
+  // The old wording alone, under another reason or none (an old host), is a plain failure.
+  for (const [reason, metadata] of [
+    ['failed_precondition', {}],
+    [undefined, {}],
+    ['failed_precondition', { property: 'cpu' }],
+  ]) {
+    const other = await detail('incompatible snapshot: cpu', reason, metadata);
+    try {
+      await assert.rejects(other.client.machines.restore('s'), (error) => {
+        assert.ok(kind('failed-precondition')(error), reason ?? 'no reason');
         assert.equal(error.property, undefined);
         return true;
       });

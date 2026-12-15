@@ -6,15 +6,21 @@ import type {
   MessageInitShape,
   MessageShape,
 } from '@bufbuild/protobuf';
-import type { Client } from '@grpc/grpc-js';
-import { HostRpcError } from './connection';
+import { Metadata, type Client } from '@grpc/grpc-js';
+import type { HostRpcError } from './connection';
+import { hostRpcError } from './reason';
 import type { Streams } from './call';
 
 function serviceError(error: unknown): HostRpcError | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
   if (typeof error.code !== 'number') return undefined;
-  const detail = 'details' in error && typeof error.details === 'string' ? error.details : '';
-  return new HostRpcError(error.code, detail);
+  return hostRpcError({
+    code: error.code,
+    ...('details' in error && typeof error.details === 'string' ? { details: error.details } : {}),
+    ...('metadata' in error && error.metadata instanceof Metadata
+      ? { metadata: error.metadata }
+      : {}),
+  });
 }
 
 const encoder =

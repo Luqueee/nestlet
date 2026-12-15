@@ -1,0 +1,13 @@
+// Vendored from googleapis (google/rpc/status.proto, Apache-2.0), without the language options.
+// The `grpc-status-details-bin` trailer of a failed call holds one `Status`.
+syntax = "proto3";
+
+package google.rpc;
+
+import "google/protobuf/any.proto";
+
+message Status {
+  int32 code = 1;
+  string message = 2;
+  repeated google.protobuf.Any details = 3;
+}

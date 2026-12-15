@@ -1,3 +1,4 @@
+import { errorReasonKinds } from '../facade/errors_reasons';
 import { HostRpcError } from '../rpc/connection';
 
 /** The caller's input is invalid. Thrown before any request is sent. */
@@ -53,31 +54,10 @@ export type MachineFailureKind =
   | 'commit-failed'
   | 'internal';
 
-/** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
-type Refusal =
-  | 'volume-in-use'
-  | 'network-unavailable'
-  | 'network-timeout'
-  | 'address-in-use'
-  | 'bridge-not-approved'
-  | 'unsupported-with-volumes'
-  | 'unsupported-for-image-machines'
-  | 'restart-unsupported'
-  | 'image-in-use'
-  | 'image-verification-failed'
-  | 'registry-not-permitted'
-  | 'registry-denied'
-  | 'image-not-found-in-registry'
-  | 'file-not-found'
-  | 'path-escape'
-  | 'file-too-large'
-  | 'unsupported-capability'
-  | 'build-failed'
-  | 'commit-failed';
-type Refinement =
-  | { readonly kind: 'incompatible-snapshot'; readonly property: string }
-  | { readonly kind: Refusal };
+/** What the host's reason adds to the plain gRPC class of a failure. */
+type Refinement = { readonly kind: MachineFailureKind; readonly property?: string };
 
+// What a failure without a known reason is: the plain gRPC class, as an old host reports it.
 const kinds = new Map<number, MachineFailureKind>([
   [3, 'invalid-argument'],
   [4, 'deadline-exceeded'],
@@ -92,7 +72,7 @@ const kinds = new Map<number, MachineFailureKind>([
  * The host refused or failed a machine operation. The host's own diagnostic is never exposed,
  * except for `buildImage` and `commitMachine`, whose `detail` is the host's diagnostics: Dockerfile
  * line errors, the failing step or layer computation and its bounded output. That text is not sanitized and can contain secrets.
- * For `network-timeout`, `detail` is the guest's reason after "network not configured:", such as
+ * For `network-timeout`, `detail` is the guest's reason, such as
  * `duplicate address`, bounded and with control characters replaced.
  * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
  */
@@ -109,32 +89,17 @@ export class MachineError extends Error {
     const kind = refined?.kind ?? kinds.get(code) ?? 'internal';
     super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
     this.kind = kind;
-    if (refined && 'property' in refined) this.property = refined.property;
+    if (refined?.property !== undefined) this.property = refined.property;
     if (detail !== undefined) this.detail = detail;
   }
 }
 
-// The only host text that is interpreted, and only the captured property name leaves.
-const incompatible = /^incompatible snapshot: ([a-z0-9-]+)$/;
-const inUse = /^volume in use\b/;
-const networkUnavailable =
-  /^(no default bridge is configured|nat network is not available|cannot attach the network)/;
-const networkNotConfigured = /^network not configured\b/;
-const addressInUse = /^address already in use\b/;
-const bridgeNotApproved = /^bridge is not approved/;
-const unsupportedWithVolumes = /^unsupported with volumes\b/;
-const unsupportedForImageMachines = /^unsupported for image machines\b/;
-const restartRefused = /^a machine that had a volume cannot restart/;
-const imageInUse = /^image in use\b/;
-const verificationFailed = /^image verification failed:/;
-const notPermitted = /^this host does not permit/;
-const fileNotFound = /^file not found\b/;
-const buildUnsupported = /^unsupported capability: build/;
-const commitUnsupported = /^unsupported capability: commit/;
+// The kind of each reason the host reports, generated from the API description; an old host
+// reports none, and an unknown reason is read as the plain gRPC class of its failure.
+const reasonKinds: Readonly<Record<string, MachineFailureKind>> = errorReasonKinds;
+const property = /^[a-z0-9-]+$/;
 
 const maxDetail = 64 * 1024;
-const aborted = 10;
-const deadlineExceeded = 4;
 
 /** Host text for the caller, bounded, with control characters other than newline and tab replaced. */
 function diagnostics(text: string): string {
@@ -150,8 +115,6 @@ export const failedPrecondition = 9;
 /** gRPC RESOURCE_EXHAUSTED. */
 export const resourceExhausted = 8;
 
-const invalidArgument = 3;
-const notFound = 5;
 /** gRPC PERMISSION_DENIED. */
 export const permissionDenied = 7;
 
@@ -162,63 +125,24 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
-    const refined = refine(operation, error);
+    const refined = refine(error);
     const detail =
       operation === 'buildImage' || operation === 'commitMachine'
         ? diagnostics(error.detail)
         : refined?.kind === 'network-timeout'
-          ? diagnostics(error.detail.replace(/^network not configured:?\s*/, ''))
+          ? diagnostics(error.detail)
           : undefined;
     throw new MachineError(operation, error.code, refined, detail);
   }
 }
 
-// The operations whose refusal text, with its gRPC code, names a more specific kind.
-const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
-  ['start', failedPrecondition, inUse, 'volume-in-use'],
-  ['start', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
-  ['start', failedPrecondition, networkUnavailable, 'network-unavailable'],
-  ['fork', failedPrecondition, networkUnavailable, 'network-unavailable'],
-  ['start', deadlineExceeded, networkNotConfigured, 'network-timeout'],
-  ['fork', deadlineExceeded, networkNotConfigured, 'network-timeout'],
-  ['start', failedPrecondition, addressInUse, 'address-in-use'],
-  ['fork', failedPrecondition, addressInUse, 'address-in-use'],
-  ['start', invalidArgument, bridgeNotApproved, 'bridge-not-approved'],
-  ['fork', invalidArgument, bridgeNotApproved, 'bridge-not-approved'],
-  ['removeVolume', failedPrecondition, inUse, 'volume-in-use'],
-  ['snapshot', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],
-  ['fork', failedPrecondition, unsupportedWithVolumes, 'unsupported-with-volumes'],
-  ['seal', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
-  ['fork', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
-  ['snapshot', failedPrecondition, unsupportedForImageMachines, 'unsupported-for-image-machines'],
-  ['restart', failedPrecondition, restartRefused, 'restart-unsupported'],
-  ['removeImage', failedPrecondition, imageInUse, 'image-in-use'],
-  ['loadImage', invalidArgument, verificationFailed, 'image-verification-failed'],
-  ['pullImage', invalidArgument, verificationFailed, 'image-verification-failed'],
-  ['pullImage', permissionDenied, notPermitted, 'registry-not-permitted'],
-  ['pullImage', permissionDenied, /^/, 'registry-denied'],
-  ['pullImage', notFound, /^/, 'image-not-found-in-registry'],
-  ['readFile', notFound, fileNotFound, 'file-not-found'],
-  ['writeFile', notFound, fileNotFound, 'file-not-found'],
-  ['readFile', permissionDenied, /^/, 'path-escape'],
-  ['writeFile', permissionDenied, /^/, 'path-escape'],
-  ['readFile', resourceExhausted, /^/, 'file-too-large'],
-  ['writeFile', resourceExhausted, /^/, 'file-too-large'],
-  ['buildImage', failedPrecondition, buildUnsupported, 'unsupported-capability'],
-  ['buildImage', aborted, /^/, 'build-failed'],
-  ['commitMachine', failedPrecondition, commitUnsupported, 'unsupported-capability'],
-  ['commitMachine', aborted, /^/, 'commit-failed'],
-];
-
-function refine(operation: string, error: HostRpcError): Refinement | undefined {
-  if (operation === 'restore' && error.code === failedPrecondition) {
-    const property = incompatible.exec(error.detail)?.[1];
-    return property === undefined ? undefined : { kind: 'incompatible-snapshot', property };
-  }
-  const refusal = refusals.find(
-    ([op, code, text]) => op === operation && code === error.code && text.test(error.detail),
-  );
-  return refusal && { kind: refusal[3] };
+function refine(error: HostRpcError): Refinement | undefined {
+  const kind = error.reason === undefined ? undefined : reasonKinds[error.reason];
+  if (kind === undefined) return undefined;
+  const changed = error.metadata.property;
+  return kind === 'incompatible-snapshot' && changed !== undefined && property.test(changed)
+    ? { kind, property: changed }
+    : { kind };
 }
 
 /** Runs `send` once more after a lost connection; the same request id makes the retry a replay. */

@@ -97,7 +97,9 @@ export class Catalog {
       return { image, contentDeleted: false };
     }
     if (this.images.get(digest)?.inUse)
-      throw new Fail(status.FAILED_PRECONDITION, `image in use: ${ref.reference}`);
+      throw new Fail(status.FAILED_PRECONDITION, `image in use: ${ref.reference}`, 'image_in_use', {
+        image: ref.reference,
+      });
     this.images.delete(digest);
     return { image, contentDeleted: true };
   }

@@ -5,6 +5,9 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
 import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
+import { Fail, statusOf } from './fail.mjs';
+
+export { Fail, statusOf };
 
 /** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { StatusObject } from '@grpc/grpc-js' */
@@ -18,15 +21,6 @@ import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
  */
 /** @typedef {{ [K in keyof Methods]: Handler<K> }} Handlers */
 /** @typedef {{ [K in keyof Methods]: MessageShape<Methods[K]['input']>[] }} Requests */
-
-/** A failure the fake host answers with; the message is host detail the client must not expose. */
-export class Fail extends Error {
-  /** @param {StatusObject['code']} code @param {string} [message] */
-  constructor(code, message = 'secret host detail') {
-    super(message);
-    this.code = code;
-  }
-}
 
 /**
  * @template {DescMessage} I
@@ -56,7 +50,7 @@ function entry(method, handler, record) {
       callback(null, create(method.output, handler(call.request)));
     } catch (error) {
       if (!(error instanceof Fail)) throw error;
-      callback({ code: error.code, message: error.message });
+      callback(statusOf(error));
     }
   };
   return { definition, implementation };

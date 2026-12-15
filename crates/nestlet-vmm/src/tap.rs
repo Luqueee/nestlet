@@ -33,13 +33,38 @@ impl Tap {
     }
 }
 
+/// A TAP the host could not create or attach: the host's setup, not an internal fault. Callers
+/// tell it from other I/O errors with [`is_attach_error`], never by its text.
+#[derive(Debug)]
+struct AttachError(String);
+
+impl std::fmt::Display for AttachError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot attach the network: {}", self.0)
+    }
+}
+
+impl std::error::Error for AttachError {}
+
+/// An I/O error of `kind` saying the network cannot be attached because of `reason`.
+pub fn attach_error(kind: io::ErrorKind, reason: impl Into<String>) -> io::Error {
+    io::Error::new(kind, AttachError(reason.into()))
+}
+
+/// Whether `error` was made by [`attach_error`].
+pub fn is_attach_error(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .is_some_and(|inner| inner.is::<AttachError>())
+}
+
 fn cannot(step: &str, error: io::Error) -> io::Error {
     let reason = match error.raw_os_error() {
         Some(libc::EPERM | libc::EACCES) => format!("{step}: permission denied (CAP_NET_ADMIN)"),
         Some(libc::ENODEV) => format!("{step}: no such interface"),
         _ => format!("{step}: {error}"),
     };
-    io::Error::new(error.kind(), format!("cannot attach the network: {reason}"))
+    attach_error(error.kind(), reason)
 }
 
 /// Opens a TAP, enslaves it to `bridge` and brings it up. Failure closes the descriptor, which
@@ -155,8 +180,8 @@ pub fn create(bridge: &str) -> io::Result<Tap> {
 
 #[cfg(not(target_os = "linux"))]
 pub fn create(_: &str) -> io::Result<Tap> {
-    Err(io::Error::new(
+    Err(attach_error(
         io::ErrorKind::Unsupported,
-        "cannot attach the network: TAP devices need Linux",
+        "TAP devices need Linux",
     ))
 }

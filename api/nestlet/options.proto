@@ -182,3 +182,9 @@ extend google.protobuf.EnumOptions {
 extend google.protobuf.FieldOptions {
   nestlet.FieldOptions field = 50004;
 }
+
+// The SDK error kind of an `ErrorReason` value, in the dash-separated form of the SDK's failure
+// kinds. SDKs generate their reason-to-kind table from it.
+extend google.protobuf.EnumValueOptions {
+  string error_kind = 50008;
+}
