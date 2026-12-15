@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf';
 import { Machines } from '../../dist/generated/machines_pb.js';
-import { Fail, fakeHost } from './machines-host.mjs';
+import { Fail, fakeHost, statusOf } from './machines-host.mjs';
 import { definition } from './images-host.mjs';
 
 /** @import { MessageShape } from '@bufbuild/protobuf' */
@@ -36,7 +36,7 @@ function commitHandler(onCommit, commits, state) {
         },
         (error) => {
           if (!(error instanceof Fail)) throw error;
-          done({ code: error.code, details: error.message });
+          done(statusOf(error));
         },
       );
   };

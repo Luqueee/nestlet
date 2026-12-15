@@ -11,8 +11,8 @@
 
 ## 2. Error reasons
 
-- [ ] 2.1 Define the reason enumeration and attach `ErrorInfo` in one host function; verify with host tests that every failure path of `error-reasons` carries a reason and no secret.
-- [ ] 2.2 Generate the SDK reason-to-kind tables and delete message matching; verify with the unit tests of every error kind and a test that rewording a message changes nothing.
+- [x] 2.1 Define the reason enumeration and attach `ErrorInfo` in one host function; verify with host tests that every failure path of `error-reasons` carries a reason and no secret.
+- [x] 2.2 Generate the SDK reason-to-kind tables and delete message matching; verify with the unit tests of every error kind and a test that rewording a message changes nothing.
 
 ## 3. Stream-bound leases
 

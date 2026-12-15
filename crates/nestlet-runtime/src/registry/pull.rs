@@ -1,3 +1,4 @@
+use crate::host_grpc::reason::{self, ErrorReason};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -38,9 +39,11 @@ pub struct PullLimits {
 }
 
 fn failed(text: impl AsRef<str>) -> io::Error {
-    io::Error::new(
+    reason::io_error(
         io::ErrorKind::InvalidInput,
+        ErrorReason::ImageVerificationFailed,
         format!("image verification failed: {}", text.as_ref()),
+        &[],
     )
 }
 
@@ -338,9 +341,14 @@ pub async fn pull_layout(
     limits: PullLimits,
 ) -> io::Result<()> {
     let arch = select_platform(platform)?;
-    let registry = registries
-        .find(&reference.registry)
-        .ok_or_else(|| denied("this host does not permit pulling from that registry"))?;
+    let registry = registries.find(&reference.registry).ok_or_else(|| {
+        reason::io_error(
+            io::ErrorKind::PermissionDenied,
+            ErrorReason::RegistryNotPermitted,
+            "this host does not permit pulling from that registry",
+            &[("registry", &reference.registry)],
+        )
+    })?;
     tokio::time::timeout(DEADLINE, async {
         let mut session = Session {
             registries,

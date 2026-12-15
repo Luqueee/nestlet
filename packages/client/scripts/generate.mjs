@@ -15,7 +15,7 @@ const sources = readdirSync(`${api}nestlet/v1/`)
   .filter((f) => f.endsWith('.proto') && f !== 'workspaces.proto')
   .toSorted();
 // Reply messages become the SDK's values; `wire` is where protobuf-es writes the wire bindings.
-const parameter = 'models,client,plans,wire=../generated';
+const parameter = 'models,reasons,client,plans,wire=../generated';
 const check = process.argv.includes('--check');
 
 let plugin = process.env.NESTLET_CODEGEN;

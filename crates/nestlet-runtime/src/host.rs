@@ -313,6 +313,7 @@ fn control_failure(cause: io::Error, stopped: io::Result<()>, workspace: Workspa
         cleanup,
         pending,
         preparation: None,
+        network_unavailable: false,
     }
 }
 

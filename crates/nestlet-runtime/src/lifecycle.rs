@@ -122,6 +122,7 @@ fn check_network(
         cleanup: None,
         pending: None,
         preparation: None,
+        network_unavailable: false,
     };
     if let Some(bridge) = &network.bridge {
         if !capabilities.bridge_network {
@@ -174,6 +175,8 @@ pub struct StartError {
     pub pending: Option<Box<Workspace>>,
     /// Preparation error, including any retained image helper.
     pub preparation: Option<Box<PreparationError>>,
+    /// The failure was a TAP the host could not create or attach (the host's setup).
+    pub network_unavailable: bool,
 }
 
 impl fmt::Display for StartError {
@@ -278,6 +281,7 @@ impl Workspace {
             cleanup: None,
             pending: None,
             preparation: None,
+            network_unavailable: false,
         };
         if !capabilities.platforms.contains(&config.platform) {
             return Err(invalid(format!(
@@ -344,6 +348,7 @@ impl Workspace {
             cleanup: None,
             pending: None,
             preparation: Some(Box::new(error)),
+            network_unavailable: false,
         })?;
         let directory = resources.directory().to_owned();
         let workspace = Self {
@@ -429,7 +434,9 @@ impl Workspace {
             Ok(machine) => machine,
             Err(error) => {
                 let cause = format!("launch {}: {error}", self.backend.name());
-                return Err(self.failed(cause));
+                let mut failure = self.failed(cause);
+                failure.network_unavailable = nestlet_vmm::tap::is_attach_error(&error);
+                return Err(failure);
             }
         });
         let result = readiness::wait(
@@ -474,6 +481,7 @@ impl Workspace {
             cleanup: None,
             pending: None,
             preparation: None,
+            network_unavailable: false,
         };
         let name = config.backend.name();
         if !capabilities.platforms.contains(&Platform::MACOS_AARCH64) {
@@ -507,6 +515,7 @@ impl Workspace {
                     cleanup: None,
                     pending: None,
                     preparation: Some(Box::new(error)),
+                    network_unavailable: false,
                 })?;
         let directory = resources.directory().to_owned();
         let instance = resources
@@ -568,6 +577,7 @@ impl Workspace {
             cleanup: None,
             pending: None,
             preparation: None,
+            network_unavailable: false,
         };
         if !capabilities.platforms.contains(&Platform::LINUX_X86_64) {
             return Err(invalid(format!(
@@ -612,6 +622,7 @@ impl Workspace {
             cleanup: None,
             pending: None,
             preparation: Some(Box::new(error)),
+            network_unavailable: false,
         })?;
         let mut resources = resources;
         if let Some(frozen) = config.pin.clone() {
@@ -713,7 +724,9 @@ impl Workspace {
             Ok(machine) => machine,
             Err(error) => {
                 let cause = format!("launch {}: {error}", self.backend.name());
-                return Err(self.failed(cause));
+                let mut failure = self.failed(cause);
+                failure.network_unavailable = nestlet_vmm::tap::is_attach_error(&error);
+                return Err(failure);
             }
         });
         let backend = self.backend.name().to_owned();
@@ -1146,19 +1159,16 @@ impl Workspace {
                 cause.push_str(&format!("; {} stderr: {text}", self.backend.name()));
             }
         }
-        match cleanup {
-            Ok(()) => StartError {
-                cause,
-                cleanup: None,
-                pending: None,
-                preparation: None,
-            },
-            Err(error) => StartError {
-                cause,
-                cleanup: Some(error.to_string()),
-                pending: Some(Box::new(self)),
-                preparation: None,
-            },
+        let (cleanup, pending) = match cleanup {
+            Ok(()) => (None, None),
+            Err(error) => (Some(error.to_string()), Some(Box::new(self))),
+        };
+        StartError {
+            cause,
+            cleanup,
+            pending,
+            preparation: None,
+            network_unavailable: false,
         }
     }
 

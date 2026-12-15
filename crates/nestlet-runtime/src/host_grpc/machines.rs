@@ -17,8 +17,9 @@ use std::{
 };
 
 use sha2::{Digest, Sha256};
-use tonic::{Request, Response, Status};
+use tonic::{Code, Request, Response, Status};
 
+use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
 use crate::pull_layout;
 use crate::volumes::check_mount_paths;
@@ -33,7 +34,7 @@ use nestlet_protocol::v3::{
 };
 use wire::{MachineState, machines_server::Machines};
 
-pub(super) mod wire {
+pub(crate) mod wire {
     tonic::include_proto!("nestlet.machines.v1");
 }
 
@@ -83,6 +84,8 @@ const GUEST_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbi
 /// A failed boot. `retained` holds the machine when its cleanup could not be confirmed.
 pub(super) struct BootFailure {
     pub(super) message: String,
+    /// The TAP could not be created or attached: the host's setup, not an internal fault.
+    pub(super) network_unavailable: bool,
     pub(super) retained: Option<Box<dyn Instance>>,
 }
 
@@ -296,6 +299,7 @@ impl QemuRuntime {
         let failure = |message: String, retained: Option<Workspace>| BootFailure {
             message,
             retained: retained.map(guest),
+            network_unavailable: false,
         };
         let mut workspace = Workspace::start_system(SystemWorkspaceConfig {
             backend: self.backend.clone(),
@@ -310,7 +314,10 @@ impl QemuRuntime {
             startup_timeout: timeout,
             shutdown_timeout: SHUTDOWN_TIMEOUT,
         })
-        .map_err(|error| failure(error.to_string(), error.pending.map(|pending| *pending)))?;
+        .map_err(|error| BootFailure {
+            network_unavailable: error.network_unavailable,
+            ..failure(error.to_string(), error.pending.map(|pending| *pending))
+        })?;
         if let Err(error) = workspace.enable_control(timeout) {
             return Err(match workspace.stop() {
                 Ok(()) => failure(format!("guest control: {error}"), None),
@@ -331,6 +338,7 @@ impl QemuRuntime {
                 Err(cleanup) => BootFailure {
                     message: format!("{message}; cleanup failed: {cleanup}"),
                     retained: Some(instance),
+                    network_unavailable: false,
                 },
             });
         }
@@ -348,6 +356,7 @@ impl Runtime for QemuRuntime {
         let gone = |message: String| BootFailure {
             message,
             retained: None,
+            network_unavailable: false,
         };
         // A miss boots a preparation guest first; `timeout` bounds only the machine's own boot.
         let prepared = self
@@ -359,14 +368,16 @@ impl Runtime for QemuRuntime {
             startup_timeout: timeout,
             ..self.host.workspace_config()
         };
-        let retain = |cause: String, pending: Option<Box<Workspace>>| BootFailure {
-            message: cause,
-            retained: pending
+        let retain = |error: crate::StartError| BootFailure {
+            network_unavailable: error.network_unavailable,
+            message: error.to_string(),
+            retained: error
+                .pending
                 .map(|w| Box::new(Guest(*w, self.disk_root.clone(), true)) as Box<dyn Instance>),
         };
         crate::host::start_workspace(config, prepared.disk())
             .map(|w| Box::new(Guest(w, self.disk_root.clone(), true)) as Box<dyn Instance>)
-            .map_err(|error| retain(error.to_string(), error.pending))
+            .map_err(retain)
     }
 
     fn boot(
@@ -760,7 +771,7 @@ impl Slot {
         if gone {
             self.release_stopped(owned);
             self.set(MachineState::Stopped, String::new());
-            return Err(Status::failed_precondition("the guest exited"));
+            return Err(reason::failed_precondition("the guest exited"));
         }
         self.require(MachineState::Running)
     }
@@ -844,9 +855,14 @@ impl Slot {
         if self.image_digest.is_empty() {
             return Ok(());
         }
-        Err(Status::failed_precondition(format!(
-            "unsupported for image machines: a machine booted from an image cannot be {action}"
-        )))
+        Err(reason::status(
+            Code::FailedPrecondition,
+            ErrorReason::UnsupportedForImageMachines,
+            format!(
+                "unsupported for image machines: a machine booted from an image cannot be {action}"
+            ),
+            &[("action", action)],
+        ))
     }
 
     /// Checkpoints and clones copy the disk and memory but not volumes, and sharing or
@@ -855,15 +871,18 @@ impl Slot {
         if self.mounts.lock().unwrap().is_empty() {
             return Ok(());
         }
-        Err(Status::failed_precondition(format!(
-            "unsupported with volumes: a machine with a mounted volume cannot be {action}"
-        )))
+        Err(reason::status(
+            Code::FailedPrecondition,
+            ErrorReason::UnsupportedWithVolumes,
+            format!("unsupported with volumes: a machine with a mounted volume cannot be {action}"),
+            &[("action", action)],
+        ))
     }
 
     fn require(&self, wanted: MachineState) -> Result<(), Status> {
         let state = self.state();
         (state == wanted).then_some(()).ok_or_else(|| {
-            Status::failed_precondition(format!("machine is {}", state.as_str_name()))
+            reason::failed_precondition(format!("machine is {}", state.as_str_name()))
         })
     }
 }
@@ -1057,7 +1076,7 @@ struct Planned {
 }
 
 fn invalid_network(reason: impl std::fmt::Display) -> Status {
-    Status::invalid_argument(format!("invalid network: {reason}"))
+    reason::invalid_argument(format!("invalid network: {reason}"))
 }
 
 /// The usable host address of a static configuration, after checking all of it.
@@ -1120,11 +1139,16 @@ fn static_ipv4(config: &wire::StaticIpv4) -> Result<Ipv4Addr, Status> {
 }
 
 /// A TAP the host could not create is the host's setup, not an internal fault.
-fn boot_status(message: String) -> Status {
-    const CANNOT: &str = "cannot attach the network: ";
-    match message.find(CANNOT) {
-        Some(at) => Status::failed_precondition(&message[at..]),
-        None => Status::internal(message),
+fn boot_status(message: String, network_unavailable: bool) -> Status {
+    if network_unavailable {
+        reason::status(
+            Code::FailedPrecondition,
+            ErrorReason::NetworkUnavailable,
+            message,
+            &[],
+        )
+    } else {
+        reason::internal(message)
     }
 }
 
@@ -1225,25 +1249,35 @@ impl Service {
     fn inner(&self) -> Result<Arc<Inner>, Status> {
         self.inner
             .clone()
-            .ok_or_else(|| Status::unimplemented("this host has no system disk support"))
+            .ok_or_else(|| reason::unimplemented("this host has no system disk support"))
     }
 }
 
 fn status_of(error: io::Error) -> Status {
     use io::ErrorKind::*;
-    let text = error.to_string();
-    match error.kind() {
-        NotFound => Status::not_found(text),
-        InvalidInput => Status::invalid_argument(text),
-        AlreadyExists => Status::already_exists(text),
-        TimedOut => Status::deadline_exceeded(text),
-        PermissionDenied => Status::permission_denied(text),
-        Interrupted => Status::cancelled(text),
-        WouldBlock | InvalidData | ResourceBusy | Unsupported => Status::failed_precondition(text),
-        StorageFull | FileTooLarge => Status::resource_exhausted(text),
-        ConnectionAborted | BrokenPipe => Status::unavailable(text),
-        _ => Status::internal(text),
-    }
+    let code = match error.kind() {
+        NotFound => Code::NotFound,
+        InvalidInput => Code::InvalidArgument,
+        AlreadyExists => Code::AlreadyExists,
+        TimedOut => Code::DeadlineExceeded,
+        PermissionDenied => Code::PermissionDenied,
+        Interrupted => Code::Cancelled,
+        WouldBlock | InvalidData | ResourceBusy | Unsupported => Code::FailedPrecondition,
+        StorageFull | FileTooLarge => Code::ResourceExhausted,
+        ConnectionAborted | BrokenPipe => Code::Unavailable,
+        _ => Code::Internal,
+    };
+    reason::from_io(code, &error)
+}
+
+/// The failures of a pull that name no reason of their own: the registry refused or lacks the image.
+fn pull_status(error: io::Error, registry: &str) -> Status {
+    let (code, failure) = match error.kind() {
+        io::ErrorKind::PermissionDenied => (Code::PermissionDenied, ErrorReason::RegistryDenied),
+        io::ErrorKind::NotFound => (Code::NotFound, ErrorReason::ImageNotFoundInRegistry),
+        _ => return status_of(error),
+    };
+    reason::from_io_or(code, failure, &[("registry", registry)], &error)
 }
 
 fn new_id() -> io::Result<String> {
@@ -1271,7 +1305,7 @@ fn bounded(ms: u32, default: Duration, max: Duration, what: &str) -> Result<Dura
         Duration::from_millis(ms.into())
     };
     if value > max {
-        return Err(Status::invalid_argument(format!(
+        return Err(reason::invalid_argument(format!(
             "{what} exceeds {} ms",
             max.as_millis()
         )));
@@ -1352,9 +1386,9 @@ impl Inner {
     /// The reference a caller named, after checking that a handle came from this host.
     fn image_reference(&self, image: Option<wire::ImageRef>) -> Result<String, Status> {
         let image =
-            image.ok_or_else(|| Status::invalid_argument("an image reference is required"))?;
+            image.ok_or_else(|| reason::invalid_argument("an image reference is required"))?;
         if !image.host_id.is_empty() && image.host_id != self.images.host_id() {
-            return Err(Status::not_found("unknown image"));
+            return Err(reason::not_found("unknown image"));
         }
         Ok(image.reference)
     }
@@ -1397,7 +1431,7 @@ fn bring_up(slot: &Slot, instance: &dyn Instance, timeout: Duration) -> Result<(
             slot.net.lock().unwrap().unobservable(error.to_string());
             return Ok(());
         }
-        Err(error) => return Err(Status::failed_precondition(error.to_string())),
+        Err(error) => return Err(reason::failed_precondition(error.to_string())),
     };
     let seen = network::settle(&*link, &lan.plan, timeout)?;
     slot.net.lock().unwrap().attach(link, Some(seen));
@@ -1437,7 +1471,12 @@ fn abandon(mut instance: Box<dyn Instance>, status: Status) -> Failed {
     match instance.stop() {
         Ok(()) => status.into(),
         Err(error) => Failed {
-            status: Status::internal(format!("{}; cleanup failed: {error}", status.message())),
+            status: reason::amend(
+                &status,
+                &format!("cleanup failed: {error}"),
+                "cleanup",
+                "failed",
+            ),
             retained: Some(instance),
         },
     }
@@ -1455,7 +1494,7 @@ fn guest_succeeds(instance: &dyn Instance, argv: &[&str]) -> Result<(), Status> 
         .map_err(status_of)?;
     match run.status {
         ExitStatus::Code(0) => Ok(()),
-        status => Err(Status::internal(format!(
+        status => Err(reason::internal(format!(
             "`{}` in the guest failed: {status:?}",
             argv.join(" ")
         ))),
@@ -1474,11 +1513,11 @@ fn resolve(registry: &Registry, source: &str) -> Result<Arc<Slot>, Status> {
         .values()
         .find(|slot| slot.name == source && slot.state() != MachineState::Destroyed);
     match (by_id, by_name) {
-        (Some(id), Some(name)) if id.id != name.id => Err(Status::invalid_argument(
+        (Some(id), Some(name)) if id.id != name.id => Err(reason::invalid_argument(
             "source is the ID of one machine and the name of another",
         )),
         (Some(slot), _) | (None, Some(slot)) => Ok(slot.clone()),
-        (None, None) => Err(Status::not_found("unknown machine")),
+        (None, None) => Err(reason::not_found("unknown machine")),
     }
 }
 
@@ -1487,7 +1526,7 @@ fn replayed(original: &Slot) -> Result<wire::Machine, Status> {
     drop(original.resources.lock().unwrap());
     match original.state() {
         MachineState::Unspecified => {
-            Err(Status::aborted("the original start of this request failed"))
+            Err(reason::aborted("the original start of this request failed"))
         }
         _ => Ok(original.machine()),
     }
@@ -1498,7 +1537,7 @@ async fn blocking<T: Send + 'static>(
 ) -> Result<Response<T>, Status> {
     tokio::task::spawn_blocking(work)
         .await
-        .map_err(|_| Status::internal("machine task failed"))?
+        .map_err(|_| reason::internal("machine task failed"))?
         .map(Response::new)
 }
 
@@ -1510,7 +1549,7 @@ impl Inner {
             .machines
             .get(id)
             .cloned()
-            .ok_or_else(|| Status::not_found("unknown machine"))
+            .ok_or_else(|| reason::not_found("unknown machine"))
     }
 
     /// A NIC on `bridge` with a fresh MAC and this host's TAP source.
@@ -1539,7 +1578,7 @@ impl Inner {
                 });
             }
             (Some(_), Some(_)) => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "network and nat are mutually exclusive",
                 ));
             }
@@ -1558,23 +1597,34 @@ impl Inner {
                 });
             }
             (None, Some(_)) => {
-                return Err(Status::failed_precondition("nat network is not available"));
+                return Err(reason::status(
+                    Code::FailedPrecondition,
+                    ErrorReason::NetworkUnavailable,
+                    "nat network is not available",
+                    &[],
+                ));
             }
             (Some(bridge), None) => (&bridge.bridge, bridge.addressing.as_ref()),
         };
         let name = match (name.as_str(), &self.default_bridge) {
             ("", Some(default)) => default,
             ("", None) => {
-                return Err(Status::failed_precondition(
+                return Err(reason::status(
+                    Code::FailedPrecondition,
+                    ErrorReason::NetworkUnavailable,
                     "no default bridge is configured",
+                    &[],
                 ));
             }
             _ => name,
         };
         if !self.bridges.contains(name) {
-            return Err(Status::invalid_argument(format!(
-                "bridge is not approved: {name}"
-            )));
+            return Err(reason::status(
+                Code::InvalidArgument,
+                ErrorReason::BridgeNotApproved,
+                format!("bridge is not approved: {name}"),
+                &[("bridge", name)],
+            ));
         }
         let (address, mode, addressing) = match addressing {
             Some(wire::bridge_network::Addressing::Dhcp(_)) => (
@@ -1623,10 +1673,12 @@ impl Inner {
             return Ok(None);
         };
         if !self.addresses.lock().unwrap().insert(key.clone()) {
-            return Err(Status::failed_precondition(format!(
-                "address already in use: {} on {}",
-                key.1, key.0
-            )));
+            return Err(reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::AddressInUse,
+                format!("address already in use: {} on {}", key.1, key.0),
+                &[("address", &key.1.to_string()), ("bridge", &key.0)],
+            ));
         }
         Ok(Some(Reservation {
             held: self.addresses.clone(),
@@ -1646,12 +1698,12 @@ impl Inner {
     ) -> Result<Option<Arc<Slot>>, Status> {
         if let Some((previous, id)) = registry.replays.get(request_id) {
             if *previous != fingerprint {
-                return Err(Status::already_exists(
+                return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
             return registry.machines.get(id).cloned().map(Some).ok_or_else(|| {
-                Status::failed_precondition("the machine of this request is not retained")
+                reason::failed_precondition("the machine of this request is not retained")
             });
         }
         let mut live = 0;
@@ -1659,12 +1711,12 @@ impl Inner {
             if other.state() != MachineState::Destroyed {
                 live += 1;
                 if !slot.name.is_empty() && other.name == slot.name {
-                    return Err(Status::already_exists("machine name is in use"));
+                    return Err(reason::already_exists("machine name is in use"));
                 }
             }
         }
         if live >= self.max_machines {
-            return Err(Status::resource_exhausted("machine capacity exhausted"));
+            return Err(reason::resource_exhausted("machine capacity exhausted"));
         }
         registry.machines.insert(slot.id.clone(), slot.clone());
         registry
@@ -1683,10 +1735,10 @@ impl Inner {
     /// retry waits for the first run instead of repeating it.
     fn recorded(&self, request_id: &str, fingerprint: &str) -> Result<Option<Outcome>, Status> {
         if request_id.is_empty() || request_id.len() > 128 {
-            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         match self.registry.lock().unwrap().outcomes.get(request_id) {
-            Some((previous, _)) if previous != fingerprint => Err(Status::already_exists(
+            Some((previous, _)) if previous != fingerprint => Err(reason::already_exists(
                 "request_id was used with different input",
             )),
             Some((_, outcome)) => Ok(Some(outcome.clone())),
@@ -1717,21 +1769,24 @@ impl Inner {
 
     fn start(&self, request: wire::StartRequest) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
-            return Err(Status::invalid_argument("invalid machine name"));
+            return Err(reason::invalid_argument("invalid machine name"));
         }
         if request.disk_id.is_empty() == request.image.is_none() {
-            return Err(Status::invalid_argument(
+            return Err(reason::invalid_argument(
                 "exactly one of disk_id and image is required",
             ));
         }
         if request.image.is_some()
             && (request.network.is_some() || request.nat.is_some() || !request.mounts.is_empty())
         {
-            return Err(Status::failed_precondition(
+            return Err(reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::UnsupportedForImageMachines,
                 "unsupported for image machines: network and volumes",
+                &[("action", "started with a network or volumes")],
             ));
         }
         let image = match &request.image {
@@ -1761,7 +1816,7 @@ impl Inner {
         let mut names: Vec<&str> = request.mounts.iter().map(|m| m.volume.as_str()).collect();
         names.sort_unstable();
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err(Status::invalid_argument("a volume is mounted twice"));
+            return Err(reason::invalid_argument("a volume is mounted twice"));
         }
         // A request seen before returns its machine even if the tag, the disk or the volume it
         // named has changed or gone since: the replay pins what the first run resolved.
@@ -1775,7 +1830,7 @@ impl Inner {
             .cloned();
         if let Some((previous, id)) = seen {
             if previous != fingerprint {
-                return Err(Status::already_exists(
+                return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
@@ -1859,7 +1914,7 @@ impl Inner {
             (None, None) => unreachable!("a start has an image or a disk"),
         }
         .map_err(|failure| Failed {
-            status: boot_status(failure.message),
+            status: boot_status(failure.message, failure.network_unavailable),
             retained: failure.retained,
         })
         .and_then(|instance| settled(&slot, instance, settle));
@@ -1897,7 +1952,7 @@ impl Inner {
                 };
                 let message = status.message().to_owned();
                 slot.set(MachineState::CleanupFailed, message.clone());
-                Err(Status::internal(format!(
+                Err(reason::internal(format!(
                     "{message}; machine {} keeps its resources until it is destroyed",
                     slot.id
                 )))
@@ -1907,13 +1962,13 @@ impl Inner {
 
     fn fork(&self, request: wire::ForkRequest) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
-            return Err(Status::invalid_argument("invalid machine name"));
+            return Err(reason::invalid_argument("invalid machine name"));
         }
         if request.source.is_empty() {
-            return Err(Status::invalid_argument("source is required"));
+            return Err(reason::invalid_argument("source is required"));
         }
         let timeout = bounded(
             request.start_timeout_ms,
@@ -2012,7 +2067,7 @@ impl Inner {
                     ..Resources::default()
                 };
                 slot.set(MachineState::CleanupFailed, status.message().to_owned());
-                Err(Status::internal(format!(
+                Err(reason::internal(format!(
                     "{}; machine {} keeps its resources until it is destroyed",
                     status.message(),
                     slot.id
@@ -2034,14 +2089,14 @@ impl Inner {
             let mut owned = source.resources.lock().unwrap();
             source.reconcile(&mut owned)?;
             if !source.mac.is_empty() {
-                return Err(Status::failed_precondition(
+                return Err(reason::failed_precondition(
                     "a machine attached to a bridge cannot be forked",
                 )
                 .into());
             }
             source.require_no_volumes("forked")?;
             if !self.runtime.live_disk_capture() {
-                return Err(Status::failed_precondition(
+                return Err(reason::failed_precondition(
                     "live disk capture is unavailable on this host",
                 )
                 .into());
@@ -2056,7 +2111,7 @@ impl Inner {
             view
         };
         let boot = |failure: BootFailure| Failed {
-            status: boot_status(failure.message),
+            status: boot_status(failure.message, failure.network_unavailable),
             retained: failure.retained,
         };
         let mut first = self
@@ -2086,7 +2141,7 @@ impl Inner {
         (self.runtime.memory_checkpoint() && self.runtime.live_disk_capture())
             .then_some(())
             .ok_or_else(|| {
-                Status::failed_precondition("memory checkpoints are unavailable on this host")
+                reason::failed_precondition("memory checkpoints are unavailable on this host")
             })
     }
 
@@ -2099,9 +2154,9 @@ impl Inner {
             .snapshots
             .get(name)
             .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
-            .ok_or_else(|| Status::not_found("unknown snapshot"))?;
+            .ok_or_else(|| reason::not_found("unknown snapshot"))?;
         if !id.is_empty() && saved.id != id {
-            return Err(Status::not_found(
+            return Err(reason::not_found(
                 "the snapshot handle is stale: it was removed and taken again",
             ));
         }
@@ -2119,16 +2174,16 @@ impl Inner {
     ) -> Result<Option<Arc<SnapshotSlot>>, Status> {
         if let Some((previous, original)) = registry.snapshot_replays.get(request_id) {
             if *previous != fingerprint {
-                return Err(Status::already_exists(
+                return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
             return original.upgrade().map(Some).ok_or_else(|| {
-                Status::failed_precondition("the snapshot of this request is not retained")
+                reason::failed_precondition("the snapshot of this request is not retained")
             });
         }
         if registry.snapshots.contains_key(name) {
-            return Err(Status::already_exists("snapshot name is in use"));
+            return Err(reason::already_exists("snapshot name is in use"));
         }
         registry.snapshots.insert(name.to_owned(), slot.clone());
         registry
@@ -2153,11 +2208,11 @@ impl Inner {
 
     fn snapshot(&self, request: wire::SnapshotRequest) -> Result<wire::Snapshot, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         crate::system_disks::valid_name(&request.name).map_err(status_of)?;
         if request.source.is_empty() {
-            return Err(Status::invalid_argument("source is required"));
+            return Err(reason::invalid_argument("source is required"));
         }
         let timeout = bounded(
             request.timeout_ms,
@@ -2195,7 +2250,7 @@ impl Inner {
             return original
                 .as_ref()
                 .map(|saved| saved.wire())
-                .ok_or_else(|| Status::aborted("the original snapshot of this request failed"));
+                .ok_or_else(|| reason::aborted("the original snapshot of this request failed"));
         }
         match self.save(&source, &request, timeout) {
             Ok(done) => {
@@ -2222,12 +2277,12 @@ impl Inner {
         let mut owned = source.resources.lock().unwrap();
         source.reconcile(&mut owned)?;
         if !source.mac.is_empty() {
-            return Err(Status::failed_precondition(
+            return Err(reason::failed_precondition(
                 "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
             ));
         }
         if source.nat {
-            return Err(Status::failed_precondition(
+            return Err(reason::failed_precondition(
                 "a machine with NAT networking cannot be snapshotted",
             ));
         }
@@ -2282,13 +2337,13 @@ impl Inner {
 
     fn restore(&self, request: wire::RestoreRequest) -> Result<wire::RestoreResult, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(Status::invalid_argument("request_id must be 1-128 bytes"));
+            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
-            return Err(Status::invalid_argument("invalid machine name"));
+            return Err(reason::invalid_argument("invalid machine name"));
         }
         if request.snapshot.is_empty() {
-            return Err(Status::invalid_argument("snapshot is required"));
+            return Err(reason::invalid_argument("snapshot is required"));
         }
         let timeout = bounded(
             request.start_timeout_ms,
@@ -2300,9 +2355,12 @@ impl Inner {
         let saved = self.snapshot_ready(&request.snapshot, &request.snapshot_id)?;
         let current = self.runtime.compatibility().map_err(status_of)?;
         if let Some(property) = incompatibility(&saved.compatibility, &current) {
-            return Err(Status::failed_precondition(format!(
-                "incompatible snapshot: {property}"
-            )));
+            return Err(reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::IncompatibleSnapshot,
+                format!("incompatible snapshot: {property}"),
+                &[("property", &property)],
+            ));
         }
         let slot = Slot::new(
             request.name.clone(),
@@ -2369,13 +2427,15 @@ impl Inner {
             Err(BootFailure {
                 message,
                 retained: None,
+                ..
             }) => {
                 discard();
-                Err(Status::internal(message))
+                Err(reason::internal(message))
             }
             Err(BootFailure {
                 message,
                 retained: Some(instance),
+                ..
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
@@ -2383,7 +2443,7 @@ impl Inner {
                     ..Resources::default()
                 };
                 slot.set(MachineState::CleanupFailed, message.clone());
-                Err(Status::internal(format!(
+                Err(reason::internal(format!(
                     "{message}; machine {} keeps its resources until it is destroyed",
                     slot.id
                 )))
@@ -2400,7 +2460,7 @@ impl Inner {
             (false, true) if !request.argv[0].is_empty() => request.argv,
             (true, false) => vec!["/bin/sh".into(), "-c".into(), request.shell],
             _ => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "exactly one of a non-empty argv and shell is required",
                 ));
             }
@@ -2409,7 +2469,7 @@ impl Inner {
         let max_output = match request.max_output_bytes as usize {
             0 => DEFAULT_OUTPUT,
             n if n > MAX_OUTPUT => {
-                return Err(Status::invalid_argument(format!(
+                return Err(reason::invalid_argument(format!(
                     "max_output_bytes exceeds {MAX_OUTPUT}"
                 )));
             }
@@ -2444,7 +2504,7 @@ impl Inner {
                 if exited {
                     slot.release_stopped(&mut owned);
                     slot.set(MachineState::Stopped, String::new());
-                    return Err(Status::failed_precondition("the guest exited"));
+                    return Err(reason::failed_precondition("the guest exited"));
                 }
                 return Err(status_of(error));
             }
@@ -2480,7 +2540,7 @@ impl Inner {
                 slot.set(MachineState::Stopped, String::new());
             }
             state => {
-                return Err(Status::failed_precondition(format!(
+                return Err(reason::failed_precondition(format!(
                     "machine is {}",
                     state.as_str_name()
                 )));
@@ -2504,12 +2564,12 @@ impl Inner {
         slot.reconcile(&mut owned)?;
         slot.require_system_disk("sealed")?;
         if slot.frozen.load(Ordering::SeqCst) {
-            return Err(Status::failed_precondition(
+            return Err(reason::failed_precondition(
                 "a machine that was forked from, or is a fork, cannot be sealed",
             ));
         }
         if self.store.manifest(&request.disk_id).is_ok() {
-            return Err(Status::already_exists("disk already exists"));
+            return Err(reason::already_exists("disk already exists"));
         }
         let instance = owned
             .instance
@@ -2557,8 +2617,11 @@ impl Inner {
             .as_mut()
             .expect("a stopped machine keeps its instance");
         if !instance.restartable() {
-            return Err(Status::failed_precondition(
+            return Err(reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::RestartUnsupported,
                 "a machine that had a volume cannot restart",
+                &[],
             ));
         }
         // The address was released when the machine stopped; another may hold it now.
@@ -2708,10 +2771,15 @@ impl Machines for Service {
         use wire::image_chunk::Part;
         let inner = self.inner()?;
         let mut stream = request.into_inner();
-        let tag = match stream.message().await?.and_then(|chunk| chunk.part) {
+        let tag = match stream
+            .message()
+            .await
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
             Some(Part::Header(header)) => header.tag,
             _ => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "the first message must be the header",
                 ));
             }
@@ -2721,15 +2789,15 @@ impl Machines for Service {
         let max = inner.images.limits().max_archive_bytes;
         let mut file = Some(std::fs::File::create(&path).map_err(status_of)?);
         let mut written = 0u64;
-        while let Some(chunk) = stream.message().await? {
+        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
             let Some(Part::Data(data)) = chunk.part else {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "expected archive data after the header",
                 ));
             };
             written += data.len() as u64;
             if written > max {
-                return Err(Status::resource_exhausted(
+                return Err(reason::resource_exhausted(
                     "the archive is larger than the host accepts",
                 ));
             }
@@ -2739,7 +2807,7 @@ impl Machines for Service {
                     io::Write::write_all(&mut out, &data).map(|()| out)
                 })
                 .await
-                .map_err(|_| Status::internal("machine task failed"))?
+                .map_err(|_| reason::internal("machine task failed"))?
                 .map_err(status_of)?,
             );
         }
@@ -2857,13 +2925,13 @@ impl Machines for Service {
             .transpose()
             .map_err(status_of)?;
         if inner.registries.names().is_empty() {
-            return Err(Status::failed_precondition(
+            return Err(reason::failed_precondition(
                 "this host has no registries configured",
             ));
         }
         if inner.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
             inner.pulls.fetch_sub(1, Ordering::SeqCst);
-            return Err(Status::resource_exhausted("too many pulls in progress"));
+            return Err(reason::resource_exhausted("too many pulls in progress"));
         }
         let _slot = PullSlot(inner.clone());
         let staging = Staging(inner.images.staging_layout().map_err(status_of)?);
@@ -2873,7 +2941,7 @@ impl Machines for Service {
         };
         pull_layout(&inner.registries, &reference, platform, &staging.0, limits)
             .await
-            .map_err(status_of)?;
+            .map_err(|error| pull_status(error, &reference.registry))?;
         let path = staging.0.clone();
         blocking(move || {
             let info = inner
@@ -3060,10 +3128,15 @@ impl Machines for Service {
         let inner = self.inner()?;
         let settings = inner.build_settings()?.clone();
         let mut stream = request.into_inner();
-        let header = match stream.message().await?.and_then(|chunk| chunk.part) {
+        let header = match stream
+            .message()
+            .await
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
             Some(Part::Header(header)) => header,
             _ => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "the first message must be the header",
                 ));
             }
@@ -3072,15 +3145,15 @@ impl Machines for Service {
         let mut file =
             Some(std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?);
         let mut written = 0u64;
-        while let Some(chunk) = stream.message().await? {
+        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
             let Some(Part::Data(data)) = chunk.part else {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "expected context data after the header",
                 ));
             };
             written += data.len() as u64;
             if written > settings.max_context_bytes {
-                return Err(Status::resource_exhausted(
+                return Err(reason::resource_exhausted(
                     "the build context is larger than the host accepts",
                 ));
             }
@@ -3090,7 +3163,7 @@ impl Machines for Service {
                     io::Write::write_all(&mut out, &data).map(|()| out)
                 })
                 .await
-                .map_err(|_| Status::internal("machine task failed"))?
+                .map_err(|_| reason::internal("machine task failed"))?
                 .map_err(status_of)?,
             );
         }
@@ -3167,23 +3240,28 @@ impl Machines for Service {
         use wire::write_file_chunk::Part;
         let inner = self.inner()?;
         let mut stream = request.into_inner();
-        let header = match stream.message().await?.and_then(|chunk| chunk.part) {
+        let header = match stream
+            .message()
+            .await
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
             Some(Part::Header(header)) => header,
             _ => {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "the first message must be the header",
                 ));
             }
         };
         let mut data = Vec::new();
-        while let Some(chunk) = stream.message().await? {
+        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
             let Some(Part::Data(bytes)) = chunk.part else {
-                return Err(Status::invalid_argument(
+                return Err(reason::invalid_argument(
                     "expected file data after the header",
                 ));
             };
             if (data.len() + bytes.len()) as u64 > MAX_FILE {
-                return Err(Status::resource_exhausted(format!(
+                return Err(reason::resource_exhausted(format!(
                     "the file exceeds {MAX_FILE} bytes"
                 )));
             }

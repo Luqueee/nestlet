@@ -119,6 +119,10 @@ impl Backend for QemuBackend {
         control_socket: &Path,
     ) -> io::Result<Box<dyn Machine>> {
         let machine = launch::launch(&self.executable, spec, control_socket).map_err(|error| {
+            // A TAP the host could not attach keeps its type: callers tell it by that, not by text.
+            if crate::tap::is_attach_error(&error) {
+                return error;
+            }
             io::Error::new(
                 error.kind(),
                 format!("{}: {error}", self.executable.display()),

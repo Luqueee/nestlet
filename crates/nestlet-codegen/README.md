@@ -7,7 +7,7 @@ protoc plugin that renders the Nestlet API description (`api/`) as SDK source.
   annotated `(nestlet.model)` and enums annotated `(nestlet.enum_model)` as read-only values, and
   the functions that build them from the wire messages) and `<name>_requests.ts` (builders,
   handles, operation table). Groups of the parameter, a comma-separated list (all when none is
-  given): `models`, `client` (the machines client's operations and builders, `<name>_ops.ts`,
+  given): `models`, `reasons` (`<name>_reasons.ts`, the SDK error kind of each reason of an enum whose values carry `(nestlet.error_kind)`), `client` (the machines client's operations and builders, `<name>_ops.ts`,
   `<name>_builder.ts`), `plans` (attachment plan constructors, `<name>_plan.ts`, `_planner.ts`,
   `_plan_wire.ts`), `requests`, and `wire=<dir>`, where the language's own wire bindings are.
 - Drift check: `protoc ... --include_imports --include_source_info --descriptor_set_out=set.pb <protos>`,

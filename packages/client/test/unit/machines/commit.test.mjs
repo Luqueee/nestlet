@@ -8,9 +8,9 @@ import { Fail, field, kind } from '../../support/machines-host.mjs';
 /** @param {import('../../../dist/index.js').NestletClient} client */
 const started = (client) => client.machines.builder('src').system('b').cpus(1).memoryMiB(1).start();
 
-/** @param {import('@grpc/grpc-js').status} code @param {string} [message] */
-const failing = (code, message) => () => {
-  throw new Fail(code, message);
+/** @param {import('@grpc/grpc-js').status} code @param {string} [message] @param {string} [reason] */
+const failing = (code, message, reason) => () => {
+  throw new Fail(code, message, reason);
 };
 
 await test('commits by handle, id and name and returns an image handle', async () => {
@@ -82,17 +82,23 @@ await test('every host status maps to its kind and only commit exposes the host 
     [
       status.FAILED_PRECONDITION,
       'unsupported capability: commit (no build VM)',
+      'unsupported_capability',
       'unsupported-capability',
     ],
-    [status.FAILED_PRECONDITION, 'machine is not running', 'failed-precondition'],
-    [status.ABORTED, 'layer computation failed: boom', 'commit-failed'],
-    [status.INVALID_ARGUMENT, 'invalid tag', 'invalid-argument'],
-    [status.NOT_FOUND, 'unknown machine', 'not-found'],
-    [status.DEADLINE_EXCEEDED, 'too slow', 'deadline-exceeded'],
-    [status.RESOURCE_EXHAUSTED, 'no space', 'resource-exhausted'],
+    [
+      status.FAILED_PRECONDITION,
+      'machine is not running',
+      'failed_precondition',
+      'failed-precondition',
+    ],
+    [status.ABORTED, 'layer computation failed: boom', 'commit_failed', 'commit-failed'],
+    [status.INVALID_ARGUMENT, 'invalid tag', 'invalid_argument', 'invalid-argument'],
+    [status.NOT_FOUND, 'unknown machine', 'not_found', 'not-found'],
+    [status.DEADLINE_EXCEEDED, 'too slow', 'deadline_exceeded', 'deadline-exceeded'],
+    [status.RESOURCE_EXHAUSTED, 'no space', 'resource_exhausted', 'resource-exhausted'],
   ]);
-  for (const [code, message, expected] of cases) {
-    const host = await commitHost(failing(code, message));
+  for (const [code, message, reason, expected] of cases) {
+    const host = await commitHost(failing(code, message, reason));
     try {
       const machine = await started(host.client);
       await assert.rejects(machine.commit('base:1'), (error) => {

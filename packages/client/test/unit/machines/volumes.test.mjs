@@ -68,18 +68,22 @@ await test('maps volume failures to kinds and never exposes host text', async ()
   } finally {
     await host.close();
   }
+  // The host's words are not a contract: a refusal's old wording under a plain reason, or with
+  // no reason (an old host), is a plain failure; the reason decides, whatever the operation.
   const leaky = await fakeHost({
     openVolume: () => {
-      throw new Fail(status.FAILED_PRECONDITION, 'volume in use: secret');
+      throw new Fail(status.FAILED_PRECONDITION, 'volume in use: secret', 'failed_precondition');
     },
     createVolume: () => {
-      throw new Fail(status.INVALID_ARGUMENT, 'secret host detail');
+      throw new Fail(status.INVALID_ARGUMENT, 'secret host detail', 'invalid_argument');
     },
     removeVolume: () => {
-      throw new Fail(status.FAILED_PRECONDITION, 'something volume in use: secret');
+      throw new Fail(status.FAILED_PRECONDITION, 'volume in use: secret');
     },
     snapshot: () => {
-      throw new Fail(status.FAILED_PRECONDITION, 'unsupported with volumes: secret');
+      throw new Fail(status.FAILED_PRECONDITION, 'something else', 'unsupported_with_volumes', {
+        action: 'snapshotted',
+      });
     },
     start: () => {
       throw new Fail(status.FAILED_PRECONDITION, 'unsupported with volumes: secret');
@@ -87,7 +91,6 @@ await test('maps volume failures to kinds and never exposes host text', async ()
   });
   try {
     const { machines } = leaky.client;
-    // Each text is interpreted only for the operations that document it.
     await assert.rejects(machines.openVolume('v'), kind('failed-precondition'));
     await assert.rejects(machines.removeVolume('v'), kind('failed-precondition'));
     await assert.rejects(machines.createVolume('v', MiB), kind('invalid-argument'));

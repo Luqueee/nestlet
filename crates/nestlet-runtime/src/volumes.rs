@@ -5,6 +5,7 @@
 //! manifest means the volume exists) and a `.lock` file that serializes creation and removal.
 //! Ownership is an exclusive `flock` on the image held by a [`VolumeLease`]; the kernel drops
 //! it when the host process ends, so a crashed owner never leaves a volume locked.
+use crate::host_grpc::reason::{self, ErrorReason};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -79,9 +80,11 @@ pub struct VolumeStore {
 }
 
 fn busy(name: &str) -> io::Error {
-    io::Error::new(
+    reason::io_error(
         io::ErrorKind::ResourceBusy,
+        ErrorReason::VolumeInUse,
         format!("volume in use: {name}"),
+        &[("volume", name)],
     )
 }
 

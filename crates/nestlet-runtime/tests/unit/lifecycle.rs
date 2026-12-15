@@ -606,8 +606,9 @@ fn stand_in_tap(bridge: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
 }
 
 fn failing_tap(_: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
-    Err(std::io::Error::other(
-        "cannot attach the network: attach to bridge br0: no such interface",
+    Err(nestlet_vmm::tap::attach_error(
+        std::io::ErrorKind::NotFound,
+        "attach to bridge br0: no such interface",
     ))
 }
 
@@ -655,6 +656,7 @@ fn a_tap_that_cannot_be_created_fails_the_start_before_qemu_runs() {
         error.to_string().contains("cannot attach the network: "),
         "{error}"
     );
+    assert!(error.network_unavailable, "{error}");
     assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
 }
 

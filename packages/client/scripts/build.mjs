@@ -22,6 +22,9 @@ execFileSync(
     `--es_out=${output}`,
     '--es_opt=target=ts,import_extension=none',
     ...files,
+    // The `google.rpc` details of a failed call.
+    'google/rpc/status.proto',
+    'google/rpc/error_details.proto',
     'nestlet/method.proto',
     'nestlet/options.proto',
   ],

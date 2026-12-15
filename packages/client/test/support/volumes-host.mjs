@@ -11,6 +11,10 @@ function found(volumes, name, id) {
   return volume;
 }
 
+const withVolumes = new Fail(status.FAILED_PRECONDITION, 'secret', 'unsupported_with_volumes');
+const inUse = (/** @type {string} */ name) =>
+  new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`, 'volume_in_use', { volume: name });
+
 /** @param {bigint} maxBytes @param {bigint} quotaBytes */
 function volumeStore(maxBytes, quotaBytes) {
   /** @type {Map<string, { id: string, sizeBytes: bigint, owner?: string }>} */
@@ -34,14 +38,13 @@ function volumeStore(maxBytes, quotaBytes) {
     },
     remove(/** @type {string} */ name, id = '') {
       const reply = view(name, id);
-      if (reply.mounted) throw new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`);
+      if (reply.mounted) throw inUse(name);
       volumes.delete(name);
       return reply;
     },
     claim(/** @type {string} */ name, /** @type {string} */ owner, id = '') {
       const volume = get(name, id);
-      if (volume.owner !== undefined)
-        throw new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`);
+      if (volume.owner !== undefined) throw inUse(name);
       volume.owner = owner;
     },
     /** All or none. */
@@ -86,8 +89,7 @@ export function volumeHandlers({ maxBytes = 128n * mib, quotaBytes = 192n * mib 
     return { ...wire(id, state), mounts: mounts.get(id) ?? [] };
   };
   const guarded = (/** @type {string} */ source) => {
-    if (mounts.get(source)?.length)
-      throw new Fail(status.FAILED_PRECONDITION, 'unsupported with volumes: secret');
+    if (mounts.get(source)?.length) throw withVolumes;
   };
   return {
     createVolume: (r) => store.create(r.name, r.sizeBytes),

@@ -210,28 +210,54 @@ await test('a plan the host does not offer fails before the request', async () =
   }
 });
 
-for (const [code, text, expected] of [
-  [status.FAILED_PRECONDITION, 'no default bridge is configured', 'network-unavailable'],
-  [status.FAILED_PRECONDITION, 'nat network is not available', 'network-unavailable'],
+for (const [code, text, reason, expected] of [
+  [
+    status.FAILED_PRECONDITION,
+    'no default bridge is configured',
+    'network_unavailable',
+    'network-unavailable',
+  ],
+  [
+    status.FAILED_PRECONDITION,
+    'nat network is not available',
+    'network_unavailable',
+    'network-unavailable',
+  ],
   [
     status.FAILED_PRECONDITION,
     'cannot attach the network: /dev/net/tun unusable',
+    'network_unavailable',
     'network-unavailable',
   ],
-  [status.FAILED_PRECONDITION, 'address already in use: 192.168.50.10/24 on br0', 'address-in-use'],
-  [status.INVALID_ARGUMENT, 'bridge is not approved: br9', 'bridge-not-approved'],
-  [status.INVALID_ARGUMENT, 'invalid network: gateway is not on-link', 'invalid-argument'],
-  [status.FAILED_PRECONDITION, 'something else', 'failed-precondition'],
+  [
+    status.FAILED_PRECONDITION,
+    'address already in use: 192.168.50.10/24 on br0',
+    'address_in_use',
+    'address-in-use',
+  ],
+  [
+    status.INVALID_ARGUMENT,
+    'bridge is not approved: br9',
+    'bridge_not_approved',
+    'bridge-not-approved',
+  ],
+  [
+    status.INVALID_ARGUMENT,
+    'invalid network: gateway is not on-link',
+    'invalid_argument',
+    'invalid-argument',
+  ],
+  [status.FAILED_PRECONDITION, 'something else', 'failed_precondition', 'failed-precondition'],
 ]) {
-  await test(`host text "${text}" is ${expected} for start and fork`, async () => {
+  await test(`reason ${reason} is ${expected} for start and fork`, async () => {
     let refuse = false;
     const host = await fakeHost({
       start: (r) => {
-        if (refuse) throw new Fail(code, text);
+        if (refuse) throw new Fail(code, text, reason);
         return { machineId: 'm-1', state: MachineState.RUNNING, name: r.name };
       },
       fork: () => {
-        throw new Fail(code, text);
+        throw new Fail(code, text, reason);
       },
     });
     try {
@@ -247,13 +273,22 @@ for (const [code, text, expected] of [
   });
 }
 
-await test('the same texts on other operations stay plain failures', async () => {
+await test('host wording is not a contract: only the reason decides the kind', async () => {
   const host = await fakeHost({
+    start: () => {
+      // The refusal's old words under a plain reason, and with no reason at all (an old host).
+      throw new Fail(
+        status.FAILED_PRECONDITION,
+        'address already in use: x on y',
+        'failed_precondition',
+      );
+    },
     openDisk: () => {
       throw new Fail(status.FAILED_PRECONDITION, 'address already in use: x on y');
     },
   });
   try {
+    await assert.rejects(builder(host).start(), kind('failed-precondition'));
     await assert.rejects(host.client.machines.openDisk('b'), kind('failed-precondition'));
   } finally {
     await host.close();

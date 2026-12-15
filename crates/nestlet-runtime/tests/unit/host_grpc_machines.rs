@@ -19,8 +19,9 @@ fn fake_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
 }
 
 fn refusing_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
-    Err(io::Error::other(
-        "cannot attach the network: open /dev/net/tun: permission denied",
+    Err(nestlet_vmm::tap::attach_error(
+        io::ErrorKind::PermissionDenied,
+        "open /dev/net/tun: permission denied",
     ))
 }
 
@@ -228,6 +229,7 @@ impl Runtime for FakeRuntime {
                     return Err(BootFailure {
                         message: format!("launch QEMU: {error}"),
                         retained: None,
+                        network_unavailable: nestlet_vmm::tap::is_attach_error(&error),
                     });
                 }
             },
@@ -253,6 +255,7 @@ impl Runtime for FakeRuntime {
             Some(retain) => Err(BootFailure {
                 message: "boot failed".into(),
                 retained: retain.then(|| FakeInstance::tapped(self, disk, None, tap)),
+                network_unavailable: false,
             }),
         }
     }
@@ -314,10 +317,12 @@ impl Runtime for FakeRuntime {
             None => Err(BootFailure {
                 message: "memory image is missing".into(),
                 retained: None,
+                network_unavailable: false,
             }),
             Some(retain) => Err(BootFailure {
                 message: "restore failed".into(),
                 retained: retain.then(|| FakeInstance::boxed(self, &path, Some(view))),
+                network_unavailable: false,
             }),
         }
     }
@@ -349,6 +354,7 @@ impl Runtime for FakeRuntime {
             Some(retain) => Err(BootFailure {
                 message: "boot failed".into(),
                 retained: retain.then(|| FakeInstance::boxed(self, &path, Some(view))),
+                network_unavailable: false,
             }),
         }
     }
@@ -1433,6 +1439,23 @@ fn code_of<T>(result: Result<T, Status>) -> Code {
     result.err().expect("the call fails").code()
 }
 
+/// The reason of a failure and its structured details; fails when it carries none.
+fn reason_and_metadata(status: &Status) -> (String, BTreeMap<String, String>) {
+    reason::details(status).unwrap_or_else(|| panic!("{status} carries no ErrorInfo"))
+}
+
+fn reason_of(status: &Status) -> String {
+    reason_and_metadata(status).0
+}
+
+fn assert_reason(status: &Status, reason: &str, metadata: &[(&str, &str)]) {
+    let expected = metadata
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+        .collect();
+    assert_eq!(reason_and_metadata(status), (reason.to_owned(), expected));
+}
+
 #[tokio::test]
 async fn a_fork_boots_a_child_twice_inherits_the_shape_and_leaves_the_source_running() {
     let f = fixture(&[], 4);
@@ -2041,6 +2064,7 @@ async fn a_restore_names_the_first_incompatible_property_and_starts_nothing() {
             error.message(),
             format!("incompatible snapshot: {property}")
         );
+        assert_reason(&error, "incompatible_snapshot", &[("property", property)]);
     }
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots);
     assert_eq!(f.probe.restores.load(Ordering::SeqCst), 0);
@@ -2349,6 +2373,7 @@ async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
     ] {
         assert_eq!(refused.code(), Code::FailedPrecondition);
         assert_eq!(refused.message(), "volume in use: data");
+        assert_reason(&refused, "volume_in_use", &[("volume", "data")]);
     }
     assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
     // The failed start left no machine and no reservation: capacity is intact.
@@ -2450,6 +2475,7 @@ async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
     let snapshot = f.snapshot("s1", &a.machine_id, "snap").await.unwrap_err();
     for error in [fork, snapshot] {
         assert_eq!(error.code(), Code::FailedPrecondition);
+        assert_eq!(reason_of(&error), "unsupported_with_volumes");
         assert!(
             error.message().starts_with("unsupported with volumes"),
             "{}",
@@ -2529,6 +2555,11 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     assert_eq!(second.image_digest, digest);
     let error = catalog.remove(&digest).unwrap_err();
     assert_eq!(error.to_string(), format!("image in use: {digest}"));
+    assert_reason(
+        &reason::from_io(Code::FailedPrecondition, &error),
+        "image_in_use",
+        &[("image", &digest)],
+    );
     // Neither a disk and an image together nor neither, and nothing unknown, boots.
     for (disk, reference, code) in [
         ("base", Some("app"), tonic::Code::InvalidArgument),
@@ -2588,6 +2619,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .unwrap_err(),
     ] {
         assert_eq!(error.code(), tonic::Code::FailedPrecondition, "{error}");
+        assert_eq!(reason_of(&error), "unsupported_for_image_machines");
         assert!(
             error
                 .message()
@@ -2663,10 +2695,9 @@ async fn a_stopped_machine_restarts_from_its_retained_disks() {
     // A guest that cannot restart is refused up front; a destroyed machine cannot restart.
     f.stop(&machine.machine_id).await.unwrap();
     f.probe.unrestartable.store(true, Ordering::SeqCst);
-    assert_eq!(
-        restart(&machine.machine_id).await.unwrap_err().code(),
-        tonic::Code::FailedPrecondition
-    );
+    let refused = restart(&machine.machine_id).await.unwrap_err();
+    assert_eq!(refused.code(), tonic::Code::FailedPrecondition);
+    assert_eq!(reason_of(&refused), "restart_unsupported");
     Machines::destroy(&f.service, Request::new(machine_ref(&machine.machine_id)))
         .await
         .unwrap();
@@ -3129,6 +3160,7 @@ async fn a_host_without_build_settings_says_so() {
     let error = f.service.inner().unwrap().begin_build().unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
     assert!(error.message().starts_with("unsupported capability: build"));
+    assert_reason(&error, "unsupported_capability", &[("capability", "build")]);
     let negotiated = Machines::negotiate(&f.service, Request::new(wire::NegotiateRequest {}))
         .await
         .unwrap()
@@ -3170,6 +3202,8 @@ fn a_failing_step_aborts_with_its_output_and_leaves_nothing_behind() {
     *f.probe.failing.lock().unwrap() = Some("nestlet-build");
     let error = run_build(&f, build_header("FROM scratch\n"), &AtomicBool::new(false)).unwrap_err();
     assert_eq!(error.code(), Code::Aborted);
+    // The diagnostics are the message; the details name nothing of the guest's output.
+    assert_reason(&error, "build_failed", &[]);
     assert!(
         error.message().contains("failed step: [2/3] RUN false"),
         "{}",
@@ -3339,6 +3373,7 @@ async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
     *f.probe.failing.lock().unwrap() = Some("nestlet-commit");
     let error = commit(&f, id, "t:1").unwrap_err();
     assert_eq!(error.code(), Code::Aborted);
+    assert_reason(&error, "commit_failed", &[]);
     assert!(error.message().contains("the commit failed"));
     *f.probe.failing.lock().unwrap() = None;
     // The disk cannot be copied: the builder is never started.
@@ -3364,6 +3399,11 @@ async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
     let plain = fixture(&[], 4);
     let (machine, _) = image_machine(&plain).await;
     let error = commit(&plain, &machine.machine_id, "t:1").unwrap_err();
+    assert_reason(
+        &error,
+        "unsupported_capability",
+        &[("capability", "commit")],
+    );
     assert!(
         error
             .message()
@@ -3422,6 +3462,7 @@ async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bri
         .unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
     assert_eq!(error.message(), "nat network is not available");
+    assert_reason(&error, "network_unavailable", &[]);
     let both = wire::StartRequest {
         nat: Some(wire::NatNetwork {}),
         ..on(dhcp("br0"))
@@ -3441,6 +3482,7 @@ async fn an_empty_bridge_uses_the_default_and_without_one_fails_before_any_tap()
     let error = without.start_with(on(dhcp(""))).await.unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
     assert_eq!(error.message(), "no default bridge is configured");
+    assert_reason(&error, "network_unavailable", &[]);
     assert_eq!(without.probe.boots.load(Ordering::SeqCst), 0);
     assert!(without.probe.taps.lock().unwrap().is_empty());
     // The named bridge still works: nothing fell back to or from the default.
@@ -3459,6 +3501,7 @@ async fn a_bridge_outside_the_approved_list_is_named_in_the_refusal() {
     let error = f.start_with(on(dhcp("br9"))).await.unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
     assert_eq!(error.message(), "bridge is not approved: br9");
+    assert_reason(&error, "bridge_not_approved", &[("bridge", "br9")]);
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
     assert_eq!(held(&f), 0);
 }
@@ -3578,6 +3621,11 @@ async fn an_address_belongs_to_one_machine_per_bridge_until_it_has_stopped() {
         error.message(),
         "address already in use: 192.168.50.10 on br0"
     );
+    assert_reason(
+        &error,
+        "address_in_use",
+        &[("address", "192.168.50.10"), ("bridge", "br0")],
+    );
     assert_eq!(
         f.probe.boots.load(Ordering::SeqCst),
         1,
@@ -3675,8 +3723,9 @@ async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
         .await
         .unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_reason(&error, "network_unavailable", &[]);
     assert!(
-        error.message().starts_with("cannot attach the network: "),
+        error.message().contains("cannot attach the network: "),
         "{error}"
     );
     assert_eq!(held(&f), 0);
@@ -3925,7 +3974,8 @@ async fn a_start_whose_network_never_comes_up_fails_within_the_bound_and_release
         .await
         .unwrap_err();
     assert_eq!(error.code(), Code::DeadlineExceeded);
-    assert_eq!(error.message(), "network not configured: no lease");
+    assert_eq!(error.message(), "no lease");
+    assert_reason(&error, "network_timeout", &[]);
     assert!(
         begun.elapsed() < Duration::from_secs(3),
         "{:?}",
@@ -3963,7 +4013,8 @@ async fn a_duplicate_address_fails_the_start_at_once_and_leaves_the_first_machin
     let begun = Instant::now();
     let error = f.start_with(on_bridge("b", dhcp("br0"))).await.unwrap_err();
     assert_eq!(error.code(), Code::DeadlineExceeded);
-    assert_eq!(error.message(), "network not configured: duplicate address");
+    assert_eq!(error.message(), "duplicate address");
+    assert_reason(&error, "network_timeout", &[]);
     assert!(begun.elapsed() < Duration::from_secs(1));
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
     f.probe.lan.say(Guest::Configured, "192.168.77.30", "");
@@ -4091,7 +4142,8 @@ async fn a_restart_applies_the_same_network_again_and_cleans_up_when_it_does_not
     f.probe.lan.say(Guest::Failed, "", "duplicate address");
     let error = restart().await.unwrap_err();
     assert_eq!(error.code(), Code::DeadlineExceeded);
-    assert_eq!(error.message(), "network not configured: duplicate address");
+    assert_eq!(error.message(), "duplicate address");
+    assert_reason(&error, "network_timeout", &[]);
     assert_eq!(
         inspect(&f, &id).await.state,
         wire::MachineState::Stopped as i32
@@ -4102,4 +4154,171 @@ async fn a_restart_applies_the_same_network_again_and_cleans_up_when_it_does_not
         restart().await.unwrap().into_inner().state,
         wire::MachineState::Running as i32
     );
+}
+
+#[test]
+fn every_status_the_host_maps_carries_a_known_reason() {
+    // Every gRPC class and every kind of io error a handler can map has a reason of its own
+    // kind, and the details name nothing but that: no message text, no metadata.
+    for number in 1..=16 {
+        let code = Code::from(number);
+        let status = reason::status(code, reason::generic(code), "text", &[]);
+        let (name, metadata) = reason_and_metadata(&status);
+        assert_ne!(name, "unspecified", "{code:?}");
+        assert!(metadata.is_empty());
+    }
+    use io::ErrorKind::*;
+    for kind in [
+        NotFound,
+        InvalidInput,
+        AlreadyExists,
+        TimedOut,
+        PermissionDenied,
+        Interrupted,
+        WouldBlock,
+        InvalidData,
+        ResourceBusy,
+        Unsupported,
+        StorageFull,
+        FileTooLarge,
+        ConnectionAborted,
+        BrokenPipe,
+        UnexpectedEof,
+        Other,
+    ] {
+        let status = status_of(io::Error::new(kind, "the guest said /root/.ssh/id_rsa"));
+        let (name, metadata) = reason_and_metadata(&status);
+        assert_ne!(name, "unspecified", "{kind:?}");
+        assert!(metadata.is_empty(), "{kind:?}");
+    }
+}
+
+#[test]
+fn reasons_are_unique_prefixed_lowercase_names() {
+    let mut seen = std::collections::BTreeSet::new();
+    for number in 1.. {
+        let Ok(reason) = ErrorReason::try_from(number) else {
+            if number > 64 {
+                break;
+            }
+            continue;
+        };
+        let name = reason::name(reason);
+        assert!(!name.starts_with("error_reason"), "{name}");
+        assert_eq!(name, name.to_ascii_lowercase());
+        assert!(seen.insert(name), "{reason:?}");
+    }
+    assert!(seen.contains("volume_in_use"));
+}
+
+#[test]
+fn file_failures_have_their_own_reasons() {
+    use io::ErrorKind::*;
+    for (kind, code, name) in [
+        (NotFound, Code::NotFound, "file_not_found"),
+        (PermissionDenied, Code::PermissionDenied, "path_escape"),
+        (FileTooLarge, Code::ResourceExhausted, "file_too_large"),
+    ] {
+        let status = files::file_status(io::Error::new(kind, "/etc/shadow"));
+        assert_eq!(status.code(), code);
+        assert_reason(&status, name, &[]);
+    }
+    assert_reason(
+        &files::file_status(io::Error::new(TimedOut, "slow")),
+        "deadline_exceeded",
+        &[],
+    );
+}
+
+#[tokio::test]
+async fn pull_failures_name_the_registry_and_never_a_credential() {
+    let dir = tempfile::tempdir().unwrap();
+    let limits = PullLimits { max_bytes: 1 << 20 };
+    // A registry the policy does not list.
+    let registries = Registries::new(&[]).unwrap();
+    let reference = Reference::parse("registry.example/app:1").unwrap();
+    let error = pull_layout(&registries, &reference, None, dir.path(), limits)
+        .await
+        .unwrap_err();
+    let status = pull_status(error, &reference.registry);
+    assert_eq!(status.code(), Code::PermissionDenied);
+    assert_reason(
+        &status,
+        "registry_not_permitted",
+        &[("registry", "registry.example")],
+    );
+    // What a registry said never leaves as a detail: only its name does.
+    for (kind, name) in [
+        (io::ErrorKind::PermissionDenied, "registry_denied"),
+        (io::ErrorKind::NotFound, "image_not_found_in_registry"),
+    ] {
+        let error = io::Error::new(kind, "Bearer token=hunter2 at /etc/nestlet/password");
+        assert_reason(
+            &pull_status(error, "registry.example"),
+            name,
+            &[("registry", "registry.example")],
+        );
+    }
+}
+
+#[test]
+fn a_failed_cleanup_adds_to_the_original_failure_and_keeps_its_reason() {
+    let f = fixture(&[], 4);
+    let instance = FakeInstance::boxed(
+        &FakeRuntime(f.probe.clone(), f.store.clone()),
+        &f.store,
+        None,
+    );
+    f.probe.stop_fails.store(true, Ordering::SeqCst);
+    let original = reason::status(
+        Code::FailedPrecondition,
+        ErrorReason::VolumeInUse,
+        "volume in use: data",
+        &[("volume", "data")],
+    );
+    let failed = abandon(instance, original);
+    assert!(failed.retained.is_some(), "the machine is kept");
+    assert_eq!(failed.status.code(), Code::FailedPrecondition);
+    assert!(failed.status.message().contains("volume in use: data"));
+    assert!(failed.status.message().contains("qemu did not exit"));
+    assert_reason(
+        &failed.status,
+        "volume_in_use",
+        &[("volume", "data"), ("cleanup", "failed")],
+    );
+}
+
+#[test]
+fn transport_statuses_get_a_reason_and_handler_statuses_keep_theirs() {
+    // What a broken or malformed request stream reports (tonic's own statuses).
+    let stream = reason::ensure(Status::cancelled("client went away"));
+    assert_eq!(stream.code(), Code::Cancelled);
+    assert_reason(&stream, "cancelled", &[]);
+    let handled = reason::status(
+        Code::FailedPrecondition,
+        ErrorReason::VolumeInUse,
+        "x",
+        &[("volume", "v")],
+    );
+    assert_reason(
+        &reason::ensure(handled),
+        "volume_in_use",
+        &[("volume", "v")],
+    );
+}
+
+#[test]
+fn only_a_typed_attach_failure_is_network_unavailable() {
+    let typed = boot_status("launch QEMU: cannot attach the network: x".into(), true);
+    assert_eq!(typed.code(), Code::FailedPrecondition);
+    assert_reason(&typed, "network_unavailable", &[]);
+    // The words alone, from anything else, are an internal failure.
+    let forged = boot_status("cannot attach the network: forged".into(), false);
+    assert_eq!(forged.code(), Code::Internal);
+    assert_reason(&forged, "internal", &[]);
+    let error = nestlet_vmm::tap::attach_error(io::ErrorKind::NotFound, "no such interface");
+    assert!(nestlet_vmm::tap::is_attach_error(&error));
+    assert!(!nestlet_vmm::tap::is_attach_error(&io::Error::other(
+        "cannot attach the network: forged"
+    )));
 }

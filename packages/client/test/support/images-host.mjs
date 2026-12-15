@@ -1,7 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { status } from '@grpc/grpc-js';
 import { MachineState, Machines } from '../../dist/generated/machines_pb.js';
-import { Fail, fakeHost, stored, wire } from './machines-host.mjs';
+import { Fail, fakeHost, statusOf, stored, wire } from './machines-host.mjs';
 import {
   Catalog,
   chunkBytes,
@@ -37,8 +37,12 @@ export const definition = (m, requestStream, responseStream) => ({
   responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(m.output, b),
 });
 
-/** @param {Fail} error */
-export const failure = ({ code, message }) => ({ code, message });
+export const failure = statusOf;
+const unverified = new Fail(
+  status.INVALID_ARGUMENT,
+  'image verification failed: secret',
+  'image_verification_failed',
+);
 
 /**
  * A unary handler as the service implementation, mapping `Fail` to a status.
@@ -90,9 +94,7 @@ function loadImage(catalog, hooks, record) {
       if (failed) return;
       const bytes = Buffer.concat(load.chunks);
       if (!bytes.subarray(0, magic.length).equals(Buffer.from(magic)))
-        return callback(
-          failure(new Fail(status.INVALID_ARGUMENT, 'image verification failed: secret')),
-        );
+        return callback(failure(unverified));
       try {
         const digest = catalog.seed(bytes, load.tag);
         callback(null, create(method.loadImage.output, catalog.wire(digest)));
@@ -122,7 +124,7 @@ function saveImage(catalog, hooks, record) {
       call.end();
     } catch (error) {
       if (!(error instanceof Fail)) throw error;
-      call.emit('error', { code: error.code, details: error.message });
+      call.emit('error', statusOf(error));
     }
   };
 }
@@ -186,6 +188,7 @@ const refuse = (/** @type {string} */ what) => {
   throw new Fail(
     status.FAILED_PRECONDITION,
     `unsupported for image machines: a machine booted from an image cannot be ${what}`,
+    'unsupported_for_image_machines',
   );
 };
 
@@ -216,6 +219,7 @@ export function imageMachineHandlers(catalog) {
         throw new Fail(
           status.FAILED_PRECONDITION,
           'unsupported for image machines: network, mounts',
+          'unsupported_for_image_machines',
         );
       const id = `m-image-${fromImage.size + 1}`;
       fromImage.add(id);

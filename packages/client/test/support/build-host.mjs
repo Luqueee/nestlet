@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { mkdtempSync } from 'node:fs';
 import { create } from '@bufbuild/protobuf';
 import { Machines } from '../../dist/generated/machines_pb.js';
-import { fakeHost, mib } from './machines-host.mjs';
+import { fakeHost, mib, statusOf } from './machines-host.mjs';
 import { definition } from './images-host.mjs';
 
 // Test files run in parallel and share the temporary directory; keep this process's own.
@@ -27,7 +27,7 @@ export const maxContextBytes = 4 * 1024 * 1024;
 function answer(build, data, hooks, callback) {
   build.tar = Buffer.concat(data);
   const failure = hooks.outcome?.(build);
-  if (failure) return callback({ code: failure.code, details: failure.message });
+  if (failure) return callback(statusOf(failure));
   build.completed = true;
   callback(
     null,

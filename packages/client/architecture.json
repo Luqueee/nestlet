@@ -35,6 +35,7 @@
     "src/generated/capabilities_pb.ts"
   ],
   "src/facade/capabilities.ts": [],
+  "src/facade/errors_reasons.ts": [],
   "src/facade/files_wire.ts": ["src/facade/files.ts", "src/generated/files_pb.ts"],
   "src/facade/files.ts": [],
   "src/facade/image_wire.ts": ["src/facade/image.ts", "src/generated/image_pb.ts"],
@@ -132,10 +133,24 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
   ],
+  "src/generated/errors_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "src/generated/nestlet/options_pb.ts"
+  ],
   "src/generated/files_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
+  ],
+  "src/generated/google/rpc/error_details_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2"
+  ],
+  "src/generated/google/rpc/status_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "@bufbuild/protobuf/wkt"
   ],
   "src/generated/image_pb.ts": [
     "@bufbuild/protobuf",
@@ -154,6 +169,7 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/build_pb.ts",
     "src/generated/capabilities_pb.ts",
+    "src/generated/errors_pb.ts",
     "src/generated/files_pb.ts",
     "src/generated/image_pb.ts",
     "src/generated/machine_pb.ts",
@@ -283,7 +299,7 @@
   ],
   "src/machine/build/render.ts": ["src/facade/machines_ops.ts", "src/machine/errors.ts"],
   "src/machine/build/tar.ts": ["src/machine/errors.ts"],
-  "src/machine/errors.ts": ["src/rpc/connection.ts"],
+  "src/machine/errors.ts": ["src/facade/errors_reasons.ts", "src/rpc/connection.ts"],
   "src/machine/fork.ts": [
     "src/facade/machine.ts",
     "src/facade/machines_ops.ts",
@@ -353,15 +369,25 @@
     "src/model/core.ts",
     "src/rpc/connection.ts",
     "src/rpc/machines.ts",
+    "src/rpc/reason.ts",
     "src/rpc/streams.ts"
   ],
   "src/rpc/connection.ts": ["src/model/core.ts", "src/rpc/call.ts"],
   "src/rpc/machines.ts": ["@bufbuild/protobuf", "src/rpc/call.ts", "src/rpc/connection.ts"],
+  "src/rpc/reason.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/wkt",
+    "@grpc/grpc-js",
+    "src/generated/google/rpc/error_details_pb.ts",
+    "src/generated/google/rpc/status_pb.ts",
+    "src/rpc/connection.ts"
+  ],
   "src/rpc/streams.ts": [
     "@bufbuild/protobuf",
     "@grpc/grpc-js",
     "src/rpc/call.ts",
-    "src/rpc/connection.ts"
+    "src/rpc/connection.ts",
+    "src/rpc/reason.ts"
   ],
   "src/workspace/lease.ts": [
     "src/model/core.ts",

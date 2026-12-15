@@ -274,28 +274,25 @@ await test('low-level options are checked before the host is asked to build', as
   }
 });
 
-/** @type {readonly (readonly [number, string, string])[]} */
+/** @type {readonly (readonly [number, string, string])[]} A reason's kind is its own name, with dashes. */
 const statuses = [
-  [
-    status.FAILED_PRECONDITION,
-    'unsupported capability: build: no build disk',
-    'unsupported-capability',
-  ],
-  [status.FAILED_PRECONDITION, 'something else', 'failed-precondition'],
-  [status.ABORTED, 'step 2: RUN make\nexit status 2\nboom', 'build-failed'],
-  [status.INVALID_ARGUMENT, 'line 3: unsupported instruction ADD', 'invalid-argument'],
-  [status.NOT_FOUND, 'base image not found: nope', 'not-found'],
-  [status.DEADLINE_EXCEEDED, 'build timed out', 'deadline-exceeded'],
-  [status.RESOURCE_EXHAUSTED, 'context too large', 'resource-exhausted'],
+  [status.FAILED_PRECONDITION, 'unsupported capability: build', 'unsupported_capability'],
+  [status.FAILED_PRECONDITION, 'something else', 'failed_precondition'],
+  [status.ABORTED, 'step 2: RUN make\nexit status 2\nboom', 'build_failed'],
+  [status.INVALID_ARGUMENT, 'line 3: unsupported instruction ADD', 'invalid_argument'],
+  [status.NOT_FOUND, 'base image not found: nope', 'not_found'],
+  [status.DEADLINE_EXCEEDED, 'build timed out', 'deadline_exceeded'],
+  [status.RESOURCE_EXHAUSTED, 'context too large', 'resource_exhausted'],
 ];
 
 await test('every host status maps to its kind and exposes the host text as detail', async () => {
-  /** @type {{ code: number, message: string } | undefined} */
+  /** @type {{ code: number, message: string, reason: string } | undefined} */
   let next;
   const host = await buildHost({ outcome: () => next });
   try {
-    for (const [code, message, expected] of statuses) {
-      next = { code, message };
+    for (const [code, message, reason] of statuses) {
+      const expected = reason.replaceAll('_', '-');
+      next = { code, message, reason };
       await assert.rejects(host.client.machines.buildImage({ tag: 't', dockerfile }), (error) => {
         assert.ok(error instanceof MachineError);
         assert.equal(error.kind, expected);

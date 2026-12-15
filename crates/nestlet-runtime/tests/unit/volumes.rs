@@ -105,6 +105,13 @@ fn a_volume_has_one_owner_until_it_is_released() {
     let error = store.remove("data", "").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ResourceBusy);
     assert_eq!(error.to_string(), "volume in use: data");
+    let (reason, metadata) = crate::host_grpc::reason::details(&crate::host_grpc::reason::from_io(
+        tonic::Code::FailedPrecondition,
+        &error,
+    ))
+    .unwrap();
+    assert_eq!(reason, "volume_in_use");
+    assert_eq!(metadata["volume"], "data");
     assert!(store.image("data").exists(), "data removed while owned");
     drop(owner);
     assert!(!store.open_volume("data", "").unwrap().1);

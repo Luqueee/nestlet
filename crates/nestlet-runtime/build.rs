@@ -13,6 +13,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     files.sort();
+    // The vendored `google.rpc` details of a failed call.
+    files.push("../../api/google/rpc/status.proto".into());
+    files.push("../../api/google/rpc/error_details.proto".into());
     tonic_build::configure()
         .build_client(false)
         .file_descriptor_set_path(out.join("nestlet.host.v1.bin"))
