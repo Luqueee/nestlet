@@ -200,7 +200,12 @@ impl System {
             tool("qemu-img", qemu_img.clone())?,
         )
         .with_firmware(firmware);
-        let runtime = machines::QemuRuntime::new(Arc::new(backend), store.root().to_owned(), host);
+        let runtime = machines::QemuRuntime::new(
+            Arc::new(backend),
+            store.root().to_owned(),
+            host,
+            tool("qemu-img", qemu_img.clone())?,
+        );
         let defaults = crate::VolumeLimits::default();
         let volumes = crate::VolumeStore::open(
             store.root(),

@@ -137,6 +137,15 @@ pub(crate) fn rootfs() -> Vec<u8> {
     ])
 }
 
+/// An uncompressed layer of files (`None` body is an empty file) for the tests of commits.
+pub(crate) fn layer(files: &[(&str, Option<&[u8]>)]) -> Vec<u8> {
+    let entries: Vec<Entry> = files
+        .iter()
+        .map(|(name, body)| Entry::File(name, body.unwrap_or(b"")))
+        .collect();
+    tar_bytes(&entries)
+}
+
 pub(crate) const CREATED: &str = "2024-01-02T03:04:05Z";
 
 #[test]
@@ -407,4 +416,64 @@ fn staging_left_by_a_crash_is_swept() {
     fs::write(dir.0.join("images/tmp/upload-y.tar"), b"x").unwrap();
     drop(dir.catalog());
     assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_committed_layer_is_published_over_its_source() {
+    let dir = Dir::new("commit-a");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let archive_file = dir.file("app.tar", &bytes);
+    catalog.load(&archive_file, Some("app")).unwrap();
+    let extra = layer(&[("etc/added", Some(b"new\n")), ("etc/.wh.hostname2", None)]);
+    let extra_file = dir.file("layer.tar", &extra);
+    let info = catalog
+        .commit_layer(&digest, &extra_file, "app:2", "2025-12-15T00:00:00Z")
+        .unwrap();
+    assert_ne!(info.digest, digest);
+    let detail = catalog.inspect("app:2").unwrap();
+    assert_eq!(detail.layers.len(), 2);
+    assert_eq!(detail.layers[1].digest, format!("sha256:{}", sha(&extra)));
+    assert!(
+        detail
+            .config_json
+            .contains(&format!("sha256:{}", sha(&extra)))
+    );
+    assert!(detail.config_json.contains("2025-12-15T00:00:00Z"));
+    // The source keeps its content and its tag; the result saves and loads like any image.
+    assert_eq!(catalog.inspect("app").unwrap().info.digest, digest);
+    let mut saved = Vec::new();
+    catalog.save("app:2", &mut saved).unwrap();
+    assert_eq!(
+        Dir::new("commit-b")
+            .catalog()
+            .load(&dir.file("again.tar", &saved), None)
+            .unwrap()
+            .digest,
+        info.digest
+    );
+}
+
+#[test]
+fn a_bad_layer_or_source_adds_nothing() {
+    let dir = Dir::new("commit-c");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    catalog
+        .load(&dir.file("app.tar", &bytes), Some("app"))
+        .unwrap();
+    let escape = dir.file("bad.tar", &layer(&[("../escape", Some(b"x"))]));
+    let error = catalog
+        .commit_layer(&digest, &escape, "bad:1", CREATED)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput);
+    let good = dir.file("good.tar", &layer(&[("etc/x", Some(b"x"))]));
+    let error = catalog
+        .commit_layer("absent", &good, "bad:1", CREATED)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::NotFound);
+    assert_eq!(catalog.list().unwrap().len(), 1);
+    assert!(catalog.inspect("bad:1").is_err());
+    let staging = fs::read_dir(dir.0.join("tmp")).map_or(0, Iterator::count);
+    assert_eq!(staging, 0);
 }

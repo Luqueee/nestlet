@@ -16,7 +16,7 @@
 ## 3. Image production
 - [x] 3.1 Add explicit registry pull with host policy, redirect checks, platform selection and credential isolation. Verify digest mismatches and registry failures with a controlled registry.
 - [x] 3.2 Implement isolated BuildKit execution for fluent and Dockerfile builds, scoped context transfer, network opt-in and cache controls. Verify ignored files, invalid instructions, cache hits and invalidation, timeout, cancellation and crash cleanup.
-- [ ] 3.3 Implement quiesced commit and atomic publication. Boot the resulting OCI image independently and check changes, deletions, excluded mounts, runtime configuration, failure recovery and continued source execution.
+- [x] 3.3 Implement quiesced commit and atomic publication. Boot the resulting OCI image independently and check changes, deletions, excluded mounts, runtime configuration, failure recovery and continued source execution.
 
 ## 4. Networking and volumes
 - [ ] 4.1 Add Network plans and authorized per-instance TAP attachment. Verify offline and NAT defaults, missing bridge, concurrent machine isolation, address reservation and partial-start cleanup.

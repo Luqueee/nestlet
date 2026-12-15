@@ -123,6 +123,16 @@ pub(super) trait Runtime: Send + Sync + 'static {
         resources: MachineResources,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
+    /// Writes the files system of the image at `layout` and the files system of a machine
+    /// that booted it (`overlay`, as [`Instance::copy_image_disk`] copied it) as raw disk
+    /// images at `base` and `top`, which must not exist.
+    fn flatten_for_commit(
+        &self,
+        layout: &Path,
+        overlay: &Path,
+        base: &Path,
+        top: &Path,
+    ) -> io::Result<()>;
     /// Whether instances can freeze their running disk (see [`Instance::capture`]).
     fn live_disk_capture(&self) -> bool;
     /// Boot a machine that continues from `view`, which the machine keeps alive.
@@ -169,6 +179,9 @@ pub(super) trait Instance: Send {
     fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>>;
     /// Creates or replaces a regular file under the machine's file root.
     fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64>;
+    /// Tells the guest to flush what it has written, then copies the files system of a machine
+    /// that runs an image to `to` at one paused instant and lets it run again.
+    fn copy_image_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()>;
     /// Graceful power off; the machine keeps its resources until `stop`.
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()>;
     fn seal(
@@ -227,14 +240,21 @@ pub(super) struct QemuRuntime {
     disk_root: PathBuf,
     /// Prepares images and boots them with the controlled kernel.
     host: Arc<Host>,
+    qemu_img: PathBuf,
 }
 
 impl QemuRuntime {
-    pub(super) fn new(backend: Arc<dyn Backend>, disk_root: PathBuf, host: Arc<Host>) -> Self {
+    pub(super) fn new(
+        backend: Arc<dyn Backend>,
+        disk_root: PathBuf,
+        host: Arc<Host>,
+        qemu_img: PathBuf,
+    ) -> Self {
         Self {
             backend,
             disk_root,
             host,
+            qemu_img,
         }
     }
 }
@@ -349,6 +369,33 @@ impl Runtime for QemuRuntime {
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.launch(disk, Origin::default(), resources, bridge, volumes, timeout)
+    }
+
+    fn flatten_for_commit(
+        &self,
+        layout: &Path,
+        overlay: &Path,
+        base: &Path,
+        top: &Path,
+    ) -> io::Result<()> {
+        let prepared = self
+            .host
+            .prepare(layout)
+            .map_err(|error| io::Error::other(format!("prepare image: {error}")))?;
+        for (source, target) in [(prepared.disk(), base), (overlay, top)] {
+            let output = std::process::Command::new(&self.qemu_img)
+                .args(["convert", "-f", "qcow2", "-O", "raw"])
+                .arg(source)
+                .arg(target)
+                .output()?;
+            if !output.status.success() {
+                return Err(io::Error::other(format!(
+                    "qemu-img convert: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -500,6 +547,35 @@ impl Instance for Guest {
     fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64> {
         let session = self.0.foreground_session()?;
         files::write(&session, self.2, path, mode, data)
+    }
+
+    fn copy_image_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
+        if !self.2 {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the machine does not run an image",
+            ));
+        }
+        // As guest root, outside the image, which need not hold a `sync` of its own.
+        let mut process = self.0.spawn(
+            ProcessRequest {
+                argv: vec!["/agent".into(), "sync".into()],
+                cwd: "/".into(),
+                env: Vec::new(),
+                use_proxy: false,
+            },
+            LogMode::Ignore,
+            timeout,
+        )?;
+        match process.wait_deadline(timeout) {
+            Some(ProcessOutcome::Exited(ExitStatus::Code(0))) => {}
+            _ => {
+                return Err(io::Error::other(
+                    "the guest agent could not flush the disk; rebuild the boot assets with a current agent",
+                ));
+            }
+        }
+        self.0.copy_workspace_disk(to, timeout)
     }
 
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
@@ -2196,6 +2272,7 @@ impl Machines for Service {
             machine_lease_ms: inner.ttl.as_millis().min(u32::MAX.into()) as u32,
             files: true,
             max_file_bytes: MAX_FILE,
+            commit: inner.build.is_some(),
             build: inner.build.is_some(),
             build_networks: inner
                 .build
@@ -2615,6 +2692,28 @@ impl Machines for Service {
         result
     }
 
+    async fn commit_machine(
+        &self,
+        request: Request<wire::CommitRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        let inner = self.inner()?;
+        let request = request.into_inner();
+        // A caller that goes away drops this future; the commit is then stopped.
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.commit(request, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
     type ReadFileStream = tokio_stream::wrappers::ReceiverStream<Result<wire::FileChunk, Status>>;
 
     async fn read_file(
@@ -2758,6 +2857,7 @@ impl Machines for Service {
 }
 
 mod build;
+mod commit;
 mod files;
 
 #[cfg(test)]

@@ -81,6 +81,23 @@ service Machines {
   //   output follow); DEADLINE_EXCEEDED on timeout; CANCELLED when the caller goes away;
   //   RESOURCE_EXHAUSTED when the context or the result is too large.
   rpc BuildImage(stream BuildChunk) returns (BuildResult);
+  // Publishes the filesystem of a running image machine as a new local image: one layer over
+  // the image the machine booted, holding what it added, changed and deleted, taken from one
+  // crash-consistent view of its disk (the guest is told to sync and its CPUs pause while the
+  // disk file is copied). The machine keeps running and its state is unchanged. Nothing is
+  // tagged unless the whole commit succeeds. The layer is computed in the isolated build VM.
+  //   FAILED_PRECONDITION "unsupported capability: commit ..." when the host has no build VM;
+  //   FAILED_PRECONDITION when the machine is not running or does not run an image (a system
+  //   disk machine is sealed, not committed); INVALID_ARGUMENT for a bad tag; NOT_FOUND for an
+  //   unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
+  //   RESOURCE_EXHAUSTED when storage runs out.
+  rpc CommitMachine(CommitRequest) returns (Image);
+}
+
+message CommitRequest {
+  string machine_id = 1;
+  // Local tag to publish ("name:tag"); required.
+  string tag = 2;
 }
 
 message BuildChunk {
@@ -199,6 +216,8 @@ message NegotiateResponse {
   bool image_pull = 12;
   // Registries a pull may contact, as references name them.
   repeated string registries = 13;
+  // CommitMachine is available (it needs the build VM).
+  bool commit = 19;
   // BuildImage is available.
   bool build = 16;
   // Networks a build may ask for, besides none.

@@ -25,6 +25,12 @@ struct Probe {
     cancelled: AtomicUsize,
     /// The build command never ends by itself.
     hang_builds: AtomicBool,
+    /// Disk copies for a commit, and whether the next ones fail.
+    copies: AtomicUsize,
+    copy_fails: AtomicBool,
+    /// What the fake commit command writes to its output volume, and where that volume is.
+    layer: Mutex<Option<Vec<u8>>>,
+    out_image: Mutex<Option<PathBuf>>,
     /// The guest's files by absolute path.
     files: Mutex<BTreeMap<String, Vec<u8>>>,
     no_capture: AtomicBool,
@@ -95,6 +101,10 @@ impl Runtime for FakeRuntime {
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        *self.0.out_image.lock().unwrap() = volumes
+            .iter()
+            .find(|v| v.guest_path == "/out")
+            .map(|v| v.image.clone());
         self.0.mounts.lock().unwrap().push(
             volumes
                 .iter()
@@ -127,6 +137,17 @@ impl Runtime for FakeRuntime {
             .unwrap()
             .push((layout.to_owned(), resources));
         Ok(FakeInstance::boxed(self, layout, None))
+    }
+
+    fn flatten_for_commit(
+        &self,
+        _: &Path,
+        overlay: &Path,
+        base: &Path,
+        top: &Path,
+    ) -> io::Result<()> {
+        fs::write(base, b"base")?;
+        fs::copy(overlay, top).map(|_| ())
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -227,8 +248,11 @@ impl Instance for FakeInstance {
     ) -> io::Result<Execution> {
         let mut stdout = Capture::new(max_output);
         let line = argv.join(" ");
-        let build = line.ends_with("nestlet-build");
-        if line == "hang" || (build && self.probe.hang_builds.load(Ordering::SeqCst)) {
+        let commit = line.ends_with("nestlet-commit");
+        let build = line.ends_with("nestlet-build") || commit;
+        if line == "hang"
+            || (line.ends_with("nestlet-build") && self.probe.hang_builds.load(Ordering::SeqCst))
+        {
             let until = Instant::now() + Duration::from_secs(10);
             while !cancel.load(Ordering::SeqCst) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(10));
@@ -253,19 +277,44 @@ impl Instance for FakeInstance {
         let failing = *self.probe.failing.lock().unwrap();
         let code = match line {
             _ if failing.is_some_and(|text| line.contains(text)) => 1,
+            _ if build => 0,
             _ if line == "sync" || line.contains("machine-id") => 0,
             _ if clock || line.starts_with("date -u -s @") => 0,
             _ => argv.len() as i32,
         };
+        if commit && code == 0 {
+            let layer = self.probe.layer.lock().unwrap().clone();
+            let image = self.probe.out_image.lock().unwrap().clone();
+            if let (Some(layer), Some(image)) = (layer, image) {
+                let staged = image.with_extension("layer");
+                fs::write(&staged, layer)?;
+                let status = std::process::Command::new("debugfs")
+                    .args(["-w", "-R"])
+                    .arg(format!("write {} layer.tar", staged.display()))
+                    .arg(&image)
+                    .output()?
+                    .status;
+                assert!(status.success());
+                fs::remove_file(staged)?;
+            }
+        }
         let mut stderr = Capture::new(max_output);
         if build && code == 1 {
             stderr.push(b"failed step: [2/3] RUN false (exit status 1)\n#4 ERROR: exit code: 1\n");
         }
         Ok(Execution {
-            status: ExitStatus::Code(if build && code != 1 { 0 } else { code }),
+            status: ExitStatus::Code(code),
             stdout,
             stderr,
         })
+    }
+
+    fn copy_image_disk(&mut self, to: &Path, _: Duration) -> io::Result<()> {
+        if self.probe.copy_fails.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the disk did not copy"));
+        }
+        self.probe.copies.fetch_add(1, Ordering::SeqCst);
+        fs::write(to, b"overlay")
     }
 
     fn shutdown(&mut self, _: Duration) -> io::Result<()> {
@@ -2871,4 +2920,152 @@ fn prune_frees_the_build_cache_unless_a_build_holds_it() {
     drop(turn);
     assert!(inner.prune_build_cache() > 0);
     assert!(!cache.exists());
+}
+
+/// A running machine that booted the local image `app`, and that image's digest.
+async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, digest) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
+    );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog.load(&file, Some("app")).unwrap();
+    let machine = f
+        .start_with(wire::StartRequest {
+            request_id: "img".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            ..request()
+        })
+        .await
+        .unwrap();
+    (machine, digest)
+}
+
+fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> {
+    f.service.inner().unwrap().commit(
+        wire::CommitRequest {
+            machine_id: machine.into(),
+            tag: tag.into(),
+        },
+        &AtomicBool::new(false),
+    )
+}
+
+#[tokio::test]
+async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
+    let f = build_fixture(&[]);
+    let (machine, digest) = image_machine(&f).await;
+    *f.probe.layer.lock().unwrap() = Some(crate::images::tests::layer(&[
+        ("etc/added", Some(&b"new\n"[..])),
+        ("etc/.wh.hostname2", Some(&b""[..])),
+    ]));
+    let image = commit(&f, &machine.machine_id, "app:2").unwrap();
+    assert_ne!(image.digest, digest);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    assert_eq!(catalog.inspect("app:2").unwrap().layers.len(), 2);
+    assert_eq!(catalog.inspect("app").unwrap().layers.len(), 1);
+    // The helper saw the image's disk, the machine's disk and a place for the layer, and is gone.
+    let mounts = f.probe.mounts.lock().unwrap().last().unwrap().clone();
+    assert_eq!(
+        mounts
+            .iter()
+            .map(|(_, path)| path.as_str())
+            .collect::<Vec<_>>(),
+        ["/base", "/top", "/out"]
+    );
+    assert_eq!(f.probe.copies.load(Ordering::SeqCst), 1);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    // The machine still answers, and the new image boots like any other.
+    let shown = Machines::exec(
+        &f.service,
+        Request::new(wire::ExecRequest {
+            machine_id: machine.machine_id.clone(),
+            argv: vec!["echo".into()],
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(!shown.into_inner().stdout.is_empty());
+    let again = f
+        .start_with(wire::StartRequest {
+            request_id: "img2".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app:2".into(),
+            }),
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert_eq!(again.image_digest, image.digest);
+}
+
+#[tokio::test]
+async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
+    let f = build_fixture(&[]);
+    let (machine, _) = image_machine(&f).await;
+    let id = machine.machine_id.as_str();
+    *f.probe.layer.lock().unwrap() =
+        Some(crate::images::tests::layer(&[("etc/x", Some(&b"x"[..]))]));
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let images = || catalog.list().unwrap().len();
+    // A system disk machine is sealed instead.
+    let disk = f.start("sys", "sys").await.unwrap();
+    for (machine, tag, code, text) in [
+        (
+            disk.machine_id.as_str(),
+            "t:1",
+            Code::FailedPrecondition,
+            "runs an image",
+        ),
+        ("absent", "t:1", Code::NotFound, ""),
+        (id, "", Code::InvalidArgument, ""),
+    ] {
+        let error = commit(&f, machine, tag).unwrap_err();
+        assert_eq!(error.code(), code, "{}", error.message());
+        assert!(error.message().contains(text), "{}", error.message());
+    }
+    // The command fails: no tag, no builder left, the machine unaffected.
+    *f.probe.failing.lock().unwrap() = Some("nestlet-commit");
+    let error = commit(&f, id, "t:1").unwrap_err();
+    assert_eq!(error.code(), Code::Aborted);
+    assert!(error.message().contains("the commit failed"));
+    *f.probe.failing.lock().unwrap() = None;
+    // The disk cannot be copied: the builder is never started.
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    f.probe.copy_fails.store(true, Ordering::SeqCst);
+    assert!(commit(&f, id, "t:1").is_err());
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots);
+    f.probe.copy_fails.store(false, Ordering::SeqCst);
+    // A layer that would escape the root is refused by verification.
+    *f.probe.layer.lock().unwrap() = Some(crate::images::tests::layer(&[(
+        "../escape",
+        Some(&b"x"[..]),
+    )]));
+    assert_eq!(
+        commit(&f, id, "t:1").unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    assert_eq!(images(), 1);
+    assert!(catalog.inspect("t:1").is_err());
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 2);
+    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    // Without the build VM the capability is absent.
+    let plain = fixture(&[], 4);
+    let (machine, _) = image_machine(&plain).await;
+    let error = commit(&plain, &machine.machine_id, "t:1").unwrap_err();
+    assert!(
+        error
+            .message()
+            .starts_with("unsupported capability: commit")
+    );
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Seal a build disk: the Debian system disk of build.sh plus BuildKit, runc and `nestlet-build`.
+# Seal a build disk: the Debian system disk of build.sh plus BuildKit, runc, `nestlet-build` and `nestlet-commit`.
 # Usage: build-builder.sh BASE.qcow2 AGENT_BINARY BUILDKIT.tar.gz RUNC_BINARY OUTPUT.qcow2
 # The two downloads are pinned by SHA-256 below. The BuildKit pin was recorded from the v0.35.2
 # release asset when this script was written (the release publishes no checksum file); runc's
@@ -14,10 +14,10 @@ trap 'rm -rf "$extra"' EXIT
 mkdir "$extra/builder"
 tar -xzf "$buildkit" -C "$extra/builder"
 cp "$runc" "$extra/builder/runc"
-cp "$here/builder/nestlet-build" "$extra/builder/nestlet-build"
+cp "$here/builder/nestlet-build" "$here/builder/nestlet-commit" "$extra/builder/"
 cat > "$extra/runcmd" <<'R'
   - install -m 0755 /mnt/seed/builder/bin/buildkitd /mnt/seed/builder/bin/buildctl /usr/local/bin/
   - install -m 0755 /mnt/seed/builder/runc /usr/local/bin/runc
-  - install -m 0755 /mnt/seed/builder/nestlet-build /usr/local/bin/nestlet-build
+  - install -m 0755 /mnt/seed/builder/nestlet-build /mnt/seed/builder/nestlet-commit /usr/local/bin/
 R
 SEED_EXTRA_DIR=$extra SEED_EXTRA_RUNCMD=$extra/runcmd "$here/build.sh" "$base" "$agent" "$out"

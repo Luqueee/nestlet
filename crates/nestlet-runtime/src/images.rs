@@ -527,6 +527,115 @@ impl ImageCatalog {
         Ok(self.info(&self.meta(&hex)?, &tags))
     }
 
+    /// Publishes `layer` (an uncompressed tar of changes) on top of the image `source` as a
+    /// new image, tagged with `tag`. Nothing is added unless the result verifies like any
+    /// other image; the source and its tags are untouched. `created` is an RFC 3339 time.
+    pub fn commit_layer(
+        &self,
+        source: &str,
+        layer: &Path,
+        tag: &str,
+        created: &str,
+    ) -> io::Result<ImageInfo> {
+        let tag = normalize_tag(tag)?;
+        let pin = self.pin(source)?;
+        let from = pin.layout();
+        let described = describe_oci_layout(from, GuestArch::native(), OciLimits::default())
+            .map_err(verification)?;
+        let blob = |root: &Path, digest: &str| -> io::Result<PathBuf> {
+            let hex =
+                hex_of(digest).ok_or_else(|| invalid("a digest in the image is malformed"))?;
+            Ok(root.join("blobs/sha256").join(hex))
+        };
+        let read_json = |digest: &str| -> io::Result<serde_json::Value> {
+            serde_json::from_slice(&fs::read(blob(from, digest)?)?)
+                .map_err(|error| invalid(format!("image metadata: {error}")))
+        };
+        let mut manifest = read_json(&described.manifest_digest)?;
+        let config_digest = manifest["config"]["digest"]
+            .as_str()
+            .ok_or_else(|| invalid("the image manifest has no config"))?
+            .to_owned();
+        let mut config = read_json(&config_digest)?;
+
+        let staging = self.staging_layout()?;
+        let built = (|| -> io::Result<()> {
+            fs::create_dir_all(staging.join("blobs/sha256"))?;
+            let put = |digest: &str, from_file: &Path| -> io::Result<()> {
+                let to = blob(&staging, digest)?;
+                if to.exists() {
+                    return Ok(());
+                }
+                fs::hard_link(from_file, &to).or_else(|_| fs::copy(from_file, &to).map(|_| ()))
+            };
+            for l in &described.layers {
+                put(&l.digest, &blob(from, &l.digest)?)?;
+            }
+            // The layer is hashed once: its digest is the blob name and the new diff ID.
+            let (layer_digest, layer_size) = {
+                use sha2::{Digest, Sha256};
+                let mut file = File::open(layer)?;
+                let mut hash = Sha256::new();
+                let size = io::copy(&mut file, &mut hash)?;
+                (format!("sha256:{:x}", hash.finalize()), size)
+            };
+            put(&layer_digest, layer)?;
+            let rootfs = config["rootfs"]["diff_ids"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("the image config has no diff IDs"))?;
+            rootfs.push(layer_digest.clone().into());
+            if let Some(history) = config["history"].as_array_mut() {
+                history.push(serde_json::json!({
+                    "created": created,
+                    "created_by": "nestlet commit",
+                }));
+            }
+            config["created"] = created.into();
+            let write_blob = |value: &serde_json::Value| -> io::Result<(String, u64)> {
+                use sha2::{Digest, Sha256};
+                let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
+                let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+                fs::write(blob(&staging, &digest)?, &bytes)?;
+                Ok((digest, bytes.len() as u64))
+            };
+            let (new_config, config_size) = write_blob(&config)?;
+            manifest["config"]["digest"] = new_config.into();
+            manifest["config"]["size"] = config_size.into();
+            manifest["layers"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("the image manifest has no layers"))?
+                .push(serde_json::json!({
+                    "mediaType": "application/vnd.oci.image.layer.v1.tar",
+                    "digest": layer_digest,
+                    "size": layer_size,
+                }));
+            let (new_manifest, manifest_size) = write_blob(&manifest)?;
+            fs::write(
+                staging.join("oci-layout"),
+                br#"{"imageLayoutVersion":"1.0.0"}"#,
+            )?;
+            fs::write(
+                staging.join("index.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schemaVersion": 2,
+                    "manifests": [{
+                        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                        "digest": new_manifest,
+                        "size": manifest_size,
+                    }],
+                }))
+                .map_err(io::Error::other)?,
+            )
+        })();
+        match built {
+            Ok(()) => self.import_layout(&staging, Some(&tag)),
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staging);
+                Err(error)
+            }
+        }
+    }
+
     pub fn list(&self) -> io::Result<Vec<ImageInfo>> {
         let tags = self.tags()?;
         let mut images = Vec::new();

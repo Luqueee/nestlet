@@ -40,6 +40,11 @@ impl BuildDir {
     pub(crate) fn result(&self) -> PathBuf {
         self.0.join("image.tar")
     }
+
+    /// A file of this build that its caller names.
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
 }
 
 impl Drop for BuildDir {

@@ -827,6 +827,53 @@ impl Workspace {
         Ok(crate::Checkpoint { view, memory, vars })
     }
 
+    /// Copy the private writable overlay of the running machine's workspace disk to `to`
+    /// (which must not exist) while its CPUs are paused, so that the copy is one instant of
+    /// the disk. The copy still names the shared image disk as its backing file, which must
+    /// stay in place. The guest should have synced first; without that the copy is only as
+    /// complete as what the guest had written out.
+    pub fn copy_workspace_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let overlay = self
+            .resources
+            .as_ref()
+            .and_then(Resources::workspace_overlay)
+            .ok_or_else(|| io::Error::other("the machine has no workspace disk"))?
+            .to_owned();
+        let machine = self
+            .machine
+            .as_mut()
+            .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        machine.pause(timeout)?;
+        let copied = std::fs::File::open(&overlay).and_then(|mut source| {
+            let mut target = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(to)?;
+            io::copy(&mut source, &mut target)?;
+            target.sync_all()
+        });
+        let resumed = self
+            .machine
+            .as_mut()
+            .expect("checked above")
+            .resume(timeout);
+        match (copied, resumed) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Err(error), _) => {
+                let _ = std::fs::remove_file(to);
+                Err(error)
+            }
+            (Ok(()), Err(error)) => {
+                let _ = std::fs::remove_file(to);
+                Err(io::Error::other(format!(
+                    "the disk was copied but the machine did not resume: {error}"
+                )))
+            }
+        }
+    }
+
     /// Freeze the running system machine's disk as an immutable view and keep the machine
     /// running on a new overlay. The view is a hard link inside `root`, so it needs to be on
     /// the machine's file system, and it lives as long as the returned handle or this machine

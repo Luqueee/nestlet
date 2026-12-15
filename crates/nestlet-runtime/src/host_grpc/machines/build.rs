@@ -34,6 +34,92 @@ fn cancelled() -> Status {
 }
 
 impl Inner {
+    /// One build or commit at a time: they share the build VM's resources and, for builds,
+    /// one cache. Gives up when the caller goes away.
+    pub(super) fn take_turn(
+        &self,
+        cancel: &AtomicBool,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, Status> {
+        loop {
+            match self.build_turn.try_lock() {
+                Ok(turn) => return Ok(turn),
+                Err(TryLockError::Poisoned(poisoned)) => return Ok(poisoned.into_inner()),
+                Err(TryLockError::WouldBlock) => {
+                    if cancel.load(Ordering::SeqCst) {
+                        return Err(cancelled());
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        }
+    }
+
+    /// Boots the build disk with `mounts`, runs `command` as root in it and flushes the disks
+    /// (`unmount` names what to unmount) before the VM goes away. A command that fails is
+    /// ABORTED with the end of its stderr. The VM never outlives the call.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_in_builder(
+        &self,
+        settings: &BuildSettings,
+        bridge: Option<crate::BridgeAttachment>,
+        mounts: &[VolumeMount],
+        command: &str,
+        unmount: &str,
+        what: &str,
+        timeout: Duration,
+        cancel: &AtomicBool,
+    ) -> Result<super::Execution, Status> {
+        let disk = self.store.lease(&settings.disk_id).map_err(|error| {
+            Status::failed_precondition(format!(
+                "unsupported capability: the build disk is unavailable: {error}"
+            ))
+        })?;
+        let resources = MachineResources {
+            cpus: settings.cpus,
+            memory_mib: settings.memory_mib,
+        };
+        let vm = match self
+            .runtime
+            .boot(disk.path(), resources, bridge, mounts, DEFAULT_START)
+        {
+            Ok(instance) => Booted(instance),
+            Err(failure) => {
+                drop(failure.retained.map(Booted));
+                return Err(Status::unavailable(failure.message));
+            }
+        };
+        if cancel.load(Ordering::SeqCst) {
+            return Err(cancelled());
+        }
+        let execution =
+            vm.0.exec(vec![command.into()], timeout, MAX_OUTPUT, cancel)
+                .map_err(status_of)?;
+        // The disks are about to be read, or reused, with nothing else to flush them.
+        let _ = vm.0.exec(
+            vec!["/bin/sh".into(), "-c".into(), format!("sync; {unmount}")],
+            Duration::from_secs(60),
+            MAX_OUTPUT,
+            &AtomicBool::new(false),
+        );
+        if execution.status != crate::ExitStatus::Code(0) {
+            let mut text = String::from_utf8_lossy(&execution.stderr.bytes).into_owned();
+            if text.len() > MAX_DIAGNOSTICS {
+                // The end of the log names the failure; keep the summary line before it.
+                let first = text.lines().next().unwrap_or_default().to_owned();
+                let tail = text.ceil_char_boundary(text.len() - MAX_DIAGNOSTICS);
+                text = format!("{first}\n...\n{}", &text[tail..]);
+            }
+            return Err(Status::aborted(format!(
+                "the {what} failed ({:?})\n{}",
+                execution.status,
+                text.trim_end()
+            )));
+        }
+        Ok(execution)
+    }
+}
+
+impl Inner {
     pub(super) fn build_settings(&self) -> Result<&BuildSettings, Status> {
         self.build.as_ref().ok_or_else(|| {
             Status::failed_precondition(
@@ -133,25 +219,9 @@ impl Inner {
             return Err(cancelled());
         }
         // One build at a time: they share one cache, and each gets the whole VM.
-        let _turn = loop {
-            match self.build_turn.try_lock() {
-                Ok(turn) => break turn,
-                Err(TryLockError::Poisoned(poisoned)) => break poisoned.into_inner(),
-                Err(TryLockError::WouldBlock) => {
-                    if cancel.load(Ordering::SeqCst) {
-                        return Err(cancelled());
-                    }
-                    std::thread::sleep(Duration::from_millis(100));
-                }
-            }
-        };
+        let _turn = self.take_turn(cancel)?;
         let cache =
             stage::cache_image(&self.build_root(), settings.cache_bytes).map_err(status_of)?;
-        let disk = self.store.lease(&settings.disk_id).map_err(|error| {
-            Status::failed_precondition(format!(
-                "unsupported capability: the build disk is unavailable: {error}"
-            ))
-        })?;
         let mounts = [
             VolumeMount {
                 image: dir.input_image(),
@@ -166,59 +236,18 @@ impl Inner {
                 guest_path: "/var/lib/buildkit".into(),
             },
         ];
-        let resources = MachineResources {
-            cpus: settings.cpus,
-            memory_mib: settings.memory_mib,
-        };
-        let vm = match self
-            .runtime
-            .boot(disk.path(), resources, bridge, &mounts, DEFAULT_START)
-        {
-            Ok(instance) => Booted(instance),
-            Err(failure) => {
-                drop(failure.retained.map(Booted));
-                return Err(Status::unavailable(failure.message));
-            }
-        };
-        if cancel.load(Ordering::SeqCst) {
-            return Err(cancelled());
-        }
-        let execution =
-            vm.0.exec(
-                vec!["/usr/local/bin/nestlet-build".into()],
-                timeout,
-                MAX_OUTPUT,
-                cancel,
-            )
-            .map_err(status_of)?;
-        // The disks are about to be read, or reused, with nothing else to flush them.
-        let _ = vm.0.exec(
-            vec![
-                "/bin/sh".into(),
-                "-c".into(),
-                "sync; umount /out /var/lib/buildkit".into(),
-            ],
-            Duration::from_secs(60),
-            MAX_OUTPUT,
-            &AtomicBool::new(false),
-        );
-        if execution.status != crate::ExitStatus::Code(0) {
-            let mut text = String::from_utf8_lossy(&execution.stderr.bytes).into_owned();
-            if text.len() > MAX_DIAGNOSTICS {
-                // The end of the log names the failure; keep the summary line before it.
-                let first = text.lines().next().unwrap_or_default().to_owned();
-                let tail = text.ceil_char_boundary(text.len() - MAX_DIAGNOSTICS);
-                text = format!("{first}\n...\n{}", &text[tail..]);
-            }
-            return Err(Status::aborted(format!(
-                "the build failed ({:?})\n{}",
-                execution.status,
-                text.trim_end()
-            )));
-        }
+        let execution = self.run_in_builder(
+            settings,
+            bridge,
+            &mounts,
+            "/usr/local/bin/nestlet-build",
+            "umount /out /var/lib/buildkit",
+            "build",
+            timeout,
+            cancel,
+        )?;
         let (cached, total) =
             stage::summary(&String::from_utf8_lossy(&execution.stdout.bytes)).unwrap_or((0, 0));
-        drop(vm);
         stage::extract(&dir.output_image(), "image.tar", &dir.result()).map_err(status_of)?;
         let info = self
             .images

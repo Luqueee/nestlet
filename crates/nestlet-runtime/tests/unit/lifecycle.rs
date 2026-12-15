@@ -566,9 +566,16 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
             initramfs.to_str().unwrap(),
             "-append",
             "console=ttyS0 panic=-1",
-            "-drive",
-            &root,
         ]);
+        // The host pauses a machine that has a workspace disk to copy it for a commit.
+        let monitor = format!(
+            "unix:{},server=on,wait=off",
+            directory.join("control.qmp").display()
+        );
+        if workspace_disk && !input_disk {
+            expected.extend(["-qmp", &monitor]);
+        }
+        expected.extend(["-drive", &root]);
         if workspace_disk {
             expected.extend(["-drive", &data]);
         }

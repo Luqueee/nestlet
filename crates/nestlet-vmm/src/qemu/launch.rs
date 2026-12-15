@@ -22,6 +22,13 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     OsString::from_vec(bytes)
 }
 
+/// A monitor lets the host pause a machine to copy its disk: system disks and running images,
+/// not the guest that prepares an image.
+fn monitored(spec: &MachineSpec<'_>) -> bool {
+    let has = |role| spec.disks.iter().any(|disk| disk.role == role);
+    matches!(spec.boot, Boot::SystemDisk(_)) || (has(DiskRole::Workspace) && !has(DiskRole::Input))
+}
+
 fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Command> {
     let mut command = Command::new(executable);
     command
@@ -85,7 +92,7 @@ fn command(executable: &Path, spec: &MachineSpec<'_>, socket: &Path) -> io::Resu
     if spec.restore {
         command.args(["-incoming", "defer"]);
     }
-    if matches!(spec.boot, Boot::SystemDisk(_)) {
+    if monitored(spec) {
         command.arg("-qmp").arg(path_option(
             "unix:",
             &socket.with_extension("qmp"),
@@ -168,7 +175,7 @@ pub(super) fn launch(
         child,
         stderr,
         network,
-        qmp: matches!(spec.boot, Boot::SystemDisk(_)).then(|| socket.with_extension("qmp")),
+        qmp: monitored(spec).then(|| socket.with_extension("qmp")),
         captures: 0,
     })
 }
