@@ -7,7 +7,7 @@ import type {
   MessageShape,
 } from '@bufbuild/protobuf';
 import type { Client } from '@grpc/grpc-js';
-import { HostRpcError } from './connection.js';
+import { HostRpcError } from './connection';
 
 /** Streaming machines RPCs. Failures reject with `HostRpcError`; an abort rejects with its reason. */
 export interface Streams {

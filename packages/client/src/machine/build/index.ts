@@ -1,8 +1,8 @@
-import type { BuildClient, BuildRequest } from '../build-model.js';
-import type { HostCapabilities } from '../model.js';
-import { contextDirectory, ignoreRules, withContext } from './context.js';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
-import type { Transport } from './machine.js';
+import type { BuildClient, BuildRequest } from '../../model/build';
+import type { HostCapabilities } from '../../model/core';
+import { contextDirectory, ignoreRules, withContext } from './context';
+import { MachineConfigError, MachineError, failedPrecondition, mapped } from '../errors';
+import type { Transport } from '../machine';
 
 const maxTimeoutMs = 0xffff_ffff;
 

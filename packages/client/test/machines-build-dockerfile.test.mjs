@@ -4,8 +4,8 @@ import { mkdtemp, mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { InvalidReferenceError, MachineConfigError } from '../dist/index.js';
-import { dockerfileOf, fromReference } from '../dist/machine/dockerfile.js';
-import { dockerfilePlan, imagePlan } from '../dist/machine/plan.js';
+import { dockerfileOf, fromReference } from '../dist/machine/build/render.js';
+import { dockerfilePlan, imagePlan } from '../dist/machine/build/plan.js';
 import { buildHost, digest, hostId } from './machines-build-host.mjs';
 import { field } from './machines-host.mjs';
 
@@ -110,7 +110,7 @@ await test('a plan names no host work until build', async () => {
   }
 });
 
-/** @type {readonly (readonly [string, string, (plan: import('../dist/build-model.js').ImagePlan) => import('../dist/build-model.js').ImagePlan])[]} */
+/** @type {readonly (readonly [string, string, (plan: import('../dist/model/build.js').ImagePlan) => import('../dist/model/build.js').ImagePlan])[]} */
 const badSteps = [
   ['run', 'empty string', (p) => p.run('')],
   ['run', 'blank string', (p) => p.run('  ')],

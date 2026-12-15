@@ -2,9 +2,9 @@ import type { ChildProcess } from 'node:child_process';
 import { stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HostRpcError, type HostConnection } from '../rpc/connection.js';
-import type { NestletClientOptions } from '../model.js';
-import { probeId } from '../rpc/channel.js';
+import { HostRpcError, type HostConnection } from '../rpc/connection';
+import type { NestletClientOptions } from '../model/core';
+import { probeId } from '../rpc/channel';
 
 export async function waitForHost(
   connection: HostConnection,

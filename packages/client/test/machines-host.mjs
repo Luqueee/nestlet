@@ -10,7 +10,7 @@ import { MachineState, Machines } from '../dist/generated/machines_pb.js';
 /** @import { StatusObject } from '@grpc/grpc-js' */
 
 /** The image catalog, file and build RPCs are served by `machines-images-host.mjs`, `machines-files-host.mjs` and `machines-build-host.mjs`. */
-/** @typedef {'loadImage' | 'saveImage' | 'pullImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages' | 'readFile' | 'writeFile' | 'buildImage'} ImageMethod */
+/** @typedef {'loadImage' | 'saveImage' | 'pullImage' | 'listImages' | 'inspectImage' | 'tagImage' | 'removeImage' | 'pruneImages' | 'readFile' | 'writeFile' | 'buildImage' | 'commitMachine'} ImageMethod */
 /** @typedef {Omit<typeof Machines.method, ImageMethod>} Methods */
 /**
  * @template {keyof Methods} K

@@ -11,7 +11,7 @@ function connectionGate() {
   return Promise.withResolvers();
 }
 
-/** @returns {PromiseWithResolvers<import('../dist/model.js').WorkspaceStatus>} */
+/** @returns {PromiseWithResolvers<import('../dist/model/core.js').WorkspaceStatus>} */
 function statusGate() {
   return Promise.withResolvers();
 }

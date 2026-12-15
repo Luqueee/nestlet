@@ -13,22 +13,17 @@ import {
   type Disk,
   type Machine as WireMachine,
   type Snapshot as WireSnapshot,
-} from '../generated/machines_pb.js';
-import type {
-  ExecOptions,
-  ExecResult,
-  MachineState as State,
-  Snapshot,
-  SystemDisk,
-} from '../model.js';
-import type { MachineReply, MachinesApi } from './connection.js';
-import { capabilities } from './capabilities.js';
-import { shortMs, type Call } from './call.js';
-import { buildApi } from './build.js';
-import { fileApi } from './files.js';
-import { imageApi } from './images.js';
-import type { Streams } from './streams.js';
-import { mounts, volumeApi } from './volumes.js';
+} from '../generated/machines_pb';
+import type { MachineState as State, Snapshot, SystemDisk } from '../model/core';
+import type { ExecOptions, ExecResult } from '../model/exec';
+import type { MachineReply, MachinesApi } from './connection';
+import { capabilities } from './capabilities';
+import { shortMs, type Call } from './call';
+import { buildApi } from './build';
+import { fileApi } from './files';
+import { image, imageApi } from './images';
+import type { Streams } from './streams';
+import { mounts, volumeApi } from './volumes';
 
 export type Rpc = <Request, Response>(
   path: string,
@@ -186,6 +181,17 @@ function snapshotApi(
   };
 }
 
+// The host copies the disk and computes the layer in the build VM.
+const commitMs = 600_000;
+
+function commitApi(call: Call): Pick<MachinesApi, 'commitMachine'> {
+  return {
+    async commitMachine(request, signal) {
+      return image(await call(Machines.method.commitMachine, request, signal, commitMs));
+    },
+  };
+}
+
 function leaseApi(call: Call): Pick<MachinesApi, 'renew' | 'destroy'> {
   const { method } = Machines;
   return {
@@ -245,5 +251,6 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
       );
     },
     ...leaseApi(call),
+    ...commitApi(call),
   };
 }

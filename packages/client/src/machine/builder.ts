@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { Image } from '../image-model.js';
-import type { Machine, MachineBuilder, NetworkPlan, SystemDisk } from '../model.js';
-import { target } from './images.js';
-import { InvalidReferenceError, MachineConfigError, replayed } from './errors.js';
-import type { ImageTarget, MachineMountRequest, MachineReply } from '../rpc/connection.js';
-import type { Transport } from './machine.js';
-import { mebibytes as toMebibytes } from './size.js';
-import { addMount } from './volume.js';
+import type { Image } from '../model/images';
+import type { Machine, MachineBuilder, NetworkPlan, SystemDisk } from '../model/core';
+import { target } from './images';
+import { InvalidReferenceError, MachineConfigError, replayed } from './errors';
+import type { ImageTarget, MachineMountRequest, MachineReply } from '../rpc/connection';
+import type { Transport } from './machine';
+import { mebibytes as toMebibytes } from './size';
+import { addMount } from './volume';
 
 const u32 = 0xffff_ffff;
 

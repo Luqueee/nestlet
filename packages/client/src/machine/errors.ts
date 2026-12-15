@@ -1,4 +1,4 @@
-import { HostRpcError } from '../rpc/connection.js';
+import { HostRpcError } from '../rpc/connection';
 
 /** The caller's input is invalid. Thrown before any request is sent. */
 export class MachineConfigError extends Error {
@@ -46,6 +46,7 @@ export type MachineFailureKind =
   | 'file-too-large'
   | 'unsupported-capability'
   | 'build-failed'
+  | 'commit-failed'
   | 'internal';
 
 /** What a recognized FAILED_PRECONDITION text adds to the plain gRPC class. */
@@ -63,7 +64,8 @@ type Refusal =
   | 'path-escape'
   | 'file-too-large'
   | 'unsupported-capability'
-  | 'build-failed';
+  | 'build-failed'
+  | 'commit-failed';
 type Refinement =
   | { readonly kind: 'incompatible-snapshot'; readonly property: string }
   | { readonly kind: Refusal };
@@ -80,8 +82,8 @@ const kinds = new Map<number, MachineFailureKind>([
 
 /**
  * The host refused or failed a machine operation. The host's own diagnostic is never exposed,
- * except for `buildImage`, whose `detail` is the host's build diagnostics: Dockerfile line errors,
- * the failing step and its bounded output. That text is not sanitized and can contain secrets.
+ * except for `buildImage` and `commitMachine`, whose `detail` is the host's diagnostics: Dockerfile
+ * line errors, the failing step or layer computation and its bounded output. That text is not sanitized and can contain secrets.
  * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
  */
 export class MachineError extends Error {
@@ -113,6 +115,7 @@ const verificationFailed = /^image verification failed:/;
 const notPermitted = /^this host does not permit/;
 const fileNotFound = /^file not found\b/;
 const buildUnsupported = /^unsupported capability: build/;
+const commitUnsupported = /^unsupported capability: commit/;
 
 const maxDetail = 64 * 1024;
 const aborted = 10;
@@ -143,7 +146,10 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
   } catch (error) {
     if (!(error instanceof HostRpcError)) throw error;
     if (error.code === unimplemented) throw new UnsupportedHostError();
-    const detail = operation === 'buildImage' ? diagnostics(error.detail) : undefined;
+    const detail =
+      operation === 'buildImage' || operation === 'commitMachine'
+        ? diagnostics(error.detail)
+        : undefined;
     throw new MachineError(operation, error.code, refine(operation, error), detail);
   }
 }
@@ -173,6 +179,8 @@ const refusals: readonly (readonly [string, number, RegExp, Refusal])[] = [
   ['writeFile', resourceExhausted, /^/, 'file-too-large'],
   ['buildImage', failedPrecondition, buildUnsupported, 'unsupported-capability'],
   ['buildImage', aborted, /^/, 'build-failed'],
+  ['commitMachine', failedPrecondition, commitUnsupported, 'unsupported-capability'],
+  ['commitMachine', aborted, /^/, 'commit-failed'],
 ];
 
 function refine(operation: string, error: HostRpcError): Refinement | undefined {

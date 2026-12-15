@@ -1,4 +1,4 @@
-import type { MachineReply, MachinesApi } from '../rpc/connection.js';
+import type { MachineReply, MachinesApi } from '../rpc/connection';
 
 // Used when the host does not state its lease.
 const unknownIntervalMs = 1000;

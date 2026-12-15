@@ -6,19 +6,15 @@ import type {
   RestoreReport,
   Snapshot,
   SnapshotOptions,
-} from '../model.js';
-import type { MachineReply } from '../rpc/connection.js';
-import { networkPlan, positive } from './builder.js';
-import {
-  InvalidReferenceError,
-  MachineConfigError,
-  MachineError,
-  failedPrecondition,
-  replayed,
-} from './errors.js';
-import { mebibytes } from './size.js';
-import { machineFiles } from './files.js';
-import { machineHandle, type Transport } from './machine.js';
+} from '../model/core';
+import { commitOps } from './commit';
+import { sourceId } from './references';
+import type { MachineReply } from '../rpc/connection';
+import { networkPlan, positive } from './builder';
+import { MachineConfigError, MachineError, failedPrecondition, replayed } from './errors';
+import { mebibytes } from './size';
+import { machineFiles } from './files';
+import { machineHandle, type Transport } from './machine';
 
 // Zero inherits the source's value on the host.
 function memoryRequest({ memory, memoryMiB }: ForkOptions): number {
@@ -43,13 +39,6 @@ function request(source: string, options: ForkOptions) {
   };
 }
 
-export function sourceId(source: Machine | string): string {
-  const id = typeof source === 'string' ? source : source?.id;
-  if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
-    throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
-  return id;
-}
-
 /**
  * Wraps host replies in handles the client owns, so closing it destroys them, and forks a machine
  * of this client or the one the host knows by ID or name.
@@ -60,6 +49,7 @@ export function owned(
   live: Set<Machine>,
   snapshot: (source: Machine, name: string, options?: SnapshotOptions) => Promise<Snapshot>,
 ) {
+  const { commitMachine } = commitOps(transport, negotiate);
   const adopt = (reply: MachineReply, restored?: RestoreReport): Machine => {
     const machine = machineHandle(
       transport,
@@ -68,6 +58,7 @@ export function owned(
       {
         fork,
         snapshot,
+        commit: commitMachine,
         files: (machineId) => machineFiles(transport, machineId, negotiate),
         leaseMs: async () => (await negotiate()).machineLeaseMs,
       },
@@ -85,5 +76,5 @@ export function owned(
       await replayed('fork', async () => (await transport.machines()).fork(wire, transport.signal)),
     );
   }
-  return { adopt, fork };
+  return { adopt, fork, commitMachine };
 }

@@ -1,8 +1,10 @@
-import type { BuildCapabilities, BuildClient } from './build-model.js';
-import type { FileCapabilities, MachineFiles } from './file-model.js';
-import type { LeaseCapabilities, Restartable } from './restart-model.js';
-import type { SystemOptions } from './system-model.js';
-import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './image-model.js';
+import type { BuildCapabilities, BuildClient } from './build';
+import type { FileCapabilities, MachineFiles } from './files';
+import type { LeaseCapabilities, Restartable } from './restart';
+import type { SystemOptions } from './system';
+import type { ExecOptions, ExecResult } from './exec';
+import type { CommitCapabilities, CommitClient, Committable } from './commit';
+import type { ImageBoot, ImageBooted, ImageCapabilities, ImageClient } from './images';
 export interface HostAssets {
   readonly kernel: string;
   readonly initramfs: string;
@@ -86,7 +88,12 @@ export interface NestletClient {
 
 /** What the host reports it can do. */
 export interface HostCapabilities
-  extends ImageCapabilities, LeaseCapabilities, FileCapabilities, BuildCapabilities {
+  extends
+    ImageCapabilities,
+    LeaseCapabilities,
+    FileCapabilities,
+    BuildCapabilities,
+    CommitCapabilities {
   readonly systemDisks: boolean;
   readonly bridgeNetwork: boolean;
   readonly bridges: readonly string[];
@@ -208,24 +215,7 @@ export interface ForkOptions {
 
 export type MachineState = 'running' | 'stopped' | 'destroyed' | 'cleanup-failed';
 
-export interface ExecOptions {
-  /** Zero or absent selects the host default. */
-  readonly timeoutMs?: number;
-  /** Per stream; absent selects the host default. */
-  readonly maxOutputBytes?: number;
-}
-
-export interface ExecResult {
-  /** Exactly one of `exitCode` and `signal` is set. */
-  readonly exitCode?: number;
-  readonly signal?: number;
-  readonly stdout: Uint8Array;
-  readonly stderr: Uint8Array;
-  readonly stdoutTruncated: boolean;
-  readonly stderrTruncated: boolean;
-}
-
-export interface Machine extends AsyncDisposable, ImageBooted, Restartable {
+export interface Machine extends AsyncDisposable, ImageBooted, Restartable, Committable {
   /** Assigned by the host. */
   readonly id: string;
   readonly name?: string;
@@ -253,7 +243,7 @@ export interface Machine extends AsyncDisposable, ImageBooted, Restartable {
   destroy(): Promise<void>;
 }
 
-export interface MachineClient extends ImageClient, BuildClient {
+export interface MachineClient extends ImageClient, BuildClient, CommitClient<Machine> {
   negotiate(): Promise<HostCapabilities>;
   openDisk(id: string): Promise<SystemDisk>;
   builder(name?: string): MachineBuilder;

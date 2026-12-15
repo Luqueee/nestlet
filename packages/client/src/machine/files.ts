@@ -1,16 +1,16 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import type { FileReadOptions, FileWriteOptions, MachineFiles } from '../file-model.js';
-import type { HostCapabilities } from '../model.js';
+import type { FileReadOptions, FileWriteOptions, MachineFiles } from '../model/files';
+import type { HostCapabilities } from '../model/core';
 import {
   MachineConfigError,
   MachineError,
   failedPrecondition,
   mapped,
   resourceExhausted,
-} from './errors.js';
-import type { Transport } from './machine.js';
+} from './errors';
+import type { Transport } from './machine';
 
 const chunkBytes = 1 << 20;
 const maxMode = 0o7777;

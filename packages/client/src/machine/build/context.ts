@@ -4,9 +4,9 @@ import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
-import { MachineConfigError, MachineError, resourceExhausted } from './errors.js';
-import { ignorer, type Ignore } from './ignore.js';
-import { block, end, header, padding, type Entry } from './tar.js';
+import { MachineConfigError, MachineError, resourceExhausted } from '../errors';
+import { ignorer, type Ignore } from './ignore';
+import { block, end, header, padding, type Entry } from './tar';
 
 const chunkBytes = 1 << 20;
 

@@ -1,4 +1,4 @@
-import { MachineConfigError } from './errors.js';
+import { MachineConfigError } from '../errors';
 
 export const block = 512;
 /** The end of an archive: two zero blocks. */

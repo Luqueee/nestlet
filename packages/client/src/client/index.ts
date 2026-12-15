@@ -1,9 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import type { HostConnection, HostConnector } from '../rpc/connection.js';
-import type { NestletClient, WorkspaceLease, WorkspaceOptions, WorkspaceStatus } from '../model.js';
-import { aborted, call, cleanup, cleanupMs } from '../workspace/operations.js';
-import { lease } from '../workspace/lease.js';
-import { machineClient } from '../machine/index.js';
+import type { HostConnection, HostConnector } from '../rpc/connection';
+import type {
+  NestletClient,
+  WorkspaceLease,
+  WorkspaceOptions,
+  WorkspaceStatus,
+} from '../model/core';
+import { aborted, call, cleanup, cleanupMs } from '../workspace/operations';
+import { lease } from '../workspace/lease';
+import { machineClient } from '../machine/index';
 
 type State = {
   host: Promise<HostConnection> | undefined;

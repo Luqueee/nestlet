@@ -28,6 +28,7 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       files: false,
       maxFileBytes: 0,
       build: false,
+      commit: false,
       buildNetworks: [],
       maxContextBytes: 0,
     });

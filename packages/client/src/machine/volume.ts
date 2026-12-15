@@ -1,9 +1,9 @@
-import type { ByteSize, HostCapabilities, Volume } from '../model.js';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
-import type { MachineMountRequest, MachinesApi, Reference } from '../rpc/connection.js';
-import { reference } from './references.js';
-import { parseSize } from './size.js';
-import type { Transport } from './machine.js';
+import type { ByteSize, HostCapabilities, Volume } from '../model/core';
+import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors';
+import type { MachineMountRequest, MachinesApi, Reference } from '../rpc/connection';
+import { reference } from './references';
+import { parseSize } from './size';
+import type { Transport } from './machine';
 
 const nameShape = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/;
 const pathShape = /^\/[A-Za-z0-9_./-]+$/;

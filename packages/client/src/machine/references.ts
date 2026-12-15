@@ -1,5 +1,6 @@
-import type { Reference } from '../rpc/connection.js';
-import { InvalidReferenceError } from './errors.js';
+import type { Machine } from '../model/core';
+import type { Reference } from '../rpc/connection';
+import { InvalidReferenceError } from './errors';
 
 /**
  * A handle selects its exact generation (name and id); a string selects whatever the host
@@ -26,4 +27,11 @@ function handle(kind: string, value: unknown): { name: unknown; id: string } | u
   return typeof id === 'string' && id
     ? { name: 'name' in value ? value.name : undefined, id }
     : undefined;
+}
+
+export function sourceId(source: Machine | string): string {
+  const id = typeof source === 'string' ? source : source?.id;
+  if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
+    throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
+  return id;
 }

@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import type { RegistryPolicy } from '../system-model.js';
+import type { RegistryPolicy } from '../model/system';
 
 const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
 const absolute = (value: unknown): value is string =>

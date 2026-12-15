@@ -71,7 +71,8 @@ export function imports(text, filename, report) {
 export function localTarget(from, specifier) {
   if (!specifier.startsWith('.')) return null;
   const target = path.posix.normalize(path.posix.join(path.posix.dirname(from), specifier));
-  return target.replace(/\.(?:mjs|cjs|js)$/, '.ts');
+  // Sources import each other without an extension; the `.js` spelling stays accepted.
+  return `${target.replace(/\.(?:mjs|cjs|js)$/, '')}.ts`;
 }
 
 /** @param {Map<string, string[]>} graph @param {(message: string) => void} report */

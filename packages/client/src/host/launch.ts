@@ -1,10 +1,10 @@
 import { chmod } from 'node:fs/promises';
 import { Effect, Result, Scope } from 'effect';
-import { HostRpcError, type HostConnection } from '../rpc/connection.js';
-import type { NestletClientOptions } from '../model.js';
-import { validate } from './config.js';
-import { HostResources } from './lifecycle.js';
-import { checkPermissions, waitForHost, writeConfig } from './startup.js';
+import { HostRpcError, type HostConnection } from '../rpc/connection';
+import type { NestletClientOptions } from '../model/core';
+import { validate } from './config';
+import { HostResources } from './lifecycle';
+import { checkPermissions, waitForHost, writeConfig } from './startup';
 
 async function failStartup(
   error: unknown,

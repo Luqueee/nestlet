@@ -1,9 +1,9 @@
 import { constants } from 'node:fs';
 import { access, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { NestletClientOptions } from '../model.js';
-import type { SystemOptions } from '../system-model.js';
-import { validRegistries } from './registries.js';
+import type { NestletClientOptions } from '../model/core';
+import type { SystemOptions } from '../model/system';
+import { validRegistries } from './registries';
 
 async function check(
   path: string,

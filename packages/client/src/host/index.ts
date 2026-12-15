@@ -1,8 +1,8 @@
 import { isAbsolute } from 'node:path';
-import type { HostConnector } from '../rpc/connection.js';
-import type { NestletClientOptions } from '../model.js';
-import { launch } from './launch.js';
-import { channel } from '../rpc/channel.js';
+import type { HostConnector } from '../rpc/connection';
+import type { NestletClientOptions } from '../model/core';
+import { launch } from './launch';
+import { channel } from '../rpc/channel';
 
 export function hostConnector(options: NestletClientOptions): HostConnector {
   return async (signal) => {

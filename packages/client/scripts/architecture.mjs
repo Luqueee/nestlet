@@ -157,7 +157,7 @@ function checkPublicTypes(root, files, report) {
       if (specifier.startsWith('.')) {
         const target = path.resolve(
           path.dirname(file),
-          specifier.replace(/\.(?:mjs|cjs|js)$/, '.d.ts'),
+          `${specifier.replace(/\.(?:mjs|cjs|js)$/, '')}.d.ts`,
         );
         if (path.relative(outDir, target).startsWith('generated/'))
           report(`public-type: generated wire type reachable from ${path.relative(root, file)}`);

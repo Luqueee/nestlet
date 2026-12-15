@@ -1,4 +1,4 @@
-import type { Image } from './image-model.js';
+import type { Image } from './images';
 
 export interface BuildCapabilities {
   /** `buildImage` can be used. */

@@ -1,20 +1,32 @@
-import type { HostCapabilities, Machine, MachineClient } from '../model.js';
-import type { HostConnection } from '../rpc/connection.js';
-import { builder } from './builder.js';
-import { owned } from './fork.js';
-import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors.js';
-import { imageBinding, imageOps } from './images.js';
-import { restorer, snapshotOps } from './snapshot.js';
-import { volumeOps } from './volume.js';
+import type { HostCapabilities, Machine, MachineClient } from '../model/core';
+import type { HostConnection, MachinesApi } from '../rpc/connection';
+import { builder } from './builder';
+import { owned } from './fork';
+import { MachineConfigError, MachineError, failedPrecondition, mapped } from './errors';
+import { imageBinding, imageOps } from './images';
+import { restorer, snapshotOps } from './snapshot';
+import { volumeOps } from './volume';
 
 export {
   InvalidReferenceError,
   MachineConfigError,
   MachineError,
   UnsupportedHostError,
-} from './errors.js';
-export type { MachineFailureKind } from './errors.js';
-export { Network } from './network.js';
+} from './errors';
+export type { MachineFailureKind } from './errors';
+export { Network } from './network';
+
+/** The host's capabilities, asked once; a failure is not remembered. */
+function memoizedNegotiate(machines: () => Promise<MachinesApi>, closing: AbortSignal) {
+  let negotiated: Promise<HostCapabilities> | undefined;
+  return () =>
+    (negotiated ??= mapped('negotiate', async () => (await machines()).negotiate(closing)).catch(
+      (error: unknown) => {
+        negotiated = undefined;
+        throw error;
+      },
+    ));
+}
 
 /**
  * Machine operations over the client's shared host connection, which `host` opens on first use.
@@ -27,20 +39,13 @@ export function machineClient(
   const machines = async () => (await host()).machines;
   const transport = { machines, signal: closing };
   const live = new Set<Machine>();
-  let negotiated: Promise<HostCapabilities> | undefined;
-  const negotiate = () =>
-    (negotiated ??= mapped('negotiate', async () => (await machines()).negotiate(closing)).catch(
-      (error: unknown) => {
-        negotiated = undefined;
-        throw error;
-      },
-    ));
+  const negotiate = memoizedNegotiate(machines, closing);
   const disks = async (operation: string) => {
     if (!(await negotiate()).systemDisks) throw new MachineError(operation, failedPrecondition);
   };
   const { bound } = imageBinding(negotiate);
   const snapshots = snapshotOps(transport, negotiate);
-  const { adopt, fork } = owned(transport, negotiate, live, snapshots.snapshot);
+  const { adopt, fork, commitMachine } = owned(transport, negotiate, live, snapshots.snapshot);
   return {
     client: {
       negotiate,
@@ -52,13 +57,19 @@ export function machineClient(
       },
       fork,
       ...snapshots,
+      commitMachine,
       ...volumeOps(transport, negotiate),
       ...imageOps(transport, negotiate),
       restore: restorer(transport, negotiate, adopt),
       builder(name) {
         if (name !== undefined && (typeof name !== 'string' || !name))
           throw new MachineConfigError('name', 'must be a non-empty string when given');
-        const context = { transport, ready: () => disks('start'), adopt, bind: bound };
+        const context = {
+          transport,
+          ready: () => disks('start'),
+          adopt,
+          bind: bound,
+        };
         return builder(context, name === undefined ? {} : { name });
       },
     },

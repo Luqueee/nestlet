@@ -4,11 +4,11 @@ import {
   type ImageChunkSchema,
   type ImageDetail as WireDetail,
   type Image as WireImage,
-} from '../generated/machines_pb.js';
-import type { Image, ImageDetail, PruneReport, RemoveReport } from '../image-model.js';
-import type { MachinesApi } from './connection.js';
-import { shortMs, type Call } from './call.js';
-import type { Streams } from './streams.js';
+} from '../generated/machines_pb';
+import type { Image, ImageDetail, PruneReport, RemoveReport } from '../model/images';
+import type { MachinesApi } from './connection';
+import { shortMs, type Call } from './call';
+import type { Streams } from './streams';
 
 // Moving an archive of up to the host's limit; the host bounds the work itself.
 const transferMs = 1_800_000;

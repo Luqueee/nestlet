@@ -1,9 +1,9 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import { Machines, type BuildChunkSchema } from '../generated/machines_pb.js';
-import type { BuiltImage } from '../build-model.js';
-import type { MachinesApi } from './connection.js';
-import { image } from './images.js';
-import type { Streams } from './streams.js';
+import { Machines, type BuildChunkSchema } from '../generated/machines_pb';
+import type { BuiltImage } from '../model/build';
+import type { MachinesApi } from './connection';
+import { image } from './images';
+import type { Streams } from './streams';
 
 // The host bounds the build itself (its default is longer than any caller usually asks for);
 // this only keeps the call from hanging, and leaves room beyond a requested `timeoutMs`.

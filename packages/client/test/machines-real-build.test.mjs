@@ -18,7 +18,9 @@ await test(
   { skip: skip || (diskId ? false : 'NESTLET_BUILD_DISK_ID is not set') },
   async () => {
     const context = mkdtempSync(join(tmpdir(), 'nestlet-build-ctx-'));
-    writeFileSync(join(context, 'hello.txt'), 'hello\n');
+    // Unique per run: the build cache outlives the host, and a repeated input would be a hit.
+    const nonce = `${Date.now()}`;
+    writeFileSync(join(context, 'hello.txt'), `hello ${nonce}\n`);
     writeFileSync(join(context, 'secret.txt'), 'do-not-ship\n');
     writeFileSync(join(context, '.dockerignore'), 'secret.txt\n');
     const host = await startHost(2, {
@@ -43,7 +45,7 @@ await test(
       // The image boots and holds what the steps made, but not the ignored file.
       const machine = await Machine.builder().image(first).cpus(1).memoryMiB(512).start();
       const shown = await machine.exec(['/bin/cat', '/built.txt', '/app/hello.txt']);
-      assert.equal(text(shown.stdout), 'built\nhello');
+      assert.equal(text(shown.stdout), `built\nhello ${nonce}`);
       assert.notEqual((await machine.exec(['/bin/ls', '/app/secret.txt'])).exitCode, 0);
       await machine.destroy();
       // The base is unchanged and the tag resolves to the digest.
@@ -51,7 +53,7 @@ await test(
       // Same inputs reuse every step; a changed file rebuilds the copy and what follows.
       const again = await plan().build('app:1', { context });
       assert.equal(again.cachedSteps, again.totalSteps);
-      writeFileSync(join(context, 'hello.txt'), 'changed\n');
+      writeFileSync(join(context, 'hello.txt'), `changed ${nonce}\n`);
       const changed = await plan().build('app:1', { context });
       assert.ok(changed.cachedSteps < changed.totalSteps);
       assert.ok(changed.cachedSteps > 0);

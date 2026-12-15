@@ -1,12 +1,12 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../build-model.js';
-import type { MachineClient } from '../model.js';
-import { checkCopy, contextDirectory, ignoreRules } from './context.js';
-import { checkStep, dockerfileOf, fromReference, type Step } from './dockerfile.js';
-import { MachineConfigError } from './errors.js';
-import { isImage } from './images.js';
+import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../../model/build';
+import type { MachineClient } from '../../model/core';
+import { checkCopy, contextDirectory, ignoreRules } from './context';
+import { checkStep, dockerfileOf, fromReference, type Step } from './render';
+import { MachineConfigError } from '../errors';
+import { isImage } from '../images';
 
 const maxDockerfileBytes = 1 << 20;
 

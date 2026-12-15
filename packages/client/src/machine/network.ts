@@ -1,5 +1,5 @@
-import type { NetworkPlan } from '../model.js';
-import { MachineConfigError } from './errors.js';
+import type { NetworkPlan } from '../model/core';
+import { MachineConfigError } from './errors';
 
 /** Network plans. The host validates the bridge against its approved list at start. */
 export const Network = {

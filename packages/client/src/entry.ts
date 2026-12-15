@@ -1,20 +1,20 @@
 import { isAbsolute } from 'node:path';
-import { createNestletClient } from './index.js';
+import { createNestletClient } from './index';
 import {
   InvalidReferenceError,
   MachineConfigError,
   MachineError,
   Network,
   UnsupportedHostError,
-} from './machine/index.js';
-import { dockerfilePlan, imagePlan } from './machine/plan.js';
-import type { DockerfileOptions, DockerfilePlan, ImagePlan } from './build-model.js';
+} from './machine/index';
+import { dockerfilePlan, imagePlan } from './machine/build/plan';
+import type { DockerfileOptions, DockerfilePlan, ImagePlan } from './model/build';
 import type {
   Image as ImageHandle,
   ImageOptions,
   LoadImageOptions,
   PullImageOptions,
-} from './image-model.js';
+} from './model/images';
 import type {
   ByteSize,
   ForkOptions,
@@ -27,17 +27,17 @@ import type {
   Snapshot as SnapshotHandle,
   SystemDisk as SystemDiskHandle,
   Volume as VolumeHandle,
-} from './model.js';
+} from './model/core';
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
-export type { MachineFailureKind } from './machine/index.js';
+export type { MachineFailureKind } from './machine/index';
 export type {
   BuildOptions,
   BuiltImage,
   DockerfileOptions,
   DockerfilePlan,
   ImagePlan,
-} from './build-model.js';
+} from './model/build';
 export type {
   ImageDetail,
   ImageLayer,
@@ -46,11 +46,9 @@ export type {
   PruneReport,
   PullImageOptions,
   RemoveReport,
-} from './image-model.js';
+} from './model/images';
 export type {
   ByteSize,
-  ExecOptions,
-  ExecResult,
   ForkOptions,
   HostCapabilities,
   MachineBuilder,
@@ -60,17 +58,18 @@ export type {
   RestoreOptions,
   RestoreReport,
   SnapshotOptions,
-} from './model.js';
+} from './model/core';
 export type {
   FileCapabilities,
   FileReadOptions,
   FileWriteOptions,
   FileWriteResult,
   MachineFiles,
-} from './file-model.js';
+} from './model/files';
 
-export type { RestartOptions } from './restart-model.js';
-export type { RegistryPolicy } from './system-model.js';
+export type { ExecOptions, ExecResult } from './model/exec';
+export type { RestartOptions } from './model/restart';
+export type { RegistryPolicy } from './model/system';
 
 export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;

@@ -59,7 +59,7 @@ const macArm64 = { platform: 'darwin', arch: 'arm64', kvm: '/nonexistent/kvm' };
 
 /**
  * A host description whose paths all exist, with the given backend.
- * @param {import('../dist/model.js').HostBackend} backend
+ * @param {import('../dist/model/core.js').HostBackend} backend
  */
 async function hostWith(backend) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-backend-'));

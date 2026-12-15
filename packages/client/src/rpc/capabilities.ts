@@ -1,5 +1,5 @@
-import type { NegotiateResponse } from '../generated/machines_pb.js';
-import type { HostCapabilities } from '../model.js';
+import type { NegotiateResponse } from '../generated/machines_pb';
+import type { HostCapabilities } from '../model/core';
 
 export function capabilities(reply: NegotiateResponse): HostCapabilities {
   return {
@@ -19,6 +19,7 @@ export function capabilities(reply: NegotiateResponse): HostCapabilities {
     files: reply.files,
     maxFileBytes: Number(reply.maxFileBytes),
     build: reply.build,
+    commit: reply.commit,
     buildNetworks: [...reply.buildNetworks],
     maxContextBytes: Number(reply.maxContextBytes),
   };

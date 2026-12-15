@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import { link, lstat, open, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
-import type { HostCapabilities } from '../model.js';
-import type { BuildClient } from '../build-model.js';
-import type { ImageClient, ImageOptions } from '../image-model.js';
-import type { ImageTarget, MachinesApi } from '../rpc/connection.js';
+import type { HostCapabilities } from '../model/core';
+import type { BuildClient } from '../model/build';
+import type { ImageClient, ImageOptions } from '../model/images';
+import type { ImageTarget, MachinesApi } from '../rpc/connection';
 import {
   InvalidReferenceError,
   MachineConfigError,
@@ -13,9 +13,9 @@ import {
   mapped,
   permissionDenied,
   resourceExhausted,
-} from './errors.js';
-import { buildOps } from './build.js';
-import type { Transport } from './machine.js';
+} from './errors';
+import { buildOps } from './build/index';
+import type { Transport } from './machine';
 
 const chunkBytes = 1 << 20;
 
@@ -64,7 +64,7 @@ export function target(value: unknown): ImageTarget {
   throw new InvalidReferenceError('image', 'must be an Image or a tag or digest string');
 }
 
-function nonEmpty(field: string, value: unknown): string {
+export function nonEmpty(field: string, value: unknown): string {
   if (typeof value !== 'string' || !value)
     throw new MachineConfigError(field, 'must be a non-empty string');
   return value;

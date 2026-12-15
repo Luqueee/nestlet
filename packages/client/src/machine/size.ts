@@ -1,5 +1,5 @@
-import { MachineConfigError } from './errors.js';
-import type { ByteSize } from '../model.js';
+import { MachineConfigError } from './errors';
+import type { ByteSize } from '../model/core';
 
 const units = new Map<string, bigint>([
   ['B', 1n],

@@ -291,7 +291,7 @@ Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: 
 
 A host with `negotiate().build` builds images from a Dockerfile inside a throwaway build VM that is separate from every machine: no host path is visible but the build context, a fresh boot per build, and no network unless you name one the host approved. Builds never pull: every `FROM` must already be in the local catalog (an `Image` handle, a tag or a digest; load or pull it first). Nothing is tagged unless the whole build succeeds. The statics exist only on `@nestlet/client/machines`; `client.machines.buildImage` is the low-level call they use.
 
-A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. `packages/client/test/machines-real-build.test.mjs` runs the whole path on a real host; it needs `NESTLET_BUILD_DISK_ID`, the assets that boot OCI images, and network access to pull `busybox` from Docker Hub.
+A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. `packages/client/test/machines-real-build.test.mjs` runs the whole path on a real host; it needs `NESTLET_BUILD_DISK_ID`, the assets that boot OCI images, and network access to pull `busybox` from Docker Hub. The same build VM computes the layer of `machine.commit` (`negotiate().commit`); the build disk must come from the current `build-builder.sh` (it installs `nestlet-commit`) and the boot assets need an agent that knows `agent sync`. `test/machines-real-commit.test.mjs` runs that path on a real host.
 
 ```ts
 import { Image } from '@nestlet/client/machines';
@@ -331,16 +331,33 @@ Everything that can be checked locally is checked before the host builds: a base
 
 The host accepts this Dockerfile subset: `FROM`, `RUN`, `COPY`, `ENV`, `WORKDIR`, `CMD`, `ENTRYPOINT`, `LABEL`, `USER`, `EXPOSE`, `ARG`. `ADD`, `ONBUILD`, `HEALTHCHECK`, `SHELL`, `STOPSIGNAL`, `VOLUME` and a `syntax` directive are refused (`invalid-argument`, with the line in `detail`).
 
-Failures are `MachineError`s: `invalid-argument` (an invalid or unsupported Dockerfile, a bad tag or an unapproved network), `not-found` (a base image missing from the catalog), `build-failed` (a step failed), `deadline-exceeded`, `resource-exhausted` (context or result too large) and `unsupported-capability`. For builds only, `error.detail` carries the host's diagnostics (the Dockerfile line, the failing step, its exit status and bounded output), cut to 64 KiB with control characters other than newline and tab replaced. **Build output and diagnostics can contain sensitive values (environment, secrets echoed by a step, file names) and are not sanitized.** Every other operation keeps host text out of its errors. A build is not retried after a lost connection.
+Failures are `MachineError`s: `invalid-argument` (an invalid or unsupported Dockerfile, a bad tag or an unapproved network), `not-found` (a base image missing from the catalog), `build-failed` (a step failed), `deadline-exceeded`, `resource-exhausted` (context or result too large) and `unsupported-capability`. For builds and commits only, `error.detail` carries the host's diagnostics (the Dockerfile line, the failing step or layer computation, its exit status and bounded output), cut to 64 KiB with control characters other than newline and tab replaced. **Build and commit output and diagnostics can contain sensitive values (environment, secrets echoed by a step, file names) and are not sanitized.** Every other operation keeps host text out of its errors. A build is not retried after a lost connection.
+
+### Commit
+
+```ts
+import { Machine } from '@nestlet/client/machines';
+
+await using machine = await Machine.start({ image: 'app:1' });
+const image = await machine.commit('base:1'); // or client.machines.commitMachine(machine, 'base:1')
+await using next = await Machine.start(image);
+```
+
+`commit` publishes the filesystem of a running machine that was started from an image as a new local image: one layer over that image with what the machine added, changed and deleted, tagged `base:1`. It needs `negotiate().commit` (a host with `system.build`; without it the call rejects with `unsupported-capability` before any request) and does not apply to machines started from a system disk, which are sealed instead. The view is crash-consistent: the guest is synced and paused while the disk is copied, and the machine keeps running unchanged. RAM, processes, volumes, runtime-provided mounts and injected network configuration are excluded. **Files written to the root are committed as is, including secrets; do not commit a machine that holds sensitive data.** A commit is not retried and can be cancelled with `{ signal }`.
+
+Failures are `MachineError`s with `operation` `commitMachine`: `unsupported-capability`, `failed-precondition` (the machine is not running or not an image machine), `invalid-argument` (bad tag), `not-found`, `commit-failed` (the layer computation failed), `deadline-exceeded` and `resource-exhausted`; `error.detail` carries the host's bounded diagnostics as for builds.
 
 ## Source layout
 
 - `src/client/` manages the public client's lifetime and active acquisitions.
 - `src/workspace/` owns renewal, observation, deadlines and lease cleanup.
 - `src/host/` uses an existing local host or owns a private process and socket directory.
-- `src/machine/` is the machine SDK over the same connection.
+- `src/machine/` is the machine SDK over the same connection; `src/machine/build/` holds image builds (plan, Dockerfile rendering, context packing, ignore rules).
+- `src/model/` has the public types, one file per area (`core`, `build`, `commit`, `exec`, `files`, `images`, `restart`, `system`).
 - `src/entry.ts` is the `@nestlet/client/machines` entry point over `NESTLET_SOCKET`.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
+
+`npm run build` generates the protobuf code and builds `dist/` with tsdown, one output file per source file with its declarations; sources import each other without an extension.
 
 Effect manages asynchronous lifetimes internally. The public entry point only exposes plain TypeScript, Promises and cancellation signals. `architecture.json` records permitted imports; the checker also rejects leaked Effect, gRPC and protobuf types in the public declarations.
 

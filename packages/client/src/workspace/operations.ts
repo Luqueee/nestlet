@@ -1,6 +1,6 @@
 import { Effect, Result } from 'effect';
-import { HostRpcError, type HostConnection } from '../rpc/connection.js';
-import type { WorkspaceStatus } from '../model.js';
+import { HostRpcError, type HostConnection } from '../rpc/connection';
+import type { WorkspaceStatus } from '../model/core';
 
 const operationMs = 3_000;
 export const cleanupMs = 15_000;

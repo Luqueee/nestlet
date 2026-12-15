@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 /** @param {string} relative */
@@ -16,15 +16,13 @@ execFileSync(
     `--plugin=protoc-gen-es=${path('../node_modules/.bin/protoc-gen-es')}`,
     `--proto_path=${proto}`,
     `--es_out=${output}`,
-    '--es_opt=target=ts,import_extension=js',
+    '--es_opt=target=ts,import_extension=none',
     'workspaces.proto',
     'machines.proto',
   ],
   { stdio: 'inherit' },
 );
-rmSync(path('../dist'), { recursive: true, force: true });
-execFileSync(
-  process.execPath,
-  [path('../node_modules/typescript/bin/tsc'), '-p', path('../tsconfig.build.json')],
-  { stdio: 'inherit' },
-);
+execFileSync(process.execPath, [path('../node_modules/tsdown/dist/run.mjs')], {
+  cwd: path('../'),
+  stdio: 'inherit',
+});

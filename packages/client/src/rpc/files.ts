@@ -1,7 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf';
-import { Machines, type WriteFileChunkSchema } from '../generated/machines_pb.js';
-import type { MachinesApi } from './connection.js';
-import type { Streams } from './streams.js';
+import { Machines, type WriteFileChunkSchema } from '../generated/machines_pb';
+import type { MachinesApi } from './connection';
+import type { Streams } from './streams';
 
 // The host bounds the transfer itself; this only keeps the call from hanging.
 const transferMs = 600_000;

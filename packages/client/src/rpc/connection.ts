@@ -1,8 +1,6 @@
-import type { BuiltImage } from '../build-model.js';
-import type { Image, ImageDetail, PruneReport, RemoveReport } from '../image-model.js';
+import type { BuiltImage } from '../model/build';
+import type { Image, ImageDetail, PruneReport, RemoveReport } from '../model/images';
 import type {
-  ExecOptions,
-  ExecResult,
   HostCapabilities,
   MachineMount,
   MachineState,
@@ -12,7 +10,8 @@ import type {
   Volume,
   WorkspaceOptions,
   WorkspaceStatus,
-} from '../model.js';
+} from '../model/core';
+import type { ExecOptions, ExecResult } from '../model/exec';
 
 /** What a request sends to select a volume or snapshot; an empty `id` selects by name alone. */
 export interface Reference {
@@ -107,6 +106,10 @@ export interface MachinesApi {
   listImages(signal: AbortSignal): Promise<readonly Image[]>;
   inspectImage(image: ImageTarget, signal: AbortSignal): Promise<ImageDetail>;
   tagImage(image: ImageTarget, tag: string, signal: AbortSignal): Promise<Image>;
+  commitMachine(
+    request: { readonly machineId: string; readonly tag: string },
+    signal: AbortSignal,
+  ): Promise<Image>;
   removeImage(image: ImageTarget, signal: AbortSignal): Promise<RemoveReport>;
   pruneImages(signal: AbortSignal): Promise<PruneReport>;
   /** Resolves with the whole file; `maxBytes` zero selects the host default. */

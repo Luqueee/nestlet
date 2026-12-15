@@ -6,19 +6,12 @@ import type {
   RestoreReport,
   Snapshot,
   SnapshotOptions,
-} from '../model.js';
-import type { MachineReply, Reference } from '../rpc/connection.js';
-import { reference } from './references.js';
-import { positive } from './builder.js';
-import {
-  MachineConfigError,
-  MachineError,
-  failedPrecondition,
-  mapped,
-  replayed,
-} from './errors.js';
-import { sourceId } from './fork.js';
-import type { Transport } from './machine.js';
+} from '../model/core';
+import type { MachineReply, Reference } from '../rpc/connection';
+import { reference, sourceId } from './references';
+import { positive } from './builder';
+import { MachineConfigError, MachineError, failedPrecondition, mapped, replayed } from './errors';
+import type { Transport } from './machine';
 
 function name(field: string, value: unknown): string {
   if (typeof value !== 'string' || !value)

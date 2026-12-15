@@ -1,5 +1,5 @@
-import { InvalidReferenceError, MachineConfigError } from './errors.js';
-import { isImage } from './images.js';
+import { InvalidReferenceError, MachineConfigError } from '../errors';
+import { isImage } from '../images';
 
 export type Step =
   | { readonly kind: 'run'; readonly command: string | readonly string[] }

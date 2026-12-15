@@ -1,7 +1,7 @@
-import { Machines, type Mount, type Volume as WireVolume } from '../generated/machines_pb.js';
-import type { MachineMount, Volume } from '../model.js';
-import type { MachinesApi } from './connection.js';
-import { shortMs, type Call } from './call.js';
+import { Machines, type Mount, type Volume as WireVolume } from '../generated/machines_pb';
+import type { MachineMount, Volume } from '../model/core';
+import type { MachinesApi } from './connection';
+import { shortMs, type Call } from './call';
 
 // mkfs of a large sparse disk takes seconds.
 const volumeMs = 60_000;

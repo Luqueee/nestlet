@@ -1,6 +1,5 @@
-import type { MachineFiles } from '../file-model.js';
+import type { MachineFiles } from '../model/files';
 import type {
-  ExecOptions,
   ForkOptions,
   Machine,
   MachineMount,
@@ -9,11 +8,13 @@ import type {
   Snapshot,
   SnapshotOptions,
   SystemDisk,
-} from '../model.js';
-import type { RestartOptions } from '../restart-model.js';
-import type { MachineReply, MachinesApi } from '../rpc/connection.js';
-import { MachineConfigError, mapped } from './errors.js';
-import { renewal } from './renewal.js';
+} from '../model/core';
+import type { ExecOptions } from '../model/exec';
+import type { Image, ImageOptions } from '../model/images';
+import type { RestartOptions } from '../model/restart';
+import type { MachineReply, MachinesApi } from '../rpc/connection';
+import { MachineConfigError, mapped } from './errors';
+import { renewal } from './renewal';
 
 const u32 = 0xffff_ffff;
 
@@ -121,6 +122,7 @@ interface Ops {
   readonly files: (id: string) => MachineFiles;
   readonly leaseMs: () => Promise<number>;
   readonly fork: (source: Machine, options?: ForkOptions) => Promise<Machine>;
+  readonly commit: (source: Machine, tag: string, options?: ImageOptions) => Promise<Image>;
   readonly snapshot: (
     source: Machine,
     name: string,
@@ -160,6 +162,7 @@ export function machineHandle(
     restart: (options) => restart(transport, id, options, (done) => ({ state, mounts } = done)),
     fork: (options) => ops.fork(result, options),
     snapshot: (name, options) => ops.snapshot(result, name, options),
+    commit: (tag, options) => ops.commit(result, tag, options),
     ...report(initial.restored),
     async seal(diskId) {
       const sealed = await seal(transport, id, diskId);
