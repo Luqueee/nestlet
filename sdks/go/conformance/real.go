@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	nestlet "github.com/Luqueee/nestlet/sdks/go"
+	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 // The lab of the real tests: the same NESTLET_* variables as the TypeScript runner. The image
