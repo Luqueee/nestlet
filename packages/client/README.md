@@ -115,7 +115,7 @@ The host reclaims (destroys) a machine whose owner stops renewing, running or st
 
 ### Restart
 
-`await machine.restart({ startTimeoutMs?, signal? })` boots a stopped machine again from the disks it kept: a cold boot, so memory and processes are gone and the disk is as the guest left it. It keeps the same `id` and `name` and `state` becomes `'running'`. It is not available for a machine that had a network or volumes (`kind: 'restart-unsupported'`), and a machine that is not stopped rejects with `failed-precondition`. A failed boot leaves the machine stopped with its disk, so it can be retried. A stopped machine keeps its disk until `destroy()`.
+`await machine.restart({ startTimeoutMs?, signal? })` boots a stopped machine again from the disks it kept: a cold boot, so memory and processes are gone and the disk is as the guest left it. It keeps the same `id` and `name` and `state` becomes `'running'`. It is not available for a machine that had a volume (`kind: 'restart-unsupported'`), and a machine that is not stopped rejects with `failed-precondition`. A failed boot leaves the machine stopped with its disk, so it can be retried. A stopped machine keeps its disk until `destroy()`.
 
 ### Fork
 
@@ -389,6 +389,54 @@ await using next = await Machine.start(image);
 `commit` publishes the filesystem of a running machine that was started from an image as a new local image: one layer over that image with what the machine added, changed and deleted, tagged `base:1`. It needs `negotiate().commit` (a host with `system.build`; without it the call rejects with `unsupported-capability` before any request) and does not apply to machines started from a system disk, which are sealed instead. The view is crash-consistent: the guest is synced and paused while the disk is copied, and the machine keeps running unchanged. RAM, processes, volumes, runtime-provided mounts and injected network configuration are excluded. **Files written to the root are committed as is, including secrets; do not commit a machine that holds sensitive data.** A commit is not retried and can be cancelled with `{ signal }`.
 
 Failures are `MachineError`s with `operation` `commitMachine`: `unsupported-capability`, `failed-precondition` (the machine is not running or not an image machine), `invalid-argument` (bad tag), `not-found`, `commit-failed` (the layer computation failed), `deadline-exceeded` and `resource-exhausted`; `error.detail` carries the host's bounded diagnostics as for builds.
+
+## Network exposure
+
+Nothing is exposed by default: a machine has no network until a plan says otherwise, and no machine port is published to the host.
+
+| Plan               | Reachability                                                                                                                                                     | Who allows it                                                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| none (default)     | no NIC                                                                                                                                                           | nothing to approve                                                                                                                  |
+| `Network.nat()`    | user-mode NAT: the guest reaches the outside, nothing reaches the guest; there is no egress or DNS policy, so it may reach host and LAN services (runtime guide) | only where `negotiate().natNetwork` is true                                                                                         |
+| `Network.bridge()` | a per-machine TAP on the bridge: the guest holds an address on that bridge's network and is reachable from whatever the bridge connects                          | only bridges the administrator approved (`host.system.bridges`, listed by `negotiate().bridges`); others give `bridge-not-approved` |
+
+The SDK never falls back from one plan to another, and forks never inherit the source's network. A machine attached to a bridge cannot be snapshotted, and a machine that had volumes cannot be restarted (see "Snapshots and restore" and "Restart").
+
+## Rollback
+
+- **Previous system-disk stage:** `seal` never changes the disk it came from; it makes a new generation whose `parentId` is the old one. Start from the earlier generation: `Machine.start(disk.parentId)`, or `machines.openDisk(id)` then `builder().system(disk)`.
+- **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already restored from it keep running. A snapshot lives only for the host session.
+- **Package:** pin the previous release (`npm install @nestlet/client@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
+
+## Migrating from leases
+
+`client.acquire` and `WorkspaceLease` are unchanged and still supported. Machines are a separate API, not a drop-in replacement: a lease runs one configured `imageId` with an `argv` and forwards one loopback port; a machine boots a system disk (or an image) and you drive it with `exec`, which returns when the command exits.
+
+| Lease                               | Machine                                                                          |
+| ----------------------------------- | -------------------------------------------------------------------------------- |
+| `client.acquire({ imageId, argv })` | `Machine.start(disk)` (or `Machine.start({ image })`), then `machine.exec(argv)` |
+| `guestTcpPort` + `lease.ready()`    | no forwarded port: use a `Network.bridge()` plan and `machine.ip`                |
+| `lease.release()`                   | `machine.destroy()` (or `await using`)                                           |
+| (none)                              | `Machine.fork(machine)` for a copy of a running machine's disk                   |
+
+```ts
+// before
+const lease = await client.acquire({
+  imageId: 'http',
+  argv: ['/job'],
+  guestTcpPort: 8080,
+});
+const { host, port } = await lease.ready();
+await lease.release();
+
+// after
+import { Machine, Network } from '@nestlet/client/machines';
+await using machine = await Machine.start('base', {
+  network: Network.bridge().dhcp(),
+});
+await machine.exec(['/job']);
+console.log(machine.ip); // check the service itself; a confirmed address is not readiness
+```
 
 ## Source layout
 

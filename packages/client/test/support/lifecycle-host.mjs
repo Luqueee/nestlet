@@ -19,7 +19,7 @@ export function lifecycleHandlers(boots = []) {
   return {
     start: (r) => {
       const id = `m-${machines.size + 1}`;
-      const kept = !r.network && !r.nat && r.mounts.length === 0;
+      const kept = r.mounts.length === 0;
       machines.set(id, { state: MachineState.RUNNING, kept, name: r.name });
       return wire(id, MachineState.RUNNING, r.name);
     },
@@ -34,7 +34,7 @@ export function lifecycleHandlers(boots = []) {
       if (!m.kept)
         throw new Fail(
           status.FAILED_PRECONDITION,
-          'a machine that had a network or a volume cannot restart: m-1',
+          'a machine that had a volume cannot restart: m-1',
         );
       const failure = boots.shift();
       if (failure !== undefined) throw new Fail(failure);

@@ -1,4 +1,5 @@
 use std::io::ErrorKind;
+use std::time::Duration;
 
 use nestlet_images::GuestArch;
 use sha2::{Digest, Sha256};
@@ -476,4 +477,256 @@ fn a_bad_layer_or_source_adds_nothing() {
     assert!(catalog.inspect("bad:1").is_err());
     let staging = fs::read_dir(dir.0.join("tmp")).map_or(0, Iterator::count);
     assert_eq!(staging, 0);
+}
+
+/// Layer, blob and metadata names directly under `layouts`, sorted.
+fn published(dir: &Dir) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir.0.join("images/layouts"))
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn concurrent_pins_removals_and_prunes_never_take_a_held_image() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = Dir::new("concurrent");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let file = dir.file("a.tar", &bytes);
+    catalog.load(&file, None).unwrap();
+    let held = AtomicUsize::new(0);
+    let pinned = AtomicUsize::new(0);
+    let expected =
+        |error: &io::Error| matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ResourceBusy);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..150 {
+                    match catalog.pin(&digest) {
+                        Ok(pin) => {
+                            held.fetch_add(1, Ordering::SeqCst);
+                            pinned.fetch_add(1, Ordering::SeqCst);
+                            // Whatever the others do, the image stays whole while held.
+                            for _ in 0..2 {
+                                assert!(pin.layout().join("index.json").is_file());
+                                assert_eq!(catalog.inspect(&digest).unwrap().info.digest, digest);
+                                std::thread::sleep(Duration::from_millis(1));
+                            }
+                            held.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        Err(error) => assert_eq!(error.kind(), ErrorKind::NotFound, "{error}"),
+                    }
+                }
+            });
+        }
+        scope.spawn(|| {
+            for _ in 0..150 {
+                if let Err(error) = catalog.remove(&digest) {
+                    assert!(expected(&error), "{error}");
+                }
+                catalog.load(&file, None).unwrap();
+            }
+        });
+        scope.spawn(|| {
+            for _ in 0..150 {
+                catalog.prune().unwrap();
+                catalog.list().unwrap();
+                catalog.load(&file, None).unwrap();
+            }
+        });
+    });
+    assert_eq!(held.load(Ordering::SeqCst), 0);
+    assert!(pinned.load(Ordering::SeqCst) > 0);
+    // Pins left with their holders: the image is removable once, and no layout is orphaned.
+    catalog.load(&file, None).unwrap();
+    assert!(catalog.remove(&digest).unwrap().1);
+    assert!(catalog.list().unwrap().is_empty());
+    assert_eq!(
+        catalog.remove(&digest).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert!(published(&dir).is_empty(), "{:?}", published(&dir));
+    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_held_pin_survives_removal_and_prune_attempts_from_other_threads() {
+    let dir = Dir::new("held");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    catalog.load(&dir.file("a.tar", &bytes), None).unwrap();
+    let pin = catalog.pin(&digest).unwrap();
+    let second = catalog.pin(&digest).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..20 {
+                    assert_eq!(
+                        catalog.remove(&digest).unwrap_err().kind(),
+                        ErrorKind::ResourceBusy
+                    );
+                    assert!(catalog.prune().unwrap().removed.is_empty());
+                }
+            });
+        }
+    });
+    assert!(pin.layout().join("index.json").is_file());
+    // Every holder must let go before the image can go.
+    drop(pin);
+    assert_eq!(
+        catalog.remove(&digest).unwrap_err().kind(),
+        ErrorKind::ResourceBusy
+    );
+    drop(second);
+    assert!(catalog.remove(&digest).unwrap().1);
+}
+
+#[test]
+fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging() {
+    let dir = Dir::new("interrupted");
+    let catalog = dir.catalog();
+    let (keep, keep_digest) = archive(&[rootfs()], CREATED);
+    catalog
+        .load(&dir.file("k.tar", &keep), Some("keep"))
+        .unwrap();
+    let before = published(&dir);
+    // The stream ends in the middle of the layer blob, after everything before it was unpacked.
+    let layer = tar_bytes(&[Entry::File("big", &[7u8; 20_000])]);
+    let (full, digest) = archive(std::slice::from_ref(&layer), CREATED);
+    let at = full
+        .windows(layer.len())
+        .position(|w| w == layer.as_slice())
+        .unwrap();
+    let error = catalog
+        .load(
+            &dir.file("cut.tar", &full[..at + layer.len() / 2]),
+            Some("new"),
+        )
+        .unwrap_err();
+    assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
+    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(published(&dir), before);
+    assert_eq!(catalog.list().unwrap().len(), 1);
+    assert!(catalog.inspect("new").is_err());
+    // A process that died at the same point leaves its staging behind; the next open sweeps it
+    // and the same image then loads whole.
+    let staging = dir.0.join("images/tmp/upload-dead.layout");
+    fs::create_dir_all(staging.join("blobs/sha256")).unwrap();
+    fs::write(staging.join("blobs/sha256/partial"), &full[..at + 100]).unwrap();
+    drop(catalog);
+    let catalog = dir.catalog();
+    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(
+        catalog
+            .load(&dir.file("full.tar", &full), Some("new"))
+            .unwrap()
+            .digest,
+        digest
+    );
+    assert_eq!(
+        catalog.inspect(&keep_digest).unwrap().info.tags,
+        ["keep:latest"]
+    );
+}
+
+#[test]
+fn a_layout_left_by_a_crash_before_its_metadata_is_not_an_image_and_is_replaced() {
+    let dir = Dir::new("crash-publish");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    // Published layout directory without the metadata file that makes it an image.
+    let orphan = dir
+        .0
+        .join("images/layouts")
+        .join(&digest["sha256:".len()..]);
+    fs::create_dir_all(orphan.join("blobs/sha256")).unwrap();
+    fs::write(orphan.join("junk"), b"x").unwrap();
+    assert!(catalog.list().unwrap().is_empty());
+    assert_eq!(
+        catalog.inspect(&digest).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        catalog.pin(&digest).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    let info = catalog.load(&dir.file("a.tar", &bytes), None).unwrap();
+    assert_eq!(info.digest, digest);
+    assert!(!orphan.join("junk").exists());
+    assert!(
+        catalog
+            .pin(&digest)
+            .unwrap()
+            .layout()
+            .join("index.json")
+            .is_file()
+    );
+}
+
+/// Runs in a child process whose files cannot grow past a few KiB (see the test below).
+#[test]
+#[ignore = "run by a_write_failure_during_a_load_leaves_the_catalog_unchanged"]
+fn storage_exhausted_child() {
+    let Some(root) = std::env::var_os("NESTLET_TEST_FULL_ROOT").map(PathBuf::from) else {
+        return;
+    };
+    let catalog = ImageCatalog::open(&root, ImageLimits::default()).unwrap();
+    let before = catalog.list().unwrap();
+    let error = catalog
+        .load(&root.join("big.tar"), Some("big"))
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::FileTooLarge, "{error}");
+    assert_eq!(catalog.list().unwrap(), before);
+    assert!(catalog.inspect("big").is_err());
+    assert_eq!(fs::read_dir(root.join("images/tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_write_failure_during_a_load_leaves_the_catalog_unchanged() {
+    let dir = Dir::new("storage-full");
+    let catalog = dir.catalog();
+    let (keep, keep_digest) = archive(&[rootfs()], CREATED);
+    catalog
+        .load(&dir.file("k.tar", &keep), Some("keep"))
+        .unwrap();
+    let (big, big_digest) = archive(
+        &[tar_bytes(&[Entry::File("big", &[7u8; 64 << 10])])],
+        CREATED,
+    );
+    dir.file("big.tar", &big);
+    let before = published(&dir);
+    // A file size limit is the closest a test gets to a full disk: every write that would make
+    // a file larger than 16 blocks fails, so the layer blob cannot be unpacked. SIGXFSZ is
+    // ignored so that the write returns an error instead of killing the process.
+    let output = std::process::Command::new("sh")
+        .args(["-c", "trap '' XFSZ; ulimit -f 16 && exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--ignored", "--nocapture", "storage_exhausted_child"])
+        .env("NESTLET_TEST_FULL_ROOT", &dir.0)
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned()
+        + &String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{text}"
+    );
+    // Seen from outside, nothing changed, and the same archive loads once space is back.
+    assert_eq!(published(&dir), before);
+    assert_eq!(dir.catalog().list().unwrap().len(), 1);
+    assert_eq!(
+        dir.catalog()
+            .load(&dir.0.join("big.tar"), Some("big"))
+            .unwrap()
+            .digest,
+        big_digest
+    );
+    assert_eq!(
+        dir.catalog().inspect("keep").unwrap().info.digest,
+        keep_digest
+    );
 }

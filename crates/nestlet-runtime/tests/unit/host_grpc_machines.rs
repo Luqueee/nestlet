@@ -113,6 +113,11 @@ struct Probe {
     /// Every running instance has exited on its own.
     exited: AtomicBool,
     seal_fails: AtomicBool,
+    /// With `seal_fails`, the guest powered off before the seal failed.
+    seal_powered_off: AtomicBool,
+    /// A seal waits here, flagging `seal_entered`, until this is cleared.
+    seal_hold: AtomicBool,
+    seal_entered: AtomicBool,
     parents: Mutex<Vec<String>>,
     /// The volume mounts of each boot as (image file name, guest path).
     mounts: Mutex<Vec<Vec<(String, String)>>>,
@@ -467,6 +472,11 @@ impl Instance for FakeInstance {
         _: Duration,
     ) -> io::Result<DiskManifest> {
         self.probe.parents.lock().unwrap().push(parent.to_owned());
+        self.probe.seal_entered.store(true, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(10);
+        while self.probe.seal_hold.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         if self.probe.seal_fails.load(Ordering::SeqCst) {
             return Err(io::Error::new(io::ErrorKind::TimedOut, "no power off"));
         }
@@ -510,6 +520,7 @@ impl Instance for FakeInstance {
 
     fn running(&mut self) -> bool {
         self.probe.seal_fails.load(Ordering::SeqCst)
+            && !self.probe.seal_powered_off.load(Ordering::SeqCst)
     }
 
     fn exited(&mut self) -> bool {
@@ -1335,6 +1346,63 @@ async fn a_seal_that_cannot_power_off_leaves_the_machine_running() {
 }
 
 #[tokio::test]
+async fn a_cancelled_seal_finishes_whole_and_its_retry_returns_that_outcome() {
+    let f = fixture(&[], 1);
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    f.probe.seal_hold.store(true, Ordering::SeqCst);
+    // The caller gives up while the guest is still powering off.
+    tokio::select! {
+        _ = f.seal(&id, "next") => panic!("the seal ended while the guest was held"),
+        () = async {
+            while !f.probe.seal_entered.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        } => {}
+    }
+    f.probe.seal_hold.store(false, Ordering::SeqCst);
+    // The work was not abandoned halfway: the retry waits for it and gets its one result.
+    let disk = f.seal(&id, "next").await.unwrap();
+    assert_eq!(disk.disk_id, "next");
+    assert_eq!(f.probe.parents.lock().unwrap().len(), 1);
+    assert_eq!(f.state(&id).await, MachineState::Stopped as i32);
+    let store = SystemDiskStore::open(&f.store).unwrap();
+    assert_eq!(store.manifest("next").unwrap().id, "next");
+}
+
+#[tokio::test]
+async fn a_seal_that_fails_publishes_nothing_even_when_retried_after_a_force_stop() {
+    let f = fixture(&[], 2);
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    let store = SystemDiskStore::open(&f.store).unwrap();
+    // The guest never powers off: it keeps running and nothing is published.
+    f.probe.seal_fails.store(true, Ordering::SeqCst);
+    assert_eq!(code_of(f.seal(&id, "next").await), Code::DeadlineExceeded);
+    assert_eq!(f.state(&id).await, MachineState::Running as i32);
+    assert!(store.manifest("next").is_err());
+    // After a force-stop the machine is not running, so a second seal is refused without
+    // reaching the guest, even though the guest would now power off.
+    f.stop(&id).await.unwrap();
+    f.probe.seal_fails.store(false, Ordering::SeqCst);
+    assert_eq!(code_of(f.seal(&id, "next").await), Code::FailedPrecondition);
+    assert_eq!(f.probe.parents.lock().unwrap().len(), 1);
+    assert!(store.manifest("next").is_err());
+    // A seal that fails after the guest powered off leaves the machine stopped, with no disk.
+    let again = f.start("r2", "").await.unwrap().machine_id;
+    f.probe.seal_fails.store(true, Ordering::SeqCst);
+    f.probe.seal_powered_off.store(true, Ordering::SeqCst);
+    assert_eq!(
+        code_of(f.seal(&again, "next").await),
+        Code::DeadlineExceeded
+    );
+    assert_eq!(f.state(&again).await, MachineState::Stopped as i32);
+    assert!(store.manifest("next").is_err());
+    assert_eq!(
+        code_of(f.seal(&again, "next").await),
+        Code::FailedPrecondition
+    );
+}
+
+#[tokio::test]
 async fn dropping_the_host_drops_running_machines() {
     let f = fixture(&[], 2);
     f.start("r1", "").await.unwrap();
@@ -2020,6 +2088,68 @@ async fn two_restores_are_independent_machines_that_can_be_forked_and_snapshotte
     let again = f.snapshot("s2", &mb.machine_id, "second").await.unwrap();
     assert_eq!(again.disk_id, "");
     f.restore("x3", "second", "c").await.unwrap();
+}
+
+#[tokio::test]
+async fn nat_connections_are_never_carried_into_a_restore_or_a_fork() {
+    let f = networked(&["br0"], None, true);
+    let nat = f
+        .start_with(wire::StartRequest {
+            request_id: "n".into(),
+            name: "nat".into(),
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap();
+    // Open connections cannot be saved, so a NAT machine has no memory snapshot at all.
+    let error = f.snapshot("s1", "nat", "snap").await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("NAT"), "{error}");
+    assert_eq!(
+        (f.saved(), f.probe.checkpoints.load(Ordering::SeqCst)),
+        (0, 0)
+    );
+    // A restore resumes memory without any network device: there is no host-side NAT state
+    // left to inherit, so the guest finds its connections closed.
+    f.start("r2", "web").await.unwrap();
+    f.snapshot("s2", "web", "web-snap").await.unwrap();
+    let networks = f.probe.networks.lock().unwrap().len();
+    let restored = f
+        .restore("x1", "web-snap", "")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    assert!(restored.network.is_none());
+    assert_eq!(f.probe.networks.lock().unwrap().len(), networks);
+    // A fork cold-boots a child: it never takes over the source's connections, and a NAT child
+    // gets a user-mode network of its own, attached only to its second boot.
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    let child = f
+        .fork_with(wire::ForkRequest {
+            request_id: "f1".into(),
+            source: "nat".into(),
+            nat: Some(wire::NatNetwork {}),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(status_of_machine(&child).mode, "nat");
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots + 2);
+    let attached: Vec<bool> = f
+        .probe
+        .view_boot_args
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, network)| *network)
+        .collect();
+    assert_eq!(attached, [false, true]);
+    assert_eq!(f.state(&nat.machine_id).await, MachineState::Running as i32);
+    // Without a request for NAT the child is offline, whatever its source had.
+    let offline = f.fork("f2", "nat", "").await.unwrap();
+    assert!(offline.network.is_none());
 }
 
 #[tokio::test]
@@ -3616,6 +3746,60 @@ async fn a_fork_takes_its_address_from_the_request_and_releases_it_with_the_chil
     assert_eq!(held(&f), 1);
     f.stop(&child.machine_id).await.unwrap();
     assert_eq!(held(&f), 0);
+}
+
+#[tokio::test]
+async fn three_concurrent_forks_each_get_their_own_mac_address_and_identity_reset() {
+    let f = networked(&["br0"], Some("br0"), true);
+    let source = f.start("src", "").await.unwrap().machine_id;
+    let fork = |id: &str, network: wire::BridgeNetwork| {
+        f.fork_with(wire::ForkRequest {
+            request_id: id.into(),
+            source: source.clone(),
+            network: Some(network),
+            ..Default::default()
+        })
+    };
+    let (a, b, c) = tokio::join!(
+        fork("fa", dhcp("br0")),
+        fork(
+            "fb",
+            static_on("br0", "192.168.50.10/24", "192.168.50.1", &[])
+        ),
+        fork(
+            "fc",
+            static_on("br0", "192.168.50.11/24", "192.168.50.1", &[])
+        ),
+    );
+    let children = [a.unwrap(), b.unwrap(), c.unwrap()];
+    let macs: std::collections::BTreeSet<_> = children.iter().map(|c| c.mac.clone()).collect();
+    assert!(
+        macs.len() == 3 && macs.iter().all(|mac| mac.len() == 17),
+        "{macs:?}"
+    );
+    // The guest of each child was told to configure the NIC of its own MAC.
+    let configured: std::collections::BTreeSet<_> = f
+        .probe
+        .lan
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.mac.clone())
+        .collect();
+    assert_eq!(configured, macs);
+    // Each child's first boot reset the machine ID and the SSH host keys before its network.
+    let resets = f
+        .probe
+        .commands
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|line| line.contains("/etc/machine-id") && line.contains("ssh_host_"))
+        .count();
+    assert_eq!(resets, 3);
+    // Only the static addresses are held by the host.
+    assert_eq!(held(&f), 2);
 }
 
 #[tokio::test]
