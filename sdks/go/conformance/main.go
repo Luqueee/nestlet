@@ -339,6 +339,7 @@ func run() (int, error) {
 	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
 	reportFile := flag.String("report", "", "where to write the JSON report")
 	only := flag.String("only", "", "run the scenarios whose id contains this text")
+	id := flag.String("id", "", "run only the scenario with exactly this id")
 	shard := flag.String("shard", "1/1", "run every Nth scenario (of those --only selects) starting at the I-th: I/N")
 	dir := flag.String("conformance", "../../api/conformance", "the api/conformance directory")
 	flag.Parse()
@@ -368,7 +369,7 @@ func run() (int, error) {
 	var outcomes []outcome
 	position := 0
 	for _, sc := range scenarios {
-		if !strings.Contains(sc.ID, *only) {
+		if !strings.Contains(sc.ID, *only) || (*id != "" && sc.ID != *id) {
 			continue
 		}
 		position++

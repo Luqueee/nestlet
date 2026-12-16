@@ -684,6 +684,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nestlet-rig"
+version = "0.1.0"
+
+[[package]]
 name = "nestlet-runtime"
 version = "0.1.0"
 dependencies = [
