@@ -1,0 +1,24 @@
+## 1. Review
+- [ ] 1.1 Review the design (names, environment variables, slot formula, protocol, the isolation steps, the open artifact question) with maintainers before implementation.
+
+## 2. Foundation
+- [ ] 2.1 Create the `nestlet-rig` crate (workspace member, `publish = false`, pinned dependencies, passes `cargo deny`) with `config` from the environment and its tests (every error names its variable).
+- [ ] 2.2 Add `--id <exact id>` to both runners and a way to list the real scenarios.
+- [ ] 2.3 `doctor` for the local node and over SSH, read-only.
+
+## 3. Isolation
+- [ ] 3.1 Reproduce `real-sandbox.sh` in Rust (`sandbox` command), including the plain mounts, the cache copy and the cleanup of the overlay work directory.
+- [ ] 3.2 Acceptance: run the real-host suite for one SDK through it on the lab machine and compare unit by unit with the script.
+
+## 4. Scheduling and transport
+- [ ] 4.1 Protocol, agent, the in-process local transport and the scheduler (slots, longest first, history).
+- [ ] 4.2 SSH transport, version and digest check, lost-node handling.
+- [ ] 4.3 Report merge, table and exit status.
+
+## 5. Artifacts and the second node
+- [ ] 5.1 `sync` for binaries and the lab; resolve how `nestlet-host` reaches a node with an older glibc.
+- [ ] 5.2 Run on the local node plus `px` (Go runner there) and record the wall time against the local-only run.
+
+## 6. Closure
+- [ ] 6.1 Parity run against the scripts, then remove them; document environment variables and commands.
+- [ ] 6.2 Standard checks, strict OpenSpec validation, `cargo deny` if available (report if not).
