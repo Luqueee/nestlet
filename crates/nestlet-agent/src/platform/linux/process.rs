@@ -50,13 +50,13 @@ fn resize(fd: i32, size: &nestlet_protocol::v3::TerminalSize) -> io::Result<()> 
 }
 
 fn ensure_devpts() -> io::Result<()> {
-    const DEVPTS_MAGIC: libc::c_long = 0x1cd1;
+    const DEVPTS_MAGIC: u64 = 0x1cd1;
     std::fs::create_dir_all("/dev/pts")?;
     let mut info = std::mem::MaybeUninit::<libc::statfs>::uninit();
     if unsafe { libc::statfs(c"/dev/pts".as_ptr(), info.as_mut_ptr()) } < 0 {
         return Err(io::Error::last_os_error());
     }
-    if unsafe { info.assume_init() }.f_type == DEVPTS_MAGIC {
+    if unsafe { info.assume_init() }.f_type as u64 == DEVPTS_MAGIC {
         return Ok(());
     }
     if unsafe {
