@@ -113,7 +113,8 @@ pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> 
         .filter(|(k, _)| k == "NESTLET_SYSTEM_DISK_ID" || k == "NESTLET_BUILD_DISK_ID")
         .map(|(_, v)| v.as_str())
         .collect();
-    let mut exports = String::new();
+    // Debian's non-login ssh PATH lacks the sbin directories where mkfs.ext4 and debugfs live.
+    let mut exports = String::from("export PATH=\"$PATH:/usr/local/sbin:/usr/sbin:/sbin\"\n");
     for (name, value) in &variables {
         let path = Path::new(value);
         let remote = if name == "NESTLET_HOST_BIN" {

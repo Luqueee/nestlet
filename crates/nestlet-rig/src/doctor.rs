@@ -10,7 +10,8 @@ const PROBE: &str = r#"
 echo cpus=$(nproc)
 echo mem_available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm=yes; else echo kvm=no; fi
-for t in qemu-system-x86_64 qemu-img; do
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+for t in qemu-system-x86_64 qemu-img mkfs.ext4 debugfs; do
   if command -v $t >/dev/null 2>&1; then echo "tool_$t=yes"; else echo "tool_$t=no"; fi
 done
 if unshare -Urm true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
@@ -121,6 +122,11 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
         "qemu-img",
         yes(facts, "tool_qemu-img"),
         "qemu-img on PATH".into(),
+    );
+    add(
+        "e2fsprogs",
+        yes(facts, "tool_mkfs.ext4") && yes(facts, "tool_debugfs"),
+        "mkfs.ext4 and debugfs on PATH (sbin included)".into(),
     );
     add(
         "namespaces",
