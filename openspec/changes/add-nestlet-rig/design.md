@@ -43,7 +43,7 @@ Unset, unparsable or inconsistent values stop the run before any work starts, na
 JSON lines over the agent's stdin/stdout, versioned with a `hello` that carries the protocol version, the node's `rig` revision and its runner binaries' digests. A mismatch refuses the node. Messages:
 
 - coordinator to agent: `run {unit, sdk, scenario, timeout_ms}`, `cancel {unit}`, `shutdown`;
-- agent to coordinator: `hello`, `started {unit}`, `log {unit, stream, text}` (bounded), `result {unit, outcome}` where `outcome` is the runner's own per-scenario JSON. A unit is *lost* when the stream ends before its `result`; the coordinator records that itself, the agent never sends it.
+- agent to coordinator: `hello`, `started {unit}`, `log {unit, text}` (the tail, 16 KiB, of the runner's combined stdout and stderr, once, before `result`), `result {unit, outcome}` where `outcome` is the runner's own per-scenario JSON. A unit is *lost* when the stream ends before its `result`; the coordinator records that itself, the agent never sends it.
 
 The local node uses the same agent code through an in-process channel, so there is one path to test. SSH is the system `ssh` with `BatchMode=yes`; host-key and identity handling stay in the user's SSH configuration.
 
