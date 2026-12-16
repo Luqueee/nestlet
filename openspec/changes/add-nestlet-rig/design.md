@@ -59,6 +59,8 @@ A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestl
 
 `nestlet-host` for a node: measured on 2026-12-16, a glibc build from the lab machine (glibc 2.44) needs at most `GLIBC_2.39` and runs on `px` (Debian 13, glibc 2.41) with no other missing library, so the first version copies that binary as is. `doctor` (a later change) must compare the binary's highest required glibc symbol version with the node's glibc and say so. A static musl build was made to work only with a patched copy (`getentropy` is missing from the `libc` crate on musl, and there is no musl C compiler on the lab machine); it is a fallback for a node with an older glibc, not the plan. Building on the node is not possible (no toolchain, and the node is shared).
 
+Installed layout on a node (`nestlet-rig sync`): `<workdir>/bin/{nestlet-rig,nestlet-host,nestlet-conformance-go}`, `<workdir>/api/conformance/`, and with `--lab ENV_FILE` the pieces the lab environment file points at under `<workdir>/lab/<variable>/`, with an environment file rewritten to those paths (only the system and build disks the tests name are copied from the store). `hello` carries the digests of `bin/`; the coordinator refuses a node whose files differ from the local ones. `nestlet-host` must be a release build.
+
 ## Failure handling and cleanup
 
 A cancelled or timed-out unit has its sandbox's PID 1 killed, which takes every QEMU and runner process inside with it; a node that disappears leaves its agent's children to the same mechanism (the agent exits on stdin EOF). `doctor` reports leftover QEMU processes outside any sandbox rather than killing anything.

@@ -84,6 +84,7 @@ fn agent_config(node: &Node, repo: &Path, go_binary: &Path) -> AgentConfig {
         env_file: Some(node.env_file.clone().into()),
         sandbox: true,
         scratch: Path::new(&node.workdir).join("agent"),
+        binaries: Default::default(),
     }
 }
 
@@ -120,12 +121,6 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
             chosen
         }
     };
-    if let Some(remote) = selected.iter().find(|n| n.ssh.is_some()) {
-        return Err(format!(
-            "node {} is remote: the SSH transport is not implemented yet (select local nodes with --node)",
-            remote.name
-        ));
-    }
     let sdks = options.sdks.clone().unwrap_or_else(|| {
         let mut all: Vec<Runner> = Vec::new();
         for runner in selected.iter().flat_map(|n| n.runners.iter().copied()) {
@@ -147,27 +142,39 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     let state = config::state_dir(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
     let history_file = state.join("durations.json");
     let mut history = History::load(&history_file);
+    let state_bin = state.join("bin");
+    let go_binary = state_bin.join("nestlet-conformance-go");
+    if sdks.contains(&Runner::Go) && selected.iter().any(|n| n.runners.contains(&Runner::Go)) {
+        build_go(&repo, &go_binary)?;
+    }
+    let expected = if selected.iter().any(|n| n.ssh.is_some()) {
+        Some(local_digests(&repo, &go_binary)?)
+    } else {
+        None
+    };
     let mut links = Vec::new();
     let mut handles = Vec::new();
+    let mut ssh_children = Vec::new();
     for node in selected {
-        let go_binary = Path::new(&node.workdir).join("nestlet-conformance-go");
-        if sdks.contains(&Runner::Go) && node.runners.contains(&Runner::Go) {
-            build(
-                "go build",
-                std::process::Command::new("go")
-                    .args(["build", "-o"])
-                    .arg(&go_binary)
-                    .arg("./conformance")
-                    .current_dir(repo.join("sdks/go")),
-            )?;
+        if node.ssh.is_some() {
+            let (channel, child) =
+                transport::ssh::spawn(node).map_err(|e| format!("ssh to {}: {e}", node.name))?;
+            links.push(NodeLink {
+                node: node.clone(),
+                channel,
+                expected: expected.clone(),
+            });
+            ssh_children.push(child);
+        } else {
+            let (channel, handle) = transport::local::spawn(agent_config(node, &repo, &go_binary))
+                .map_err(|e| e.to_string())?;
+            links.push(NodeLink {
+                node: node.clone(),
+                channel,
+                expected: None,
+            });
+            handles.push(handle);
         }
-        let (channel, handle) = transport::local::spawn(agent_config(node, &repo, &go_binary))
-            .map_err(|e| e.to_string())?;
-        links.push(NodeLink {
-            node: node.clone(),
-            channel,
-        });
-        handles.push(handle);
     }
     let units: Vec<(Runner, String)> = sdks
         .iter()
@@ -182,6 +189,9 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     for handle in handles {
         let _ = handle.join();
     }
+    for mut child in ssh_children {
+        let _ = child.wait();
+    }
     if let Err(error) = history.save(&history_file) {
         eprintln!("nestlet-rig: cannot save the duration history: {error}");
     }
@@ -193,4 +203,133 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     print!("{}", report::table(&summary));
     println!("reports in {}", report_dir.display());
     Ok(report::exit_code(&summary))
+}
+
+/// `nestlet-rig agent --workdir W --env-file F --runners go[,ts]`: what a remote node runs.
+pub fn agent(args: &[String]) -> Result<(), String> {
+    let (mut workdir, mut env_file, mut runners) = (None, None, None);
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        let value = iter.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--workdir" => workdir = Some(PathBuf::from(value)),
+            "--env-file" => env_file = Some(PathBuf::from(value)),
+            "--runners" => runners = Some(value.clone()),
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    let (workdir, env_file, runners) = (
+        workdir.ok_or("--workdir is required")?,
+        env_file.ok_or("--env-file is required")?,
+        runners.ok_or("--runners is required")?,
+    );
+    let mut commands = HashMap::new();
+    for runner in runners.split(',') {
+        match runner {
+            "go" => {
+                commands.insert(
+                    Runner::Go,
+                    RunnerCommand {
+                        program: workdir.join("bin/nestlet-conformance-go").into(),
+                        args: vec![
+                            "--conformance".into(),
+                            workdir.join("api/conformance").into(),
+                        ],
+                        cwd: None,
+                    },
+                );
+            }
+            other => {
+                return Err(format!(
+                    "this agent cannot run {other:?} (only go is installed by sync)"
+                ));
+            }
+        }
+    }
+    let config = AgentConfig {
+        commands,
+        env_file: Some(env_file),
+        sandbox: true,
+        scratch: workdir.join("agent"),
+        binaries: crate::digest::directory(&workdir.join("bin")),
+    };
+    crate::agent::serve(
+        std::io::BufReader::new(std::io::stdin()),
+        std::io::stdout(),
+        &config,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
+    build(
+        "go build",
+        std::process::Command::new("go")
+            .args(["build", "-o"])
+            .arg(output)
+            .arg("./conformance")
+            .current_dir(repo.join("sdks/go")),
+    )
+}
+
+/// The `nestlet-host` under test: `NESTLET_HOST_BIN` of this process, else the debug build.
+pub fn host_binary(repo: &Path) -> PathBuf {
+    std::env::var_os("NESTLET_HOST_BIN")
+        .map_or_else(|| repo.join("target/debug/nestlet-host"), PathBuf::from)
+}
+
+fn local_digests(
+    repo: &Path,
+    go_binary: &Path,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut digests = std::collections::BTreeMap::new();
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    for (name, path) in [
+        ("nestlet-rig", exe),
+        ("nestlet-host", host_binary(repo)),
+        ("nestlet-conformance-go", go_binary.to_path_buf()),
+    ] {
+        digests.insert(
+            name.to_owned(),
+            crate::digest::file(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        );
+    }
+    Ok(digests)
+}
+
+/// `nestlet-rig sync [--node NAMES] [--lab ENV_FILE]`: installs the binaries, the scenarios and,
+/// with `--lab`, the lab pieces that file points at, on the selected SSH nodes.
+pub fn sync(args: &[String], nodes: &[Node]) -> Result<(), String> {
+    let (mut names, mut lab) = (None, None);
+    let mut iter = args.iter();
+    while let Some(flag) = iter.next() {
+        let value = iter.next().ok_or_else(|| format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--node" => names = Some(value.split(',').map(str::to_owned).collect::<Vec<_>>()),
+            "--lab" => lab = Some(PathBuf::from(value)),
+            other => return Err(format!("unknown argument {other:?}")),
+        }
+    }
+    let repo = std::env::current_dir().map_err(|e| e.to_string())?;
+    let state = config::state_dir(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
+    let go_binary = state.join("bin/nestlet-conformance-go");
+    build_go(&repo, &go_binary)?;
+    let sources = crate::sync::Sources {
+        rig: std::env::current_exe().map_err(|e| e.to_string())?,
+        host: host_binary(&repo),
+        go_runner: go_binary,
+        scenarios: repo.join("api/conformance"),
+    };
+    let remote: Vec<&Node> = nodes
+        .iter()
+        .filter(|n| n.ssh.is_some() && names.as_ref().is_none_or(|w| w.contains(&n.name)))
+        .collect();
+    if remote.is_empty() {
+        return Err("no SSH node selected".into());
+    }
+    for node in remote {
+        println!("syncing {}", node.name);
+        crate::sync::run_node(node, &sources, lab.as_deref())?;
+    }
+    Ok(())
 }

@@ -23,6 +23,7 @@ fn config(script: &str, tag: &str) -> AgentConfig {
         env_file: None,
         sandbox: false,
         scratch: std::env::temp_dir().join(format!("rig-agent-test.{}.{tag}", std::process::id())),
+        binaries: Default::default(),
     }
 }
 
@@ -70,7 +71,8 @@ fn a_unit_reports_the_runners_outcome_after_hello_started_and_log() {
         next(&mut channel),
         Event::Hello {
             protocol: PROTOCOL,
-            rig: env!("CARGO_PKG_VERSION").into()
+            rig: env!("CARGO_PKG_VERSION").into(),
+            binaries: Default::default()
         }
     );
     run(&mut channel, "u1", 10_000);
