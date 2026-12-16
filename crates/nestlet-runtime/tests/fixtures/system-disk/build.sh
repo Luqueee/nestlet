@@ -11,6 +11,11 @@ code=${4:-/usr/share/edk2/x64/OVMF_CODE.4m.fd} vars=${5:-/usr/share/edk2/x64/OVM
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/nestlet-system-disk.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+# An agent that uses AVX-512 outside runtime-dispatched code (typically a static glibc from a
+# CPU-tuned distribution) dies with an invalid opcode on CPUs without it. Static-pie musl has none.
+if command -v objdump >/dev/null && objdump -d "$agent" | grep -qE 'zmm|__memcpy_evex'; then
+  echo "$agent contains AVX-512 code: build it with --target x86_64-unknown-linux-musl" >&2; exit 1
+fi
 mkdir "$work/seed"
 cp "$agent" "$work/seed/nestlet-agent"
 cp "$here/nestlet-agent.service" "$work/seed/"
