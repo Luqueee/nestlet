@@ -1,6 +1,7 @@
 //! How the coordinator talks to an agent: a pair of byte streams, whatever carries them.
 
 pub mod local;
+pub mod ssh;
 
 use std::io::{BufRead, Write};
 

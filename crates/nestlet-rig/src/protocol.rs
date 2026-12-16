@@ -2,9 +2,10 @@
 
 use crate::config::Runner;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Bumped on any change a peer could misread.
-pub const PROTOCOL: u32 = 1;
+pub const PROTOCOL: u32 = 2;
 
 /// Coordinator to agent.
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -28,10 +29,12 @@ pub enum Command {
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Event {
-    /// Always the first line.
+    /// Always the first line. `binaries` are the SHA-256 digests of the files in the node's
+    /// `bin` directory by name; the coordinator refuses a node whose files differ from its own.
     Hello {
         protocol: u32,
         rig: String,
+        binaries: BTreeMap<String, String>,
     },
     Started {
         unit: String,

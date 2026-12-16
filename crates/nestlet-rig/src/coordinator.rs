@@ -7,7 +7,7 @@ use crate::protocol::{self, Command, Event, PROTOCOL};
 use crate::scheduler::{Lost, Scheduler, Unit};
 use crate::transport::Channel;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::sync::mpsc;
 use std::thread;
@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 pub struct NodeLink {
     pub node: Node,
     pub channel: Channel,
+    /// Digests the node's binaries must have (`None` for the agent of this process).
+    pub expected: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Debug)]
@@ -46,14 +48,30 @@ enum Message {
 }
 
 /// Reads the first line of a channel and accepts it only if it is a compatible hello.
-fn hello(channel: &mut Channel) -> Result<(), String> {
+fn hello(channel: &mut Channel, expected: Option<&BTreeMap<String, String>>) -> Result<(), String> {
     let mut text = String::new();
     match channel.from_agent.read_line(&mut text) {
         Ok(0) | Err(_) => return Err("the agent said nothing".into()),
         Ok(_) => {}
     }
     match serde_json::from_str::<Event>(&text) {
-        Ok(Event::Hello { protocol, .. }) if protocol == PROTOCOL => Ok(()),
+        Ok(Event::Hello {
+            protocol, binaries, ..
+        }) if protocol == PROTOCOL => match expected {
+            None => Ok(()),
+            Some(expected) => match expected
+                .iter()
+                .find(|(name, digest)| binaries.get(*name) != Some(digest))
+            {
+                None => Ok(()),
+                Some((name, _)) if binaries.contains_key(name) => Err(format!(
+                    "{name} on the node differs from the one under test"
+                )),
+                Some((name, _)) => Err(format!(
+                    "{name} is missing on the node (run `nestlet-rig sync`)"
+                )),
+            },
+        },
         Ok(Event::Hello { protocol, .. }) => {
             Err(format!("protocol {protocol}, this is {PROTOCOL}"))
         }
@@ -73,7 +91,7 @@ pub fn drive(
     let mut writers: Vec<Box<dyn Write + Send>> = Vec::new();
     let (tx, rx) = mpsc::channel();
     for mut link in links {
-        if let Err(reason) = hello(&mut link.channel) {
+        if let Err(reason) = hello(&mut link.channel, link.expected.as_ref()) {
             summary.refused.push((link.node.name, reason));
             continue;
         }

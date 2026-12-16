@@ -17,6 +17,14 @@ if unshare -Urm true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
 if grep -qw overlay /proc/filesystems; then echo overlay=yes; else echo overlay=no; fi
 if [ -r "$1" ]; then echo env_file=yes; else echo env_file=no; fi
 if [ -d "$2" ]; then echo workdir=yes; else echo workdir=no; fi
+if [ -x "$2/bin/nestlet-host" ]; then
+  echo host_bin=yes
+  # a missing library or glibc symbol version shows up as "not found"
+  echo host_libs_missing=$(ldd "$2/bin/nestlet-host" 2>&1 | grep -c "not found")
+else
+  echo host_bin=no
+fi
+echo glibc=$(ldd --version 2>&1 | head -1)
 echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
 "#;
 
@@ -134,6 +142,25 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
         yes(facts, "workdir"),
         format!("{} exists", node.workdir),
     );
+    if node.ssh.is_some() {
+        add(
+            "host-binary",
+            yes(facts, "host_bin"),
+            format!(
+                "{}/bin/nestlet-host installed (run `nestlet-rig sync`)",
+                node.workdir
+            ),
+        );
+        let missing = number(facts, "host_libs_missing");
+        add(
+            "host-libraries",
+            missing == Some(0),
+            format!(
+                "nestlet-host resolves its libraries and glibc symbols here ({})",
+                facts.get("glibc").map_or("glibc unknown", String::as_str)
+            ),
+        );
+    }
     let cpus = number(facts, "cpus");
     add(
         "cpu-budget",

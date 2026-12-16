@@ -197,7 +197,7 @@ pub fn init(command: &[OsString]) -> io::Result<i32> {
         let copy = ct.join("cache");
         // shortcut: shells out to cp -a to keep attributes and links; fine until the cache is large
         let status = Command::new("cp")
-            .arg("-a")
+            .args(["-a", "--no-preserve=ownership"]) // only the caller is mapped in the namespace
             .arg(&cache)
             .arg(&copy)
             .status()?;

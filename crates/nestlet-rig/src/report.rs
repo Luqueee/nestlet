@@ -85,6 +85,24 @@ pub fn table(summary: &Summary) -> String {
                 .unwrap_or("no reason given")
         );
     }
+    for record in summary
+        .records
+        .iter()
+        .filter(|r| r.outcome["status"] == "failed")
+    {
+        if let Some(log) = &record.log {
+            let lines: Vec<&str> = log.lines().collect();
+            let _ = writeln!(
+                text,
+                "  log of {} {} (last lines):",
+                sdk_name(record.sdk),
+                record.scenario
+            );
+            for line in &lines[lines.len().saturating_sub(5)..] {
+                let _ = writeln!(text, "    {line}");
+            }
+        }
+    }
     for (sdk, scenario, reason) in &summary.incomplete {
         let _ = writeln!(text, "NOT RUN {} {scenario}: {reason}", sdk_name(*sdk));
     }

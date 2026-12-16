@@ -4,7 +4,7 @@
 use crate::config::Runner;
 use crate::protocol::{self, Command, Event, PROTOCOL};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -29,6 +29,8 @@ pub struct AgentConfig {
     pub sandbox: bool,
     /// Where reports and logs of running units go.
     pub scratch: PathBuf,
+    /// Digests of the binaries this node runs, announced in `hello`.
+    pub binaries: BTreeMap<String, String>,
 }
 
 const LOG_TAIL: u64 = 16 * 1024;
@@ -55,6 +57,7 @@ pub fn serve(
         &Event::Hello {
             protocol: PROTOCOL,
             rig: env!("CARGO_PKG_VERSION").into(),
+            binaries: config.binaries.clone(),
         },
     )?;
     std::fs::create_dir_all(&config.scratch)?;

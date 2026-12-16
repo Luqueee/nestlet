@@ -43,12 +43,14 @@ fn live(
         env_file: None,
         sandbox: false,
         scratch: std::env::temp_dir().join(format!("rig-coord.{}.{tag}", std::process::id())),
+        binaries: Default::default(),
     };
     let (channel, handle) = local::spawn(config).unwrap();
     (
         NodeLink {
             node: node(name, cpus, &[Runner::Go]),
             channel,
+            expected: None,
         },
         handle,
     )
@@ -56,13 +58,15 @@ fn live(
 
 /// An agent that says hello (with `protocol`) and then closes.
 fn scripted(name: &str, protocol: u32) -> NodeLink {
-    let hello = format!("{{\"type\":\"hello\",\"protocol\":{protocol},\"rig\":\"x\"}}\n");
+    let hello =
+        format!("{{\"type\":\"hello\",\"protocol\":{protocol},\"rig\":\"x\",\"binaries\":{{}}}}\n");
     NodeLink {
         node: node(name, 4, &[Runner::Go]),
         channel: Channel {
             to_agent: Box::new(std::io::sink()),
             from_agent: Box::new(Cursor::new(hello.into_bytes())),
         },
+        expected: None,
     }
 }
 
@@ -167,4 +171,24 @@ fn reports_are_written_per_sdk_with_node_and_retry() {
     assert_eq!(written["outcomes"][0]["retried"], false);
     std::fs::remove_dir_all(dir).unwrap();
     handle.join().unwrap().unwrap();
+}
+
+#[test]
+fn a_node_whose_binaries_differ_or_are_missing_is_refused_by_name() {
+    for (reported, wanted) in [(r#"{"nestlet-host":"bb"}"#, "differs"), ("{}", "missing")] {
+        let hello = format!(
+            "{{\"type\":\"hello\",\"protocol\":{},\"rig\":\"x\",\"binaries\":{reported}}}\n",
+            nestlet_rig::protocol::PROTOCOL
+        );
+        let mut link = scripted("far", nestlet_rig::protocol::PROTOCOL);
+        link.channel.from_agent = Box::new(Cursor::new(hello.into_bytes()));
+        link.expected = Some([("nestlet-host".to_string(), "aa".to_string())].into());
+        let summary = drive(vec![link], go(&["s.1"]), 20_000, &mut History::default());
+        assert!(
+            summary.refused[0].1.contains("nestlet-host") && summary.refused[0].1.contains(wanted),
+            "{:?}",
+            summary.refused
+        );
+        assert_eq!(summary.incomplete.len(), 1);
+    }
 }
