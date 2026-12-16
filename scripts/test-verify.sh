@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/project/scripts" "$tmp/bin"
 cp "$root/scripts/verify.sh" "$tmp/project/scripts/verify.sh"
-for tool in bash dirname env jq grep mv rm; do ln -s "$(command -v "$tool")" "$tmp/bin/$tool"; done
+for tool in bash dirname env jq grep mv rm cmp; do ln -s "$(command -v "$tool")" "$tmp/bin/$tool"; done
 cat >"$tmp/bin/rustup" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$LOG"
@@ -45,12 +45,26 @@ printf 'make %s\n' "$*" >>"$LOG"
 if [[ ${FAIL_GO:-} == yes ]]; then exit 9; fi
 STUB
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp/bin/go"
-chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm" "$tmp/bin/make" "$tmp/bin/go"
-export PATH="$tmp/bin" LOG="$tmp/log"
+cat >"$tmp/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+printf '<%s>\n' "$@" >"$RIG_ARGS"
+exit "${RIG_STATUS:-0}"
+STUB
+chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm" "$tmp/bin/make" "$tmp/bin/go" "$tmp/bin/cargo"
+export PATH="$tmp/bin" LOG="$tmp/log" RIG_ARGS="$tmp/rig-args"
 verify() { bash "$tmp/project/scripts/verify.sh" "$@" >"$tmp/output" 2>&1; }
+for status in 0 1 2; do
+  actual=0
+  RIG_STATUS=$status verify real --only 'two words' --node vm || actual=$?
+  [[ $actual == "$status" ]]
+  printf '<%s>\n' run --locked -p nestlet-rig -- run --only 'two words' --node vm >"$tmp/expected"
+  cmp "$tmp/expected" "$RIG_ARGS"
+done
+rm "$RIG_ARGS"
 : >"$LOG"
 verify local
 grep -q 'Local checks completed' "$tmp/output"
+[[ ! -e $RIG_ARGS ]]
 if verify integration; then echo 'Integration without human review passed' >&2; exit 1; fi
 grep -q 'Integration blocked: no review platform or verifiable human approval' "$tmp/output"
 grep -q 'openspec validate --all --strict --no-interactive' "$LOG"

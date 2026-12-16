@@ -2,7 +2,7 @@
 
 `nestlet-rig` runs the real-host conformance scenarios of `api/conformance` (50 of them) through both SDKs (Go and TypeScript) on one or more machines, each unit being one scenario of one SDK. It replaces the former `scripts/real-sandbox.sh` and `scripts/real-conformance.sh`. It is a developer tool: nothing runs it in CI, and no node is described anywhere in the repository.
 
-Build it with `cargo build -p nestlet-rig` and run it from a checkout of this repository. A node can be this machine or any machine reachable with `ssh` and a key (never a password: `BatchMode`).
+Run real conformance with `bash scripts/verify.sh real [RIG OPTIONS...]` from a checkout of this repository. This builds and runs the rig; real conformance is opt-in and can consume substantial resources on configured nodes. For diagnostics, build it with `cargo build -p nestlet-rig` and invoke the commands below directly. A node can be this machine or any machine reachable with `ssh` and a key (never a password: `BatchMode`).
 
 ## Commands
 

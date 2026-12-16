@@ -21,4 +21,4 @@
 
 ## 6. Closure
 - [x] 6.1 Parity run against the scripts, then remove them; document environment variables and commands. Done 2026-12-16. Parity on the lab machine with the release host, same conditions, 49 passed / 0 failed per SDK: the shell script took 117 s with 3 shards per SDK and 87 s with 4 (8 runners, up to 16 VMs at once); the rig took 86 s and 88 s with 12 slots (24 vCPU of budget on 16 threads) and 117 to 127 s with 8 slots. The scripts are removed; `docs/development/rig.md` documents the variables and commands. Earlier comparisons (235 s for the script, 185 to 193 s for the rig) used a debug `nestlet-host` and are not valid.
-- [ ] 6.2 Standard checks, strict OpenSpec validation, `cargo deny` if available (report if not).
+- [x] 6.2 Standard checks, strict OpenSpec validation, `cargo deny` if available (report if not). Verified 2026-12-16: fmt, workspace clippy and tests, API check, both SDKs and strict OpenSpec passed; `cargo-deny` was unavailable.

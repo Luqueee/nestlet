@@ -2,8 +2,12 @@
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-local}
+if [[ $mode == real ]]; then
+  shift
+  exec cargo run --locked -p nestlet-rig -- run "$@"
+fi
 if [[ $# -gt 1 || ( $mode != local && $mode != integration ) ]]; then
-  echo 'Usage: bash scripts/verify.sh [local|integration]' >&2; exit 2
+  echo 'Usage: bash scripts/verify.sh [local|integration|real [RIG OPTIONS...]]' >&2; exit 2
 fi
 step=prerequisites
 trap 'status=$?; echo "Verification incomplete or failed at: $step (exit $status)" >&2' ERR
