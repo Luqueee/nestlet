@@ -686,6 +686,9 @@ dependencies = [
 [[package]]
 name = "nestlet-rig"
 version = "0.1.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "nestlet-runtime"

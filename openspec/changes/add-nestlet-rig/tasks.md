@@ -2,13 +2,13 @@
 - [ ] 1.1 Review the design (names, environment variables, slot formula, protocol, the isolation steps, the open artifact question) with maintainers before implementation.
 
 ## 2. Foundation
-- [ ] 2.1 Create the `nestlet-rig` crate (workspace member, `publish = false`, pinned dependencies, passes `cargo deny`) with `config` from the environment and its tests (every error names its variable).
-- [ ] 2.2 Add `--id <exact id>` to both runners and a way to list the real scenarios.
-- [ ] 2.3 `doctor` for the local node and over SSH, read-only.
+- [x] 2.1 Create the `nestlet-rig` crate (workspace member, `publish = false`, pinned dependencies, passes `cargo deny`) with `config` from the environment and its tests (every error names its variable).
+- [ ] 2.2 Add `--id <exact id>` to both runners and a way to list the real scenarios. (`--id` is done; listing the real scenarios is not.)
+- [x] 2.3 `doctor` for the local node and over SSH, read-only.
 
 ## 3. Isolation
-- [ ] 3.1 Reproduce `real-sandbox.sh` in Rust (`sandbox` command), including the plain mounts, the cache copy and the cleanup of the overlay work directory.
-- [ ] 3.2 Acceptance: run the real-host suite for one SDK through it on the lab machine and compare unit by unit with the script.
+- [x] 3.1 Reproduce `real-sandbox.sh` in Rust (`sandbox` command), including the plain mounts, the cache copy and the cleanup of the overlay work directory.
+- [x] 3.2 Acceptance: run the real-host suite for one SDK through it on the lab machine and compare unit by unit with the script. Done 2026-12-16 on the lab machine: both SDKs together through `nestlet-rig sandbox`, 49 passed, 0 failed, 3 skipped each, 458 s, no QEMU or scratch left. Writing it caught a bug (the cleanup saw the sandbox mounts and deleted the store); it is now covered by a test.
 
 ## 4. Scheduling and transport
 - [ ] 4.1 Protocol, agent, the in-process local transport and the scheduler (slots, longest first, history).
