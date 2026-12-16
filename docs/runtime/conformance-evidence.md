@@ -78,7 +78,7 @@ One run of the conformance scenarios of `api/conformance/scenarios` through both
 
 **Dependencies.** Real-run variables as listed in `api/conformance/README.md` and the SDK READMEs (`NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`, `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_BUILD_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`, `NESTLET_OCI_ARCHIVE`). Generation and API checks pin `protoc` 36.2, `buf` 1.76.0 and `api-linter` 2.4.1 (`scripts/ci-tools.sh`).
 
-**How it ran.** TypeScript: `node test/conformance/run.mjs --host real`. Go: `go run ./conformance --host real`. Both at once, each in its own sandbox (`scripts/real-sandbox.sh`: user, PID and mount namespaces, an overlay of the lab store, an empty image catalog, its own build directory, cache and temporary directory), so neither saw the other's QEMU processes or state. The lab store itself was not modified.
+**How it ran.** TypeScript: `node test/conformance/run.mjs --host real`. Go: `go run ./conformance --host real`. Both at once, each in its own sandbox (the shell script of the time, now `nestlet-rig sandbox`: user, PID and mount namespaces, an overlay of the lab store, an empty image catalog, its own build directory, cache and temporary directory), so neither saw the other's QEMU processes or state. The lab store itself was not modified.
 
 | Area | TypeScript | Go |
 | --- | --- | --- |

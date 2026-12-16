@@ -60,7 +60,7 @@ pub fn parse(args: &[String]) -> Result<Options, String> {
     Ok(options)
 }
 
-fn agent_config(node: &Node, repo: &Path, go_binary: &Path) -> AgentConfig {
+fn agent_config(node: &Node, repo: &Path, go_binary: &Path, host: &Path) -> AgentConfig {
     let mut commands = HashMap::new();
     commands.insert(
         Runner::Go,
@@ -82,6 +82,7 @@ fn agent_config(node: &Node, repo: &Path, go_binary: &Path) -> AgentConfig {
     AgentConfig {
         commands,
         env_file: Some(node.env_file.clone().into()),
+        host_binary: Some(host.to_path_buf()),
         sandbox: true,
         scratch: Path::new(&node.workdir).join("agent"),
         binaries: Default::default(),
@@ -147,8 +148,25 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     if sdks.contains(&Runner::Go) && selected.iter().any(|n| n.runners.contains(&Runner::Go)) {
         build_go(&repo, &go_binary)?;
     }
+    let host = ensure_host(&repo)?;
     let expected = if selected.iter().any(|n| n.ssh.is_some()) {
-        Some(local_digests(&repo, &go_binary)?)
+        // Everything a remote node runs is installed from here on every run (rsync sends only what
+        // changed), so a rebuilt binary or a new lab disk never needs a manual step.
+        let sources = crate::sync::Sources {
+            rig: std::env::current_exe().map_err(|e| e.to_string())?,
+            host: host.clone(),
+            go_runner: go_binary.clone(),
+            scenarios: repo.join("api/conformance"),
+        };
+        let lab_env = nodes
+            .iter()
+            .find(|n| n.ssh.is_none())
+            .map(|n| PathBuf::from(&n.env_file));
+        for node in selected.iter().filter(|n| n.ssh.is_some()) {
+            eprintln!("installing on {}", node.name);
+            crate::sync::run_node(node, &sources, lab_env.as_deref())?;
+        }
+        Some(local_digests(&host, &go_binary)?)
     } else {
         None
     };
@@ -166,8 +184,9 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
             });
             ssh_children.push(child);
         } else {
-            let (channel, handle) = transport::local::spawn(agent_config(node, &repo, &go_binary))
-                .map_err(|e| e.to_string())?;
+            let (channel, handle) =
+                transport::local::spawn(agent_config(node, &repo, &go_binary, &host))
+                    .map_err(|e| e.to_string())?;
             links.push(NodeLink {
                 node: node.clone(),
                 channel,
@@ -249,6 +268,7 @@ pub fn agent(args: &[String]) -> Result<(), String> {
     let config = AgentConfig {
         commands,
         env_file: Some(env_file),
+        host_binary: None,
         sandbox: true,
         scratch: workdir.join("agent"),
         binaries: crate::digest::directory(&workdir.join("bin")),
@@ -273,21 +293,37 @@ fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
     )
 }
 
-/// The `nestlet-host` under test: `NESTLET_HOST_BIN` of this process, else the debug build.
-pub fn host_binary(repo: &Path) -> PathBuf {
-    std::env::var_os("NESTLET_HOST_BIN")
-        .map_or_else(|| repo.join("target/debug/nestlet-host"), PathBuf::from)
+/// The `nestlet-host` under test: `NESTLET_HOST_BIN` of this process, else a release build made now.
+pub fn ensure_host(repo: &Path) -> Result<PathBuf, String> {
+    if let Some(path) = std::env::var_os("NESTLET_HOST_BIN") {
+        return Ok(PathBuf::from(path));
+    }
+    // A release build: a debug one verifies the system disk too slowly for a slower CPU.
+    build(
+        "cargo build --release (nestlet-host)",
+        std::process::Command::new("cargo")
+            .args([
+                "build",
+                "--release",
+                "-p",
+                "nestlet-runtime",
+                "--bin",
+                "nestlet-host",
+            ])
+            .current_dir(repo),
+    )?;
+    Ok(repo.join("target/release/nestlet-host"))
 }
 
 fn local_digests(
-    repo: &Path,
+    host: &Path,
     go_binary: &Path,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut digests = std::collections::BTreeMap::new();
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     for (name, path) in [
         ("nestlet-rig", exe),
-        ("nestlet-host", host_binary(repo)),
+        ("nestlet-host", host.to_path_buf()),
         ("nestlet-conformance-go", go_binary.to_path_buf()),
     ] {
         digests.insert(
@@ -317,7 +353,7 @@ pub fn sync(args: &[String], nodes: &[Node]) -> Result<(), String> {
     build_go(&repo, &go_binary)?;
     let sources = crate::sync::Sources {
         rig: std::env::current_exe().map_err(|e| e.to_string())?,
-        host: host_binary(&repo),
+        host: ensure_host(&repo)?,
         go_runner: go_binary,
         scenarios: repo.join("api/conformance"),
     };
