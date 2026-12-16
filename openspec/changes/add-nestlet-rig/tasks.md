@@ -11,7 +11,7 @@
 - [x] 3.2 Acceptance: run the real-host suite for one SDK through it on the lab machine and compare unit by unit with the script. Done 2026-12-16 on the lab machine: both SDKs together through `nestlet-rig sandbox`, 49 passed, 0 failed, 3 skipped each, 458 s, no QEMU or scratch left. Writing it caught a bug (the cleanup saw the sandbox mounts and deleted the store); it is now covered by a test.
 
 ## 4. Scheduling and transport
-- [ ] 4.1 Protocol, agent, the in-process local transport and the scheduler (slots, longest first, history).
+- [x] 4.1 Protocol, agent, the in-process local transport and the scheduler (slots, longest first, history). Done with fake runners and the in-process transport; not yet driven with a real runner (that needs the coordinator, 4.3, and the agent subcommand, 4.2).
 - [ ] 4.2 SSH transport, version and digest check, lost-node handling.
 - [ ] 4.3 Report merge, table and exit status.
 
