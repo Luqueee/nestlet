@@ -79,6 +79,8 @@ Integration mode always exits nonzero after the automated checks, even with no e
 
 `.github/workflows/real-vm.yml` and `bash scripts/real-vm-tests.sh` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification. The one recorded run of this entry point was made by hand on a developer machine, not on a runner (see [Recorded runs](#recorded-runs)).
 
+The conformance scenarios of the SDKs against a real host, run in parallel on this machine and on others reachable over SSH, are covered separately in [nestlet-rig](rig.md).
+
 ### What it runs
 
 The script runs seven cases one after another, each with its own timeout (`NESTLET_REAL_VM_CASE_TIMEOUT`, default 480 s; the test build is bounded by `NESTLET_REAL_VM_BUILD_TIMEOUT`, default 1200 s). Every case uses `--ignored --exact` with `--locked --offline`:

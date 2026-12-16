@@ -1,6 +1,6 @@
 //! Runs a command in a private user, PID and mount namespace with a copy-on-write view of the lab
 //! store, so several real-host runs share a machine without seeing each other's QEMU processes or
-//! state. This is `scripts/real-sandbox.sh` in Rust; the findings it encodes are in its comments.
+//! state. The findings it encodes (why each mount is plain rather than part of the overlay) are in the comments of `init`.
 //!
 //! `run` (the `sandbox` command) makes the scratch directory and starts this binary again as
 //! `sandbox-ns` inside new namespaces; that starts `sandbox-init`, PID 1, which mounts and runs the command.
