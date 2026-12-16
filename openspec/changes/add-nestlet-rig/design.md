@@ -57,7 +57,7 @@ Dependencies are the ones the workspace already pins (`tokio`, `serde`, `serde_j
 
 A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestlet-host`, and the runner binaries it declares (the Go runner is a static binary; the TypeScript runner needs Node and is out of the first version). `sync` copies them with `rsync` into the node's WORKDIR and records their digests; `doctor` and the `hello` compare them with the local build. The lab directory is copied once, explicitly, by `sync --lab`.
 
-Open: building `nestlet-host` for a node with an older glibc than the build machine (static musl needs the C dependencies of `aws-lc-rs` to cross-compile; the alternative is building on the node, which `px` cannot do today). The first version may require that the node already has a compatible host binary and fail with a clear message otherwise.
+`nestlet-host` for a node: measured on 2026-12-16, a glibc build from the lab machine (glibc 2.44) needs at most `GLIBC_2.39` and runs on `px` (Debian 13, glibc 2.41) with no other missing library, so the first version copies that binary as is. `doctor` (a later change) must compare the binary's highest required glibc symbol version with the node's glibc and say so. A static musl build was made to work only with a patched copy (`getentropy` is missing from the `libc` crate on musl, and there is no musl C compiler on the lab machine); it is a fallback for a node with an older glibc, not the plan. Building on the node is not possible (no toolchain, and the node is shared).
 
 ## Failure handling and cleanup
 

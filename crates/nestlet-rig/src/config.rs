@@ -130,3 +130,17 @@ fn node(name: &str, get: &impl Fn(&str) -> Option<String>) -> Result<Node, Confi
 fn err(message: impl Into<String>) -> ConfigError {
     ConfigError(message.into())
 }
+
+/// Where the duration history and the default reports go: `NESTLET_RIG_STATE`, else the user's
+/// state directory.
+pub fn state_dir(get: impl Fn(&str) -> Option<String>) -> Result<std::path::PathBuf, ConfigError> {
+    let set = |name: &str| {
+        get(name)
+            .filter(|v| !v.is_empty())
+            .map(std::path::PathBuf::from)
+    };
+    set("NESTLET_RIG_STATE")
+        .or_else(|| set("XDG_STATE_HOME").map(|d| d.join("nestlet-rig")))
+        .or_else(|| set("HOME").map(|d| d.join(".local/state/nestlet-rig")))
+        .ok_or_else(|| err("NESTLET_RIG_STATE is not set and neither are XDG_STATE_HOME or HOME"))
+}

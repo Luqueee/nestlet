@@ -3,7 +3,7 @@
 
 ## 2. Foundation
 - [x] 2.1 Create the `nestlet-rig` crate (workspace member, `publish = false`, pinned dependencies, passes `cargo deny`) with `config` from the environment and its tests (every error names its variable).
-- [ ] 2.2 Add `--id <exact id>` to both runners and a way to list the real scenarios. (`--id` is done; listing the real scenarios is not.)
+- [x] 2.2 Add `--id <exact id>` to both runners and a way to list the real scenarios. (Listing is `scenarios::real`, which reads the scenario files.)
 - [x] 2.3 `doctor` for the local node and over SSH, read-only.
 
 ## 3. Isolation
@@ -13,7 +13,7 @@
 ## 4. Scheduling and transport
 - [x] 4.1 Protocol, agent, the in-process local transport and the scheduler (slots, longest first, history). Done with fake runners and the in-process transport; not yet driven with a real runner (that needs the coordinator, 4.3, and the agent subcommand, 4.2).
 - [ ] 4.2 SSH transport, version and digest check, lost-node handling.
-- [ ] 4.3 Report merge, table and exit status.
+- [x] 4.3 Report merge, table and exit status. Done for local nodes; remote nodes wait for 4.2. Measured on the lab machine, both SDKs, 100 units: 272 s with 6 slots, 189 s with 8 slots and a warm history (the shell script with 3 shards per SDK took 235 s).
 
 ## 5. Artifacts and the second node
 - [ ] 5.1 `sync` for binaries and the lab; resolve how `nestlet-host` reaches a node with an older glibc.

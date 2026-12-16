@@ -133,6 +133,19 @@ impl Scheduler {
         Lost::Requeued
     }
 
+    /// The node went away with nothing running on it.
+    pub fn lost_idle(&mut self, node: usize) {
+        self.nodes[node].up = false;
+    }
+
+    /// Takes every queued unit out (what is left when no node can run it).
+    pub fn drain(&mut self) -> Vec<(Runner, String)> {
+        self.queue
+            .drain(..)
+            .map(|(_, unit)| (unit.sdk, unit.scenario))
+            .collect()
+    }
+
     /// Whether any queued unit has a node that could ever run it.
     pub fn stuck(&self) -> bool {
         self.queue.iter().any(|(_, unit)| {
