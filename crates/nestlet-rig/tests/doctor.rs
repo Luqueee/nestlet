@@ -27,6 +27,8 @@ const GOOD: &[(&str, &str)] = &[
     ("kvm", "yes"),
     ("tool_qemu-system-x86_64", "yes"),
     ("tool_qemu-img", "yes"),
+    ("tool_mkfs.ext4", "yes"),
+    ("tool_debugfs", "yes"),
     ("userns", "yes"),
     ("overlay", "yes"),
     ("env_file", "yes"),

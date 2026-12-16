@@ -265,7 +265,8 @@ fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
     build(
         "go build",
         std::process::Command::new("go")
-            .args(["build", "-o"])
+            // The digest is compared with the node's: no VCS stamp (a dirty tree changes it) and no paths.
+            .args(["build", "-buildvcs=false", "-trimpath", "-o"])
             .arg(output)
             .arg("./conformance")
             .current_dir(repo.join("sdks/go")),

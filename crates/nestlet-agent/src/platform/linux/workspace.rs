@@ -31,13 +31,13 @@ fn enable_loopback() -> io::Result<()> {
     interface.ifr_name[0] = b'l' as libc::c_char;
     interface.ifr_name[1] = b'o' as libc::c_char;
     unsafe {
-        if libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFFLAGS, &mut interface) < 0 {
+        if libc::ioctl(socket.as_raw_fd(), libc::SIOCGIFFLAGS as _, &mut interface) < 0 {
             return Err(io::Error::last_os_error());
         }
         let up = libc::IFF_UP as libc::c_short;
         if interface.ifr_ifru.ifru_flags & up == 0 {
             interface.ifr_ifru.ifru_flags |= up;
-            if libc::ioctl(socket.as_raw_fd(), libc::SIOCSIFFLAGS, &interface) < 0 {
+            if libc::ioctl(socket.as_raw_fd(), libc::SIOCSIFFLAGS as _, &interface) < 0 {
                 return Err(io::Error::last_os_error());
             }
         }

@@ -61,6 +61,8 @@ A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestl
 
 Installed layout on a node (`nestlet-rig sync`): `<workdir>/bin/{nestlet-rig,nestlet-host,nestlet-conformance-go}`, `<workdir>/api/conformance/`, and with `--lab ENV_FILE` the pieces the lab environment file points at under `<workdir>/lab/<variable>/`, with an environment file rewritten to those paths (only the system and build disks the tests name are copied from the store). `hello` carries the digests of `bin/`; the coordinator refuses a node whose files differ from the local ones. `nestlet-host` must be a release build.
 
+Portability of the guest binaries: the lab machine's glibc is a CPU-tuned distribution build (CachyOS `znver4`), so a `+crt-static` glibc binary linked there contains AVX-512 in its startup code (`vmovdqu8 %zmm0` right after the `_dl_auxv` store, confirmed by mapping the guest's trap address to the instruction) and dies with an invalid opcode on a CPU without it, such as `px`'s. Everything that runs in a guest (the agent, `nestlet-oci-prepare`, the C `init` and `process`) must therefore be built for musl; `build.sh` refuses an agent with AVX-512 code. A node can only run a scenario whose disks and initramfs are portable.
+
 ## Failure handling and cleanup
 
 A cancelled or timed-out unit has its sandbox's PID 1 killed, which takes every QEMU and runner process inside with it; a node that disappears leaves its agent's children to the same mechanism (the agent exits on stdin EOF). `doctor` reports leftover QEMU processes outside any sandbox rather than killing anything.

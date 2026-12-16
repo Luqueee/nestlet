@@ -2,13 +2,14 @@
 
 `build.sh` seals the official Debian 13 `genericcloud` image as a Nestlet system disk. It boots the image once under QEMU/KVM with a cloud-init seed that installs the guest agent as `nestlet-agent.service` (enabled, restarted on failure), clears `/etc/machine-id` and the SSH host keys, adds a `ssh.service` drop-in that runs `ssh-keygen -A` before `sshd -t`, leaves every `en*`/`eth*` interface up and unaddressed with `systemd-networkd` (`10-nestlet-lan.network`: no DHCP, no link-local; the agent writes the real configuration, see below), disables cloud-init and powers off. No root is needed. Each instance therefore generates its own machine ID and SSH host keys on first boot, in its private overlay; the sealed disk is only read.
 
+The agent is built for musl on purpose: a `+crt-static` glibc build links the distribution's `libc.a`, and where that is tuned for the build machine's CPU (CachyOS `znver4` packages, for one) its startup code contains AVX-512 and the agent dies with an invalid opcode on any CPU without it, such as an Intel desktop part. `build.sh` refuses such an agent.
+
 ```sh
-cargo build --release --locked -p nestlet-agent --target x86_64-unknown-linux-gnu \
-  --config 'build.rustflags=["-C","target-feature=+crt-static"]'
+cargo build --release --locked -p nestlet-agent --target x86_64-unknown-linux-musl
 curl -fLO https://cloud.debian.org/images/cloud/trixie/latest/debian-13-genericcloud-amd64.qcow2
 curl -fL https://cloud.debian.org/images/cloud/trixie/latest/SHA512SUMS | grep genericcloud-amd64.qcow2 | sha512sum -c
 tests/fixtures/system-disk/build.sh debian-13-genericcloud-amd64.qcow2 \
-  target/x86_64-unknown-linux-gnu/release/nestlet-agent /data/nestlet/debian13-nestlet.qcow2
+  target/x86_64-unknown-linux-musl/release/nestlet-agent /data/nestlet/debian13-nestlet.qcow2
 NESTLET_SYSTEM_DISK=/data/nestlet/debian13-nestlet.qcow2 \
   cargo test -p nestlet-runtime --test system_disk -- --ignored --test-threads=1
 ```
@@ -24,10 +25,9 @@ The agent (`CAPABILITY_LAN_NETWORK`) configures the NIC the host names by MAC ad
 A disk with this agent is built and imported like any other, under a new id:
 
 ```sh
-cargo build --release --locked -p nestlet-agent --target x86_64-unknown-linux-gnu \
-  --config 'build.rustflags=["-C","target-feature=+crt-static"]'
+cargo build --release --locked -p nestlet-agent --target x86_64-unknown-linux-musl
 tests/fixtures/system-disk/build.sh debian-13-genericcloud-amd64.qcow2 \
-  target/x86_64-unknown-linux-gnu/release/nestlet-agent /path/to/debian13-nestlet.v9.qcow2
+  target/x86_64-unknown-linux-musl/release/nestlet-agent /path/to/debian13-nestlet.v9.qcow2
 # then SystemDiskStore::open(STORE)?.import_base("a1", "node", that file) in a scratch test
 ```
 
