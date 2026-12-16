@@ -231,19 +231,25 @@ fn work(
         .stderr(log);
     let started = Instant::now();
     let deadline = started + Duration::from_millis(timeout_ms);
-    let outcome = match spec.command.spawn() {
-        Err(error) => failed(scenario, format!("cannot start the runner: {error}")),
+    let (outcome, started_at) = match spec.command.spawn() {
+        Err(error) => (
+            failed(scenario, format!("cannot start the runner: {error}")),
+            None,
+        ),
         Ok(mut child) => loop {
             if let Some(status) = child.try_wait()? {
                 break read_outcome(&spec.report, scenario, status.to_string());
             }
             if cancelled.load(Ordering::Relaxed) {
                 terminate(&mut child);
-                break failed(scenario, "cancelled".into());
+                break (failed(scenario, "cancelled".into()), None);
             }
             if Instant::now() >= deadline {
                 terminate(&mut child);
-                break failed(scenario, format!("timed out after {timeout_ms} ms"));
+                break (
+                    failed(scenario, format!("timed out after {timeout_ms} ms")),
+                    None,
+                );
             }
             thread::sleep(Duration::from_millis(50));
         },
@@ -262,12 +268,17 @@ fn work(
         &Event::Result {
             unit: unit.into(),
             outcome,
+            started_at,
         },
     )
 }
 
 /// The runner's report holds the one scenario it was asked for.
-fn read_outcome(report: &std::path::Path, scenario: &str, status: String) -> Value {
+fn read_outcome(
+    report: &std::path::Path,
+    scenario: &str,
+    status: String,
+) -> (Value, Option<String>) {
     let parsed = std::fs::read(report)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
@@ -276,10 +287,19 @@ fn read_outcome(report: &std::path::Path, scenario: &str, status: String) -> Val
         .and_then(|r| r["outcomes"].as_array())
         .and_then(|o| o.first())
     {
-        Some(outcome) => outcome.clone(),
-        None => failed(
-            scenario,
-            format!("the runner ended ({status}) without reporting the scenario"),
+        Some(outcome) => (
+            outcome.clone(),
+            parsed
+                .as_ref()
+                .and_then(|r| r["startedAt"].as_str())
+                .map(str::to_owned),
+        ),
+        None => (
+            failed(
+                scenario,
+                format!("the runner ended ({status}) without reporting the scenario"),
+            ),
+            None,
         ),
     }
 }

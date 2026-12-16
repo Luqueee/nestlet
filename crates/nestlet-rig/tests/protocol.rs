@@ -18,6 +18,7 @@ fn messages_are_one_json_line_tagged_by_type() {
     let event = Event::Result {
         unit: "u1".into(),
         outcome: serde_json::json!({"status": "passed"}),
+        started_at: Some("2026-01-02T03:04:05Z".into()),
     };
     assert_eq!(serde_json::from_str::<Event>(&line(&event)).unwrap(), event);
 }

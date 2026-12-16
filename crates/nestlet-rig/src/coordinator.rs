@@ -28,6 +28,8 @@ pub struct Record {
     /// It was put back at least once after its node went away.
     pub retried: bool,
     pub outcome: Value,
+    /// When the runner started, as it wrote it; `None` if it never wrote a report.
+    pub started_at: Option<String>,
     /// Output tail of the runner, kept for failures.
     pub log: Option<String>,
 }
@@ -40,6 +42,9 @@ pub struct Summary {
     /// Units that never got a real outcome (no node could run them, or every node they ran on was lost).
     pub incomplete: Vec<(Runner, String, String)>,
     pub wall: Duration,
+    /// When `drive` began (the report's `startedAt` when no runner reported one); `None` only
+    /// for a summary not made by `drive`.
+    pub started_at: Option<std::time::SystemTime>,
 }
 
 enum Message {
@@ -86,7 +91,10 @@ pub fn drive(
     history: &mut History,
 ) -> Summary {
     let started = Instant::now();
-    let mut summary = Summary::default();
+    let mut summary = Summary {
+        started_at: Some(std::time::SystemTime::now()),
+        ..Default::default()
+    };
     let mut nodes = Vec::new();
     let mut writers: Vec<Box<dyn Write + Send>> = Vec::new();
     let (tx, rx) = mpsc::channel();
@@ -146,7 +154,14 @@ pub fn drive(
             Message::Event(_, Event::Log { unit, text }) => {
                 logs.insert(unit, text);
             }
-            Message::Event(node, Event::Result { unit, outcome }) => {
+            Message::Event(
+                node,
+                Event::Result {
+                    unit,
+                    outcome,
+                    started_at,
+                },
+            ) => {
                 let Some((_, work, began)) = running.remove(&unit) else {
                     continue;
                 };
@@ -166,6 +181,7 @@ pub fn drive(
                     node: nodes[node].name.clone(),
                     retried: work.retries > 0,
                     outcome,
+                    started_at,
                     log,
                 });
             }

@@ -175,6 +175,35 @@ fn reports_are_written_per_sdk_with_node_and_retry() {
 }
 
 #[test]
+fn a_ts_report_is_in_the_runners_format_with_the_earliest_real_start() {
+    let record = |scenario: &str, started_at: Option<&str>| nestlet_rig::coordinator::Record {
+        sdk: Runner::Ts,
+        scenario: scenario.into(),
+        node: "n".into(),
+        retried: false,
+        outcome: serde_json::json!({"id": scenario, "status": "passed"}),
+        started_at: started_at.map(str::to_owned),
+        log: None,
+    };
+    let summary = nestlet_rig::coordinator::Summary {
+        // "…05Z" is earlier than "…05.1Z" although it sorts after it as text.
+        records: vec![
+            record("a", Some("2026-01-02T03:04:05Z")),
+            record("b", Some("2026-01-02T03:04:05.1Z")),
+            record("c", None),
+        ],
+        ..Default::default()
+    };
+    let dir = std::env::temp_dir().join(format!("rig-report-ts.{}", std::process::id()));
+    report::write(&summary, &dir).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("ts.json")).unwrap()).unwrap();
+    assert_eq!(written["sdk"], "typescript");
+    assert_eq!(written["startedAt"], "2026-01-02T03:04:05Z");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_node_whose_binaries_differ_or_are_missing_is_refused_by_name() {
     for (reported, wanted) in [(r#"{"nestlet-host":"bb"}"#, "differs"), ("{}", "missing")] {
         let hello = format!(

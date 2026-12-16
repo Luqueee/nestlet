@@ -106,6 +106,12 @@ fn node(name: &str, get: &impl Fn(&str) -> Option<String>) -> Result<Node, Confi
             runners.push(runner);
         }
     }
+    if ssh.is_some() && runners.contains(&Runner::Ts) {
+        return Err(err(format!(
+            "{}: a node over SSH runs only go (sync installs no ts runner)",
+            var("RUNNERS")
+        )));
+    }
     let node = Node {
         name: name.to_owned(),
         ssh,

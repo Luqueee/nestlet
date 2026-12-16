@@ -32,7 +32,48 @@ fn sdks(summary: &Summary) -> Vec<Runner> {
     found
 }
 
-/// One file per SDK, `<dir>/<sdk>.json`, in the format a runner writes plus `node` and `retried`
+/// The `sdk` a runner writes in its report.
+fn report_sdk(sdk: Runner) -> &'static str {
+    match sdk {
+        Runner::Go => "go",
+        Runner::Ts => "typescript",
+    }
+}
+
+/// Orders runner timestamps (UTC RFC 3339, fraction optional and of any length) by instant.
+fn instant_key(text: &str) -> (&str, String) {
+    let body = text.trim_end_matches('Z');
+    let (secs, fraction) = body.split_once('.').unwrap_or((body, ""));
+    (secs, format!("{fraction:0<9}"))
+}
+
+/// `time` as `YYYY-MM-DDTHH:MM:SS.mmmZ`, like JavaScript's `toISOString` (days to civil date by
+/// Hinnant's algorithm, so no date dependency).
+fn iso(time: std::time::SystemTime) -> String {
+    let since = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let (days, secs) = ((since.as_secs() / 86_400) as i64, since.as_secs() % 86_400);
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60,
+        since.subsec_millis()
+    )
+}
+
+/// One file per SDK, `<dir>/<sdk>.json`, in the format a runner writes (`startedAt` is the
+/// earliest of its units' real ones, else when the coordinator began) plus `node` and `retried`
 /// on each outcome and an `incomplete` list.
 pub fn write(summary: &Summary, dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
@@ -54,7 +95,20 @@ pub fn write(summary: &Summary, dir: &Path) -> io::Result<()> {
             .filter(|i| i.0 == sdk)
             .map(|i| json!({"id": i.1, "reason": i.2}))
             .collect();
-        let report = json!({"host": "real", "sdk": sdk_name(sdk), "outcomes": outcomes, "incomplete": incomplete});
+        let started_at = summary
+            .records
+            .iter()
+            .filter(|r| r.sdk == sdk)
+            .filter_map(|r| r.started_at.as_deref())
+            .min_by_key(|t| instant_key(t))
+            .map(str::to_owned)
+            .or_else(|| summary.started_at.map(iso));
+        let mut report = json!({"host": "real", "sdk": report_sdk(sdk)});
+        if let Some(started_at) = started_at {
+            report["startedAt"] = json!(started_at);
+        }
+        report["outcomes"] = json!(outcomes);
+        report["incomplete"] = json!(incomplete);
         std::fs::write(
             dir.join(format!("{}.json", sdk_name(sdk))),
             serde_json::to_vec_pretty(&report)?,
@@ -151,5 +205,22 @@ pub fn exit_code(summary: &Summary) -> u8 {
         1
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::iso;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    fn at(secs: u64, millis: u32) -> String {
+        iso(UNIX_EPOCH + Duration::new(secs, millis * 1_000_000))
+    }
+
+    #[test]
+    fn dates_are_formatted_like_to_iso_string() {
+        assert_eq!(at(0, 0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(at(1_704_067_199, 999), "2023-12-31T23:59:59.999Z");
+        assert_eq!(at(1_709_210_096, 789), "2024-02-29T12:34:56.789Z");
     }
 }

@@ -48,6 +48,9 @@ pub enum Event {
     Result {
         unit: String,
         outcome: serde_json::Value,
+        /// The runner report's own `startedAt`, when it wrote one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        started_at: Option<String>,
     },
 }
 
