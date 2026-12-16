@@ -63,7 +63,7 @@ fn finish(
 #[test]
 fn a_unit_reports_the_runners_outcome_after_hello_started_and_log() {
     let cfg = config(
-        r#"echo running; printf '{"outcomes":[{"id":"%s","status":"passed"}]}' "$4" > "$6""#,
+        r#"echo running; printf '{"startedAt":"2026-01-02T03:04:05Z","outcomes":[{"id":"%s","status":"passed"}]}' "$4" > "$6""#,
         "ok",
     );
     let scratch = cfg.scratch.clone();
@@ -86,7 +86,8 @@ fn a_unit_reports_the_runners_outcome_after_hello_started_and_log() {
         next(&mut channel),
         Event::Result {
             unit: "u1".into(),
-            outcome: serde_json::json!({"id": "s.one", "status": "passed"})
+            outcome: serde_json::json!({"id": "s.one", "status": "passed"}),
+            started_at: Some("2026-01-02T03:04:05Z".into())
         }
     );
     finish(channel, handle, &scratch);
@@ -135,7 +136,7 @@ fn a_timeout_and_a_cancel_stop_the_runner() {
                     .unwrap();
                 cancel_sent = true;
             }
-            Event::Result { unit, outcome } => {
+            Event::Result { unit, outcome, .. } => {
                 reasons.insert(unit, outcome["reason"].as_str().unwrap().to_owned());
             }
             _ => {}

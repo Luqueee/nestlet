@@ -7,8 +7,8 @@ One crate, `crates/nestlet-rig`, `publish = false`, binary `nestlet-rig`:
 | Command | Does |
 | --- | --- |
 | `doctor` | read-only check of every configured node: reachable, KVM, QEMU, namespaces and overlay, free memory, binaries present and matching; prints what to fix |
-| `sync` | copies to each remote node what its runners need (below) |
-| `run` | runs the scenarios over the nodes: `--sdk go,ts`, `--only TEXT`, `--report-dir DIR` |
+| `sync` | optionally installs artifacts on remote nodes without running scenarios |
+| `run` | prepares selected remote nodes and runs the scenarios: `--sdk go,ts`, `--only TEXT`, `--report-dir DIR` |
 | `agent` | what a remote node runs: reads commands on stdin, writes events on stdout |
 | `sandbox` | internal: the isolation helper a unit runs under |
 
@@ -34,7 +34,7 @@ Unset, unparsable or inconsistent values stop the run before any work starts, na
 - A unit is `(sdk, scenario id)`, taken from the scenarios of `api/conformance` that declare the `real` host. The runners gain `--id <exact id>` (the existing `--only` is a substring).
 - Units are sorted by the last recorded duration, longest first, unknown ones first; every free slot takes the next unit (a shared queue, not a split decided up front).
 - A node's slots are `min(CPUS / 2, MEMORY_MB / 1536)`: a scenario VM is 2 vCPU and 1 GiB, and its observed resident size is below that, so this is conservative. With 4 vCPU and 8 GB the budget on `px` gives 2 slots.
-- Slots are the guaranteed limit. cgroup v2 limits (`CPUQuota`, `MemoryMax`) are applied on top only where the user has a delegated subtree; the report says whether they were.
+- Slots limit the number of concurrent units. No cgroup CPU or memory limits are implemented.
 - Scenarios are assumed independent. The sharded runs so far (modulo split, 3 shards per SDK) passed with that assumption; a scenario that needs another's state is a bug in the scenario.
 - A unit that fails is not retried. A unit whose node is lost (SSH dropped, agent died) is put back and runs on another node, at most twice, and is marked `retried` in the report.
 
@@ -55,7 +55,7 @@ Dependencies are the ones the workspace already pins (`tokio`, `serde`, `serde_j
 
 ## Artifacts
 
-A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestlet-host`, and the runner binaries it declares (the Go runner is a static binary; the TypeScript runner needs Node and is out of the first version). `sync` copies them with `rsync` into the node's WORKDIR and records their digests; `doctor` and the `hello` compare them with the local build. The lab directory is copied once, explicitly, by `sync --lab`.
+A remote node needs, at the revision under test: the `nestlet-rig` agent, `nestlet-host`, and the Go runner (the TypeScript runner is local only). Before each run, the coordinator uses `rsync` to install the binaries and scenarios on selected SSH nodes. If a local node is configured, its environment file supplies the lab to synchronize; otherwise the remote lab must already be present. `sync --lab` can also install the lab explicitly without running. The agent's `hello` reports binary digests, and the coordinator refuses mismatches.
 
 `nestlet-host` for a node: measured on 2026-12-16, a glibc build from the lab machine (glibc 2.44) needs at most `GLIBC_2.39` and runs on `px` (Debian 13, glibc 2.41) with no other missing library, so the first version copies that binary as is. `doctor` (a later change) must compare the binary's highest required glibc symbol version with the node's glibc and say so. A static musl build was made to work only with a patched copy (`getentropy` is missing from the `libc` crate on musl, and there is no musl C compiler on the lab machine); it is a fallback for a node with an older glibc, not the plan. Building on the node is not possible (no toolchain, and the node is shared).
 
@@ -74,5 +74,5 @@ A cancelled or timed-out unit has its sandbox's PID 1 killed, which takes every 
 ## Risks
 
 - Namespaces plus overlay in Rust are the riskiest part; the shell script is the oracle, and the acceptance test compares results unit by unit.
-- A shared machine (`px` also runs other VMs): the budget is enforced by slots, so a mistake in the numbers would affect those VMs. The default is to run nothing on a node whose free memory is below its budget.
+- A shared machine (`px` also runs other VMs): the configured budget only controls slots, so a mistake in the numbers can affect other workloads. `doctor` reports budgets above available memory or CPU, but `run` does not enforce those checks.
 - The duration history makes scheduling better, not correct: a stale or missing history only costs time.

@@ -71,6 +71,11 @@ fn bad_values_are_refused() {
         message(&with("NESTLET_RIG_NODE_PX_SSH", "-oProxyCommand=x"))
             .contains("NESTLET_RIG_NODE_PX_SSH")
     );
+    // sync installs no ts runner on an SSH node
+    assert!(
+        message(&with("NESTLET_RIG_NODE_PX_RUNNERS", "go,ts"))
+            .contains("NESTLET_RIG_NODE_PX_RUNNERS")
+    );
     assert!(message(&with("NESTLET_RIG_NODES", "local,local")).contains("twice"));
     assert!(message(&with("NESTLET_RIG_NODES", "a b")).contains("node name"));
     // 1 vCPU is below the 2 vCPU of one scenario

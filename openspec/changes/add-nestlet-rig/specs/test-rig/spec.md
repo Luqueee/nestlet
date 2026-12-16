@@ -57,8 +57,9 @@ The rig SHALL merge the outcomes into one report per SDK in the format the runne
 - **AND** the report marks it as retried
 
 ### Requirement: The shell scripts are replaced only after parity
-`scripts/real-sandbox.sh` and `scripts/real-conformance.sh` SHALL be removed only after the rig has run the real-host suite through both SDKs on the lab machine with the same pass counts and a shorter or equal wall time.
+`scripts/real-sandbox.sh` and `scripts/real-conformance.sh` SHALL be removed only after the rig has run the real-host suite through both SDKs on the lab machine with matching outcomes by scenario ID for scenarios applicable to the real host, and a shorter or equal wall time. Scenarios exclusive to fake hosts are excluded from this comparison and need not appear in the rig's report.
 
 #### Scenario: Parity run
 - **WHEN** the rig runs the real-host suite on the lab machine
-- **THEN** the counts of passed, failed and skipped scenarios equal those of the scripts for each SDK
+- **THEN** each scenario applicable to the real host has the same outcome by ID as in the scripts for each SDK
+- **AND** fake-only scenarios are not required in the rig's report

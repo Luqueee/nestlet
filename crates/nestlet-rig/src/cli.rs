@@ -107,6 +107,9 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
             scenario_dir.display()
         )
     })?;
+    if !ids.iter().any(|id| id.contains(&options.only)) {
+        return Err(format!("--only: no scenario matches {:?}", options.only));
+    }
     let selected: Vec<&Node> = match &options.nodes {
         None => nodes.iter().collect(),
         Some(names) => {
@@ -202,7 +205,6 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
                 .filter(|id| id.contains(&options.only))
                 .map(|id| (*sdk, id.clone()))
         })
-        .filter(|(sdk, _)| links.iter().any(|l| l.node.runners.contains(sdk)))
         .collect();
     let summary = drive(links, units, options.timeout_s * 1000, &mut history);
     for handle in handles {
