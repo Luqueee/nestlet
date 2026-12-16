@@ -1,6 +1,6 @@
 // Runs the language-neutral scenarios of api/conformance against a fake or a real host with this
 // SDK, and writes the report: per scenario passed, failed or skipped, and the host kind.
-//   node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT] [--shard I/N]
+//   node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT] [--id ID] [--shard I/N]
 // --shard I/N runs every Nth scenario (of those --only selects) starting at the I-th, so N runs
 // with I = 1..N cover the suite exactly once.
 // The exit status is nonzero when a scenario failed or the run could not start.
@@ -98,13 +98,13 @@ async function outcomeOf(scenario, kind, start) {
   };
 }
 
-/** The scenarios whose id contains `only`, then every Nth of them starting at the I-th (`I/N`). */
-function selectScenarios(only, shard) {
+/** The scenarios whose id contains `only` (and equals `id` when given), then every Nth of them starting at the I-th (`I/N`). */
+function selectScenarios(only, shard, id) {
   const [index, count] = shard.split('/').map(Number);
   if (!Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count)
     throw new Error('--shard I/N needs 1 <= I <= N');
   return loadScenarios()
-    .filter((one) => one.id.includes(only))
+    .filter((one) => one.id.includes(only) && (id === undefined || one.id === id))
     .filter((_, position) => position % count === index - 1);
 }
 
@@ -114,6 +114,7 @@ async function main() {
       host: { type: 'string' },
       report: { type: 'string' },
       only: { type: 'string' },
+      id: { type: 'string' },
       shard: { type: 'string' },
     },
   });
@@ -122,7 +123,7 @@ async function main() {
   const bin = hostBinary();
   const start = kind === 'fake' ? (/** @type {any} */ limits) => startFake(bin, limits) : startReal;
   const outcomes = [];
-  const selected = selectScenarios(values.only ?? '', values.shard ?? '1/1');
+  const selected = selectScenarios(values.only ?? '', values.shard ?? '1/1', values.id);
   for (const scenario of selected) {
     const outcome = await outcomeOf(scenario, kind, start);
     outcomes.push(outcome);
