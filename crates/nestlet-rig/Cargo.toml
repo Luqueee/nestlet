@@ -7,3 +7,6 @@ publish = false
 [[bin]]
 name = "nestlet-rig"
 path = "src/main.rs"
+
+[dependencies]
+libc = "=0.2.191"
