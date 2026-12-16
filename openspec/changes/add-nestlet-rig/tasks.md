@@ -17,7 +17,7 @@
 
 ## 5. Artifacts and the second node
 - [x] 5.1 `sync` for binaries and the lab; resolve how `nestlet-host` reaches a node with an older glibc. Done with `nestlet-rig sync [--node N] [--lab ENV_FILE]`; the host binary must be a release build (a debug build hashes the 1 GiB system disk too slowly: start timed out on px). Resolved: the glibc binary runs on px.
-- [ ] 5.2 Run on the local node plus `px` (Go runner there) and record the wall time against the local-only run. Blocked 2026-12-16: on `px` every unit that boots a VM fails because `nestlet-agent` in the system disk dies with SIGILL (invalid opcode) on its CPU (Intel i5-10500T, no AVX-512) under both `-cpu host` and `Skylake-Client-v4`; the lab machine (Ryzen 7 9700X) has AVX-512. Error cases that never boot a VM pass on px.
+- [x] 5.2 Run on the local node plus `px` (Go runner there) and record the wall time against the local-only run. Done 2026-12-16: local plus `px` (4 vCPU, 8 GiB, 2 slots), both SDKs, 100 units: 156 s and 158 s in two runs in a row, 49 passed, 0 failed, 1 skipped per SDK, `px` taking 37; local alone 185 to 193 s. The first attempt was blocked because the guest binaries were not portable (see design.md); the lab disks `p1`/`pb` and the initramfs under `ctl-portable` hold musl builds.
 
 ## 6. Closure
 - [ ] 6.1 Parity run against the scripts, then remove them; document environment variables and commands.
