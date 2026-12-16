@@ -41,6 +41,7 @@ fn live(
     let config = AgentConfig {
         commands,
         env_file: None,
+        host_binary: None,
         sandbox: false,
         scratch: std::env::temp_dir().join(format!("rig-coord.{}.{tag}", std::process::id())),
         binaries: Default::default(),

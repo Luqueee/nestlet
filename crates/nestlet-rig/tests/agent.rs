@@ -21,6 +21,7 @@ fn config(script: &str, tag: &str) -> AgentConfig {
     AgentConfig {
         commands,
         env_file: None,
+        host_binary: None,
         sandbox: false,
         scratch: std::env::temp_dir().join(format!("rig-agent-test.{}.{tag}", std::process::id())),
         binaries: Default::default(),
@@ -180,4 +181,28 @@ fn a_command_the_agent_does_not_know_ends_it_with_an_error() {
         .unwrap();
     assert!(handle.join().unwrap().is_err());
     let _ = std::fs::remove_dir_all(scratch);
+}
+
+#[test]
+fn the_host_binary_given_to_the_agent_wins_over_the_environment_file() {
+    let mut cfg = config(
+        r#"printf '{"outcomes":[{"id":"%s","status":"passed","host":"%s"}]}' "$4" "$NESTLET_HOST_BIN" > "$6""#,
+        "host",
+    );
+    let scratch = cfg.scratch.clone();
+    std::fs::create_dir_all(&scratch).unwrap();
+    let env_file = scratch.join("lab.env");
+    std::fs::write(&env_file, "export NESTLET_HOST_BIN=/stale/host\n").unwrap();
+    cfg.env_file = Some(env_file);
+    cfg.host_binary = Some("/fresh/host".into());
+    let (mut channel, handle) = local::spawn(cfg).unwrap();
+    next(&mut channel);
+    run(&mut channel, "u1", 10_000);
+    next(&mut channel);
+    next(&mut channel);
+    match next(&mut channel) {
+        Event::Result { outcome, .. } => assert_eq!(outcome["host"], "/fresh/host"),
+        other => panic!("{other:?}"),
+    }
+    finish(channel, handle, &scratch);
 }

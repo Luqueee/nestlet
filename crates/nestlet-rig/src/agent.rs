@@ -25,6 +25,8 @@ pub struct AgentConfig {
     pub commands: HashMap<Runner, RunnerCommand>,
     /// Sourced (by `sh`) before the runner, to set the lab's `NESTLET_*` variables.
     pub env_file: Option<PathBuf>,
+    /// The `nestlet-host` to use whatever the environment file says (it exports it for the lab).
+    pub host_binary: Option<PathBuf>,
     /// Run each unit through `nestlet-rig sandbox`.
     pub sandbox: bool,
     /// Where reports and logs of running units go.
@@ -174,12 +176,15 @@ impl Spec {
         if let Some(env_file) = &config.env_file {
             command = std::process::Command::new("sh");
             command
-                .args(["-c", r#". "$1" && shift && exec "$@""#, "sh"])
+                .args(["-c", r#". "$1" && shift && { [ -z "$NESTLET_RIG_HOST_BIN" ] || export NESTLET_HOST_BIN="$NESTLET_RIG_HOST_BIN"; } && exec "$@""#, "sh"])
                 .arg(env_file);
             command.args(&argv);
         } else {
             command = std::process::Command::new(&argv[0]);
             command.args(&argv[1..]);
+        }
+        if let Some(host) = &config.host_binary {
+            command.env("NESTLET_RIG_HOST_BIN", host);
         }
         if let Some(cwd) = &runner.cwd {
             command.current_dir(cwd);
