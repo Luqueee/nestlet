@@ -40,8 +40,8 @@ pub struct Client {
     pub api_file: String,
     /// Keeps the capabilities the host reported for the connection.
     pub negotiator: Option<String>,
-    /// Some operations are written by hand and spread into the operations object.
-    pub hand: bool,
+    /// The hand-written families whose operations are spread into the operations object.
+    pub hand: Vec<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -67,9 +67,30 @@ pub struct Op {
     pub hand: bool,
 }
 
-/// Client operations the TypeScript SDK writes by hand (spike of task 3.1 of
-/// `retire-nestlet-codegen`): `src/machine/volumes.ts`. Go still generates them.
-const HAND_WRITTEN: &[&str] = &["createVolume", "openVolume", "removeVolume"];
+/// A family of client operations the TypeScript SDK writes by hand in `src/machine/<module>.ts`
+/// (task 3.1 of `retire-nestlet-codegen`): the emitter keeps their public types and spreads
+/// `factory(args)` into the operations. Go still generates them.
+struct Hand {
+    ops: &'static [&'static str],
+    factory: &'static str,
+    module: &'static str,
+    args: &'static str,
+}
+
+const HAND_WRITTEN: &[Hand] = &[
+    Hand {
+        ops: &["createVolume", "openVolume", "removeVolume"],
+        factory: "volumeOperations",
+        module: "volumes",
+        args: "t, gate",
+    },
+    Hand {
+        ops: &["snapshot", "openSnapshot", "removeSnapshot", "restore"],
+        factory: "snapshotOperations",
+        module: "snapshots",
+        args: "t, gate, hooks",
+    },
+];
 
 /// An argument after resolution.
 struct Arg {
@@ -703,7 +724,10 @@ fn op(
         gated: false,
         on_handle: text(o, "on_handle"),
         hidden: bound.as_ref().is_some_and(|b| flag(b, "internal")),
-        hand: bound.is_none() && HAND_WRITTEN.contains(&text(o, "operation").as_str()),
+        hand: bound.is_none()
+            && HAND_WRITTEN
+                .iter()
+                .any(|h| h.ops.contains(&text(o, "operation").as_str())),
     })
 }
 
@@ -759,6 +783,13 @@ pub fn client(
     if ops.is_empty() {
         return Ok(None);
     }
+    let hand: Vec<&Hand> = HAND_WRITTEN
+        .iter()
+        .filter(|h| {
+            ops.iter()
+                .any(|o| o.hand && h.ops.contains(&o.name.as_str()))
+        })
+        .collect();
     let mut support = String::new();
     for (used, block) in [
         (uses.text, SUPPORT_TEXT),
@@ -894,8 +925,11 @@ pub fn client(
         service = service,
     );
     imports += &builders;
-    if ops.iter().any(|o| o.hand) {
-        imports += "\nimport { volumeOperations } from \"../machine/volumes\";";
+    for h in &hand {
+        imports += &format!(
+            "\nimport {{ {} }} from \"../machine/{}\";",
+            h.factory, h.module
+        );
     }
     if uses.size {
         imports += &format!("\nimport {{ parseSize }} from \"./{own}_size\";");
@@ -981,7 +1015,10 @@ pub fn client(
         call_gate: calls.iter().any(|c| c.gated),
         call_groups: groups,
         calls: plain,
-        hand: ops.iter().any(|o| o.hand),
+        hand: hand
+            .iter()
+            .map(|h| format!("...{}({}),", h.factory, h.args))
+            .collect(),
         ops,
     }))
 }

@@ -16,12 +16,13 @@ import { toExecResult } from "./exec_wire";
 import { toFileWriteResult } from "./files_wire";
 import { toImage, toImageDetail, toPruneReport, toRemoveReport } from "./image_wire";
 import { toMachineReply } from "./machine_wire";
-import { toRestoreReport, toSnapshot } from "./snapshot_wire";
+import { toRestoreReport } from "./snapshot_wire";
 import { toSystemDisk } from "./system_disk_wire";
 import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, replayed, resourceExhausted } from "../machine/errors";
 import type { Transport } from "../machine/transport";
 import type { MachineBuilder } from "./machines_builder";
 import { volumeOperations } from "../machine/volumes";
+import { snapshotOperations } from "../machine/snapshots";
 import { parseSize } from "./machines_size";
 import type { NetworkPlan } from "./network_plan";
 import { networkPlan } from "./network_planner";
@@ -386,40 +387,6 @@ export function machineOperations(
       await gate("fork", "liveDiskCapture");
       return replayed("fork", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(MachinesService.method.forkMachine, request, t.signal, 400000))));
     },
-    /**
-     * Saves a running machine's disk and memory at one paused instant under a host-scoped name
-     * and keeps the machine running. Snapshots live for the host session, not beyond it.
-     */
-    async snapshot(source: Machine | string, name: string, options: SnapshotOptions = {}): Promise<Snapshot> {
-      const sourceValue = sourceId("source", source);
-      const nameValue = text("name", name);
-      const request = { requestId: randomUUID(), source: sourceValue, name: nameValue, timeoutMs: bounded("timeoutMs", options.timeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer") };
-      await gate("snapshot", "memoryCheckpoint");
-      return replayed("snapshot", async () => toSnapshot(await (await t.machines()).call(MachinesService.method.createSnapshot, request, t.signal, Math.max(300000, request.timeoutMs + 30000))));
-    },
-    /** Resolves a snapshot by name, optionally pinned to the id it was issued for. */
-    async openSnapshot(snapshot: Snapshot | string): Promise<Snapshot> {
-      const snapshotValue = reference("name", "snapshot", snapshot, undefined);
-      const request = { name: snapshotValue.name, id: snapshotValue.id };
-      return mapped("openSnapshot", async () => toSnapshot(await (await t.machines()).call(MachinesService.method.getSnapshot, request, t.signal, 5000)));
-    },
-    /** Deletes the snapshot. Machines already restored from it keep running. */
-    async removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot> {
-      const snapshotValue = reference("snapshot", "snapshot", snapshot, undefined);
-      const request = { name: snapshotValue.name, id: snapshotValue.id };
-      return mapped("removeSnapshot", async () => toSnapshot(await (await t.machines()).call(MachinesService.method.deleteSnapshot, request, t.signal, 5000)));
-    },
-    /** Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot. */
-    async restore(snapshot: Snapshot | string, options: RestoreOptions = {}): Promise<Machine> {
-      const snapshotValue = reference("snapshot", "snapshot", snapshot, undefined);
-      const request = { requestId: randomUUID(), snapshot: snapshotValue.name, name: optionalText("name", options.name, undefined, "must be a non-empty string"), startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer"), snapshotId: snapshotValue.id };
-      await gate("restore", "memoryCheckpoint");
-      return replayed("restore", async () => {
-  const reply = await (await t.machines()).call(MachinesService.method.restoreSnapshot, request, t.signal, Math.max(360000, request.startTimeoutMs + 30000));
-  if (!reply.machine) throw new Error("Invalid Nestlet restore result");
-  return hooks.adopt(toMachineReply(reply.machine), toRestoreReport(reply));
-});
-    },
     /** Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection. */
     async loadImage(path: string, options: LoadImageOptions = {}): Promise<Image> {
       const tag = options.tag === undefined ? '' : text('tag', options.tag);
@@ -529,6 +496,7 @@ export function machineOperations(
       return mapped("commitMachine", async () => toImage(await (await t.machines()).call(MachinesService.method.publishMachineImage, request, signal, 600000)));
     },
     ...volumeOperations(t, gate),
+    ...snapshotOperations(t, gate, hooks),
   };
 }
 
