@@ -20,9 +20,6 @@ import type { Transport } from './transport';
 const highWater = 1 << 20;
 /** The host's limit of one input message. */
 const maxStdin = 1 << 20;
-const maxString = 16384;
-const maxArgs = 1024;
-const maxUser = 256;
 const maxSize = 65535;
 const unavailable = 14;
 
@@ -81,46 +78,13 @@ class Output implements AsyncIterable<Uint8Array> {
   }
 }
 
-const clean = (value: unknown, limit: number): value is string =>
-  typeof value === 'string' && value.length <= limit && !value.includes('\0');
-
-function checkArgv(argv: readonly string[]): void {
-  const shape = Array.isArray(argv) && argv.length > 0 && argv.length <= maxArgs && !!argv[0];
-  if (!shape) {
-    throw new MachineConfigError('argv', 'must be 1 to 1024 strings, the first not empty');
-  }
-  if (!argv.every((arg) => clean(arg, maxString))) {
-    throw new MachineConfigError('argv', 'must hold strings without NUL');
-  }
-}
-
-function checkEnv(env: Readonly<Record<string, string>>): void {
-  for (const [key, value] of Object.entries(env)) {
-    if (!key || key.includes('=') || !clean(key, maxString) || !clean(value, maxString)) {
-      throw new MachineConfigError('env', 'needs keys without `=` and strings without NUL');
-    }
-  }
-}
-
+/** A resize the host refuses would end the process, so it is checked before it is sent. */
 function checkSize({ rows, cols }: TerminalSize): void {
   for (const value of [rows, cols]) {
     if (!Number.isInteger(value) || value < 1 || value > maxSize) {
       throw new MachineConfigError('terminal', 'rows and cols must be integers from 1 to 65535');
     }
   }
-}
-
-function checkOptions(argv: readonly string[], options: ProcessOptions): void {
-  checkArgv(argv);
-  checkEnv(options.env ?? {});
-  const { cwd, user, terminal } = options;
-  if (cwd !== undefined && !(clean(cwd, maxString) && (cwd === '' || cwd.startsWith('/')))) {
-    throw new MachineConfigError('cwd', 'must be an absolute path');
-  }
-  if (user !== undefined && !clean(user, maxUser)) {
-    throw new MachineConfigError('user', 'must be `name[:group]`');
-  }
-  if (terminal) checkSize(terminal);
 }
 
 const lost = () => new MachineError('run', unavailable);
@@ -213,7 +177,6 @@ export async function spawnProcess(
   argv: readonly string[],
   options: ProcessOptions = {},
 ): Promise<MachineProcess> {
-  checkOptions(argv, options);
   if (!(await target.negotiate()).machineProcess) {
     throw new MachineError('run', failedPrecondition, { kind: 'unsupported-capability' });
   }
