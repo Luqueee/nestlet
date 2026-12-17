@@ -380,3 +380,108 @@ async fn real_qemu_machine_client_loss_during_start() {
         empty(&host.runtime).await;
     }
 }
+
+/// Makes a directory impossible to empty until dropped; a failed test still lets the temporary
+/// directory be removed.
+struct Unremovable(PathBuf);
+
+impl Unremovable {
+    fn new(dir: &Path) -> Self {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+        Self(dir.to_owned())
+    }
+    fn release(&self) {
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+impl Drop for Unremovable {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+fn instance_dir(runtime: &Path) -> PathBuf {
+    let mut dirs: Vec<_> = fs::read_dir(runtime)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert_eq!(dirs.len(), 1, "expected one instance directory: {dirs:?}");
+    dirs.remove(0)
+}
+
+#[tokio::test]
+#[ignore = "requires real QEMU/KVM, pinned control fixture, static OCI helper, rebuilt static agent and static BusyBox shell"]
+async fn real_qemu_machine_cleanup_failure_is_retained_then_retried() {
+    let agent = PathBuf::from(
+        env::var_os("NESTLET_FOREGROUND_AGENT").expect("rebuilt static guest agent required"),
+    );
+    let shell = PathBuf::from(
+        env::var_os("NESTLET_CLI_SMOKE_SHELL").expect("static BusyBox shell required"),
+    );
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false, true);
+    fs::write(&host.gate, b"").unwrap();
+    let channel = timeout(WAIT, channel(root.path().join("host.sock")))
+        .await
+        .unwrap();
+
+    // A cleanup that cannot remove the machine's files is reported, keeps the machine, and
+    // succeeds once the obstacle is gone: by an explicit delete in the first round and by the
+    // host's own expiry of the unrenewed lease in the second.
+    for round in 0..2u8 {
+        let id = create(
+            &channel,
+            &format!("00000000-0000-4000-8000-0000000003{round:02}"),
+        )
+        .await;
+        start(
+            &channel,
+            &id,
+            &format!("00000000-0000-4000-8000-0000000004{round:02}"),
+            &["/workload", "serve"],
+        )
+        .await;
+        // The host makes the files inside an instance removable itself, so block the directory entry.
+        assert!(instance_dir(&host.runtime).is_dir());
+        let obstacle = Unremovable::new(&host.runtime);
+
+        let failed = delete(&channel, &id).await;
+        assert_eq!(
+            failed.state(),
+            wire::MachineState::CleanupFailed,
+            "{failed:?}"
+        );
+        assert!(!failed.cleanup_failure.is_empty(), "{failed:?}");
+        let kept = machine(&channel, &id).await;
+        assert_eq!(kept.state(), wire::MachineState::CleanupFailed);
+        assert!(
+            fs::read_dir(&host.runtime).unwrap().next().is_some(),
+            "resources were dropped although cleanup failed"
+        );
+
+        obstacle.release();
+        let done = if round == 0 {
+            delete(&channel, &id).await
+        } else {
+            timeout(WAIT, async {
+                loop {
+                    let status = machine(&channel, &id).await;
+                    if status.state() == wire::MachineState::Destroyed {
+                        return status;
+                    }
+                    sleep(POLL).await;
+                }
+            })
+            .await
+            .expect("the host did not retry the failed cleanup")
+        };
+        assert_eq!(done.state(), wire::MachineState::Destroyed, "{done:?}");
+        assert!(done.cleanup_failure.is_empty(), "{done:?}");
+        empty(&host.runtime).await;
+    }
+}
