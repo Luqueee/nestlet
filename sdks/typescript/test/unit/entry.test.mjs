@@ -200,7 +200,6 @@ await test('wrong kinds are rejected before any request', async () => {
 
 await test('an invalid plan fails before any start request and names the field', async () => {
   await withHost({}, async (host) => {
-    await assert.rejects(Machine.builder().start(), field('system'));
     await assert.rejects(Machine.start('base', { cpus: -1 }), field('cpus'));
     await assert.rejects(Machine.start('base', { memory: '2XB' }), field('memory'));
     await assert.rejects(Machine.start('base', { memory: 0 }), field('memory'));

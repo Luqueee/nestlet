@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { Network } from '../../../dist/index.js';
 import { Machine } from '../../../dist/entry.js';
 import { Fail, field, kind } from '../../support/machines-host.mjs';
 import { archive, hostId, imageHost, imageMachineHandlers } from '../../support/images-host.mjs';
@@ -87,30 +86,6 @@ await test('the entry point keeps a bare string a disk id and rejects wrong kind
     await assert.rejects(Machine.start(loose(byDisk)), field('system'));
     await assert.rejects(Machine.start(loose({ ...image, kind: 'volume' })), field('system'));
     assert.equal(host.requests.start.length, 1);
-  });
-});
-
-await test('both, or neither, of system and image is rejected before any request', async () => {
-  await withImage(async ({ host }) => {
-    const { machines } = host.client;
-    await assert.rejects(machines.builder().system('base').image('app:1').start(), field('image'));
-    await assert.rejects(machines.builder().image('app:1').system('base').start(), field('image'));
-    await assert.rejects(machines.builder().cpus(1).start(), field('system'));
-    assert.equal(host.requests.start.length, 0);
-  });
-});
-
-await test('network and mounts with an image are rejected before any request', async () => {
-  await withImage(async ({ host }) => {
-    const { machines } = host.client;
-    const plan = Network.bridge('br0').dhcp();
-    await assert.rejects(machines.builder().image('app:1').network(plan).start(), field('network'));
-    await assert.rejects(machines.builder().network(plan).image('app:1').start(), field('network'));
-    await assert.rejects(
-      machines.builder().image('app:1').mount('v', '/data').start(),
-      field('mounts'),
-    );
-    assert.equal(host.requests.start.length, 0);
   });
 });
 

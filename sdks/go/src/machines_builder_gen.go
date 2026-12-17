@@ -140,19 +140,6 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
-	if b.system != "" && b.image != nil {
-		return nil, &ConfigError{Field: "image", Problem: "cannot be combined with system"}
-	}
-	if b.image != nil {
-		if b.network != nil && b.network.Mode != "nat" {
-			return nil, &ConfigError{Field: "network", Problem: "is unsupported for image machines"}
-		}
-		if len(b.mounts) > 0 {
-			return nil, &ConfigError{Field: "mounts", Problem: "are unsupported for image machines"}
-		}
-	} else if b.system == "" {
-		return nil, &ConfigError{Field: "system", Problem: "or image is required"}
-	}
 	network, nat := attachment(b.network)
 	mounts := make([]*wire.Mount, 0, len(b.mounts))
 	for _, mount := range b.mounts {
@@ -169,11 +156,11 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		NetworkTimeoutMs: b.networkTimeoutMs,
 		GuestTcpPort:     b.forward,
 	}
+	req.DiskId = b.system
 	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, ""); err != nil {
 		return nil, err
 	}
 	if b.image == nil {
-		req.DiskId = b.system
 		return b.send(ctx, req)
 	}
 	imageHost, imageReference, err := imageParts("image", b.image)

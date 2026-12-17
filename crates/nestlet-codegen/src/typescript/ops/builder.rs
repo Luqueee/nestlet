@@ -235,50 +235,14 @@ pub(super) fn build(
             ));
         }
     }
-    // Rules between fields.
-    let one_of = list(&rules, "one_of");
+    // The host validates which sources and networks a machine may combine; the builder only
+    // sends what was set.
     let excluded_by = text(&rules, "excluded_by");
-    let excludes = list(&rules, "excludes");
-    let label = text(&rules, "excludes_label");
-    let allowed_modes = list(&rules, "allows_mode");
     let key = |f: &str| setter_of(f);
-    let (first, second) = match one_of.as_slice() {
-        [a, b] => (key(a)?, key(b)?),
-        _ => return Err(format!("{}: one_of needs two fields", request.full_name())),
-    };
-    let mut checks = vec![format!(
-        "if (spec.{first} !== undefined && spec.{second} !== undefined) throw new MachineConfigError({second:?}, 'cannot be combined with {first}');"
-    )];
-    let mut excluded = Vec::new();
-    for f in &excludes {
-        let field = request
-            .get_field_by_name(f)
-            .ok_or("unknown excluded field")?;
-        let is_plan = setters
-            .iter()
-            .any(|s| s.field.name() == *f && s.kind == "plan");
-        let (cond, verb) = if field.is_list() {
-            (format!("spec.{}.length", setter_of(f)?), "are")
-        } else if is_plan && !allowed_modes.is_empty() {
-            let stem = setter_of(f)?;
-            let modes: Vec<String> = allowed_modes
-                .iter()
-                .map(|mode| format!("spec.{stem}.mode !== {mode:?}"))
-                .collect();
-            (format!("spec.{stem} && {}", modes.join(" && ")), "is")
-        } else {
-            (format!("spec.{}", setter_of(f)?), "is")
-        };
-        excluded.push(format!(
-            "if ({cond}) throw new MachineConfigError({:?}, '{verb} unsupported for {label}');",
-            field.json_name()
-        ));
+    if list(&rules, "one_of").len() != 2 {
+        return Err(format!("{}: one_of needs two fields", request.full_name()));
     }
     let chosen = key(&excluded_by)?;
-    checks.push(format!(
-        "if (spec.{chosen} !== undefined) {{\n        {}\n      }} else if (spec.{first} === undefined) throw new MachineConfigError({first:?}, 'or {second} is required');",
-        excluded.join("\n        ")
-    ));
     // The request.
     let mut entries = Vec::new();
     for f in request.fields() {
@@ -332,8 +296,7 @@ pub(super) fn build(
     let start_requires = camel(&text(o, "requires"));
     uses.host_check = true;
     let start = format!(
-        "async start() {{\n      {checks}\n      const request = {{ {entries} }};\n      await gate(\"start\", {start_requires:?});\n      if (spec.{chosen} === undefined) return send({{ ...request, {boot_disk} }});\n      const target = imageTarget({chosen:?}, spec.{chosen});\n      await gate(\"start\", {image_requires:?});\n      return send({{ ...request, {image_field}: target }});\n    }},",
-        checks = checks.join("\n      "),
+        "async start() {{\n      const request = {{ {entries}, {boot_disk} }};\n      await gate(\"start\", {start_requires:?});\n      if (spec.{chosen} === undefined) return send(request);\n      const target = imageTarget({chosen:?}, spec.{chosen});\n      await gate(\"start\", {image_requires:?});\n      return send({{ ...request, {image_field}: target }});\n    }},",
         entries = entries.join(", ")
     );
     let deadline_ms = deadline(o);

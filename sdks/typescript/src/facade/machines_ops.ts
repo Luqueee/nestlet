@@ -365,14 +365,9 @@ export function machineOperations(
       return next({ forward: integer("forward", forward, 0, 4294967295, "must be a 32-bit unsigned integer") });
     }, 
     async start() {
-      if (spec.system !== undefined && spec.image !== undefined) throw new MachineConfigError("image", 'cannot be combined with system');
-      if (spec.image !== undefined) {
-        if (spec.network && spec.network.mode !== "nat") throw new MachineConfigError("network", 'is unsupported for image machines');
-        if (spec.mounts.length) throw new MachineConfigError("mounts", 'are unsupported for image machines');
-      } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
-      const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus, memoryMib: spec.memoryMiB, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0, guestTcpPort: spec.forward ?? 0 };
+      const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus, memoryMib: spec.memoryMiB, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0, guestTcpPort: spec.forward ?? 0, diskId: spec.system };
       await gate("start", "systemDisks");
-      if (spec.image === undefined) return send({ ...request, diskId: spec.system });
+      if (spec.image === undefined) return send(request);
       const target = imageTarget("image", spec.image);
       await gate("start", "images");
       return send({ ...request, image: target });

@@ -227,14 +227,9 @@ export function machineOperations(
       return next({ settleMs: integer("settleMs", settleMs, 1, 600, "must be a positive integer of at most 600") });
     }, 
     async start() {
-      if (spec.system !== undefined && spec.image !== undefined) throw new MachineConfigError("image", 'cannot be combined with system');
-      if (spec.image !== undefined) {
-        if (spec.network) throw new MachineConfigError("link", 'is unsupported for image rigs');
-        if (spec.slots.length) throw new MachineConfigError("slots", 'are unsupported for image rigs');
-      } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
-      const request = { requestId: randomUUID(), label: nameValue, cores: spec.cores ?? 2, memoryMib: spec.memoryMiB ?? 256, ...attachment(spec.network), slots: spec.slots, settleMs: spec.settleMs ?? 0 };
+      const request = { requestId: randomUUID(), label: nameValue, cores: spec.cores ?? 2, memoryMib: spec.memoryMiB ?? 256, ...attachment(spec.network), slots: spec.slots, settleMs: spec.settleMs ?? 0, system: spec.system };
       await gate("start", "systems");
-      if (spec.image === undefined) return send({ ...request, system: spec.system });
+      if (spec.image === undefined) return send(request);
       const target = imageTarget("image", spec.image);
       await gate("start", "images");
       return send({ ...request, pic: target });
