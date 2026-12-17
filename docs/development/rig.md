@@ -44,7 +44,7 @@ A node runs `min(CPUS / 2, MEMORY_MB / 1536)` units at once. The numbers are a b
 
 ## Results
 
-`run` prints failed scenarios with the tail of the runner's output, then a line per SDK and the units per node and wall time, and writes `<report-dir>/<sdk>.json` in the format the runners write, plus `node` and `retried` on each outcome and an `incomplete` list. `<report-dir>/prepared-guests.json` records the prepared-lab identity for each node.
+`run` prints failed scenarios with the tail of the runner's output, then a line per SDK and the units per node and wall time, and writes `<report-dir>/<sdk>.json` in the format the runners write, plus `node` and `retried` on each outcome and an `incomplete` list. `<report-dir>/prepared-guests.json` records the prepared-lab identity for each node. For each failed scenario, `<report-dir>/logs/<sdk>-<scenario>.log` keeps the last 16 KiB of the runner's output; with the TypeScript runner that includes the host's stderr, where the host writes the text of every internal failure.
 
 | Exit | Meaning |
 | --- | --- |

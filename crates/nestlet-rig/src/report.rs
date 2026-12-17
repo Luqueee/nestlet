@@ -114,6 +114,16 @@ pub fn write(summary: &Summary, dir: &Path) -> io::Result<()> {
             serde_json::to_vec_pretty(&report)?,
         )?;
     }
+    for record in &summary.records {
+        if let Some(log) = &record.log {
+            let logs = dir.join("logs");
+            std::fs::create_dir_all(&logs)?;
+            std::fs::write(
+                logs.join(format!("{}-{}.log", sdk_name(record.sdk), record.scenario)),
+                log,
+            )?;
+        }
+    }
     Ok(())
 }
 
@@ -217,6 +227,34 @@ mod tests {
         iso(UNIX_EPOCH + Duration::new(secs, millis * 1_000_000))
     }
 
+    #[test]
+    fn a_failed_scenario_keeps_its_log_beside_the_report() {
+        use crate::config::Runner;
+        use crate::coordinator::{Record, Summary};
+        let dir = std::env::temp_dir().join(format!("nestlet-rig-report-{}", std::process::id()));
+        let record = |scenario: &str, log: Option<&str>| Record {
+            sdk: Runner::Ts,
+            scenario: scenario.into(),
+            node: "local".into(),
+            retried: false,
+            outcome: serde_json::json!({"id": scenario, "status": "failed"}),
+            started_at: None,
+            log: log.map(str::to_owned),
+        };
+        let summary = Summary {
+            records: vec![
+                record("a.fails", Some("host: internal: boom\n")),
+                record("b.quiet", None),
+            ],
+            ..Summary::default()
+        };
+        super::write(&summary, &dir).unwrap();
+        let kept = std::fs::read_to_string(dir.join("logs/ts-a.fails.log"));
+        let quiet = dir.join("logs/ts-b.quiet.log").exists();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(kept.unwrap(), "host: internal: boom\n");
+        assert!(!quiet);
+    }
     #[test]
     fn dates_are_formatted_like_to_iso_string() {
         assert_eq!(at(0, 0), "1970-01-01T00:00:00.000Z");

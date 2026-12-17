@@ -47,6 +47,10 @@ fn encode(
     message: String,
     metadata: std::collections::HashMap<String, String>,
 ) -> Status {
+    // SDKs hide the text of an internal failure, so the host's stderr is the only place it is kept.
+    if code == Code::Internal {
+        eprintln!("nestlet-host: internal: {message}");
+    }
     let info = rpc::ErrorInfo {
         reason,
         domain: DOMAIN.to_owned(),
