@@ -5,7 +5,7 @@ One folder per language: `sdks/<language>/`. Every SDK is generated from the API
 | SDK | Folder | Generated facade | Wire bindings |
 |---|---|---|---|
 | TypeScript | [`typescript`](typescript) | `src/facade` | Generated during build |
-| Go | [`go`](go) | `src/*_gen.go` | `go/wire`, committed for `go get` |
+| Go | [`go`](go) | `src/*_gen.go`, `src/model/*_gen.go` | `go/wire`, committed for `go get` |
 
 The SDKs also contain a hand-written runtime and conformance runner. Go wire bindings come from `protoc-gen-go` and `protoc-gen-go-grpc`; TypeScript's protobuf-es output is git-ignored.
 

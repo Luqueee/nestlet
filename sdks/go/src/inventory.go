@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Luqueee/nestlet/sdks/go/src/plan"
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
@@ -86,13 +87,13 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 	}
 	var planValue *NetworkPlan
 	if options.Network != nil {
-		checked, err := options.Network.checked()
+		checked, err := checkedPlan(*options.Network)
 		if err != nil {
 			return nil, err
 		}
 		planValue = &checked
 	}
-	network, nat := attachment(planValue)
+	network, nat := plan.Attachment(planValue)
 	req := &wire.ForkMachineRequest{
 		RequestId: newRequestID(),
 		Source:    sourceID,

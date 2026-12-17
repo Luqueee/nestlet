@@ -64,7 +64,7 @@ func (m *Machine) Snapshot(ctx context.Context, name string, options *SnapshotOp
 func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snapshot, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {
-		snapshotName, snapshotID = snapshot.snapshotTarget()
+		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
 	if err := checkReference("name", "Snapshot", snapshotName, ""); err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snaps
 func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snapshot, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {
-		snapshotName, snapshotID = snapshot.snapshotTarget()
+		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
 	if err := checkReference("snapshot", "Snapshot", snapshotName, ""); err != nil {
 		return nil, err
@@ -108,7 +108,7 @@ func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Sna
 func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *RestoreOptions) (*Machine, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {
-		snapshotName, snapshotID = snapshot.snapshotTarget()
+		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
 	if err := checkReference("snapshot", "Snapshot", snapshotName, ""); err != nil {
 		return nil, err

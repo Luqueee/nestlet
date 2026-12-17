@@ -19,6 +19,10 @@ The parameter is a comma-separated list:
 - `wire=<where>`: where the language's own wire bindings are (TypeScript: a directory relative
   to the output file; Go: the import path of the package).
 - `package=<name>`: the package name of the output (Go; default `nestlet`).
+- `model=<import path>`: Go; the models of `nestlet.machines.v1` are written to that subpackage
+  (`model/<name>_gen.go`, package `model`) and `models_alias_gen.go` in the output package aliases
+  them, with the helpers the client calls (`imageFromWire`, `imageTarget`). Other files keep the
+  flat layout.
 
 Files written per input `<name>.proto`:
 
