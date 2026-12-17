@@ -94,7 +94,11 @@ impl Language for TypeScript {
                         format!("{stem}.ts"),
                         template("models.ts.j2")?.render(&models).map_err(fail)?,
                     ));
-                    if let Some(builder) = &models.builder_file {
+                    if let Some(builder) = models
+                        .builder_file
+                        .as_ref()
+                        .filter(|_| !ops::is_hand_client(&file))
+                    {
                         outputs.push((format!("{stem}_builder.ts"), builder.clone()));
                     }
                     if !models.models.is_empty() || !models.enums.is_empty() {
@@ -105,7 +109,7 @@ impl Language for TypeScript {
                     }
                 }
             }
-            if params.client {
+            if params.client && !ops::is_hand_client(&file) {
                 let wire_module = format!("{}/{base}_pb", params.wire);
                 if let Some(client) = ops::client(pool, &file, &wire_module)? {
                     outputs.push((format!("{stem}_api.ts"), client.api_file.clone()));

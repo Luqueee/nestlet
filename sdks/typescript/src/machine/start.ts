@@ -3,7 +3,7 @@ import type { HostCapabilities } from '../facade/capabilities';
 import type { Image } from '../facade/image';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
-import type { MachineBuilder } from '../facade/machines_builder';
+import type { MachineBuilder } from './builder';
 import { attachment, networkPlan } from './network';
 import type { NetworkPlan } from './plans';
 import type { RestoreReport } from '../facade/snapshot';

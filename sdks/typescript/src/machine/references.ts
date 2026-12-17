@@ -1,5 +1,5 @@
 import type { ByteSize } from '../facade/machines';
-import { parseSize } from '../facade/machines_size';
+import { parseSize } from './size';
 import type { Machine } from '../model/core';
 import { InvalidReferenceError, MachineConfigError } from './errors';
 

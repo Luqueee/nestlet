@@ -1,5 +1,5 @@
-import type { MachineClientOps } from '../facade/machines_api';
-import type { MachineBuilder } from '../facade/machines_builder';
+import type { MachineClientOps } from '../machine/api';
+import type { MachineBuilder } from '../machine/builder';
 import type { BuildClient } from './build';
 import type { Machine, MachineObserver, WorkspaceLease, WorkspaceOptions } from './core';
 import type { CreateMachineOptions } from './workload';
