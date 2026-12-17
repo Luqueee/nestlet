@@ -171,10 +171,19 @@ function stepProblems(scenario, api) {
   return problems;
 }
 
+/** `setup.system.faults` and the fixture `fault_host` go together, on a real host only. @param {any} scenario @returns {string[]} */
+function faultProblems(scenario) {
+  const faults = Boolean(scenario.setup?.system?.faults);
+  const fixture = Boolean(scenario.fixtures?.includes('fault_host'));
+  return faults === fixture
+    ? []
+    : [`${scenario.id}: setup.system.faults needs the fixture fault_host and the reverse`];
+}
+
 /** @param {any} scenario @param {ReturnType<typeof apiVocabulary>} api @param {Set<string>} specs */
 function scenarioProblems(scenario, api, specs) {
   const { capability, requirement, scenario: title } = scenario.verifies;
-  const problems = stepProblems(scenario, api);
+  const problems = [...stepProblems(scenario, api), ...faultProblems(scenario)];
   if (!specs.has(`${capability}/${requirement}/${title}`))
     problems.push(
       `${scenario.id}: no "#### Scenario: ${title}" under "### Requirement: ${requirement}" of ${capability}`,

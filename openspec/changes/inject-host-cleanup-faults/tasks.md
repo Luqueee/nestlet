@@ -21,14 +21,14 @@
 
 ## 4. Conformance
 
-- [ ] 4.1 Add the fixture `fault_host` and the `setup.system.faults` object to `scenario.schema.json`, the README vocabulary and the checker (`npm run check:conformance`).
-- [ ] 4.2 Add `faults.*` scenarios (`host: ["real"]`, fixtures `system_disk` and `fault_host`, `max_machines: 1`): terminate ignored then destroy retried, terminate delayed, unconfirmed guest stop then destroy, cleanup step failure retained then retried by destroy and by lease expiry, and capacity counted while retained. One scenario holds a faulty and a healthy machine on one host (`machine_name`). Each `verifies` points at a scenario of `host-fault-injection`.
-- [ ] 4.3 TypeScript real runner: provide `fault_host` from `NESTLET_FAULT_HOST_BIN` and launch that binary for scenarios that declare it. Go real runner: the same. Both skip naming the fixture when unset.
+- [x] 4.1 Add the fixture `fault_host` and the `setup.system.faults` object to `scenario.schema.json`, the README vocabulary and the checker (`npm run check:conformance`). _Evidence: schema, README "Faults", checker pairing faults/fixture; `npm run check:conformance` passes._
+- [x] 4.2 Add `faults.*` scenarios (`host: ["real"]`, fixtures `system_disk` and `fault_host`, `max_machines: 1`): terminate ignored then destroy retried, terminate delayed, unconfirmed guest stop then destroy, cleanup step failure retained then retried by destroy and by lease expiry, and capacity counted while retained. One scenario holds a faulty and a healthy machine on one host (`machine_name`). Each `verifies` points at a scenario of `host-fault-injection`. _Evidence: 10 scenarios in api/conformance/scenarios/faults.json (real only); `cleanupFailure` text is not exposed by either SDK's machine reply, so they assert state `cleanup-failed`; not yet run against a fault host._
+- [x] 4.3 TypeScript real runner: provide `fault_host` from `NESTLET_FAULT_HOST_BIN` and launch that binary for scenarios that declare it. Go real runner: the same. Both skip naming the fixture when unset. _Evidence: TS `hosts.mjs`/`run.mjs` and Go `real.go`/`main.go`: fault host from NESTLET_FAULT_HOST_BIN, skipped naming `fault_host` otherwise (checked on fake and real without the variable in both runners)._
 - [ ] 4.4 Confirm both SDKs report identical outcomes, states and `cleanupFailure` presence for every `faults.*` scenario.
 
 ## 5. Rig and verification
 
-- [ ] 5.1 `nestlet-rig`: build the host with `--features fault-injection` as a second binary, sync the fault binary to every node including the SSH VM, export `NESTLET_FAULT_HOST_BIN` to the runners there, keep `NESTLET_HOST_BIN` the default build, and add a check that the default build refuses a config with `faults`.
+- [x] 5.1 `nestlet-rig`: build the host with `--features fault-injection` as a second binary, sync the fault binary to every node including the SSH VM, export `NESTLET_FAULT_HOST_BIN` to the runners there, keep `NESTLET_HOST_BIN` the default build, and add a check that the default build refuses a config with `faults`. _Evidence: `fault_host.rs`, cli/sync/agent/doctor: second build in `target/fault-injection`, synced as `nestlet-host-fault`, digest-checked, exported to runners, default-refuses check; `cargo clippy`/`cargo test -p nestlet-rig` pass; rig not run._
 - [ ] 5.2 Run the real Rust tests with the feature, then the rig with the fault scenarios on every node (local and SSH VM); record per-scenario results and anything skipped.
 - [x] 5.3 Document in the host README how to build and run the fault host, that it is test-only, and the `faults` schema. _Evidence: section "Host fault injection" in `docs/runtime/README.md`._
 

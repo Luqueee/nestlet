@@ -73,7 +73,8 @@
           "items": {
             "enum": [
               "system_disk",
-              "oci_archive"
+              "oci_archive",
+              "fault_host"
             ]
           }
         },
@@ -138,6 +139,98 @@
             "nat": {
               "description": "Whether the host offers user-mode NAT (and with it loopback forwards); a fresh host offers it unless the scenario says false.",
               "type": "boolean"
+            },
+            "faults": {
+              "description": "Test-only faults of a host built with `fault-injection`; requires the fixture `fault_host`, which the runner provides from NESTLET_FAULT_HOST_BIN.",
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "shutdown_timeout_ms": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "qemu_terminate": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "mode"
+                  ],
+                  "properties": {
+                    "mode": {
+                      "enum": [
+                        "ignore",
+                        "delay"
+                      ]
+                    },
+                    "delay_ms": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "times": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "machine_name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "guest_stop": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "mode"
+                  ],
+                  "properties": {
+                    "mode": {
+                      "const": "unconfirmed"
+                    },
+                    "times": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "machine_name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "cleanup": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "step",
+                    "mode"
+                  ],
+                  "properties": {
+                    "step": {
+                      "enum": [
+                        "processes",
+                        "instance_stop"
+                      ]
+                    },
+                    "mode": {
+                      "enum": [
+                        "fail",
+                        "delay"
+                      ]
+                    },
+                    "delay_ms": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "times": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "machine_name": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
             }
           }
         }

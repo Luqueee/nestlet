@@ -10,11 +10,11 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createNestletClient } from '../../dist/index.js';
 import { conformanceDir } from '../../scripts/check-conformance.mjs';
-import { hostBinary, startFake, startReal } from './hosts.mjs';
+import { faultHostBinary, hostBinary, startFake, startReal } from './hosts.mjs';
 import { runSteps } from './steps.mjs';
 import { summary } from './report.mjs';
 
-/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, number | boolean> }, steps: any[] }} Scenario */
+/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, any> }, steps: any[] }} Scenario */
 /** @typedef {{ id: string, title: string, verifies: object, host: string, status: 'passed' | 'failed' | 'skipped', cause?: string, reason?: string, notes: string[], durationMs: number }} Outcome */
 
 /** @returns {Scenario[]} */
@@ -32,7 +32,7 @@ function reports(capabilities, name) {
   return Array.isArray(value) ? value.length > 0 : Boolean(value);
 }
 
-/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, number | boolean>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
+/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, any>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
 async function execute(scenario, kind, start) {
   const host = await start(scenario.setup?.system);
   const scratch = mkdtempSync(join(tmpdir(), 'nc-scratch-'));
@@ -81,7 +81,13 @@ async function outcomeOf(scenario, kind, start) {
   const began = performance.now();
   /** @type {Partial<Outcome>} */
   let result;
-  if (!scenario.host.includes(kind))
+  if (scenario.fixtures?.includes('fault_host') && !(kind === 'real' && faultHostBinary()))
+    result = {
+      status: 'skipped',
+      cause: 'fixture',
+      reason: `the ${kind} host provides no fault_host (set NESTLET_FAULT_HOST_BIN)`,
+    };
+  else if (!scenario.host.includes(kind))
     result = {
       status: 'skipped',
       cause: 'host kind',

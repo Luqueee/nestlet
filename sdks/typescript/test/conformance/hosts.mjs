@@ -20,6 +20,11 @@ import { hostConfig } from '../support/real-support.mjs';
 const MiB = 1024 * 1024;
 const extract = promisify(execFile);
 
+/** The host built with `--features fault-injection`, when NESTLET_FAULT_HOST_BIN names it; only a scenario with `setup.system.faults` runs it (`outcomeOf` skips one when unset). @returns {string | undefined} */
+export function faultHostBinary() {
+  return process.env.NESTLET_FAULT_HOST_BIN || undefined;
+}
+
 /** The built host: NESTLET_HOST_BIN, or the debug build of this repository. @returns {string} */
 export function hostBinary() {
   const bin =
@@ -32,7 +37,7 @@ export function hostBinary() {
   return bin;
 }
 
-/** @param {string} bin @param {Record<string, number | boolean>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
+/** @param {string} bin @param {Record<string, any>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
 export async function startFake(bin, limits = {}) {
   const host = await startFakeHost(bin, 'exit 1', {
     bridges: ['br0'],
@@ -93,7 +98,7 @@ async function listening(child, socket) {
 
 /**
  * A real host: Docker Hub as the one registry, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
- * @param {Record<string, number | boolean>} [limits] the scenario's `setup.system`
+ * @param {Record<string, any>} [limits] the scenario's `setup.system`
  * @returns {Promise<RunningHost>}
  */
 export async function startReal(limits = {}) {
@@ -120,7 +125,8 @@ export async function startReal(limits = {}) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
-  const child = spawn(lab.hostBin, [join(dir, 'host.json')], { stdio: 'inherit', detached: true });
+  const hostBin = (limits.faults && faultHostBinary()) || lab.hostBin;
+  const child = spawn(hostBin, [join(dir, 'host.json')], { stdio: 'inherit', detached: true });
   try {
     await listening(child, socket);
   } catch (error) {
@@ -130,7 +136,11 @@ export async function startReal(limits = {}) {
   }
   return {
     socket,
-    fixtures: { system_disk: lab.systemDiskId, oci_archive: process.env.NESTLET_OCI_ARCHIVE },
+    fixtures: {
+      system_disk: lab.systemDiskId,
+      oci_archive: process.env.NESTLET_OCI_ARCHIVE,
+      fault_host: faultHostBinary(),
+    },
     async stop() {
       if (child.pid && child.exitCode === null) {
         process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits

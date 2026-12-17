@@ -66,6 +66,7 @@ fn agent_config(
     ts_dir: Option<&Path>,
     go_binary: &Path,
     host: &Path,
+    fault_host: Option<&Path>,
 ) -> AgentConfig {
     let mut commands = HashMap::new();
     commands.insert(
@@ -89,13 +90,14 @@ fn agent_config(
         commands,
         env_file: Some(node.env_file.clone().into()),
         host_binary: Some(host.to_path_buf()),
+        fault_host_binary: fault_host.map(Path::to_path_buf),
         sandbox: true,
         scratch: Path::new(&node.workdir).join("agent"),
         binaries: Default::default(),
     }
 }
 
-fn build(what: &str, command: &mut std::process::Command) -> Result<(), String> {
+pub(crate) fn build(what: &str, command: &mut std::process::Command) -> Result<(), String> {
     match command.status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!("{what} failed ({status})")),
@@ -191,6 +193,14 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     // Guest preparation uses the Go machine API even when only TypeScript scenarios are selected.
     build_go(&repo, &go_binary)?;
     let host = snapshot_host(ensure_host(&repo)?, &bin)?;
+    let fault_host = if crate::fault_host::needed(&ids, &options.only) {
+        Some(crate::fault_host::snapshot(
+            crate::fault_host::ensure(&repo)?,
+            &bin,
+        )?)
+    } else {
+        None
+    };
     let binaries = crate::guest_build::build(
         &repo,
         &state.join("guest-build"),
@@ -220,6 +230,12 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     }
     let first_local = selected.iter().find(|n| n.ssh.is_none());
     let local_lab = first_local.map(|n| PathBuf::from(&n.env_file));
+    if fault_host.is_some()
+        && let Some(env) = &local_lab
+    {
+        eprintln!("checking that the default nestlet-host refuses system.faults");
+        crate::fault_host::check_default_refuses(&host, &crate::sync::lab_variables(env)?)?;
+    }
     let local_identity = first_local.and_then(|n| fixture_ids.get(&n.name)).cloned();
     let mut remote_caches = Vec::new();
     let expected = if selected.iter().any(|n| n.ssh.is_some()) {
@@ -228,6 +244,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
         let sources = crate::sync::Sources {
             rig: std::env::current_exe().map_err(|e| e.to_string())?,
             host: host.clone(),
+            fault_host: fault_host.clone(),
             go_runner: go_binary.clone(),
             scenarios: repo.join("api/conformance"),
         };
@@ -271,7 +288,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
                 fixture_ids.insert(node.name.clone(), id);
             }
         }
-        let digests = local_digests(&host, &go_binary)?;
+        let digests = local_digests(&host, fault_host.as_deref(), &go_binary)?;
         for node in selected.iter().filter(|n| n.ssh.is_some()) {
             validate_remote(node, &digests, options.timeout_s)?;
         }
@@ -299,6 +316,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
                 ts_dir.as_deref(),
                 &go_binary,
                 &host,
+                fault_host.as_deref(),
             ))
             .map_err(|e| e.to_string())?;
             links.push(NodeLink {
@@ -451,6 +469,7 @@ pub fn agent(args: &[String]) -> Result<(), String> {
         commands,
         env_file: Some(env_file),
         host_binary: None,
+        fault_host_binary: Some(workdir.join("bin/nestlet-host-fault")).filter(|p| p.exists()),
         sandbox: true,
         scratch: workdir.join("agent"),
         binaries: crate::digest::directory(&workdir.join("bin")),
@@ -620,6 +639,7 @@ fn snapshot_host(host: PathBuf, dir: &Path) -> Result<PathBuf, String> {
 
 fn local_digests(
     host: &Path,
+    fault_host: Option<&Path>,
     go_binary: &Path,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
     let mut digests = std::collections::BTreeMap::new();
@@ -628,7 +648,10 @@ fn local_digests(
         ("nestlet-rig", exe),
         ("nestlet-host", host.to_path_buf()),
         ("nestlet-conformance-go", go_binary.to_path_buf()),
-    ] {
+    ]
+    .into_iter()
+    .chain(fault_host.map(|path| ("nestlet-host-fault", path.to_path_buf())))
+    {
         digests.insert(
             name.to_owned(),
             crate::digest::file(&path).map_err(|e| format!("{}: {e}", path.display()))?,
@@ -637,12 +660,17 @@ fn local_digests(
     Ok(digests)
 }
 
-/// `nestlet-rig sync [--node NAMES] [--lab ENV_FILE]`: installs the binaries, the scenarios and,
-/// with `--lab`, the lab pieces that file points at, on the selected SSH nodes.
+/// `nestlet-rig sync [--node NAMES] [--lab ENV_FILE] [--faults]`: installs the binaries, the scenarios
+/// and, with `--lab`, the lab pieces that file points at, on the selected SSH nodes; `--faults` also
+/// installs the fault-injection host.
 pub fn sync(args: &[String], nodes: &[Node]) -> Result<(), String> {
-    let (mut names, mut lab) = (None, None);
+    let (mut names, mut lab, mut faults) = (None, None, false);
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
+        if flag == "--faults" {
+            faults = true;
+            continue;
+        }
         let value = iter.next().ok_or_else(|| format!("{flag} needs a value"))?;
         match flag.as_str() {
             "--node" => names = Some(value.split(',').map(str::to_owned).collect::<Vec<_>>()),
@@ -662,6 +690,14 @@ pub fn sync(args: &[String], nodes: &[Node]) -> Result<(), String> {
     let sources = crate::sync::Sources {
         rig: std::env::current_exe().map_err(|e| e.to_string())?,
         host: snapshot_host(ensure_host(&repo)?, &bin)?,
+        fault_host: if faults {
+            Some(crate::fault_host::snapshot(
+                crate::fault_host::ensure(&repo)?,
+                &bin,
+            )?)
+        } else {
+            None
+        },
         go_runner: go_binary,
         scenarios: repo.join("api/conformance"),
     };

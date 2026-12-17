@@ -64,3 +64,19 @@ fn missing_facts_fail_instead_of_passing() {
             >= 9
     );
 }
+
+#[test]
+fn a_synced_fault_host_must_resolve_its_libraries_and_its_absence_is_fine() {
+    let mut remote = node();
+    remote.ssh = Some("lab".into());
+    let mut pairs = GOOD.to_vec();
+    pairs.extend([("host_bin", "yes"), ("host_libs_missing", "0")]);
+    assert!(evaluate(&remote, &facts(&pairs)).iter().all(|c| c.ok));
+    pairs.push(("fault_host_libs_missing", "2"));
+    let failed: Vec<_> = evaluate(&remote, &facts(&pairs))
+        .into_iter()
+        .filter(|c| !c.ok)
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(failed, ["fault-host-libraries"]);
+}

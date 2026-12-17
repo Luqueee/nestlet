@@ -20,7 +20,8 @@ var labVariables = []string{
 
 // startReal starts a real host: Docker Hub as the one registry, and a build VM when
 // NESTLET_BUILD_DISK_ID names its disk. It provides the fixtures `system_disk` and, when
-// NESTLET_OCI_ARCHIVE is set, `oci_archive`.
+// NESTLET_OCI_ARCHIVE is set, `oci_archive`. A scenario with `faults` in its system runs the
+// host named by NESTLET_FAULT_HOST_BIN (built with `fault-injection`); the others keep NESTLET_HOST_BIN.
 func startReal(ctx context.Context, limits map[string]any) (*runningHost, error) {
 	var missing []string
 	for _, name := range labVariables {
@@ -61,8 +62,12 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 		}
 		images["fixture"] = dir
 	}
+	executable := env("NESTLET_HOST_BIN")
+	if _, faulty := system["faults"]; faulty {
+		executable = env("NESTLET_FAULT_HOST_BIN") // outcomeOf skipped the scenario when unset
+	}
 	client, socket, terminate, err := launchHost(ctx, nestlet.HostConfig{
-		Executable: env("NESTLET_HOST_BIN"),
+		Executable: executable,
 		Assets: nestlet.HostAssets{
 			Kernel: env("NESTLET_KERNEL"), Initramfs: env("NESTLET_INITRAMFS"), BootImage: env("NESTLET_BOOT_IMAGE"),
 			BlankDisk: env("NESTLET_BLANK_DISK"), CacheDir: env("NESTLET_CACHE_DIR"),
@@ -82,6 +87,9 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 	fixtures := map[string]string{"system_disk": env("NESTLET_SYSTEM_DISK_ID")}
 	if archive := env("NESTLET_OCI_ARCHIVE"); archive != "" {
 		fixtures["oci_archive"] = archive
+	}
+	if bin := env("NESTLET_FAULT_HOST_BIN"); bin != "" {
+		fixtures["fault_host"] = bin
 	}
 	return &runningHost{client: client, socket: socket, terminate: terminate, dir: dir, fixtures: fixtures}, nil
 }
