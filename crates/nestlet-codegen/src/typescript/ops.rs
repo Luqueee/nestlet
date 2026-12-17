@@ -90,7 +90,27 @@ const HAND_WRITTEN: &[Hand] = &[
         module: "snapshots",
         args: "t, gate, hooks",
     },
+    Hand {
+        ops: &[
+            "loadImage",
+            "saveImage",
+            "listImages",
+            "inspectImage",
+            "tagImage",
+            "removeImage",
+            "pullImage",
+            "pruneImages",
+        ],
+        factory: "imageOperations",
+        module: "images",
+        args: "t, gate",
+    },
 ];
+
+/// Whether the client operation `name` is written by hand.
+fn is_hand(name: &str) -> bool {
+    HAND_WRITTEN.iter().any(|h| h.ops.contains(&name))
+}
 
 /// An argument after resolution.
 struct Arg {
@@ -234,6 +254,24 @@ struct Uses {
     parts: Vec<(String, String)>,
     /// Stem of the file that declares the plan constructors a request uses.
     plan: Option<(String, String)>,
+}
+
+impl Uses {
+    /// Builds with the helpers of the generated code only for an operation it emits: a hand-written
+    /// one needs no support block or import here, only the public types it names.
+    fn build<T>(&mut self, hand: bool, f: impl FnOnce(&mut Uses) -> T) -> T {
+        if !hand {
+            return f(self);
+        }
+        let mut own = Uses::default();
+        let built = f(&mut own);
+        self.size |= own.size;
+        self.volume |= own.volume;
+        self.snapshot |= own.snapshot;
+        self.image |= own.image;
+        self.report |= own.report;
+        built
+    }
 }
 
 /// The messages of the repeated field `name` of an option.
@@ -724,10 +762,7 @@ fn op(
         gated: false,
         on_handle: text(o, "on_handle"),
         hidden: bound.as_ref().is_some_and(|b| flag(b, "internal")),
-        hand: bound.is_none()
-            && HAND_WRITTEN
-                .iter()
-                .any(|h| h.ops.contains(&text(o, "operation").as_str())),
+        hand: bound.is_none() && is_hand(&name),
     })
 }
 
@@ -766,7 +801,10 @@ pub fn client(
                 negotiate_info = Some((model, lower_first(method.name()), deadline(&o)));
             }
             for s in messages(Some(&o), "streams") {
-                let built = streams::build(&cx, &method, &o, &s, &mut uses, &mut Vec::new())?;
+                let hand = is_hand(&text(&s, "name"));
+                let built = uses.build(hand, |u| {
+                    streams::build(&cx, &method, &o, &s, u, &mut Vec::new())
+                })?;
                 if built.handle {
                     calls.push(built.op);
                 } else {
@@ -776,7 +814,8 @@ pub fn client(
             if option_message(&o, "bound").is_some() {
                 calls.push(op(&cx, &method, &o, &mut uses, &mut Vec::new())?);
             } else if !text(&o, "client").is_empty() {
-                ops.push(op(&cx, &method, &o, &mut uses, &mut Vec::new())?);
+                let hand = is_hand(&text(&o, "client"));
+                ops.push(uses.build(hand, |u| op(&cx, &method, &o, u, &mut Vec::new()))?);
             }
         }
     }
