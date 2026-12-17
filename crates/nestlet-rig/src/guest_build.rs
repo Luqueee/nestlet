@@ -31,32 +31,13 @@ pub(crate) fn build(
     private: &Path,
 ) -> Result<GuestBinaries, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let sub = if has_musl_linker() {
-        "build"
-    } else if succeeds(Command::new(&cargo).args(["zigbuild", "--help"]))
-        && succeeds(Command::new("zig").arg("version"))
-    {
-        "zigbuild"
-    } else {
-        return Err(format!(
-            "no musl toolchain for {TARGET}: set CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER or \
-             CC_x86_64_unknown_linux_musl, install musl-gcc, or install zig and cargo-zigbuild (nothing is downloaded)"
-        ));
-    };
+    let sub = cargo_subcommand(has_musl_linker(), || {
+        succeeds(Command::new(&cargo).args(["zigbuild", "--help"]))
+            && succeeds(Command::new("zig").arg("version"))
+    })?;
     let status = Command::new(&cargo)
         .current_dir(repo)
-        .args([
-            sub,
-            "--locked",
-            "--offline",
-            "--release",
-            "--target",
-            TARGET,
-        ])
-        .arg("--target-dir")
-        .arg(target_dir)
-        .args(["-p", "nestlet-agent", "--bin", "nestlet-agent"])
-        .args(["-p", "nestlet-images", "--bin", "nestlet-oci-prepare"])
+        .args(cargo_args(sub, target_dir))
         .status()
         .map_err(|e| format!("cannot run {}: {e}", Path::new(&cargo).display()))?;
     if !status.success() {
@@ -96,6 +77,54 @@ pub(crate) fn build(
     })
 }
 
+/// Plain `cargo build` with a musl linker configured, else `zigbuild`; never a retry after a failure.
+fn cargo_subcommand(
+    musl_linker: bool,
+    zigbuild: impl FnOnce() -> bool,
+) -> Result<&'static str, String> {
+    if musl_linker {
+        Ok("build")
+    } else if zigbuild() {
+        Ok("zigbuild")
+    } else {
+        Err(format!(
+            "no musl toolchain for {TARGET}: set CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER or \
+             CC_x86_64_unknown_linux_musl, install musl-gcc, or install zig and cargo-zigbuild (nothing is downloaded)"
+        ))
+    }
+}
+
+fn cargo_args(sub: &str, target_dir: &Path) -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = [
+        sub,
+        "--locked",
+        "--offline",
+        "--release",
+        "--target",
+        TARGET,
+        "--target-dir",
+    ]
+    .into_iter()
+    .map(Into::into)
+    .collect();
+    args.push(target_dir.into());
+    args.extend(
+        [
+            "-p",
+            "nestlet-agent",
+            "--bin",
+            "nestlet-agent",
+            "-p",
+            "nestlet-images",
+            "--bin",
+            "nestlet-oci-prepare",
+        ]
+        .into_iter()
+        .map(Into::into),
+    );
+    args
+}
+
 /// Compiles the fixture workload for baseline x86-64 musl: `zig cc` when zig is installed, else the
 /// musl compiler the caller names (`CC_x86_64_unknown_linux_musl`) or `musl-gcc`. Nothing is downloaded.
 fn build_workload(repo: &Path, target_dir: &Path) -> Result<PathBuf, String> {
@@ -106,23 +135,21 @@ fn build_workload(repo: &Path, target_dir: &Path) -> Result<PathBuf, String> {
     // Compiled under a name of this process and renamed into place, so a concurrent rig never reads
     // (or links against) a partly written ELF.
     let partial = dir.join(format!(".workload.{}", std::process::id()));
-    let mut command = if succeeds(Command::new("zig").arg("version")) {
-        let mut c = Command::new("zig");
-        c.args(["cc", "-target", "x86_64-linux-musl", "-mcpu=x86_64"]);
-        c
-    } else if let Some(cc) = std::env::var_os("CC_x86_64_unknown_linux_musl")
-        .filter(|v| !v.is_empty())
-        .or_else(|| succeeds(Command::new("musl-gcc").arg("--version")).then(|| "musl-gcc".into()))
-    {
-        let mut c = Command::new(cc);
-        c.arg("-march=x86-64");
-        c
-    } else {
-        return Err(
-            "no compiler for the conformance workload: install zig, or musl-gcc, or set \
-             CC_x86_64_unknown_linux_musl (nothing is downloaded)"
-                .into(),
-        );
+    let mut command = match workload_compiler(
+        succeeds(Command::new("zig").arg("version")),
+        std::env::var_os("CC_x86_64_unknown_linux_musl"),
+        || succeeds(Command::new("musl-gcc").arg("--version")),
+    )? {
+        None => {
+            let mut c = Command::new("zig");
+            c.args(["cc", "-target", "x86_64-linux-musl", "-mcpu=x86_64"]);
+            c
+        }
+        Some(cc) => {
+            let mut c = Command::new(cc);
+            c.arg("-march=x86-64");
+            c
+        }
     };
     let status = command
         .args(["-static", "-Os", "-Wall", "-Wextra", "-Werror"])
@@ -142,7 +169,27 @@ fn build_workload(repo: &Path, target_dir: &Path) -> Result<PathBuf, String> {
     Ok(output)
 }
 
-fn succeeds(cmd: &mut Command) -> bool {
+/// `None` means `zig cc`; otherwise the musl C compiler to run.
+fn workload_compiler(
+    zig: bool,
+    cc_env: Option<std::ffi::OsString>,
+    musl_gcc: impl FnOnce() -> bool,
+) -> Result<Option<std::ffi::OsString>, String> {
+    if zig {
+        return Ok(None);
+    }
+    cc_env
+        .filter(|v| !v.is_empty())
+        .or_else(|| musl_gcc().then(|| "musl-gcc".into()))
+        .map(Some)
+        .ok_or_else(|| {
+            "no compiler for the conformance workload: install zig, or musl-gcc, or set \
+             CC_x86_64_unknown_linux_musl (nothing is downloaded)"
+                .into()
+        })
+}
+
+pub(crate) fn succeeds(cmd: &mut Command) -> bool {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -150,7 +197,7 @@ fn succeeds(cmd: &mut Command) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-fn has_musl_linker() -> bool {
+pub(crate) fn has_musl_linker() -> bool {
     std::env::var_os("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER").is_some()
         || std::env::var_os("CC_x86_64_unknown_linux_musl").is_some()
         || succeeds(Command::new("musl-gcc").arg("--version"))
@@ -228,6 +275,59 @@ mod tests {
         let mut b = elf(&[1, 1]);
         b.truncate(64 + 56 + 2);
         assert!(check_static(&b).unwrap_err().contains("truncated"));
+    }
+
+    #[test]
+    fn no_musl_toolchain_names_every_way_to_get_one() {
+        assert_eq!(cargo_subcommand(true, || unreachable!()), Ok("build"));
+        assert_eq!(cargo_subcommand(false, || true), Ok("zigbuild"));
+        let err = cargo_subcommand(false, || false).unwrap_err();
+        for hint in [
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER",
+            "musl-gcc",
+            "cargo-zigbuild",
+        ] {
+            assert!(err.contains(hint), "{err}");
+        }
+    }
+
+    #[test]
+    fn no_workload_compiler_names_every_way_to_get_one() {
+        assert_eq!(workload_compiler(true, None, || unreachable!()), Ok(None));
+        assert_eq!(
+            workload_compiler(false, Some("cc".into()), || unreachable!()),
+            Ok(Some("cc".into()))
+        );
+        assert_eq!(
+            workload_compiler(false, Some("".into()), || true),
+            Ok(Some("musl-gcc".into()))
+        );
+        let err = workload_compiler(false, None, || false).unwrap_err();
+        for hint in ["zig", "musl-gcc", "CC_x86_64_unknown_linux_musl"] {
+            assert!(err.contains(hint), "{err}");
+        }
+    }
+
+    #[test]
+    fn the_cargo_build_is_locked_offline_and_for_both_guest_binaries() {
+        let args: Vec<_> = cargo_args("build", Path::new("/t"))
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        for flag in [
+            "--locked",
+            "--offline",
+            "--release",
+            "nestlet-agent",
+            "nestlet-oci-prepare",
+        ] {
+            assert!(args.iter().any(|a| a == flag), "{flag} missing: {args:?}");
+        }
+        assert_eq!(args[0], "build");
+        assert_eq!(
+            args[args.iter().position(|a| a == "--target").unwrap() + 1],
+            TARGET
+        );
     }
 
     #[test]

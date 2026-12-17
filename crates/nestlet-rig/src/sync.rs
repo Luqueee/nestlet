@@ -275,8 +275,9 @@ pub(crate) fn prune(node: &Node) -> Result<(), String> {
     )
 }
 
-/// Refuse a synced lab unless the remote derived disks and initramfs match the local copies.
-pub(crate) fn verify_lab(node: &Node, env_file: &Path) -> Result<(), String> {
+/// Files a synced lab must reproduce byte for byte: each local path with the shell expression naming
+/// its remote copy (valid after sourcing the remote environment file).
+fn lab_files(env_file: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let vars: std::collections::BTreeMap<_, _> = lab_variables(env_file)?.into_iter().collect();
     let get = |name| {
         vars.get(name)
@@ -284,21 +285,42 @@ pub(crate) fn verify_lab(node: &Node, env_file: &Path) -> Result<(), String> {
             .ok_or_else(|| format!("{name} is missing"))
     };
     let store = Path::new(get("NESTLET_SYSTEM_DISK_STORE")?);
-    let mut paths = vec![PathBuf::from(get("NESTLET_INITRAMFS")?)];
+    let mut files = vec![
+        (
+            PathBuf::from(get("NESTLET_INITRAMFS")?),
+            "$NESTLET_INITRAMFS".to_owned(),
+        ),
+        // The generated OCI fixture: a truncated or stale copy would pass every disk check.
+        (
+            PathBuf::from(get("NESTLET_OCI_ARCHIVE")?),
+            "$NESTLET_OCI_ARCHIVE".to_owned(),
+        ),
+    ];
     for key in ["NESTLET_SYSTEM_DISK_ID", "NESTLET_BUILD_DISK_ID"] {
         let id = get(key)?;
         for ext in ["qcow2", "json"] {
-            paths.push(store.join("disks").join(format!("{id}.{ext}")));
+            files.push((
+                store.join("disks").join(format!("{id}.{ext}")),
+                format!("$NESTLET_SYSTEM_DISK_STORE/disks/${key}.{ext}"),
+            ));
         }
     }
-    let expected: Vec<String> = paths
+    Ok(files)
+}
+
+/// Refuse a synced lab unless the remote derived disks, initramfs and OCI archive match the local copies.
+pub(crate) fn verify_lab(node: &Node, env_file: &Path) -> Result<(), String> {
+    let files = lab_files(env_file)?;
+    let expected: Vec<String> = files
         .iter()
-        .map(|p| crate::digest::file(p).map_err(|e| format!("{}: {e}", p.display())))
+        .map(|(p, _)| crate::digest::file(p).map_err(|e| format!("{}: {e}", p.display())))
         .collect::<Result<_, _>>()?;
     let destination = node.ssh.as_deref().ok_or("verification requires SSH")?;
+    let remote: Vec<String> = files.iter().map(|(_, r)| format!("\"{r}\"")).collect();
     let script = format!(
-        "set -eu; . {}; sha256sum -- \"$NESTLET_INITRAMFS\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_SYSTEM_DISK_ID.qcow2\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_SYSTEM_DISK_ID.json\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_BUILD_DISK_ID.qcow2\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_BUILD_DISK_ID.json\"",
-        quote(&node.env_file)
+        "set -eu; . {}; sha256sum -- {}",
+        quote(&node.env_file),
+        remote.join(" ")
     );
     let output = Command::new("ssh")
         .args(["-o", "BatchMode=yes", "--", destination, &script])
@@ -320,4 +342,38 @@ pub(crate) fn verify_lab(node: &Node, env_file: &Path) -> Result<(), String> {
         return Err(format!("synced guest fixtures differ on {}", node.name));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn verification_covers_the_generated_oci_archive() {
+        let dir = std::env::temp_dir().join(format!("rig-lab-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let env = dir.join("env");
+        let mut text = String::new();
+        for (k, v) in [
+            ("NESTLET_SYSTEM_DISK_STORE", "/store"),
+            ("NESTLET_SYSTEM_DISK_ID", "sys"),
+            ("NESTLET_BUILD_DISK_ID", "bld"),
+            ("NESTLET_INITRAMFS", "/rd"),
+            ("NESTLET_OCI_ARCHIVE", "/gen/oci-fixture.tar"),
+        ] {
+            text.push_str(&format!("export {k}='{v}'\n"));
+        }
+        std::fs::write(&env, text).unwrap();
+        let files = lab_files(&env).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(files.contains(&(
+            PathBuf::from("/gen/oci-fixture.tar"),
+            "$NESTLET_OCI_ARCHIVE".to_owned()
+        )));
+        assert!(files.contains(&(
+            PathBuf::from("/store/disks/bld.json"),
+            "$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_BUILD_DISK_ID.json".to_owned()
+        )));
+        assert_eq!(files.len(), 6);
+    }
 }
