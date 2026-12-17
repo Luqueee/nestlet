@@ -113,7 +113,8 @@
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
     "src/machine/transport.ts",
-    "src/model/core.ts"
+    "src/model/core.ts",
+    "src/machine/volumes.ts"
   ],
   "src/facade/machines_size.ts": ["src/facade/machines.ts", "src/machine/errors.ts"],
   "src/facade/machines.ts": ["src/facade/network_plan.ts"],
@@ -435,6 +436,16 @@
   ],
   "src/machine/size.ts": ["src/facade/machines_size.ts"],
   "src/machine/transport.ts": ["src/rpc/connection.ts"],
+  "src/machine/volumes.ts": [
+    "src/facade/capabilities.ts",
+    "src/facade/machines.ts",
+    "src/facade/machines_size.ts",
+    "src/facade/volume.ts",
+    "src/facade/volume_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/transport.ts"
+  ],
   "src/model/build.ts": ["src/facade/build.ts", "src/facade/capabilities.ts"],
   "src/model/client.ts": [
     "src/facade/machines_api.ts",
