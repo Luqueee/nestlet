@@ -432,9 +432,9 @@ pub fn models(
         for m in pool.all_messages() {
             if let Some(o) = option(&m.options(), &ext.plan) {
                 let line = format!(
-                    "import type {{ {} }} from \"./{}_plan\";",
+                    "import type {{ {} }} from \"{}\";",
                     text(&o, "input_type"),
-                    stem(&m.parent_file())
+                    plan_module(&m.parent_file())
                 );
                 if !imports.contains(&line) {
                     imports.push(line);
@@ -464,8 +464,8 @@ pub fn models(
                 .any(|t| t.members.iter().any(|x| x.1 == input))
             {
                 let line = format!(
-                    "import type {{ {input} }} from \"./{}_plan\";",
-                    stem(&m.parent_file())
+                    "import type {{ {input} }} from \"{}\";",
+                    plan_module(&m.parent_file())
                 );
                 if !type_imports.contains(&line) {
                     type_imports.push(line);
@@ -503,4 +503,14 @@ pub fn models(
         option_types,
         parses_json,
     }))
+}
+
+/// Where the plan types declared in `file` live: next to the generated files, except the
+/// machines network plans, which are written by hand in `machine/plans`.
+fn plan_module(file: &FileDescriptor) -> String {
+    if super::plans::is_hand(file) {
+        "../machine/plans".to_owned()
+    } else {
+        format!("./{}_plan", stem(file))
+    }
 }

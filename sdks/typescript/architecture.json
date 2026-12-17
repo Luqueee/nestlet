@@ -75,9 +75,9 @@
   "src/facade/machines_builder.ts": [
     "src/facade/image.ts",
     "src/facade/machines.ts",
-    "src/facade/network_plan.ts",
     "src/facade/system_disk.ts",
     "src/facade/volume.ts",
+    "src/machine/plans.ts",
     "src/model/core.ts"
   ],
   "src/facade/machines_ops.ts": [
@@ -100,9 +100,6 @@
     "src/facade/machines.ts",
     "src/facade/machines_builder.ts",
     "src/facade/machines_size.ts",
-    "src/facade/network_plan.ts",
-    "src/facade/network_plan_wire.ts",
-    "src/facade/network_planner.ts",
     "src/facade/snapshot.ts",
     "src/facade/snapshot_wire.ts",
     "src/facade/system_disk.ts",
@@ -123,18 +120,7 @@
     "src/model/core.ts"
   ],
   "src/facade/machines_size.ts": ["src/facade/machines.ts", "src/machine/errors.ts"],
-  "src/facade/machines.ts": ["src/facade/network_plan.ts"],
-  "src/facade/network_plan_wire.ts": [
-    "@bufbuild/protobuf",
-    "src/facade/network_plan.ts",
-    "src/generated/machine_pb.ts"
-  ],
-  "src/facade/network_plan.ts": [],
-  "src/facade/network_planner.ts": [
-    "src/facade/capabilities.ts",
-    "src/facade/network_plan.ts",
-    "src/machine/errors.ts"
-  ],
+  "src/facade/machines.ts": ["src/machine/plans.ts"],
   "src/facade/network_wire.ts": ["src/facade/network.ts", "src/generated/network_pb.ts"],
   "src/facade/network.ts": [],
   "src/facade/snapshot_wire.ts": ["src/facade/snapshot.ts", "src/generated/snapshot_pb.ts"],
@@ -445,13 +431,12 @@
     "node:crypto",
     "src/facade/machine_wire.ts",
     "src/facade/machines_ops.ts",
-    "src/facade/network_plan_wire.ts",
-    "src/facade/network_planner.ts",
     "src/generated/machines_pb.ts",
     "src/machine/build/index.ts",
     "src/machine/errors.ts",
     "src/machine/fork.ts",
     "src/machine/machine.ts",
+    "src/machine/network.ts",
     "src/machine/transport.ts",
     "src/machine/workload.ts",
     "src/model/client.ts",
@@ -467,16 +452,16 @@
     "src/facade/machine.ts",
     "src/facade/machine_wire.ts",
     "src/facade/machines.ts",
-    "src/facade/network_plan_wire.ts",
-    "src/facade/network_planner.ts",
     "src/facade/snapshot.ts",
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
+    "src/machine/network.ts",
     "src/machine/references.ts",
     "src/machine/transport.ts",
     "src/model/core.ts"
   ],
   "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
+  "src/machine/network.ts": ["src/machine/errors.ts", "src/machine/plans.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
     "src/machine/calls.ts",
@@ -500,6 +485,7 @@
     "src/generated/machines_pb.ts",
     "src/machine/transport.ts"
   ],
+  "src/machine/plans.ts": [],
   "src/machine/process.ts": [
     "@bufbuild/protobuf",
     "src/facade/capabilities.ts",
@@ -536,12 +522,11 @@
     "src/facade/machine.ts",
     "src/facade/machine_wire.ts",
     "src/facade/machines_builder.ts",
-    "src/facade/network_plan.ts",
-    "src/facade/network_plan_wire.ts",
-    "src/facade/network_planner.ts",
     "src/facade/snapshot.ts",
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
+    "src/machine/network.ts",
+    "src/machine/plans.ts",
     "src/machine/references.ts",
     "src/machine/transport.ts",
     "src/model/core.ts"
@@ -600,7 +585,7 @@
     "src/facade/machines_api.ts"
   ],
   "src/model/images.ts": ["src/facade/image.ts", "src/facade/machines.ts"],
-  "src/model/network.ts": ["src/facade/network.ts", "src/facade/network_plan.ts"],
+  "src/model/network.ts": ["src/facade/network.ts", "src/machine/plans.ts"],
   "src/model/process.ts": [],
   "src/model/system.ts": [],
   "src/model/workload.ts": ["src/model/network.ts"],

@@ -118,7 +118,7 @@ impl Language for TypeScript {
                     ));
                 }
             }
-            if params.plans {
+            if params.plans && !plans::is_hand(&file) {
                 let wire_module = params.wire.clone();
                 if let Some(plan) = plans::generate(pool, &file, &wire_module)? {
                     outputs.push((format!("{stem}_plan.ts"), plan.types));

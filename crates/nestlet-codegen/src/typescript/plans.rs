@@ -221,6 +221,11 @@ pub struct Output {
     pub wire: String,
 }
 
+/// Whether the plan constructors of `file` are written by hand instead of emitted.
+pub fn is_hand(file: &FileDescriptor) -> bool {
+    file.name() == "nestlet/machines/v1/network.proto"
+}
+
 /// The plan constructors declared in `file`, and the wire mapping; `None` without any.
 pub fn generate(
     pool: &DescriptorPool,

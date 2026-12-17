@@ -4,7 +4,7 @@ import type { ByteSize } from "./machines";
 import type { SystemDisk } from "./system_disk";
 import type { Volume } from "./volume";
 import type { Image } from "./image";
-import type { NetworkInput } from "./network_plan";
+import type { NetworkInput } from "../machine/plans";
 /** Boots a machine from a sealed system disk or from a local image. */
 export interface MachineBuilder {
   /** The sealed disk to boot, from `openDisk` or `seal`, or its id. */

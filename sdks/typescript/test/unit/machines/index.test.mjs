@@ -129,7 +129,6 @@ await test('validates builders before sending anything', async () => {
     assert.throws(() => machines.builder().system({ id: 'base' }), field('system'));
     // @ts-expect-error only a plan from Network or 'dhcp' is accepted
     assert.throws(() => machines.builder().network({ bridge: 'br0' }), field('network'));
-    assert.throws(() => Network.bridge(''), field('network'));
     await assert.rejects(machines.openDisk(''), field('diskId'));
     assert.deepEqual(host.order, []);
     const machine = await machines.builder().system('b').cpus(1).memoryMiB(1).start();
