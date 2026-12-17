@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[features]
+# Test-only fault injection in the machine cleanup paths; never part of a release host.
+fault-injection = []
+
 [dependencies]
 nestlet-protocol = { path = "../nestlet-protocol", version = "=0.1.0" }
 nestlet-vmm = { path = "../nestlet-vmm", version = "=0.1.0" }

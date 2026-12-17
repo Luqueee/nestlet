@@ -36,9 +36,13 @@ more than one small scenario of the same setup.
 | `verifies` | The OpenSpec scenario this makes executable: `#### Scenario: <scenario>` under `### Requirement: <requirement>` in the spec of `<capability>` (`openspec/specs/<capability>` or an open change's `specs/<capability>`). Exactly one; the check fails when it does not resolve. |
 | `requires` | Capabilities (`NegotiateResponse` field names: `volumes`, `images`, `files`, `memory_checkpoint`, `build`, `image_pull`, `bridge_network`, ...) the host must report. A flag counts when true, a limit when nonzero, a list when not empty. |
 | `host` | The host kinds the scenario can pass on, `fake` and/or `real` (below). |
-| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive). A fake host provides none, so a scenario with fixtures is `real` only. |
-| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`). Every scenario starts a fresh host, so none sees what another left. |
+| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` only. |
+| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`; and `faults`, below). Every scenario starts a fresh host, so none sees what another left. |
 | `steps` | Run in order; the first step that does not hold fails the scenario. |
+
+### Faults
+
+`setup.system.faults` (with the fixture `fault_host`) configures the test-only fault points of a host built with `--features fault-injection`; the runner launches `NESTLET_FAULT_HOST_BIN` for such a scenario and skips it, naming `fault_host`, when that is unset or the host is the fake one. Keys: `shutdown_timeout_ms`; `qemu_terminate` (`mode` `ignore` | `delay`, `delay_ms`); `guest_stop` (`mode` `unconfirmed`); `cleanup` (`step` `processes` | `instance_stop`, `mode` `fail` | `delay`, `delay_ms`). Each point takes `times` (fires that often per machine, then the real code runs) and `machine_name` (only machines started with that name). Scenarios assert only what an SDK observes: states, `cleanupFailure` presence, limit accounting and retry results.
 
 ## Steps
 

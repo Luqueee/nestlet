@@ -19,6 +19,7 @@ use std::{
 use sha2::{Digest, Sha256};
 use tonic::{Code, Request, Response, Status};
 
+use super::faults;
 use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
 use crate::build::context::{ContextError, ContextWriter};
@@ -34,7 +35,10 @@ use crate::{
 use nestlet_protocol::v3::{
     ConfigureLanRequest, DhcpLan, StaticLan, configure_lan_request as lan_request,
 };
-use process::{ProcessHost, Procs};
+#[cfg(feature = "fault-injection")]
+pub(in crate::host_grpc) use process::Events;
+pub(in crate::host_grpc) use process::ProcessHost;
+use process::Procs;
 use wire::{MachineState, machines_service_server::MachinesService};
 
 pub(crate) mod wire {
@@ -320,7 +324,7 @@ impl QemuRuntime {
             network_unavailable: false,
         };
         let mut workspace = Workspace::start_system(SystemWorkspaceConfig {
-            backend: self.backend.clone(),
+            backend: faults::backend(self.backend.clone()),
             resources,
             system_disk: disk.to_owned(),
             disk_root: self.disk_root.clone(),
@@ -330,7 +334,7 @@ impl QemuRuntime {
             network,
             volumes: volumes.iter().map(|volume| volume.image.clone()).collect(),
             startup_timeout: timeout,
-            shutdown_timeout: SHUTDOWN_TIMEOUT,
+            shutdown_timeout: faults::shutdown_timeout(SHUTDOWN_TIMEOUT),
         })
         .map_err(|error| BootFailure {
             network_unavailable: error.network_unavailable,
@@ -391,6 +395,11 @@ impl Runtime for QemuRuntime {
             network,
             startup_timeout: timeout,
             ..self.host.workspace_config()
+        };
+        let config = crate::WorkspaceConfig {
+            backend: faults::backend(config.backend.clone()),
+            shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
+            ..config
         };
         let retain = |error: crate::StartError| BootFailure {
             network_unavailable: error.network_unavailable,
@@ -755,6 +764,8 @@ struct Slot {
     workload: Mutex<Option<workload::Record>>,
     /// Held for the whole of any blocking operation on the machine.
     resources: Mutex<Resources>,
+    /// Test-only faults for this machine; inert without the `fault-injection` feature.
+    faults: Arc<faults::Machine>,
 }
 
 /// The stream that keeps a machine alive; a newer one replaces it.
@@ -778,6 +789,7 @@ impl Slot {
         let bridge = network.and_then(|network| network.bridge.as_ref());
         Ok(Arc::new(Self {
             id: new_id()?,
+            faults: faults::Machine::new(&name),
             name,
             disk_id,
             image_digest,
@@ -2173,6 +2185,7 @@ impl Inner {
             },
             None => None,
         };
+        let _faults = slot.faults.scope();
         let booted = match (&pin, &lease) {
             (Some(pin), _) => {
                 self.runtime
@@ -2685,6 +2698,7 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
+        let _faults = slot.faults.scope();
         match self.runtime.restore(
             saved.view.clone(),
             saved.image.clone(),
@@ -2991,13 +3005,20 @@ impl Inner {
         slot.lease.end(Instant::now());
         // Streams that do not end are a failure. Processes the guest could not confirm ended
         // are settled by ending the VM, which is what a destroy does next.
+        if let Err(error) = slot.faults.cleanup(faults::Step::Processes) {
+            slot.set(MachineState::CleanupFailed, error.to_string());
+            return slot.machine();
+        }
         if let Err(error @ process::JoinError::Stuck(_)) = slot.procs.close_and_join(process::JOIN)
         {
             slot.set(MachineState::CleanupFailed, error.to_string());
             return slot.machine();
         }
         if let Some(instance) = owned.instance.as_mut()
-            && let Err(error) = instance.stop()
+            && let Err(error) = slot
+                .faults
+                .cleanup(faults::Step::InstanceStop)
+                .and_then(|()| instance.stop())
         {
             slot.set(MachineState::CleanupFailed, error.to_string());
             return slot.machine();

@@ -28,6 +28,8 @@ pub struct AgentConfig {
     pub env_file: Option<PathBuf>,
     /// The `nestlet-host` to use whatever the environment file says (it exports it for the lab).
     pub host_binary: Option<PathBuf>,
+    /// The `nestlet-host` built with `fault-injection`, exported to runners as `NESTLET_FAULT_HOST_BIN`.
+    pub fault_host_binary: Option<PathBuf>,
     /// Run each unit through `nestlet-rig sandbox`.
     pub sandbox: bool,
     /// Where each agent makes its own directory for the reports and logs of its units.
@@ -195,6 +197,9 @@ impl Spec {
         }
         if let Some(host) = &config.host_binary {
             command.env("NESTLET_RIG_HOST_BIN", host);
+        }
+        if let Some(fault_host) = &config.fault_host_binary {
+            command.env("NESTLET_FAULT_HOST_BIN", fault_host);
         }
         if let Some(cwd) = &runner.cwd {
             command.current_dir(cwd);

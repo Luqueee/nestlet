@@ -408,7 +408,9 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 func outcomeOf(sc scenario, kind, files string, start starter) outcome {
 	began := time.Now()
 	var o outcome
-	if !slices.Contains(sc.Host, kind) {
+	if slices.Contains(sc.Fixtures, "fault_host") && (kind != "real" || os.Getenv("NESTLET_FAULT_HOST_BIN") == "") {
+		o = outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no fault_host (set NESTLET_FAULT_HOST_BIN)", kind)}
+	} else if !slices.Contains(sc.Host, kind) {
 		o = outcome{Status: "skipped", Cause: "host kind", Reason: fmt.Sprintf("the scenario runs on %s hosts, not %s", strings.Join(sc.Host, " and "), kind)}
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

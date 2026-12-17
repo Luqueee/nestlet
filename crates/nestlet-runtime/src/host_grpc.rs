@@ -18,6 +18,7 @@ use crate::{
 };
 
 mod driver;
+mod faults;
 pub(crate) mod machines;
 mod paging;
 pub(crate) mod reason;
@@ -75,6 +76,8 @@ struct System {
     registries: Vec<crate::RegistryPolicy>,
     /// Present only on a host that builds images.
     build: Option<BuildConfig>,
+    /// Test-only faults; a host without the `fault-injection` feature refuses the section.
+    faults: Option<faults::Config>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +227,7 @@ impl System {
         let Backend::Qemu { qemu, qemu_img } = backend else {
             return Err(invalid("system disks need the qemu backend"));
         };
+        faults::install(self.faults);
         let firmware = Firmware {
             code: self.firmware.code,
             vars_template: self.firmware.vars_template,
@@ -354,6 +358,11 @@ impl Config {
         {
             return Err(invalid("host lease or capacity out of range"));
         }
+        faults::check(
+            self.system
+                .as_ref()
+                .and_then(|system| system.faults.as_ref()),
+        )?;
         if self.images.is_empty()
             || self.images.iter().any(|(id, path)| {
                 id.is_empty() || id.len() > 128 || !path.is_absolute() || !path.is_dir()

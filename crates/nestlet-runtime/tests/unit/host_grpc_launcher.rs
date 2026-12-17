@@ -312,3 +312,65 @@ async fn a_peer_of_another_user_is_closed_before_a_request() {
         "the host closed it"
     );
 }
+
+fn system_config_with_faults(dir: &Path, faults: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "socket": "/tmp/host.sock",
+        "assets": {
+            "kernel": "/kernel", "initramfs": "/initramfs",
+            "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
+        },
+        "backend": { "kind": "qemu" },
+        "images": { "image": dir },
+        "system": {
+            "store": "/store",
+            "firmware": { "code": "/code", "vars_template": "/vars" },
+            "faults": faults,
+        },
+    })
+}
+
+fn load_value(dir: &Path, value: &serde_json::Value) -> io::Result<Config> {
+    let path = dir.join("config.json");
+    fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
+    Config::load(&path)
+}
+
+#[cfg(not(feature = "fault-injection"))]
+#[test]
+fn a_host_without_the_feature_refuses_a_faults_section_before_it_serves() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = load_value(
+        dir.path(),
+        &system_config_with_faults(
+            dir.path(),
+            serde_json::json!({"qemu_terminate": {"mode": "ignore"}}),
+        ),
+    )
+    .unwrap();
+    let error = config.validate_host().unwrap_err();
+    assert!(
+        error.to_string().contains("not compiled into this host"),
+        "{error}"
+    );
+    // `faults: null` is no section.
+    let none = load_value(
+        dir.path(),
+        &system_config_with_faults(dir.path(), serde_json::Value::Null),
+    )
+    .unwrap();
+    none.validate_host().unwrap();
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_fault_host_refuses_an_invalid_section_at_load_or_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let load = |faults| load_value(dir.path(), &system_config_with_faults(dir.path(), faults));
+    assert!(load(serde_json::json!({"cleanup": {"step": "boot", "mode": "fail"}})).is_err());
+    let delayless =
+        load(serde_json::json!({"cleanup": {"step": "processes", "mode": "delay"}})).unwrap();
+    assert!(delayless.validate_host().is_err());
+    let good = load(serde_json::json!({"qemu_terminate": {"mode": "ignore", "times": 1}})).unwrap();
+    good.validate_host().unwrap();
+}

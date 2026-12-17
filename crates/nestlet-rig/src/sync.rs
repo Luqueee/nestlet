@@ -10,6 +10,8 @@ use std::process::Command;
 pub struct Sources {
     pub rig: PathBuf,
     pub host: PathBuf,
+    /// The host built with `--features fault-injection`, installed as `nestlet-host-fault`.
+    pub fault_host: Option<PathBuf>,
     pub go_runner: PathBuf,
     pub scenarios: PathBuf,
 }
@@ -151,6 +153,16 @@ fn run_node_in(
         (&sources.go_runner, "nestlet-conformance-go"),
     ] {
         rsync(destination, &[source], &format!("{workdir}/bin/{name}"))?;
+    }
+    let fault = quote(&format!("{workdir}/bin/nestlet-host-fault"));
+    match &sources.fault_host {
+        Some(host) => rsync(
+            destination,
+            &[host],
+            &format!("{workdir}/bin/nestlet-host-fault"),
+        )?,
+        // A copy from an earlier run must not serve this one's fault scenarios.
+        None => ssh(destination, &format!("rm -f {fault}"))?,
     }
     let mut scenarios = sources.scenarios.clone().into_os_string();
     scenarios.push("/");

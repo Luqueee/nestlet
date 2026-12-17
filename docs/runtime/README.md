@@ -262,6 +262,38 @@ Operator steps:
 
 Rollback: install the previous `nestlet` binary. There is no switch or compatibility mode in the CLI. The host keeps serving the workspace API, so the previous binary works against it without host changes. A machine left behind by a CLI killed with `SIGKILL` is reclaimed by the host after its ownership grace expires.
 
+## Host fault injection (test builds only)
+
+Cleanup states that a real QEMU and a real guest agent do not produce on demand (a VM that ignores its termination, a process stop the guest does not confirm, a failing or stalled cleanup step) are reached with a separate host binary, built with the `fault-injection` Cargo feature of `nestlet-runtime`. It is for tests only: the feature is off by default, no other feature enables it, and it is never part of a release build.
+
+```sh
+cargo build -p nestlet-runtime --features fault-injection --bin nestlet-host
+NESTLET_FAULT_HOST_BIN=$PWD/target/debug/nestlet-host   # for the SDK conformance runners
+cargo test -p nestlet-runtime --features fault-injection --test host_grpc real_qemu_fault -- --ignored
+```
+
+The binary behaves as the normal host unless the host configuration has a `system.faults` section; with one it prints a warning to stderr at start. A host built without the feature refuses a configuration that has `system.faults` (`fault injection is not compiled into this host`) and exits before it binds its socket, so a configuration written for the fault host cannot silently run against a normal one. Clients cannot enable, see or select faults: no request field, metadata or capability changes.
+
+```json
+"faults": {
+  "shutdown_timeout_ms": 1500,
+  "qemu_terminate": {"mode": "ignore" | "delay", "delay_ms": 5000, "times": 1, "machine_name": "a"},
+  "guest_stop":     {"mode": "unconfirmed", "times": 1, "machine_name": "a"},
+  "cleanup":        {"step": "processes" | "instance_stop", "mode": "fail" | "delay", "delay_ms": 3000, "times": 1, "machine_name": "a"}
+}
+```
+
+Every key is optional and unknown keys, modes and steps are refused at start.
+
+- `shutdown_timeout_ms` (100 to 30000) replaces the machine shutdown timeout, so an ignored termination costs seconds.
+- `qemu_terminate` wraps the VM process. `ignore` makes the host's termination request not reach it (the existing shutdown timeout then fails the cleanup); `delay` signals it only after `delay_ms` (1 to 600000, required for `delay`, refused for `ignore`).
+- `guest_stop` makes the host treat the guest's answer to a process stop as not confirmed, without asking the guest.
+- `cleanup` wraps a step of a machine's destroy: `processes` (closing and joining its processes) or `instance_stop` (releasing the VM and its files). `fail` returns an error before touching anything; `delay` stalls the step for `delay_ms` while it holds the machine's resources.
+- `times` (at least 1) bounds how often a fault fires, counted per machine and per fault point; then the real code runs. Without it the fault fires every time.
+- `machine_name` restricts a fault to machines created with that name; a machine without a name never matches. Without it the fault applies to every machine of the host.
+
+Faults reach machines booted from an image or a system disk, but not the machine a fork boots.
+
 ## Backend conformance
 
 The ordinary workspace tests run lifecycle cases with a scripted backend,
