@@ -153,38 +153,16 @@ await test('snapshot and fork of a machine with mounts are unsupported', async (
   }
 });
 
-await test('rejects invalid mount paths before any request', async () => {
+await test('mount paths and overlaps are sent as given for the host to validate', async () => {
   const host = await fakeHost();
   try {
     const builder = host.client.machines.builder().system('b').cpus(1).memoryMiB(1);
-    const bad = [
-      'data',
-      '',
-      '/',
-      '/data/',
-      '//data',
-      '/a//b',
-      '/a/../b',
-      '/..',
-      '/a/./b',
-      '/a b',
-      '/dätä',
-      `/${'a'.repeat(255)}`,
-      undefined,
-    ];
-    for (const path of bad)
-      assert.throws(() => builder.mount('v', path), field('mount'), String(path));
-    assert.doesNotThrow(() => builder.mount('v', `/${'a'.repeat(254)}`));
-    assert.doesNotThrow(() => builder.mount('v', '/a-b_c.d/e'));
-    const one = builder.mount('v', '/a/b');
-    for (const path of ['/a/b', '/a', '/a/b/c'])
-      assert.throws(() => one.mount('w', path), field('mount'), path);
-    assert.throws(() => builder.mount('.hidden', '/a'), field('mount'));
-    assert.throws(() => builder.mount('a/b', '/a'), field('mount'));
-    // Siblings that only share a prefix are not nested.
-    const both = one.mount('w', '/a/bc').mount('x', '/ab');
+    assert.throws(() => builder.mount('v', undefined), field('mount'));
+    // The host refuses these; the SDK does not repeat its rules.
+    assert.doesNotThrow(() => builder.mount('v', 'data').mount('w', '/a/b').mount('x', '/a'));
+    assert.doesNotThrow(() => builder.mount('.hidden', '/a'));
     assert.equal(host.requests.start.length, 0);
-    const machine = await both.start();
+    const machine = await builder.mount('v', '/a/b').mount('w', '/a/bc').mount('x', '/ab').start();
     assert.deepEqual(
       host.requests.start[0]?.mounts.map((m) => m.path),
       ['/a/b', '/a/bc', '/ab'],
@@ -194,7 +172,6 @@ await test('rejects invalid mount paths before any request', async () => {
     await host.close();
   }
 });
-
 await test('rejects wrong argument kinds and invalid names and sizes locally', async () => {
   const host = await volumeHost();
   try {
@@ -208,8 +185,7 @@ await test('rejects wrong argument kinds and invalid names and sizes locally', a
       assert.throws(() => builder.mount(value, '/a'), field('mount'));
       await assert.rejects(machines.removeVolume(value), field('volume'));
     }
-    for (const name of ['', '.x', 'a/b', 'a b', 'x'.repeat(65)])
-      await assert.rejects(machines.createVolume(name, MiB), field('name'));
+    await assert.rejects(machines.createVolume('', MiB), field('name'));
     for (const size of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, 0n, -1n, 1n << 64n])
       await assert.rejects(machines.createVolume('v', size), field('sizeBytes'));
     for (const size of ['', '0', '-5', '1 MB', '1mb', '5XB'])

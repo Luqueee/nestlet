@@ -177,7 +177,6 @@ await test('wrong kinds throw InvalidReferenceError before any request, even neg
       ['image', () => machines.builder().image(loose(disk))],
       ['mount', () => machines.builder().mount(loose(snapshot), '/a')],
       ['mount', () => machines.builder().mount(loose({ ...volume, id: '' }), '/a')],
-      ['mount', () => machines.builder().mount('bad/name', '/a')],
     ]);
     for (const [field, call] of sync) assert.throws(call, invalid(field));
     const notified = /** @type {const} */ ([
@@ -189,7 +188,6 @@ await test('wrong kinds throw InvalidReferenceError before any request, even neg
       ['snapshot', () => machines.removeSnapshot(loose(7))],
       ['name', () => machines.openSnapshot(loose(volume))],
       ['volume', () => machines.removeVolume(loose(snapshot))],
-      ['volume', () => machines.removeVolume('.hidden')],
       ['name', () => machines.openVolume(loose(snapshot))],
       ['image', () => machines.saveImage(loose(volume), '/tmp/nestlet-never-written.tar')],
       ['image', () => machines.inspectImage(loose(7))],

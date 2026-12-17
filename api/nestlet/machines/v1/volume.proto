@@ -8,11 +8,7 @@ message CreateVolumeRequest {
   // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
   string name = 1 [(nestlet.field) = {
     from: "name"
-    validate: {
-      required: true
-      pattern: "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"
-      reason: "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"
-    }
+    validate: { required: true }
   }];
   // Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
   uint64 size_bytes = 2 [(nestlet.field) = {
@@ -26,7 +22,7 @@ message GetVolumeRequest {
   // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
     from: "volume.name"
-    validate: { required: true pattern: "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}" }
+    validate: { required: true }
   }];
   // Optional. When set, the volume named `name` must be the one this id was issued for;
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
@@ -40,7 +36,7 @@ message DeleteVolumeRequest {
   // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
     from: "volume.name"
-    validate: { required: true pattern: "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}" }
+    validate: { required: true }
   }];
   // Optional. When set, the volume named `name` must be the one this id was issued for;
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
@@ -68,7 +64,7 @@ message Mount {
   // Name of the volume to mount, in the format of CreateVolumeRequest.name.
   string volume = 1 [(nestlet.field) = {
     from: "volume.name"
-    validate: { required: true pattern: "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}" }
+    validate: { required: true }
   }];
   // Optional, as GetVolumeRequest.id.
   string volume_id = 3 [(nestlet.field) = {
@@ -78,12 +74,6 @@ message Mount {
   // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
   string path = 2 [(nestlet.field) = {
     from: "path"
-    validate: {
-      required: true
-      max: 255
-      pattern: "/[A-Za-z0-9_./-]+"
-      format: "abs_path"
-      reason: "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]"
-    }
+    validate: { required: true }
   }];
 }

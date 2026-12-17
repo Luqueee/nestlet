@@ -293,24 +293,11 @@ interface StartSpec {
   readonly forward?: number;
 }
 
-function mountPath(value: unknown): string {
-  const ok =
-    typeof value === 'string' &&
-    value.length <= 255 &&
-    /^(?:\/[A-Za-z0-9_.\/-]+)$/.test(value) &&
-    value.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
-  if (!ok) throw new MachineConfigError('mount', "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]");
-  return value;
-}
-
-/** Validates one more mount of a machine against those already given. */
+/** Adds one more mount to those already given; the host validates paths and overlaps. */
 function addMount(existing: readonly MountSpec[], volume: unknown, path: unknown): readonly MountSpec[] {
-  const { name, id } = reference('mount', 'volume', volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
-  const mount = { volume: name, volumeId: id, path: mountPath(path) };
-  for (const other of existing)
-    if (other.path === mount.path || other.path.startsWith(`${mount.path}/`) || mount.path.startsWith(`${other.path}/`))
-      throw new MachineConfigError('mount', "paths must not be equal or nested");
-  return [...existing, mount];
+  const { name, id } = reference('mount', 'volume', volume, undefined);
+  if (typeof path !== 'string') throw new MachineConfigError('mount', 'path must be a string');
+  return [...existing, { volume: name, volumeId: id, path }];
 }
 
 /** Operations of the machines client, bound to one host connection. */
@@ -461,7 +448,7 @@ export function machineOperations(
      * the size is above the host's per-volume limit or the total quota.
      */
     async createVolume(name: string, sizeBytes: ByteSize): Promise<Volume> {
-      const nameValue = text("name", name, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/, "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot");
+      const nameValue = text("name", name);
       const sizeBytesValue = size64("sizeBytes", sizeBytes);
       const request = { name: nameValue, sizeBytes: sizeBytesValue };
       await gate("createVolume", "volumes");
@@ -469,14 +456,14 @@ export function machineOperations(
     },
     /** Resolves a volume by name, optionally pinned to the id it was issued for. */
     async openVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("name", "volume", volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
+      const volumeValue = reference("name", "volume", volume, undefined);
       const request = { name: volumeValue.name, id: volumeValue.id };
       await gate("openVolume", "volumes");
       return mapped("openVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.getVolume, request, t.signal, 5000)));
     },
     /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
     async removeVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("volume", "volume", volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
+      const volumeValue = reference("volume", "volume", volume, undefined);
       const request = { name: volumeValue.name, id: volumeValue.id };
       await gate("removeVolume", "volumes");
       return mapped("removeVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.deleteVolume, request, t.signal, 60000)));

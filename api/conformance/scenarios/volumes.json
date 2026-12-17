@@ -217,6 +217,18 @@
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/other"}]}, "error": {"reason": "volume_in_use", "metadata": {"volume": {"$var": "volume.name"}}}},
         {"call": "destroy", "on": "a"}
       ]
+    },
+    {
+      "id": "volumes.invalid-name-is-refused-by-host",
+      "title": "A volume name the host rejects is sent as given and refused with the host's reason",
+      "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
+      "requires": ["volumes"],
+      "host": ["fake", "real"],
+      "steps": [
+        {"call": "createVolume", "args": {"name": ".hidden", "sizeBytes": 33554432}, "error": {"reason": "invalid_argument"}},
+        {"call": "createVolume", "args": {"name": "a/b", "sizeBytes": 33554432}, "error": {"reason": "invalid_argument"}},
+        {"call": "openVolume", "args": {"volume": "a b"}, "error": {"reason": "invalid_argument"}}
+      ]
     }
   ]
 }
