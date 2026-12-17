@@ -32,7 +32,7 @@ message CreateMachineRequest {
   uint32 start_timeout_ms = 7 [(nestlet.field) = { unit: "ms" default_value: "host default" validate: { min: 0 max: 4294967295 reason: "must be a 32-bit unsigned integer" } }];
   // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
   // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
-  repeated Mount mounts = 8 [(nestlet.field) = { setter: "mount" accepts: "mount" requires: "volumes" validate: { disjoint_by: "path" reason: "paths must not be equal or nested" } }];
+  repeated Mount mounts = 8 [(nestlet.field) = { setter: "mount" accepts: "mount" requires: "volumes" }];
   // Boot a local image instead of a system disk or configured image. The
   // machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
   // machine cannot be sealed, snapshotted or forked. Image commands are never run.

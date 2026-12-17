@@ -103,24 +103,11 @@ fn param(s: &Setter) -> Result<String, String> {
 }
 
 const MOUNTS: &str = r#"
-function mountPath(value: unknown): string {
-  const ok =
-    typeof value === 'string' &&
-    value.length <= {max} &&
-    {shape}.test(value) &&
-    value.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
-  if (!ok) throw new MachineConfigError('mount', {reason});
-  return value;
-}
-
-/** Validates one more mount of a machine against those already given. */
+/** Adds one more mount to those already given; the host validates paths and overlaps. */
 function addMount(existing: readonly MountSpec[], volume: unknown, path: unknown): readonly MountSpec[] {
-  const { name, id } = reference('mount', 'volume', volume, {volume_shape});
-  const mount = { volume: name, volumeId: id, path: mountPath(path) };
-  for (const other of existing)
-    if (other.path === mount.path || other.path.startsWith(`${mount.path}/`) || mount.path.startsWith(`${other.path}/`))
-      throw new MachineConfigError('mount', {overlap});
-  return [...existing, mount];
+  const { name, id } = reference('mount', 'volume', volume, undefined);
+  if (typeof path !== 'string') throw new MachineConfigError('mount', 'path must be a string');
+  return [...existing, { volume: name, volumeId: id, path }];
 }
 "#;
 
@@ -214,31 +201,13 @@ pub(super) fn build(
                 uses.reference = true;
                 models.push("Volume");
                 uses.volume = true;
-                let Kind::Message(mount) = s.field.kind() else {
+                if !matches!(s.field.kind(), Kind::Message(_)) {
                     return Err(format!(
                         "{}: accepts mount on a non-message",
                         s.field.full_name()
                     ));
-                };
-                let by = |from: &str| {
-                    mount.fields().find_map(|f| {
-                        let opts = field_opts(cx, &f);
-                        (text(&opts, "from") == from)
-                            .then(|| option_message(&opts, "validate"))
-                            .flatten()
-                    })
-                };
-                let path = by("path").ok_or("the mount path needs validate")?;
-                let volume = by("volume.name").ok_or("the mount volume needs validate")?;
-                let overlap = option_message(&field_opts(cx, &s.field), "validate")
-                    .map(|v| text(&v, "reason"))
-                    .unwrap_or_default();
-                prelude += &MOUNTS
-                    .replace("{max}", &number(&path, "max").unwrap_or(255).to_string())
-                    .replace("{shape}", &js_regex(&text(&path, "pattern")))
-                    .replace("{reason}", &format!("{:?}", text(&path, "reason")))
-                    .replace("{volume_shape}", &js_regex(&text(&volume, "pattern")))
-                    .replace("{overlap}", &format!("{overlap:?}"));
+                }
+                prelude += MOUNTS;
                 "return next({ mounts: addMount(spec.mounts, volume, path) });".to_owned()
             }
             other => {

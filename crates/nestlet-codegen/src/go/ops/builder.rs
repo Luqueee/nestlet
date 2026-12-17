@@ -253,33 +253,13 @@ pub fn build(
                 );
             }
             "mount" => {
-                let Kind::Message(mount) = s.field.kind() else {
+                if !matches!(s.field.kind(), Kind::Message(_)) {
                     return Err(format!(
                         "{}: accepts mount on a non-message",
                         s.field.full_name()
                     ));
-                };
-                let by = |from: &str| {
-                    mount.fields().find_map(|f| {
-                        let opts = field_opts(cx, &f);
-                        (text(&opts, "from") == from)
-                            .then(|| option_message(&opts, "validate"))
-                            .flatten()
-                    })
-                };
-                let path = by("path").ok_or("the mount path needs validate")?;
-                let volume = by("volume.name").ok_or("the mount volume needs validate")?;
-                let overlap = option_message(&field_opts(cx, &s.field), "validate")
-                    .map(|v| text(&v, "reason"))
-                    .unwrap_or_default();
-                prelude += &format!(
-                    "\n// addMount validates one more mount of a machine against those already given.\nfunc addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {{\n\tvar name, id string\n\tif volume != nil {{\n\t\tname, id = volume.volumeTarget()\n\t}}\n\tif err := checkReference(\"mount\", \"Volume\", name, {}); err != nil {{\n\t\treturn nil, err\n\t}}\n\tif len(path) > {} || !matches({}, path) || !normalized(path) {{\n\t\treturn nil, &ConfigError{{Field: \"mount\", Problem: {}}}\n\t}}\n\tfor _, other := range existing {{\n\t\tif other.path == path || strings.HasPrefix(other.path, path+\"/\") || strings.HasPrefix(path, other.path+\"/\") {{\n\t\t\treturn nil, &ConfigError{{Field: \"mount\", Problem: {}}}\n\t\t}}\n\t}}\n\treturn append(existing[:len(existing):len(existing)], mountSpec{{volume: name, volumeID: id, path: path}}), nil\n}}\n",
-                    quote(&text(&volume, "pattern")),
-                    number(&path, "max").unwrap_or(255),
-                    quote(&text(&path, "pattern")),
-                    quote(&text(&path, "reason")),
-                    quote(&overlap)
-                );
+                }
+                prelude += "\n// addMount adds one more mount to those already given; the host validates paths and overlaps.\nfunc addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {\n\tvar name, id string\n\tif volume != nil {\n\t\tname, id = volume.volumeTarget()\n\t}\n\tif err := checkReference(\"mount\", \"Volume\", name, \"\"); err != nil {\n\t\treturn nil, err\n\t}\n\treturn append(existing[:len(existing):len(existing)], mountSpec{volume: name, volumeID: id, path: path}), nil\n}\n";
                 out += &format!(
                     "\n{doc}func (b *{name}) {go}(volume VolumeRef, path string) *{name} {{\n\tmounts, err := addMount(b.{k}, volume, path)\n\tif err != nil {{\n\t\treturn b.fail(err)\n\t}}\n\tb.{k} = mounts\n\treturn b\n}}\n"
                 );

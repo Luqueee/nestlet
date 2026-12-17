@@ -606,7 +606,7 @@ func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *Res
 // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 // the size is above the host's per-volume limit or the total quota.
 func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64) (*Volume, error) {
-	if err := checkText("name", name, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}", "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"); err != nil {
+	if err := checkText("name", name, "", ""); err != nil {
 		return nil, err
 	}
 	req := &wire.CreateVolumeRequest{
@@ -631,7 +631,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	if volume != nil {
 		volumeName, volumeID = volume.volumeTarget()
 	}
-	if err := checkReference("name", "Volume", volumeName, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("name", "Volume", volumeName, ""); err != nil {
 		return nil, err
 	}
 	req := &wire.GetVolumeRequest{
@@ -656,7 +656,7 @@ func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, e
 	if volume != nil {
 		volumeName, volumeID = volume.volumeTarget()
 	}
-	if err := checkReference("volume", "Volume", volumeName, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("volume", "Volume", volumeName, ""); err != nil {
 		return nil, err
 	}
 	req := &wire.DeleteVolumeRequest{

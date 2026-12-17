@@ -4,7 +4,6 @@ package nestlet
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/Luqueee/nestlet/sdks/go/wire"
@@ -127,22 +126,14 @@ func (d DiskID) systemDiskID() string { return string(d) }
 
 func (d *SystemDisk) systemDiskID() string { return d.ID }
 
-// addMount validates one more mount of a machine against those already given.
+// addMount adds one more mount to those already given; the host validates paths and overlaps.
 func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {
 	var name, id string
 	if volume != nil {
 		name, id = volume.volumeTarget()
 	}
-	if err := checkReference("mount", "Volume", name, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("mount", "Volume", name, ""); err != nil {
 		return nil, err
-	}
-	if len(path) > 255 || !matches("/[A-Za-z0-9_./-]+", path) || !normalized(path) {
-		return nil, &ConfigError{Field: "mount", Problem: "path must be absolute and normalized, not \"/\", and use only [A-Za-z0-9_./-]"}
-	}
-	for _, other := range existing {
-		if other.path == path || strings.HasPrefix(other.path, path+"/") || strings.HasPrefix(path, other.path+"/") {
-			return nil, &ConfigError{Field: "mount", Problem: "paths must not be equal or nested"}
-		}
 	}
 	return append(existing[:len(existing):len(existing)], mountSpec{volume: name, volumeID: id, path: path}), nil
 }
