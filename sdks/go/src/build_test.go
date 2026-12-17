@@ -80,18 +80,8 @@ func TestContextWalkRefusesAFileThatChangedWhileSent(t *testing.T) {
 	}
 }
 
-func TestPlanChecksStepsBeforeAnythingIsSent(t *testing.T) {
-	for name, plan := range map[string]*ImagePlan{
-		"base whitespace":  From(ImageName("a b")),
-		"run line break":   From(ImageName("alpine")).Run(Shell("a\nb")),
-		"relative workdir": From(ImageName("alpine")).Workdir("rel"),
-		"escaping copy":    From(ImageName("alpine")).Copy("../x", "/x"),
-		"env name":         From(ImageName("alpine")).Env(map[string]string{"A=B": "x"}),
-	} {
-		if plan.err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
+// The host validates every step; the plan only keeps them as given.
+func TestPlanKeepsStepsAsGiven(t *testing.T) {
 	ok := From(ImageName("alpine")).Run(Argv("echo", "hi")).Env(map[string]string{"K": "v"}).Workdir("/w").Copy("src", "/dst")
 	if ok.err != nil || len(ok.steps) != 4 {
 		t.Fatalf("%v %d", ok.err, len(ok.steps))

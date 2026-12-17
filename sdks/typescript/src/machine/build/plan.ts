@@ -3,7 +3,7 @@ import { open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../../model/build';
 import type { MachineClient } from '../../model/client';
-import { checkStep, fromReference, type Step } from './check';
+import { fromReference, type Step } from './check';
 import { canPlan, submitPlan, type Plan } from './index';
 import { MachineConfigError } from '../errors';
 import { isImage } from '../../facade/machines_ops';
@@ -89,7 +89,6 @@ export function imagePlan(
     copy: (source, destination) => next({ kind: 'copy', source, destination }),
     async build(tag, options = {}) {
       const machines = client();
-      for (const step of steps) checkStep(step);
       const hostId = isImage(base) ? (await machines.negotiate()).hostId : '';
       if (!canPlan(machines)) throw new TypeError('the client cannot build plans');
       const sent = wirePlan(fromReference(base, hostId), steps);

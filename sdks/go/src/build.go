@@ -64,12 +64,9 @@ type ImagePlan struct {
 func From(base ImageRef) *ImagePlan {
 	p := &ImagePlan{}
 	_, reference, err := imageParts("base", base)
-	switch {
-	case err != nil:
+	if err != nil {
 		p.err = &ConfigError{Field: "base", Problem: "must be an Image or a non-empty string"}
-	case strings.ContainsAny(reference, " \t\r\n\x00"):
-		p.err = &ConfigError{Field: "base", Problem: "must not contain whitespace"}
-	default:
+	} else {
 		p.base = reference
 	}
 	return p
@@ -86,16 +83,12 @@ func (p *ImagePlan) add(step *wire.BuildStep, err error) *ImagePlan {
 	return p
 }
 
-// A newline would end the instruction and start another one.
-func lineBreak(s string) bool { return strings.ContainsAny(s, "\x00\n\r") }
-
 // Run adds a command run in the image.
 func (p *ImagePlan) Run(command Command) *ImagePlan {
 	argv, shell, err := command.parts("run")
 	switch {
-	case err != nil, command.isShell && (strings.TrimSpace(shell) == "" || lineBreak(shell)),
-		!command.isShell && argv[0] == "":
-		return p.add(nil, &ConfigError{Field: "run", Problem: "must be a non-empty command string without line breaks, or a non-empty array of strings"})
+	case err != nil:
+		return p.add(nil, err)
 	case command.isShell:
 		return p.add(&wire.BuildStep{Step: &wire.BuildStep_Run{Run: &wire.BuildRun{Form: &wire.BuildRun_Shell{Shell: shell}}}}, nil)
 	}
@@ -111,12 +104,6 @@ func (p *ImagePlan) Env(vars map[string]string) *ImagePlan {
 	slices.Sort(keys)
 	set := make([]*wire.BuildVar, 0, len(keys))
 	for _, key := range keys {
-		switch {
-		case key == "" || strings.ContainsAny(key, "=\t\n\v\f\r \x00"):
-			return p.add(nil, &ConfigError{Field: "env", Problem: `names must be non-empty without "=", whitespace or NUL`})
-		case lineBreak(vars[key]):
-			return p.add(nil, &ConfigError{Field: "env", Problem: "the value of " + key + " must be a string without line breaks"})
-		}
 		set = append(set, &wire.BuildVar{Name: key, Value: vars[key]})
 	}
 	return p.add(&wire.BuildStep{Step: &wire.BuildStep_Env{Env: &wire.BuildVars{Vars: set}}}, nil)
@@ -124,22 +111,11 @@ func (p *ImagePlan) Env(vars map[string]string) *ImagePlan {
 
 // Workdir sets the working directory.
 func (p *ImagePlan) Workdir(path string) *ImagePlan {
-	if !strings.HasPrefix(path, "/") || lineBreak(path) {
-		return p.add(nil, &ConfigError{Field: "workdir", Problem: "must be an absolute path without line breaks"})
-	}
 	return p.add(&wire.BuildStep{Step: &wire.BuildStep_Workdir{Workdir: path}}, nil)
 }
 
 // Copy copies source, a path relative to the build context, to destination in the image.
 func (p *ImagePlan) Copy(source, destination string) *ImagePlan {
-	switch {
-	case source == "" || strings.HasPrefix(source, "/") || strings.ContainsRune(source, 0):
-		return p.add(nil, &ConfigError{Field: "copy", Problem: "source must be a non-empty path relative to the context"})
-	case slices.Contains(strings.Split(source, "/"), ".."):
-		return p.add(nil, &ConfigError{Field: "copy", Problem: `source must not contain ".." segments`})
-	case destination == "" || strings.ContainsRune(destination, 0):
-		return p.add(nil, &ConfigError{Field: "copy", Problem: "destination must be a non-empty path"})
-	}
 	return p.add(&wire.BuildStep{Step: &wire.BuildStep_Copy{Copy: &wire.BuildCopy{Source: source, Destination: destination}}}, nil)
 }
 

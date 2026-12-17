@@ -64,6 +64,20 @@
         {"call": "images.inspect", "args": {"image": "committed:1"}, "error": {"reason": "not_found"}},
         {"call": "images.inspect", "args": {"image": "built:1"}, "error": {"reason": "not_found"}}
       ]
+    },
+    {
+      "id": "builds.invalid-plan-step-is-refused-by-host",
+      "title": "A plan step the host rejects is sent as given and refused with the host's reason, and nothing is tagged",
+      "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
+      "requires": ["build"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "buildImage", "args": {"tag": "bad-run:1", "plan": {"base": "busybox:1.37", "steps": [{"run": "echo a\nRUN b"}]}}, "error": {"reason": "invalid_argument"}},
+        {"call": "buildImage", "args": {"tag": "bad-workdir:1", "plan": {"base": "busybox:1.37", "steps": [{"workdir": "relative"}]}}, "error": {"reason": "invalid_argument"}},
+        {"call": "buildImage", "args": {"tag": "bad-env:1", "plan": {"base": "busybox:1.37", "steps": [{"env": {"A=B": "x"}}]}}, "error": {"reason": "invalid_argument"}},
+        {"call": "images.inspect", "args": {"image": "bad-run:1"}, "error": {"reason": "not_found"}}
+      ]
     }
   ]
 }
