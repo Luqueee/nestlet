@@ -11,7 +11,7 @@ echo cpus=$(nproc)
 echo mem_available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm=yes; else echo kvm=no; fi
 PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
-for t in qemu-system-x86_64 qemu-img mkfs.ext4 debugfs; do
+for t in qemu-system-x86_64 qemu-img mkfs.ext4 debugfs rsync cpio gzip tar jq sha256sum timeout flock; do
   if command -v $t >/dev/null 2>&1; then echo "tool_$t=yes"; else echo "tool_$t=no"; fi
 done
 if unshare -Urm true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
@@ -31,6 +31,19 @@ fi
 echo glibc=$(ldd --version 2>&1 | head -1)
 echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
 "#;
+
+/// Tools every node needs besides QEMU and e2fsprogs: check name and probe key. `flock` guards the
+/// remote cache, so only SSH nodes need it.
+const TOOLS: [(&str, &str); 8] = [
+    ("tool-rsync", "rsync"),
+    ("tool-cpio", "cpio"),
+    ("tool-gzip", "gzip"),
+    ("tool-tar", "tar"),
+    ("tool-jq", "jq"),
+    ("tool-sha256sum", "sha256sum"),
+    ("tool-timeout", "timeout"),
+    ("tool-flock", "flock"),
+];
 
 pub struct Check {
     pub name: &'static str,
@@ -131,6 +144,15 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
         yes(facts, "tool_mkfs.ext4") && yes(facts, "tool_debugfs"),
         "mkfs.ext4 and debugfs on PATH (sbin included)".into(),
     );
+    for (name, tool) in TOOLS {
+        if tool != "flock" || node.ssh.is_some() {
+            add(
+                name,
+                yes(facts, &format!("tool_{tool}")),
+                format!("{tool} on PATH"),
+            );
+        }
+    }
     add(
         "namespaces",
         yes(facts, "userns"),
@@ -209,9 +231,80 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
     checks
 }
 
-/// Prints one line per check and returns whether every node passed.
+/// What the machine running the rig has for building guest binaries (see `guest_build`).
+pub struct Coordinator {
+    pub cargo: bool,
+    pub musl_target: bool,
+    pub musl_linker: bool,
+    pub zigbuild: bool,
+    pub zig: bool,
+    pub musl_cc: bool,
+}
+
+pub fn probe_coordinator() -> Coordinator {
+    use crate::guest_build::{has_musl_linker, succeeds};
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let musl_target = Command::new("rustc")
+        .args(["--print", "sysroot"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .is_some_and(|o| {
+            std::path::Path::new(String::from_utf8_lossy(&o.stdout).trim())
+                .join("lib/rustlib/x86_64-unknown-linux-musl")
+                .is_dir()
+        });
+    let zig = succeeds(Command::new("zig").arg("version"));
+    Coordinator {
+        cargo: succeeds(Command::new(&cargo).arg("--version")),
+        musl_target,
+        musl_linker: has_musl_linker(),
+        zigbuild: succeeds(Command::new(&cargo).args(["zigbuild", "--help"])),
+        zig,
+        musl_cc: std::env::var_os("CC_x86_64_unknown_linux_musl").is_some()
+            || succeeds(Command::new("musl-gcc").arg("--version")),
+    }
+}
+
+pub fn evaluate_coordinator(c: &Coordinator) -> Vec<Check> {
+    let check = |name, ok, detail: &str| Check {
+        name,
+        ok,
+        detail: detail.into(),
+    };
+    vec![
+        check("cargo", c.cargo, "cargo runs"),
+        check(
+            "musl-target",
+            c.musl_target,
+            "the x86_64-unknown-linux-musl Rust target is installed (rustup target add)",
+        ),
+        check(
+            "musl-toolchain",
+            c.musl_linker || (c.zigbuild && c.zig),
+            "a musl linker (CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER, CC_x86_64_unknown_linux_musl or musl-gcc) or zig with cargo-zigbuild",
+        ),
+        check(
+            "workload-compiler",
+            c.zig || c.musl_cc,
+            "zig, musl-gcc or CC_x86_64_unknown_linux_musl compiles the OCI conformance workload",
+        ),
+    ]
+}
+
+/// Prints one line per check and returns whether the coordinator and every node passed.
 pub fn run(nodes: &[Node]) -> bool {
+    println!("coordinator");
     let mut all = true;
+    for check in evaluate_coordinator(&probe_coordinator()) {
+        println!(
+            "  {:<7} {}: {}",
+            if check.ok { "ok" } else { "FAIL" },
+            check.name,
+            check.detail
+        );
+        all &= check.ok;
+    }
     for node in nodes {
         println!(
             "{} ({} slots{})",

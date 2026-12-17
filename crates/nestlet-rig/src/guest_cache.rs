@@ -374,6 +374,14 @@ mod tests {
             changed,
             identity(&env, &binaries, &host, &runner, &conformance).unwrap()
         );
+        // A new agent or OCI helper must never reuse a prepared lab built with the old one.
+        let mut seen = vec![original, changed];
+        for guest in [&binaries.agent, &binaries.oci_prepare] {
+            fs::write(guest, b"rebuilt").unwrap();
+            let next = identity(&env, &binaries, &host, &runner, &conformance).unwrap();
+            assert!(!seen.contains(&next));
+            seen.push(next);
+        }
     }
 
     #[test]

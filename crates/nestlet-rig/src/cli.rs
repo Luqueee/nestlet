@@ -190,111 +190,143 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     let bin = private.path().join("bin");
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let go_binary = bin.join("nestlet-conformance-go");
-    // Guest preparation uses the Go machine API even when only TypeScript scenarios are selected.
-    build_go(&repo, &go_binary)?;
-    let host = snapshot_host(ensure_host(&repo)?, &bin)?;
-    let fault_host = if crate::fault_host::needed(&ids, &options.only) {
-        Some(crate::fault_host::snapshot(
-            crate::fault_host::ensure(&repo)?,
-            &bin,
-        )?)
-    } else {
-        None
-    };
-    let binaries = crate::guest_build::build(
-        &repo,
-        &state.join("guest-build"),
-        &private.path().join("guest-bin"),
-    )?;
-    let conformance = repo.join("api/conformance");
+    let report_dir = options
+        .report_dir
+        .clone()
+        .unwrap_or_else(|| state.join("reports").join(private.name()));
     let mut fixture_ids = std::collections::BTreeMap::new();
-    for node in selected.iter_mut().filter(|n| n.ssh.is_none()) {
-        if node.slots() == 0 {
-            return Err(format!(
-                "{} has insufficient resources for a guest",
-                node.name
-            ));
-        }
-        eprintln!("preparing guests on {}", node.name);
-        let (env, id) = crate::guest_cache::prepare(
-            Path::new(&node.env_file),
-            &binaries,
-            &host,
-            &go_binary,
-            &conformance,
-            &state.join("guest-cache"),
-            options.timeout_s,
-        )?;
-        node.env_file = env.to_string_lossy().into_owned();
-        fixture_ids.insert(node.name.clone(), id);
-    }
-    let first_local = selected.iter().find(|n| n.ssh.is_none());
-    let local_lab = first_local.map(|n| PathBuf::from(&n.env_file));
-    if fault_host.is_some()
-        && let Some(env) = &local_lab
-    {
-        eprintln!("checking that the default nestlet-host refuses system.faults");
-        crate::fault_host::check_default_refuses(&host, &crate::sync::lab_variables(env)?)?;
-    }
-    let local_identity = first_local.and_then(|n| fixture_ids.get(&n.name)).cloned();
     let mut remote_caches = Vec::new();
-    let expected = if selected.iter().any(|n| n.ssh.is_some()) {
-        // Everything a remote node runs is installed from here on every run (rsync sends only what
-        // changed), so a rebuilt binary or a new lab disk never needs a manual step.
-        let sources = crate::sync::Sources {
-            rig: std::env::current_exe().map_err(|e| e.to_string())?,
-            host: host.clone(),
-            fault_host: fault_host.clone(),
-            go_runner: go_binary.clone(),
-            scenarios: repo.join("api/conformance"),
+    // Where the closure below is; named in prepared-guests.json when it fails.
+    let mut at = (String::from("coordinator"), "build the Go runner");
+    let prepared = (|| -> Result<_, String> {
+        // Guest preparation uses the Go machine API even when only TypeScript scenarios are selected.
+        build_go(&repo, &go_binary)?;
+        at.1 = "snapshot nestlet-host";
+        let host = snapshot_host(ensure_host(&repo)?, &bin)?;
+        at.1 = "build or snapshot nestlet-host-fault";
+        let fault_host = if crate::fault_host::needed(&ids, &options.only) {
+            Some(crate::fault_host::snapshot(
+                crate::fault_host::ensure(&repo)?,
+                &bin,
+            )?)
+        } else {
+            None
         };
-        for node in selected.iter_mut().filter(|n| n.ssh.is_some()) {
+        at.1 = "build the guest binaries";
+        let binaries = crate::guest_build::build(
+            &repo,
+            &state.join("guest-build"),
+            &private.path().join("guest-bin"),
+        )?;
+        let conformance = repo.join("api/conformance");
+        for node in selected.iter_mut().filter(|n| n.ssh.is_none()) {
+            at = (node.name.clone(), "prepare the guests");
             if node.slots() == 0 {
                 return Err(format!(
                     "{} has insufficient resources for a guest",
                     node.name
                 ));
             }
-            eprintln!("installing on {}", node.name);
-            if let Some(env) = &local_lab {
-                let identity = local_identity
-                    .as_deref()
-                    .ok_or("prepared local identity is missing")?;
-                let mut guard = crate::remote_cache::Guard::acquire(node, identity)?;
-                node.env_file = format!(
-                    "{}/prepared.env",
-                    crate::remote_cache::entry(&node.workdir, identity)
-                );
-                crate::sync::run_node(node, &sources, None)?;
-                if !crate::remote_cache::ready(node, identity)? {
-                    guard.mode("exclusive")?;
-                    if !crate::remote_cache::ready(node, identity)? {
-                        crate::remote_cache::begin(node, identity)?;
-                        crate::sync::run_prepared(node, &sources, env, identity)?;
-                        crate::sync::verify_lab(node, env)?;
-                        crate::remote_cache::complete(node, identity)?;
-                    }
-                    guard.mode("shared")?;
+            eprintln!("preparing guests on {}", node.name);
+            let (env, id) = crate::guest_cache::prepare(
+                Path::new(&node.env_file),
+                &binaries,
+                &host,
+                &go_binary,
+                &conformance,
+                &state.join("guest-cache"),
+                options.timeout_s,
+            )?;
+            node.env_file = env.to_string_lossy().into_owned();
+            fixture_ids.insert(node.name.clone(), id);
+        }
+        let first_local = selected.iter().find(|n| n.ssh.is_none());
+        let local_lab = first_local.map(|n| PathBuf::from(&n.env_file));
+        if fault_host.is_some()
+            && let Some(env) = &local_lab
+        {
+            at = (
+                "coordinator".into(),
+                "check that the default nestlet-host refuses system.faults",
+            );
+            eprintln!("checking that the default nestlet-host refuses system.faults");
+            crate::fault_host::check_default_refuses(&host, &crate::sync::lab_variables(env)?)?;
+        }
+        let local_identity = first_local.and_then(|n| fixture_ids.get(&n.name)).cloned();
+        let expected = if selected.iter().any(|n| n.ssh.is_some()) {
+            // Everything a remote node runs is installed from here on every run (rsync sends only what
+            // changed), so a rebuilt binary or a new lab disk never needs a manual step.
+            let sources = crate::sync::Sources {
+                rig: std::env::current_exe().map_err(|e| e.to_string())?,
+                host: host.clone(),
+                fault_host: fault_host.clone(),
+                go_runner: go_binary.clone(),
+                scenarios: repo.join("api/conformance"),
+            };
+            for node in selected.iter_mut().filter(|n| n.ssh.is_some()) {
+                if node.slots() == 0 {
+                    return Err(format!(
+                        "{} has insufficient resources for a guest",
+                        node.name
+                    ));
                 }
-                crate::sync::verify_lab(node, env)?;
-                remote_caches.push((node.clone(), guard));
-                fixture_ids.insert(node.name.clone(), identity.to_owned());
-            } else {
-                crate::sync::run_node(node, &sources, None)?;
-                crate::sync::guest_binaries(node, &binaries)?;
-                let (env, id) =
-                    prepare_remote_node(node, &binaries, &host, &go_binary, options.timeout_s)?;
-                node.env_file = env;
-                fixture_ids.insert(node.name.clone(), id);
+                at = (node.name.clone(), "install on the node");
+                eprintln!("installing on {}", node.name);
+                if let Some(env) = &local_lab {
+                    let identity = local_identity
+                        .as_deref()
+                        .ok_or("prepared local identity is missing")?;
+                    let mut guard = crate::remote_cache::Guard::acquire(node, identity)?;
+                    node.env_file = format!(
+                        "{}/prepared.env",
+                        crate::remote_cache::entry(&node.workdir, identity)
+                    );
+                    crate::sync::run_node(node, &sources, None)?;
+                    if !crate::remote_cache::ready(node, identity)? {
+                        guard.mode("exclusive")?;
+                        if !crate::remote_cache::ready(node, identity)? {
+                            crate::remote_cache::begin(node, identity)?;
+                            at.1 = "copy the prepared lab";
+                            crate::sync::run_prepared(node, &sources, env, identity)?;
+                            at.1 = "verify the copied lab";
+                            crate::sync::verify_lab(node, env)?;
+                            crate::remote_cache::complete(node, identity)?;
+                        }
+                        guard.mode("shared")?;
+                    }
+                    at.1 = "verify the copied lab";
+                    crate::sync::verify_lab(node, env)?;
+                    remote_caches.push((node.clone(), guard));
+                    fixture_ids.insert(node.name.clone(), identity.to_owned());
+                } else {
+                    crate::sync::run_node(node, &sources, None)?;
+                    at.1 = "prepare the guests on the node";
+                    crate::sync::guest_binaries(node, &binaries)?;
+                    let (env, id) =
+                        prepare_remote_node(node, &binaries, &host, &go_binary, options.timeout_s)?;
+                    node.env_file = env;
+                    fixture_ids.insert(node.name.clone(), id);
+                }
             }
+            at.1 = "compare the installed binaries";
+            let digests = local_digests(&host, fault_host.as_deref(), &go_binary)?;
+            for node in selected.iter().filter(|n| n.ssh.is_some()) {
+                at = (node.name.clone(), "validate the guests");
+                validate_remote(node, &digests, options.timeout_s)?;
+            }
+            Some(digests)
+        } else {
+            None
+        };
+        Ok((expected, fault_host, host))
+    })();
+    let (expected, fault_host, host) = match prepared {
+        Ok(done) => done,
+        Err(error) => {
+            // The reports of a run that never started are still written, so the failure is findable.
+            let _ = write_preparation_failure(&report_dir, &at.0, at.1, &error, &fixture_ids);
+            return Err(error);
         }
-        let digests = local_digests(&host, fault_host.as_deref(), &go_binary)?;
-        for node in selected.iter().filter(|n| n.ssh.is_some()) {
-            validate_remote(node, &digests, options.timeout_s)?;
-        }
-        Some(digests)
-    } else {
-        None
     };
     let mut links = Vec::new();
     let mut handles = Vec::new();
@@ -354,11 +386,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     if let Err(error) = history.save(&history_file) {
         eprintln!("nestlet-rig: cannot save the duration history: {error}");
     }
-    // One directory per run: two runs never overwrite each other's reports.
-    let report_dir = options
-        .report_dir
-        .clone()
-        .unwrap_or_else(|| state.join("reports").join(private.name()));
+    // One directory per run (chosen before preparation): two runs never overwrite each other.
     report::write(&summary, &report_dir).map_err(|e| format!("writing the reports: {e}"))?;
     std::fs::write(
         report_dir.join("prepared-guests.json"),
@@ -368,6 +396,26 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     print!("{}", report::table(&summary));
     println!("reports in {}", report_dir.display());
     Ok(report::exit_code(&summary))
+}
+
+/// Records where guest preparation stopped, next to the identities that were prepared before it.
+pub fn write_preparation_failure(
+    report_dir: &Path,
+    node: &str,
+    step: &str,
+    error: &str,
+    prepared: &std::collections::BTreeMap<String, String>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(report_dir).map_err(|e| e.to_string())?;
+    let report = serde_json::json!({
+        "failed": { "node": node, "step": step, "error": error },
+        "prepared": prepared,
+    });
+    std::fs::write(
+        report_dir.join("prepared-guests.json"),
+        serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn validate_remote(
@@ -419,7 +467,7 @@ fn validate_remote_result(node: &str, summary: &crate::coordinator::Summary) -> 
         })
         .unwrap_or("validation did not pass");
     Err(format!(
-        "guest portability validation on {node} failed: {reason}; check the configured OCI fixture and node architecture"
+        "guest portability validation on {node} failed: {reason}; check the node architecture and that the prepared guest was copied intact"
     ))
 }
 

@@ -67,3 +67,21 @@ fn an_sdk_no_node_can_run_is_incomplete_with_a_ts_report() {
     assert_eq!(report["incomplete"][0]["id"], "x.one");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_failed_preparation_is_recorded_next_to_the_exit_code() {
+    let dir = sandbox("prepare");
+    let reports = dir.join("reports");
+    // The throwaway checkout has no Go module, so the first preparation step cannot succeed.
+    let out = run(&dir, &["--report-dir", reports.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(2));
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(reports.join("prepared-guests.json")).unwrap())
+            .unwrap();
+    assert_eq!(recorded["failed"]["node"], "coordinator");
+    assert_eq!(recorded["failed"]["step"], "build the Go runner");
+    let error = recorded["failed"]["error"].as_str().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains(error));
+    assert_eq!(recorded["prepared"], serde_json::json!({}));
+    std::fs::remove_dir_all(dir).unwrap();
+}
