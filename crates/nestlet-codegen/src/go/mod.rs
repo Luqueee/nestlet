@@ -57,7 +57,9 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
         if params.client
             && let Some(client) = ops::client(pool, &file)?
         {
-            outputs.push((format!("{stem}_ops_gen.go"), unit.file(&client.ops)));
+            if !client.ops.is_empty() {
+                outputs.push((format!("{stem}_ops_gen.go"), unit.file(&client.ops)));
+            }
             if let Some(builder) = client.builder {
                 outputs.push((format!("{stem}_builder_gen.go"), unit.file(&builder)));
             }

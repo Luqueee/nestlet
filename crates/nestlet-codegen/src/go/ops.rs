@@ -739,6 +739,13 @@ fn options_type(name: &str, members: &[Option_]) -> String {
     struct_decl(&doc, name, &members)
 }
 
+/// Whether the operations of this file are written by hand (task 3.2 of `retire-nestlet-codegen`):
+/// the machines service's client and handle operations live in `sdks/go/src/*.go`; its fluent
+/// builder is still generated. Another service's operations are still generated.
+fn hand_ops(file: &FileDescriptor) -> bool {
+    file.name() == "nestlet/machines/v1/machines.proto"
+}
+
 pub fn client(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Client>, String> {
     let ext = Extensions::new(pool)?;
     let cx = Context::new(&ext, file);
@@ -747,6 +754,7 @@ pub fn client(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Cli
     let mut builder = None;
     let mut files = String::new();
     let mut produced = false;
+    let hand = hand_ops(file);
     for service in file.services() {
         for method in service.methods() {
             let Some(o) = option(&method.options(), &ext.method) else {
@@ -755,6 +763,9 @@ pub fn client(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Cli
             if !text(&o, "builder").is_empty() {
                 builder = Some(builder::build(&cx, &method, &o)?);
                 produced = true;
+            }
+            if hand {
+                continue;
             }
             if flag(&o, "memoize") {
                 code += &negotiate(&cx, &method, &o)?;
