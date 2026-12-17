@@ -95,19 +95,11 @@ type BuilderOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Builder entry point, e.g. "machines.builder".
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Fields of which exactly one is set (the boot source). Setting two fails on the second
-	// ("cannot be combined with <first setter>"), setting none on the first ("or <second setter> is
-	// required").
+	// Fields of which the host wants exactly one (the boot source). The SDK sends what was set and
+	// the host refuses a combination it does not accept.
 	OneOf []string `protobuf:"bytes,2,rep,name=one_of,json=oneOf,proto3" json:"one_of,omitempty"`
-	// When this one of `one_of` is chosen, the fields in `excludes` cannot be set ("is unsupported
-	// for <excludes_label>", "are" for a repeated field).
-	ExcludedBy string `protobuf:"bytes,3,opt,name=excluded_by,json=excludedBy,proto3" json:"excluded_by,omitempty"`
-	// Fields that cannot be set when `excluded_by` is chosen.
-	Excludes []string `protobuf:"bytes,4,rep,name=excludes,proto3" json:"excludes,omitempty"`
-	// What the SDK calls the chosen source in the error it raises, for example "image machines".
-	ExcludesLabel string `protobuf:"bytes,5,opt,name=excludes_label,json=excludesLabel,proto3" json:"excludes_label,omitempty"`
-	// A plan field in `excludes` stays allowed for plans of these modes, such as "nat".
-	AllowsMode    []string `protobuf:"bytes,6,rep,name=allows_mode,json=allowsMode,proto3" json:"allows_mode,omitempty"`
+	// The `one_of` field that selects the image form of the request (its setter takes an image).
+	ExcludedBy    string `protobuf:"bytes,3,opt,name=excluded_by,json=excludedBy,proto3" json:"excluded_by,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -161,27 +153,6 @@ func (x *BuilderOptions) GetExcludedBy() string {
 		return x.ExcludedBy
 	}
 	return ""
-}
-
-func (x *BuilderOptions) GetExcludes() []string {
-	if x != nil {
-		return x.Excludes
-	}
-	return nil
-}
-
-func (x *BuilderOptions) GetExcludesLabel() string {
-	if x != nil {
-		return x.ExcludesLabel
-	}
-	return ""
-}
-
-func (x *BuilderOptions) GetAllowsMode() []string {
-	if x != nil {
-		return x.AllowsMode
-	}
-	return nil
 }
 
 // A constraint an SDK checks before the call, with the same rule the host applies.
@@ -946,16 +917,12 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x19\n" +
 	"\bid_field\x18\x02 \x01(\tR\aidField\x12\x1d\n" +
 	"\n" +
-	"name_field\x18\x03 \x01(\tR\tnameField\"\xc0\x01\n" +
+	"name_field\x18\x03 \x01(\tR\tnameField\"n\n" +
 	"\x0eBuilderOptions\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x15\n" +
 	"\x06one_of\x18\x02 \x03(\tR\x05oneOf\x12\x1f\n" +
 	"\vexcluded_by\x18\x03 \x01(\tR\n" +
-	"excludedBy\x12\x1a\n" +
-	"\bexcludes\x18\x04 \x03(\tR\bexcludes\x12%\n" +
-	"\x0eexcludes_label\x18\x05 \x01(\tR\rexcludesLabel\x12\x1f\n" +
-	"\vallows_mode\x18\x06 \x03(\tR\n" +
-	"allowsMode\"\xd3\x02\n" +
+	"excludedByJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\a\"\xd3\x02\n" +
 	"\x0fValidateOptions\x12\x15\n" +
 	"\x03min\x18\x01 \x01(\x04H\x00R\x03min\x88\x01\x01\x12\x15\n" +
 	"\x03max\x18\x02 \x01(\x04H\x01R\x03max\x88\x01\x01\x12\x18\n" +
