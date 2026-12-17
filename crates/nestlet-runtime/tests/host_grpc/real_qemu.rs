@@ -35,6 +35,9 @@ const POLL: Duration = Duration::from_millis(50);
 
 #[path = "real_cli.rs"]
 mod cli;
+#[cfg(feature = "fault-injection")]
+#[path = "real_faults.rs"]
+mod faults;
 #[path = "real_foreground.rs"]
 mod foreground;
 #[path = "real_parity.rs"]
@@ -98,6 +101,18 @@ fn launch_with(
     shell: Option<&Path>,
     guest_statistics: bool,
     machines: bool,
+) -> Launcher {
+    launch_configured(root, agent, shell, guest_statistics, machines, None)
+}
+
+/// As [`launch_with`], with the keys of `system` (an object) added to the host's `system` section.
+fn launch_configured(
+    root: &Path,
+    agent: Option<&Path>,
+    shell: Option<&Path>,
+    guest_statistics: bool,
+    machines: bool,
+    system: Option<serde_json::Value>,
 ) -> Launcher {
     let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend() else {
         panic!("this test drives QEMU only")
@@ -201,6 +216,12 @@ exec mkfs.ext4 "$@"
             "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2,
             "nat": true
         });
+    }
+    if let Some(system) = system {
+        settings["system"]
+            .as_object_mut()
+            .expect("a machines host")
+            .extend(system.as_object().expect("system keys").clone());
     }
     if machines {
         settings["images"]["fixture-user"] = json!(root.join("oci-user/layout"));

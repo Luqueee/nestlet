@@ -418,6 +418,7 @@ pub(super) async fn begin(slot: &Arc<Slot>) -> Result<(Arc<dyn ProcessHost>, Liv
             .as_ref()
             .expect("a running machine has its instance")
             .processes()
+            .map(|host| slot.faults.processes(host))
             .map_err(|_| {
                 reason::status(
                     Code::FailedPrecondition,
