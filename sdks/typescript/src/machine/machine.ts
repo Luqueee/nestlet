@@ -10,7 +10,7 @@ import type {
 import type { Image, ImageOptions } from '../model/images';
 import type { ProcessOptions } from '../model/process';
 import type { MachineReply } from '../facade/machine';
-import { machineCalls } from '../facade/machines_ops';
+import { machineCalls } from './calls';
 import { tracked } from './observation';
 import { ownerStream } from './owner';
 import { spawnProcess } from './process';

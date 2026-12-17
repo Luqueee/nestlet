@@ -20,6 +20,12 @@ export async function regularFile(path: unknown): Promise<{ handle: FileHandle; 
   }
 }
 
+/** A request stream: the header part, then the data in parts. */
+export async function* framed<T>(header: T, chunks: AsyncIterable<Uint8Array>) {
+  yield { part: { case: 'header' as const, value: header } };
+  for await (const data of chunks) yield { part: { case: 'data' as const, value: data } };
+}
+
 /** The data parts of a download of an image archive; any other part is a protocol error. */
 export async function* archiveData(
   chunks: AsyncIterable<{

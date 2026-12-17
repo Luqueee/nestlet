@@ -382,6 +382,22 @@
     "src/machine/errors.ts",
     "src/machine/transport.ts"
   ],
+  "src/machine/calls.ts": [
+    "node:crypto",
+    "src/facade/capabilities.ts",
+    "src/facade/exec.ts",
+    "src/facade/exec_wire.ts",
+    "src/facade/machine.ts",
+    "src/facade/machine_wire.ts",
+    "src/facade/machines.ts",
+    "src/facade/system_disk.ts",
+    "src/facade/system_disk_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/files.ts",
+    "src/machine/references.ts",
+    "src/machine/transport.ts"
+  ],
   "src/machine/disks.ts": [
     "src/facade/capabilities.ts",
     "src/facade/system_disk.ts",
@@ -392,6 +408,18 @@
     "src/machine/transport.ts"
   ],
   "src/machine/errors.ts": ["src/facade/errors_reasons.ts", "src/rpc/connection.ts"],
+  "src/machine/files.ts": [
+    "node:fs",
+    "node:fs/promises",
+    "src/facade/capabilities.ts",
+    "src/facade/files.ts",
+    "src/facade/files_wire.ts",
+    "src/facade/machines.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/transfer.ts",
+    "src/machine/transport.ts"
+  ],
   "src/machine/fork.ts": [
     "src/facade/machine.ts",
     "src/facade/machines_ops.ts",
@@ -450,7 +478,7 @@
   "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
-    "src/facade/machines_ops.ts",
+    "src/machine/calls.ts",
     "src/machine/observation.ts",
     "src/machine/owner.ts",
     "src/machine/process.ts",
