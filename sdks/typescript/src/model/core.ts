@@ -1,7 +1,7 @@
 import type { ByteSize, ForkOptions, RestoreOptions, SnapshotOptions } from '../facade/machines';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineMount, Volume } from '../facade/volume';
-import type { MachineHandleOps } from '../facade/machines_api';
+import type { MachineHandleOps } from '../machine/api';
 import type { MachineState } from '../facade/machine';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';

@@ -133,6 +133,12 @@ const HAND_WRITTEN: &[Hand] = &[
     },
 ];
 
+/// Whether the whole client layer of this file (operations, public types, builder, size codec,
+/// negotiator) is written by hand in `src/machine`: the machines service's.
+pub fn is_hand_client(file: &FileDescriptor) -> bool {
+    file.name() == "nestlet/machines/v1/machines.proto"
+}
+
 /// Whether the fluent builder of this file is written by hand: the machines service's `start`
 /// (`src/machine/start.ts`); another service's builder is still generated.
 fn hand_builder(file: &FileDescriptor) -> bool {

@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import type { machineOperations } from '../../facade/machines_ops';
+import type { machineOperations } from '../operations';
 import type { BuildClient, BuildOptions, BuildRequest, BuiltImage } from '../../model/build';
 import type { MachineClient } from '../../model/client';
 import type { HostCapabilities } from '../../model/core';

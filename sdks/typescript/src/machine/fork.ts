@@ -1,5 +1,5 @@
 import type { HostCapabilities, Machine, RestoreReport } from '../model/core';
-import type { machineOperations } from '../facade/machines_ops';
+import type { machineOperations } from './operations';
 import type { MachineReply } from '../facade/machine';
 import { machineHandle } from './machine';
 import type { Transport } from './transport';

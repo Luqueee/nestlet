@@ -1,5 +1,5 @@
 import type { ByteSize } from '../facade/machines';
-import { parseSize } from '../facade/machines_size';
+import { parseSize } from './size';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { Volume } from '../facade/volume';
 import { toVolume } from '../facade/volume_wire';

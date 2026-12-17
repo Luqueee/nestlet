@@ -4,7 +4,7 @@ import { constants } from 'node:fs';
 import { lstat, open, readFile, readdir, readlink, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BuildEntryKind } from '../../generated/build_pb';
-import type { machineOperations } from '../../facade/machines_ops';
+import type { machineOperations } from '../operations';
 import { MachineConfigError } from '../errors';
 
 export type UploadBuild = ReturnType<typeof machineOperations>['uploadBuild'];

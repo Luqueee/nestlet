@@ -4,7 +4,7 @@ import type { HostConnection } from '../rpc/connection';
 import { owned } from './fork';
 import { openObserver } from './machine';
 import { buildOps } from './build/index';
-import { machineOperations, negotiator } from '../facade/machines_ops';
+import { machineOperations, negotiator } from './operations';
 import { randomUUID } from 'node:crypto';
 import { MachinesService, OwnershipMode } from '../generated/machines_pb';
 import { toMachineReply } from '../facade/machine_wire';
