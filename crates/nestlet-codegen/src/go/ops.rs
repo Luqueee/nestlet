@@ -740,8 +740,8 @@ fn options_type(name: &str, members: &[Option_]) -> String {
 }
 
 /// Whether the operations of this file are written by hand (task 3.2 of `retire-nestlet-codegen`):
-/// the machines service's client and handle operations live in `sdks/go/src/*.go`; its fluent
-/// builder is still generated. Another service's operations are still generated.
+/// the machines service's client and handle operations and its fluent builder live in
+/// `sdks/go/src/*.go`. Another service's operations are still generated.
 fn hand_ops(file: &FileDescriptor) -> bool {
     file.name() == "nestlet/machines/v1/machines.proto"
 }
@@ -760,12 +760,12 @@ pub fn client(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Cli
             let Some(o) = option(&method.options(), &ext.method) else {
                 continue;
             };
+            if hand {
+                continue;
+            }
             if !text(&o, "builder").is_empty() {
                 builder = Some(builder::build(&cx, &method, &o)?);
                 produced = true;
-            }
-            if hand {
-                continue;
             }
             if flag(&o, "memoize") {
                 code += &negotiate(&cx, &method, &o)?;
