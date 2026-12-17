@@ -1,3 +1,5 @@
+import type { ByteSize } from '../facade/machines';
+import { parseSize } from '../facade/machines_size';
 import type { Machine } from '../model/core';
 import { InvalidReferenceError, MachineConfigError } from './errors';
 
@@ -24,6 +26,13 @@ export function u32(field: string, value: number | undefined): number {
   return value;
 }
 
+/** A size in whole MiB, rounded up. */
+export function mebibytes(field: string, value: ByteSize): number {
+  const mib = (parseSize(field, value) + 1048575n) / 1048576n;
+  if (mib > 0xffff_ffffn) throw new MachineConfigError(field, 'is too large');
+  return Number(mib);
+}
+
 /** A required non-empty string. */
 export function nonEmpty(field: string, value: unknown): string {
   if (typeof value !== 'string' || !value)
@@ -40,7 +49,7 @@ export function optionalString(field: string, value: string | undefined): string
 
 const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
 
-function isImage(value: unknown): value is { hostId: string; digest: string } {
+export function isImage(value: unknown): value is { hostId: string; digest: string } {
   return (
     typeof value === 'object' &&
     value !== null &&
