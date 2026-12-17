@@ -42,6 +42,8 @@ pub struct Client {
     pub negotiator: Option<String>,
     /// The hand-written families whose operations are spread into the operations object.
     pub hand: Vec<String>,
+    /// Every operation of the handle is written by hand: no `machineCalls` is emitted.
+    pub hand_calls: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -128,6 +130,25 @@ const HAND_WRITTEN: &[Hand] = &[
 /// Whether the client operation `name` is written by hand.
 fn is_hand(name: &str) -> bool {
     HAND_WRITTEN.iter().any(|h| h.ops.contains(&name))
+}
+
+/// The machine handle's operations the TypeScript SDK writes by hand in `src/machine/calls.ts`
+/// (task 3.2 of `retire-nestlet-codegen`); the emitter keeps their public types only.
+const HAND_CALLS: &[&str] = &[
+    "refresh",
+    "exec",
+    "stop",
+    "seal",
+    "destroy",
+    "restart",
+    "files.read",
+    "files.write",
+    "files.upload",
+];
+
+/// Whether the handle operation `name` is written by hand.
+fn is_hand_call(name: &str) -> bool {
+    HAND_CALLS.contains(&name)
 }
 
 /// An argument after resolution.
@@ -768,6 +789,11 @@ fn op(
     } else {
         body.push(format!("return {send}({name:?}, async () => {mapped});"));
     }
+    let hand = if bound.is_some() {
+        is_hand_call(&label)
+    } else {
+        is_hand(&name)
+    };
     Ok(Op {
         doc: cx.docs.jsdoc(method.path(), "    "),
         name: label,
@@ -780,7 +806,7 @@ fn op(
         gated: false,
         on_handle: text(o, "on_handle"),
         hidden: bound.as_ref().is_some_and(|b| flag(b, "internal")),
-        hand: bound.is_none() && is_hand(&name),
+        hand,
     })
 }
 
@@ -819,7 +845,7 @@ pub fn client(
                 negotiate_info = Some((model, lower_first(method.name()), deadline(&o)));
             }
             for s in messages(Some(&o), "streams") {
-                let hand = is_hand(&text(&s, "name"));
+                let hand = is_hand(&text(&s, "name")) || is_hand_call(&text(&s, "name"));
                 let built = uses.build(hand, |u| {
                     streams::build(&cx, &method, &o, &s, u, &mut Vec::new())
                 })?;
@@ -829,8 +855,9 @@ pub fn client(
                     ops.push(built.op);
                 }
             }
-            if option_message(&o, "bound").is_some() {
-                calls.push(op(&cx, &method, &o, &mut uses, &mut Vec::new())?);
+            if let Some(bound) = option_message(&o, "bound") {
+                let hand = is_hand_call(&text(&bound, "name"));
+                calls.push(uses.build(hand, |u| op(&cx, &method, &o, u, &mut Vec::new()))?);
             } else if !text(&o, "client").is_empty() {
                 let hand = is_hand(&text(&o, "client"));
                 ops.push(uses.build(hand, |u| op(&cx, &method, &o, u, &mut Vec::new()))?);
@@ -915,9 +942,22 @@ pub fn client(
             extra.push(name.into());
         }
     }
-    for t in option_types(pool, file)? {
-        extra.push(t.name);
-    }
+    // The option types of a hand-written operation are only named by the public types.
+    let emitted: String = ops
+        .iter()
+        .chain(&calls)
+        .filter(|o| !o.hand)
+        .map(|o| o.params.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let options = option_types(pool, file)?;
+    api_types.extend(options.iter().map(|t| t.name.clone()));
+    types.extend(
+        options
+            .into_iter()
+            .map(|t| t.name)
+            .filter(|n| replace_word(&emitted, n, "") != emitted),
+    );
     types.extend(extra.iter().cloned());
     api_types.extend(extra);
     let home = |name: &str| homes.get(name).cloned().unwrap_or_else(|| own.clone());
@@ -1071,6 +1111,7 @@ pub fn client(
         call_state: calls.iter().flat_map(|c| c.state.clone()).collect(),
         call_gate: calls.iter().any(|c| c.gated),
         call_groups: groups,
+        hand_calls: !calls.is_empty() && calls.iter().all(|c| c.hand),
         calls: plain,
         hand: hand
             .iter()

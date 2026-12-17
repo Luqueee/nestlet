@@ -6,7 +6,7 @@ import type { ImageOptions, LoadImageOptions, PullImageOptions } from '../facade
 import { MachinesService } from '../generated/machines_pb';
 import { MachineConfigError, MachineError, mapped, resourceExhausted } from './errors';
 import { imageTarget, nonEmpty, optionalString } from './references';
-import { archiveData, regularFile, writeNew } from './transfer';
+import { archiveData, framed, regularFile, writeNew } from './transfer';
 import type { Transport } from './transport';
 
 type Gate = (operation: string, capability: keyof HostCapabilities) => Promise<HostCapabilities>;
@@ -20,11 +20,6 @@ type Machines = Awaited<ReturnType<Transport['machines']>>;
 
 const signalOf = (t: Transport, options: ImageOptions) =>
   options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-
-async function* framed<T>(header: T, chunks: AsyncIterable<Uint8Array>) {
-  yield { part: { case: 'header' as const, value: header } };
-  for await (const data of chunks) yield { part: { case: 'data' as const, value: data } };
-}
 
 /** A gated unary call: the request is built first, the capability is checked, then it is sent. */
 async function gated<T>(
