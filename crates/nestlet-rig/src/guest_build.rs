@@ -30,6 +30,16 @@ pub(crate) fn build(
     target_dir: &Path,
     private: &Path,
 ) -> Result<GuestBinaries, String> {
+    build_with(repo, target_dir, private, &[])
+}
+
+/// `build` with extra environment for cargo (a test builds an agent that hides a capability).
+pub(crate) fn build_with(
+    repo: &Path,
+    target_dir: &Path,
+    private: &Path,
+    env: &[(&str, &str)],
+) -> Result<GuestBinaries, String> {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let sub = cargo_subcommand(has_musl_linker(), || {
         succeeds(Command::new(&cargo).args(["zigbuild", "--help"]))
@@ -37,6 +47,7 @@ pub(crate) fn build(
     })?;
     let status = Command::new(&cargo)
         .current_dir(repo)
+        .envs(env.iter().copied())
         .args(cargo_args(sub, target_dir))
         .status()
         .map_err(|e| format!("cannot run {}: {e}", Path::new(&cargo).display()))?;
