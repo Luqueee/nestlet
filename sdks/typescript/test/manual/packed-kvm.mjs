@@ -40,7 +40,7 @@ function hostFixture(input) {
   };
 }
 
-/** @param {import('@nestlet/client').WorkspaceLease} lease */
+/** @param {import('nestlet').WorkspaceLease} lease */
 async function url(lease) {
   const { host: address, port } = await lease.ready({ signal: AbortSignal.timeout(35_000) });
   assert.equal(address, '127.0.0.1');
@@ -75,7 +75,7 @@ const workspace = {
 };
 const entries = async () => (await readdir(tmpdir())).toSorted((a, b) => a.localeCompare(b));
 const initial = await entries();
-const { createNestletClient } = await import('@nestlet/client');
+const { createNestletClient } = await import('nestlet');
 const first = createNestletClient({ host });
 const second = createNestletClient({ host });
 /** @type {unknown[]} */

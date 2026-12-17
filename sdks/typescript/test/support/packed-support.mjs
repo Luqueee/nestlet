@@ -45,7 +45,7 @@ export async function install(script) {
     filename: String(list[0].filename),
     files: list[0].files.map((entry) => (isRecord(entry) ? String(entry.path) : '')),
   };
-  const target = join(dir, 'node_modules', '@nestlet', 'client');
+  const target = join(dir, 'node_modules', 'nestlet');
   await mkdir(target, { recursive: true });
   await run('tar', ['-xzf', join(dir, packed.filename), '-C', target, '--strip-components=1']);
   const manifest = parse(await readFile(join(root, 'package.json'), 'utf8'));

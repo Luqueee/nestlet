@@ -12,7 +12,7 @@ import {
   type MachineNetwork,
   type NetworkState,
   type MachineBuilder,
-} from '@nestlet/client/machines';
+} from 'nestlet/machines';
 
 declare const machine: Machine;
 declare const disk: SystemDisk;

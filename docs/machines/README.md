@@ -4,7 +4,7 @@ Operator and SDK guide for **machines**: VMs booted from sealed system disks (or
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
-**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The Rust crates and the TypeScript package are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
+**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
 
 ## Installation
 
@@ -91,12 +91,12 @@ go get github.com/Luqueee/nestlet/sdks/go/src
 
 `TO CONFIRM`: that this path resolves from a public proxy (the repository's visibility and tags are not checked here, `sdks/go/go.mod`). From a checkout, use a `replace` directive to `sdks/go`.
 
-**TypeScript** (`@nestlet/client`, ESM, Node 24): the package is not published and its name is not settled (`sdks/typescript/README.md`). Build a tarball and install that:
+**TypeScript** (`nestlet`, ESM, Node 24): published on npm as `nestlet`; the old name `@nestlet/client` is a one-release alias (`sdks/typescript/README.md`). Build a tarball and install that:
 
 ```sh
 cd sdks/typescript
 npm ci --ignore-scripts && npm run verify && npm pack   # needs protoc 36.2 and cargo (generator check)
-npm install /path/to/nestlet-client-*.tgz               # in the consumer
+npm install /path/to/nestlet-*.tgz               # in the consumer
 ```
 
 ### Connect to a host, or launch one
@@ -303,7 +303,7 @@ const { host, port } = await lease.ready();
 await lease.release();
 
 // after: the service must already run in the disk, or be started by exec
-import { Network } from '@nestlet/client';
+import { Network } from 'nestlet';
 const { machines } = client;
 const disk = await machines.openDisk('base');
 await using machine = await machines
@@ -353,7 +353,7 @@ fmt.Printf("%s %s\n", result.Stdout, machine.IP())
 3. Should the machine service authenticate the socket peer and bind handles to the owner, as `design.md` states, or is the `0600` socket the intended boundary?
 4. What should happen to machines and QEMU children when the host itself is killed? Should it handle `SIGTERM` and destroy machines?
 5. Does anything outside this repository call the pre-rename gRPC paths?
-6. Is `@nestlet/client` the final package name, and is the Go module path public and tagged?
+6. Is the Go module path public and tagged?
 7. Should a stage (`publish_stage`, `stage`) and disk removal be reachable through the API?
 
 ## Image machines: configured images, network and protocol rules
