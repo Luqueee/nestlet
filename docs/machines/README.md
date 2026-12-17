@@ -189,14 +189,14 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 | `Network.bridge(name).dhcp()` / `.static(...)` | one TAP per running machine, named `nst` + 8 hex digits, enslaved to the bridge and brought up; the guest holds an address on that bridge's network and is reachable from whatever the bridge connects. A static plan reserves the address on that bridge for the machine (another machine asking for it gets `address-in-use`) | only names in `system.bridges` (`bridge-not-approved` otherwise); an empty name uses `default_bridge` |
 | `Network.nat()` | user-mode NAT: the guest reaches the outside, nothing reaches it; there is no egress or DNS policy, so it may reach host and LAN services | only when `system.nat` is true and the backend offers it (`negotiate().natNetwork`) |
 
-- Plans are explicit: no fallback from one to another, no default addressing, and a fork never inherits its source's network. A restore has no network. Image machines accept no network.
+- Plans are explicit: no fallback from one to another, no default addressing, and a fork never inherits its source's network. A restore has no network. An image machine accepts `nat` (its guest configures its own user-mode NIC; the host sends no `ConfigureLan` and waits for no address) but no bridge plan and no volumes (`unsupported-for-image-machines`).
 - A snapshot of a bridge or NAT machine is refused (`failed-precondition`), as is restarting a machine that had volumes.
 - The host never creates a bridge, address or uplink; a TAP exists only while the host holds its descriptor, so a crash leaves none. A build may use a network only if it is in both `build.networks` and `bridges`; without one the build VM has none.
 - After the guest agent confirms the configuration (`network_timeout_ms`, default 30 s) `machine.ip` / `machine.network` report the guest's own observation. A confirmed address is not service readiness.
-- The only listening endpoint of the host is its Unix socket. Workspaces are separate: a lease forwards one guest TCP port to `127.0.0.1` only, and `nestlet run --network` gives a workspace user-mode networking with no forward. The SDKs include `DialTCP` in Go; the host never listens on TCP, so using it means you put your own forwarder in front of the socket, which removes the permission boundary above.
+- The only listening endpoint of the host is its Unix socket. Workspaces are separate: a lease forwards one guest TCP port to `127.0.0.1` only, and `nestlet run --network` gives a machine `Network.nat()` with no forward (it needs `system.nat`). The SDKs include `DialTCP` in Go; the host never listens on TCP, so using it means you put your own forwarder in front of the socket, which removes the permission boundary above.
 - Guest firewalls, VPNs and routes are the guest's. The agent controls the guest over virtio-serial, independent of the guest's network.
 
-**Not verified.** NAT has no real-guest proof (`docs/runtime/conformance-evidence.md`: "NAT has no real-guest proof"; only unit tests). Bridge networking was exercised only by the manual `lan-lab.sh` in a rootless user and network namespace on a disposable bridge with no uplink (19 checks on one host). Not covered: IPv6, a bridge with an uplink or a real LAN, other DHCP servers and guest images, other distributions ([fixture README](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)). The whole bridge path as run by `npm run test:real` has no proof.
+**Not verified.** NAT of an image machine has real-guest proof only through `nestlet run --network` (`real_qemu_native_cli`: DNS and HTTP from the guest to a listener on the host); NAT of a system disk has none. Bridge networking was exercised only by the manual `lan-lab.sh` in a rootless user and network namespace on a disposable bridge with no uplink (19 checks on one host). Not covered: IPv6, a bridge with an uplink or a real LAN, other DHCP servers and guest images, other distributions ([fixture README](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)). The whole bridge path as run by `npm run test:real` has no proof.
 
 ## Sensitive artifacts
 
@@ -262,28 +262,27 @@ Workspace leases (`WorkspacesService`: `CreateWorkspace`, `GetWorkspace`, `Renew
 | Lease / workspace | Machine |
 | --- | --- |
 | `imageId` from the host's `images` map (a local OCI layout directory) | a sealed system disk (`builder().system(disk)`), or an image in the machine catalog (`builder().image(...)`, filled by `loadImage`, `pullImage` or a build). The host `images` map is not the machine catalog |
-| `acquire({ imageId, argv, env, guestTcpPort })` starts the workload | `builder().start()` boots a VM and runs **no** workload (an image's `ENTRYPOINT` and `CMD` never run). Run work with `exec` |
+| `acquire({ imageId, argv, env, guestTcpPort })` starts the workload | `CreateMachine` with `configured_image_id` (the same `images` map) boots a VM and runs no workload by itself; `StartMachineWorkload` starts one (`image_default` for the image's own command, or `argv`), once per `request_id`. `exec` and `RunMachineProcess` run further commands |
 | `RenewWorkspace`, done by the SDK on a timer | the owner stream; no renew call |
 | `release()`; expiry releases the workspace | `destroy()`, `await using`; owner loss reclaims the machine within `machineLeaseMs` |
 | `lease_ms` bounds the lease | `lease_ms` is the grace without an owner |
 | `max_active`, `max_records` | `max_machines` (default 4) |
 | `lease.ready()` returns a loopback `host:port` | `machine.ip` after a bridge plan; you probe the service |
-| `AttachWorkspace`: stdin, PTY, resize, streamed output | none. `exec` is unary: literal argv or a shell string, `timeoutMs`, `maxOutputBytes`, buffered stdout and stderr |
-| `nestlet run --network` (user-mode NIC, no forward) | `Network.nat()` (needs `system.nat`) or a bridge plan |
+| `AttachWorkspace`: stdin, PTY, resize, streamed output | `RunMachineProcess`: the same (stdin, EOF, PTY and resize, streamed output, `env`, `cwd`, `user`). `exec` stays unary: literal argv or a shell string, `timeoutMs`, `maxOutputBytes`, buffered output |
+| `nestlet run --network` (user-mode NIC, no forward) | the same command, now a machine with `Network.nat()` (needs `system.nat`); bridge plans are for system disks |
 | none | system disks, `seal`, volumes, `fork`, snapshots with memory, files, image catalog, builds, commit |
 
 ### What workspaces still do that machines do not
 
-- **Guest TCP port forwarding** to `127.0.0.1` through the lease. Machines publish no port; use a bridge and the machine's address.
-- **Streaming stdin, PTY and resize** (`AttachWorkspace`, `nestlet run -it`). Machine `exec` has no stdin or terminal.
-- **`env`, `cwd` and `user` per command.** `ExecMachineCommandRequest` has `argv` or `shell`, `timeout_ms` and `max_output_bytes` only. `TO CONFIRM`: whether `exec` should gain them (`api/nestlet/machines/v1/exec.proto`).
-- **Host-side OCI layouts as the workload filesystem without a load step.** A machine image must be loaded as an OCI layout **tar** (`loadImage`). `TO CONFIRM`: that a layout directory can simply be archived and loaded (`images.rs`).
-- **Network for image machines** and **volumes for image machines.** Not available.
-- The Go SDK has no lease API at all: Go callers use `nestlet run`, raw gRPC or the machine API.
+- **Lease API in the Go SDK.** Go has none: Go callers use `nestlet run`, raw gRPC or the machine API.
+- **Per-workspace limits.** `max_active` and `max_records` bound only workspaces; machines use `system.max_machines`.
+- The TypeScript `createNestletClient`/`acquire` facade is still implemented over `WorkspacesService` (task 4.2 keeps it); the machine facade is its replacement, not a drop-in.
+
+Since the convergence, machines also cover what this section used to list as missing: process streaming with stdin, PTY and resize, `env`/`cwd`/`user`, the image's default command, NAT for image machines and a forwarded guest TCP port (`guest_tcp_port`, needs `nat` and the `tcp_forward` capability).
 
 ### Steps
 
-1. **Inventory** the callers: `acquire(`, `CreateWorkspace`, `AttachWorkspace`, `nestlet run`. For each, note whether it needs a forwarded port, stdin, a PTY, `env` or `user`.
+1. **Inventory** the callers (in this repository: none outside tests, the vendored `tinfra` workspaces package and the retained TypeScript facade; see `tasks.md` 1.2): `acquire(`, `CreateWorkspace`, `AttachWorkspace`, `nestlet run`. For each, note whether it needs a forwarded port, stdin, a PTY, `env` or `user`.
 2. **Decide per caller.** Keep a lease where one of the items above is required. Move the rest.
 3. **Prepare the host**: build and seal a system disk, add `system`, check `negotiate()` (`bridges`, `natNetwork`, `machineLeaseMs`, `files`, `images`, `memoryCheckpoint`, `liveDiskCapture`). Enabling `system` does not change workspaces.
 4. **Replace the start.** `acquire` becomes `builder().system(disk).start()`; keep the client open for as long as the machine must live, and use `await using` or `defer machine.Destroy`.
@@ -356,6 +355,29 @@ fmt.Printf("%s %s\n", result.Stdout, machine.IP())
 5. Does anything outside this repository call the pre-rename gRPC paths?
 6. Is `@nestlet/client` the final package name, and is the Go module path public and tagged?
 7. Should a stage (`publish_stage`, `stage`) and disk removal be reachable through the API?
+
+## Image machines: configured images, network and protocol rules
+
+How the convergence resolved the points of task 1.3, checked against the code. Paths are under `crates/nestlet-runtime/src`.
+
+**Configured images.** `CreateMachine` takes exactly one of a sealed disk, a catalog image and `configured_image_id`, which names an entry of the host's `images` map (a local OCI layout directory; `images` stays mandatory in the host configuration). The host resolves it in Rust (`host_grpc/machines/workload.rs`, `configured_layout`; `NOT_FOUND` if unknown). The layout is never touched: `nestlet_images::stage` copies it into a private session directory of the catalog (opened without following symlinks, lowercase SHA-256 blob names only, at most 16 GiB and 1024 blobs per import), the copy is described and scanned against the OCI limits, published by manifest digest without a tag and deleted. A layout already imported is deduplicated. The imported image stays in the catalog after the machine (`prune` removes it once nothing pins it) and cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). Errors never include host paths ("the configured image could not be imported"). The image's command is read from the imported config by `StartMachineWorkload(image_default)`; the CLI reads the original layout to choose a default command for `nestlet run`.
+
+**Network.**
+
+| Machine | `nat` | bridge plan | volumes | forwarded port |
+| --- | --- | --- | --- | --- |
+| image | yes if `system.nat` and the backend offers a user NIC; the guest configures itself | no | no | `guest_tcp_port` with `nat` and `tcp_forward` |
+| system disk | yes | yes, only approved bridges, DHCP or static, confirmed by the guest within `network_timeout_ms` | yes | with `nat` |
+
+Refusals: `unsupported-for-image-machines` (bridge or volumes on an image machine), `network-unavailable` ("nat network is not available" without `system.nat`), `bridge-not-approved`. `NegotiateCapabilities` reports `nat_network`, `tcp_forward`, `bridge_network`, `bridges`, `default_bridge`, `machine_process` and `machine_lease_ms`; the CLI refuses `--network` unless `nat_network` is set. The loopback port of a forward is reserved without atomicity.
+
+**Limits.** Process requests: at most 1024 arguments and environment entries, 16384 bytes per string, 256 bytes of user, 65536 bytes per request, absolute `cwd`, unique environment keys; stdin frames of 8 KiB and 1 MiB in total, a queue of 4; 10 s for the first message. Pages: 100 by default, 1000 at most; a malformed or foreign token is `INVALID_ARGUMENT`. Retained finished machines: 1024 per host session. Start timeout 120 s (at most 600 s), network 30 s, exec 60 s. `max_machines` 1 to 64, `lease_ms` 1000 to 300000.
+
+**Authorization.** Only the host's own user (`peer_allowed` closes other UIDs; the socket is `0600` in a `0700` directory). There is no separation between processes of that user and no per-handle owner check; whether to add one is question 3 below.
+
+**Errors.** Every failure carries an `ErrorInfo` with domain `nestlet.dev` and a reason from `api/nestlet/machines/v1/errors.proto`; a status without its own reason gets the generic one. Guest refusals map to `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `UNSUPPORTED_CAPABILITY` (metadata `capability`) and otherwise `UNAVAILABLE`. A workload takes a UUID `request_id`; `image_default` and `argv` are exclusive (`INVALID_ARGUMENT`); replaying a `request_id` with other input is `ALREADY_EXISTS`.
+
+**Cancellation and reconnection.** Cancelling a `RunMachineProcess` stream ends its process. Stop, delete and lease expiry end every process before the guest is released (`ABORTED`, "the machine is stopping"). Losing the caller of `StartMachineWorkload` does not stop the workload; the same request replays to the same result. A new `OwnMachine` replaces the previous owner stream, which fails with `ABORTED`. In `LEASE` ownership the TTL starts when the machine is running; `RenewMachineLease`, expiry and release are serialized, and an expired lease is not revived. Results live as long as the host session.
 
 ## Where this was checked
 
