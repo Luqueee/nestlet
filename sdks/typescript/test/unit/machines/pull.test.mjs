@@ -89,8 +89,12 @@ await test('pull returns the host image and sends reference and platform', async
   }
 });
 
-await test('pull is refused before any request when input or policy cannot allow it', async () => {
-  const host = await withHost(() => image);
+await test('pull sends registry policy to the host and rejects malformed input locally', async () => {
+  const host = await withHost(({ reference }) => {
+    if (!reference.startsWith('registry.example:5000/'))
+      throw new Fail(status.PERMISSION_DENIED, 'registry refused', 'registry_not_permitted');
+    return image;
+  });
   const off = await withHost(() => image, { imagePull: false, registries: [] });
   try {
     const { machines } = host.client;
@@ -105,7 +109,13 @@ await test('pull is refused before any request when input or policy cannot allow
     await machines.pullImage('registry.example:5000/r:1');
     assert.deepEqual(
       host.pulls.map((p) => p.reference),
-      ['registry.example:5000/r:1'],
+      [
+        'ghcr.io/o/r:1',
+        'localhost/r',
+        'localhost:5000/r',
+        'registry.example/r',
+        'registry.example:5000/r:1',
+      ],
     );
     await assert.rejects(off.client.machines.pullImage('debian'), kind('failed-precondition'));
     assert.equal(off.pulls.length, 0);

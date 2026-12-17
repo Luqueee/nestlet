@@ -2,6 +2,7 @@
 // a call of the public SDK, and each SDK error mapped to the reason the host reported. Nothing
 // here reaches below the public surface (`dist/index.js` and the `machines` entry point).
 import { Image } from '../../dist/entry.js';
+import { created, workloadOperations } from './workload.mjs';
 import {
   InvalidReferenceError,
   MachineConfigError,
@@ -9,7 +10,6 @@ import {
   Network,
   UnsupportedHostError,
 } from '../../dist/index.js';
-import { errorReasonKinds } from '../../dist/facade/errors_reasons.js';
 
 /** @typedef {import('../../dist/index.js').NestletClient} NestletClient */
 /** @typedef {any} Args */
@@ -39,7 +39,84 @@ function builder(client, args) {
   for (const [field, set] of Object.entries(apply))
     if (args[field] !== undefined) next = /** @type {typeof next} */ (set(args[field]));
   for (const { volume, path } of args.mounts ?? []) next = next.mount(volume, path);
+  // After the network: a forward needs a NAT plan.
+  if (args.forward !== undefined) next = next.forward(args.forward);
   return next;
+}
+
+/** @param {NestletClient} client @param {Args} args */
+function start(client, args) {
+  return args.lease || args.configuredImage !== undefined
+    ? created(client, args)
+    : builder(client, args).start();
+}
+
+/** @param {AsyncIterable<Uint8Array>} stream @returns {Promise<Buffer>} */
+async function collect(stream) {
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+/**
+ * The `run` operation: spawns a process, feeds `input` in order (`{stdin}`, `{resize}`, `{eof}`),
+ * and reads it to its end. `killAfterMs` kills it through the SDK; the result then says
+ * `killed` and has no exit, and any other failure stays a failure.
+ * @param {any} handle @param {Args} args
+ */
+async function runProcess(handle, { command, options = {}, input, killAfterMs }) {
+  const process = await handle.spawn(command, { ...options, stdin: input !== undefined });
+  let killed = false;
+  const timer =
+    killAfterMs === undefined
+      ? undefined
+      : setTimeout(() => {
+          killed = true;
+          process.kill();
+        }, killAfterMs);
+  const feed = async () => {
+    for (const item of input ?? []) {
+      if ('stdin' in item) await process.stdin.write(item.stdin);
+      else if ('resize' in item) await process.resize(item.resize);
+      else await process.stdin.end();
+    }
+  };
+  try {
+    const [stdout, stderr, exit, fed] = await Promise.allSettled([
+      collect(process.stdout),
+      collect(process.stderr),
+      process.exited,
+      feed(),
+    ]);
+    if (exit.status === 'rejected') {
+      if (killed) return { killed: true };
+      throw exit.reason;
+    }
+    for (const part of [stdout, stderr, fed]) if (part.status === 'rejected') throw part.reason;
+    const { code, signal } = exit.value;
+    return {
+      exitCode: code,
+      signal,
+      stdout: /** @type {PromiseFulfilledResult<Buffer>} */ (stdout).value,
+      stderr: /** @type {PromiseFulfilledResult<Buffer>} */ (stderr).value,
+      killed: false,
+    };
+  } finally {
+    clearTimeout(timer);
+    await process[Symbol.asyncDispose]();
+  }
+}
+
+/** The `connect` operation: one HTTP request to a loopback endpoint; refusal and silence are `connected: false`. @param {Args} args */
+async function connect({ host, port, timeoutMs = 1000 }) {
+  try {
+    const response = await fetch(`http://${host}:${port}/`, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    return { connected: true, status: response.status, body: await response.text() };
+  } catch {
+    return { connected: false };
+  }
 }
 
 /** A machine operation that returns the machine: it reports the state the host left it in. @param {(handle: any, args: Args) => Promise<unknown>} run @returns {Operation} */
@@ -76,20 +153,29 @@ export function operations(client) {
   return {
     negotiate: () => machines.negotiate(),
     openDisk: ({ id }) => machines.openDisk(id),
-    start: (args) => builder(client, args).start(),
+    start: (args) => start(client, args),
     inspect: settled((handle) => handle.refresh()),
     refresh: settled((handle) => handle.refresh()),
     open: ({ id }) => machines.open(id),
     abandon: settled((handle) => handle.abandon()),
     exec: ({ command, options }, handle) => handle.exec(command, options),
+    run: (args, handle) => runProcess(handle, args),
+    ...workloadOperations(client),
+    connect: (args) => connect(args),
     'files.read': ({ path, options }, handle) => handle.files.read(path, options),
     'files.write': ({ path, data, options }, handle) => handle.files.write(path, data, options),
     stop: settled((handle) => handle.stop()),
-    destroy: settled((handle) => handle.destroy()),
+    destroy: ({ id }, handle) =>
+      handle ? handle.destroy().then(() => handle) : machines.deleteMachine(id),
     restart: settled((handle, { options }) => handle.restart(options)),
     seal: ({ diskId }, handle) => handle.seal(diskId),
-    fork: ({ source, options }, handle) =>
-      handle ? handle.fork(options) : machines.fork(source, options),
+    fork: ({ source, options }, handle) => {
+      const opts =
+        options?.network === undefined
+          ? options
+          : { ...options, network: networkInput(options.network) };
+      return handle ? handle.fork(opts) : machines.fork(source, opts);
+    },
     snapshot: ({ name, options }, handle) => handle.snapshot(name, options),
     commit: ({ tag, options }, handle) => handle.commit(tag, options),
     openSnapshot: ({ snapshot }) => machines.openSnapshot(snapshot),
@@ -113,18 +199,18 @@ export function operations(client) {
 }
 
 /**
- * What a failed call tells about the host's reason. The SDK exposes the kind of the reason, not
- * the reason: every reason of that kind is a possible cause (`aborted` and `cancelled` are both
- * `internal`), and a refusal before any request is an `invalid_argument` of the caller.
+ * What a failed call tells about the host's reason. A refusal before any request is an
+ * `invalid_argument` of the caller.
  * @param {unknown} error
- * @returns {{ reasons: string[], detail?: string, property?: string } | undefined} undefined: not an SDK error
+ * @returns {{ reasons: string[], detail?: string, metadata?: Readonly<Record<string, string>> } | undefined} undefined: not an SDK error
  */
 export function observed(error) {
   if (error instanceof MachineError) {
-    const reasons = Object.entries(errorReasonKinds)
-      .filter(([, kind]) => kind === error.kind)
-      .map(([reason]) => reason);
-    return { reasons, detail: error.detail, property: error.property };
+    return {
+      reasons: error.reason ? [error.reason] : [],
+      detail: error.detail,
+      metadata: error.metadata,
+    };
   }
   if (error instanceof MachineConfigError || error instanceof InvalidReferenceError)
     return { reasons: ['invalid_argument'] };

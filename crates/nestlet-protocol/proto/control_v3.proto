@@ -49,6 +49,11 @@ enum Capability {
   CAPABILITY_FILES = 7;
   // ConfigureLan and ObserveLan on a NIC attached to a bridge.
   CAPABILITY_LAN_NETWORK = 8;
+  // Run accepts PROCESS_ROOT_GUEST: a foreground process in the guest's own root with the
+  // given argv, env, cwd and optional `user` (`name[:group]`, names or numbers, resolved from the
+  // guest's /etc/passwd and /etc/group). The agent applies the requested identity as asked, with
+  // no isolation beyond it. proxy_env stays workspace-only.
+  CAPABILITY_GUEST_FOREGROUND = 9;
 }
 message ConfigureNetworkRequest { string workspace_dns_ipv4 = 1; }
 message ConfigureNetworkResponse {}

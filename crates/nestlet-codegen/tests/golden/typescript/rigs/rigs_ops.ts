@@ -7,7 +7,7 @@ import type { Transport } from "../machine/transport";
 import type { RigBuilder } from "./rigs_builder";
 import { parseSize } from "./rigs_size";
 import type { NetPlan } from "./rigs_plan";
-import { networkPlan, requireNetwork } from "./rigs_planner";
+import { networkPlan } from "./rigs_planner";
 import { attachment } from "./rigs_plan_wire";
 import { randomUUID } from "node:crypto";
 import type { Machine } from "../model/core";
@@ -141,8 +141,8 @@ function fileMode(mode = 0): number {
 }
 
 function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1))
-    throw new MachineConfigError('maxBytes', 'must be a positive integer');
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
+    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
   return maxBytes;
 }
 
@@ -246,12 +246,10 @@ export function machineOperations(
         if (spec.slots.length) throw new MachineConfigError("slots", 'are unsupported for image rigs');
       } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
       const request = { requestId: randomUUID(), label: nameValue, cores: spec.cores ?? 2, memoryMib: spec.memoryMiB ?? 256, ...attachment(spec.network), slots: spec.slots, settleMs: spec.settleMs ?? 0 };
-      const capabilities = await gate("start", "systems");
-      requireNetwork("start", spec.network, capabilities);
+      await gate("start", "systems");
       if (spec.image === undefined) return send({ ...request, system: spec.system });
       const target = imageTarget("image", spec.image);
-      const images = await gate("start", "images");
-      if (target.hostId !== '' && target.hostId !== images.hostId) throw new MachineConfigError("image", 'was issued by another host');
+      await gate("start", "images");
       return send({ ...request, pic: target });
     },
       };
@@ -263,9 +261,7 @@ export function machineOperations(
       const sourceValue = sourceId("source", source);
       const planValue = options.network === undefined ? undefined : networkPlan(options.network);
       const request = { requestId: randomUUID(), source: sourceValue, label: optionalText("label", options.label, undefined, "must be a non-empty string when given"), cores: bounded("cores", options.cores, 1, 4294967295, "must be a positive 32-bit integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 1, 4294967295, "must be a positive 32-bit integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
-      if (typeof source !== 'string' && source.state !== 'running') throw new MachineError("copy", failedPrecondition);
-      const capabilities = await gate("copy", "forking");
-      requireNetwork("copy", planValue, capabilities);
+      await gate("copy", "forking");
       return replayed("copy", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Rigs.method.copy, request, t.signal, 2000))));
     },
   };
@@ -297,9 +293,7 @@ export function machineCalls(
       async peek(path: string, options: PeekOptions = {}): Promise<Uint8Array> {
         const pathValue = absolutePath('path', path);
         const maxBytes = readBound(options.maxBytes);
-        const capabilities = await gate("peek", "files");
-        if (maxBytes !== undefined && maxBytes > capabilities.maxFileBytes)
-          throw new MachineConfigError('maxBytes', 'must not exceed the host maxFileBytes');
+        await gate("peek", "files");
         const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };
         return mapped("peek", async () => joined((await t.machines()).download(Rigs.method.peek, request, t.signal, 4000)));
       },

@@ -15,7 +15,7 @@ use std::process::Command;
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 
-use crate::system_disks::valid_name;
+use crate::system_disks::{is_current, valid_name};
 
 /// Smallest volume `mkfs.ext4` formats with a journal.
 pub const MIN_VOLUME_BYTES: u64 = 16 << 20;
@@ -99,7 +99,9 @@ fn try_lock(file: &File) -> io::Result<bool> {
 
 impl VolumeStore {
     /// Open or create the volume directory under a system disk store root, removing what a
-    /// creation that did not finish left behind.
+    /// creation that did not finish left behind. A creation by another host holds the lock for
+    /// as long as it runs, so while the lock is taken there is nothing to sweep and nothing
+    /// is touched.
     pub fn open(store_root: &Path, limits: VolumeLimits) -> io::Result<Self> {
         let root = store_root.join("volumes");
         fs::DirBuilder::new()
@@ -110,11 +112,12 @@ impl VolumeStore {
             root: fs::canonicalize(root)?,
             limits,
         };
-        let _guard = store.guard()?;
-        for entry in fs::read_dir(&store.root)? {
-            let entry = entry?;
-            if entry.file_name().to_string_lossy().starts_with(".create-") {
-                fs::remove_file(entry.path())?;
+        if let Some(_guard) = store.try_guard()? {
+            for entry in fs::read_dir(&store.root)? {
+                let entry = entry?;
+                if entry.file_name().to_string_lossy().starts_with(".create-") {
+                    fs::remove_file(entry.path())?;
+                }
             }
         }
         Ok(store)
@@ -132,16 +135,26 @@ impl VolumeStore {
         self.root.join(format!("{name}.json"))
     }
 
-    /// Serializes creation and removal across threads and processes.
-    fn guard(&self) -> io::Result<File> {
-        let file = fs::OpenOptions::new()
+    fn lock_file(&self) -> io::Result<File> {
+        fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
-            .open(self.root.join(".lock"))?;
+            .open(self.root.join(".lock"))
+    }
+
+    /// Serializes creation and removal across threads and processes.
+    fn guard(&self) -> io::Result<File> {
+        let file = self.lock_file()?;
         flock(&file, FlockOperation::LockExclusive)?;
         Ok(file)
+    }
+
+    /// The lock, or `None` while another thread or process holds it.
+    fn try_guard(&self) -> io::Result<Option<File>> {
+        let file = self.lock_file()?;
+        Ok(try_lock(&file)?.then_some(file))
     }
 
     pub fn manifest(&self, name: &str) -> io::Result<VolumeManifest> {
@@ -234,7 +247,15 @@ impl VolumeStore {
                 )));
             }
             File::open(&temporary)?.sync_all()?;
-            fs::rename(&temporary, &image)?;
+            // An image without a manifest is what a creation that died before publishing
+            // left; nothing can own it, and a live creation holds the lock we hold now.
+            match fs::remove_file(&image) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            // hard_link never overwrites.
+            fs::hard_link(&temporary, &image)?;
+            fs::remove_file(&temporary)?;
             let manifest = VolumeManifest {
                 name: name.to_owned(),
                 bytes,
@@ -262,7 +283,9 @@ impl VolumeStore {
             .open(&temporary)?;
         file.write_all(&serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?)?;
         file.sync_all()?;
-        fs::rename(&temporary, path)
+        let linked = fs::hard_link(&temporary, path);
+        let _ = fs::remove_file(&temporary);
+        linked
     }
 
     /// The volume and whether a machine currently owns it. A non-empty `id` must be the one
@@ -288,6 +311,11 @@ impl VolumeStore {
         let file = File::open(&path)?;
         if !try_lock(&file)? {
             return Err(busy(name));
+        }
+        // A removal that finished after the manifest was read leaves this lock on a file
+        // nobody can name, or on the image of a volume created again under the name.
+        if !is_current(&file, &path)? || self.manifest(name)?.id != manifest.id {
+            return Err(stale(name));
         }
         Ok(VolumeLease { path, _lock: file })
     }

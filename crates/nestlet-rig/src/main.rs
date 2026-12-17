@@ -10,6 +10,10 @@ fn main() -> ExitCode {
         Some("run") => run(&args[1..]),
         Some("sync") => sync(&args[1..]),
         Some("agent") => agent(&args[1..]),
+        Some("prepare-node") => finish(nestlet_rig::cli::prepare_node(&strings(&args[1..]))),
+        Some("cache-prune") if args.len() == 2 => finish(nestlet_rig::remote_cache::prune(
+            std::path::Path::new(&args[1]),
+        )),
         Some("sandbox") if args.len() > 2 && args[1] == "--" => {
             exit(nestlet_rig::sandbox::run(&args[2..]))
         }

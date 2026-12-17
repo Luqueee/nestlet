@@ -7,19 +7,20 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 type MachineBuilder struct {
 	client           *Client
 	name             string
 	system           string
-	cpus             uint32
-	memoryMiB        uint32
+	cpus             *uint32
+	memoryMiB        *uint32
 	network          *NetworkPlan
 	mounts           []mountSpec
 	image            ImageRef
 	networkTimeoutMs uint32
+	forward          uint32
 	err              error
 }
 
@@ -56,18 +57,12 @@ func (b *MachineBuilder) System(disk SystemDiskRef) *MachineBuilder {
 }
 
 func (b *MachineBuilder) Cpus(cpus uint32) *MachineBuilder {
-	if cpus < 1 {
-		return b.fail(&ConfigError{Field: "cpus", Problem: "must be a positive 32-bit integer"})
-	}
-	b.cpus = cpus
+	b.cpus = &cpus
 	return b
 }
 
 func (b *MachineBuilder) MemoryMiB(memoryMiB uint32) *MachineBuilder {
-	if memoryMiB < 1 {
-		return b.fail(&ConfigError{Field: "memoryMiB", Problem: "must be a positive 32-bit integer"})
-	}
-	b.memoryMiB = memoryMiB
+	b.memoryMiB = &memoryMiB
 	return b
 }
 
@@ -77,7 +72,7 @@ func (b *MachineBuilder) Memory(size uint64) *MachineBuilder {
 	if err != nil {
 		return b.fail(err)
 	}
-	b.memoryMiB = mib
+	b.memoryMiB = &mib
 	return b
 }
 
@@ -108,10 +103,15 @@ func (b *MachineBuilder) Image(image ImageRef) *MachineBuilder {
 }
 
 func (b *MachineBuilder) NetworkTimeoutMs(networkTimeoutMs uint32) *MachineBuilder {
-	if networkTimeoutMs < 1 || networkTimeoutMs > 600000 {
-		return b.fail(&ConfigError{Field: "networkTimeoutMs", Problem: "must be a positive integer of at most 600000"})
+	if networkTimeoutMs > 600000 {
+		return b.fail(&ConfigError{Field: "networkTimeoutMs", Problem: "must be an integer from 0 to 600000"})
 	}
 	b.networkTimeoutMs = networkTimeoutMs
+	return b
+}
+
+func (b *MachineBuilder) Forward(forward uint32) *MachineBuilder {
+	b.forward = forward
 	return b
 }
 
@@ -133,7 +133,7 @@ func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec,
 	if volume != nil {
 		name, id = volume.volumeTarget()
 	}
-	if err := checkReference("mount", "Volume", name, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("mount", "Volume", name, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
 		return nil, err
 	}
 	if len(path) > 255 || !matches("/[A-Za-z0-9_./-]+", path) || !normalized(path) {
@@ -156,7 +156,7 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		return nil, &ConfigError{Field: "image", Problem: "cannot be combined with system"}
 	}
 	if b.image != nil {
-		if b.network != nil {
+		if b.network != nil && b.network.Mode != "nat" {
 			return nil, &ConfigError{Field: "network", Problem: "is unsupported for image machines"}
 		}
 		if len(b.mounts) > 0 {
@@ -164,14 +164,6 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		}
 	} else if b.system == "" {
 		return nil, &ConfigError{Field: "system", Problem: "or image is required"}
-	}
-	cpus := b.cpus
-	if cpus == 0 {
-		cpus = 1
-	}
-	memoryMiB := b.memoryMiB
-	if memoryMiB == 0 {
-		memoryMiB = 512
 	}
 	network, nat := attachment(b.network)
 	mounts := make([]*wire.Mount, 0, len(b.mounts))
@@ -181,18 +173,15 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	req := &wire.CreateMachineRequest{
 		RequestId:        newRequestID(),
 		Name:             b.name,
-		Cpus:             cpus,
-		MemoryMib:        memoryMiB,
+		Cpus:             b.cpus,
+		MemoryMib:        b.memoryMiB,
 		Network:          network,
 		Nat:              nat,
 		Mounts:           mounts,
 		NetworkTimeoutMs: b.networkTimeoutMs,
+		GuestTcpPort:     b.forward,
 	}
-	capabilities, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, "")
-	if err != nil {
-		return nil, err
-	}
-	if err := requireNetwork("start", b.network, capabilities); err != nil {
+	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, ""); err != nil {
 		return nil, err
 	}
 	if b.image == nil {
@@ -203,12 +192,8 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	images, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
-	}
-	if imageHost != "" && imageHost != images.HostID {
-		return nil, &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	req.Image = &wire.ImageRef{HostId: imageHost, Reference: imageReference}
 	return b.send(ctx, req)

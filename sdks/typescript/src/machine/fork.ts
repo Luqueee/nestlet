@@ -12,21 +12,29 @@ export function owned(
   transport: Transport,
   negotiate: () => Promise<HostCapabilities>,
   live: Set<Machine>,
-  operations: Pick<ReturnType<typeof machineOperations>, 'fork' | 'snapshot' | 'commitMachine'>,
+  options: {
+    operations: Pick<ReturnType<typeof machineOperations>, 'fork' | 'snapshot' | 'commitMachine'>;
+    lifecycle: { adopted(): void; released(): Promise<void> } | undefined;
+  },
 ) {
-  const adopt = (reply: MachineReply, restored?: RestoreReport): Machine => {
+  const adopt = (reply: MachineReply, restored?: RestoreReport, lease = false): Machine => {
     const machine = machineHandle(
       transport,
       { ...reply, ...(restored ? { restored } : {}) },
-      (done) => live.delete(done),
+      (done) => {
+        live.delete(done);
+        return live.size === 0 ? options.lifecycle?.released() : undefined;
+      },
       {
-        fork: operations.fork,
-        snapshot: operations.snapshot,
-        commit: operations.commitMachine,
+        fork: options.operations.fork,
+        snapshot: options.operations.snapshot,
+        commit: options.operations.commitMachine,
         negotiate,
+        lease,
       },
     );
     live.add(machine);
+    options.lifecycle?.adopted();
     return machine;
   };
   return { adopt };

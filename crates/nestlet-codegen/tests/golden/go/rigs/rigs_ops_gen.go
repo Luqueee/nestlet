@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"example.com/rigs/wire"
-	"google.golang.org/grpc/codes"
 )
 
 // CopyOptions are the optional arguments of an operation; the zero value of a member
@@ -44,12 +43,9 @@ func (f MachineFiles) Peek(ctx context.Context, path string, options *PeekOption
 	if err := absolutePath("path", path); err != nil {
 		return nil, err
 	}
-	capabilities, err := c.gate(ctx, "peek", func(h *HostCapabilities) bool { return h.Files }, "")
+	_, err := c.gate(ctx, "peek", func(h *HostCapabilities) bool { return h.Files }, "")
 	if err != nil {
 		return nil, err
-	}
-	if options.MaxBytes > capabilities.MaxFileBytes {
-		return nil, &ConfigError{Field: "maxBytes", Problem: "must not exceed the host maxFileBytes"}
 	}
 	req := &wire.PeekRequest{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}
 	callCtx, cancel := context.WithTimeout(ctx, 4000*time.Millisecond)
@@ -79,7 +75,7 @@ func (c *Client) Negotiate(ctx context.Context) (*HostCapabilities, error) {
 
 // Copies a running rig.
 func (c *Client) Copy(ctx context.Context, source MachineRef, options *CopyOptions) (*Machine, error) {
-	sourceID, sourceState, err := machineTarget("source", source)
+	sourceID, err := machineTarget("source", source)
 	if err != nil {
 		return nil, err
 	}
@@ -115,14 +111,7 @@ func (c *Client) Copy(ctx context.Context, source MachineRef, options *CopyOptio
 		Link:      network,
 		Nat:       nat,
 	}
-	if sourceState != "" && sourceState != MachineStateRunning {
-		return nil, refuse("copy", codes.FailedPrecondition, KindFailedPrecondition)
-	}
-	capabilities, err := c.gate(ctx, "copy", func(h *HostCapabilities) bool { return h.Forking }, "")
-	if err != nil {
-		return nil, err
-	}
-	if err := requireNetwork("copy", planValue, capabilities); err != nil {
+	if _, err := c.gate(ctx, "copy", func(h *HostCapabilities) bool { return h.Forking }, ""); err != nil {
 		return nil, err
 	}
 	reply, err := replayed(ctx, func() (*wire.Rig, error) {

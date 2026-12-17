@@ -158,6 +158,8 @@ struct Probe {
     /// Bridges and sizes the views were booted with.
     view_boot_args: Mutex<Vec<(MachineResources, bool)>>,
     image_boots: Mutex<Vec<(PathBuf, MachineResources)>>,
+    /// Sizes the disk machines were booted with.
+    boot_shapes: Mutex<Vec<MachineResources>>,
     no_memory: AtomicBool,
     checkpoint_fails: AtomicBool,
     checkpoints: AtomicUsize,
@@ -174,6 +176,69 @@ struct Probe {
     unrestartable: AtomicBool,
     /// Seconds the guest clock reads ahead of the host after being set.
     clock_skew: AtomicI64,
+    /// The guest's side of the foreground processes not yet taken by a test.
+    guest_processes: Mutex<Vec<GuestProcess>>,
+    /// The guest end of every foreground process ever opened.
+    process_streams: Mutex<
+        Vec<tokio::sync::mpsc::WeakSender<Result<nestlet_protocol::v3::ProcessEvent, Status>>>,
+    >,
+    /// The guest refuses foreground processes.
+    processes_refused: AtomicBool,
+    /// Ids the host asked the guest to stop, and how it answers: held until cleared, then
+    /// confirmed unless `stop_unconfirmed`.
+    process_stops: Mutex<Vec<u64>>,
+    stop_hold: AtomicBool,
+    stop_unconfirmed: AtomicBool,
+    /// Graceful power offs of the guest.
+    shutdowns: AtomicUsize,
+    /// Foreground processes whose guest stream was still open as a guest was shut down or stopped.
+    open_at_shutdown: AtomicUsize,
+}
+
+/// What the host sent a foreground process and where the fake guest answers it.
+struct GuestProcess {
+    input: tokio::sync::mpsc::Receiver<nestlet_protocol::v3::RunInput>,
+    events: tokio::sync::mpsc::Sender<Result<nestlet_protocol::v3::ProcessEvent, Status>>,
+}
+
+struct FakeProcesses(Arc<Probe>);
+
+#[tonic::async_trait]
+impl ProcessHost for FakeProcesses {
+    fn guest_root(&self) -> bool {
+        true
+    }
+
+    async fn run(
+        &self,
+        input: tokio::sync::mpsc::Receiver<nestlet_protocol::v3::RunInput>,
+    ) -> Result<process::Events, Box<Status>> {
+        if self.0.processes_refused.load(Ordering::SeqCst) {
+            return Err(Status::failed_precondition("no foreground").into());
+        }
+        let (events, receiver) = tokio::sync::mpsc::channel(8);
+        self.0
+            .process_streams
+            .lock()
+            .unwrap()
+            .push(events.downgrade());
+        self.0
+            .guest_processes
+            .lock()
+            .unwrap()
+            .push(GuestProcess { input, events });
+        Ok(Box::pin(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
+    async fn stop(&self, id: u64) -> bool {
+        self.0.process_stops.lock().unwrap().push(id);
+        while self.0.stop_hold.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        !self.0.stop_unconfirmed.load(Ordering::SeqCst)
+    }
 }
 
 struct FakeRuntime(Arc<Probe>, PathBuf);
@@ -221,15 +286,20 @@ impl Drop for FakeInstance {
 }
 
 impl Runtime for FakeRuntime {
+    fn use_scratch(&mut self, dir: &Path) {
+        self.1 = dir.to_owned();
+    }
+
     fn boot(
         &self,
         disk: &Path,
-        _: MachineResources,
+        resources: MachineResources,
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0.boot_shapes.lock().unwrap().push(resources);
         // The VM creates its TAP when it launches, before it can fail for any other reason.
         let tap = match network.as_ref().and_then(|network| network.bridge.as_ref()) {
             Some(bridge) => match (bridge.tap_source)(&bridge.bridge) {
@@ -276,9 +346,11 @@ impl Runtime for FakeRuntime {
         &self,
         layout: &Path,
         resources: MachineResources,
+        network: Option<NetworkConfig>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0.networks.lock().unwrap().push(network);
         self.0
             .image_boots
             .lock()
@@ -372,7 +444,28 @@ impl Runtime for FakeRuntime {
     }
 }
 
+impl FakeInstance {
+    /// Counts the processes this host still relays as the guest goes away.
+    fn note_open_processes(&self) {
+        let open = self
+            .probe
+            .process_streams
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|events| events.upgrade().is_some_and(|events| !events.is_closed()))
+            .count();
+        self.probe
+            .open_at_shutdown
+            .fetch_add(open, Ordering::SeqCst);
+    }
+}
+
 impl Instance for FakeInstance {
+    fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
+        Ok(Arc::new(FakeProcesses(self.probe.clone())))
+    }
+
     fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
         if self.probe.lan.old_agent.load(Ordering::SeqCst) {
             return Err(io::Error::new(
@@ -479,6 +572,8 @@ impl Instance for FakeInstance {
     }
 
     fn shutdown(&mut self, _: Duration) -> io::Result<()> {
+        self.probe.shutdowns.fetch_add(1, Ordering::SeqCst);
+        self.note_open_processes();
         Ok(())
     }
 
@@ -489,6 +584,7 @@ impl Instance for FakeInstance {
         parent: &str,
         _: Duration,
     ) -> io::Result<DiskManifest> {
+        self.note_open_processes();
         self.probe.parents.lock().unwrap().push(parent.to_owned());
         self.probe.seal_entered.store(true, Ordering::SeqCst);
         let until = Instant::now() + Duration::from_secs(10);
@@ -530,6 +626,7 @@ impl Instance for FakeInstance {
     }
 
     fn stop(&mut self) -> io::Result<()> {
+        self.note_open_processes();
         match self.probe.stop_fails.load(Ordering::SeqCst) {
             true => Err(io::Error::other("qemu did not exit")),
             false => Ok(()),
@@ -691,14 +788,21 @@ impl Fixture {
             .map(Response::into_inner)
     }
 
+    /// The host's private directory for snapshots and captured views.
+    fn scratch(&self) -> PathBuf {
+        self.service.inner.as_ref().unwrap().scratch.clone()
+    }
+
     /// Entries left under the snapshot directory.
     fn saved(&self) -> usize {
-        fs::read_dir(self.store.join("snapshots")).unwrap().count()
+        fs::read_dir(self.scratch().join("snapshots"))
+            .unwrap()
+            .count()
     }
 
     /// Frozen views whose names still exist.
     fn views(&self) -> usize {
-        fs::read_dir(self.store.join("captures")).map_or(0, |entries| entries.count())
+        fs::read_dir(self.scratch().join("captures")).map_or(0, |entries| entries.count())
     }
 
     async fn state(&self, id: &str) -> i32 {
@@ -816,14 +920,16 @@ fn request() -> wire::CreateMachineRequest {
         request_id: "r1".into(),
         name: String::new(),
         disk_id: "base".into(),
-        cpus: 2,
-        memory_mib: 512,
+        cpus: Some(2),
+        memory_mib: Some(512),
         network: None,
         nat: None,
         start_timeout_ms: 0,
         mounts: vec![],
         image: None,
         network_timeout_ms: 0,
+        guest_tcp_port: 0,
+        ..Default::default()
     }
 }
 
@@ -855,7 +961,7 @@ fn networked(bridges: &[&str], default: Option<&str>, nat: bool) -> Fixture {
     Fixture {
         service: f
             .service
-            .with_networks(default.map(str::to_owned), nat)
+            .with_networks(default.map(str::to_owned), nat, true)
             .with_tap_source(fake_tap),
         ..f
     }
@@ -1015,6 +1121,81 @@ async fn a_replayed_request_returns_the_original_machine_and_boots_once() {
 }
 
 #[tokio::test]
+async fn absent_cpus_and_memory_select_the_documented_defaults() {
+    let f = fixture(&[], 4);
+    let sized = |cpus, memory_mib| MachineResources { cpus, memory_mib };
+    for (id, cpus, memory_mib) in [
+        ("a", None, None),
+        ("b", Some(4), None),
+        ("c", None, Some(2048)),
+        ("d", Some(3), Some(1024)),
+    ] {
+        f.start_with(wire::CreateMachineRequest {
+            request_id: id.into(),
+            cpus,
+            memory_mib,
+            ..request()
+        })
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        *f.probe.boot_shapes.lock().unwrap(),
+        [sized(1, 512), sized(4, 512), sized(1, 2048), sized(3, 1024)]
+    );
+}
+
+#[tokio::test]
+async fn explicit_zero_cpus_or_memory_is_rejected_before_boot() {
+    let f = fixture(&[], 4);
+    for request in [
+        wire::CreateMachineRequest {
+            cpus: Some(0),
+            ..request()
+        },
+        wire::CreateMachineRequest {
+            memory_mib: Some(0),
+            ..request()
+        },
+    ] {
+        let error = f.start_with(request.clone()).await.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{request:?}: {error}");
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn legacy_scalar_resources_preserve_wire_compatibility() {
+    use prost::Message;
+    #[derive(Clone, PartialEq, Message)]
+    struct Legacy {
+        #[prost(string, tag = "1")]
+        request_id: String,
+        #[prost(uint32, tag = "4")]
+        cpus: u32,
+        #[prost(uint32, tag = "5")]
+        memory_mib: u32,
+    }
+    let bytes = Legacy {
+        request_id: "r1".into(),
+        cpus: 0,
+        memory_mib: 0,
+    }
+    .encode_to_vec();
+    let decoded = wire::CreateMachineRequest::decode(bytes.as_slice()).unwrap();
+    assert_eq!((decoded.cpus, decoded.memory_mib), (None, None));
+
+    let bytes = Legacy {
+        request_id: "r2".into(),
+        cpus: 4,
+        memory_mib: 1024,
+    }
+    .encode_to_vec();
+    let decoded = wire::CreateMachineRequest::decode(bytes.as_slice()).unwrap();
+    assert_eq!((decoded.cpus, decoded.memory_mib), (Some(4), Some(1024)));
+}
+
+#[tokio::test]
 async fn names_are_unique_among_live_machines_only() {
     let f = fixture(&[], 4);
     let web = f.start("r1", "web").await.unwrap();
@@ -1037,14 +1218,6 @@ async fn start_validates_input_before_booting() {
         },
         wire::CreateMachineRequest {
             disk_id: String::new(),
-            ..request()
-        },
-        wire::CreateMachineRequest {
-            cpus: 0,
-            ..request()
-        },
-        wire::CreateMachineRequest {
-            memory_mib: 0,
             ..request()
         },
         wire::CreateMachineRequest {
@@ -1330,7 +1503,7 @@ async fn an_unconfirmed_stop_reports_cleanup_failed_and_keeps_resources() {
     f.probe.stop_fails.store(true, Ordering::SeqCst);
     let failed = f.destroy(&id).await.unwrap();
     assert_eq!(failed.state, MachineState::CleanupFailed as i32);
-    assert!(failed.cleanup_failure.contains("did not exit"));
+    assert_eq!(failed.cleanup_failure, "machine cleanup failed");
     assert!(f.base_is_pinned() && f.probe.live.load(Ordering::SeqCst) == 1);
     // Still counted against the limit.
     assert_eq!(
@@ -1932,7 +2105,7 @@ async fn a_snapshot_records_the_machine_and_keeps_it_running() {
         .collect();
     assert_eq!(recorded, [("cpu", "host"), ("qemu", "11.0")]);
     assert_eq!(f.open_snapshot("snap").await.unwrap(), snap);
-    assert!(f.store.join("snapshots/snap/memory.img").is_file());
+    assert!(f.scratch().join("snapshots/snap/memory.img").is_file());
     assert_eq!(f.probe.commands.lock().unwrap()[0], "sync");
     assert_eq!(f.state(&web.machine_id).await, MachineState::Running as i32);
     // The machine moved onto a new layer, so it can no longer be sealed.
@@ -2328,16 +2501,19 @@ async fn the_restore_reports_whether_the_clock_was_confirmed() {
 }
 
 #[tokio::test]
-async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_private() {
+async fn a_second_host_on_the_same_store_keeps_its_own_private_scratch_and_touches_nothing_of_the_first()
+ {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture(&[], 1);
-    for stale in ["snapshots/old", "captures/old", "run/old"] {
-        fs::create_dir_all(f.store.join(stale)).unwrap();
-        fs::write(f.store.join(stale).join("memory.img"), b"secret").unwrap();
-    }
-    fs::write(f.store.join("captures/1-0.frozen"), b"x").unwrap();
+    // Files of the first host, live, and a flat directory of a host from before sessions.
+    let live = f.scratch().join("snapshots/live");
+    fs::create_dir_all(&live).unwrap();
+    fs::write(live.join("memory.img"), b"secret").unwrap();
+    fs::create_dir_all(f.scratch().join("captures")).unwrap();
+    fs::write(f.scratch().join("captures/1-0.frozen"), b"x").unwrap();
+    fs::create_dir_all(f.store.join("run/old")).unwrap();
     let runtime = FakeRuntime(f.probe.clone(), f.store.clone());
-    Service::new(
+    let second = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&f.store).unwrap(),
         VolumeStore::open(&f.store, VolumeLimits::default()).unwrap(),
@@ -2347,15 +2523,37 @@ async fn a_new_service_clears_what_a_previous_host_left_and_makes_snapshots_priv
         Duration::from_secs(3600),
     )
     .unwrap();
-    for dir in ["snapshots", "captures", "run"] {
-        assert_eq!(fs::read_dir(f.store.join(dir)).unwrap().count(), 0, "{dir}");
-    }
-    let mode = fs::metadata(f.store.join("snapshots"))
+    let theirs = second.inner.as_ref().unwrap().scratch.clone();
+    assert_ne!(theirs, f.scratch());
+    assert_eq!(fs::read(live.join("memory.img")).unwrap(), b"secret");
+    assert!(f.scratch().join("captures/1-0.frozen").is_file());
+    assert!(f.store.join("run/old").is_dir());
+    assert_eq!(fs::read_dir(theirs.join("snapshots")).unwrap().count(), 0);
+    let mode = fs::metadata(theirs.join("snapshots"))
         .unwrap()
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o700);
     assert!(f.store.join("disks/base.qcow2").is_file());
+    // A host that is gone takes its scratch with it; the first is still there.
+    drop(second);
+    assert!(!theirs.exists() && live.is_dir());
+}
+
+#[test]
+fn a_runtime_session_must_be_an_absolute_existing_directory() {
+    use crate::system_disks::session_from;
+    assert!(session_from(None).unwrap().is_none());
+    let dir = tempfile::tempdir().unwrap();
+    let ok = session_from(Some(dir.path().into())).unwrap().unwrap();
+    assert_eq!(ok, fs::canonicalize(dir.path()).unwrap());
+    for bad in ["", "relative/dir", "/nonexistent-nestlet-session"] {
+        assert!(session_from(Some(bad.into())).is_err(), "{bad:?}");
+    }
+    let file = dir.path().join("file");
+    fs::write(&file, b"").unwrap();
+    assert!(session_from(Some(file.into())).is_err());
+    assert!(session_from(Some(dir.path().join("..").join("x").into())).is_err());
 }
 
 const MIB: u64 = 1 << 20;
@@ -2934,7 +3132,7 @@ async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() 
             .unwrap()
             .into_inner();
     assert_eq!(stuck.state, MachineState::CleanupFailed as i32);
-    assert!(stuck.cleanup_failure.contains("qemu did not exit"));
+    assert_eq!(stuck.cleanup_failure, "machine cleanup failed");
     assert!(f.volume("data").await.unwrap().mounted);
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
     // Once the exit is confirmed, the next sweep after the lease releases it.
@@ -3043,7 +3241,7 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
         || MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)));
     let stuck = inspect().await.unwrap().into_inner();
     assert_eq!(stuck.state, wire::MachineState::CleanupFailed as i32);
-    assert!(stuck.cleanup_failure.contains("qemu did not exit"));
+    assert_eq!(stuck.cleanup_failure, "machine cleanup failed");
     f.probe.stop_fails.store(false, Ordering::SeqCst);
     std::thread::sleep(Duration::from_millis(250));
     f.service.expire();
@@ -3550,7 +3748,12 @@ fn a_failing_step_aborts_with_its_output_and_leaves_nothing_behind() {
     );
     let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
     assert!(catalog.list().unwrap().is_empty());
-    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(f.scratch().join("build/work"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]
@@ -3568,7 +3771,12 @@ fn a_cancelled_build_stops_its_vm() {
     assert_eq!(error.code(), Code::Cancelled);
     assert_eq!(f.probe.cancelled.load(Ordering::SeqCst), 1);
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
-    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(f.scratch().join("build/work"))
+            .unwrap()
+            .count(),
+        0
+    );
 }
 
 #[test]
@@ -3703,7 +3911,12 @@ async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
     );
     assert_eq!(f.probe.copies.load(Ordering::SeqCst), 1);
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
-    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(f.scratch().join("build/work"))
+            .unwrap()
+            .count(),
+        0
+    );
     // The machine still answers, and the new image boots like any other.
     let shown = MachinesService::exec_machine_command(
         &f.service,
@@ -3781,7 +3994,12 @@ async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
     assert_eq!(images(), 1);
     assert!(catalog.inspect("t:1").is_err());
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 2);
-    assert_eq!(fs::read_dir(f.store.join("build/work")).unwrap().count(), 0);
+    assert_eq!(
+        fs::read_dir(f.scratch().join("build/work"))
+            .unwrap()
+            .count(),
+        0
+    );
     // Without the build VM the capability is absent.
     let plain = fixture(&[], 4);
     let (machine, _) = image_machine(&plain).await;
@@ -3835,6 +4053,187 @@ async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
         matches!(&networks[1], Some(config) if config.bridge.is_none() && config.forwards.is_empty())
     );
     assert!(f.probe.taps.lock().unwrap().is_empty());
+}
+
+fn forwarding(port: u32) -> wire::CreateMachineRequest {
+    wire::CreateMachineRequest {
+        nat: Some(wire::NatNetwork {}),
+        guest_tcp_port: port,
+        ..request()
+    }
+}
+
+/// Loads an image into the fixture's catalog as `app`.
+fn with_image(f: &Fixture) {
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, _) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
+    );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog.load(&file, Some("app")).unwrap();
+}
+
+async fn get(f: &Fixture, id: &str) -> wire::Machine {
+    MachinesService::get_machine(&f.service, Request::new(machine_ref(id)))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+async fn capabilities(f: &Fixture) -> wire::NegotiateCapabilitiesResponse {
+    MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner()
+}
+
+#[tokio::test]
+async fn a_forward_publishes_a_loopback_endpoint_only_while_the_machine_runs() {
+    let f = networked(&["br0"], Some("br0"), true);
+    let machine = f.start_with(forwarding(8080)).await.unwrap();
+    let endpoint = machine.forward.clone().unwrap();
+    assert_eq!(endpoint.address, "127.0.0.1");
+    assert_eq!((endpoint.guest_tcp_port, endpoint.port > 0), (8080, true));
+    // The VM was told to forward exactly this loopback endpoint to the NAT guest.
+    {
+        let networks = f.probe.networks.lock().unwrap();
+        let forwards = &networks[0].as_ref().unwrap().forwards;
+        assert_eq!(forwards.len(), 1);
+        assert_eq!(
+            forwards[0].host.to_string(),
+            format!("127.0.0.1:{}", endpoint.port)
+        );
+        assert_eq!(forwards[0].guest.to_string(), "10.0.2.15:8080");
+    }
+    assert_eq!(get(&f, &machine.machine_id).await.forward, Some(endpoint));
+    assert!(f.stop(&machine.machine_id).await.unwrap().forward.is_none());
+    assert!(get(&f, &machine.machine_id).await.forward.is_none());
+}
+
+#[tokio::test]
+async fn an_image_machine_takes_nat_and_a_forward_but_never_a_bridge() {
+    let f = networked(&["br0"], Some("br0"), true);
+    with_image(&f);
+    let image = || {
+        Some(wire::ImageRef {
+            host_id: String::new(),
+            reference: "app".into(),
+        })
+    };
+    let machine = f
+        .start_with(wire::CreateMachineRequest {
+            disk_id: String::new(),
+            image: image(),
+            ..forwarding(9000)
+        })
+        .await
+        .unwrap();
+    let endpoint = machine.forward.unwrap();
+    assert_eq!(endpoint.address, "127.0.0.1");
+    {
+        let networks = f.probe.networks.lock().unwrap();
+        let config = networks[0].as_ref().unwrap();
+        assert!(config.bridge.is_none());
+        assert_eq!(config.forwards[0].guest.to_string(), "10.0.2.15:9000");
+        assert_eq!(config.forwards[0].host.port(), endpoint.port as u16);
+    }
+    // Without NAT an image stays offline; a bridge stays refused.
+    let offline = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "r2".into(),
+            disk_id: String::new(),
+            image: image(),
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert!(offline.forward.is_none());
+    assert!(f.probe.networks.lock().unwrap()[1].is_none());
+    let error = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "r3".into(),
+            disk_id: String::new(),
+            image: image(),
+            ..on(dhcp("br0"))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(reason_of(&error), "unsupported_for_image_machines");
+}
+
+#[tokio::test]
+async fn a_forward_needs_nat_a_valid_port_and_a_backend_that_can_forward() {
+    let f = networked(&["br0"], Some("br0"), true);
+    let bad = [
+        wire::CreateMachineRequest {
+            nat: None,
+            ..forwarding(80)
+        },
+        wire::CreateMachineRequest {
+            network: Some(dhcp("br0")),
+            nat: None,
+            ..forwarding(80)
+        },
+        wire::CreateMachineRequest {
+            network: Some(dhcp("br0")),
+            ..forwarding(80)
+        },
+        forwarding(65_536),
+    ];
+    for request in bad {
+        let error = f.start_with(request).await.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{error}");
+    }
+    let plain = fixture(&["br0"], 8);
+    let unsupported = Fixture {
+        service: plain.service.with_networks(None, true, false),
+        ..plain
+    };
+    let error = unsupported.start_with(forwarding(80)).await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_reason(
+        &error,
+        "unsupported_capability",
+        &[("capability", "tcp_forward")],
+    );
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    assert_eq!(unsupported.probe.boots.load(Ordering::SeqCst), 0);
+    assert!(capabilities(&f).await.tcp_forward);
+    assert!(!capabilities(&unsupported).await.tcp_forward);
+}
+
+#[tokio::test]
+async fn a_forward_that_cannot_start_reports_no_endpoint_and_leaves_no_machine() {
+    let f = networked(&["br0"], Some("br0"), true);
+    *f.probe.boot_failure.lock().unwrap() = Some(false);
+    let error = f.start_with(forwarding(8080)).await.unwrap_err();
+    assert_eq!(error.code(), Code::Internal, "{error}");
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    // A later start picks its own endpoint.
+    let retry = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "r2".into(),
+            ..forwarding(8080)
+        })
+        .await
+        .unwrap();
+    assert!(retry.forward.is_some());
+}
+
+#[tokio::test]
+async fn a_replayed_forward_returns_the_first_endpoint() {
+    let f = networked(&["br0"], Some("br0"), true);
+    let first = f.start_with(forwarding(8080)).await.unwrap();
+    let again = f.start_with(forwarding(8080)).await.unwrap();
+    assert_eq!(first.forward, again.forward);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
+    let different = f.start_with(forwarding(8081)).await.unwrap_err();
+    assert_eq!(different.code(), Code::AlreadyExists);
 }
 
 #[tokio::test]
@@ -3958,6 +4357,15 @@ async fn invalid_addressing_is_refused_before_any_attachment() {
                 &["1.1.1.1", "8.8.8.8", "9.9.9.9", "4.4.4.4"],
             ),
             "at most 3",
+        ),
+        (
+            static_on(
+                "br0",
+                "192.168.50.10/24",
+                "192.168.50.1",
+                &["1.1.1.1", "8.8.8.8", "1.1.1.1"],
+            ),
+            "DNS servers must be distinct",
         ),
         (
             static_on("br0", "192.168.50.10/24", "192.168.50.1", &["dns"]),
@@ -4100,7 +4508,7 @@ async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
     let f = Fixture {
         service: f
             .service
-            .with_networks(Some("br0".into()), false)
+            .with_networks(Some("br0".into()), false, false)
             .with_tap_source(refusing_tap),
         ..f
     };
@@ -4715,3 +5123,9 @@ fn only_a_typed_attach_failure_is_network_unavailable() {
         "cannot attach the network: forged"
     )));
 }
+
+#[path = "host_grpc_machine_process.rs"]
+mod process_tests;
+
+#[path = "host_grpc_machine_workload.rs"]
+mod workload_tests;

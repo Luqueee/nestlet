@@ -4,19 +4,21 @@
 //         what the host decides on its own (catalog, volumes, refusals) is served; it approves
 //         the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
 //   real: the lab of `npm run test:real` (same NESTLET_* variables); guests boot under QEMU/KVM.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { startFakeHost } from '../support/fake-host.mjs';
 import { hostConfig } from '../support/real-support.mjs';
 
 /** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void> }} RunningHost */
 
 const MiB = 1024 * 1024;
+const extract = promisify(execFile);
 
 /** The built host: NESTLET_HOST_BIN, or the debug build of this repository. @returns {string} */
 export function hostBinary() {
@@ -30,7 +32,7 @@ export function hostBinary() {
   return bin;
 }
 
-/** @param {string} bin @param {Record<string, number>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
+/** @param {string} bin @param {Record<string, number | boolean>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
 export async function startFake(bin, limits = {}) {
   const host = await startFakeHost(bin, 'exit 1', {
     bridges: ['br0'],
@@ -91,7 +93,7 @@ async function listening(child, socket) {
 
 /**
  * A real host: Docker Hub as the one registry, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
- * @param {Record<string, number>} [limits] the scenario's `setup.system`
+ * @param {Record<string, number | boolean>} [limits] the scenario's `setup.system`
  * @returns {Promise<RunningHost>}
  */
 export async function startReal(limits = {}) {
@@ -105,15 +107,25 @@ export async function startReal(limits = {}) {
   const build = process.env.NESTLET_BUILD_DISK_ID
     ? { build: { disk_id: process.env.NESTLET_BUILD_DISK_ID, memory_mib: 2048 } }
     : {};
-  await writeFile(
-    join(dir, 'host.json'),
-    JSON.stringify(hostConfig(lab, socket, maxMachines, { registries, ...build, ...rest })),
-  );
+  const config = hostConfig(lab, socket, maxMachines, { registries, nat: true, ...build, ...rest });
+  try {
+    if (process.env.NESTLET_OCI_ARCHIVE) {
+      const layout = join(dir, 'layout');
+      await mkdir(layout);
+      await extract('tar', ['-xf', process.env.NESTLET_OCI_ARCHIVE, '-C', layout]);
+      config.images = { ...config.images, fixture: layout };
+    }
+    await writeFile(join(dir, 'host.json'), JSON.stringify(config));
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
   const child = spawn(lab.hostBin, [join(dir, 'host.json')], { stdio: 'inherit', detached: true });
   try {
     await listening(child, socket);
   } catch (error) {
     if (child.pid) killGroup(child.pid);
+    await rm(dir, { recursive: true, force: true });
     throw error;
   }
   return {

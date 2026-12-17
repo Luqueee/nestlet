@@ -32,7 +32,8 @@ impl History {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let temporary = path.with_extension("tmp");
+        // A name of this call: concurrent runs saving at once must not write the same temporary file.
+        let temporary = path.with_extension(format!("tmp.{}", crate::rundir::unique()));
         std::fs::write(&temporary, serde_json::to_vec_pretty(&self.0)?)?;
         std::fs::rename(temporary, path)
     }

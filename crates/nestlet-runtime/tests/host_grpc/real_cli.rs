@@ -198,7 +198,7 @@ fn resize(file: &File, rows: u16, cols: u16) {
     );
 }
 
-async fn capture(config: &Path, args: &[&str], input: Option<&[u8]>) -> Output {
+pub(super) async fn capture(config: &Path, args: &[&str], input: Option<&[u8]>) -> Output {
     let config = config.to_owned();
     let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let input = input.map(<[u8]>::to_vec);
@@ -224,7 +224,7 @@ async fn capture(config: &Path, args: &[&str], input: Option<&[u8]>) -> Output {
     .unwrap()
 }
 
-fn success(output: &Output, code: i32) {
+pub(super) fn success(output: &Output, code: i32) {
     assert_eq!(
         output.status.code(),
         Some(code),

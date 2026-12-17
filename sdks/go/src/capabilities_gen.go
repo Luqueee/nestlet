@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // What the host reports it can do.
@@ -53,6 +53,12 @@ type HostCapabilities struct {
 	DefaultBridge string `json:"defaultBridge,omitempty"`
 	// Explicit user-mode NAT is available.
 	NATNetwork bool `json:"natNetwork"`
+	// CreateMachineRequest.guest_tcp_port is available: user-mode NAT with host loopback forwards.
+	TCPForward bool `json:"tcpForward"`
+	// RunMachineProcess is available. It also needs the machine's guest to run foreground
+	// processes in the machine's process root, which a guest that lacks it refuses as
+	// `unsupported_capability` naming `guest_foreground` (or `foreground`).
+	MachineProcess bool `json:"machineProcess"`
 }
 
 func hostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapabilities, error) {
@@ -78,5 +84,7 @@ func hostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapab
 		Commit:           v.GetCommit(),
 		DefaultBridge:    v.GetDefaultBridge(),
 		NATNetwork:       v.GetNatNetwork(),
+		TCPForward:       v.GetTcpForward(),
+		MachineProcess:   v.GetMachineProcess(),
 	}, nil
 }

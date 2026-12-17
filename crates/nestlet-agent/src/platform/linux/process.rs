@@ -29,6 +29,8 @@ struct Foreground {
     stdin: bool,
     terminal: Option<nestlet_protocol::v3::TerminalSize>,
     statistics: bool,
+    /// User, group and supplementary groups of a guest-root process; `None` keeps the agent's.
+    identity: Option<(u32, u32, Vec<u32>)>,
     input: tonic::Streaming<nestlet_protocol::v3::RunInput>,
 }
 
@@ -379,6 +381,30 @@ impl Processes {
                 stdin,
                 terminal,
                 statistics,
+                identity: None,
+                input,
+            }),
+        )
+        .await
+    }
+
+    /// A foreground process in the guest's own root, as `identity` when one is given.
+    pub(crate) async fn run_guest(
+        self: &Arc<Self>,
+        request: v3::StartRequest,
+        identity: Option<(u32, u32, Vec<u32>)>,
+        stdin: bool,
+        terminal: Option<nestlet_protocol::v3::TerminalSize>,
+        input: tonic::Streaming<nestlet_protocol::v3::RunInput>,
+    ) -> Result<ProcessStream, Box<Status>> {
+        self.start_inner(
+            request,
+            None,
+            Some(Foreground {
+                stdin,
+                terminal,
+                statistics: false,
+                identity,
                 input,
             }),
         )
@@ -417,6 +443,20 @@ impl Processes {
             }
             if context.is_none() {
                 command.current_dir(request.cwd.as_deref().unwrap_or(""));
+            }
+            if let Some((uid, gid, groups)) = foreground.as_ref().and_then(|f| f.identity.clone()) {
+                // Supplementary groups, then group, then user: the order that stays permitted.
+                unsafe {
+                    command.pre_exec(move || {
+                        if libc::setgroups(groups.len(), groups.as_ptr()) != 0
+                            || libc::setgid(gid) != 0
+                            || libc::setuid(uid) != 0
+                        {
+                            return Err(io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
             }
             for entry in request.env {
                 command.env(entry.key, entry.value);

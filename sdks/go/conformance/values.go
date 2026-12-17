@@ -27,6 +27,8 @@ type scope struct {
 	scratch  string
 	fixtures map[string]string
 	files    string
+	// dial opens another client of the scenario's host, which runSteps closes with the others.
+	dial func() (*nestlet.Client, error)
 }
 
 const maxSafe = 1 << 53
@@ -36,6 +38,9 @@ func plain(v any) any {
 	switch m := v.(type) {
 	case *nestlet.Machine:
 		out := observation(m)
+		if f := m.Forward(); f != nil {
+			out["forward"] = plain(f)
+		}
 		if r := m.Restored(); r != nil {
 			out["restored"] = plain(r)
 		}
@@ -55,7 +60,8 @@ func observation(m interface {
 	IP() string
 	ImageDigest() string
 	Network() *nestlet.MachineNetwork
-}) map[string]any {
+},
+) map[string]any {
 	out := map[string]any{"id": m.ID(), "state": string(m.State()), "mounts": plain(orEmpty(m.Mounts()))}
 	for key, value := range map[string]any{"name": m.Name(), "ip": m.IP(), "imageDigest": m.ImageDigest()} {
 		if value != "" {
@@ -93,6 +99,12 @@ func plainValue(v reflect.Value) any {
 		return number(float64(v.Int()), strconv.FormatInt(v.Int(), 10))
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return number(float64(v.Uint()), strconv.FormatUint(v.Uint(), 10))
+	case reflect.Map:
+		out := make(map[string]any, v.Len())
+		for entries := v.MapRange(); entries.Next(); {
+			out[entries.Key().String()] = plainValue(entries.Value())
+		}
+		return out
 	case reflect.Slice:
 		if v.Type().Elem().Kind() == reflect.Uint8 {
 			return append([]byte{}, v.Bytes()...)
@@ -382,6 +394,9 @@ func operator(op string, actual, arg any) (ok, known bool) {
 		return n != nil && n == arg, true
 	case "$matches":
 		s, isStr := actual.(string)
+		if b, isBytes := actual.([]byte); isBytes {
+			s, isStr = string(b), true
+		}
 		re, err := regexp.Compile(fmt.Sprint(arg))
 		return isStr && err == nil && re.MatchString(s), true
 	case "$text":

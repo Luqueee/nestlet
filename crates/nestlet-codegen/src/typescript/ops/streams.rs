@@ -62,8 +62,8 @@ function fileMode(mode = 0): number {
 }
 
 function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1))
-    throw new MachineConfigError('maxBytes', 'must be a positive integer');
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
+    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
   return maxBytes;
 }
 
@@ -228,9 +228,7 @@ pub fn build(
                 vec![
                     "const pathValue = absolutePath('path', path);".into(),
                     "const maxBytes = readBound(options.maxBytes);".into(),
-                    format!("const capabilities = await gate({operation:?}, {gate:?});"),
-                    format!("if (maxBytes !== undefined && maxBytes > capabilities.{limit})"),
-                    format!("  throw new MachineConfigError('maxBytes', 'must not exceed the host {limit}');"),
+                    format!("await gate({operation:?}, {gate:?});"),
                     "const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };".into(),
                     format!(
                         "return mapped({operation:?}, async () => joined({}));",
@@ -330,9 +328,7 @@ pub fn build(
                     "if (await lstat(pathValue).then(() => true, () => false))".into(),
                     "  throw new MachineConfigError('path', 'already exists');".into(),
                     "const imageValue = imageTarget('image', image);".into(),
-                    format!("const capabilities = await gate({operation:?}, {gate:?});"),
-                    "if (imageValue.hostId !== '' && imageValue.hostId !== capabilities.hostId)".into(),
-                    "  throw new MachineConfigError('image', 'was issued by another host');".into(),
+                    format!("await gate({operation:?}, {gate:?});"),
                     format!("const signal = {signal};"),
                     "const request = { hostId: imageValue.hostId, reference: imageValue.reference };".into(),
                     format!(

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 mode=${1:-local}
 if [[ $mode == real ]]; then
   shift
-  exec cargo run --locked -p nestlet-rig -- run "$@"
+  exec cargo run --release --locked -p nestlet-rig -- run "$@"
 fi
 if [[ $# -gt 1 || ( $mode != local && $mode != integration ) ]]; then
   echo 'Usage: bash scripts/verify.sh [local|integration|real [RIG OPTIONS...]]' >&2; exit 2
@@ -13,7 +13,7 @@ step=prerequisites
 trap 'status=$?; echo "Verification incomplete or failed at: $step (exit $status)" >&2' ERR
 trap 'echo "Verification interrupted at: $step" >&2; exit 130' INT
 trap 'echo "Verification interrupted at: $step" >&2; exit 143' TERM
-for tool in rustup cargo-deny openspec jq npm go; do
+for tool in rustup cargo-deny openspec jq npm go buf; do
   command -v "$tool" >/dev/null || { echo "Missing prerequisite: $tool" >&2; exit 1; }
 done
 step='tool versions'

@@ -7,9 +7,7 @@ use prost_reflect::{
 
 use super::{Member, exported, indent, local, pb_field, pb_message, quote, struct_decl};
 use crate::core::Context;
-use crate::core::model::{
-    Extensions, field_options_type, flag, number, option, option_message, text,
-};
+use crate::core::model::{Extensions, field_options_type, number, option, option_message, text};
 
 struct Variant {
     method: String,
@@ -134,20 +132,14 @@ func parseCIDR(field, name, text string) (ip, size uint32, err error) {
 }
 
 // ipv4List checks a list of IPv4 addresses and returns a copy.
-func ipv4List(field, name string, list []string, limit int, distinct bool) ([]string, error) {
+func ipv4List(field, name string, list []string, limit int) ([]string, error) {
 	if len(list) > limit {
 		return nil, &ConfigError{Field: field, Problem: fmt.Sprintf("%s must be an array of at most %d addresses", name, limit)}
 	}
-	seen := make(map[uint32]bool, len(list))
 	for _, entry := range list {
-		n, err := parseIPv4(field, name, entry)
-		if err != nil {
+		if _, err := parseIPv4(field, name, entry); err != nil {
 			return nil, err
 		}
-		if distinct && seen[n] {
-			return nil, &ConfigError{Field: field, Problem: name + " addresses must be distinct"}
-		}
-		seen[n] = true
 	}
 	return append([]string(nil), list...), nil
 }
@@ -200,10 +192,9 @@ fn checks(
             }
             ("ipv4", true) => {
                 let limit = number(&r, "max").unwrap_or(u64::from(u32::MAX));
-                let distinct = flag(&r, "distinct");
                 let var = local(name);
                 out += &format!(
-                    "{var}, err := ipv4List({field}, {label}, o.{go}, {limit}, {distinct})\nif err != nil {{\n\treturn NetworkPlan{{}}, err\n}}\n"
+                    "{var}, err := ipv4List({field}, {label}, o.{go}, {limit})\nif err != nil {{\n\treturn NetworkPlan{{}}, err\n}}\n"
                 );
                 pairs.push((go.clone(), var));
             }
@@ -212,28 +203,6 @@ fn checks(
         }
     }
     Ok((out, pairs))
-}
-
-/// The capability a request that carries a plan message requires.
-fn capability(
-    pool: &DescriptorPool,
-    cx: &Context,
-    m: &MessageDescriptor,
-) -> Result<String, String> {
-    for request in pool.all_messages() {
-        for f in request.fields() {
-            if matches!(f.kind(), Kind::Message(k) if k.full_name() == m.full_name()) {
-                let requires = text(&field_opts(cx, &f), "requires");
-                if !requires.is_empty() {
-                    return Ok(exported(&crate::core::camel(&requires)));
-                }
-            }
-        }
-    }
-    Err(format!(
-        "{}: no request field names the capability of the plan",
-        m.full_name()
-    ))
 }
 
 /// The Go plan constructors of `file`; `None` without any.
@@ -405,12 +374,7 @@ pub fn plans(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Stri
             );
         }
     }
-    let cap = capability(pool, &cx, &plans[0].message)?;
     let nat = plans.iter().find(|p| p.variants.is_empty());
-    let nat_cap = match nat {
-        Some(p) => capability(pool, &cx, &p.message)?,
-        None => String::new(),
-    };
     out += &format!(
         "\n// checked rebuilds the plan through its constructor, so a plan made by hand is held to the same\n// rules.\nfunc (p {plan_type}) checked() ({plan_type}, error) {{\n\tswitch p.Mode {{\n{checked}\t}}\n\treturn {plan_type}{{}}, &ConfigError{{Field: {}, Problem: {}}}\n}}\n",
         quote(&error),
@@ -483,21 +447,6 @@ pub fn plans(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Stri
         );
     }
     out += &wire;
-    out += &format!(
-        "\n// requireNetwork refuses a plan the host does not offer before any request.\nfunc requireNetwork(operation string, plan *{plan_type}, capabilities *HostCapabilities) error {{\n\tif plan == nil {{\n\t\treturn nil\n\t}}\n\toffered := capabilities.{cap}\n\tif plan.Mode == {} {{\n\t\toffered = capabilities.{}\n\t}}\n\tif !offered {{\n\t\treturn refuse(operation, codes.FailedPrecondition, KindUnsupportedCapability)\n\t}}\n\treturn nil\n}}\n",
-        quote(
-            &plans
-                .iter()
-                .find(|p| p.variants.is_empty())
-                .map(|p| p.mode.clone())
-                .unwrap_or_default()
-        ),
-        if nat_cap.is_empty() {
-            cap.clone()
-        } else {
-            nat_cap
-        }
-    );
     if helpers {
         out += HELPERS;
     }

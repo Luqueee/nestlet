@@ -5,8 +5,10 @@ import type { MachineHandleOps } from '../facade/machines_api';
 import type { MachineState } from '../facade/machine';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
-import type { MachineNetwork } from './network';
+import type { MachineForward, MachineNetwork } from './network';
+import type { MachineProcess, ProcessOptions } from './process';
 import type { SystemOptions } from './system';
+import type { WorkloadOptions, WorkloadStatus } from './workload';
 
 export type {
   ByteSize,
@@ -111,6 +113,12 @@ export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   readonly ip: string | undefined;
   /** The last observation of the guest's network; absent for a machine without one. */
   readonly network: MachineNetwork | undefined;
+  /**
+   * Where the host published the forward requested with `forward(port)`: a loopback endpoint, as
+   * last reported; absent without a forward and once the machine is not running. It never means
+   * the service in the guest is ready.
+   */
+  readonly forward: MachineForward | undefined;
   /** Digest of the image the machine booted; absent for a system-disk machine. */
   readonly imageDigest?: string;
   /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
@@ -121,6 +129,19 @@ export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
    * handle keep working until the host has reclaimed the machine.
    */
   abandon(): void;
+  /** Starts the primary workload. */
+  startWorkload(options: WorkloadOptions): Promise<WorkloadStatus>;
+  /** Reads the primary workload status from the host. */
+  workload(): Promise<WorkloadStatus | undefined>;
+  /** Extends a lease-owned machine's host-enforced lease. */
+  renewLease(): Promise<number | undefined>;
+  /**
+   * Starts an interactive process in the running machine and resolves once the guest has started
+   * it; see `ProcessOptions` for its directory, user and terminal. Ending, cancelling or killing it
+   * kills it; a machine that stops, restarts or is destroyed ends it. A host or guest without the
+   * capability fails with kind `unsupported-capability`.
+   */
+  spawn(argv: readonly string[], options?: ProcessOptions): Promise<MachineProcess>;
 }
 
 /** A read-only view of a machine by id. It owns nothing: closing the client or reading it never changes the machine. */
@@ -133,8 +154,12 @@ export interface MachineObserver {
   /** The guest's IPv4 address without prefix; set only while the last observation is `configured`. */
   readonly ip: string | undefined;
   readonly network: MachineNetwork | undefined;
+  /** The forward published at the last `refresh`; absent once the machine is not running. */
+  readonly forward: MachineForward | undefined;
   /** Digest of the image the machine booted; absent for a system-disk machine. */
   readonly imageDigest?: string;
+  /** Reads the primary workload status from the host. */
+  workload(): Promise<WorkloadStatus | undefined>;
   /** Asks the host again. A machine that is gone fails with `not_found`. */
   refresh(): Promise<void>;
 }

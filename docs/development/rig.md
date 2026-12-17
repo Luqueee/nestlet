@@ -14,7 +14,13 @@ Run real conformance with `bash scripts/verify.sh real [RIG OPTIONS...]` from a 
 | `nestlet-rig sandbox -- COMMAND` | What each unit runs under: a private user, mount and PID namespace with a copy-on-write view of the lab store (`NESTLET_SYSTEM_DISK_STORE`), a fresh image catalog, build directory and temporary directory, and a copy of `NESTLET_CACHE_DIR`. Nothing in the lab store changes and every process inside, QEMU included, ends with the command. |
 | `nestlet-rig agent` | Started by `run` over SSH on a remote node; not for direct use. |
 
-`run` prepares everything by itself: it builds the Go runner (`go build -buildvcs=false -trimpath`), runs `npm run build` in `sdks/typescript` for TypeScript, builds a **release** `nestlet-host` (`cargo build --release`; a debug build verifies the 1 GiB system disk so slowly that starts time out) unless `NESTLET_HOST_BIN` is set in the calling shell, and installs the binaries, `api/conformance/` and the lab on every SSH node with rsync (only changed files travel). The lab is taken from the environment file of the first local node. The local node always uses that host binary, whatever its environment file exports. A node whose installed binaries still differ afterwards is refused as a safety check.
+`run` builds the host, Go runner and current portable guest binaries before scheduling scenarios. It prepares isolated copies of the configured system and build disks and the image initramfs, verifies them by booting guests, and caches validated results by their inputs. The configured disks and initramfs are not changed. `NESTLET_HOST_BIN` selects an existing host binary but does not disable guest preparation. Host and guest Rust builds use locked, offline dependencies; Go module downloads are disabled.
+
+When a selected local node is available, the rig syncs its prepared lab to selected SSH nodes and checks the copied disk and initramfs digests. With SSH-only selection, each node prepares its own configured lab using the guest binaries built by the coordinator. Preparation and its validation use one guest at a time; `--timeout-s` bounds each preparation or validation command as well as a scenario. If an old agent cannot update itself, preparation fails with a diagnostic instead of using stale fixtures.
+
+Synced labs use a separately managed remote cache. The rig protects copies while workers use them and removes older inactive complete copies after a run, keeping the two newest inactive copies. Active copies, unmarked old copies, the local prepared cache and configured inputs are never removed by this cleanup. Cache cleanup failures are reported. Remote nodes need `flock`.
+
+Concurrent runs on one coordinator use separate TypeScript builds, agent scratch directories and reports. The next run cleans up marked, inactive run directories left by an interrupted coordinator; active directories remain protected. Remote sync is coordinated only between runs sharing the same coordinator state directory, not between different coordinators or state directories.
 
 ## Configuration: environment variables only
 
@@ -28,7 +34,7 @@ Run real conformance with `bash scripts/verify.sh real [RIG OPTIONS...]` from a 
 | `NESTLET_RIG_NODE_<N>_RUNNERS` | `go`, `ts` or `go,ts` (a remote node can only run `go`) |
 | `NESTLET_RIG_NODE_<N>_ENV_FILE` | file **on the node** that exports the lab's `NESTLET_*` variables |
 | `NESTLET_RIG_NODE_<N>_WORKDIR` | where the rig keeps binaries and scratch on the node (must exist) |
-| `NESTLET_RIG_STATE` | directory for the duration history and default reports (default: the user's state directory) |
+| `NESTLET_RIG_STATE` | directory for the duration history, the private per-run directories (`runs/`) and default reports (`reports/run-<id>/`, one per run) (default: the user's state directory) |
 
 A missing, unparsable or inconsistent variable stops the run before anything starts and names the variable. `sync --lab` takes a local environment file of the lab (the one `run` uses for the local node) and reads it in a clean environment.
 
@@ -38,7 +44,7 @@ A node runs `min(CPUS / 2, MEMORY_MB / 1536)` units at once. The numbers are a b
 
 ## Results
 
-`run` prints failed scenarios with the tail of the runner's output, then a line per SDK and the units per node and wall time, and writes `<report-dir>/<sdk>.json` in the format the runners write, plus `node` and `retried` on each outcome and an `incomplete` list.
+`run` prints failed scenarios with the tail of the runner's output, then a line per SDK and the units per node and wall time, and writes `<report-dir>/<sdk>.json` in the format the runners write, plus `node` and `retried` on each outcome and an `incomplete` list. `<report-dir>/prepared-guests.json` records the prepared-lab identity for each node.
 
 | Exit | Meaning |
 | --- | --- |
@@ -50,9 +56,11 @@ A failed scenario is not retried. A unit whose SSH connection dropped is run aga
 
 ## What a node needs
 
-- `/dev/kvm` usable by the SSH user, `qemu-system-x86_64` and `qemu-img` on `PATH`, `mkfs.ext4` and `debugfs` (e2fsprogs; `sync` adds the sbin directories to `PATH` in the environment file), `rsync`, `unshare`, and unprivileged user namespaces with overlayfs (Linux 5.11 or later).
+- `/dev/kvm` usable by the SSH user, `qemu-system-x86_64` and `qemu-img` on `PATH`, `mkfs.ext4` and `debugfs` (e2fsprogs; `sync` adds the sbin directories to `PATH` in the environment file), `rsync`, `unshare`, `cpio`, `gzip`, `tar`, `jq`, `sha256sum`, `timeout`, and unprivileged user namespaces with overlayfs (Linux 5.11 or later). Remote nodes also need `flock` but no compiler for the generated fixture.
+- On the coordinator, the `x86_64-unknown-linux-musl` Rust target and either a musl linker or installed Zig and `cargo-zigbuild`; all dependencies and toolchains must already be available offline. The rig also builds its portable OCI conformance workload with a musl C compiler or Zig.
+- The lab must configure `NESTLET_SYSTEM_DISK_ID` and `NESTLET_BUILD_DISK_ID`. Its disk agents need file-transfer support for the initial update; the build disk must retain the tools installed by `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh`. The rig generates its own OCI fixture; it does not use or change a configured `NESTLET_OCI_ARCHIVE`.
 - A glibc at least as new as the one `nestlet-host` was built against (the highest symbol is checked by `doctor` through `ldd`).
-- A lab that is **portable to its CPU**: everything that runs inside a guest (the agent, `nestlet-oci-prepare`, the `init` and `process` of the initramfs) must be built for musl. A static glibc binary linked on a CPU-tuned distribution (CachyOS `znver4`, for example) contains AVX-512 in its startup code and dies with an invalid opcode on a CPU without it. `crates/nestlet-runtime/tests/fixtures/system-disk/build.sh` refuses such an agent.
+- A lab that is **portable to each node's CPU**: the guest agent, `nestlet-oci-prepare` and initramfs programs must run on every selected node. Static glibc binaries built on CPU-tuned distributions may use instructions absent on another machine. The rig copies prepared labs to a separate identity-named directory and validates them on each remote node before scheduling scenarios.
 - Free memory of at least the budget; a shared machine should be given a budget small enough to leave it alone.
 
 ## Known limits

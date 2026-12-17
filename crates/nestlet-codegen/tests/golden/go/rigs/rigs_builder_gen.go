@@ -187,11 +187,7 @@ func (b *RigBuilder) Start(ctx context.Context) (*Machine, error) {
 		Slots:     mounts,
 		SettleMs:  b.settleMs,
 	}
-	capabilities, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Systems }, "")
-	if err != nil {
-		return nil, err
-	}
-	if err := requireNetwork("start", b.network, capabilities); err != nil {
+	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Systems }, ""); err != nil {
 		return nil, err
 	}
 	if b.image == nil {
@@ -202,12 +198,8 @@ func (b *RigBuilder) Start(ctx context.Context) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	images, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
-	}
-	if imageHost != "" && imageHost != images.HostID {
-		return nil, &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	req.Pic = &wire.ImageRef{HostId: imageHost, Reference: imageReference}
 	return b.send(ctx, req)

@@ -385,14 +385,14 @@ await test('the result is a frozen image handle with the build report', async ()
   }
 });
 
-await test('the statics live only on the machines entry and follow NESTLET_SOCKET', async () => {
-  assert.equal('Image' in root, false);
+await test('the root statics follow NESTLET_SOCKET', async () => {
+  assert.equal(root.Image, Image);
   assert.equal(typeof Image.from, 'function');
   assert.equal(typeof Image.dockerfile, 'function');
   const host = await buildHost();
   const saved = process.env.NESTLET_SOCKET;
   try {
-    delete process.env.NESTLET_SOCKET;
+    process.env.NESTLET_SOCKET = '';
     const plan = Image.from('base').run('true');
     await assert.rejects(plan.build('t'), field('NESTLET_SOCKET'));
     process.env.NESTLET_SOCKET = host.socket;

@@ -5,7 +5,7 @@ package nestlet
 import (
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // `configuring`: no address yet. `configured`: the guest confirmed one. `lost`: it had one and
@@ -98,5 +98,29 @@ func machineNetworkFromWire(v *wire.NetworkStatus) (*MachineNetwork, error) {
 		Mac:        v.GetMac(),
 		Detail:     v.GetDetail(),
 		ObservedAt: v.GetObserveTime().AsTime(),
+	}, nil
+}
+
+// Where a forward is published: always the host's IPv4 loopback address. The endpoint is
+// allocated before the machine starts and only reported once the VM has started with it; it
+// says nothing about whether a service in the guest is ready.
+type MachineForward struct {
+	// Host address the forward listens on: "127.0.0.1".
+	Address string `json:"address"`
+	// Host port allocated for the forward.
+	Port uint32 `json:"port"`
+	// The guest port it reaches.
+	GuestPort uint32 `json:"guestPort"`
+}
+
+func machineForwardFromWire(v *wire.TcpEndpoint) (*MachineForward, error) {
+	if v == nil ||
+		v.GetAddress() == "" {
+		return nil, invalidReply("machine forward")
+	}
+	return &MachineForward{
+		Address:   v.GetAddress(),
+		Port:      v.GetPort(),
+		GuestPort: v.GetGuestTcpPort(),
 	}, nil
 }

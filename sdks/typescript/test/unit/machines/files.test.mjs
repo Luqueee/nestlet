@@ -180,9 +180,13 @@ await test('bounds a read', async () => {
     await assert.rejects(files.read('/blob'), kind('file-too-large'));
     await assert.rejects(files.read('/blob', { maxBytes: 100 }), kind('file-too-large'));
     assert.equal((await files.read('/blob', { maxBytes: bound })).length, 3 * Number(mib));
-    for (const maxBytes of [0, -1, 1.5, Number.NaN, bound + 1])
+    await assert.rejects(files.read('/blob', { maxBytes: 0 }), kind('file-too-large'));
+    await assert.rejects(files.read('/blob', { maxBytes: bound + 1 }), kind('invalid-argument'));
+    for (const maxBytes of [-1, 1.5, Number.NaN])
       await assert.rejects(files.read('/blob', { maxBytes }), field('maxBytes'), String(maxBytes));
-    assert.equal(host.reads.length, 3);
+    assert.equal(host.reads.length, 5);
+    assert.equal(host.reads[3]?.maxBytes, 0n);
+    assert.equal(host.reads[4]?.maxBytes, BigInt(bound + 1));
   } finally {
     await host.close();
   }

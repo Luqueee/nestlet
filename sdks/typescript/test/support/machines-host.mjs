@@ -102,6 +102,7 @@ const defaults = {
     bridges: ['br0'],
     defaultBridge: 'br0',
     natNetwork: true,
+    tcpForward: true,
     liveDiskCapture: true,
     memoryCheckpoint: true,
     volumes: true,

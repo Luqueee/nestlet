@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const generated = path.join(root, 'test', 'types', 'generated');
-const heading = '## High-level entry point (`@nestlet/client/machines`)';
+const heading = '## High-level machine API';
 
 /** The ts code blocks of the entry point's README section. @param {string} readme */
 export function examples(readme) {

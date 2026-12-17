@@ -32,6 +32,8 @@ message BuilderOptions {
   repeated string excludes = 4;
   // What the SDK calls the chosen source in the error it raises, for example "image machines".
   string excludes_label = 5;
+  // A plan field in `excludes` stays allowed for plans of these modes, such as "nat".
+  repeated string allows_mode = 6;
 }
 
 // A constraint an SDK checks before the call, with the same rule the host applies.
@@ -137,6 +139,7 @@ message FieldOptions {
   string accepts = 14;
   // What an SDK sends when the caller sets nothing, where the host's default is not wanted.
   string sdk_default = 15;
+  reserved 16;
 }
 
 // How a reply message is exposed as a read-only value of the SDK.

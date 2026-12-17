@@ -1,10 +1,10 @@
 # `@nestlet/client`
 
-TypeScript client for Nestlet's `nestlet.host.v1.WorkspacesService` on a local Unix socket. It owns workspace lease renewal and release; callers own application-level readiness. Importing the package or creating a client does not start a host. This package is experimental.
+TypeScript client for Nestlet machines. The existing workspace lease API remains available for compatibility while migration and parity are being completed. Importing the package does not start a host. This package is experimental.
 
 ## Build and pack locally
 
-From this directory, with Node 24, npm and the repository's pinned `protoc` 36.2 (or `PROTOC` set):
+From this directory, with Node 24, npm, Buf and the repository's pinned `protoc` 36.2 (or `PROTOC` set):
 
 ```sh
 npm ci --ignore-scripts
@@ -16,9 +16,26 @@ npm pack
 
 Install the resulting tarball into the consumer. It contains ESM JavaScript and TypeScript declarations; the gRPC bindings are generated from Nestlet's canonical proto during the build. No `protoc`, guest descriptor or Nestlet source checkout is required in the consumer.
 
-## Open a workspace
+## Start a machine
 
-For an already running [Nestlet host](../../docs/runtime/README.md#host-grpc-wire-contract):
+Install `nestlet-host` on `PATH` and configure its runtime profile at `$NESTLET_CONFIG`, or at
+`${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`. The profile uses the normal host
+configuration without `socket`; it must point to the required local assets and system store.
+Load the image into the local catalog first. Managed local startup is supported on Linux.
+
+```ts
+import { Machine } from '@nestlet/client';
+
+await using machine = await Machine.start({ image: 'app:latest' });
+const result = await machine.exec(['uname', '-a']);
+console.log(result.stdout);
+```
+
+The SDK starts a private host for the application on first use and destroys the machine when the scope exits. It stops that host after the last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `@nestlet/client/grpc`; it exposes the wire protocol directly rather than the machine facade.
+
+## Workspace leases (compatibility)
+
+The existing workspace API is still served while machine parity is being checked:
 
 ```ts
 import { createNestletClient } from '@nestlet/client';
@@ -43,9 +60,17 @@ For a private launcher, replace `socketPath` with `host: { executable, assets, b
 
 `lease.status` is the latest observed status, `lease.failed` rejects on a terminal or lost-observation outcome, and `lease.ready({ signal })` waits for a valid IPv4 loopback endpoint. `client.acquire` also accepts `{ signal }`. An aborted acquisition cleans up even if Start may have succeeded. Closing a client releases its leases, stops its private host only after confirmed release, and never stops a borrowed host. If release is unconfirmed, use the workspace ID and socket in the error to investigate; do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
 
+## Generated gRPC client
+
+`@nestlet/client/grpc` exports the generated machine messages and service, plus
+`createMachineGrpcClient(socketPath)` for a local Unix socket. This exposes the
+protocol directly: callers must manage the `OwnMachine` stream, process streams,
+request IDs, cancellation and cleanup themselves. It does not replace the
+workspace lease API.
+
 ## Machines from system disks
 
-`client.machines` is the entry point for machines booted from sealed QCOW2 system disks. It is a lazy accessor on the same client object as `acquire`: nothing connects until its first call, and it shares the connection and private host of the lease client, which keeps its behaviour. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`; the SDK never falls back to a workspace lease.
+`client.machines` is the entry point for machines booted from sealed QCOW2 system disks or OCI images. It is a lazy accessor on the same client object as `acquire`: nothing connects until its first call, and it shares the connection and private host of the lease client, which keeps its behaviour. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`; the SDK never falls back to a workspace lease.
 
 ```ts
 import { Network, createNestletClient } from '@nestlet/client';
@@ -66,7 +91,7 @@ await machine.stop();
 const next = await machine.seal('base-2'); // a new generation, parent 'base'
 ```
 
-A builder that sets no `cpus` or memory uses 1 CPU and 512 MiB; `system` is required. Builder inputs are checked before any request (`MachineConfigError` names the field). `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
+A builder that sets no `cpus` or memory uses the host defaults of 1 CPU and 512 MiB; select a `system` disk or an image. The SDK checks input shape and representability; the host enforces workload policy. `start()` sends a generated `request_id`; after a lost connection it retries once with the same id, so the host replays the original machine, and never retries any other failure. A nonzero exit or a guest signal resolves with `exitCode` or `signal`; transport and host failures reject with `MachineError` (`kind` is the gRPC class, the host's own text is never exposed). Output beyond `maxOutputBytes` is dropped and flagged by `stdoutTruncated` / `stderrTruncated`. `destroy()` is idempotent and `await using` calls it even when the scope throws; closing the client destroys the machines it still holds.
 
 ### Networks
 
@@ -84,7 +109,7 @@ Network.bridge('br0').static({
 Network.nat(); // only where `negotiate().natNetwork` is true
 ```
 
-There is no default addressing: a bridge plan picks `dhcp()` or `static()` explicitly, and there is no `Network.dhcp()`. Plans are frozen plain objects. The SDK validates them before any request (`MachineConfigError`, `field === 'network'`): a bridge name of 1-15 characters of `[A-Za-z0-9_.-]`; a static `address` that is an IPv4 CIDR with prefix 1 to 30 and a host address of its subnet; a `gateway` on that subnet and different from the address; at most 3 distinct IPv4 `dns` entries. The host validates again. A host that does not offer the plan (`natNetwork` or `bridgeNetwork` false) rejects with `unsupported-capability` before the request. Forks never inherit the source's network.
+There is no default addressing: a bridge plan picks `dhcp()` or `static()` explicitly, and there is no `Network.dhcp()`. Plans are frozen plain objects. The SDK checks their shape and IPv4 syntax; the host checks network policy, including DNS uniqueness and whether the requested network is available. Forks never inherit the source's network.
 
 The host attaches a per-machine TAP to the bridge and reserves a static address on that bridge for the machine. These host refusals have their own `MachineError.kind`:
 
@@ -98,7 +123,7 @@ The host attaches a per-machine TAP to the bridge and reserves a static address 
 
 ### Observed network
 
-`machine.ip` and `machine.network` report what the guest confirmed, not what was requested. A bridge or NAT machine's guest agent applies the plan (DHCP, or the static address, gateway and DNS written to its network configuration) and reports what the kernel then shows. `start()` waits for that confirmation, up to `networkTimeoutMs` (1 to 600000, default 30 s; also in `StartOptions`), and returns the machine with `network` filled. If the guest does not confirm in time, or detects a duplicate address, the start fails with `MachineError` `kind: 'network-timeout'` (`error.detail` is the guest's reason, such as `duplicate address`), the machine is torn down and its TAP and reservation are released; nothing is substituted.
+`machine.ip` and `machine.network` report what the guest confirmed, not what was requested. A bridge or NAT machine's guest agent applies the plan (DHCP, or the static address, gateway and DNS written to its network configuration) and reports what the kernel then shows. `start()` waits for that confirmation, up to `networkTimeoutMs` (0 selects the host default of 30 s; maximum 600000 ms; also in `StartOptions`), and returns the machine with `network` filled. If the guest does not confirm in time, or detects a duplicate address, the start fails with `MachineError` `kind: 'network-timeout'` (`error.detail` is the guest's reason, such as `duplicate address`), the machine is torn down and its TAP and reservation are released; nothing is substituted.
 
 ```ts
 machine.ip; // '192.168.77.20', or undefined unless the last observation is `configured`
@@ -215,7 +240,7 @@ await client.machines.listImages();
 
 Archives are OCI layout tars. `loadImage` streams the file in chunks of at most 1 MiB; the path must be an existing regular file no larger than `negotiate().maxArchiveBytes`, both checked before anything is sent. The host verifies the archive and adds nothing when it fails (`kind: 'image-verification-failed'`; the host's text is not exposed). `saveImage` writes the exact archive to a temporary file beside the destination and moves it into place only on success; it refuses an existing path and leaves no file when it fails or is aborted. Both take `{ signal }` to cancel the transfer, and `loadImage` takes `{ tag }`. Nothing is retried after a lost connection.
 
-An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to the host that issued it: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
+An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to its catalog: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. The catalog retains its identity when a managed host restarts. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
 
 ### Pulling
 
@@ -266,11 +291,11 @@ machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
 
 This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog, registry pulls, files and destroy. It cannot build images and has no static IPs.
 
-## High-level entry point (`@nestlet/client/machines`)
+## High-level machine API
 
-A second entry point for scripts that talk to an already running host. It is a subpath of this package (the package name is not settled), lazy and bound to the environment instead of a client object: importing it, or calling `Machine.builder()`, performs no I/O and starts nothing, and it never launches a host or any other process. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are each both the handle type and an object of statics.
+The root package and `@nestlet/client/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts a private host using the profile described above; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
 
-`NESTLET_SOCKET` must be the absolute path of the host's Unix socket. The first operation, including `Machine.builder()`, throws `MachineConfigError` with `field === 'NESTLET_SOCKET'` when it is unset or relative. One lazy client is shared per distinct value of the variable (a changed value gets a new client); the connection opens on the first request. Nothing is cleaned up at process exit: you own the machines, so use `await using` or `destroy()`.
+Use `await using` or `destroy()` for machines and explicitly remove snapshots. The managed host stops after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` is rejected with `MachineConfigError`.
 
 ```ts
 import { Machine } from '@nestlet/client/machines';
@@ -283,14 +308,16 @@ console.log(exitCode, new TextDecoder().decode(stdout));
 
 `Machine.start(source, options)` is the builder underneath, so both forms share defaults and validation. `source` is a `SystemDisk`, a disk id string, an `Image` handle, or `{ image: 'app:1' }` (a local tag or digest). A bare string is always a disk id; wrap an image tag or digest as `{ image: tag }` (type `ImageReference`) to boot it. Image machines take no `network` or `mounts` (see "Machines from an image").
 
-````ts
+```ts
 import { Image, Machine } from '@nestlet/client/machines';
 
 const image = await Image.load('/tmp/app.tar', { tag: 'app:1' });
 await using fromHandle = await Machine.start(image); // pins image.digest
 await using fromTag = await Machine.start({ image: 'app:1' }); // or Machine.builder().image('app:1')
 console.log(fromHandle.imageDigest === image.digest);
-``` Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
+```
+
+Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
 
 ```ts
 import { Machine, Network, SystemDisk } from '@nestlet/client/machines';
@@ -302,7 +329,7 @@ await using machine = await Machine.builder('web')
   .memory('2GB') // 1908 MiB: rounded up to whole MiB
   .network(Network.bridge('br0').dhcp())
   .start();
-````
+```
 
 ```ts
 import { Machine, Snapshot } from '@nestlet/client/machines';
@@ -344,7 +371,7 @@ Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: 
 
 ### Builds
 
-A host with `negotiate().build` builds images from a Dockerfile inside a throwaway build VM that is separate from every machine: no host path is visible but the build context, a fresh boot per build, and no network unless you name one the host approved. Builds never pull: every `FROM` must already be in the local catalog (an `Image` handle, a tag or a digest; load or pull it first). Nothing is tagged unless the whole build succeeds. The statics exist only on `@nestlet/client/machines`; `client.machines.buildImage` is the low-level call they use.
+A host with `negotiate().build` builds images from a Dockerfile inside a throwaway build VM that is separate from every machine: no host path is visible but the build context, a fresh boot per build, and no network unless you name one the host approved. Builds never pull: every `FROM` must already be in the local catalog (an `Image` handle, a tag or a digest; load or pull it first). Nothing is tagged unless the whole build succeeds. `client.machines.buildImage` is the low-level call used by the high-level statics.
 
 A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. The same build VM computes the layer of `machine.commit` (`negotiate().commit`); the build disk must come from the current `build-builder.sh` (it installs `nestlet-commit`) and the boot assets need an agent that knows `agent sync`.
 
@@ -424,12 +451,12 @@ The SDK never falls back from one plan to another, and forks never inherit the s
 
 `client.acquire` and `WorkspaceLease` are unchanged and still supported. Machines are a separate API, not a drop-in replacement: a lease runs one configured `imageId` with an `argv` and forwards one loopback port; a machine boots a system disk (or an image) and you drive it with `exec`, which returns when the command exits.
 
-| Lease                               | Machine                                                                          |
-| ----------------------------------- | -------------------------------------------------------------------------------- |
-| `client.acquire({ imageId, argv })` | `Machine.start(disk)` (or `Machine.start({ image })`), then `machine.exec(argv)` |
-| `guestTcpPort` + `lease.ready()`    | no forwarded port: use a `Network.bridge()` plan and `machine.ip`                |
-| `lease.release()`                   | `machine.destroy()` (or `await using`)                                           |
-| (none)                              | `Machine.fork(machine)` for a copy of a running machine's disk                   |
+| Lease                               | Machine                                                                                                      |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `client.acquire({ imageId, argv })` | `Machine.start(disk)` (or `Machine.start({ image })`), then `machine.spawn(argv)` for a long-running process |
+| `guestTcpPort` + `lease.ready()`    | `Network.nat()` and `forward`, then `machine.forward`; neither endpoint proves application readiness         |
+| `lease.release()`                   | `machine.destroy()` (or `await using`)                                                                       |
+| (none)                              | `Machine.fork(machine)` for a copy of a running machine's disk                                               |
 
 ```ts
 // before
@@ -444,10 +471,12 @@ await lease.release();
 // after
 import { Machine, Network } from '@nestlet/client/machines';
 await using machine = await Machine.start('base', {
-  network: Network.bridge().dhcp(),
+  network: Network.nat(),
+  forward: 8080,
 });
-await machine.exec(['/job']);
-console.log(machine.ip); // check the service itself; a confirmed address is not readiness
+const process = await machine.spawn(['/job']);
+console.log(machine.forward); // probe the application separately; the forward does not prove readiness
+// Consume process.stdout and process.stderr, and monitor process.exited while using the service.
 ```
 
 ## Source layout

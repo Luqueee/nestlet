@@ -241,6 +241,9 @@ impl System {
             && nestlet_vmm::Backend::capabilities(&backend)
                 .user_network
                 .is_some();
+        let forwards = nestlet_vmm::Backend::capabilities(&backend)
+            .user_network
+            .is_some_and(|network| network.host_forwards);
         let runtime = machines::QemuRuntime::new(
             Arc::new(backend),
             store.root().to_owned(),
@@ -306,9 +309,11 @@ impl System {
             ttl,
         )
         .map(|service| {
-            let service = service
-                .with_registries(registries)
-                .with_networks(self.default_bridge, nat);
+            let service = service.with_registries(registries).with_networks(
+                self.default_bridge,
+                nat,
+                forwards,
+            );
             match build {
                 Some(settings) => service.with_build(settings),
                 None => service,
@@ -468,7 +473,9 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     let host = Arc::new(config.assets.into_host(config.backend.clone())?);
     let ttl = Duration::from_millis(config.lease_ms.into());
     let machines = match config.system {
-        Some(system) => system.into_service(&config.backend, host.clone(), ttl)?,
+        Some(system) => system
+            .into_service(&config.backend, host.clone(), ttl)?
+            .with_configured_images(config.images.clone()),
         None => machines::Service::unconfigured(),
     };
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
@@ -506,7 +513,12 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
             result = &mut server => return result.map_err(Into::into),
             _ = timer.tick() => {
                 service.expire();
-                machines.expire();
+                let machines = machines.clone();
+                let sweep = tokio::task::spawn_blocking(move || machines.expire());
+                tokio::select! {
+                    result = &mut server => return result.map_err(Into::into),
+                    result = sweep => { result?; }
+                }
             }
         }
     }

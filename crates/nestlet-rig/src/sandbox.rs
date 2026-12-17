@@ -188,13 +188,51 @@ pub fn init(command: &[OsString]) -> io::Result<i32> {
     let ct = store.join("ct");
     bind(&scratch.join("ct"), &ct)?;
     std::fs::create_dir(ct.join("tmp"))?;
+    // Prepared disks are standalone. A short bind-mount path keeps QEMU's control sockets below
+    // the Unix limit even when the content-addressed store is deep in the user's state directory.
+    // Backed chains keep their original path: their qcow2 headers name their parent's absolute path.
+    let mut disks = 0;
+    let standalone = ["NESTLET_SYSTEM_DISK_ID", "NESTLET_BUILD_DISK_ID"]
+        .iter()
+        .all(|name| {
+            let Some(id) = std::env::var_os(name).filter(|id| !id.is_empty()) else {
+                return true;
+            };
+            disks += 1;
+            let path = store
+                .join("disks")
+                .join(format!("{}.json", id.to_string_lossy()));
+            std::fs::read(path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+                .is_some_and(|manifest| {
+                    manifest
+                        .get("parent")
+                        .is_some_and(serde_json::Value::is_null)
+                })
+        });
+    let runtime_store = if disks > 0 && standalone {
+        let short = scratch.join("lab");
+        std::fs::create_dir(&short)?;
+        mount(
+            &store.to_string_lossy(),
+            &short,
+            None,
+            libc::MS_BIND | libc::MS_REC,
+            None,
+        )?;
+        short
+    } else {
+        store.clone()
+    };
     let mut command = Command::new(program);
     command
         .args(args)
-        .env("NESTLET_IMAGE_DIR", store.join("images"))
-        .env("TMPDIR", ct.join("tmp"));
+        .env("NESTLET_SYSTEM_DISK_STORE", &runtime_store)
+        .env("NESTLET_IMAGE_DIR", runtime_store.join("images"))
+        .env("TMPDIR", scratch.join("ct/tmp"));
     if let Some(cache) = std::env::var_os(CACHE_VAR) {
-        let copy = ct.join("cache");
+        let copy = scratch.join("ct/cache");
         // shortcut: shells out to cp -a to keep attributes and links; fine until the cache is large
         let status = Command::new("cp")
             .args(["-a", "--no-preserve=ownership"]) // only the caller is mapped in the namespace

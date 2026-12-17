@@ -26,5 +26,7 @@ export function toHostCapabilities(value: WireNegotiateCapabilitiesResponse): Ho
     commit: value.commit,
     ...(value.defaultBridge ? { defaultBridge: value.defaultBridge } : {}),
     natNetwork: value.natNetwork,
+    tcpForward: value.tcpForward,
+    machineProcess: value.machineProcess,
   });
 }

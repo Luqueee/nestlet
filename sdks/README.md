@@ -2,17 +2,17 @@
 
 One folder per language: `sdks/<language>/`. Every SDK is generated from the API description in [`api/`](../api) and proven against the same scenarios in [`api/conformance`](../api/conformance). The host (`crates/nestlet-runtime`) owns the behavior; an SDK is a typed, idiomatic way to call it.
 
-| SDK | Folder | Hand-written (non-blank lines, `src` without generated output) | Generated (committed) |
+| SDK | Folder | Generated facade | Wire bindings |
 |---|---|---|---|
-| TypeScript | [`typescript`](typescript) | 2625 | 1547 (`src/facade`) |
-| Go | [`go`](go) | 843 (the runtime: `*.go` without `*_gen.go` and tests) | 2297 (`*_gen.go`) |
+| TypeScript | [`typescript`](typescript) | `src/facade` | Generated during build |
+| Go | [`go`](go) | `src/*_gen.go` | `go/wire`, committed for `go get` |
 
-Go counts the same way: non-blank lines, generated output excluded. Counted separately and not in the column: the conformance runner (`go/conformance`, 1102; the TypeScript one is `test/conformance`, 705) and the tests (442). The Go wire bindings (`go/internal/wire`, 8248) come from `protoc-gen-go` and `protoc-gen-go-grpc` and are committed because `go get` needs them; they are not counted for either language (TypeScript's protobuf-es output is git-ignored).
+The SDKs also contain a hand-written runtime and conformance runner. Go wire bindings come from `protoc-gen-go` and `protoc-gen-go-grpc`; TypeScript's protobuf-es output is git-ignored.
 
 ## What every SDK provides
 
 1. **Committed generated output**, produced by `crates/nestlet-codegen` from `api/`, and a command that fails when the committed output is stale.
-2. **A hand-written runtime** (transport, owner stream, host launch, local file walking, observation policy) kept as small as the annotations allow. Its size is recorded in the table above, counted with the same rule for every language.
+2. **A hand-written runtime** (transport, owner stream, host launch, local file walking, observation policy) kept as small as the annotations allow.
 3. **A conformance runner** for the scenario format of `api/conformance`, using only the SDK's public API, that reports per scenario passed, failed or skipped and the host kind (`fake` or `real`).
 4. **The same four commands**, through the language's own tooling:
 
@@ -25,7 +25,7 @@ Go counts the same way: non-blank lines, generated output excluded. Counted sepa
 
 The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conformance:real` for TypeScript and `make conformance-real` for Go; see [`go/README.md`](go/README.md).
 
-The Go SDK needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two; the Go runner checks the exact error `reason` and the `metadata` a scenario lists, where the TypeScript one sees the error kind and only `property`.
+The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
 
 Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts, rollback and migration from leases): [`../docs/machines/README.md`](../docs/machines/README.md).
 

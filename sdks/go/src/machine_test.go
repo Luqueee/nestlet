@@ -3,21 +3,23 @@ package nestlet
 import (
 	"context"
 	"errors"
-	"google.golang.org/genproto/googleapis/rpc/errdetails"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/timestamppb"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
 	"google.golang.org/grpc"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 func at(ms int64) time.Time { return time.UnixMilli(ms).UTC() }
@@ -165,6 +167,133 @@ func TestNegotiateIsMemoizedOnSuccessOnly(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("calls=%d", calls)
+	}
+}
+
+type imagePolicyHost struct {
+	wire.UnimplementedMachinesServiceServer
+	requests chan *wire.InspectImageRequest
+}
+
+func (h *imagePolicyHost) NegotiateCapabilities(context.Context, *wire.NegotiateCapabilitiesRequest) (*wire.NegotiateCapabilitiesResponse, error) {
+	return &wire.NegotiateCapabilitiesResponse{Images: true, HostId: "local"}, nil
+}
+
+func (h *imagePolicyHost) InspectImage(_ context.Context, req *wire.InspectImageRequest) (*wire.InspectImageResponse, error) {
+	h.requests <- req
+	st, err := status.New(codes.NotFound, "unknown image").WithDetails(&errdetails.ErrorInfo{Reason: "not_found"})
+	if err != nil {
+		return nil, err
+	}
+	return nil, st.Err()
+}
+
+func TestForeignImageIsResolvedByTheHost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	lis, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	host := &imagePolicyHost{requests: make(chan *wire.InspectImageRequest, 1)}
+	wire.RegisterMachinesServiceServer(server, host)
+	go func() { _ = server.Serve(lis) }()
+	defer server.Stop()
+	client, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	image := &Image{HostID: "foreign", Digest: "sha256:" + strings.Repeat("a", 64)}
+	_, err = client.InspectImage(context.Background(), image)
+	if ReasonOf(err) != "not_found" {
+		t.Fatalf("host refusal: %v", err)
+	}
+	select {
+	case req := <-host.requests:
+		if req.HostId != image.HostID || req.Reference != image.Digest {
+			t.Fatalf("image reference: %+v", req)
+		}
+	default:
+		t.Fatal("foreign handle was not sent to the host")
+	}
+}
+
+type resourceHost struct {
+	wire.UnimplementedMachinesServiceServer
+	requests chan *wire.CreateMachineRequest
+}
+
+func (h *resourceHost) NegotiateCapabilities(context.Context, *wire.NegotiateCapabilitiesRequest) (*wire.NegotiateCapabilitiesResponse, error) {
+	return &wire.NegotiateCapabilitiesResponse{SystemDisks: true}, nil
+}
+
+func (h *resourceHost) CreateMachine(_ context.Context, req *wire.CreateMachineRequest) (*wire.Machine, error) {
+	h.requests <- req
+	if req.Cpus != nil && *req.Cpus == 0 || req.MemoryMib != nil && *req.MemoryMib == 0 {
+		st, err := status.New(codes.InvalidArgument, "zero resources").WithDetails(&errdetails.ErrorInfo{Reason: "invalid_argument"})
+		if err != nil {
+			return nil, err
+		}
+		return nil, st.Err()
+	}
+	return &wire.Machine{MachineId: req.RequestId, State: wire.MachineState_MACHINE_STATE_RUNNING}, nil
+}
+
+func (h *resourceHost) OwnMachine(_ *wire.OwnMachineRequest, stream grpc.ServerStreamingServer[wire.Machine]) error {
+	<-stream.Context().Done()
+	return nil
+}
+
+func (h *resourceHost) DeleteMachine(_ context.Context, req *wire.DeleteMachineRequest) (*wire.Machine, error) {
+	return &wire.Machine{MachineId: req.MachineId, State: wire.MachineState_MACHINE_STATE_DESTROYED}, nil
+}
+
+func TestResourcePresenceReachesHost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	lis, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	host := &resourceHost{requests: make(chan *wire.CreateMachineRequest, 4)}
+	wire.RegisterMachinesServiceServer(server, host)
+	go func() { _ = server.Serve(lis) }()
+	defer server.Stop()
+	client, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+	builder := func() *MachineBuilder { return client.Builder("").System(DiskID("base")) }
+	if _, err := builder().Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if req := <-host.requests; req.Cpus != nil || req.MemoryMib != nil {
+		t.Fatalf("omitted resources: %+v", req)
+	}
+	if _, err := builder().Cpus(3).Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if req := <-host.requests; req.Cpus == nil || *req.Cpus != 3 || req.MemoryMib != nil {
+		t.Fatalf("mixed resources: %+v", req)
+	}
+	for name, b := range map[string]*MachineBuilder{
+		"cpus": builder().Cpus(0), "memory": builder().MemoryMiB(0),
+	} {
+		if _, err := b.Start(ctx); ReasonOf(err) != "invalid_argument" {
+			t.Errorf("%s: host refusal: %v", name, err)
+		}
+		select {
+		case req := <-host.requests:
+			if name == "cpus" && (req.Cpus == nil || *req.Cpus != 0) ||
+				name == "memory" && (req.MemoryMib == nil || *req.MemoryMib != 0) {
+				t.Errorf("%s: explicit zero missing: %+v", name, req)
+			}
+		default:
+			t.Errorf("%s: request did not reach host", name)
+		}
 	}
 }
 

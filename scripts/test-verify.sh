@@ -51,13 +51,14 @@ printf '<%s>\n' "$@" >"$RIG_ARGS"
 exit "${RIG_STATUS:-0}"
 STUB
 chmod +x "$tmp/bin/rustup" "$tmp/bin/cargo-deny" "$tmp/bin/openspec" "$tmp/bin/npm" "$tmp/bin/make" "$tmp/bin/go" "$tmp/bin/cargo"
+ln -s cargo "$tmp/bin/buf"
 export PATH="$tmp/bin" LOG="$tmp/log" RIG_ARGS="$tmp/rig-args"
 verify() { bash "$tmp/project/scripts/verify.sh" "$@" >"$tmp/output" 2>&1; }
 for status in 0 1 2; do
   actual=0
   RIG_STATUS=$status verify real --only 'two words' --node vm || actual=$?
   [[ $actual == "$status" ]]
-  printf '<%s>\n' run --locked -p nestlet-rig -- run --only 'two words' --node vm >"$tmp/expected"
+  printf '<%s>\n' run --release --locked -p nestlet-rig -- run --only 'two words' --node vm >"$tmp/expected"
   cmp "$tmp/expected" "$RIG_ARGS"
 done
 rm "$RIG_ARGS"
@@ -91,6 +92,10 @@ mv "$tmp/bin/cargo-deny" "$tmp/cargo-deny"
 if verify; then echo 'Missing prerequisite passed' >&2; exit 1; fi
 grep -q 'Missing prerequisite: cargo-deny' "$tmp/output"
 mv "$tmp/cargo-deny" "$tmp/bin/cargo-deny"
+mv "$tmp/bin/buf" "$tmp/buf"
+if verify; then echo 'Missing Buf passed' >&2; exit 1; fi
+grep -q 'Missing prerequisite: buf' "$tmp/output"
+mv "$tmp/buf" "$tmp/bin/buf"
 PENDING=yes verify local
 grep -q 'human review' "$tmp/output"
 if PENDING=yes verify integration; then echo 'Pending exception passed integration' >&2; exit 1; fi

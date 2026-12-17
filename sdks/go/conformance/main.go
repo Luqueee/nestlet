@@ -33,12 +33,17 @@ type scenario struct {
 	Host     []string       `json:"host"`
 	Fixtures []string       `json:"fixtures"`
 	Setup    struct {
-		System map[string]float64 `json:"system"`
+		System map[string]any `json:"system"`
 	} `json:"setup"`
 	Steps []step `json:"steps"`
 }
 
 type step struct {
+	Await      string `json:"await"`
+	Background *struct {
+		Name     string  `json:"name"`
+		WithinMs float64 `json:"withinMs"`
+	} `json:"background"`
 	Call    string         `json:"call"`
 	On      string         `json:"on"`
 	Args    map[string]any `json:"args"`
@@ -146,26 +151,47 @@ func checkError(want *expectedError, err error, cx *scope, where string) error {
 	return nil
 }
 
-func runStep(ctx context.Context, c *nestlet.Client, table map[string]operation, s step, cx *scope, where string) error {
+// call is a step's operation with its arguments and handle resolved, ready to run.
+type call struct {
+	op operation
+	a  map[string]any
+	on any
+}
+
+// prepare resolves what a step reads from the scenario's variables.
+func prepare(table map[string]operation, s step, cx *scope, where string) (call, error) {
 	op, ok := table[s.Call]
 	if !ok {
-		return fail(where, "the Go runner does not map %s", s.Call)
+		return call{}, fail(where, "the Go runner does not map %s", s.Call)
 	}
 	var on any
 	if s.On != "" {
 		if on, ok = cx.vars[s.On]; !ok {
-			return fail(where, "%s was not captured", s.On)
+			return call{}, fail(where, "%s was not captured", s.On)
 		}
 	}
 	resolved, err := resolve(normalize(s.Args), cx)
 	if err != nil {
-		return fail(where, "%v", err)
+		return call{}, fail(where, "%v", err)
 	}
 	a, _ := resolved.(map[string]any)
 	if a == nil {
 		a = map[string]any{}
 	}
-	result, err := op(ctx, c, a, on)
+	return call{op, a, on}, nil
+}
+
+func runStep(ctx context.Context, c *nestlet.Client, table map[string]operation, s step, cx *scope, where string) error {
+	k, err := prepare(table, s, cx, where)
+	if err != nil {
+		return err
+	}
+	result, err := k.op(ctx, c, k.a, k.on)
+	return judge(s, result, err, cx, where)
+}
+
+// judge checks the outcome of a step's call against its `expect` or `error`, and captures it.
+func judge(s step, result any, err error, cx *scope, where string) error {
 	if err != nil {
 		if s.Error == nil {
 			return fail(where, "failed with %s: %v", cmp(nestlet.ReasonOf(err), "an unknown reason"), err)
@@ -233,7 +259,113 @@ func normalize(v any) any {
 	return v
 }
 
-type starter func(ctx context.Context, limits map[string]float64) (*runningHost, error)
+// pending is a step started with `background`: its call runs on its own goroutine, bounded by its
+// context, and its outcome is judged where the scenario awaits it.
+type pending struct {
+	step    step
+	where   string
+	cancel  context.CancelFunc
+	done    chan struct{}
+	result  any
+	err     error
+	overran bool // the bound had passed when the call returned
+	awaited bool
+}
+
+func launch(ctx context.Context, c *nestlet.Client, table map[string]operation, s step, cx *scope, where string) (*pending, error) {
+	k, err := prepare(table, s, cx, where)
+	if err != nil {
+		return nil, err
+	}
+	bound, cancel := context.WithTimeout(ctx, time.Duration(s.Background.WithinMs)*time.Millisecond)
+	p := &pending{step: s, where: where, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(p.done)
+		p.result, p.err = k.op(bound, c, k.a, k.on)
+		// Decided here, when the call ends: an await long after a call that ended in time must not
+		// read the expired context as an overrun.
+		p.overran = errors.Is(bound.Err(), context.DeadlineExceeded)
+		cancel()
+	}()
+	return p, nil
+}
+
+// await waits for the call and judges it; a call its bound cancelled is a failure of the scenario.
+func (p *pending) await(cx *scope) error {
+	<-p.done
+	p.awaited = true
+	if p.overran {
+		return fail(p.where, "background %s did not end within %.0f ms", p.step.Background.Name, p.step.Background.WithinMs)
+	}
+	return judge(p.step, p.result, p.err, cx, p.where)
+}
+
+// runSteps runs the steps of a scenario. Calls still in background when it ends are cancelled and
+// waited for, so none outlives its host; one never awaited fails a scenario that otherwise passed.
+func runSteps(ctx context.Context, c *nestlet.Client, table map[string]operation, steps []step, cx *scope) (err error) {
+	background := map[string]*pending{}
+	var dialed []*nestlet.Client
+	defer func() {
+		// Every client of the scenario, so none outlives its host; closing twice is harmless.
+		for _, one := range dialed {
+			_ = one.Close()
+		}
+		var left []string
+		for name, p := range background {
+			if !p.awaited {
+				left = append(left, name)
+				p.cancel()
+				<-p.done
+			}
+		}
+		sort.Strings(left)
+		switch {
+		case len(left) == 0:
+		case err != nil:
+			err = fmt.Errorf("%w (cancelled in background: %s)", err, strings.Join(left, ", "))
+		default:
+			err = fmt.Errorf("background %s was never awaited", strings.Join(left, ", "))
+		}
+	}()
+	for i, s := range steps {
+		where := fmt.Sprintf("step %d (%s)", i+1, cmp(s.Call, "await "+s.Await))
+		switch {
+		case s.Await != "":
+			p, ok := background[s.Await]
+			if !ok {
+				return fail(where, "nothing is in background as %s", s.Await)
+			}
+			if err := p.await(cx); err != nil {
+				return err
+			}
+		case s.Background != nil:
+			p, err := launch(ctx, c, table, s, cx, where)
+			if err != nil {
+				return err
+			}
+			background[s.Background.Name] = p
+		case s.Call == "client.close":
+			// A real disconnect of the client's connection, not the abandon of a handle.
+			if err := c.Close(); err != nil {
+				return fail(where, "closing the client: %v", err)
+			}
+		case s.Call == "client.connect":
+			next, err := cx.dial()
+			if err != nil {
+				return fail(where, "connecting another client: %v", err)
+			}
+			dialed = append(dialed, next)
+			c = next
+		default:
+			if err := attempt(ctx, c, table, s, cx, where); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+type starter func(ctx context.Context, limits map[string]any) (*runningHost, error)
 
 func execute(ctx context.Context, sc scenario, kind, files string, start starter) (o outcome, err error) {
 	host, err := start(ctx, sc.Setup.System)
@@ -264,12 +396,11 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 			return outcome{Status: "skipped", Cause: "capability", Reason: "the host does not report " + name}, nil
 		}
 	}
-	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files}
+	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
+		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }}
 	table := operations()
-	for i, s := range sc.Steps {
-		if err := attempt(ctx, host.client, table, s, cx, fmt.Sprintf("step %d (%s)", i+1, s.Call)); err != nil {
-			return o, err
-		}
+	if err := runSteps(ctx, host.client, table, sc.Steps, cx); err != nil {
+		return o, err
 	}
 	return outcome{Status: "passed"}, nil
 }
@@ -342,7 +473,12 @@ func run() (int, error) {
 	id := flag.String("id", "", "run only the scenario with exactly this id")
 	shard := flag.String("shard", "1/1", "run every Nth scenario (of those --only selects) starting at the I-th: I/N")
 	dir := flag.String("conformance", "../../api/conformance", "the api/conformance directory")
+	prepare := flag.Bool("prepare-guest", false, "derive a system or build disk with the current agent instead of running scenarios (--source-disk, --target-disk, --agent, --guest-agent, --role, --tools; real lab)")
+	prepareArgs := bindPrepareFlags()
 	flag.Parse()
+	if *prepare {
+		return prepareGuest(prepareArgs)
+	}
 	var start starter
 	switch *kind {
 	case "fake":
@@ -350,7 +486,7 @@ func run() (int, error) {
 		if err != nil {
 			return 1, err
 		}
-		start = func(ctx context.Context, limits map[string]float64) (*runningHost, error) {
+		start = func(ctx context.Context, limits map[string]any) (*runningHost, error) {
 			return startFake(ctx, bin, limits)
 		}
 	case "real":

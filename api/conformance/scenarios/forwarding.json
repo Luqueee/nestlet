@@ -1,0 +1,255 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "forwarding.serves-a-guest-port-and-releases-it",
+      "title": "A forwarded guest port is reachable on host loopback and is released when the machine is destroyed",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit loopback forwarding",
+        "scenario": "Forward a service"
+      },
+      "requires": [
+        "images",
+        "tcp_forward"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512,
+            "network": {
+              "mode": "nat"
+            },
+            "forward": 8080
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running",
+            "forward.address": "127.0.0.1",
+            "forward.guestPort": 8080,
+            "forward.port": {
+              "$gt": 0
+            }
+          }
+        },
+        {
+          "call": "exec",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "serve-http"
+            ],
+            "options": {
+              "timeoutMs": 8000
+            }
+          },
+          "background": {
+            "name": "server",
+            "withinMs": 30000
+          },
+          "error": {
+            "reason": "deadline_exceeded"
+          }
+        },
+        {
+          "call": "connect",
+          "args": {
+            "host": {
+              "$var": "m.forward.address"
+            },
+            "port": {
+              "$var": "m.forward.port"
+            }
+          },
+          "retry": {
+            "withinMs": 6000
+          },
+          "expect": {
+            "connected": true,
+            "status": 200,
+            "body": "\n"
+          }
+        },
+        {
+          "await": "server"
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        },
+        {
+          "call": "connect",
+          "args": {
+            "host": {
+              "$var": "m.forward.address"
+            },
+            "port": {
+              "$var": "m.forward.port"
+            }
+          },
+          "expect": {
+            "connected": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "forwarding.invalid-forward-is-refused",
+      "title": "A forward with an invalid port or without a NAT plan is refused and no endpoint is reported",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit loopback forwarding",
+        "scenario": "Invalid or unsupported forward"
+      },
+      "requires": [
+        "tcp_forward"
+      ],
+      "host": [
+        "fake",
+        "real"
+      ],
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "cpus": 1,
+            "memoryMiB": 64,
+            "network": {
+              "mode": "nat"
+            },
+            "forward": 70000
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "cpus": 1,
+            "memoryMiB": 64,
+            "forward": 8080
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "cpus": 1,
+            "memoryMiB": 64,
+            "network": {
+              "mode": "dhcp",
+              "bridge": "br0"
+            },
+            "forward": 8080
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "forward": 0
+          },
+          "error": {
+            "reason": "not_found"
+          }
+        }
+      ]
+    },
+    {
+      "id": "forwarding.refused-by-a-host-without-nat",
+      "title": "A host without NAT refuses a forward for the capability it lacks and reports no endpoint",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit loopback forwarding",
+        "scenario": "Invalid or unsupported forward"
+      },
+      "requires": [],
+      "host": [
+        "fake",
+        "real"
+      ],
+      "setup": {
+        "system": {
+          "nat": false
+        }
+      },
+      "steps": [
+        {
+          "call": "negotiate",
+          "expect": {
+            "natNetwork": false,
+            "tcpForward": false
+          }
+        },
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "cpus": 1,
+            "memoryMiB": 64,
+            "network": {
+              "mode": "nat"
+            },
+            "forward": 8080
+          },
+          "error": {
+            "reason": "unsupported_capability",
+            "metadata": {
+              "capability": "tcp_forward"
+            }
+          }
+        },
+        {
+          "call": "start",
+          "args": {
+            "system": "no-such-disk",
+            "cpus": 1,
+            "memoryMiB": 64,
+            "network": {
+              "mode": "nat"
+            }
+          },
+          "error": {
+            "reason": "network_unavailable"
+          }
+        }
+      ]
+    }
+  ]
+}

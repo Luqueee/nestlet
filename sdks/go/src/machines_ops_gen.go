@@ -7,10 +7,9 @@ import (
 	"errors"
 	"io"
 	"os"
-	"slices"
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 	"google.golang.org/grpc/codes"
 )
 
@@ -92,12 +91,9 @@ func (f MachineFiles) Read(ctx context.Context, path string, options *FileReadOp
 	if err := absolutePath("path", path); err != nil {
 		return nil, err
 	}
-	capabilities, err := c.gate(ctx, "readFile", func(h *HostCapabilities) bool { return h.Files }, "")
+	_, err := c.gate(ctx, "readFile", func(h *HostCapabilities) bool { return h.Files }, "")
 	if err != nil {
 		return nil, err
-	}
-	if options.MaxBytes > capabilities.MaxFileBytes {
-		return nil, &ConfigError{Field: "maxBytes", Problem: "must not exceed the host maxFileBytes"}
 	}
 	req := &wire.DownloadMachineFileRequest{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}
 	callCtx, cancel := context.WithTimeout(ctx, 600000*time.Millisecond)
@@ -331,6 +327,36 @@ func (m *Machine) Seal(ctx context.Context, diskID string) (*SystemDisk, error) 
 	return result, nil
 }
 
+// Lists the machines of the host, in machine_id order, one page at a time.
+func (c *Client) ListMachines(ctx context.Context) ([]MachineReply, error) {
+	req := &wire.ListMachinesRequest{}
+	items := make([]MachineReply, 0)
+	seen := map[string]struct{}{}
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+		reply, err := c.wire.ListMachines(callCtx, req)
+		cancel()
+		if err := failure(ctx, "listMachines", err); err != nil {
+			return nil, err
+		}
+		for _, entry := range reply.GetMachines() {
+			converted, err := machineReplyFromWire(entry, "")
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, *converted)
+		}
+		req.PageToken = reply.GetNextPageToken()
+		if req.PageToken == "" {
+			return items, nil
+		}
+		if _, repeated := seen[req.PageToken]; repeated {
+			return nil, invalidReply("page token")
+		}
+		seen[req.PageToken] = struct{}{}
+	}
+}
+
 // Stops the machine if needed and discards everything it owns. Idempotent.
 func (m *Machine) Destroy(ctx context.Context) error {
 	if m.destroyed() {
@@ -389,7 +415,7 @@ func (m *Machine) Restart(ctx context.Context, options *RestartOptions) error {
 // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
 // Replay rules are those of CreateMachine.
 func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptions) (*Machine, error) {
-	sourceID, sourceState, err := machineTarget("source", source)
+	sourceID, err := machineTarget("source", source)
 	if err != nil {
 		return nil, err
 	}
@@ -425,14 +451,7 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 		Network:   network,
 		Nat:       nat,
 	}
-	if sourceState != "" && sourceState != MachineStateRunning {
-		return nil, refuse("fork", codes.FailedPrecondition, KindFailedPrecondition)
-	}
-	capabilities, err := c.gate(ctx, "fork", func(h *HostCapabilities) bool { return h.LiveDiskCapture }, "")
-	if err != nil {
-		return nil, err
-	}
-	if err := requireNetwork("fork", planValue, capabilities); err != nil {
+	if _, err := c.gate(ctx, "fork", func(h *HostCapabilities) bool { return h.LiveDiskCapture }, ""); err != nil {
 		return nil, err
 	}
 	reply, err := replayed(ctx, func() (*wire.Machine, error) {
@@ -461,7 +480,7 @@ func (m *Machine) Fork(ctx context.Context, options *ForkOptions) (*Machine, err
 // Saves a running machine's disk and memory at one paused instant under a host-scoped name
 // and keeps the machine running. Snapshots live for the host session, not beyond it.
 func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, options *SnapshotOptions) (*Snapshot, error) {
-	sourceID, sourceState, err := machineTarget("source", source)
+	sourceID, err := machineTarget("source", source)
 	if err != nil {
 		return nil, err
 	}
@@ -476,9 +495,6 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 		Source:    sourceID,
 		Name:      name,
 		TimeoutMs: options.TimeoutMs,
-	}
-	if sourceState != "" && sourceState != MachineStateRunning {
-		return nil, refuse("snapshot", codes.FailedPrecondition, KindFailedPrecondition)
 	}
 	if _, err := c.gate(ctx, "snapshot", func(h *HostCapabilities) bool { return h.MemoryCheckpoint }, ""); err != nil {
 		return nil, err
@@ -590,7 +606,7 @@ func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *Res
 // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 // the size is above the host's per-volume limit or the total quota.
 func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64) (*Volume, error) {
-	if err := checkText("name", name, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"); err != nil {
+	if err := checkText("name", name, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}", "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot"); err != nil {
 		return nil, err
 	}
 	req := &wire.CreateVolumeRequest{
@@ -615,7 +631,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	if volume != nil {
 		volumeName, volumeID = volume.volumeTarget()
 	}
-	if err := checkReference("name", "Volume", volumeName, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("name", "Volume", volumeName, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
 		return nil, err
 	}
 	req := &wire.GetVolumeRequest{
@@ -640,7 +656,7 @@ func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, e
 	if volume != nil {
 		volumeName, volumeID = volume.volumeTarget()
 	}
-	if err := checkReference("volume", "Volume", volumeName, "[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"); err != nil {
+	if err := checkReference("volume", "Volume", volumeName, "[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}"); err != nil {
 		return nil, err
 	}
 	req := &wire.DeleteVolumeRequest{
@@ -709,12 +725,8 @@ func (c *Client) SaveImage(ctx context.Context, image ImageRef, path string) err
 	if err != nil {
 		return err
 	}
-	capabilities, err := c.gate(ctx, "saveImage", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := c.gate(ctx, "saveImage", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return err
-	}
-	if imageHost != "" && imageHost != capabilities.HostID {
-		return &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	req := &wire.SaveImageRequest{HostId: imageHost, Reference: imageReference}
 	callCtx, cancel := context.WithTimeout(ctx, 1800000*time.Millisecond)
@@ -787,12 +799,8 @@ func (c *Client) InspectImage(ctx context.Context, image ImageRef) (*ImageDetail
 		HostId:    imageHost,
 		Reference: imageReference,
 	}
-	capabilities, err := c.gate(ctx, "inspectImage", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := c.gate(ctx, "inspectImage", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
-	}
-	if imageHost != "" && imageHost != capabilities.HostID {
-		return nil, &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
 	defer cancel()
@@ -816,12 +824,8 @@ func (c *Client) TagImage(ctx context.Context, image ImageRef, tag string) (*Ima
 		Image: &wire.ImageRef{HostId: imageHost, Reference: imageReference},
 		Tag:   tag,
 	}
-	capabilities, err := c.gate(ctx, "tagImage", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := c.gate(ctx, "tagImage", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
-	}
-	if imageHost != "" && imageHost != capabilities.HostID {
-		return nil, &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 120000*time.Millisecond)
 	defer cancel()
@@ -843,12 +847,8 @@ func (c *Client) RemoveImage(ctx context.Context, image ImageRef) (*RemoveReport
 		HostId:    imageHost,
 		Reference: imageReference,
 	}
-	capabilities, err := c.gate(ctx, "removeImage", func(h *HostCapabilities) bool { return h.Images }, "")
-	if err != nil {
+	if _, err := c.gate(ctx, "removeImage", func(h *HostCapabilities) bool { return h.Images }, ""); err != nil {
 		return nil, err
-	}
-	if imageHost != "" && imageHost != capabilities.HostID {
-		return nil, &ConfigError{Field: "image", Problem: "was issued by another host"}
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 120000*time.Millisecond)
 	defer cancel()
@@ -875,12 +875,8 @@ func (c *Client) PullImage(ctx context.Context, reference string, options *PullI
 		Reference: reference,
 		Platform:  options.Platform,
 	}
-	capabilities, err := c.gate(ctx, "pullImage", func(h *HostCapabilities) bool { return h.ImagePull }, "")
-	if err != nil {
+	if _, err := c.gate(ctx, "pullImage", func(h *HostCapabilities) bool { return h.ImagePull }, ""); err != nil {
 		return nil, err
-	}
-	if !slices.Contains(capabilities.Registries, registryOf(reference)) {
-		return nil, refuse("pullImage", codes.PermissionDenied, KindRegistryNotPermitted)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2100000*time.Millisecond)
 	defer cancel()
@@ -937,7 +933,7 @@ func (c *Client) uploadBuild(ctx context.Context, header *wire.BuildHeader, fill
 // unknown machine; ABORTED when the layer computation fails; DEADLINE_EXCEEDED on timeout;
 // RESOURCE_EXHAUSTED when storage runs out.
 func (c *Client) CommitMachine(ctx context.Context, machine MachineRef, tag string) (*Image, error) {
-	machineID, machineState, err := machineTarget("source", machine)
+	machineID, err := machineTarget("source", machine)
 	if err != nil {
 		return nil, err
 	}
@@ -947,9 +943,6 @@ func (c *Client) CommitMachine(ctx context.Context, machine MachineRef, tag stri
 	req := &wire.PublishMachineImageRequest{
 		MachineId: machineID,
 		Tag:       tag,
-	}
-	if machineState != "" && machineState != MachineStateRunning {
-		return nil, refuse("commitMachine", codes.FailedPrecondition, KindFailedPrecondition)
 	}
 	if _, err := c.gate(ctx, "commitMachine", func(h *HostCapabilities) bool { return h.Commit }, KindUnsupportedCapability); err != nil {
 		return nil, err

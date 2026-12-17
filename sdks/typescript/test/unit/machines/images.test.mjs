@@ -304,7 +304,7 @@ await test('removing content a machine uses is image-in-use, and only for remove
   });
 });
 
-await test('a handle from another host is rejected client-side; a foreign reference is not-found', async () => {
+await test('the host rejects a handle issued by another host', async () => {
   await withImages(async ({ dir, host }) => {
     const { machines } = host.client;
     const image = await machines.loadImage((await archiveFile(dir, 100)).path);
@@ -316,8 +316,8 @@ await test('a handle from another host is rejected client-side; a foreign refere
       () => machines.removeImage(foreign),
       () => machines.saveImage(foreign, join(dir, 'f.tar')),
     ])
-      await assert.rejects(use(), field('image'));
-    assert.equal(host.catalog.refs.length, before);
+      await assert.rejects(use(), kind('not-found'));
+    assert.equal(host.catalog.refs.length, before + 4);
     assert.deepEqual(await readdir(dir), ['image.tar']);
     // A string carries no host id, so only the host can tell the digest is unknown.
     await machines.removeImage(image);

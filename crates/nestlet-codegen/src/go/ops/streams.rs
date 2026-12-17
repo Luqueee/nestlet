@@ -88,9 +88,9 @@ pub fn build(
     } else {
         String::new()
     };
-    let gate_call = |ret_err: &str| {
+    let gate_call = |ret_err: &str, target: &str| {
         format!(
-            "capabilities, err := c.gate(ctx, {}, {}, \"\")\nif err != nil {{\n\t{ret_err}\n}}\n",
+            "{target}, err := c.gate(ctx, {}, {}, \"\")\nif err != nil {{\n\t{ret_err}\n}}\n",
             quote(&operation),
             capability(&gate)
         )
@@ -110,9 +110,8 @@ pub fn build(
     let (params, ret, body) = match via.as_str() {
         "bytes_out" => {
             let body = format!(
-                "{prelude}{option_init}if err := absolutePath(\"path\", path); err != nil {{\n\treturn nil, err\n}}\n{}if options.MaxBytes > capabilities.{limit} {{\n\treturn nil, &ConfigError{{Field: \"maxBytes\", Problem: \"must not exceed the host {}\"}}\n}}\nreq := &wire.{}{{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\ndata, err := readAll(stream)\nif err != nil {{\n\t{}\n}}\nreturn data, nil\n",
-                gate_call("return nil, err"),
-                crate::core::camel(&text(s, "limit")),
+                "{prelude}{option_init}if err := absolutePath(\"path\", path); err != nil {{\n\treturn nil, err\n}}\n{}req := &wire.{}{{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\ndata, err := readAll(stream)\nif err != nil {{\n\t{}\n}}\nreturn data, nil\n",
+                gate_call("return nil, err", "_"),
                 pb_message(&request),
                 fail("return nil, "),
                 fail("return nil, ")
@@ -162,7 +161,7 @@ pub fn build(
             };
             let body = format!(
                 "{checks}{open}{}if {size} > capabilities.{limit} {{\n\treturn nil, {large}\n}}\nheader := &wire.{header_ty}{{MachineId: m.id, Path: {header_path}, Mode: options.Mode}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx)\nif err != nil {{\n\t{}\n}}\nreply, err := upload(stream, func(send func(*wire.{chunk}) error) error {{\n{send_header}{feed}}})\nif err != nil {{\n\t{}\n}}\nreturn {}FromWire(reply)\n",
-                gate_call("return nil, err"),
+                gate_call("return nil, err", "capabilities"),
                 fail("return nil, "),
                 fail("return nil, "),
                 local(&model)
@@ -190,7 +189,7 @@ pub fn build(
                 .collect();
             let body = format!(
                 "{option_init}file, size, err := openRegular(\"path\", path)\nif err != nil {{\n\treturn nil, err\n}}\ndefer file.Close()\n{}if size > capabilities.{limit} {{\n\treturn nil, {large}\n}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx)\nif err != nil {{\n\t{}\n}}\nreply, err := upload(stream, func(send func(*wire.{chunk}) error) error {{\n\theader := &wire.{header_ty}{{{}}}\n\tif err := send(&wire.{chunk}{{Part: &{}{{Header: header}}}}); err != nil {{\n\t\treturn err\n\t}}\n\treturn pumpReader(file, func(chunk []byte) error {{\n\t\treturn send(&wire.{chunk}{{Part: &{}{{Data: chunk}}}})\n\t}})\n}})\nif err != nil {{\n\t{}\n}}\nreturn {}FromWire(reply)\n",
-                gate_call("return nil, err"),
+                gate_call("return nil, err", "capabilities"),
                 fail("return nil, "),
                 fields.join(", "),
                 part_type("header"),
@@ -207,8 +206,9 @@ pub fn build(
         "new_file" => {
             let chunk_part = format!("wire.{}_{}", pb_message(&output), pb_field("data"));
             let body = format!(
-                "if err := checkText(\"path\", path, \"\", \"\"); err != nil {{\n\treturn err\n}}\nif _, err := os.Lstat(path); err == nil {{\n\treturn &ConfigError{{Field: \"path\", Problem: \"already exists\"}}\n}}\nimageHost, imageReference, err := imageParts(\"image\", image)\nif err != nil {{\n\treturn err\n}}\n{}if imageHost != \"\" && imageHost != capabilities.HostID {{\n\treturn &ConfigError{{Field: \"image\", Problem: \"was issued by another host\"}}\n}}\nreq := &wire.{}{{HostId: imageHost, Reference: imageReference}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\nerr = writeNew(path, func(write func([]byte) error) error {{\n\tfor {{\n\t\tchunk, err := stream.Recv()\n\t\tif errors.Is(err, io.EOF) {{\n\t\t\treturn nil\n\t\t}}\n\t\tif err != nil {{\n\t\t\treturn err\n\t\t}}\n\t\tdata, ok := chunk.GetPart().(*{chunk_part})\n\t\tif !ok {{\n\t\t\treturn invalidReply(\"image archive\")\n\t\t}}\n\t\tif err := write(data.Data); err != nil {{\n\t\t\treturn err\n\t\t}}\n\t}}\n}})\nreturn failure(ctx, {}, err)\n",
-                gate_call("return err"),
+                "if err := checkText(\"path\", path, \"\", \"\"); err != nil {{\n\treturn err\n}}\nif _, err := os.Lstat(path); err == nil {{\n\treturn &ConfigError{{Field: \"path\", Problem: \"already exists\"}}\n}}\nimageHost, imageReference, err := imageParts(\"image\", image)\nif err != nil {{\n\treturn err\n}}\nif _, err := c.gate(ctx, {}, {}, \"\"); err != nil {{\n\treturn err\n}}\nreq := &wire.{}{{HostId: imageHost, Reference: imageReference}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\nerr = writeNew(path, func(write func([]byte) error) error {{\n\tfor {{\n\t\tchunk, err := stream.Recv()\n\t\tif errors.Is(err, io.EOF) {{\n\t\t\treturn nil\n\t\t}}\n\t\tif err != nil {{\n\t\t\treturn err\n\t\t}}\n\t\tdata, ok := chunk.GetPart().(*{chunk_part})\n\t\tif !ok {{\n\t\t\treturn invalidReply(\"image archive\")\n\t\t}}\n\t\tif err := write(data.Data); err != nil {{\n\t\t\treturn err\n\t\t}}\n\t}}\n}})\nreturn failure(ctx, {}, err)\n",
+                quote(&operation),
+                capability(&gate),
                 pb_message(&request),
                 fail("return "),
                 quote(&operation)

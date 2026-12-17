@@ -193,24 +193,50 @@ impl Inner {
         })
     }
 
-    fn build_root(&self) -> std::path::PathBuf {
+    /// The build cache and its lock, shared by every host of the store.
+    fn build_cache_root(&self) -> std::path::PathBuf {
         self.store.root().join("build")
+    }
+
+    /// Where this host's builds keep their files; no other host's.
+    pub(super) fn build_work_root(&self) -> std::path::PathBuf {
+        self.scratch.join("build")
     }
 
     /// The private directory a build's context is received into.
     pub(super) fn begin_build(&self) -> Result<BuildDir, Status> {
         self.build_settings()?;
-        BuildDir::create(&self.build_root()).map_err(status_of)
+        BuildDir::create(&self.build_work_root()).map_err(status_of)
     }
 
-    /// Frees the build cache unless a build uses it; the bytes it held on disk.
+    /// Frees the build cache unless a build on this or another host uses it; the bytes it
+    /// held on disk.
     pub(super) fn prune_build_cache(&self) -> u64 {
         if self.build.is_none() {
             return 0;
         }
         match self.build_turn.try_lock() {
-            Ok(_turn) => stage::remove_cache(&self.build_root()).unwrap_or(0),
+            Ok(_turn) => match stage::try_lock_cache(&self.build_cache_root()) {
+                Ok(Some(_cache)) => stage::remove_cache(&self.build_cache_root()).unwrap_or(0),
+                _ => 0,
+            },
             Err(_) => 0,
+        }
+    }
+
+    /// The cache for one build, once no build of another host uses it. Gives up when the
+    /// caller goes away.
+    fn take_cache(&self, cancel: &AtomicBool) -> Result<stage::CacheLock, Status> {
+        loop {
+            if let Some(lock) =
+                stage::try_lock_cache(&self.build_cache_root()).map_err(status_of)?
+            {
+                return Ok(lock);
+            }
+            if cancel.load(Ordering::SeqCst) {
+                return Err(cancelled());
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -284,8 +310,9 @@ impl Inner {
         }
         // One build at a time: they share one cache, and each gets the whole VM.
         let _turn = self.take_turn(cancel)?;
-        let cache =
-            stage::cache_image(&self.build_root(), settings.cache_bytes).map_err(status_of)?;
+        let _cache_lock = self.take_cache(cancel)?;
+        let cache = stage::cache_image(&self.build_cache_root(), settings.cache_bytes)
+            .map_err(status_of)?;
         let mounts = [
             VolumeMount {
                 image: dir.input_image(),

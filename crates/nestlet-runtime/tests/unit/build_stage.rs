@@ -19,3 +19,13 @@ fn image_round_trips_a_file() {
     assert!(extract(&dir.join("a.img"), "absent", &dir.join("none")).is_err());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_cache_has_one_user_at_a_time_across_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = try_lock_cache(dir.path()).unwrap().expect("free");
+    // Another host opens the same file by name and finds it taken.
+    assert!(try_lock_cache(dir.path()).unwrap().is_none());
+    drop(first);
+    assert!(try_lock_cache(dir.path()).unwrap().is_some());
+}

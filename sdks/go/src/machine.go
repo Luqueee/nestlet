@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // Machine is a running or stopped machine of a host. Its methods (Exec, Stop, Restart, Seal,
@@ -25,6 +25,7 @@ type Machine struct {
 	state   MachineState
 	mounts  []MachineMount
 	network *MachineNetwork
+	forward *MachineForward
 }
 
 // ID is the identity the host gave the machine.
@@ -60,6 +61,18 @@ func (m *Machine) Network() *MachineNetwork {
 	return m.network
 }
 
+// Forward is where the host published the forward requested with Forward on the builder: a
+// loopback endpoint, nil without a forward and once the machine is not running. It is what the
+// host last said, not a probe: it never means the service in the guest is ready.
+func (m *Machine) Forward() *MachineForward {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.state != MachineStateRunning {
+		return nil
+	}
+	return m.forward
+}
+
 // IP is the confirmed IPv4 address of the guest, or "".
 func (m *Machine) IP() string {
 	if n := m.Network(); n != nil {
@@ -68,14 +81,14 @@ func (m *Machine) IP() string {
 	return ""
 }
 
-func (m *Machine) machineTarget() (string, MachineState) { return m.id, m.State() }
+func (m *Machine) machineTarget() string { return m.id }
 
 func (m *Machine) destroyed() bool { return m.State() == MachineStateDestroyed }
 
 // take adopts the answer to a request about this machine.
 func (m *Machine) take(reply *MachineReply) {
 	m.mu.Lock()
-	m.state, m.mounts = reply.State, reply.Mounts
+	m.state, m.mounts, m.forward = reply.State, reply.Mounts, reply.Forward
 	m.observeLocked(reply.Network, true)
 	gone := m.state == MachineStateDestroyed
 	m.mu.Unlock()

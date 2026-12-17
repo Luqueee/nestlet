@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // The image a build produced and how the build went.

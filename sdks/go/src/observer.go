@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // MachineObserver is a read-only view of a machine by ID. It owns nothing: no owner stream, no
@@ -51,3 +51,8 @@ func (o *MachineObserver) IP() string { return o.m.IP() }
 
 // Refresh asks the host again. A machine that is gone is a NotFound error.
 func (o *MachineObserver) Refresh(ctx context.Context) error { return o.m.Refresh(ctx) }
+
+// Workload reads the retained primary workload status without owning the machine.
+func (o *MachineObserver) Workload(ctx context.Context) (*wire.WorkloadStatus, error) {
+	return o.m.Workload(ctx)
+}

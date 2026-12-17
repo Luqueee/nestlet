@@ -139,9 +139,9 @@ test(
       }
       assert.equal((await machines.listImages()).length, 1);
       await assert.rejects(machines.inspectImage('bad:1'), { kind: 'not-found' });
-      // A handle from another host is refused before any request.
+      // The host refuses an image handle issued by another host.
       await assert.rejects(machines.inspectImage({ ...image, hostId: 'f'.repeat(32) }), {
-        field: 'image',
+        kind: 'not-found',
       });
       // A moved tag leaves the old content; prune frees it once nothing names it.
       const second = layout([...rootfs, { name: 'app', body: 'v2' }]);

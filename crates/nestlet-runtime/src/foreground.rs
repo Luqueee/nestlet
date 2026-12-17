@@ -30,6 +30,27 @@ pub(crate) async fn run(
             Status::failed_precondition("guest does not support workspace proxy defaults").into(),
         );
     }
+    open(session, input).await
+}
+
+/// A foreground process in the guest's own root, which a guest without `GuestForeground` lacks.
+pub(crate) async fn run_guest(
+    session: &GuestSession,
+    input: mpsc::Receiver<RunInput>,
+) -> Result<Streaming<ProcessEvent>, Box<Status>> {
+    if !session.supports(Capability::Foreground) || !session.supports(Capability::GuestForeground) {
+        return Err(Status::failed_precondition(
+            "guest does not support guest-root foreground execution",
+        )
+        .into());
+    }
+    open(session, input).await
+}
+
+async fn open(
+    session: &GuestSession,
+    input: mpsc::Receiver<RunInput>,
+) -> Result<Streaming<ProcessEvent>, Box<Status>> {
     tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
         ControlClient::new(session.channel.clone())
             .run(ReceiverStream::new(input))

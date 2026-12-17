@@ -146,8 +146,8 @@ await test('a restored machine behaves like any machine', async () => {
     assert.equal((await restored.fork()).state, 'running');
     await restored.stop();
     assert.equal(restored.state, 'stopped');
-    await assert.rejects(restored.snapshot('late'), kind('failed-precondition'));
-    assert.equal(host.requests.snapshot.length, 1);
+    await restored.snapshot('late');
+    assert.equal(host.requests.snapshot.length, 2);
   } finally {
     await host.close();
   }
@@ -193,7 +193,7 @@ await test('retries snapshot and restore once with the same request id and never
   }
 });
 
-await test('sends nothing when memory checkpoints are unsupported or the source is terminal', async () => {
+await test('checks checkpoint capability locally and lets the host reject terminal machines', async () => {
   const unsupported = await fakeHost({
     negotiate: () => ({ systemDisks: true, liveDiskCapture: true, memoryCheckpoint: false }),
   });
@@ -207,16 +207,23 @@ await test('sends nothing when memory checkpoints are unsupported or the source 
   } finally {
     await unsupported.close();
   }
-  const host = await fakeHost();
+  const host = await fakeHost({
+    snapshot: () => {
+      throw new Fail(status.FAILED_PRECONDITION, 'not running', 'failed_precondition');
+    },
+  });
   try {
     const stopped = await started(host.client);
     await stopped.stop();
-    await assert.rejects(stopped.snapshot('s'), kind('failed-precondition'));
+    await assert.rejects(stopped.snapshot('s'), {
+      kind: 'failed-precondition',
+      reason: 'failed_precondition',
+    });
     await assert.rejects(host.client.machines.snapshot(stopped, 's'), kind('failed-precondition'));
     const gone = await started(host.client);
     await gone.destroy();
     await assert.rejects(gone.snapshot('s'), kind('failed-precondition'));
-    assert.equal(host.requests.snapshot.length, 0);
+    assert.equal(host.requests.snapshot.length, 3);
   } finally {
     await host.close();
   }

@@ -27,8 +27,9 @@ await test('restart boots a stopped machine again with the same id and name', as
       ],
     );
     await machine.stop();
-    await machine.restart();
+    await machine.restart({ startTimeoutMs: 0 });
     assert.equal(machine.state, 'running');
+    assert.equal(host.requests.restart.at(-1)?.startTimeoutMs, 0);
     // Each restart is its own request, so a host that replays by request id repeats nothing.
     const ids = host.requests.restart.map((r) => r.requestId);
     assert.ok(ids.every(Boolean));
@@ -70,7 +71,7 @@ await test('bad options send nothing and an unknown machine is not found', async
   const host = await fakeHost(lifecycleHandlers());
   try {
     const machine = await started(host.client);
-    await assert.rejects(machine.restart({ startTimeoutMs: 0 }), field('startTimeoutMs'));
+    await assert.rejects(machine.restart({ startTimeoutMs: -1 }), field('startTimeoutMs'));
     assert.equal(host.requests.restart.length, 0);
   } finally {
     await host.close();

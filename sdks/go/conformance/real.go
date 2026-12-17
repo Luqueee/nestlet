@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 
 	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
@@ -20,7 +21,7 @@ var labVariables = []string{
 // startReal starts a real host: Docker Hub as the one registry, and a build VM when
 // NESTLET_BUILD_DISK_ID names its disk. It provides the fixtures `system_disk` and, when
 // NESTLET_OCI_ARCHIVE is set, `oci_archive`.
-func startReal(ctx context.Context, limits map[string]float64) (*runningHost, error) {
+func startReal(ctx context.Context, limits map[string]any) (*runningHost, error) {
 	var missing []string
 	for _, name := range labVariables {
 		if os.Getenv(name) == "" {
@@ -35,6 +36,7 @@ func startReal(ctx context.Context, limits map[string]float64) (*runningHost, er
 		"store":        env("NESTLET_SYSTEM_DISK_STORE"),
 		"firmware":     map[string]string{"code": env("NESTLET_OVMF_CODE"), "vars_template": env("NESTLET_OVMF_VARS")},
 		"max_machines": uint64(4),
+		"nat":          true, // user-mode NAT and its loopback forwards
 		"registries": []map[string]any{
 			{"name": "docker.io", "endpoint": "registry-1.docker.io", "token_hosts": []string{"auth.docker.io"}},
 		},
@@ -43,26 +45,43 @@ func startReal(ctx context.Context, limits map[string]float64) (*runningHost, er
 		system["build"] = map[string]any{"disk_id": disk, "memory_mib": 2048}
 	}
 	for key, value := range limits {
-		system[key] = uint64(value)
+		system[key] = setting(value)
 	}
-	client, err := nestlet.Launch(ctx, nestlet.HostConfig{
+	images := map[string]string{"image": env("NESTLET_IMAGE_DIR")}
+	var dir string
+	if archive := env("NESTLET_OCI_ARCHIVE"); archive != "" {
+		var err error
+		dir, err = os.MkdirTemp("", "nestlet-configured-image-")
+		if err != nil {
+			return nil, err
+		}
+		if err := exec.CommandContext(ctx, "tar", "-xf", archive, "-C", dir).Run(); err != nil {
+			_ = os.RemoveAll(dir)
+			return nil, fmt.Errorf("extracting OCI fixture: %w", err)
+		}
+		images["fixture"] = dir
+	}
+	client, socket, terminate, err := launchHost(ctx, nestlet.HostConfig{
 		Executable: env("NESTLET_HOST_BIN"),
 		Assets: nestlet.HostAssets{
 			Kernel: env("NESTLET_KERNEL"), Initramfs: env("NESTLET_INITRAMFS"), BootImage: env("NESTLET_BOOT_IMAGE"),
 			BlankDisk: env("NESTLET_BLANK_DISK"), CacheDir: env("NESTLET_CACHE_DIR"),
 		},
 		Backend: nestlet.HostBackend{"kind": "qemu"},
-		Images:  map[string]string{"image": env("NESTLET_IMAGE_DIR")},
+		Images:  images,
 		System:  system,
 		// The lease and capacity values are left to the host's defaults on purpose: this run is the
 		// end-to-end check that a launch with none of them starts.
 	})
 	if err != nil {
+		if dir != "" {
+			_ = os.RemoveAll(dir)
+		}
 		return nil, fmt.Errorf("starting nestlet-host: %w", err)
 	}
 	fixtures := map[string]string{"system_disk": env("NESTLET_SYSTEM_DISK_ID")}
 	if archive := env("NESTLET_OCI_ARCHIVE"); archive != "" {
 		fixtures["oci_archive"] = archive
 	}
-	return &runningHost{client: client, fixtures: fixtures}, nil
+	return &runningHost{client: client, socket: socket, terminate: terminate, dir: dir, fixtures: fixtures}, nil
 }

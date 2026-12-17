@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // cleanup bounds how long Close waits for the machines it destroys.
@@ -105,6 +105,10 @@ func (c *Client) gate(ctx context.Context, operation string, offered func(*HostC
 
 // adopt makes the handle of a machine the host answered with and starts keeping it alive.
 func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
+	return c.adoptMode(reply, report, false)
+}
+
+func (c *Client) adoptMode(reply *MachineReply, report *RestoreReport, lease bool) *Machine {
 	m := c.handle(reply, report)
 	if m.state == MachineStateDestroyed {
 		return m
@@ -113,7 +117,9 @@ func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
 	defer c.mu.Unlock()
 	if !c.done {
 		c.machines[m] = struct{}{}
-		m.keepAlive(c.owners)
+		if !lease {
+			m.keepAlive(c.owners)
+		}
 	}
 	return m
 }
@@ -122,7 +128,7 @@ func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
 func (c *Client) handle(reply *MachineReply, report *RestoreReport) *Machine {
 	m := &Machine{
 		client: c, id: reply.ID, name: reply.Name, imageDigest: reply.ImageDigest, restored: report,
-		state: reply.State, mounts: reply.Mounts,
+		state: reply.State, mounts: reply.Mounts, forward: reply.Forward,
 	}
 	m.observe(reply.Network, true)
 	return m

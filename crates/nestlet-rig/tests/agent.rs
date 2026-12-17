@@ -207,3 +207,81 @@ fn the_host_binary_given_to_the_agent_wins_over_the_environment_file() {
     }
     finish(channel, handle, &scratch);
 }
+
+/// Two runs on one node number their units alike (`u1`) and share the node's scratch parent.
+#[test]
+fn agents_sharing_a_scratch_directory_keep_their_own_reports_and_logs() {
+    let script = |marker: &str| {
+        format!(
+            r#"echo log-{marker}; sleep 0.5; printf '{{"outcomes":[{{"id":"%s","status":"passed","marker":"{marker}"}}]}}' "$4" > "$6""#
+        )
+    };
+    let (a, b) = (
+        config(&script("A"), "shared"),
+        config(&script("B"), "shared"),
+    );
+    assert_eq!(a.scratch, b.scratch);
+    let scratch = a.scratch.clone();
+    let (mut ca, ha) = local::spawn(a).unwrap();
+    let (mut cb, hb) = local::spawn(b).unwrap();
+    for channel in [&mut ca, &mut cb] {
+        next(channel); // hello
+        run(channel, "u1", 10_000);
+        assert_eq!(next(channel), Event::Started { unit: "u1".into() });
+    }
+    for (channel, marker) in [(&mut ca, "A"), (&mut cb, "B")] {
+        match next(channel) {
+            Event::Log { text, .. } => assert!(text.contains(&format!("log-{marker}")), "{text}"),
+            other => panic!("{other:?}"),
+        }
+        match next(channel) {
+            Event::Result { outcome, .. } => assert_eq!(outcome["marker"], marker),
+            other => panic!("{other:?}"),
+        }
+    }
+    finish(ca, ha, &scratch);
+    finish(cb, hb, &scratch);
+}
+
+#[test]
+fn an_agent_removes_its_directory_and_the_ones_a_killed_agent_left() {
+    let cfg = config("exit 0", "sweep");
+    let scratch = cfg.scratch.clone();
+    let _ = std::fs::remove_dir_all(&scratch);
+    let dead = scratch.join("agent-1-1-1");
+    std::fs::create_dir_all(&dead).unwrap();
+    std::fs::write(dead.join("u1.log"), "left by a SIGKILLed agent").unwrap();
+    std::fs::write(
+        dead.join(nestlet_rig::rundir::MARKER),
+        nestlet_rig::rundir::marker_for("agent-1-1-1"),
+    )
+    .unwrap();
+    let (channel, handle) = local::spawn(cfg).unwrap();
+    finish_and_list(channel, handle, &scratch);
+}
+
+fn finish_and_list(
+    mut channel: Channel,
+    handle: std::thread::JoinHandle<std::io::Result<()>>,
+    scratch: &std::path::Path,
+) {
+    next(&mut channel); // hello
+    channel
+        .to_agent
+        .write_all(line(&Command::Shutdown).as_bytes())
+        .unwrap();
+    handle.join().unwrap().unwrap();
+    // A runner another test forks at this instant holds a copy of the lock until its exec; the
+    // sweep of a later agent removes the directory once it is gone.
+    let mut left = Vec::new();
+    for _ in 0..100 {
+        drop(nestlet_rig::rundir::RunDir::create(scratch, "agent").unwrap());
+        left = std::fs::read_dir(scratch).unwrap().collect();
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(left.is_empty(), "{left:?}");
+    std::fs::remove_dir_all(scratch).unwrap();
+}

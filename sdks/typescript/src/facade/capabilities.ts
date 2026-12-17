@@ -51,4 +51,12 @@ export interface HostCapabilities {
   readonly defaultBridge?: string;
   /** Explicit user-mode NAT is available. */
   readonly natNetwork: boolean;
+  /** CreateMachineRequest.guest_tcp_port is available: user-mode NAT with host loopback forwards. */
+  readonly tcpForward: boolean;
+  /**
+   * RunMachineProcess is available. It also needs the machine's guest to run foreground
+   * processes in the machine's process root, which a guest that lacks it refuses as
+   * `unsupported_capability` naming `guest_foreground` (or `foreground`).
+   */
+  readonly machineProcess: boolean;
 }

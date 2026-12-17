@@ -165,5 +165,6 @@ pub(crate) fn capabilities() -> Vec<i32> {
         Capability::ResumableSession as i32,
         Capability::Files as i32,
         Capability::LanNetwork as i32,
+        Capability::GuestForeground as i32,
     ]
 }

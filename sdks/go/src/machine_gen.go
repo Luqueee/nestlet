@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // The last state the host reported for a machine.
@@ -46,6 +46,9 @@ type MachineReply struct {
 	// absent for a machine without a network. Never a stale address: when the guest cannot be
 	// asked, the state says so and the address is empty.
 	Network *MachineNetwork `json:"network,omitempty"`
+	// Where the requested forward is published; present only while the machine is RUNNING, and
+	// absent once it has stopped or failed to start. Never implies application readiness.
+	Forward *MachineForward `json:"forward,omitempty"`
 }
 
 func machineReplyFromWire(v *wire.Machine, expected string) (*MachineReply, error) {
@@ -74,6 +77,14 @@ func machineReplyFromWire(v *wire.Machine, expected string) (*MachineReply, erro
 		}
 		network = converted
 	}
+	var forward *MachineForward
+	if v.GetForward() != nil {
+		converted, err := machineForwardFromWire(v.GetForward())
+		if err != nil {
+			return nil, err
+		}
+		forward = converted
+	}
 	return &MachineReply{
 		ID:          v.GetMachineId(),
 		Name:        v.GetName(),
@@ -81,5 +92,6 @@ func machineReplyFromWire(v *wire.Machine, expected string) (*MachineReply, erro
 		Mounts:      mounts,
 		ImageDigest: v.GetImageDigest(),
 		Network:     network,
+		Forward:     forward,
 	}, nil
 }

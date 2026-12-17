@@ -306,7 +306,7 @@ fn committed_go_output_is_current() {
     let stale = nestlet_codegen::check(
         &set,
         &root().join("../../sdks/go/src"),
-        "lang=go,models,reasons,client,plans,wire=github.com/Luqueee/nestlet/sdks/go/internal/wire",
+        "lang=go,models,reasons,client,plans,wire=github.com/Luqueee/nestlet/sdks/go/wire",
     )
     .unwrap();
     assert!(

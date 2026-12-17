@@ -1,0 +1,1048 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "processes.explicit-values",
+      "title": "A process gets the image's environment plus the one it is started with, in the directory and as the user asked",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "context"
+            ],
+            "options": {
+              "env": {
+                "EXTRA": "x"
+              },
+              "cwd": "/",
+              "user": "1234:5678"
+            }
+          },
+          "expect": {
+            "exitCode": 0,
+            "signal": {
+              "$exists": false
+            },
+            "killed": false,
+            "stdout": {
+              "$text": "cwd=/ uid=1234 gid=5678 FIXTURE=oci EXTRA=x\n"
+            },
+            "stderr": {
+              "$length": 0
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "context"
+            ]
+          },
+          "expect": {
+            "exitCode": 0,
+            "stdout": {
+              "$matches": "FIXTURE=oci EXTRA=\\n$"
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.explicit-image-default-argv",
+      "title": "Running the workspace fixture's default argv explicitly preserves its output and exit status",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "default-args"
+            ]
+          },
+          "expect": {
+            "exitCode": 17,
+            "stdout": {
+              "$text": "oci-default-argv\n"
+            },
+            "stderr": {
+              "$length": 0
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.environment-overrides-image",
+      "title": "A variable given at start replaces the image's value of the same name for that process only",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "context"
+            ],
+            "options": {
+              "env": {
+                "FIXTURE": "over",
+                "EXTRA": "x"
+              }
+            }
+          },
+          "expect": {
+            "exitCode": 0,
+            "stdout": {
+              "$matches": "FIXTURE=over EXTRA=x\\n$"
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "context"
+            ]
+          },
+          "expect": {
+            "exitCode": 0,
+            "stdout": {
+              "$matches": "FIXTURE=oci EXTRA=\\n$"
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.boot-runs-no-workload",
+      "title": "Booting an image machine runs neither its entrypoint nor its default command",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Boot without a workload"
+      },
+      "requires": [
+        "images"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "exec",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "check-no-entrypoint"
+            ]
+          },
+          "expect": {
+            "exitCode": 0
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.exit-status-and-identity",
+      "title": "A process reports its exit status, its signal and what it wrote, and runs as the user asked",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sh",
+              "-c",
+              "echo out; echo err >&2; exit 7"
+            ]
+          },
+          "expect": {
+            "exitCode": 7,
+            "stdout": {
+              "$text": "out\n"
+            },
+            "stderr": {
+              "$text": "err\n"
+            },
+            "killed": false
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sh",
+              "-c",
+              "kill -9 $$"
+            ]
+          },
+          "expect": {
+            "signal": 9,
+            "exitCode": {
+              "$exists": false
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sh",
+              "-c",
+              "echo \"${A-unset}\""
+            ]
+          },
+          "expect": {
+            "stdout": {
+              "$text": "unset\n"
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sh",
+              "-c",
+              "echo \"$A\""
+            ],
+            "options": {
+              "env": {
+                "A": "b"
+              }
+            }
+          },
+          "expect": {
+            "stdout": {
+              "$text": "b\n"
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sh",
+              "-c",
+              "pwd; id -u; id -g"
+            ],
+            "options": {
+              "cwd": "/tmp",
+              "user": "1234:5678"
+            }
+          },
+          "expect": {
+            "stdout": {
+              "$text": "/tmp\n1234\n5678\n"
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.stdin-streams-until-eof",
+      "title": "Input written to a process reaches it in order and its output returns until the input ends",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/cat"
+            ],
+            "input": [
+              {
+                "stdin": "hello\n"
+              },
+              {
+                "stdin": {
+                  "$bytes": {
+                    "length": 100000
+                  }
+                }
+              },
+              {
+                "eof": true
+              }
+            ]
+          },
+          "expect": {
+            "exitCode": 0,
+            "stdout": {
+              "$length": 100006
+            },
+            "stderr": {
+              "$length": 0
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.terminal-input-and-resize",
+      "title": "A terminal process takes input and resizes, merges stderr into its output and reports its exit",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Interactive terminal"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "pty-probe"
+            ],
+            "options": {
+              "terminal": {
+                "rows": 24,
+                "cols": 80
+              }
+            },
+            "input": [
+              {
+                "stdin": "size\n"
+              },
+              {
+                "stdin": "exit\n"
+              }
+            ]
+          },
+          "expect": {
+            "exitCode": 23,
+            "stdout": {
+              "$matches": "pty-ready[\\s\\S]*pty-size 24 80\\r\\n"
+            },
+            "stderr": {
+              "$length": 0
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "pty-probe"
+            ],
+            "options": {
+              "terminal": {
+                "rows": 24,
+                "cols": 80
+              }
+            },
+            "input": [
+              {
+                "resize": {
+                  "rows": 40,
+                  "cols": 100
+                }
+              },
+              {
+                "stdin": "size\n"
+              },
+              {
+                "stdin": "exit\n"
+              }
+            ]
+          },
+          "expect": {
+            "exitCode": 23,
+            "stdout": {
+              "$matches": "pty-size 40 100\\r\\n"
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "pty-probe"
+            ]
+          },
+          "expect": {
+            "exitCode": 1
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.invalid-start-is-refused",
+      "title": "A start the host or the SDK cannot accept fails with a structured error and runs nothing",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/true"
+            ],
+            "options": {
+              "user": "no-such-user-zz"
+            }
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/true"
+            ],
+            "options": {
+              "cwd": "tmp"
+            }
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": []
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/true"
+            ],
+            "options": {
+              "terminal": {
+                "rows": 0,
+                "cols": 80
+              }
+            },
+            "input": [
+              {
+                "eof": true
+              }
+            ]
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/true"
+            ]
+          },
+          "expect": {
+            "exitCode": 0
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.stopped-machine-refuses",
+      "title": "A stopped machine refuses a process rather than starting it",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Explicit workload execution",
+        "scenario": "Explicit command"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "stop",
+          "on": "m",
+          "expect": {
+            "state": "stopped"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/true"
+            ]
+          },
+          "error": {
+            "reason": "failed_precondition"
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.cancel-ends-the-guest-process",
+      "title": "Cancelling a process ends it in the guest and leaves the machine usable",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Disconnect during execution"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sleep",
+              "601"
+            ],
+            "killAfterMs": 1500
+          },
+          "expect": {
+            "killed": true,
+            "exitCode": {
+              "$exists": false
+            }
+          }
+        },
+        {
+          "call": "exec",
+          "on": "m",
+          "args": {
+            "command": [
+              "pgrep",
+              "-x",
+              "sleep"
+            ]
+          },
+          "expect": {
+            "exitCode": 1
+          },
+          "retry": {
+            "withinMs": 8000
+          }
+        },
+        {
+          "call": "exec",
+          "on": "m",
+          "args": {
+            "command": "echo alive"
+          },
+          "expect": {
+            "stdout": {
+              "$text": "alive\n"
+            }
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.stopping-a-machine-ends-its-processes",
+      "title": "Stopping a machine ends a running process with an error, not a successful exit",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Disconnect during execution"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/bin/sleep",
+              "602"
+            ]
+          },
+          "error": {
+            "reason": "aborted"
+          },
+          "background": {
+            "name": "sleeper",
+            "withinMs": 40000
+          }
+        },
+        {
+          "call": "exec",
+          "on": "m",
+          "args": {
+            "command": [
+              "pgrep",
+              "-x",
+              "sleep"
+            ]
+          },
+          "expect": {
+            "exitCode": 0
+          },
+          "retry": {
+            "withinMs": 8000
+          }
+        },
+        {
+          "call": "stop",
+          "on": "m",
+          "expect": {
+            "state": "stopped"
+          }
+        },
+        {
+          "await": "sleeper"
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    }
+  ]
+}

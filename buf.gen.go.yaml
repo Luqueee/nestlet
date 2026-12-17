@@ -1,0 +1,23 @@
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package
+      path: nestlet/machines/v1
+      value: github.com/Luqueee/nestlet/sdks/go/wire;wire
+    - file_option: go_package
+      path: nestlet/options.proto
+      value: github.com/Luqueee/nestlet/sdks/go/wire/options;options
+    - file_option: go_package
+      path: nestlet/method.proto
+      value: github.com/Luqueee/nestlet/sdks/go/wire/options;options
+    - file_option: go_package
+      path: google/api/field_info.proto
+      value: google.golang.org/genproto/googleapis/api/annotations;annotations
+plugins:
+  - local: protoc-gen-go
+    out: sdks/go
+    opt: module=github.com/Luqueee/nestlet/sdks/go
+  - local: protoc-gen-go-grpc
+    out: sdks/go
+    opt: module=github.com/Luqueee/nestlet/sdks/go

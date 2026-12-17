@@ -19,12 +19,12 @@ import { toMachineReply } from "./machine_wire";
 import { toRestoreReport, toSnapshot } from "./snapshot_wire";
 import { toSystemDisk } from "./system_disk_wire";
 import { toVolume } from "./volume_wire";
-import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, permissionDenied, replayed, resourceExhausted } from "../machine/errors";
+import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, replayed, resourceExhausted } from "../machine/errors";
 import type { Transport } from "../machine/transport";
 import type { MachineBuilder } from "./machines_builder";
 import { parseSize } from "./machines_size";
 import type { NetworkPlan } from "./network_plan";
-import { networkPlan, requireNetwork } from "./network_planner";
+import { networkPlan } from "./network_planner";
 import { attachment } from "./network_plan_wire";
 import { randomUUID } from "node:crypto";
 import { randomBytes } from "node:crypto";
@@ -140,12 +140,6 @@ function shellOrArgv(field: string, value: readonly string[] | string): { shell:
   return { argv };
 }
 
-/** The registry a reference names: docker's rule, a first component with `.` or `:` or `localhost`. */
-function registryOf(reference: string): string {
-  const [first = '', ...rest] = reference.split('/');
-  return rest.length > 0 && /[.:]|^localhost$/.test(first) ? first : 'docker.io';
-}
-
 async function* framed<T>(header: T, chunks: AsyncIterable<Uint8Array>) {
   yield { part: { case: 'header' as const, value: header } };
   for await (const data of chunks) yield { part: { case: 'data' as const, value: data } };
@@ -187,8 +181,8 @@ function fileMode(mode = 0): number {
 }
 
 function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 1))
-    throw new MachineConfigError('maxBytes', 'must be a positive integer');
+  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
+    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
   return maxBytes;
 }
 
@@ -296,6 +290,7 @@ interface StartSpec {
   readonly mounts: readonly MountSpec[];
   readonly image?: Image | string;
   readonly networkTimeoutMs?: number;
+  readonly forward?: number;
 }
 
 function mountPath(value: unknown): string {
@@ -310,7 +305,7 @@ function mountPath(value: unknown): string {
 
 /** Validates one more mount of a machine against those already given. */
 function addMount(existing: readonly MountSpec[], volume: unknown, path: unknown): readonly MountSpec[] {
-  const { name, id } = reference('mount', 'volume', volume, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/);
+  const { name, id } = reference('mount', 'volume', volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
   const mount = { volume: name, volumeId: id, path: mountPath(path) };
   for (const other of existing)
     if (other.path === mount.path || other.path.startsWith(`${mount.path}/`) || mount.path.startsWith(`${other.path}/`))
@@ -358,10 +353,10 @@ export function machineOperations(
       return next({ system: id });
     },
     cpus(cpus) {
-      return next({ cpus: integer("cpus", cpus, 1, 4294967295, "must be a positive 32-bit integer") });
+      return next({ cpus: integer("cpus", cpus, 0, 4294967295, "must be an integer from 1 to 4294967295 when given; zero is rejected by the host") });
     },
     memoryMiB(memoryMiB) {
-      return next({ memoryMiB: integer("memoryMiB", memoryMiB, 1, 4294967295, "must be a positive 32-bit integer") });
+      return next({ memoryMiB: integer("memoryMiB", memoryMiB, 0, 4294967295, "must be an integer from 1 to 4294967295 when given; zero is rejected by the host") });
     },
     memory(size) {
       return next({ memoryMiB: mebibytes("memory", size) });
@@ -377,26 +372,43 @@ export function machineOperations(
       return next({ image });
     },
     networkTimeoutMs(networkTimeoutMs) {
-      return next({ networkTimeoutMs: integer("networkTimeoutMs", networkTimeoutMs, 1, 600000, "must be a positive integer of at most 600000") });
+      return next({ networkTimeoutMs: integer("networkTimeoutMs", networkTimeoutMs, 0, 600000, "must be an integer from 0 to 600000") });
+    },
+    forward(forward) {
+      return next({ forward: integer("forward", forward, 0, 4294967295, "must be a 32-bit unsigned integer") });
     }, 
     async start() {
       if (spec.system !== undefined && spec.image !== undefined) throw new MachineConfigError("image", 'cannot be combined with system');
       if (spec.image !== undefined) {
-        if (spec.network) throw new MachineConfigError("network", 'is unsupported for image machines');
+        if (spec.network && spec.network.mode !== "nat") throw new MachineConfigError("network", 'is unsupported for image machines');
         if (spec.mounts.length) throw new MachineConfigError("mounts", 'are unsupported for image machines');
       } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
-      const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus ?? 1, memoryMib: spec.memoryMiB ?? 512, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0 };
-      const capabilities = await gate("start", "systemDisks");
-      requireNetwork("start", spec.network, capabilities);
+      const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus, memoryMib: spec.memoryMiB, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0, guestTcpPort: spec.forward ?? 0 };
+      await gate("start", "systemDisks");
       if (spec.image === undefined) return send({ ...request, diskId: spec.system });
       const target = imageTarget("image", spec.image);
-      const images = await gate("start", "images");
-      if (target.hostId !== '' && target.hostId !== images.hostId) throw new MachineConfigError("image", 'was issued by another host');
+      await gate("start", "images");
       return send({ ...request, image: target });
     },
       };
     };
       return make({ mounts: [] });
+    },
+    /** Lists the machines of the host, in machine_id order, one page at a time. */
+    async listMachines(): Promise<readonly MachineReply[]> {
+      const request = {  };
+      return mapped("listMachines", async () => {
+  const items: MachineReply[] = [];
+  const seen = new Set<string>();
+  for (let pageToken = ''; ; ) {
+    const reply = await (await t.machines()).call(MachinesService.method.listMachines, { ...request, pageToken }, t.signal, 5000);
+    items.push(...reply.machines.map(value => toMachineReply(value)));
+    pageToken = reply.nextPageToken;
+    if (pageToken === '') return Object.freeze(items);
+    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');
+    seen.add(pageToken);
+  }
+});
     },
     /**
      * Cold boots a new machine from a consistent view of a running machine's disk. Never copies
@@ -406,10 +418,8 @@ export function machineOperations(
     async fork(source: Machine | string, options: ForkOptions = {}): Promise<Machine> {
       const sourceValue = sourceId("source", source);
       const planValue = options.network === undefined ? undefined : networkPlan(options.network);
-      const request = { requestId: randomUUID(), source: sourceValue, name: optionalText("name", options.name, undefined, "must be a non-empty string when given"), cpus: bounded("cpus", options.cpus, 1, 4294967295, "must be a positive 32-bit integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 1, 4294967295, "must be a positive 32-bit integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
-      if (typeof source !== 'string' && source.state !== 'running') throw new MachineError("fork", failedPrecondition);
-      const capabilities = await gate("fork", "liveDiskCapture");
-      requireNetwork("fork", planValue, capabilities);
+      const request = { requestId: randomUUID(), source: sourceValue, name: optionalText("name", options.name, undefined, "must be a non-empty string when given"), cpus: bounded("cpus", options.cpus, 0, 4294967295, "must be a 32-bit unsigned integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 0, 4294967295, "must be a 32-bit unsigned integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
+      await gate("fork", "liveDiskCapture");
       return replayed("fork", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(MachinesService.method.forkMachine, request, t.signal, 400000))));
     },
     /**
@@ -420,7 +430,6 @@ export function machineOperations(
       const sourceValue = sourceId("source", source);
       const nameValue = text("name", name);
       const request = { requestId: randomUUID(), source: sourceValue, name: nameValue, timeoutMs: bounded("timeoutMs", options.timeoutMs, 1, 4294967295, "must be a positive 32-bit integer") };
-      if (typeof source !== 'string' && source.state !== 'running') throw new MachineError("snapshot", failedPrecondition);
       await gate("snapshot", "memoryCheckpoint");
       return replayed("snapshot", async () => toSnapshot(await (await t.machines()).call(MachinesService.method.createSnapshot, request, t.signal, Math.max(300000, request.timeoutMs + 30000))));
     },
@@ -452,7 +461,7 @@ export function machineOperations(
      * the size is above the host's per-volume limit or the total quota.
      */
     async createVolume(name: string, sizeBytes: ByteSize): Promise<Volume> {
-      const nameValue = text("name", name, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/, "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot");
+      const nameValue = text("name", name, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/, "must be 1-64 of [A-Za-z0-9_.-], not starting with a dot");
       const sizeBytesValue = size64("sizeBytes", sizeBytes);
       const request = { name: nameValue, sizeBytes: sizeBytesValue };
       await gate("createVolume", "volumes");
@@ -460,14 +469,14 @@ export function machineOperations(
     },
     /** Resolves a volume by name, optionally pinned to the id it was issued for. */
     async openVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("name", "volume", volume, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/);
+      const volumeValue = reference("name", "volume", volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
       const request = { name: volumeValue.name, id: volumeValue.id };
       await gate("openVolume", "volumes");
       return mapped("openVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.getVolume, request, t.signal, 5000)));
     },
     /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
     async removeVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("volume", "volume", volume, /^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,63})$/);
+      const volumeValue = reference("volume", "volume", volume, /^(?:[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63})$/);
       const request = { name: volumeValue.name, id: volumeValue.id };
       await gate("removeVolume", "volumes");
       return mapped("removeVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.deleteVolume, request, t.signal, 60000)));
@@ -492,9 +501,7 @@ export function machineOperations(
       if (await lstat(pathValue).then(() => true, () => false))
         throw new MachineConfigError('path', 'already exists');
       const imageValue = imageTarget('image', image);
-      const capabilities = await gate("saveImage", "images");
-      if (imageValue.hostId !== '' && imageValue.hostId !== capabilities.hostId)
-        throw new MachineConfigError('image', 'was issued by another host');
+      await gate("saveImage", "images");
       const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
       const request = { hostId: imageValue.hostId, reference: imageValue.reference };
       await mapped("saveImage", async () => writeNew(pathValue, archiveData((await t.machines()).download(MachinesService.method.saveImage, request, signal, 1800000))));
@@ -508,7 +515,7 @@ export function machineOperations(
   const seen = new Set<string>();
   for (let pageToken = ''; ; ) {
     const reply = await (await t.machines()).call(MachinesService.method.listImages, { ...request, pageToken }, t.signal, 5000);
-    items.push(...reply.images.map(toImage));
+    items.push(...reply.images.map(value => toImage(value)));
     pageToken = reply.nextPageToken;
     if (pageToken === '') return Object.freeze(items);
     if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');
@@ -520,8 +527,7 @@ export function machineOperations(
     async inspectImage(image: Image | string): Promise<ImageDetail> {
       const imageValue = imageTarget("image", image);
       const request = { hostId: imageValue.hostId, reference: imageValue.reference };
-      const capabilities = await gate("inspectImage", "images");
-      if (imageValue.hostId !== '' && imageValue.hostId !== capabilities.hostId) throw new MachineConfigError('image', 'was issued by another host');
+      await gate("inspectImage", "images");
       return mapped("inspectImage", async () => toImageDetail(await (await t.machines()).call(MachinesService.method.inspectImage, request, t.signal, 5000)));
     },
     /** Points a tag at the image; a moved tag leaves the old content in place. */
@@ -529,8 +535,7 @@ export function machineOperations(
       const imageValue = imageTarget("image", image);
       const tagValue = text("tag", tag);
       const request = { image: imageValue, tag: tagValue };
-      const capabilities = await gate("tagImage", "images");
-      if (imageValue.hostId !== '' && imageValue.hostId !== capabilities.hostId) throw new MachineConfigError('image', 'was issued by another host');
+      await gate("tagImage", "images");
       return mapped("tagImage", async () => toImage(await (await t.machines()).call(MachinesService.method.tagImage, request, t.signal, 120000)));
     },
     /**
@@ -540,8 +545,7 @@ export function machineOperations(
     async removeImage(image: Image | string): Promise<RemoveReport> {
       const imageValue = imageTarget("image", image);
       const request = { hostId: imageValue.hostId, reference: imageValue.reference };
-      const capabilities = await gate("removeImage", "images");
-      if (imageValue.hostId !== '' && imageValue.hostId !== capabilities.hostId) throw new MachineConfigError('image', 'was issued by another host');
+      await gate("removeImage", "images");
       return mapped("removeImage", async () => toRemoveReport(await (await t.machines()).call(MachinesService.method.removeImage, request, t.signal, 120000)));
     },
     /**
@@ -552,8 +556,7 @@ export function machineOperations(
       const referenceValue = text("reference", reference, /^(?:[^\x00-\x1f\x7f]{1,255})$/, "must be 1-255 characters without control characters");
       const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
       const request = { reference: referenceValue, platform: optionalText("platform", options.platform, /^(?:linux\/[a-z0-9]+)$/, "must look like linux/<arch>") };
-      const capabilities = await gate("pullImage", "imagePull");
-      if (!capabilities.registries.includes(registryOf(referenceValue))) throw new MachineError("pullImage", permissionDenied, { kind: 'registry-not-permitted' });
+      await gate("pullImage", "imagePull");
       return mapped("pullImage", async () => toImage(await (await t.machines()).call(MachinesService.method.pullImage, request, signal, 2100000)));
     },
     /** Deletes untagged, unused images and reports what was freed. */
@@ -583,7 +586,6 @@ export function machineOperations(
       const tagValue = text("tag", tag);
       const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
       const request = { machineId: machineValue, tag: tagValue };
-      if (typeof machine !== 'string' && machine.state !== 'running') throw new MachineError("commitMachine", failedPrecondition);
       await gate("commitMachine", "commit", { kind: "unsupported-capability" });
       return mapped("commitMachine", async () => toImage(await (await t.machines()).call(MachinesService.method.publishMachineImage, request, signal, 600000)));
     },
@@ -645,7 +647,7 @@ export function machineCalls(
      */
     async restart(options: RestartOptions = {}): Promise<void> {
       const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-      const request = { machineId: id, startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 1, 4294967295, "must be a positive 32-bit integer"), requestId: randomUUID() };
+      const request = { machineId: id, startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer"), requestId: randomUUID() };
       done(await mapped("restart", async () => toMachineReply(await (await t.machines()).call(MachinesService.method.restartMachine, request, signal, Math.max(180000, request.startTimeoutMs + 30000)), id)));
     },
     files: {
@@ -653,9 +655,7 @@ export function machineCalls(
       async read(path: string, options: FileReadOptions = {}): Promise<Uint8Array> {
         const pathValue = absolutePath('path', path);
         const maxBytes = readBound(options.maxBytes);
-        const capabilities = await gate("readFile", "files");
-        if (maxBytes !== undefined && maxBytes > capabilities.maxFileBytes)
-          throw new MachineConfigError('maxBytes', 'must not exceed the host maxFileBytes');
+        await gate("readFile", "files");
         const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };
         return mapped("readFile", async () => joined((await t.machines()).download(MachinesService.method.downloadMachineFile, request, t.signal, 600000)));
       },
