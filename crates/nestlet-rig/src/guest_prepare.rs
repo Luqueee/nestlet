@@ -330,7 +330,7 @@ fn sandboxed(lab: &Lab, host: &Path, overrides: &[(&str, &Path)], timeout_s: u64
     let mut command = Command::new("timeout");
     command
         .args(["--signal=TERM", "--kill-after=5s", &format!("{timeout_s}s")])
-        .arg(std::env::current_exe().expect("current executable"))
+        .arg(rig_exe())
         .args(["sandbox", "--"])
         .env_clear()
         // The configured OCI archive is never used: callers that need one pass the generated archive.
@@ -352,6 +352,20 @@ fn sandboxed(lab: &Lab, host: &Path, overrides: &[(&str, &Path)], timeout_s: u64
         command.env("TMPDIR", tmp);
     }
     command
+}
+
+/// The executable that hosts `sandbox`: this one. Unit tests run inside the test harness instead, so
+/// they use the `nestlet-rig` binary cargo builds next to it.
+fn rig_exe() -> PathBuf {
+    let me = std::env::current_exe().expect("current executable");
+    if cfg!(test) {
+        return me
+            .ancestors()
+            .map(|dir| dir.join("nestlet-rig"))
+            .find(|bin| bin.is_file())
+            .expect("the nestlet-rig binary below the target directory");
+    }
+    me
 }
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -1024,6 +1038,187 @@ mod tests {
         );
         assert!(dir.join("old").join(STORE_DIR).exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// A lab whose driver and `qemu-img` are scripts: the driver copies the source disk, "uploads" the
+    /// agent into the copy and "seals" it under the target id, failing at `NESTLET_FAKE_FAIL`
+    /// (boot, upload or seal) for the disk of role `NESTLET_FAKE_ROLE`. All of it inside the real sandbox.
+    struct Fake {
+        dir: PathBuf,
+        store: PathBuf,
+        env: PathBuf,
+        binaries: GuestBinaries,
+    }
+
+    impl Fake {
+        fn new(name: &str, fail: &str, role: &str) -> Option<Self> {
+            if !Command::new("unshare")
+                .args(["-Urm", "true"])
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                eprintln!("SKIPPED: unprivileged user namespaces are not available here");
+                return None;
+            }
+            let dir =
+                std::env::temp_dir().join(format!("rig-derive.{}.{name}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            let (store, bin) = (dir.join("store"), dir.join("bin"));
+            fs::create_dir_all(store.join("disks")).unwrap();
+            fs::create_dir_all(&bin).unwrap();
+            for (id, role) in [("sys", "system"), ("bld", "build")] {
+                fs::write(
+                    store.join(format!("disks/{id}.json")),
+                    format!(r#"{{"role":"{role}"}}"#),
+                )
+                .unwrap();
+                fs::write(
+                    store.join(format!("disks/{id}.qcow2")),
+                    format!("{role}-base\n"),
+                )
+                .unwrap();
+            }
+            fs::write(dir.join("agent"), "agent\n").unwrap();
+            let script = |file: &str, body: &str| {
+                let path = bin.join(file);
+                fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+                fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                    .unwrap();
+            };
+            script("qemu-img", r#"cp "$4" "$5""#);
+            script(
+                "driver",
+                r#"[ "$1" = --prepare-guest ] || exit 2
+shift
+while [ $# -gt 0 ]; do
+  case $1 in --role) role=$2;; --source-disk) src=$2;; --target-disk) tgt=$2;; --agent) agent=$2;; esac
+  shift 2
+done
+d=$NESTLET_SYSTEM_DISK_STORE/disks
+step() { [ "$NESTLET_FAKE_FAIL" = "$1" ] && [ "$NESTLET_FAKE_ROLE" = "$role" ] && { echo "$2: injected" >&2; exit 1; }; return 0; }
+step boot "booting source disk $src"
+cp "$d/$src.qcow2" "$d/$tgt.work"
+step upload "uploading the agent"
+cat "$agent" >> "$d/$tgt.work"
+step seal "sealing $tgt"
+echo "role=$role" >> "$d/$tgt.work"
+mv "$d/$tgt.work" "$d/$tgt.qcow2"
+echo "{\"role\":\"$role\"}" > "$d/$tgt.json"
+"#,
+            );
+            let env = dir.join("lab.env");
+            fs::write(
+                &env,
+                format!(
+                    "export PATH={}:/usr/bin:/bin\nexport NESTLET_SYSTEM_DISK_ID=sys\nexport NESTLET_BUILD_DISK_ID=bld\nexport NESTLET_SYSTEM_DISK_STORE={}\nexport NESTLET_INITRAMFS=/i\nexport NESTLET_FAKE_FAIL={fail}\nexport NESTLET_FAKE_ROLE={role}\n",
+                    bin.display(),
+                    store.display()
+                ),
+            )
+            .unwrap();
+            let binaries = GuestBinaries {
+                agent: dir.join("agent"),
+                oci_prepare: dir.join("helper"),
+                workload: dir.join("workload"),
+                fixture_script: dir.join("build.sh"),
+            };
+            Some(Fake {
+                dir,
+                store,
+                env,
+                binaries,
+            })
+        }
+
+        fn driver(&self) -> PathBuf {
+            self.dir.join("bin/driver")
+        }
+
+        /// Every file of the original store with its bytes.
+        fn snapshot(&self) -> Vec<(PathBuf, Vec<u8>)> {
+            let mut files: Vec<_> = fs::read_dir(self.store.join("disks"))
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .map(|p| (p.clone(), fs::read(p).unwrap()))
+                .collect();
+            files.sort();
+            files
+        }
+    }
+
+    #[test]
+    fn a_failing_boot_upload_or_seal_leaves_no_copy_and_the_original_store_unchanged() {
+        let _turn = FLAG.lock().unwrap_or_else(|e| e.into_inner());
+        for step in ["boot", "upload", "seal"] {
+            for role in ["system", "build"] {
+                let Some(fake) = Fake::new(&format!("{step}-{role}"), step, role) else {
+                    return;
+                };
+                let before = fake.snapshot();
+                let out = fake.dir.join("out");
+                let error = prepare(
+                    &fake.env,
+                    &fake.binaries,
+                    Path::new("/h"),
+                    &fake.driver(),
+                    Path::new("/c"),
+                    &Dirs {
+                        staging: &out,
+                        final_dir: Path::new("/final"),
+                    },
+                    60,
+                )
+                .unwrap_err();
+                let name = match step {
+                    "boot" => "booting source disk",
+                    "upload" => "uploading the agent",
+                    _ => "sealing",
+                };
+                assert!(
+                    error.starts_with("preparing the disks failed")
+                        && error.contains(name)
+                        && error.contains("injected"),
+                    "{step}/{role}: {error}"
+                );
+                assert!(
+                    fs::read_dir(&out).unwrap().next().is_none(),
+                    "{step}/{role}: staging left behind"
+                );
+                assert!(
+                    fake.snapshot() == before,
+                    "{step}/{role}: the original store changed"
+                );
+                let _ = fs::remove_dir_all(&fake.dir);
+            }
+        }
+    }
+
+    #[test]
+    fn derived_disks_keep_the_source_contents_the_agent_and_the_role_without_touching_the_store() {
+        let _turn = FLAG.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(fake) = Fake::new("ok", "", "") else {
+            return;
+        };
+        let before = fake.snapshot();
+        let flat = fake.dir.join("flat");
+        private_dir(&flat).unwrap();
+        run_in_sandbox(
+            &Lab::load(&fake.env).unwrap(),
+            &fake.binaries,
+            Path::new("/h"),
+            &fake.driver(),
+            &flat,
+            60,
+        )
+        .unwrap();
+        for kind in ["system", "build"] {
+            assert_eq!(
+                fs::read_to_string(flat.join(format!("{kind}.qcow2"))).unwrap(),
+                format!("{kind}-base\nagent\nrole={kind}\n")
+            );
+        }
+        assert!(fake.snapshot() == before, "the original store changed");
+        let _ = fs::remove_dir_all(&fake.dir);
     }
 
     const ROLE: &str = "RIG_PREPARE_COORDINATOR";
