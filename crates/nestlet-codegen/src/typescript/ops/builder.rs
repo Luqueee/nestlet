@@ -271,6 +271,7 @@ pub(super) fn build(
     let excluded_by = text(&rules, "excluded_by");
     let excludes = list(&rules, "excludes");
     let label = text(&rules, "excludes_label");
+    let allowed_modes = list(&rules, "allows_mode");
     let key = |f: &str| setter_of(f);
     let (first, second) = match one_of.as_slice() {
         [a, b] => (key(a)?, key(b)?),
@@ -284,8 +285,18 @@ pub(super) fn build(
         let field = request
             .get_field_by_name(f)
             .ok_or("unknown excluded field")?;
+        let is_plan = setters
+            .iter()
+            .any(|s| s.field.name() == *f && s.kind == "plan");
         let (cond, verb) = if field.is_list() {
             (format!("spec.{}.length", setter_of(f)?), "are")
+        } else if is_plan && !allowed_modes.is_empty() {
+            let stem = setter_of(f)?;
+            let modes: Vec<String> = allowed_modes
+                .iter()
+                .map(|mode| format!("spec.{stem}.mode !== {mode:?}"))
+                .collect();
+            (format!("spec.{stem} && {}", modes.join(" && ")), "is")
         } else {
             (format!("spec.{}", setter_of(f)?), "is")
         };
@@ -312,12 +323,16 @@ pub(super) fn build(
             ("name", _) => format!("{json}: nameValue"),
             (_, "u32") => {
                 let s = setters.iter().find(|s| s.name == setter).ok_or("setter")?;
-                let default = if s.sdk_default.is_empty() {
-                    "0"
+                if f.supports_presence() && s.sdk_default.is_empty() {
+                    format!("{json}: spec.{}", spec_key(s))
                 } else {
-                    &s.sdk_default
-                };
-                format!("{json}: spec.{} ?? {default}", spec_key(s))
+                    let default = if s.sdk_default.is_empty() {
+                        "0"
+                    } else {
+                        &s.sdk_default
+                    };
+                    format!("{json}: spec.{} ?? {default}", spec_key(s))
+                }
             }
             (_, "plan") => {
                 let s = setters.iter().find(|s| s.name == setter).ok_or("setter")?;
@@ -347,13 +362,8 @@ pub(super) fn build(
     ));
     let start_requires = camel(&text(o, "requires"));
     uses.host_check = true;
-    let network_field = &setters
-        .iter()
-        .find(|s| s.kind == "plan")
-        .ok_or("no plan setter")?
-        .name;
     let start = format!(
-        "async start() {{\n      {checks}\n      const request = {{ {entries} }};\n      const capabilities = await gate(\"start\", {start_requires:?});\n      requireNetwork(\"start\", spec.{network_field}, capabilities);\n      if (spec.{chosen} === undefined) return send({{ ...request, {boot_disk} }});\n      const target = imageTarget({chosen:?}, spec.{chosen});\n      const images = await gate(\"start\", {image_requires:?});\n      if (target.hostId !== '' && target.hostId !== images.hostId) throw new MachineConfigError({chosen:?}, 'was issued by another host');\n      return send({{ ...request, {image_field}: target }});\n    }},",
+        "async start() {{\n      {checks}\n      const request = {{ {entries} }};\n      await gate(\"start\", {start_requires:?});\n      if (spec.{chosen} === undefined) return send({{ ...request, {boot_disk} }});\n      const target = imageTarget({chosen:?}, spec.{chosen});\n      await gate(\"start\", {image_requires:?});\n      return send({{ ...request, {image_field}: target }});\n    }},",
         checks = checks.join("\n      "),
         entries = entries.join(", ")
     );

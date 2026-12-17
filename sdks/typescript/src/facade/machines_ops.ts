@@ -296,6 +296,7 @@ interface StartSpec {
   readonly mounts: readonly MountSpec[];
   readonly image?: Image | string;
   readonly networkTimeoutMs?: number;
+  readonly forward?: number;
 }
 
 function mountPath(value: unknown): string {
@@ -382,7 +383,7 @@ export function machineOperations(
     async start() {
       if (spec.system !== undefined && spec.image !== undefined) throw new MachineConfigError("image", 'cannot be combined with system');
       if (spec.image !== undefined) {
-        if (spec.network) throw new MachineConfigError("network", 'is unsupported for image machines');
+        if (spec.network && spec.network.mode !== "nat") throw new MachineConfigError("network", 'is unsupported for image machines');
         if (spec.mounts.length) throw new MachineConfigError("mounts", 'are unsupported for image machines');
       } else if (spec.system === undefined) throw new MachineConfigError("system", 'or image is required');
       const request = { requestId: randomUUID(), name: nameValue, cpus: spec.cpus ?? 1, memoryMib: spec.memoryMiB ?? 512, ...attachment(spec.network), mounts: spec.mounts, networkTimeoutMs: spec.networkTimeoutMs ?? 0 };

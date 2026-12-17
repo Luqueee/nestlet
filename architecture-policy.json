@@ -7,13 +7,15 @@
     { "name": "nestlet-agent", "classification": "guest-agent", "owner": "Nestlet maintainers" },
     { "name": "nestlet-vmm", "classification": "vmm", "owner": "Nestlet maintainers" },
     { "name": "nestlet-images", "classification": "images", "owner": "Nestlet maintainers" },
-    { "name": "nestlet-codegen", "classification": "repository-tool", "owner": "Nestlet maintainers" }
+    { "name": "nestlet-codegen", "classification": "repository-tool", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-rig", "classification": "repository-tool", "owner": "Nestlet maintainers" }
   ],
   "allow": [
     { "from": "nestlet-runtime", "to": "nestlet-protocol", "kind": "normal", "target": null },
     { "from": "nestlet-runtime", "to": "nestlet-vmm", "kind": "normal", "target": null },
     { "from": "nestlet-runtime", "to": "nestlet-images", "kind": "normal", "target": null },
-    { "from": "nestlet-agent", "to": "nestlet-protocol", "kind": "normal", "target": null }
+    { "from": "nestlet-agent", "to": "nestlet-protocol", "kind": "normal", "target": null },
+    { "from": "nestlet-rig", "to": "nestlet-runtime", "kind": "normal", "target": null }
   ],
   "exceptions": []
 }

@@ -2,6 +2,22 @@
   "$schema": "../scenario.schema.json",
   "scenarios": [
     {
+      "id": "machines.primary-image-default",
+      "title": "The host starts the image default and retains its exit",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host-owned primary workload", "scenario": "Image default command"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "primary:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.startWorkload", "on": "m"},
+        {"call": "machines.workload", "on": "m", "retry": {"withinMs": 15000}, "expect": {"state": "WORKLOAD_STATE_EXITED", "exitCode": 0}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
       "id": "commands.literal-argument-status",
       "title": "An argv command is not evaluated by a shell and both streams and the exit status come back",
       "verifies": {"capability": "typescript-workspace-client", "requirement": "Commands and workspace files", "scenario": "Literal argument and exit status"},
@@ -116,7 +132,7 @@
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "capture": "old"},
         {"call": "destroy", "on": "old", "expect": {"state": "destroyed"}},
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "capture": "web"},
-        {"call": "fork", "args": {"source": {"$var": "old"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "fork", "args": {"source": {"$var": "old"}}, "error": {"reason": "not_found"}},
         {"call": "fork", "args": {"source": {"$var": "old.id"}}, "error": {"reason": "not_found"}},
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "name": "web"}, "error": {"reason": "already_exists"}},
         {"call": "destroy", "on": "web"}
@@ -164,6 +180,25 @@
       ]
     },
     {
+      "id": "machines.abandon-with-running-process",
+      "title": "An abandoned machine with a running process is reclaimed and terminates the stream",
+      "verifies": {"capability": "machine-observation", "requirement": "Give up ownership without destroying", "scenario": "Abandoned machine is reclaimed"},
+      "requires": ["system_disks", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "negotiate", "capture": "host"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "run", "on": "m", "args": {"command": ["/bin/sleep", "603"]}, "error": {"reason": "aborted"}, "background": {"name": "sleeper", "withinMs": 40000}},
+        {"call": "exec", "on": "m", "args": {"command": ["pgrep", "-x", "sleep"]}, "expect": {"exitCode": 0}, "retry": {"withinMs": 8000}},
+        {"call": "abandon", "on": "m"},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}},
+        {"await": "sleeper"}
+      ]
+    },
+    {
       "id": "machines.abandon-is-reclaimed",
       "title": "An abandoned machine is reclaimed by the host within its advertised bound, not by the SDK",
       "verifies": {"capability": "machine-observation", "requirement": "Give up ownership without destroying", "scenario": "Abandoned machine is reclaimed"},
@@ -177,6 +212,195 @@
         {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
         {"call": "abandon", "on": "m"},
         {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}, "note": "the advertised bound plus a margin"}
+      ]
+    },
+    {
+      "id": "machines.list-empty-host",
+      "title": "A host without machines lists none, in order",
+      "verifies": {"capability": "machine-workloads", "requirement": "Machine discovery and retained results", "scenario": "Discover and inspect"},
+      "requires": [],
+      "host": ["fake", "real"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "machines.list", "expect": {"total": 0, "ordered": true}}
+      ]
+    },
+    {
+      "id": "machines.list-discovers-and-retains",
+      "title": "A listing walks every machine once in id order and keeps a destroyed one with its final state",
+      "verifies": {"capability": "machine-workloads", "requirement": "Machine discovery and retained results", "scenario": "Discover and inspect"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "start", "args": {"name": {"$unique": "first"}, "system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "a", "expect": {"state": "running"}},
+        {"call": "start", "args": {"name": {"$unique": "second"}, "system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "b", "expect": {"state": "running"}},
+        {"call": "machines.list", "args": {"id": {"$var": "a.id"}}, "expect": {"total": 2, "ordered": true, "entry.id": {"$var": "a.id"}, "entry.name": {"$var": "a.name"}, "entry.state": "running"}},
+        {"call": "destroy", "on": "a"},
+        {"call": "machines.list", "args": {"id": {"$var": "a.id"}}, "expect": {"total": 2, "ordered": true, "entry.state": "destroyed"}},
+        {"call": "machines.list", "args": {"id": {"$var": "b.id"}}, "expect": {"entry.state": "running"}},
+        {"call": "destroy", "on": "b"}
+      ]
+    },
+    {
+      "id": "machines.boot-runs-no-workload",
+      "title": "Booting an image machine does not run its entrypoint or default command",
+      "verifies": {"capability": "machine-workloads", "requirement": "Explicit workload execution", "scenario": "Boot without a workload"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "boot-only:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "run", "on": "m", "args": {"command": ["/workload", "check-no-entrypoint"]}, "expect": {"exitCode": 0}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "machines.configured-image-runs-with-its-defaults",
+      "title": "A configured image boots as an image machine with the image's directory, user and environment",
+      "verifies": {"capability": "machine-workloads", "requirement": "Configured OCI image compatibility", "scenario": "Configured image import"},
+      "requires": ["machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"configuredImage": "fixture", "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running", "imageDigest": {"$matches": "^sha256:[0-9a-f]{64}$"}}},
+        {"call": "run", "on": "m", "args": {"command": ["/workload", "context"]}, "expect": {"exitCode": 0, "stdout": {"$text": "cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=\n"}, "stderr": {"$text": ""}}},
+        {"call": "run", "on": "m", "args": {"command": ["/workload", "context"], "options": {"env": {"EXTRA": "yes"}}}, "expect": {"exitCode": 0, "stdout": {"$text": "cwd=/ uid=0 gid=0 FIXTURE=oci EXTRA=yes\n"}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "machines.workload-start-replays-and-conflicts",
+      "title": "A replayed start returns the same workload; other input or another request cannot start a second one",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host-owned primary workload", "scenario": "Concurrent or replayed start"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "replay:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"requestId": "not-a-uuid", "command": ["/workload", "serve-http"]}, "error": {"reason": "invalid_argument"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"requestId": "6f9619ff-8b86-4d11-b42d-00c04fc964ff", "command": ["/workload", "serve-http"]}},
+        {"call": "machines.workload", "on": "m", "retry": {"withinMs": 15000}, "expect": {"state": "WORKLOAD_STATE_RUNNING"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"requestId": "6f9619ff-8b86-4d11-b42d-00c04fc964ff", "command": ["/workload", "serve-http"]}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"requestId": "6f9619ff-8b86-4d11-b42d-00c04fc964ff", "command": ["/workload", "context"]}, "error": {"reason": "already_exists"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"requestId": "0b3f2c1e-5d6a-4c7b-9e8f-1a2b3c4d5e6f", "command": ["/workload", "serve-http"]}, "error": {"reason": "already_exists"}},
+        {"call": "machines.workload", "on": "m", "expect": {"state": "WORKLOAD_STATE_RUNNING"}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "machines.lease-begins-when-running",
+      "title": "A lease machine reports its remaining time as soon as it runs",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Lease begins when running"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.renewLease", "on": "m", "expect": {"leaseRemainingMs": {"$gt": 0}}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "machines.lease-renewed-after-handle-abandoned",
+      "title": "A lease and workload stay available after the creator abandons the handle and renews by id",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Renew a lease from another client"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "lease:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"command": ["/workload", "serve-http"]}},
+        {"call": "machines.workload", "on": "m", "retry": {"withinMs": 15000}, "expect": {"state": "WORKLOAD_STATE_RUNNING"}},
+        {"call": "abandon", "on": "m"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "expect": {"leaseRemainingMs": {"$gt": 0}}},
+        {"call": "machines.workload", "on": "m", "expect": {"state": "WORKLOAD_STATE_RUNNING"}},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
+      "id": "machines.lease-outlives-its-creator-client",
+      "title": "A lease machine and its workload outlive the creator's disconnect; a second client discovers, renews and releases them, and the host reclaims the machine",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Renew a lease from another client"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "lease-client:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.startWorkload", "on": "m", "args": {"command": ["/workload", "serve-http"]}},
+        {"call": "machines.workload", "on": "m", "retry": {"withinMs": 15000}, "expect": {"state": "WORKLOAD_STATE_RUNNING"}, "note": "the workload runs before its creator goes"},
+        {"call": "abandon", "on": "m", "note": "the creator drops its handle (closing a client would destroy a handle it still holds) ..."},
+        {"call": "client.close", "note": "... then disconnects for real: the connection ends and the host keeps running"},
+        {"call": "client.connect", "note": "a second, independent client of the same host socket; the next steps use it"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"id": {"$var": "m.id"}, "state": "running"}},
+        {"call": "machines.list", "args": {"id": {"$var": "m.id"}}, "expect": {"total": 1, "entry.state": "running"}},
+        {"call": "machines.workload", "on": "o", "expect": {"state": "WORKLOAD_STATE_RUNNING"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "expect": {"leaseRemainingMs": {"$gt": 0}}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}, "note": "the release, by id"},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}},
+        {"call": "machines.list", "args": {"id": {"$var": "m.id"}}, "expect": {"entry.state": "destroyed"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "again", "expect": {"state": "running"}, "note": "max_machines is 1: the reclaimed machine's slot is free again"},
+        {"call": "destroy", "on": "again"}
+      ]
+    },
+    {
+      "id": "machines.lease-release-ends-renewal",
+      "title": "A released lease cannot be renewed and an unknown machine is not found",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Renewal after expiry"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m"},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "machines.renewLease", "args": {"id": "no-such-machine"}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "machines.lease-expires-and-cannot-be-renewed",
+      "title": "An unrenewed lease is reclaimed by the host and a late renewal does not revive it",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Lease expires or is released"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "negotiate", "capture": "host"},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "machines.stream-machine-has-no-lease",
+      "title": "A machine created without an ownership mode keeps the owner stream and has no lease to renew",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Ownership modes do not mix"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "inspect", "on": "m", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m"}
       ]
     }
   ]

@@ -8,9 +8,12 @@ import "nestlet/machines/v1/exec.proto";
 import "nestlet/machines/v1/files.proto";
 import "nestlet/machines/v1/image.proto";
 import "nestlet/machines/v1/machine.proto";
+import "nestlet/machines/v1/machine_list.proto";
+import "nestlet/machines/v1/process.proto";
 import "nestlet/machines/v1/snapshot.proto";
 import "nestlet/machines/v1/system_disk.proto";
 import "nestlet/machines/v1/volume.proto";
+import "nestlet/machines/v1/workload.proto";
 
 // Host-side machines booted from system disks. Separate from the v1 workspace lease service,
 // which stays unchanged. A host that does not serve this service answers UNIMPLEMENTED.

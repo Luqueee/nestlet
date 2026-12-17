@@ -293,14 +293,12 @@ var File_nestlet_machines_v1_capabilities_proto protoreflect.FileDescriptor
 const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\n" +
 	"&nestlet/machines/v1/capabilities.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x1e\n" +
-	"\x1cNegotiateCapabilitiesRequest\"\xa7\x06\n" +
 	"\x1dNegotiateCapabilitiesResponse\x12!\n" +
 	"\fsystem_disks\x18\x01 \x01(\bR\vsystemDisks\x12%\n" +
 	"\x0ebridge_network\x18\x02 \x01(\bR\rbridgeNetwork\x12\x18\n" +
 	"\abridges\x18\x03 \x03(\tR\abridges\x12-\n" +
 	"\x0edefault_bridge\x18\x14 \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\rdefaultBridge\x12\x1f\n" +
 	"\vnat_network\x18\x15 \x01(\bR\n" +
-	"natNetwork\x12*\n" +
 	"\x11live_disk_capture\x18\x04 \x01(\bR\x0fliveDiskCapture\x12+\n" +
 	"\x11memory_checkpoint\x18\x05 \x01(\bR\x10memoryCheckpoint\x12\x18\n" +
 	"\avolumes\x18\x06 \x01(\bR\avolumes\x12(\n" +

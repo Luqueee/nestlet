@@ -414,7 +414,6 @@ type NatNetwork struct {
 
 func (x *NatNetwork) Reset() {
 	*x = NatNetwork{}
-	mi := &file_nestlet_machines_v1_network_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -426,7 +425,6 @@ func (x *NatNetwork) String() string {
 func (*NatNetwork) ProtoMessage() {}
 
 func (x *NatNetwork) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_network_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -439,7 +437,6 @@ func (x *NatNetwork) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NatNetwork.ProtoReflect.Descriptor instead.
 func (*NatNetwork) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_network_proto_rawDescGZIP(), []int{4}
 }
 
 var File_nestlet_machines_v1_network_proto protoreflect.FileDescriptor
@@ -486,7 +483,6 @@ const file_nestlet_machines_v1_network_proto_rawDesc = "" +
 	"\aaddress\x18\x01 \x01(\tB\x18\xa2\xb5\x18\x14*\x12 \x01:\x0eipv4_cidr_hostR\aaddress\x12:\n" +
 	"\agateway\x18\x02 \x01(\tB \xa2\xb5\x18\x1c*\x1a \x01:\x04ipv4B\aaddressJ\aaddressR\agateway\x12\"\n" +
 	"\x03dns\x18\x03 \x03(\tB\x10\xa2\xb5\x18\f*\n" +
-	"\x10\x03:\x04ipv4P\x01R\x03dns\"I\n" +
 	"\n" +
 	"NatNetwork:;\xba\xb5\x187\n" +
 	"\aNetwork\x12\x03nat\x1a\x03nat\"\anetwork*\vNetworkPlan2\fNetworkInputb\x06proto3"
@@ -504,19 +500,15 @@ func file_nestlet_machines_v1_network_proto_rawDescGZIP() []byte {
 }
 
 var file_nestlet_machines_v1_network_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_nestlet_machines_v1_network_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_nestlet_machines_v1_network_proto_goTypes = []any{
 	(NetworkStatus_State)(0),      // 0: nestlet.machines.v1.NetworkStatus.State
 	(*NetworkStatus)(nil),         // 1: nestlet.machines.v1.NetworkStatus
 	(*BridgeNetwork)(nil),         // 2: nestlet.machines.v1.BridgeNetwork
 	(*DhcpAddressing)(nil),        // 3: nestlet.machines.v1.DhcpAddressing
 	(*StaticIpv4)(nil),            // 4: nestlet.machines.v1.StaticIpv4
-	(*NatNetwork)(nil),            // 5: nestlet.machines.v1.NatNetwork
-	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_nestlet_machines_v1_network_proto_depIdxs = []int32{
 	0, // 0: nestlet.machines.v1.NetworkStatus.state:type_name -> nestlet.machines.v1.NetworkStatus.State
-	6, // 1: nestlet.machines.v1.NetworkStatus.observe_time:type_name -> google.protobuf.Timestamp
 	3, // 2: nestlet.machines.v1.BridgeNetwork.dhcp:type_name -> nestlet.machines.v1.DhcpAddressing
 	4, // 3: nestlet.machines.v1.BridgeNetwork.static_ipv4:type_name -> nestlet.machines.v1.StaticIpv4
 	4, // [4:4] is the sub-list for method output_type
@@ -541,7 +533,6 @@ func file_nestlet_machines_v1_network_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_network_proto_rawDesc), len(file_nestlet_machines_v1_network_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

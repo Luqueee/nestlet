@@ -192,3 +192,80 @@ fn a_crashed_owner_does_not_keep_the_volume_locked() {
         .lease("data", "")
         .expect("the lock outlived its owner");
 }
+
+#[test]
+fn opening_a_store_while_another_host_creates_leaves_its_unfinished_files_alone() {
+    let dir = Dir::new("shared-open");
+    let creating = store(&dir, 256 * MIB);
+    creating.create("data", 16 * MIB).unwrap();
+    // A creation in progress holds the lock and has a temporary file.
+    let _guard = creating.guard().unwrap();
+    fs::write(creating.root.join(".create-live.img"), b"mkfs running").unwrap();
+    let other = store(&dir, 256 * MIB);
+    assert!(creating.root.join(".create-live.img").is_file());
+    assert_eq!(other.manifest("data").unwrap().bytes, 16 * MIB);
+    drop(_guard);
+    // A concurrent fork may briefly retain the lock after this thread drops it.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while creating.root.join(".create-live.img").exists() {
+        let _ = store(&dir, 256 * MIB);
+        assert!(
+            std::time::Instant::now() < deadline,
+            "stale creation was not swept"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn two_hosts_creating_the_same_volume_get_one_volume_and_one_refusal() {
+    let dir = Dir::new("shared-create");
+    let barrier = std::sync::Barrier::new(2);
+    let results: Vec<io::Result<VolumeManifest>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                scope.spawn(|| {
+                    let host = store(&dir, 256 * MIB);
+                    barrier.wait();
+                    host.create("data", 16 * MIB)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let created: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+    assert_eq!(created.len(), 1, "{results:?}");
+    assert!(
+        results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .all(|e| e.kind() == ErrorKind::AlreadyExists)
+    );
+    let host = store(&dir, 256 * MIB);
+    assert_eq!(host.manifest("data").unwrap(), *created[0]);
+    assert_eq!(fs::metadata(host.image("data")).unwrap().len(), 16 * MIB);
+    let leftovers = fs::read_dir(&host.root)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(".create-"))
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn a_volume_owned_through_one_store_cannot_be_leased_or_removed_through_another() {
+    let dir = Dir::new("shared-owner");
+    let (first, second) = (store(&dir, 256 * MIB), store(&dir, 256 * MIB));
+    let manifest = first.create("data", 16 * MIB).unwrap();
+    let lease = first.lease("data", &manifest.id).unwrap();
+    assert_eq!(kind(second.lease("data", "")), ErrorKind::ResourceBusy);
+    assert_eq!(kind(second.remove("data", "")), ErrorKind::ResourceBusy);
+    assert!(second.open_volume("data", "").unwrap().1);
+    drop(lease);
+    // Removed and created again through the other store: the old handle is stale.
+    second.remove("data", &manifest.id).unwrap();
+    let again = second.create("data", 16 * MIB).unwrap();
+    assert_ne!(again.id, manifest.id);
+    assert_eq!(kind(first.lease("data", &manifest.id)), ErrorKind::NotFound);
+    first.lease("data", &again.id).unwrap();
+}

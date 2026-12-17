@@ -45,6 +45,7 @@
 - included_paths:
     - nestlet/machines/v1/machine.proto
     - nestlet/machines/v1/network.proto
+    - nestlet/machines/v1/workload.proto
     - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0216::state-field-output-only
@@ -76,6 +77,7 @@
     - nestlet/machines/v1/image.proto
     - nestlet/machines/v1/machine.proto
     - nestlet/machines/v1/network.proto
+    - nestlet/machines/v1/process.proto
     - nestlet/machines/v1/snapshot.proto
     - nestlet/machines/v1/system_disk.proto
     - nestlet/machines/v1/volume.proto

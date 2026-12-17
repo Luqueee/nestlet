@@ -53,9 +53,26 @@ impl Drop for BuildDir {
     }
 }
 
-/// Removes what a host that died left behind.
-pub(crate) fn sweep(root: &Path) {
-    let _ = fs::remove_dir_all(root.join("work"));
+/// Exclusive use of the build cache, which one build VM at a time mounts writable. Hosts that
+/// share a store share the cache, so this is a lock on a file rather than a mutex; the kernel
+/// drops it with the process.
+#[derive(Debug)]
+pub(crate) struct CacheLock(#[allow(dead_code)] File);
+
+/// The cache's lock, or `None` while another build or host holds it.
+pub(crate) fn try_lock_cache(root: &Path) -> io::Result<Option<CacheLock>> {
+    fs::create_dir_all(root)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(root.join("cache.lock"))?;
+    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(CacheLock(file))),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -127,7 +144,8 @@ pub(crate) fn extract(image: &Path, name: &str, to: &Path) -> io::Result<()> {
     }
 }
 
-/// The persistent BuildKit cache, created on first use. Returns its path.
+/// The persistent BuildKit cache, created on first use. Returns its path. The caller holds
+/// the [`CacheLock`], so no other host creates it at the same time.
 pub(crate) fn cache_image(root: &Path, bytes: u64) -> io::Result<PathBuf> {
     let path = root.join("cache.img");
     if !path.exists() {

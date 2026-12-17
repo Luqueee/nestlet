@@ -186,12 +186,13 @@ pub(crate) fn pb_message(m: &MessageDescriptor) -> String {
     crate::core::model::ts_name(m)
 }
 
-const INITIALISMS: [(&str, &str); 7] = [
+const INITIALISMS: [(&str, &str); 8] = [
     ("Id", "ID"),
     ("Ip", "IP"),
     ("Dns", "DNS"),
     ("Dhcp", "DHCP"),
     ("Nat", "NAT"),
+    ("Tcp", "TCP"),
     ("Ipv4", "IPv4"),
     ("Url", "URL"),
 ];

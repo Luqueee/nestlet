@@ -227,7 +227,6 @@ func (c *machinesServiceClient) ExecMachineCommand(ctx context.Context, in *Exec
 
 func (c *machinesServiceClient) DownloadMachineFile(ctx context.Context, in *DownloadMachineFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[DownloadMachineFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[0], MachinesService_DownloadMachineFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +245,6 @@ type MachinesService_DownloadMachineFileClient = grpc.ServerStreamingClient[Down
 
 func (c *machinesServiceClient) UploadMachineFile(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[UploadMachineFileRequest, UploadMachineFileResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[1], MachinesService_UploadMachineFile_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -279,7 +277,6 @@ func (c *machinesServiceClient) SealMachine(ctx context.Context, in *SealMachine
 
 func (c *machinesServiceClient) OwnMachine(ctx context.Context, in *OwnMachineRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Machine], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[2], MachinesService_OwnMachine_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +395,6 @@ func (c *machinesServiceClient) DeleteVolume(ctx context.Context, in *DeleteVolu
 
 func (c *machinesServiceClient) LoadImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[LoadImageRequest, Image], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[3], MachinesService_LoadImage_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -411,7 +407,6 @@ type MachinesService_LoadImageClient = grpc.ClientStreamingClient[LoadImageReque
 
 func (c *machinesServiceClient) SaveImage(ctx context.Context, in *SaveImageRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SaveImageResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[4], MachinesService_SaveImage_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -490,7 +485,6 @@ func (c *machinesServiceClient) PruneImages(ctx context.Context, in *PruneImages
 
 func (c *machinesServiceClient) BuildImage(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[BuildImageRequest, BuildImageResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &MachinesService_ServiceDesc.Streams[5], MachinesService_BuildImage_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}

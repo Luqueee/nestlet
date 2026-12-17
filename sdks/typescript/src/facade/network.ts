@@ -35,3 +35,17 @@ export interface MachineNetwork {
   /** When the host last heard from the guest. */
   readonly observedAt: Date;
 }
+
+/**
+ * Where a forward is published: always the host's IPv4 loopback address. The endpoint is
+ * allocated before the machine starts and only reported once the VM has started with it; it
+ * says nothing about whether a service in the guest is ready.
+ */
+export interface MachineForward {
+  /** Host address the forward listens on: "127.0.0.1". */
+  readonly address: string;
+  /** Host port allocated for the forward. */
+  readonly port: number;
+  /** The guest port it reaches. */
+  readonly guestPort: number;
+}

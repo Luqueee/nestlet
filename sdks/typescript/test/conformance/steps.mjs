@@ -12,20 +12,14 @@ const failure = (where, text) => new Error(`${where}: ${text}`);
 const text = (error) => (error instanceof Error ? error.message : String(error));
 
 /**
- * A metadata key the SDK does not expose is returned as a note, never dropped silently.
- * @param {Record<string, unknown>} wanted @param {{ property?: string }} seen @param {Context} context @param {string} where
+ * @param {Record<string, unknown>} wanted @param {{ metadata?: Readonly<Record<string, string>> }} seen @param {Context} context @param {string} where
  * @returns {string[]} notes
  */
 function checkMetadata(wanted, seen, context, where) {
   const notes = [];
   for (const [key, value] of Object.entries(wanted)) {
-    const why =
-      key === 'property' && seen.property !== undefined
-        ? mismatch(seen.property, value, context)
-        : undefined;
+    const why = mismatch(seen.metadata?.[key], value, context);
     if (why) throw failure(where, `metadata ${key}: ${why}`);
-    if (key !== 'property' || seen.property === undefined)
-      notes.push(`${where}: metadata ${key} is not observable through the SDK`);
   }
   return notes;
 }
@@ -108,9 +102,71 @@ async function attempt(step, context, table, where) {
  * @returns {Promise<string[]>} the notes of the run
  */
 export async function runSteps(scenario, client, context) {
-  const table = operations(client);
+  let table = operations(client);
+  let current = client;
   const notes = [];
-  for (const [index, step] of scenario.steps.entries())
-    notes.push(...(await attempt(step, context, table, `step ${index + 1} (${step.call})`)));
+  /** @type {Map<string, { ended: Promise<string[]>, awaited: boolean }>} */
+  const background = new Map();
+  /** @param {any} step @param {string} where @returns {Promise<string[]>} */
+  const perform = async (step, where) => {
+    if (step.await !== undefined) {
+      const pending = background.get(step.await);
+      if (!pending) throw failure(where, `nothing is in background as ${step.await}`);
+      pending.awaited = true;
+      return pending.ended;
+    }
+    if (step.call === 'client.close') {
+      // A real disconnect of the connection, not the abandon of a handle: the host keeps what leases hold.
+      await current.close();
+      return [];
+    }
+    if (step.call === 'client.connect') {
+      current = context.connect();
+      table = operations(current);
+      return [];
+    }
+    if (!step.background) return attempt(step, context, table, where);
+    const ended = launch(step, context, table, where);
+    background.set(step.background.name, { ended, awaited: false });
+    return [];
+  };
+  try {
+    for (const [index, step] of scenario.steps.entries())
+      notes.push(
+        ...(await perform(step, `step ${index + 1} (${step.call ?? `await ${step.await}`})`)),
+      );
+  } catch (error) {
+    const running = [...background].filter(([, { awaited }]) => !awaited).map(([name]) => name);
+    if (running.length > 0 && error instanceof Error)
+      error.message += ` (still in background: ${running.join(', ')}; the host's teardown ends them)`;
+    throw error;
+  }
+  const never = [...background].filter(([, { awaited }]) => !awaited).map(([name]) => name);
+  if (never.length > 0) throw new Error(`background ${never.join(', ')} was never awaited`);
   return [...new Set(notes)];
+}
+
+/**
+ * Starts a step without waiting for it. It must end within its `withinMs`; the TypeScript SDK has
+ * no way to cancel a call, so one that overruns fails the scenario and is left to the host's
+ * teardown. Its outcome, failures included, is reported where it is awaited.
+ * @param {any} step @param {Context} context @param {Record<string, (args: any, handle?: any) => unknown>} table @param {string} where @returns {Promise<string[]>}
+ */
+function launch(step, context, table, where) {
+  const { name, withinMs } = step.background;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const overrun = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(failure(where, `background ${name} did not end within ${withinMs} ms`)),
+      withinMs,
+    );
+    timer.unref();
+  });
+  const ended = Promise.race([
+    runStep(step, context, table, where).finally(() => clearTimeout(timer)),
+    overrun,
+  ]);
+  ended.catch(() => {}); // reported by the await
+  return ended;
 }

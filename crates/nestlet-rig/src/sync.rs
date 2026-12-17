@@ -15,6 +15,8 @@ pub struct Sources {
 }
 
 fn run(what: &str, command: &mut Command) -> Result<(), String> {
+    // rsync reads the run's private binaries: it holds them even if this process is killed.
+    crate::rundir::keep_alive_all(command);
     match command.status() {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => Err(format!("{what} failed ({status})")),
@@ -72,8 +74,72 @@ pub fn lab_variables(env_file: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(found)
 }
 
-pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> Result<(), String> {
+/// Held while this process changes the node's shared `bin/` and `api/conformance/`. Concurrent runs
+/// of this coordinator machine take turns: `rsync --delete` of one would otherwise remove the
+/// temporary files of another's copy. Runs from other machines are not covered.
+fn node_lock(node: &Node) -> Result<crate::rundir::Lock, String> {
+    let state =
+        crate::config::state_dir(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
+    let name: String = node
+        .name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    crate::rundir::Lock::acquire(&state.join(format!("locks/sync-{name}.lock")))
+        .map_err(|e| format!("locking the sync of {}: {e}", node.name))
+}
+
+/// Install coordinator-built guest programs without running a compiler on the node.
+pub(crate) fn guest_binaries(
+    node: &Node,
+    binaries: &crate::guest_build::GuestBinaries,
+) -> Result<(), String> {
     let destination = node.ssh.as_deref().ok_or("sync is for SSH nodes")?;
+    let _lock = node_lock(node)?;
+    for (source, name) in [
+        (binaries.agent.as_path(), "nestlet-agent"),
+        (binaries.oci_prepare.as_path(), "nestlet-oci-prepare"),
+        (binaries.workload.as_path(), "nestlet-conformance-workload"),
+        (
+            binaries.fixture_script.as_path(),
+            "nestlet-oci-fixture-build",
+        ),
+    ] {
+        rsync(
+            destination,
+            &[source],
+            &format!("{}/bin/{name}", node.workdir),
+        )?;
+    }
+    Ok(())
+}
+
+pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> Result<(), String> {
+    run_node_in(node, sources, lab_env_file, "lab")
+}
+
+pub(crate) fn run_prepared(
+    node: &Node,
+    sources: &Sources,
+    lab_env_file: &Path,
+    identity: &str,
+) -> Result<(), String> {
+    run_node_in(
+        node,
+        sources,
+        Some(lab_env_file),
+        &format!("rig-prepared-v2/entries/{identity}"),
+    )
+}
+
+fn run_node_in(
+    node: &Node,
+    sources: &Sources,
+    lab_env_file: Option<&Path>,
+    lab_dir: &str,
+) -> Result<(), String> {
+    let destination = node.ssh.as_deref().ok_or("sync is for SSH nodes")?;
+    let _lock = node_lock(node)?;
     let workdir = &node.workdir;
     ssh(
         destination,
@@ -107,6 +173,10 @@ pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> 
     let Some(env_file) = lab_env_file else {
         return Ok(());
     };
+    ssh(
+        destination,
+        &format!("mkdir -p {}", quote(&format!("{workdir}/{lab_dir}"))),
+    )?;
     let variables = lab_variables(env_file)?;
     let disk_ids: Vec<&str> = variables
         .iter()
@@ -124,7 +194,7 @@ pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> 
                 .file_name()
                 .and_then(|b| b.to_str())
                 .ok_or_else(|| format!("{name}: {value} has no file name"))?;
-            let to = format!("{workdir}/lab/{}/{base}", name.to_ascii_lowercase());
+            let to = format!("{workdir}/{lab_dir}/{}/{base}", name.to_ascii_lowercase());
             if name == "NESTLET_SYSTEM_DISK_STORE" {
                 // Only the disks the tests name; the rest of a store is other runs' leftovers.
                 let mut files = Vec::new();
@@ -177,6 +247,65 @@ pub fn run_node(node: &Node, sources: &Sources, lab_env_file: Option<&Path>) -> 
         .map_err(|e| e.to_string())?;
     if !child.wait().map_err(|e| e.to_string())?.success() {
         return Err("writing the environment file failed".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn prune(node: &Node) -> Result<(), String> {
+    let destination = node.ssh.as_deref().ok_or("cleanup requires SSH")?;
+    ssh(
+        destination,
+        &format!(
+            "{} cache-prune {}",
+            quote(&format!("{}/bin/nestlet-rig", node.workdir)),
+            quote(&node.workdir)
+        ),
+    )
+}
+
+/// Refuse a synced lab unless the remote derived disks and initramfs match the local copies.
+pub(crate) fn verify_lab(node: &Node, env_file: &Path) -> Result<(), String> {
+    let vars: std::collections::BTreeMap<_, _> = lab_variables(env_file)?.into_iter().collect();
+    let get = |name| {
+        vars.get(name)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("{name} is missing"))
+    };
+    let store = Path::new(get("NESTLET_SYSTEM_DISK_STORE")?);
+    let mut paths = vec![PathBuf::from(get("NESTLET_INITRAMFS")?)];
+    for key in ["NESTLET_SYSTEM_DISK_ID", "NESTLET_BUILD_DISK_ID"] {
+        let id = get(key)?;
+        for ext in ["qcow2", "json"] {
+            paths.push(store.join("disks").join(format!("{id}.{ext}")));
+        }
+    }
+    let expected: Vec<String> = paths
+        .iter()
+        .map(|p| crate::digest::file(p).map_err(|e| format!("{}: {e}", p.display())))
+        .collect::<Result<_, _>>()?;
+    let destination = node.ssh.as_deref().ok_or("verification requires SSH")?;
+    let script = format!(
+        "set -eu; . {}; sha256sum -- \"$NESTLET_INITRAMFS\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_SYSTEM_DISK_ID.qcow2\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_SYSTEM_DISK_ID.json\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_BUILD_DISK_ID.qcow2\" \"$NESTLET_SYSTEM_DISK_STORE/disks/$NESTLET_BUILD_DISK_ID.json\"",
+        quote(&node.env_file)
+    );
+    let output = Command::new("ssh")
+        .args(["-o", "BatchMode=yes", "--", destination, &script])
+        .output()
+        .map_err(|e| format!("ssh: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "verifying synced lab on {}: {}",
+            node.name,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let got: Vec<&str> = std::str::from_utf8(&output.stdout)
+        .map_err(|e| e.to_string())?
+        .lines()
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    if got.iter().copied().ne(expected.iter().map(String::as_str)) {
+        return Err(format!("synced guest fixtures differ on {}", node.name));
     }
     Ok(())
 }

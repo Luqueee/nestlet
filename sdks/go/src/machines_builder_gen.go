@@ -20,6 +20,7 @@ type MachineBuilder struct {
 	mounts           []mountSpec
 	image            ImageRef
 	networkTimeoutMs uint32
+	forward          uint32
 	err              error
 }
 
@@ -115,6 +116,11 @@ func (b *MachineBuilder) NetworkTimeoutMs(networkTimeoutMs uint32) *MachineBuild
 	return b
 }
 
+func (b *MachineBuilder) Forward(forward uint32) *MachineBuilder {
+	b.forward = forward
+	return b
+}
+
 // SystemDiskRef names a system disk: a *SystemDisk, or a DiskID.
 type SystemDiskRef interface {
 	systemDiskID() string
@@ -156,7 +162,7 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		return nil, &ConfigError{Field: "image", Problem: "cannot be combined with system"}
 	}
 	if b.image != nil {
-		if b.network != nil {
+		if b.network != nil && b.network.Mode != "nat" {
 			return nil, &ConfigError{Field: "network", Problem: "is unsupported for image machines"}
 		}
 		if len(b.mounts) > 0 {
@@ -187,6 +193,7 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		Nat:              nat,
 		Mounts:           mounts,
 		NetworkTimeoutMs: b.networkTimeoutMs,
+		GuestTcpPort:     b.forward,
 	}
 	capabilities, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, "")
 	if err != nil {

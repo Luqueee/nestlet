@@ -3,6 +3,7 @@
 
 use crate::config::Runner;
 use crate::protocol::{self, Command, Event, PROTOCOL};
+use crate::rundir::RunDir;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
@@ -29,7 +30,7 @@ pub struct AgentConfig {
     pub host_binary: Option<PathBuf>,
     /// Run each unit through `nestlet-rig sandbox`.
     pub sandbox: bool,
-    /// Where reports and logs of running units go.
+    /// Where each agent makes its own directory for the reports and logs of its units.
     pub scratch: PathBuf,
     /// Digests of the binaries this node runs, announced in `hello`.
     pub binaries: BTreeMap<String, String>,
@@ -62,7 +63,10 @@ pub fn serve(
             binaries: config.binaries.clone(),
         },
     )?;
-    std::fs::create_dir_all(&config.scratch)?;
+    // Private to this agent: another run on this node also numbers its units u1, u2, ... and would
+    // otherwise write the same reports and logs. Removed when the agent ends; one that was
+    // killed leaves a directory the next agent sweeps.
+    let scratch = RunDir::create(&config.scratch, "agent")?;
     let flags: Flags = Flags::default();
     let mut workers = Vec::new();
     let result = (|| {
@@ -97,8 +101,8 @@ pub fn serve(
                         ));
                     }
                     let (output, flags, config_scratch) =
-                        (output.clone(), flags.clone(), config.scratch.clone());
-                    let spec = Spec::new(config, sdk, &scenario, &unit)?;
+                        (output.clone(), flags.clone(), scratch.path().to_owned());
+                    let spec = Spec::new(config, scratch.path(), sdk, &scenario, &unit)?;
                     workers.push(thread::spawn(move || {
                         let _ = work(&output, &unit, &scenario, spec, timeout_ms, &cancelled);
                         flags.lock().expect("flags").remove(&unit);
@@ -133,7 +137,13 @@ struct Spec {
 }
 
 impl Spec {
-    fn new(config: &AgentConfig, sdk: Runner, scenario: &str, unit: &str) -> io::Result<Self> {
+    fn new(
+        config: &AgentConfig,
+        scratch: &std::path::Path,
+        sdk: Runner,
+        scenario: &str,
+        unit: &str,
+    ) -> io::Result<Self> {
         // The unit becomes part of file names.
         if unit.is_empty()
             || !unit
@@ -152,8 +162,8 @@ impl Spec {
                 format!("this node has no {sdk:?} runner"),
             )
         })?;
-        let report = config.scratch.join(format!("{unit}.json"));
-        let log = config.scratch.join(format!("{unit}.log"));
+        let report = scratch.join(format!("{unit}.json"));
+        let log = scratch.join(format!("{unit}.log"));
         let mut argv: Vec<OsString> = Vec::new();
         if config.sandbox {
             argv.extend([
@@ -189,6 +199,16 @@ impl Spec {
         if let Some(cwd) = &runner.cwd {
             command.current_dir(cwd);
         }
+        // The runner works inside private directories: it holds them even if this process is killed.
+        let used: Vec<&std::path::Path> = [
+            Some(scratch),
+            runner.cwd.as_deref(),
+            Some(runner.program.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        crate::rundir::keep_alive(&mut command, &used);
         Ok(Self {
             command,
             report,

@@ -56,7 +56,12 @@ export type MachineFailureKind =
   | 'internal';
 
 /** What the host's reason adds to the plain gRPC class of a failure. */
-type Refinement = { readonly kind: MachineFailureKind; readonly property?: string };
+type Refinement = {
+  readonly kind?: MachineFailureKind;
+  readonly property?: string;
+  readonly reason?: string;
+  readonly metadata?: Readonly<Record<string, string>>;
+};
 
 // What a failure without a known reason is: the plain gRPC class, as an old host reports it.
 const kinds = new Map<number, MachineFailureKind>([
@@ -76,11 +81,14 @@ const kinds = new Map<number, MachineFailureKind>([
  * For `network-timeout`, `detail` is the guest's reason, such as
  * `duplicate address`, bounded and with control characters replaced.
  * `property` names the host property that changed when `kind` is `incompatible-snapshot`.
+ * `reason` and `metadata` carry the host's structured ErrorInfo; metadata can include caller input.
  */
 export class MachineError extends Error {
   readonly kind: MachineFailureKind;
   readonly property?: string;
   readonly detail?: string;
+  readonly reason: string | undefined;
+  readonly metadata: Readonly<Record<string, string>>;
   constructor(
     readonly operation: string,
     readonly code: number,
@@ -90,6 +98,8 @@ export class MachineError extends Error {
     const kind = refined?.kind ?? kinds.get(code) ?? 'internal';
     super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
     this.kind = kind;
+    this.reason = refined?.reason;
+    this.metadata = refined?.metadata ?? {};
     if (refined?.property !== undefined) this.property = refined.property;
     if (detail !== undefined) this.detail = detail;
   }
@@ -133,7 +143,16 @@ export async function mapped<T>(operation: string, run: () => Promise<T>): Promi
         : refined?.kind === 'network-timeout'
           ? diagnostics(error.detail)
           : undefined;
-    throw new MachineError(operation, error.code, refined, detail);
+    throw new MachineError(
+      operation,
+      error.code,
+      {
+        ...refined,
+        ...(error.reason === undefined ? {} : { reason: error.reason }),
+        metadata: error.metadata,
+      },
+      detail,
+    );
   }
 }
 

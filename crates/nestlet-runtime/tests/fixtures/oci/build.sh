@@ -7,7 +7,8 @@ if [ "$#" -ne 1 ]; then
 fi
 # The image targets the guest architecture. amd64 is built natively and needs an x86-64 Linux
 # host; arm64 is cross-built on a Linux host with an aarch64 compiler (`aarch64-linux-gnu-gcc`
-# unless NESTLET_OCI_CC names another).
+# unless NESTLET_OCI_CC names another). NESTLET_OCI_WORKLOAD names an already built static workload
+# to use instead of compiling workload.c; no compiler is needed then.
 arch=${NESTLET_OCI_ARCH:-amd64}
 case $arch in
     amd64)
@@ -17,13 +18,22 @@ case $arch in
     *) echo "NESTLET_OCI_ARCH must be amd64 or arm64, not $arch" >&2; exit 2 ;;
 esac
 [ "$(uname -s)" = Linux ] || { echo 'Linux host required' >&2; exit 1; }
-command -v "$cc" >/dev/null || { echo "$cc is required" >&2; exit 1; }
+workload=${NESTLET_OCI_WORKLOAD:-}
+if [ -n "$workload" ]; then
+    [ -f "$workload" ] && [ -x "$workload" ] || { echo "NESTLET_OCI_WORKLOAD $workload is not an executable file" >&2; exit 1; }
+else
+    command -v "$cc" >/dev/null || { echo "$cc is required" >&2; exit 1; }
+fi
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 out=$(realpath -m -- "$1")
 mkdir -- "$out"
 export LC_ALL=C TZ=UTC
 mkdir -p "$out/layout/blobs/sha256" "$out/staging/lower" "$out/staging/upper"
-"$cc" -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/workload.c" -o "$out/staging/lower/workload"
+if [ -n "$workload" ]; then
+    install -m 755 -- "$workload" "$out/staging/lower/workload"
+else
+    "$cc" -static -Os -Wall -Wextra -Werror -Wl,--build-id=none "$here/workload.c" -o "$out/staging/lower/workload"
+fi
 printf 'preserved lower file\n' > "$out/staging/lower/preserved.txt"
 printf 'removed by upper layer\n' > "$out/staging/lower/removed.txt"
 : > "$out/staging/upper/.wh.removed.txt"
@@ -61,12 +71,17 @@ jq -cn --arg arch "$arch" --arg manifest "$manifest" --argjson size "$manifest_s
 printf '%s\n' '{"imageLayoutVersion":"1.0.0"}' > "$out/layout/oci-layout"
 {
     echo "image architecture: $arch"
-    "$cc" --version | head -n 1
-    ld --version | head -n 1
+    if [ -n "$workload" ]; then echo "workload: prebuilt $workload"; else "$cc" --version | head -n 1; fi
+    if [ -z "$workload" ]; then ld --version | head -n 1; fi
     tar --version | head -n 1
     jq --version
     sha256sum --version | head -n 1
-    sha256sum "$here/workload.c" "$here/build.sh" "$out/staging/lower/workload"
+    if [ -n "$workload" ]; then
+        # Only the script itself and the supplied binary exist beside a synced copy of this recipe.
+        sha256sum "$0" "$out/staging/lower/workload"
+    else
+        sha256sum "$here/workload.c" "$here/build.sh" "$out/staging/lower/workload"
+    fi
 } > "$out/build-info.txt"
 (cd "$out/layout" && sha256sum oci-layout index.json blobs/sha256/* > ../SHA256SUMS)
 rm -rf -- "$out/staging"

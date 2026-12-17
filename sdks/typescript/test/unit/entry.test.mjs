@@ -3,10 +3,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { status } from '@grpc/grpc-js';
 import { Image, Machine, Network, Snapshot, SystemDisk, Volume } from '../../dist/entry.js';
 import { parseSize } from '../../dist/machine/size.js';
 import { MachineState } from '../../dist/generated/machines_pb.js';
-import { fakeHost, field, wire } from '../support/machines-host.mjs';
+import { fakeHost, Fail, field, kind, wire } from '../support/machines-host.mjs';
 import { archive, imageHost } from '../support/images-host.mjs';
 
 /**
@@ -43,8 +44,8 @@ async function withSocket(value, body) {
 /** @param {import('../../dist/entry.js').Machine} machine */
 const stopAfter = (machine) => machine.destroy();
 
-await test('the first operation fails without a usable NESTLET_SOCKET and creates nothing', async () => {
-  for (const value of [undefined, '', 'relative/host.sock', './host.sock']) {
+await test('an invalid explicit NESTLET_SOCKET is rejected', async () => {
+  for (const value of ['', 'relative/host.sock', './host.sock']) {
     await withSocket(value, async () => {
       assert.throws(() => Machine.builder(), field('NESTLET_SOCKET'));
       await assert.rejects(Machine.start('base'), field('NESTLET_SOCKET'));
@@ -81,8 +82,6 @@ await test('importing and building performs no request; start and builder are eq
     assert.ok(a && b);
     for (const request of [a, b]) {
       assert.equal(request.diskId, 'base');
-      assert.equal(request.cpus, 1);
-      assert.equal(request.memoryMib, 512);
       assert.equal(request.network, undefined);
       assert.equal(request.name, '');
       assert.deepEqual(request.mounts, []);
@@ -202,12 +201,37 @@ await test('wrong kinds are rejected before any request', async () => {
 await test('an invalid plan fails before any start request and names the field', async () => {
   await withHost({}, async (host) => {
     await assert.rejects(Machine.builder().start(), field('system'));
-    await assert.rejects(Machine.start('base', { cpus: 0 }), field('cpus'));
+    await assert.rejects(Machine.start('base', { cpus: -1 }), field('cpus'));
     await assert.rejects(Machine.start('base', { memory: '2XB' }), field('memory'));
     await assert.rejects(Machine.start('base', { memory: 0 }), field('memory'));
     await assert.rejects(Machine.start('base', { name: '' }), field('name'));
     assert.equal(host.requests.start.length, 0);
   });
+});
+
+await test('omitted machine resources stay absent and explicit zero is rejected by the host', async () => {
+  await withHost(
+    {
+      start: (r) => {
+        if (r.cpus === 0 || r.memoryMib === 0)
+          throw new Fail(status.INVALID_ARGUMENT, 'zero resources', 'invalid_argument');
+        return wire('m-1', MachineState.RUNNING, r.name);
+      },
+    },
+    async (host) => {
+      const machine = await Machine.start('base');
+      await assert.rejects(Machine.start('base', { cpus: 0 }), kind('invalid-argument'));
+      await assert.rejects(
+        Machine.builder().system('base').memoryMiB(0).start(),
+        kind('invalid-argument'),
+      );
+      assert.equal(host.requests.start[0]?.cpus, undefined);
+      assert.equal(host.requests.start[0]?.memoryMib, undefined);
+      assert.equal(host.requests.start[1]?.cpus, 0);
+      assert.equal(host.requests.start[2]?.memoryMib, 0);
+      await stopAfter(machine);
+    },
+  );
 });
 
 await test('sizes reach the host in bytes and whole MiB', async () => {

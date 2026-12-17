@@ -247,15 +247,16 @@ await test('networkTimeoutMs reaches the start wire and is bounded', async () =>
   try {
     const plan = () => host.client.machines.builder().system('base').network('dhcp');
     await plan().start();
+    await plan().networkTimeoutMs(0).start();
     await plan().networkTimeoutMs(45_000).start();
     await plan().networkTimeoutMs(600_000).start();
     assert.deepEqual(
       host.requests.start.map((r) => r.networkTimeoutMs),
-      [0, 45_000, 600_000],
+      [0, 0, 45_000, 600_000],
     );
-    for (const bad of [0, -1, 1.5, 600_001, Number.NaN])
+    for (const bad of [-1, 1.5, 600_001, Number.NaN])
       assert.throws(() => plan().networkTimeoutMs(bad), field('networkTimeoutMs'));
-    assert.equal(host.requests.start.length, 3);
+    assert.equal(host.requests.start.length, 4);
   } finally {
     await host.close();
   }

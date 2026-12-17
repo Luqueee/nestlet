@@ -291,7 +291,7 @@ fn prepare(
         "machine" => {
             out.params.push(format!("{p} MachineRef"));
             out.body += &format!(
-                "{p}ID, {p}State, err := machineTarget({field}, {p})\nif err != nil {{\n\t{}\n}}\n",
+                "{p}ID, err := machineTarget({field}, {p})\nif err != nil {{\n\t{}\n}}\n",
                 ret.fail("err")
             );
         }
@@ -475,6 +475,14 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             };
             Ret::List(cx.model_name(&item).unwrap_or_default())
         };
+    let list_expected = output
+        .get_field_by_name(&unwrap)
+        .and_then(|field| match field.kind() {
+            Kind::Message(item) => cx.model_options(&item),
+            _ => None,
+        })
+        .is_some_and(|model| !text(&model, "expect").is_empty());
+    let expected_arg = if list_expected { ", \"\"" } else { "" };
     let mut options = Vec::new();
     let mut params = vec!["ctx context.Context".to_owned()];
     let mut body = String::new();
@@ -529,19 +537,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             indent(&super::literal(&pairs), 1)
         )
     };
-    // The state of a machine given by handle.
-    for a in arguments.iter().filter(|a| a.kind == "machine") {
-        let p = param(a);
-        body += &format!(
-            "if {p}State != \"\" && {p}State != MachineStateRunning {{\n\t{}\n}}\n",
-            ret.fail(&format!(
-                "refuse({}, codes.FailedPrecondition, KindFailedPrecondition)",
-                quote(&name)
-            ))
-        );
-    }
     let requires = text(o, "requires");
-    let image = arguments.iter().find(|a| a.kind == "image");
     let permitted: Vec<(FieldDescriptor, String)> = request
         .fields()
         .filter_map(|f| {
@@ -549,7 +545,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             (!list.is_empty()).then_some((f, list))
         })
         .collect();
-    let needs_capabilities = image.is_some() || plan.is_some() || !permitted.is_empty();
+    let needs_capabilities = !permitted.is_empty();
     if !requires.is_empty() && !is_bound {
         let refusal = match text(o, "refusal").as_str() {
             "" => "\"\"".to_owned(),
@@ -576,20 +572,6 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             "{}: a capability check needs `requires`",
             method.full_name()
         ));
-    }
-    if plan.is_some() {
-        body += &format!(
-            "if err := requireNetwork({}, planValue, capabilities); err != nil {{\n\t{}\n}}\n",
-            quote(&name),
-            ret.fail("err")
-        );
-    }
-    if let Some(a) = image {
-        let p = param(a);
-        body += &format!(
-            "if {p}Host != \"\" && {p}Host != capabilities.HostID {{\n\t{}\n}}\n",
-            ret.fail("&ConfigError{Field: \"image\", Problem: \"was issued by another host\"}")
-        );
     }
     for (f, list) in &permitted {
         let from = text(&field_opts(cx, f), "from");
@@ -629,7 +611,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
         // Every page's own deadline; the walk ends on an empty token, and a token seen twice
         // would never end.
         body += &format!(
-            "items := make([]{n}, 0)\nseen := map[string]struct{{}}{{}}\nfor {{\n\tcallCtx, cancel := context.WithTimeout(ctx, {dl})\n\treply, err := c.wire.{rpc}(callCtx, req)\n\tcancel()\n\tif err := failure(ctx, {}, err); err != nil {{\n\t\t{}\n\t}}\n\tfor _, entry := range reply.Get{}() {{\n\t\tconverted, err := {}FromWire(entry)\n\t\tif err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n\t\titems = append(items, *converted)\n\t}}\n\treq.PageToken = reply.GetNextPageToken()\n\tif req.PageToken == \"\" {{\n\t\treturn items, nil\n\t}}\n\tif _, repeated := seen[req.PageToken]; repeated {{\n\t\treturn nil, invalidReply(\"page token\")\n\t}}\n\tseen[req.PageToken] = struct{{}}{{}}\n}}\n",
+            "items := make([]{n}, 0)\nseen := map[string]struct{{}}{{}}\nfor {{\n\tcallCtx, cancel := context.WithTimeout(ctx, {dl})\n\treply, err := c.wire.{rpc}(callCtx, req)\n\tcancel()\n\tif err := failure(ctx, {}, err); err != nil {{\n\t\t{}\n\t}}\n\tfor _, entry := range reply.Get{}() {{\n\t\tconverted, err := {}FromWire(entry{expected_arg})\n\t\tif err != nil {{\n\t\t\treturn nil, err\n\t\t}}\n\t\titems = append(items, *converted)\n\t}}\n\treq.PageToken = reply.GetNextPageToken()\n\tif req.PageToken == \"\" {{\n\t\treturn items, nil\n\t}}\n\tif _, repeated := seen[req.PageToken]; repeated {{\n\t\treturn nil, invalidReply(\"page token\")\n\t}}\n\tseen[req.PageToken] = struct{{}}{{}}\n}}\n",
             quote(&name),
             ret.fail("err"),
             pb_field(&unwrap),
@@ -675,7 +657,7 @@ fn unary(cx: &Context, method: &MethodDescriptor, o: &DynamicMessage) -> Result<
             }
         }
         Ret::List(n) => format!(
-            "items := make([]{n}, 0, len(reply.Get{}()))\nfor _, entry := range reply.Get{}() {{\n\tconverted, err := {}(entry)\n\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\titems = append(items, *converted)\n}}\nreturn items, nil\n",
+            "items := make([]{n}, 0, len(reply.Get{}()))\nfor _, entry := range reply.Get{}() {{\n\tconverted, err := {}(entry{expected_arg})\n\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\titems = append(items, *converted)\n}}\nreturn items, nil\n",
             pb_field(&unwrap),
             pb_field(&unwrap),
             item(n)

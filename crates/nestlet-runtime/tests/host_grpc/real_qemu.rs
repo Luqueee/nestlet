@@ -37,6 +37,8 @@ const POLL: Duration = Duration::from_millis(50);
 mod cli;
 #[path = "real_foreground.rs"]
 mod foreground;
+#[path = "real_parity.rs"]
+mod parity;
 
 fn run(command: &mut Command) {
     let output = command.output().expect("start fixture command");
@@ -86,6 +88,17 @@ fn launch(
     shell: Option<&Path>,
     guest_statistics: bool,
 ) -> Launcher {
+    launch_with(root, agent, shell, guest_statistics, false)
+}
+
+/// `machines` also serves the machines API over the same host, with the configured `fixture` image.
+fn launch_with(
+    root: &Path,
+    agent: Option<&Path>,
+    shell: Option<&Path>,
+    guest_statistics: bool,
+    machines: bool,
+) -> Launcher {
     let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend() else {
         panic!("this test drives QEMU only")
     };
@@ -112,6 +125,7 @@ fn launch(
     run(&mut image);
     let initramfs = root.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
+    fs::set_permissions(&initramfs, fs::Permissions::from_mode(0o600)).unwrap();
     fs::copy(helper, root.join("nestlet-oci-prepare")).unwrap();
     run(Command::new("bash").args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"]).current_dir(root));
     if let Some(agent) = agent {
@@ -163,6 +177,21 @@ exec mkfs.ext4 "$@"
             "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
             "cache_dir": cache, "mkfs_ext4": mkfs }
     });
+    if machines {
+        // Image machines boot like workspaces; the firmware files only have to exist.
+        let (store, code, vars) = (
+            root.join("store"),
+            root.join("code.fd"),
+            root.join("vars.fd"),
+        );
+        fs::create_dir(&store).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(&code, b"").unwrap();
+        fs::write(&vars, b"").unwrap();
+        settings["system"] = json!({
+            "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2
+        });
+    }
     if shell.is_some() {
         settings["default_image"] = json!("fixture");
         settings["default_shell"] = json!(["/bin/sh"]);
@@ -206,10 +235,18 @@ where
     I: prost::Message + Send + 'static,
     O: prost::Message + Default + Send + 'static,
 {
+    rpc_within(channel, path, message, Duration::from_secs(2)).await
+}
+
+async fn rpc_within<I, O>(channel: &Channel, path: &'static str, message: I, within: Duration) -> O
+where
+    I: prost::Message + Send + 'static,
+    O: prost::Message + Default + Send + 'static,
+{
     let mut client = Grpc::new(channel.clone());
     client.ready().await.unwrap();
     let mut request = Request::new(message);
-    request.set_timeout(Duration::from_secs(2));
+    request.set_timeout(within);
     client
         .unary(
             request,

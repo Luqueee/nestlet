@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // BuildOptions are the optional arguments of a build.

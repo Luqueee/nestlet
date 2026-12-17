@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 func collect(t *testing.T, root string) (paths []string, kinds map[string]wire.BuildEntryKind, data map[string]string, err error) {

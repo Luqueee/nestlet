@@ -5,6 +5,15 @@ import { owned } from './fork';
 import { openObserver } from './machine';
 import { buildOps } from './build/index';
 import { machineOperations, negotiator } from '../facade/machines_ops';
+import { randomUUID } from 'node:crypto';
+import { MachinesService, OwnershipMode } from '../generated/machines_pb';
+import { toMachineReply } from '../facade/machine_wire';
+import { attachment } from '../facade/network_plan_wire';
+import { networkPlan } from '../facade/network_planner';
+import { mapped, replayed } from './errors';
+import { workloadCalls } from './workload';
+import type { CreateMachineOptions } from '../model/workload';
+import type { Transport } from './transport';
 
 export {
   InvalidReferenceError,
@@ -15,6 +24,76 @@ export {
 export type { MachineFailureKind } from './errors';
 export { Network } from '../facade/network_planner';
 
+type Lifecycle = {
+  adopted(): void;
+  released(): Promise<void>;
+  snapshotCreated(id: string): void;
+  snapshotRemoved(id: string): void;
+  run<T>(operation: () => Promise<T>): Promise<T>;
+};
+
+function scopedOperations(
+  base: Omit<ReturnType<typeof machineOperations>, 'uploadBuild'>,
+  lifecycle?: Lifecycle,
+) {
+  const scoped = <T>(call: () => Promise<T>) => (lifecycle ? lifecycle.run(call) : call());
+  return {
+    ...base,
+    fork: (...args: Parameters<typeof base.fork>) => scoped(() => base.fork(...args)),
+    commitMachine: (...args: Parameters<typeof base.commitMachine>) =>
+      scoped(() => base.commitMachine(...args)),
+    snapshot: (...args: Parameters<typeof base.snapshot>) =>
+      scoped(async () => {
+        const snapshot = await base.snapshot(...args);
+        lifecycle?.snapshotCreated(snapshot.id);
+        return snapshot;
+      }),
+    async removeSnapshot(...args: Parameters<typeof base.removeSnapshot>) {
+      const snapshot = await base.removeSnapshot(...args);
+      lifecycle?.snapshotRemoved(snapshot.id);
+      return snapshot;
+    },
+  };
+}
+
+function primaryOperations(
+  transport: Transport,
+  owner: ReturnType<typeof owned>,
+  lifecycle?: Lifecycle,
+) {
+  return {
+    renewMachineLease: (id: string) => workloadCalls(transport, id).renewLease(),
+    deleteMachine: (id: string) =>
+      mapped('destroy', async () => {
+        await (
+          await transport.machines()
+        ).call(MachinesService.method.deleteMachine, { machineId: id }, transport.signal, 60_000);
+      }),
+    createMachine: (options: CreateMachineOptions) => {
+      const { network, lease, mounts, ...fields } = options;
+      const request = {
+        ...fields,
+        ...attachment(network === undefined ? undefined : networkPlan(network)),
+        ...(mounts ? { mounts: mounts.map((mount) => ({ ...mount })) } : {}),
+        ownershipMode: lease ? OwnershipMode.LEASE : OwnershipMode.STREAM,
+        requestId: options.requestId || randomUUID(),
+      };
+      const create = () =>
+        replayed('start', async () => {
+          const reply = await (
+            await transport.machines()
+          ).call(MachinesService.method.createMachine, request, transport.signal, 180_000);
+          return owner.adopt(
+            toMachineReply(reply),
+            undefined,
+            request.ownershipMode === OwnershipMode.LEASE,
+          );
+        });
+      return lifecycle ? lifecycle.run(create) : create();
+    },
+  };
+}
+
 /**
  * Machine operations over the client's shared host connection, which `host` opens on first use.
  * `close` destroys the machines still live; the host destroys any that remain with the session.
@@ -22,6 +101,7 @@ export { Network } from '../facade/network_planner';
 export function machineClient(
   host: () => Promise<HostConnection>,
   closing: AbortSignal,
+  lifecycle?: Lifecycle,
 ): { readonly client: MachineClient; close(): Promise<void> } {
   const machines = async () => (await host()).machines;
   const transport = { machines, signal: closing };
@@ -29,10 +109,11 @@ export function machineClient(
   const negotiate = negotiator(transport);
   // The upload is the build's own; the public client does not offer it.
   // eslint-disable-next-line typescript/unbound-method
-  const { uploadBuild, ...operations } = machineOperations(transport, negotiate, {
+  const { uploadBuild, ...baseOperations } = machineOperations(transport, negotiate, {
     adopt: (reply, report) => owner.adopt(reply, report),
   });
-  const owner = owned(transport, negotiate, live, operations);
+  const operations = scopedOperations(baseOperations, lifecycle);
+  const owner = owned(transport, negotiate, live, { operations, lifecycle });
   return {
     client: {
       negotiate,

@@ -17,6 +17,7 @@ export const fixturesDir = fileURLToPath(
  *   unique: Map<string, string>,
  *   scratch: string,
  *   fixtures: Record<string, string | undefined>,
+ *   connect: () => import('../../dist/index.js').NestletClient,
  * }} Context
  */
 
@@ -31,7 +32,7 @@ export function plain(value) {
   const record = /** @type {Record<string, unknown>} */ (value);
   const keys =
     typeof record.refresh === 'function'
-      ? ['id', 'name', 'state', 'mounts', 'ip', 'network', 'imageDigest', 'restored']
+      ? ['id', 'name', 'state', 'mounts', 'ip', 'network', 'forward', 'imageDigest', 'restored']
       : Object.keys(record);
   const entries = keys.map((key) => [key, record[key]]).filter(([, item]) => item !== undefined);
   return Object.fromEntries(entries.map(([key, item]) => [key, plain(item)]));
@@ -151,7 +152,10 @@ const operators = {
   $ne: (actual, arg) => !same(actual, arg),
   $gt: (actual, arg) => Number(actual) > arg,
   $length: (actual, arg) => actual?.length === arg,
-  $matches: (actual, arg) => typeof actual === 'string' && new RegExp(arg).test(actual),
+  $matches: (actual, arg) => {
+    const text = actual instanceof Uint8Array ? new TextDecoder().decode(actual) : actual;
+    return typeof text === 'string' && new RegExp(arg).test(text);
+  },
   $text: (actual, arg) =>
     (actual instanceof Uint8Array ? new TextDecoder().decode(actual) : actual) === arg,
   $exists: (actual, arg) => (actual !== undefined) === arg,

@@ -44,5 +44,6 @@ export function machinesApi(rpc: Rpc, streams: Streams): MachinesApi {
     call,
     upload: (m, requests, signal, timeout) => streams.upload(m, requests, signal, timeout),
     download: (m, request, signal, timeout) => streams.download(m, request, signal, timeout),
+    duplex: (m, signal) => streams.duplex(m, signal),
   };
 }

@@ -39,6 +39,13 @@ func TestPlainFollowsJSONShape(t *testing.T) {
 	}
 }
 
+func TestPlainNormalizesMapResults(t *testing.T) {
+	got := plain(map[string]any{"state": "exited", "exitCode": int32(0)}).(map[string]any)
+	if got["state"] != "exited" || got["exitCode"] != float64(0) {
+		t.Fatalf("%v", got)
+	}
+}
+
 func TestValueFormsAndMatchers(t *testing.T) {
 	cx := scopeWith(map[string]any{"host": &capture{Name: "h", Size: 70}})
 	one, _ := resolve(map[string]any{"$unique": "vol"}, cx)

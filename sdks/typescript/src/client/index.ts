@@ -92,7 +92,14 @@ async function acquireLease(
 }
 
 function hostOf(connect: HostConnector, state: State): Promise<HostConnection> {
-  return (state.host ??= connect(AbortSignal.timeout(cleanupMs)));
+  if (!state.host) {
+    const attempt = connect(AbortSignal.timeout(cleanupMs));
+    state.host = attempt;
+    void attempt.catch(() => {
+      if (state.host === attempt) state.host = undefined;
+    });
+  }
+  return state.host;
 }
 
 function acquire(
@@ -114,7 +121,16 @@ function acquire(
   return acquisition;
 }
 
-export function managedClient(connect: HostConnector): NestletClient {
+export function managedClient(
+  connect: HostConnector,
+  lifecycle?: {
+    adopted(): void;
+    released(): Promise<void>;
+    snapshotCreated(id: string): void;
+    snapshotRemoved(id: string): void;
+    run<T>(operation: () => Promise<T>): Promise<T>;
+  },
+): NestletClient {
   const closing = new AbortController();
   let closePromise: Promise<void> | undefined;
   const state: State = {
@@ -125,7 +141,7 @@ export function managedClient(connect: HostConnector): NestletClient {
     leases: new Set(),
     closeMachines: () => Promise.resolve(),
   };
-  const machines = machineClient(() => hostOf(connect, state), closing.signal);
+  const machines = machineClient(() => hostOf(connect, state), closing.signal, lifecycle);
   state.closeMachines = () => machines.close();
   return {
     machines: machines.client,

@@ -13,12 +13,20 @@ export {
 } from './machine/index';
 
 export type {
+  MachineForward,
   MachineNetwork,
   NetworkInput,
   NetworkPlan,
   NetworkState,
   StaticIpv4,
 } from './model/network';
+export type {
+  MachineProcess,
+  ProcessExit,
+  ProcessInput,
+  ProcessOptions,
+  TerminalSize,
+} from './model/process';
 export type {
   BuildCapabilities,
   BuildClient,
@@ -31,7 +39,6 @@ export type {
 } from './model/build';
 
 export type {
-  Image,
   ImageDetail,
   ImageLayer,
   ImageOptions,
@@ -49,6 +56,8 @@ export type {
   MachineFiles,
 } from './model/files';
 
+export type { CreateMachineOptions, WorkloadOptions, WorkloadStatus } from './model/workload';
+
 export type { ExecResult } from './facade/exec';
 export type { ExecOptions, RestartOptions } from './facade/machines';
 export type { BuildHostOptions, RegistryPolicy, SystemOptions } from './model/system';
@@ -58,7 +67,6 @@ export type {
   HostAssets,
   HostBackend,
   HostCapabilities,
-  Machine,
   ForkOptions,
   MachineMount,
   MachineObserver,
@@ -66,16 +74,16 @@ export type {
   NestletClientOptions,
   RestoreOptions,
   RestoreReport,
-  Snapshot,
   SnapshotOptions,
-  SystemDisk,
-  Volume,
   WorkspaceFailure,
   WorkspaceLease,
   WorkspaceOptions,
   WorkspaceState,
   WorkspaceStatus,
 } from './model/core';
+
+export { Image, Machine, Snapshot, SystemDisk, Volume } from './entry';
+export type { ImageReference, StartOptions } from './entry';
 
 /** Creates a lazy client. Connecting or launching a host starts only on acquire. */
 export function createNestletClient(options: NestletClientOptions): NestletClient {

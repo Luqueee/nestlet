@@ -539,7 +539,6 @@ fn op(
         }
     }
     let mut entries = Vec::new();
-    let mut plan_local = None;
     for f in request.fields() {
         let from = text(&field_opts(cx, &f), "from");
         if let (Some((stem, _, plan_type)), Some(member)) =
@@ -550,7 +549,6 @@ fn op(
                 "const planValue = options.{member} === undefined ? undefined : networkPlan(options.{member});"
             ));
             entries.push("...attachment(planValue)".to_owned());
-            plan_local = Some(());
             continue;
         }
         if !from.is_empty() {
@@ -563,20 +561,9 @@ fn op(
     }
     body.push(format!("const request = {{ {} }};", entries.join(", ")));
     let requires = text(o, "requires");
-    let image = arguments.iter().find(|a| a.kind == "image");
-    let needs_capabilities = image.is_some()
-        || plan_local.is_some()
-        || request
-            .fields()
-            .any(|f| !text(&field_opts(cx, &f), "permitted_by").is_empty());
-    let mut state = Vec::new();
-    for a in arguments.iter().filter(|a| a.kind == "machine") {
-        state.push(format!(
-            "if (typeof {0} !== 'string' && {0}.state !== 'running') throw new MachineError({name:?}, failedPrecondition);",
-            a.name
-        ));
-    }
-    body.extend(state);
+    let needs_capabilities = request
+        .fields()
+        .any(|f| !text(&field_opts(cx, &f), "permitted_by").is_empty());
     if !requires.is_empty() && bound.is_none() {
         let capability = camel(&requires);
         let refusal = text(o, "refusal");
@@ -597,18 +584,6 @@ fn op(
         return Err(format!(
             "{}: a capability check needs `requires`",
             method.full_name()
-        ));
-    }
-    if plan_local.is_some() {
-        body.push(format!(
-            "requireNetwork({name:?}, planValue, capabilities);"
-        ));
-    }
-    if let Some(a) = image {
-        uses.host_check = true;
-        body.push(format!(
-            "if ({0}Value.hostId !== '' && {0}Value.hostId !== capabilities.hostId) throw new MachineConfigError('image', 'was issued by another host');",
-            a.name
         ));
     }
     for f in request.fields() {
@@ -662,11 +637,11 @@ fn op(
         // Every page's own deadline; the walk ends on an empty token, and a token seen twice
         // would never end.
         format!(
-            "{{\n  const items: {item}[] = [];\n  const seen = new Set<string>();\n  for (let pageToken = ''; ; ) {{\n    const reply = {call};\n    items.push(...reply.{unwrap}.map(to{item}));\n    pageToken = reply.nextPageToken;\n    if (pageToken === '') return Object.freeze(items);\n    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');\n    seen.add(pageToken);\n  }}\n}}"
+            "{{\n  const items: {item}[] = [];\n  const seen = new Set<string>();\n  for (let pageToken = ''; ; ) {{\n    const reply = {call};\n    items.push(...reply.{unwrap}.map(value => to{item}(value)));\n    pageToken = reply.nextPageToken;\n    if (pageToken === '') return Object.freeze(items);\n    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');\n    seen.add(pageToken);\n  }}\n}}"
         )
     } else {
         let item = ret.trim_start_matches("readonly ").trim_end_matches("[]");
-        format!("Object.freeze(({reply}).{unwrap}.map(to{item}))")
+        format!("Object.freeze(({reply}).{unwrap}.map(value => to{item}(value)))")
     };
     let refresh_after = bound
         .as_ref()
@@ -906,7 +881,7 @@ pub fn client(
     }
     if let Some((plan, plan_type)) = &uses.plan {
         imports += &format!(
-            "\nimport type {{ {plan_type} }} from \"./{plan}_plan\";\nimport {{ networkPlan, requireNetwork }} from \"./{plan}_planner\";\nimport {{ attachment }} from \"./{plan}_plan_wire\";"
+            "\nimport type {{ {plan_type} }} from \"./{plan}_plan\";\nimport {{ networkPlan }} from \"./{plan}_planner\";\nimport {{ attachment }} from \"./{plan}_plan_wire\";"
         );
     }
     if uses.uuid {

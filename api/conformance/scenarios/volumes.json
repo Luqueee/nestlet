@@ -8,7 +8,10 @@
       "requires": ["volumes"],
       "host": ["fake", "real"],
       "steps": [
-        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume", "expect": {"name": {"$var": "volume.name"}, "sizeBytes": 33554432, "mounted": false, "id": {"$matches": "^.+$"}}}
+        {"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume", "expect": {"name": {"$var": "volume.name"}, "sizeBytes": 33554432, "mounted": false, "id": {"$matches": "^.+$"}}},
+        {"call": "createVolume", "args": {"name": {"$unique": "-vol"}, "sizeBytes": 33554432}, "capture": "hyphen", "expect": {"name": {"$var": "hyphen.name"}}},
+        {"call": "openVolume", "args": {"volume": {"$unique": "-vol"}}, "expect": {"id": {"$var": "hyphen.id"}}},
+        {"call": "removeVolume", "args": {"volume": {"$var": "hyphen"}}, "expect": {"id": {"$var": "hyphen.id"}}}
       ]
     },
     {

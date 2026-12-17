@@ -1,5 +1,7 @@
 import { isAbsolute } from 'node:path';
-import { createNestletClient } from './index';
+import { managedClient } from './client/index';
+import { hostConnector } from './host/index';
+import { localMachines } from './machine/local';
 import {
   InvalidReferenceError,
   MachineConfigError,
@@ -26,6 +28,7 @@ import type {
   Volume as VolumeHandle,
 } from './model/core';
 import type { MachineBuilder, MachineClient, NestletClient } from './model/client';
+import type { CreateMachineOptions } from './model/workload';
 
 export { InvalidReferenceError, MachineConfigError, MachineError, Network, UnsupportedHostError };
 export type { MachineFailureKind } from './machine/index';
@@ -98,8 +101,10 @@ export interface StartOptions {
   /** Bytes or a size string like `"2GB"`; default 512 MiB. */
   readonly memory?: ByteSize;
   readonly network?: NetworkInput;
-  /** Wait for the guest's network, 1 to 600000 ms; default 30 s. */
+  /** Wait for the guest's network, at most 600000 ms; 0 selects the host default of 30 s. */
   readonly networkTimeoutMs?: number;
+  /** Publishes this guest TCP port (1 to 65535) on a host loopback endpoint; needs `Network.nat()`. */
+  readonly forward?: number;
   readonly mounts?: readonly { readonly volume: Volume | string; readonly path: string }[];
 }
 
@@ -110,11 +115,12 @@ const clients = new Map<string, NestletClient>();
 /** The shared machines client for `NESTLET_SOCKET`. Creating it performs no I/O. */
 function machines(): MachineClient {
   const socket = process.env.NESTLET_SOCKET;
-  if (socket === undefined || !isAbsolute(socket))
+  if (socket === undefined) return localMachines();
+  if (!isAbsolute(socket))
     throw new MachineConfigError('NESTLET_SOCKET', 'must be the absolute path of a host socket');
   let client = clients.get(socket);
   if (client === undefined) {
-    client = createNestletClient({ socketPath: socket });
+    client = managedClient(hostConnector({ socketPath: socket }));
     clients.set(socket, client);
   }
   return client.machines;
@@ -132,23 +138,25 @@ function bootFrom(
 }
 
 function configured(plan: MachineBuilder, options: StartOptions): MachineBuilder {
-  const { cpus, memory, network, networkTimeoutMs, mounts = [] } = options;
+  const { cpus, memory, network, networkTimeoutMs, forward, mounts = [] } = options;
   let result = plan;
   if (cpus !== undefined) result = result.cpus(cpus);
   if (memory !== undefined) result = result.memory(memory);
   if (network !== undefined) result = result.network(network);
   if (networkTimeoutMs !== undefined) result = result.networkTimeoutMs(networkTimeoutMs);
+  if (forward !== undefined) result = result.forward(forward);
   for (const mount of mounts) result = result.mount(mount.volume, mount.path);
   return result;
 }
 
-/** Machines booted from system disks, bound to the host named by `NESTLET_SOCKET`. */
+/** Machines on the local managed host, or the host named by `NESTLET_SOCKET`. */
 export const Machine = {
   /** Nothing starts until `.start()`. */
   builder,
   /**
    * Boots a system disk (a handle or id string) or a local image (an `Image` handle, which pins
-   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take no network or mounts.
+   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take no bridge network or mounts;
+   * `Network.nat()` is allowed.
    */
   async start(
     source: SystemDisk | Image | ImageReference | string,

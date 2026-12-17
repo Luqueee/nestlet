@@ -3,6 +3,7 @@ import type { HostCapabilities } from "./capabilities";
 import type { ExecResult } from "./exec";
 import type { FileWriteResult } from "./files";
 import type { Image, ImageDetail, PruneReport, RemoveReport } from "./image";
+import type { MachineReply } from "./machine";
 import type { ByteSize, ExecOptions, FileReadOptions, FileWriteOptions, ForkOptions, ImageOptions, LoadImageOptions, PullImageOptions, RestartOptions, RestoreOptions, SnapshotOptions } from "./machines";
 import type { Snapshot } from "./snapshot";
 import type { SystemDisk } from "./system_disk";
@@ -71,6 +72,8 @@ export interface MachineClientOps<M, B> {
      * identical input returns the original machine; with different input, ALREADY_EXISTS.
      */
   builder(name?: string): B;
+  /** Lists the machines of the host, in machine_id order, one page at a time. */
+  listMachines(): Promise<readonly MachineReply[]>;
   /**
      * Cold boots a new machine from a consistent view of a running machine's disk. Never copies
      * RAM or processes, never publishes a disk or snapshot, and leaves the source running.

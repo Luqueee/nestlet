@@ -1,9 +1,9 @@
 // The project of the real-host tests: what they need from the machine (a real `nestlet-host`
 // with QEMU/KVM) is declared here, and `npm run test:real` runs them through Tinfra.
-import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { service, tinfra } from 'tinfra';
 import { startFakeHost } from './test/support/fake-host.mjs';
+import { countOwnedQemus, ownerVariable } from './test/support/qemu-owner.mjs';
 import { hostConfig, realClient } from './test/support/real-support.mjs';
 import type { FakeHost } from './test/support/fake-host.mjs';
 import type { SystemOptions } from './dist/index.js';
@@ -13,17 +13,22 @@ const registries = [
   { name: 'docker.io', endpoint: 'registry-1.docker.io', token_hosts: ['auth.docker.io'] },
 ];
 
-/** QEMU processes on this host; the suite assumes it owns them. */
-function countQemus(): number {
-  try {
-    return Number(execFileSync('pgrep', ['-c', 'qemu-system'], { encoding: 'utf8' }));
-  } catch {
-    return 0; // pgrep exits 1 when nothing matches
-  }
+/**
+ * The owner tag of every VM this test process starts: its hosts, whether the SDK launches them or
+ * Tinfra runs them as services, are children of this process and pass its environment on to their
+ * QEMU. Only a process that runs tests has one (Tinfra gives it its outputs).
+ */
+const ownerTag = process.env['TINFRA_OUTPUTS'] === undefined ? undefined : `tinfra-${process.pid}`;
+if (ownerTag !== undefined) process.env[ownerVariable] = ownerTag;
+
+/** The QEMU processes of this test process, wherever its hosts came from. */
+function ownedQemus(): number {
+  if (ownerTag === undefined) throw new Error('QEMU processes are only counted inside a test run');
+  return countOwnedQemus([ownerTag]);
 }
 
 function noStrayQemu(): void {
-  if (countQemus() !== 0) throw new Error('a QEMU process outlived its host');
+  if (ownedQemus() !== 0) throw new Error('a QEMU process outlived its host');
 }
 
 /** The value of an input only some tests need, or one error naming its variable. */
@@ -79,8 +84,10 @@ const t = tinfra
   .value('lab', readLab, { scope: 'session' })
   // The OCI fixture archive the image tests boot.
   .value('ociArchive', () => optional('NESTLET_OCI_ARCHIVE'), { scope: 'session' })
-  // QEMU processes now (`count()`); a test that leaves one behind fails when it ends.
-  .value('qemus', () => ({ count: countQemus }), {
+  // The QEMU processes this test process started, now (`count()`); one left behind fails the test
+  // when it ends. Counting by owner tag keeps the check from seeing the VMs of other test files
+  // running at the same time.
+  .value('qemus', () => ({ count: ownedQemus }), {
     scope: 'test',
     dispose: noStrayQemu,
   })

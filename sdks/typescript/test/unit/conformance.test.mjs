@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { conformanceDir, conformanceProblems } from '../../scripts/check-conformance.mjs';
 import { runSteps } from '../conformance/steps.mjs';
 import { mismatches, resolve } from '../conformance/values.mjs';
+import { MachineError } from '../../dist/index.js';
 
 /** @param {Record<string, unknown>} scenario @returns {string[]} */
 function problemsOf(scenario) {
@@ -92,6 +93,35 @@ await test('values resolve and match as the README defines', () => {
     mismatches(result, { name: { $ne: 'data' }, stdout: { $text: 'ho' } }, context).length,
     2,
   );
+});
+
+/** @param {string} reason @param {Record<string, string>} metadata */
+const errorScenario = (reason, metadata) => ({
+  id: 'errors.exact',
+  steps: [{ call: 'negotiate', error: { reason, metadata } }],
+});
+
+await test('conformance rejects a wrong reason or metadata even when the error kind matches', async () => {
+  const failure = new MachineError('negotiate', 10, {
+    kind: 'internal',
+    reason: 'aborted',
+    metadata: { property: 'cpu' },
+  });
+  /* eslint-disable typescript/no-unsafe-type-assertion */
+  const client = /** @type {import('../../dist/index.js').NestletClient} */ (
+    /** @type {unknown} */ ({
+      machines: {
+        negotiate: () => {
+          throw failure;
+        },
+      },
+    })
+  );
+  /* eslint-enable typescript/no-unsafe-type-assertion */
+  const context = { vars: new Map(), unique: new Map(), scratch: '', fixtures: {} };
+  await runSteps(errorScenario('aborted', { property: 'cpu' }), client, context);
+  await assert.rejects(runSteps(errorScenario('cancelled', { property: 'cpu' }), client, context));
+  await assert.rejects(runSteps(errorScenario('aborted', { property: 'memory' }), client, context));
 });
 
 /** @param {number} withinMs */

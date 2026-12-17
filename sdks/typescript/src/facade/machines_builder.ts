@@ -24,7 +24,7 @@ export interface MachineBuilder {
   mount(volume: Volume | string, path: string): MachineBuilder;
   /**
    * Boot a local image instead of a system disk: exactly one of disk_id and image. The
-   * machine pins the image's digest until it is destroyed. No network or mounts, and the
+   * machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
    * machine cannot be sealed, snapshotted or forked. Image commands are never run.
    */
   image(image: Image | string): MachineBuilder;
@@ -35,6 +35,16 @@ export interface MachineBuilder {
    * forward or network is substituted.
    */
   networkTimeoutMs(networkTimeoutMs: number): MachineBuilder;
+  /**
+   * Publish this guest TCP port (1 to 65535) on a loopback endpoint of the host; zero means no
+   * forward. Needs `nat` (INVALID_ARGUMENT without it or with a bridge `network`) and
+   * NegotiateCapabilities.tcp_forward (otherwise FAILED_PRECONDITION, reason
+   * `unsupported_capability`, metadata `capability`=tcp_forward). The host binds 127.0.0.1 only and
+   * picks the host port before QEMU starts without reserving it: if the VM cannot bind it the
+   * start fails with the VM's diagnostic, the machine is torn down and no endpoint is reported.
+   * More forwards can be added later as further fields.
+   */
+  forward(forward: number): MachineBuilder;
   /** Retries once after a lost connection; the host replays the original machine. */
   start(): Promise<Machine>;
 }

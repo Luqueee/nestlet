@@ -17,13 +17,17 @@ pub fn remote_command(node: &Node) -> String {
         .iter()
         .map(|r| crate::coordinator::sdk_name(*r))
         .collect();
-    format!(
+    let command = format!(
         "{} agent --workdir {} --env-file {} --runners {}",
         quote(&format!("{}/bin/nestlet-rig", node.workdir)),
         quote(&node.workdir),
         quote(&node.env_file),
         runners.join(",")
-    )
+    );
+    match crate::remote_cache::agent_lock(node) {
+        Some(lock) => format!("flock -s -- {} {command}", quote(&lock)),
+        None => command,
+    }
 }
 
 /// `ssh` is the process to wait for after the channel is dropped (the remote agent exits on EOF).

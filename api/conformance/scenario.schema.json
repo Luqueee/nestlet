@@ -134,6 +134,10 @@
             "max_archive_bytes": {
               "type": "integer",
               "minimum": 1
+            },
+            "nat": {
+              "description": "Whether the host offers user-mode NAT (and with it loopback forwards); a fresh host offers it unless the scenario says false.",
+              "type": "boolean"
             }
           }
         }
@@ -142,10 +146,43 @@
     "step": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "call"
+      "anyOf": [
+        {
+          "required": [
+            "call"
+          ]
+        },
+        {
+          "required": [
+            "await"
+          ]
+        }
       ],
       "properties": {
+        "await": {
+          "description": "Waits for the step started with `background` of this name, which must have ended within its bound; the step then holds only when that step's `expect` or `error` did. A step with `await` has no `call`.",
+          "type": "string",
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+        },
+        "background": {
+          "description": "Starts the call without waiting for it, so later steps run while it is in progress; its `expect`, `error` and `capture` apply when it ends. It must end, and be awaited, within `withinMs` from its start; a call still running then fails the scenario, and so does one never awaited. A runner whose SDK can cancel a call cancels it; one that cannot leaves it to the host's teardown.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "withinMs"
+          ],
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+            },
+            "withinMs": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
         "call": {
           "description": "An operation name of the API annotations (`(nestlet.method).operation`).",
           "type": "string",

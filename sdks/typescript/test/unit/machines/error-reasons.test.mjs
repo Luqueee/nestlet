@@ -53,6 +53,8 @@ await test('rewording a host message with the same reason changes no kind', asyn
       const error = await kindOf(new Fail(code, message, reason, { property: 'cpu' }));
       kinds.add(error.kind);
       assert.equal(error.message, `Machine openDisk failed: ${expected} (gRPC ${code})`);
+      assert.equal(error.reason, reason);
+      assert.deepEqual(error.metadata, { property: 'cpu' });
     }
     assert.deepEqual([...kinds], [expected], reason);
   }

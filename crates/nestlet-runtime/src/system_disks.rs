@@ -5,11 +5,18 @@
 //! A generation is a qcow2 whose backing file is its parent's path in the same store.
 //! Identifiers are digests of nothing: they are caller-chosen names, and integrity comes
 //! from the SHA-256 in each manifest, checked along the whole chain on every open.
+//!
+//! Hosts may share one store. Every change to it happens under `.disks.lock`, files are published
+//! with `hard_link` (which never overwrites) and what a host stages lives in its own
+//! [`StagingArea`], so one host never touches another's work in progress.
 use std::collections::{BTreeMap, HashSet};
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nestlet_vmm::Backend;
@@ -37,6 +44,470 @@ pub(crate) fn valid_name(name: &str) -> io::Result<()> {
     })
 }
 
+/// The private directory of this host's runtime session (`NESTLET_RUNTIME_SESSION`): an absolute
+/// path the supervisor created for this host alone and removes when the host is gone. `None`
+/// for a host started without one, which then keeps its transient files in the store root.
+pub(crate) fn runtime_session() -> io::Result<Option<PathBuf>> {
+    session_from(std::env::var_os("NESTLET_RUNTIME_SESSION"))
+}
+
+pub(crate) fn session_from(value: Option<OsString>) -> io::Result<Option<PathBuf>> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(value);
+    if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "NESTLET_RUNTIME_SESSION must be an absolute path without `..`",
+        ));
+    }
+    let path = fs::canonicalize(&path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("NESTLET_RUNTIME_SESSION {}: {error}", path.display()),
+        )
+    })?;
+    if !path.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "NESTLET_RUNTIME_SESSION must be a directory",
+        ));
+    }
+    Ok(Some(path))
+}
+
+pub(crate) fn random_hex(bytes: usize) -> io::Result<String> {
+    let mut buffer = vec![0u8; bytes];
+    File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// A directory only this process stages files in, on the file system of its parent so that a
+/// staged file can be moved or linked into the store. `<parent>/<id>.lock` is held exclusively
+/// for as long as the area lives; the kernel drops it when the process dies. Opening an area
+/// removes the areas of processes that are gone and nothing else, so a host never sweeps what
+/// another host is still using.
+#[derive(Debug)]
+pub(crate) struct StagingArea {
+    dir: PathBuf,
+    lock: PathBuf,
+    next: AtomicU64,
+    _live: File,
+}
+
+impl StagingArea {
+    pub(crate) fn open(parent: &Path) -> io::Result<Self> {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(parent)?;
+        for entry in fs::read_dir(parent)? {
+            let name = entry?.file_name().to_string_lossy().into_owned();
+            let Some(id) = name.strip_suffix(".lock") else {
+                continue;
+            };
+            let Ok(file) = File::open(parent.join(&name)) else {
+                continue;
+            };
+            // Only a lock nobody holds belongs to a process that is gone.
+            if flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok() {
+                match fs::remove_dir_all(parent.join(id)) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+                fs::remove_file(parent.join(&name))?;
+            }
+        }
+        loop {
+            let id = random_hex(8)?;
+            let lock = parent.join(format!("{id}.lock"));
+            let file = match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&lock)
+            {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            };
+            flock(&file, FlockOperation::LockExclusive)?;
+            // A sweeper that opened the file before it was locked may have unlinked it.
+            if fs::metadata(&lock).map(|meta| meta.ino()).ok() != Some(file.metadata()?.ino()) {
+                continue;
+            }
+            let dir = parent.join(&id);
+            fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            return Ok(Self {
+                dir,
+                lock,
+                next: AtomicU64::new(0),
+                _live: file,
+            });
+        }
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// A path in the area no other call has returned, not yet created.
+    pub(crate) fn unique(&self, name: &str) -> PathBuf {
+        let n = self.next.fetch_add(1, Ordering::Relaxed);
+        self.dir.join(format!("{n}-{name}"))
+    }
+}
+
+impl Drop for StagingArea {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_file(&self.lock);
+    }
+}
+
+/// A host's directory for what it keeps only while it runs and that can be large: run files and
+/// overlays of its machines, captured views, snapshots and the work of builds. It lives under
+/// `<store>/hosts/<id>`, on the store's file system, so a sealed overlay moves into the store
+/// without a copy and nothing lands in a temporary directory that may be memory.
+///
+/// A machine's QEMU can outlive the server and the supervisor, and nothing guarantees it keeps
+/// a lock descriptor open, so the directory fails closed: it is removed only when it is
+/// *proven* that nothing of the host remains. `<id>/.owner` (in the store, where a cleaner of
+/// temporary directories cannot reach it) records who owns it:
+/// - `session <dir>/lock`, `boot <boot id>`, `pgid <n>`, `sid <n>`: a supervised host. The
+///   server is the leader of its own process group and session, and its children (QEMU)
+///   inherit them. The host is gone when the boot differs (the machine restarted), or when
+///   nobody holds `<dir>/lock`, `/proc` was read completely and no live process is in that
+///   process group or session. A missing session directory or lock proves nothing. A reused
+///   id can only keep the directory, never lose data. Nothing is ever signalled.
+///   The supervisor, once it confirmed its group ended and dropped its own lock, calls
+///   [`reclaim_scratch`]; the next host to open the store does the same as a fallback.
+/// - `process`: a host started by hand. Nothing tells whether a QEMU of it (a machine, a build
+///   or commit VM, one whose cleanup failed) is gone, and an empty registry proves nothing, so
+///   it is never deleted wholesale: on exit only empty directories and the `.owner` of a
+///   directory left with nothing else are removed. Whatever holds a file stays.
+#[derive(Debug)]
+pub(crate) struct HostScratch {
+    dir: PathBuf,
+    private: bool,
+}
+
+/// The identity of a supervised host's processes.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct Group {
+    boot: String,
+    pgid: u32,
+    sid: u32,
+}
+
+fn boot_id() -> io::Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .to_owned())
+}
+
+/// `(state, pgrp, session)` from the text of `/proc/<pid>/stat`.
+fn stat_fields(stat: &str) -> Option<(char, u32, u32)> {
+    // The command name may hold spaces and parentheses; the fields follow its last `)`.
+    let rest = stat.get(stat.rfind(')')? + 1..)?;
+    let mut fields = rest.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    let _ppid = fields.next()?;
+    Some((
+        state,
+        fields.next()?.parse().ok()?,
+        fields.next()?.parse().ok()?,
+    ))
+}
+
+impl Group {
+    /// The group of this process.
+    pub(crate) fn current() -> io::Result<Self> {
+        let stat = fs::read_to_string("/proc/self/stat")?;
+        let (_, pgid, sid) = stat_fields(&stat)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unreadable /proc stat"))?;
+        Ok(Self {
+            boot: boot_id()?,
+            pgid,
+            sid,
+        })
+    }
+
+    /// Whether the group may still have a live process. Answers `true` whenever that cannot
+    /// be established.
+    fn may_be_alive(&self, ignoring: Option<u32>) -> bool {
+        match boot_id() {
+            Ok(boot) if boot != self.boot => return false,
+            Ok(_) => {}
+            Err(_) => return true,
+        }
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return true;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return true;
+            };
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !name.bytes().all(|byte| byte.is_ascii_digit())
+                || ignoring.is_some_and(|pid| name == pid.to_string())
+            {
+                continue;
+            }
+            match fs::read_to_string(entry.path().join("stat")) {
+                Ok(stat) => match stat_fields(&stat) {
+                    // A zombie holds no file and cannot write one.
+                    Some(('Z' | 'X', ..)) => {}
+                    Some((_, pgid, sid)) if pgid == self.pgid || sid == self.sid => return true,
+                    Some(_) => {}
+                    None => return true,
+                },
+                // Ended since the directory was read.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return true,
+            }
+        }
+        false
+    }
+
+    fn record(&self) -> String {
+        format!("boot {}\npgid {}\nsid {}\n", self.boot, self.pgid, self.sid)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let value = |key: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
+        };
+        Some(Self {
+            boot: value("boot")?.to_owned(),
+            pgid: value("pgid")?.parse().ok()?,
+            sid: value("sid")?.parse().ok()?,
+        })
+    }
+}
+
+/// What `.owner` says of a supervised host: its lock and group.
+struct SessionOwner {
+    lock: PathBuf,
+    group: Group,
+}
+
+fn session_owner(dir: &Path) -> Option<SessionOwner> {
+    let text = fs::read_to_string(dir.join(".owner")).ok()?;
+    let lock = text.lines().next()?.strip_prefix("session ")?;
+    Some(SessionOwner {
+        lock: PathBuf::from(lock),
+        group: Group::parse(&text)?,
+    })
+}
+
+/// Whether the host of `owner` is proven gone. Only the lock being free, or the group being
+/// empty, is never enough alone. `ignoring` is a process that does not count: the supervisor
+/// reclaiming its own group.
+fn host_gone(owner: &SessionOwner, ignoring: Option<u32>) -> bool {
+    let lock_free = match File::open(&owner.lock) {
+        Ok(file) => flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok(),
+        // A cleaned temporary directory proves nothing, the group check decides.
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+    };
+    lock_free && !owner.group.may_be_alive(ignoring)
+}
+
+/// Serializes the removals of host directories across processes, so two sweepers (or a
+/// supervisor and a sweeper) never act on the same directory at once.
+fn sweep_guard(hosts: &Path) -> io::Result<File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(hosts.join(".sweep.lock"))?;
+    flock(&file, FlockOperation::LockExclusive)?;
+    Ok(file)
+}
+
+fn remove_tree(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+impl HostScratch {
+    /// Make this host's directory under `store_root` and remove those of supervised hosts
+    /// that are proven gone. `session` is the runtime session directory, when there is one;
+    /// its `lock` must exist and be held by this host's group.
+    pub(crate) fn open(store_root: &Path, session: Option<&Path>) -> io::Result<Self> {
+        let group = session.map(|_| Group::current()).transpose()?;
+        Self::open_as(store_root, session, group)
+    }
+
+    fn open_as(
+        store_root: &Path,
+        session: Option<&Path>,
+        group: Option<Group>,
+    ) -> io::Result<Self> {
+        let parent = store_root.join("hosts");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)?;
+        {
+            let _guard = sweep_guard(&parent)?;
+            for entry in fs::read_dir(&parent)? {
+                let path = entry?.path();
+                if session_owner(&path).is_some_and(|owner| host_gone(&owner, None)) {
+                    remove_tree(&path)?;
+                }
+            }
+        }
+        let owner = match (session, &group) {
+            (Some(session), Some(group)) => {
+                let lock = session.join("lock");
+                File::open(&lock).map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("the runtime session has no {}: {error}", lock.display()),
+                    )
+                })?;
+                format!("session {}\n{}", lock.display(), group.record())
+            }
+            _ => "process".to_owned(),
+        };
+        let dir = loop {
+            let dir = parent.join(random_hex(8)?);
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => break dir,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        };
+        let made = (|| {
+            write_new(&dir.join(".owner"), owner.as_bytes())?;
+            if let Some(session) = session {
+                // Where the supervisor finds what to reclaim once the group has ended.
+                let staged = session.join("scratch.tmp");
+                fs::write(&staged, dir.as_os_str().as_encoded_bytes())?;
+                fs::rename(staged, session.join("scratch"))?;
+            }
+            Ok(())
+        })();
+        if let Err(error) = made {
+            let _ = fs::remove_dir_all(&dir);
+            return Err(error);
+        }
+        Ok(Self {
+            dir,
+            private: session.is_none(),
+        })
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Whether this host alone decides when the directory goes.
+    pub(crate) fn is_private(&self) -> bool {
+        self.private
+    }
+
+    /// Remove what is certainly unused: empty directories, and the directory itself once
+    /// nothing but its `.owner` is left. A file, even a stale one, is kept.
+    pub(crate) fn release_unused(&self) {
+        fn prune(dir: &Path, top: bool) -> bool {
+            let mut kept = false;
+            let Ok(entries) = fs::read_dir(dir) else {
+                return true;
+            };
+            for entry in entries {
+                let Ok(entry) = entry else {
+                    return true;
+                };
+                let path = entry.path();
+                let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+                if top && entry.file_name() == ".owner" {
+                    continue;
+                }
+                kept |= !is_dir || prune(&path, false);
+            }
+            if !kept && !top {
+                kept = fs::remove_dir(dir).is_err();
+            }
+            kept
+        }
+        if !prune(&self.dir, true) {
+            let _ = fs::remove_file(self.dir.join(".owner"));
+            let _ = fs::remove_dir(&self.dir);
+        }
+    }
+}
+
+/// Remove the scratch directory of the host that ran under `session`, for a supervisor that
+/// confirmed its process group ended and released its own hold on the session's `lock`.
+/// Returns `false`, touching nothing, while anything holds that lock or a process of the
+/// recorded group may be alive: the directory is the host's own record, read from the store,
+/// so a vanished session proves nothing. Refuses a recorded directory that is not one of
+/// this store's host directories made for this session.
+pub(crate) fn reclaim_scratch(store_root: &Path, session: &Path) -> io::Result<bool> {
+    // The supervisor that calls this is itself in the group it supervised, and only it.
+    reclaim_scratch_ignoring(store_root, session, std::process::id())
+}
+
+fn reclaim_scratch_ignoring(store_root: &Path, session: &Path, caller: u32) -> io::Result<bool> {
+    let session = fs::canonicalize(session)?;
+    let lock = session.join("lock");
+    let recorded = match fs::read(session.join("scratch")) {
+        Ok(bytes) => PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    let hosts = match fs::canonicalize(store_root.join("hosts")) {
+        Ok(hosts) => hosts,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    let _guard = sweep_guard(&hosts)?;
+    let dir = match fs::canonicalize(&recorded) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    let owner = session_owner(&dir).filter(|owner| owner.lock == lock);
+    let Some(owner) = owner.filter(|_| dir.parent() == Some(hosts.as_path())) else {
+        return Err(invalid(format!(
+            "{} is not the scratch directory of this session",
+            recorded.display()
+        )));
+    };
+    if !host_gone(&owner, Some(caller)) {
+        return Ok(false);
+    }
+    remove_tree(&dir)?;
+    Ok(true)
+}
+
+impl SystemDiskStore {
+    /// See [`reclaim_scratch`]: for the supervisor of a host to call once its process group
+    /// has ended and it released its own lock.
+    pub fn reclaim_host_scratch(store_root: &Path, session: &Path) -> io::Result<bool> {
+        reclaim_scratch(store_root, session)
+    }
+}
+
+/// Whether `file` is still what `path` names.
+pub(crate) fn is_current(file: &File, path: &Path) -> io::Result<bool> {
+    let (open, named) = (file.metadata()?, fs::metadata(path));
+    match named {
+        Ok(named) => Ok((open.dev(), open.ino()) == (named.dev(), named.ino())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// One published, immutable disk generation.
 /// One published, immutable disk generation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiskManifest {
@@ -75,6 +546,7 @@ impl DiskLease {
 #[derive(Debug)]
 pub struct SystemDiskStore {
     root: PathBuf,
+    staging: StagingArea,
 }
 
 fn hash_file(path: &Path) -> io::Result<(String, u64)> {
@@ -117,20 +589,22 @@ fn backing_of(path: &Path) -> io::Result<Option<PathBuf>> {
     )))
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = path.with_file_name(format!(
-        ".{}.tmp",
-        path.file_name().unwrap().to_string_lossy()
-    ));
+/// A new private file holding `bytes`.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
-        .open(&tmp)?;
+        .open(path)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(&tmp, path)
+    file.sync_all()
+}
+
+fn exists(id: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        format!("disk {id} already exists"),
+    )
 }
 
 impl SystemDiskStore {
@@ -142,13 +616,27 @@ impl SystemDiskStore {
                 .mode(0o700)
                 .create(root.join(sub))?;
         }
+        let root = fs::canonicalize(root)?;
         Ok(Self {
-            root: fs::canonicalize(root)?,
+            staging: StagingArea::open(&root.join("staging"))?,
+            root,
         })
     }
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Serializes every change to the store across threads and processes.
+    fn guard(&self) -> io::Result<File> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(self.root.join(".disks.lock"))?;
+        flock(&file, FlockOperation::LockExclusive)?;
+        Ok(file)
     }
 
     fn disk_path(&self, id: &str) -> PathBuf {
@@ -159,9 +647,10 @@ impl SystemDiskStore {
         self.root.join("disks").join(format!("{id}.json"))
     }
 
-    /// Where a finished overlay is staged before it is verified and published.
+    /// Where a finished overlay is staged before it is verified and published: a path of this
+    /// host's own staging area, on the store's file system, never shared with another host.
     pub(crate) fn staging_path(&self, id: &str) -> PathBuf {
-        self.root.join("disks").join(format!(".seal-{id}.tmp"))
+        self.staging.unique(id)
     }
 
     pub fn manifest(&self, id: &str) -> io::Result<DiskManifest> {
@@ -188,22 +677,12 @@ impl SystemDiskStore {
         Ok(all)
     }
 
-    fn publish(&self, manifest: &DiskManifest) -> io::Result<()> {
-        write_atomically(
-            &self.manifest_path(&manifest.id),
-            &serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?,
-        )
-    }
-
     /// Register an existing standalone qcow2 as the base of a lineage. The file is copied.
     pub fn import_base(&self, id: &str, role: &str, source: &Path) -> io::Result<DiskManifest> {
         valid_name(id)?;
         valid_name(role)?;
-        if self.manifest_path(id).exists() || self.disk_path(id).exists() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("disk {id} already exists"),
-            ));
+        if self.manifest_path(id).exists() {
+            return Err(exists(id));
         }
         let staging = self.staging_path(id);
         let result = (|| {
@@ -229,6 +708,10 @@ impl SystemDiskStore {
     }
 
     /// Hash `staging`, make it read-only, move it into place and publish its manifest.
+    ///
+    /// The disk and then its manifest are linked under the store lock, so another host sees
+    /// both or neither, an id is claimed by exactly one publisher and the parent cannot be
+    /// removed in between.
     fn finish(
         &self,
         staging: &Path,
@@ -238,9 +721,6 @@ impl SystemDiskStore {
     ) -> io::Result<DiskManifest> {
         let (sha256, bytes) = hash_file(staging)?;
         fs::set_permissions(staging, fs::Permissions::from_mode(0o444))?;
-        // hard_link fails if the target exists, so nothing is ever overwritten.
-        fs::hard_link(staging, self.disk_path(id))?;
-        fs::remove_file(staging)?;
         let manifest = DiskManifest {
             id: id.to_owned(),
             parent: parent.map(str::to_owned),
@@ -248,7 +728,34 @@ impl SystemDiskStore {
             sha256,
             bytes,
         };
-        self.publish(&manifest)?;
+        let staged_manifest = self.staging.unique(&format!("{id}.json"));
+        let published = (|| {
+            write_new(
+                &staged_manifest,
+                &serde_json::to_vec_pretty(&manifest).map_err(io::Error::other)?,
+            )?;
+            let _guard = self.guard()?;
+            if let Some(parent) = parent {
+                self.manifest(parent)?;
+            }
+            if self.manifest_path(id).exists() {
+                return Err(exists(id));
+            }
+            // A disk without a manifest is what a publisher that died between the two links
+            // left; a live one holds the lock, and nothing can lease a disk without manifest.
+            match fs::remove_file(self.disk_path(id)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
+            // hard_link fails if the target exists, so nothing is ever overwritten.
+            fs::hard_link(staging, self.disk_path(id))?;
+            fs::hard_link(&staged_manifest, self.manifest_path(id)).inspect_err(|_| {
+                let _ = fs::remove_file(self.disk_path(id));
+            })
+        })();
+        let _ = fs::remove_file(&staged_manifest);
+        published?;
+        fs::remove_file(staging)?;
         Ok(manifest)
     }
 
@@ -267,11 +774,8 @@ impl SystemDiskStore {
     ) -> io::Result<DiskManifest> {
         valid_name(id)?;
         let role = self.manifest(parent)?.role;
-        if self.manifest_path(id).exists() || self.disk_path(id).exists() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("disk {id} already exists"),
-            ));
+        if self.manifest_path(id).exists() {
+            return Err(exists(id));
         }
         let staging = self.staging_path(id);
         let result = (|| {
@@ -360,11 +864,19 @@ impl SystemDiskStore {
                 format!("disk {id} is being removed: {error}"),
             )
         })?;
+        // A removal that finished after `verify` leaves this lock on a file nobody can name.
+        if !is_current(&file, &path)? {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("disk {id} was removed"),
+            ));
+        }
         Ok(DiskLease { path, _pin: file })
     }
 
     /// Remove a generation nobody depends on: no descendant, no stage, no live lease.
     pub fn remove(&self, id: &str) -> io::Result<()> {
+        let _guard = self.guard()?;
         self.manifest(id)?;
         if let Some(child) = self
             .manifests()?
@@ -437,6 +949,12 @@ impl SystemDiskStore {
                 ));
             }
         }
+        // Verifying hashes whole disks, so it happens before the lock is taken; what could
+        // change meanwhile is checked again under it.
+        let _guard = self.guard()?;
+        for id in disks.values() {
+            self.manifest(id)?;
+        }
         loop {
             let generation = self
                 .all_stages()?
@@ -455,13 +973,10 @@ impl SystemDiskStore {
                 .root
                 .join("stages")
                 .join(format!("{name}.{generation}.json"));
-            let tmp = self
-                .root
-                .join("stages")
-                .join(format!(".{name}.{generation}.tmp"));
-            fs::write(
+            let tmp = self.staging.unique(&format!("{name}.{generation}.json"));
+            write_new(
                 &tmp,
-                serde_json::to_vec_pretty(&stage).map_err(io::Error::other)?,
+                &serde_json::to_vec_pretty(&stage).map_err(io::Error::other)?,
             )?;
             match fs::hard_link(&tmp, &target) {
                 Ok(()) => {

@@ -100,13 +100,16 @@ await test('a machine handle, its id and its name select the same fork and snaps
     await machines.fork('src');
     await machines.snapshot(running, 'a');
     await machines.snapshot('m-1', 'b');
+    await running.stop();
+    await machines.fork(running);
+    await machines.snapshot(running, 'c');
     assert.deepEqual(
       host.requests.fork.map((r) => r.source),
-      ['m-1', 'm-1', 'src'],
+      ['m-1', 'm-1', 'src', 'm-1'],
     );
     assert.deepEqual(
       host.requests.snapshot.map((r) => r.source),
-      ['m-1', 'm-1'],
+      ['m-1', 'm-1', 'm-1'],
     );
   } finally {
     await host.close();

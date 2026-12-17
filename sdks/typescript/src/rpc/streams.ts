@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import type {
   DescMessage,
+  DescMethodBiDiStreaming,
   DescMethodClientStreaming,
   DescMethodServerStreaming,
   MessageInitShape,
@@ -9,7 +10,7 @@ import type {
 import { Metadata, type Client } from '@grpc/grpc-js';
 import type { HostRpcError } from './connection';
 import { hostRpcError } from './reason';
-import type { Streams } from './call';
+import type { Duplex, Streams } from './call';
 
 function serviceError(error: unknown): HostRpcError | undefined {
   if (typeof error !== 'object' || error === null || !('code' in error)) return undefined;
@@ -116,7 +117,42 @@ const download = (client: Client): Streams['download'] =>
     }
   };
 
+const duplex =
+  (client: Client): Streams['duplex'] =>
+  <I extends DescMessage, O extends DescMessage>(
+    method: DescMethodBiDiStreaming<I, O>,
+    signal: AbortSignal,
+  ): Duplex<I, O> => {
+    signal.throwIfAborted();
+    const call = client.makeBidiStreamRequest<MessageInitShape<I>, MessageShape<O>>(
+      path(method),
+      encoder(method),
+      decoder(method),
+    );
+    const abort = () => call.cancel();
+    signal.addEventListener('abort', abort, { once: true });
+    return {
+      async write(request) {
+        if (!call.write(request)) await drained(call);
+      },
+      end: () => call.end(),
+      cancel: () => call.cancel(),
+      responses: (async function* () {
+        try {
+          yield* call;
+        } catch (error) {
+          if (signal.aborted) throw signal.reason;
+          throw serviceError(error) ?? error;
+        } finally {
+          signal.removeEventListener('abort', abort);
+          call.cancel();
+        }
+      })(),
+    };
+  };
+
 export const createStreams = (client: Client): Streams => ({
   upload: upload(client),
   download: download(client),
+  duplex: duplex(client),
 });

@@ -93,7 +93,15 @@ function references(value) {
 }
 
 /** Steps that act on a handle or an SDK call with no annotated operation. */
-const localCalls = new Set(['abandon', 'open', 'refresh']);
+const localCalls = new Set([
+  'abandon',
+  'open',
+  'refresh',
+  'connect',
+  'client.close',
+  'client.connect',
+  'machines.workload',
+]);
 
 /** The variables, fixtures and files a step reads must exist. @param {any} scenario @param {any} step @param {Set<string>} bound @param {string} at @returns {string[]} */
 function referenceProblems(scenario, step, bound, at) {
@@ -115,20 +123,53 @@ function referenceProblems(scenario, step, bound, at) {
   return problems;
 }
 
+/**
+ * The rules of `background` and `await` steps; `background` maps a name to whether it was awaited.
+ * @param {any} step @param {Map<string, boolean>} background @param {string} at @returns {string[]}
+ */
+function backgroundProblems(step, background, at) {
+  const problems = [];
+  if (step.await !== undefined) {
+    if (Object.keys(step).some((key) => key !== 'await' && key !== 'note'))
+      problems.push(`${at}: an await step holds nothing but await`);
+    if (!background.has(step.await)) problems.push(`${at}: nothing in background as ${step.await}`);
+    else if (background.get(step.await)) problems.push(`${at}: ${step.await} is awaited twice`);
+    background.set(step.await, true);
+  } else if (step.background) {
+    if (background.has(step.background.name))
+      problems.push(`${at}: background name ${step.background.name} is used twice`);
+    if (step.retry) problems.push(`${at}: a background step cannot retry`);
+    background.set(step.background.name, false);
+  }
+  return problems;
+}
+
+/** @param {any} step @param {ReturnType<typeof apiVocabulary>} api @param {Set<string>} bound @param {string} at @returns {string[]} */
+function callProblems(step, api, bound, at) {
+  const problems = [];
+  if (!api.operations.has(step.call) && !localCalls.has(step.call))
+    problems.push(`${at}: unknown operation ${step.call}`);
+  if (step.on && !bound.has(step.on)) problems.push(`${at}: ${step.on} is not captured yet`);
+  if (step.error && !api.reasons.has(step.error.reason))
+    problems.push(`${at}: unknown reason ${step.error.reason}`);
+  return problems;
+}
+
 /** @param {any} scenario @param {ReturnType<typeof apiVocabulary>} api @returns {string[]} */
 function stepProblems(scenario, api) {
   const problems = [];
   const bound = new Set();
+  const background = new Map(); // name -> awaited yet
   for (const [index, step] of scenario.steps.entries()) {
     const at = `${scenario.id} step ${index + 1}`;
-    if (!api.operations.has(step.call) && !localCalls.has(step.call))
-      problems.push(`${at}: unknown operation ${step.call}`);
-    if (step.on && !bound.has(step.on)) problems.push(`${at}: ${step.on} is not captured yet`);
-    if (step.error && !api.reasons.has(step.error.reason))
-      problems.push(`${at}: unknown reason ${step.error.reason}`);
+    problems.push(...backgroundProblems(step, background, at));
+    if (step.await !== undefined) continue;
+    problems.push(...callProblems(step, api, bound, at));
     if (step.capture) bound.add(step.capture); // expectations may read the result they capture
     problems.push(...referenceProblems(scenario, step, bound, at));
   }
+  for (const [name, awaited] of background)
+    if (!awaited) problems.push(`${scenario.id}: background ${name} is never awaited`);
   return problems;
 }
 

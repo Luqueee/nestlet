@@ -7,7 +7,7 @@ the human specification, the scenarios prove an SDK behaves as it says. (Change
 
 ```text
 scenario.schema.json    JSON Schema (draft-07) of a suite file
-scenarios/*.json        suites, one per area: volumes, images, network, machines, checkpoints, builds
+scenarios/*.json        suites, one per area: volumes, images, network, machines, checkpoints, builds, processes, forwarding
 fixtures/images/*.tar   OCI layout archives the image scenarios load (fixtures/make-images.mjs regenerates them)
 ```
 
@@ -37,7 +37,7 @@ more than one small scenario of the same setup.
 | `requires` | Capabilities (`NegotiateResponse` field names: `volumes`, `images`, `files`, `memory_checkpoint`, `build`, `image_pull`, `bridge_network`, ...) the host must report. A flag counts when true, a limit when nonzero, a list when not empty. |
 | `host` | The host kinds the scenario can pass on, `fake` and/or `real` (below). |
 | `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive). A fake host provides none, so a scenario with fixtures is `real` only. |
-| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`). Every scenario starts a fresh host, so none sees what another left. |
+| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`). Every scenario starts a fresh host, so none sees what another left. |
 | `steps` | Run in order; the first step that does not hold fails the scenario. |
 
 ## Steps
@@ -66,15 +66,21 @@ One step form: a call and what must follow it.
   `bridge`) and `detail` (the host text some SDKs expose: build and commit diagnostics only) are
   optional. A step has `expect` or `error`, never both.
 
+- `background`: `{"background": {"name": "server", "withinMs": 30000}}` starts the call without
+  waiting, so the next steps run while it is in progress (a server in the guest while a client
+  connects, a process while its machine is stopped). Its `expect`, `error` and `capture` apply when
+  the scenario reaches `{"await": "server"}`, a step of its own. The bound is mandatory: a call
+  still running after `withinMs` fails the scenario, and so does one never awaited or one left
+  running when an earlier step failed. A runner whose SDK can cancel a call cancels it (Go); one that
+  cannot (TypeScript) leaves it to the host's teardown, which every scenario ends with. A
+  background step cannot `retry`, and a step reads what it captured only after the await.
 - `retry`: `{"retry": {"withinMs": 8000}}` (or `{"$var": ...}`, `{"$add": [...]}`) repeats the step
   every 200 ms until its `expect` or `error` holds or the bound has passed; the last mismatch is
   reported. For a state the host reaches on its own time, such as the reclaim of an abandoned machine.
 
-Reasons are the contract, never messages. An SDK may expose less than the reason: the TypeScript
-SDK exposes the error *kind*, so its runner accepts any reason of the kind the generated table
-assigns (`aborted`, `cancelled` and `internal` are all `internal`), treats a refusal before any
-request as `invalid_argument`, and checks only `property` of the metadata. Metadata a runner cannot
-observe is listed in its report, never dropped silently.
+Reasons are the contract, never messages. Both SDK runners check the observed structured reason and
+every metadata field named by a scenario. Local input validation is reported as `invalid_argument`.
+Failures without structured details do not satisfy a scenario that expects a reason.
 
 ### Value forms
 
@@ -94,7 +100,7 @@ Anywhere in `args`, `expect` and `metadata` an object with one `$` key is a valu
 ### Matchers
 
 A matcher is a literal (deep equality; bytes compare by content) or one of: `{"$ne": v}`,
-`{"$gt": n}`, `{"$length": n}` (list, string or bytes), `{"$matches": "regex"}` (string),
+`{"$gt": n}`, `{"$length": n}` (list, string or bytes), `{"$matches": "regex"}` (string, or bytes decoded as UTF-8; unanchored, and only syntax both JavaScript and RE2 read),
 `{"$text": "s"}` (bytes decoded as UTF-8 equal `s`), `{"$exists": bool}`.
 
 ### Operations
@@ -106,13 +112,16 @@ Operations of a machine handle take `on`.
 | --- | --- | --- |
 | `negotiate` | | capabilities (`volumes`, `maxVolumeBytes`, `machineLeaseMs`, `hostId`, ...) |
 | `openDisk` | `id` | system disk |
-| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?` | machine |
-| `inspect`, `stop`, `destroy` | | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
+| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat) | machine (`forward`: `address`, `port`, `guestPort`) |
+| `inspect`, `stop`, `destroy` | `destroy` also accepts `id` without a handle | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
 | `restart` | `options?` | machine |
 | `abandon` | | machine (the owner stops keeping it alive; nothing is destroyed) |
+| `client.close`, `client.connect` | | close the current client, then connect a new client to the same host; abandon retained handles before closing if they must survive |
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
+| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string} \| {resize: {rows, cols}} \| {eof: true}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
+| `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
 | `fork` | `options?` on a machine, or `source` (machine or id) | machine |
@@ -125,6 +134,12 @@ Operations of a machine handle take `on`.
 | `images.inspect`, `images.tag`, `images.remove` | `image` (handle, tag or digest) (, `tag`) | `image`, `layers`, `config` / image / `contentDeleted` |
 | `images.pull` | `reference`, `platform?` | image |
 | `buildImage` | `tag`, `plan: {base, steps: [{run} \| {env} \| {workdir} \| {copy: {source, destination}}]}` or `dockerfile`, `context?`, `ignore?`, `network?`, `cache?`, `timeoutMs?` | image |
+
+`run` is the SDK's process API (spawn, stream, wait) driven to its end: the runner reads stdout and
+stderr while it feeds `input`, and `killAfterMs` ends the process through the SDK (kill, `Close`).
+`killed: true` is then the whole result: an error other than the one that kill causes is a failure.
+A terminal merges stderr into `stdout` (`\r\n` line ends) and `stderr` is empty. `connect` reports a
+refused or silent endpoint as `connected: false`, which is what a released forward looks like.
 
 `network` is `"dhcp"` or `{"mode": "dhcp"|"static"|"nat", "bridge"?, "address"?, "gateway"?, "dns"?}`.
 
@@ -174,9 +189,17 @@ Not ported, with the reason; the TypeScript and Rust tests that cover them stay.
   guest that dies mid-command): need to kill or stall the process that holds the owner stream, or
   the QEMU of a guest, and to count the host's processes. The format has no step that acts on a
   process. A client that gives up a machine on purpose is expressible: `abandon` and `open`
-  (`machines.abandon-is-reclaimed`).
-- **Cancellation** (aborting a start, a build, a restart or an upload; closing the client mid-start):
-  an abort signal is a language feature and the checks count host processes.
+  (`machines.abandon-is-reclaimed`); a lease can also outlive a closed client and be recovered by a
+  newly connected client (`machines.lease-outlives-its-creator-client`).
+- **Cancellation** of a start, a build, a restart or an upload, and closing the client mid-start:
+  an abort signal is a language feature and the checks count host processes. Cancelling a process
+  is expressible (`run` with `killAfterMs`, `processes.cancel-ends-the-guest-process`), as is a
+  machine that stops under a running process (`background`).
+- **Processes and forwards not covered by a scenario**: `unsupported_capability` (a host without
+  `machine_process`, a guest agent without foreground processes, a host without `tcp_forward`; the
+  configured real guest must support foreground processes), the guest's refusal of a missing executable or
+  directory, a client that disconnects without cancelling, an unconfirmed termination
+  (`CleanupFailed`), and port release after owner loss.
 - **Fault injection** (replay of `start` after a lost connection, UNAVAILABLE retries, chunk sizes,
   an uploaded file that shrinks): need a transport that misbehaves on purpose.
 - **Rewording** (error-reasons "Message reworded"): needs a host whose text changes while its reason does not.
@@ -204,7 +227,11 @@ SDK: implement the value forms, matchers and the operation table above, read eve
 
 No scenario verifies, and no run claims conformance for:
 
-- **NAT networking** (`network.mode: "nat"`): the lab has no NAT prerequisite (host forwarding and
-  an uplink).
+- **NAT networking** (`network.mode: "nat"`) beyond the loopback forward of
+  `forwarding.serves-a-guest-port-and-releases-it`: nothing checks the guest's uplink.
+- **Real-host processes and forwarding on this lab's system disk**: they need a guest agent with
+  `guest_foreground` (rebuild the system disk, README of `tests/fixtures/system-disk`); with an older
+  agent they fail with `unsupported_capability`, not skip. They have run on a real host only when
+  a report says so.
 - **VZ and macOS hosts**: every run uses the QEMU/KVM `nestlet-host` (or its stand-in) on Linux.
 - **Other guests**: only the Linux guests of the lab (busybox images, the sealed system disk).

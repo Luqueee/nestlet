@@ -518,7 +518,6 @@ type FieldOptions struct {
 	// guest path; the message's own fields name their parts with `from`).
 	Accepts string `protobuf:"bytes,14,opt,name=accepts,proto3" json:"accepts,omitempty"`
 	// What an SDK sends when the caller sets nothing, where the host's default is not wanted.
-	SdkDefault    string `protobuf:"bytes,15,opt,name=sdk_default,json=sdkDefault,proto3" json:"sdk_default,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -937,14 +936,12 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x19\n" +
 	"\bid_field\x18\x02 \x01(\tR\aidField\x12\x1d\n" +
 	"\n" +
-	"name_field\x18\x03 \x01(\tR\tnameField\"\x9f\x01\n" +
 	"\x0eBuilderOptions\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x15\n" +
 	"\x06one_of\x18\x02 \x03(\tR\x05oneOf\x12\x1f\n" +
 	"\vexcluded_by\x18\x03 \x01(\tR\n" +
 	"excludedBy\x12\x1a\n" +
 	"\bexcludes\x18\x04 \x03(\tR\bexcludes\x12%\n" +
-	"\x0eexcludes_label\x18\x05 \x01(\tR\rexcludesLabel\"\xd3\x02\n" +
 	"\x0fValidateOptions\x12\x15\n" +
 	"\x03min\x18\x01 \x01(\x04H\x00R\x03min\x88\x01\x01\x12\x15\n" +
 	"\x03max\x18\x02 \x01(\x04H\x01R\x03max\x88\x01\x01\x12\x18\n" +
@@ -973,7 +970,6 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\tshorthand\x18\a \x01(\tR\tshorthand\"-\n" +
 	"\x03Alt\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xd4\x03\n" +
 	"\fFieldOptions\x12\x16\n" +
 	"\x06setter\x18\x01 \x01(\tR\x06setter\x12#\n" +
 	"\rdefault_value\x18\x02 \x01(\tR\fdefaultValue\x12\x12\n" +
@@ -994,7 +990,6 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\x03alt\x18\r \x01(\v2\f.nestlet.AltR\x03alt\x12\x18\n" +
 	"\aaccepts\x18\x0e \x01(\tR\aaccepts\x12\x1f\n" +
 	"\vsdk_default\x18\x0f \x01(\tR\n" +
-	"sdkDefault\"\xaa\x01\n" +
 	"\fModelOptions\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\ainvalid\x18\x02 \x01(\tR\ainvalid\x12\x12\n" +

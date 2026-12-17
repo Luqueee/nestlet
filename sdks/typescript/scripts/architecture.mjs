@@ -83,6 +83,7 @@ function checkGraph(root, files, policy, report) {
 const entries = new Map([
   ['.', 'index'],
   ['./machines', 'entry'],
+  ['./grpc', 'grpc'],
 ]);
 
 /** @param {string} root @param {(message: string) => void} report */
@@ -106,7 +107,7 @@ function checkExports(root, report) {
     });
   if (!ok) {
     report(
-      'public-entry: package exports must expose only dist/index.js and dist/entry.js with their declarations',
+      'public-entry: package exports must expose only the registered entries with their declarations',
     );
   }
 }
@@ -142,15 +143,20 @@ function declarations(root, files) {
   return { output, outDir: path.resolve(options.outDir ?? root) };
 }
 
+/** @param {string} specifier */
+const grpcDependency = (specifier) =>
+  specifier === '@connectrpc/connect' || specifier.startsWith('@bufbuild/protobuf');
+
 /** @param {string} root @param {string[]} files @param {(message: string) => void} report */
 function checkPublicTypes(root, files, report) {
   const { output, outDir } = declarations(root, files);
   /** @type {Set<string>} */
   const visited = new Set();
-  /** @param {string} file */
-  function visit(file) {
-    if (visited.has(file)) return;
-    visited.add(file);
+  /** @param {string} file @param {boolean} grpc */
+  function visit(file, grpc) {
+    const key = `${grpc}:${file}`;
+    if (visited.has(key)) return;
+    visited.add(key);
     const text = output.get(file);
     if (text === undefined) throw new Error(`missing public declaration: ${file}`);
     for (const specifier of imports(text, path.relative(root, file), report)) {
@@ -159,17 +165,17 @@ function checkPublicTypes(root, files, report) {
           path.dirname(file),
           `${specifier.replace(/\.(?:mjs|cjs|js)$/, '')}.d.ts`,
         );
-        if (path.relative(outDir, target).startsWith('generated/'))
+        if (!grpc && path.relative(outDir, target).startsWith('generated/'))
           report(`public-type: generated wire type reachable from ${path.relative(root, file)}`);
-        visit(target);
-      } else if (!specifier.startsWith('node:')) {
+        visit(target, grpc);
+      } else if (!specifier.startsWith('node:') && !(grpc && grpcDependency(specifier))) {
         report(`public-type: ${specifier} reachable from ${path.relative(root, file)}`);
       }
     }
   }
   for (const name of entries.values()) {
     const declaration = path.join(outDir, `${name}.d.ts`);
-    if (output.has(declaration)) visit(declaration);
+    if (output.has(declaration)) visit(declaration, name === 'grpc');
   }
 }
 

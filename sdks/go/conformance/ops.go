@@ -3,8 +3,14 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // The Go SDK as the scenarios see it: each neutral operation name mapped to a call of the public
@@ -61,7 +67,7 @@ func machineRef(v any) nestlet.MachineRef {
 	return nil
 }
 
-// networkPlan is the `network` of a start step: "dhcp" or {mode, bridge?, address?, gateway?, dns?}.
+// networkPlan is "dhcp" or {mode, bridge?, address?, gateway?, dns?}.
 func networkPlan(v any) (nestlet.NetworkPlan, error) {
 	if v == "dhcp" {
 		return nestlet.Bridge("").DHCP()
@@ -80,7 +86,59 @@ func networkPlan(v any) (nestlet.NetworkPlan, error) {
 	return nestlet.Bridge(n.str("bridge")).DHCP()
 }
 
+// created starts a machine with `lease: true` or `configuredImage` through the generated request:
+// the builder has neither, and the host alone enforces both.
+func created(ctx context.Context, c *nestlet.Client, a args) (any, error) {
+	req := &wire.CreateMachineRequest{Name: a.str("name"), ConfiguredImageId: a.str("configuredImage")}
+	if a["lease"] == true {
+		req.OwnershipMode = wire.OwnershipMode_OWNERSHIP_MODE_LEASE
+	}
+	switch s := a["system"].(type) {
+	case string:
+		req.DiskId = s
+	case *nestlet.SystemDisk:
+		req.DiskId = s.ID
+	}
+	switch i := a["image"].(type) {
+	case string:
+		req.Image = &wire.ImageRef{Reference: i}
+	case *nestlet.Image:
+		req.Image = &wire.ImageRef{HostId: i.HostID, Reference: i.Digest}
+	case *nestlet.BuiltImage:
+		req.Image = &wire.ImageRef{HostId: i.HostID, Reference: i.Digest}
+	}
+	if a.has("cpus") {
+		cpus := a.u32("cpus")
+		req.Cpus = &cpus
+	}
+	if a.has("memoryMiB") {
+		memory := a.u32("memoryMiB")
+		req.MemoryMib = &memory
+	}
+	return c.CreateMachine(ctx, req)
+}
+
+// listMachines reports how many machines the host lists, whether the walk came back in strictly
+// ascending id order (each machine exactly once), and the entry of `id` when given.
+func listMachines(ctx context.Context, c *nestlet.Client, a args) (any, error) {
+	list, err := c.ListMachines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ordered, entry := true, any(nil)
+	for i := range list {
+		ordered = ordered && (i == 0 || list[i-1].ID < list[i].ID)
+		if list[i].ID == a.str("id") {
+			entry = &list[i]
+		}
+	}
+	return map[string]any{"total": len(list), "ordered": ordered, "entry": entry}, nil
+}
+
 func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
+	if a["lease"] == true || a.has("configuredImage") {
+		return created(ctx, c, a)
+	}
 	b := c.Builder(a.str("name"))
 	if a.has("system") {
 		b.System(systemRef(a["system"]))
@@ -108,7 +166,144 @@ func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 		mount := args(m.(map[string]any))
 		b.Mount(volumeRef(mount["volume"]), mount.str("path"))
 	}
+	if a.has("forward") { // after the network: a forward needs a NAT plan
+		b.Forward(a.u32("forward"))
+	}
 	return b.Start(ctx)
+}
+
+// runResult is what the `run` operation reports: how the process ended, what it wrote, and whether
+// the runner killed it (then there is no exit).
+type runResult struct {
+	ExitCode *int32 `json:"exitCode"`
+	Signal   *int32 `json:"signal"`
+	Stdout   []byte `json:"stdout"`
+	Stderr   []byte `json:"stderr"`
+	Killed   bool   `json:"killed"`
+}
+
+// runProcess spawns a process, feeds `input` in order ({stdin}, {resize}, {eof}) and reads it to
+// its end. `killAfterMs` closes the process through the SDK; any other failure stays a failure.
+func runProcess(ctx context.Context, m *nestlet.Machine, a args) (any, error) {
+	o := a.obj("options")
+	options := &nestlet.ProcessOptions{Cwd: o.str("cwd"), User: o.str("user"), Stdin: a.has("input")}
+	if t := o.obj("terminal"); t != nil {
+		options.Terminal = &nestlet.TerminalSize{Rows: t.u32("rows"), Cols: t.u32("cols")}
+	}
+	if env := o.obj("env"); env != nil {
+		options.Env = map[string]string{}
+		for k, v := range env {
+			options.Env[k] = v.(string)
+		}
+	}
+	p, err := m.Spawn(ctx, argv(a["command"]), options)
+	if err != nil {
+		return nil, err
+	}
+	defer p.Close()
+	var killed atomic.Bool
+	if a.has("killAfterMs") {
+		timer := time.AfterFunc(time.Duration(a.u64("killAfterMs"))*time.Millisecond, func() {
+			killed.Store(true)
+			p.Close()
+		})
+		defer timer.Stop()
+	}
+	var stdout, stderr []byte
+	var outErr, errErr, feedErr error
+	var readers sync.WaitGroup
+	readers.Add(3)
+	go func() { defer readers.Done(); stdout, outErr = io.ReadAll(p.Stdout()) }()
+	go func() {
+		defer readers.Done()
+		if r := p.Stderr(); r != nil {
+			stderr, errErr = io.ReadAll(r)
+		}
+	}()
+	go func() { defer readers.Done(); feedErr = feed(p, a.list("input")) }()
+	exit, err := p.Wait()
+	readers.Wait()
+	if err != nil {
+		if killed.Load() {
+			return runResult{Killed: true}, nil
+		}
+		return nil, err
+	}
+	if !killed.Load() {
+		for _, e := range []error{outErr, errErr, feedErr} {
+			if e != nil {
+				return nil, e
+			}
+		}
+	}
+	return runResult{ExitCode: exit.Code, Signal: exit.Signal, Stdout: stdout, Stderr: stderr}, nil
+}
+
+func feed(p *nestlet.Process, input []any) error {
+	for _, item := range input {
+		step := args(item.(map[string]any))
+		switch {
+		case step.has("stdin"):
+			data, _ := step["stdin"].([]byte)
+			if s, ok := step["stdin"].(string); ok {
+				data = []byte(s)
+			}
+			if _, err := p.Stdin().Write(data); err != nil {
+				return err
+			}
+		case step.has("resize"):
+			size := step.obj("resize")
+			if err := p.Resize(size.u32("rows"), size.u32("cols")); err != nil {
+				return err
+			}
+		default:
+			if err := p.Stdin().Close(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func argv(v any) []string {
+	var out []string
+	for _, item := range v.([]any) {
+		out = append(out, item.(string))
+	}
+	return out
+}
+
+// connection is the `connect` result: one HTTP request to a loopback endpoint.
+type connection struct {
+	Connected bool   `json:"connected"`
+	Status    uint32 `json:"status,omitempty"`
+	Body      string `json:"body,omitempty"`
+}
+
+// connect refuses nothing: a refused or silent endpoint is `connected: false`, which is what the
+// scenario asserts about a released forward.
+func connect(ctx context.Context, a args) (any, error) {
+	timeout := time.Second
+	if a.has("timeoutMs") {
+		timeout = time.Duration(a.u64("timeoutMs")) * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://%s:%d/", a.str("host"), a.u32("port")), nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	response, err := client.Do(request)
+	if err != nil {
+		return connection{}, nil
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(response.Body)
+	if err != nil {
+		return connection{}, nil
+	}
+	return connection{Connected: true, Status: uint32(response.StatusCode), Body: string(body)}, nil
 }
 
 func command(v any) nestlet.Command {
@@ -164,9 +359,17 @@ func settled(run func(ctx context.Context, m *nestlet.Machine, a args) error) op
 	}
 }
 
-func forkOptions(a args) *nestlet.ForkOptions {
+func forkOptions(a args) (*nestlet.ForkOptions, error) {
 	o := a.obj("options")
-	return &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB")}
+	options := &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB")}
+	if o.has("network") {
+		plan, err := networkPlan(o["network"])
+		if err != nil {
+			return nil, err
+		}
+		options.Network = &plan
+	}
+	return options, nil
 }
 
 func operations() map[string]operation {
@@ -186,10 +389,65 @@ func operations() map[string]operation {
 		},
 		"abandon": settled(func(_ context.Context, m *nestlet.Machine, _ args) error { m.Abandon(); return nil }),
 		"stop":    settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Stop(ctx) }),
-		"destroy": settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Destroy(ctx) }),
+		// On a handle, or by id: the release another client makes.
+		"destroy": func(ctx context.Context, c *nestlet.Client, a args, on any) (any, error) {
+			if m, ok := on.(*nestlet.Machine); ok {
+				return m, m.Destroy(ctx)
+			}
+			_, err := c.DeleteMachine(ctx, a.str("id"))
+			return nil, err
+		},
 		"restart": settled(func(ctx context.Context, m *nestlet.Machine, a args) error {
 			return m.Restart(ctx, &nestlet.RestartOptions{StartTimeoutMs: a.obj("options").u32("startTimeoutMs")})
 		}),
+		"run": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
+			return runProcess(ctx, on.(*nestlet.Machine), a)
+		},
+		"machines.list": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
+			return listMachines(ctx, c, a)
+		},
+		// On a handle, or by id: what a second client of the host can do.
+		"machines.renewLease": func(ctx context.Context, c *nestlet.Client, a args, on any) (any, error) {
+			var reply *wire.Machine
+			var err error
+			if m, ok := on.(*nestlet.Machine); ok {
+				reply, err = m.RenewLease(ctx)
+			} else {
+				reply, err = c.RenewMachineLease(ctx, a.str("id"))
+			}
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"leaseRemainingMs": reply.GetLeaseRemainingMs()}, nil
+		},
+		"machines.startWorkload": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
+			var argv []string
+			for _, value := range a.list("command") {
+				argv = append(argv, value.(string))
+			}
+			return on.(*nestlet.Machine).StartWorkload(ctx, &wire.StartMachineWorkloadRequest{
+				RequestId: a.str("requestId"), ImageDefault: !a.has("command"), Argv: argv,
+			})
+		},
+		"machines.workload": func(ctx context.Context, _ *nestlet.Client, _ args, on any) (any, error) {
+			workload := func(ctx context.Context) (*wire.WorkloadStatus, error) { return nil, nil }
+			switch handle := on.(type) {
+			case *nestlet.Machine:
+				workload = handle.Workload
+			case *nestlet.MachineObserver:
+				workload = handle.Workload
+			}
+			status, err := workload(ctx)
+			if err != nil || status == nil {
+				return nil, err
+			}
+			result := map[string]any{"state": status.GetState().String()}
+			if code, ok := status.GetExit().GetOutcome().(*wire.ProcessExit_Code); ok {
+				result["exitCode"] = code.Code
+			}
+			return result, nil
+		},
+		"connect": func(ctx context.Context, _ *nestlet.Client, a args, _ any) (any, error) { return connect(ctx, a) },
 		"exec": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			o := a.obj("options")
 			return on.(*nestlet.Machine).Exec(ctx, command(a["command"]), &nestlet.ExecOptions{TimeoutMs: o.u32("timeoutMs"), MaxOutputBytes: o.u32("maxOutputBytes")})
@@ -208,10 +466,14 @@ func operations() map[string]operation {
 			return on.(*nestlet.Machine).Seal(ctx, a.str("diskId"))
 		},
 		"fork": func(ctx context.Context, c *nestlet.Client, a args, on any) (any, error) {
-			if m, ok := on.(*nestlet.Machine); ok {
-				return m.Fork(ctx, forkOptions(a))
+			options, err := forkOptions(a)
+			if err != nil {
+				return nil, err
 			}
-			return c.Fork(ctx, machineRef(a["source"]), forkOptions(a))
+			if m, ok := on.(*nestlet.Machine); ok {
+				return m.Fork(ctx, options)
+			}
+			return c.Fork(ctx, machineRef(a["source"]), options)
 		},
 		"snapshot": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs")})

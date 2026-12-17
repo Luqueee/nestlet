@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
-import { MachineConfigError, Network } from '../../../dist/index.js';
+import { Network } from '../../../dist/index.js';
 import { Machine } from '../../../dist/entry.js';
 import { Fail, field, kind } from '../../support/machines-host.mjs';
 import { archive, hostId, imageHost, imageMachineHandlers } from '../../support/images-host.mjs';
@@ -22,14 +22,11 @@ async function withImage(body) {
   }
 }
 
-/** The image form's request with the defaults of the system form. @param {{ image?: { hostId: string, reference: string }, diskId: string, cpus: number, memoryMib: number, network?: unknown, mounts: unknown[] } | undefined} request @param {string} host @param {string} reference */
+/** The image form's request. @param {{ image?: { hostId: string, reference: string }, diskId: string, network?: unknown, mounts: unknown[] } | undefined} request @param {string} host @param {string} reference */
 function assertImageRequest(request, host, reference) {
   assert.equal(request?.image?.hostId, host);
   assert.equal(request?.image?.reference, reference);
-  assert.deepEqual(
-    [request?.diskId, request?.cpus, request?.memoryMib, request?.network, request?.mounts.length],
-    ['', 1, 512, undefined, 0],
-  );
+  assert.deepEqual([request?.diskId, request?.network, request?.mounts.length], ['', undefined, 0]);
 }
 
 await test('a handle and a tag start equivalent machines; the handle pins its digest', async () => {
@@ -128,13 +125,11 @@ await test('a wrong kind of value is rejected by the image form and the system f
   });
 });
 
-await test('an image handle issued by another host is rejected before the start', async () => {
+await test('an image handle issued by another host is rejected by the host', async () => {
   await withImage(async ({ host, image }) => {
     const stale = { ...image, hostId: 'other-host' };
-    await assert.rejects(host.client.machines.builder().image(stale).start(), (error) => {
-      return error instanceof MachineConfigError && error.field === 'image';
-    });
-    assert.equal(host.requests.start.length, 0);
+    await assert.rejects(host.client.machines.builder().image(stale).start(), kind('not-found'));
+    assert.equal(host.requests.start.length, 1);
   });
 });
 

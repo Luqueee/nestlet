@@ -1,5 +1,54 @@
 use super::*;
 
+fn account_root(passwd: &str, group: &str) -> (std::path::PathBuf, CString) {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "nestlet-identity-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::SeqCst)
+    ));
+    std::fs::create_dir_all(root.join("etc")).unwrap();
+    std::fs::write(root.join("etc/passwd"), passwd).unwrap();
+    std::fs::write(root.join("etc/group"), group).unwrap();
+    let c = CString::new(root.to_str().unwrap()).unwrap();
+    (root, c)
+}
+
+#[test]
+fn identity_resolves_names_numbers_groups_and_root_from_the_given_root() {
+    let (dir, root) = account_root(
+        "root:x:0:0::/root:/bin/sh\napp:x:1000:1001::/home/app:/bin/sh\n",
+        "root:x:0:\nstaff:x:1001:\nops:x:2000:app,other\nweb:x:3000:app\n",
+    );
+    // Empty means root; a name takes the account's group and its supplementary groups.
+    assert_eq!(identity(&root, "").unwrap(), (0, 0, vec![]));
+    assert_eq!(
+        identity(&root, "app").unwrap(),
+        (1000, 1001, vec![2000, 3000])
+    );
+    // A numeric user without an account keeps the default group 0 and no supplementary groups.
+    assert_eq!(identity(&root, "4242").unwrap(), (4242, 0, vec![]));
+    // An explicit group, by name or number, replaces the default and drops the supplementary ones.
+    assert_eq!(identity(&root, "app:web").unwrap(), (1000, 3000, vec![]));
+    assert_eq!(identity(&root, "app:77").unwrap(), (1000, 77, vec![]));
+    for bad in ["nobody", "app:nogroup", "app:", ":1", "a:b:c"] {
+        assert!(identity(&root, bad).is_err(), "{bad}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn identity_reads_only_beneath_the_given_root() {
+    use std::os::unix::fs::symlink;
+    let (dir, root) = account_root("app:x:1000:1000::/:/bin/sh\n", "");
+    // A link out of the root is resolved inside it, so it cannot reveal a host-side account.
+    std::fs::remove_file(dir.join("etc/passwd")).unwrap();
+    symlink("/etc/passwd", dir.join("etc/passwd")).unwrap();
+    assert!(identity(&root, "app").is_err());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn dns_initialization_preserves_resolver_and_confines_etc() {
     use std::os::unix::fs::symlink;

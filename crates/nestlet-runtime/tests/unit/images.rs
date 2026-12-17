@@ -17,6 +17,18 @@ impl Dir {
         Self(path)
     }
 
+    /// Files staged and not cleaned up: in `tmp` (what older hosts left) and in the staging
+    /// directory of every live catalog.
+    fn staged(&self) -> usize {
+        let sessions = fs::read_dir(self.0.join("images/sessions")).unwrap();
+        let inside: usize = sessions
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .map(|entry| fs::read_dir(entry.path()).unwrap().count())
+            .sum();
+        fs::read_dir(self.0.join("images/tmp")).unwrap().count() + inside
+    }
+
     fn catalog(&self) -> ImageCatalog {
         ImageCatalog::open(&self.0, ImageLimits::default()).unwrap()
     }
@@ -190,7 +202,53 @@ fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {
         digest
     );
     assert_eq!(catalog.list().unwrap().len(), 1);
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
+}
+
+#[test]
+fn a_configured_layout_is_imported_untagged_and_left_intact() {
+    let dir = Dir::new("configured");
+    let catalog = dir.catalog();
+    let (layout, digest) = layout_of(&dir, &catalog, "src");
+    let before = tree(&layout);
+    let info = catalog.import_configured(&layout).unwrap();
+    assert_eq!(info.digest, digest);
+    assert!(info.tags.is_empty());
+    assert_eq!(tree(&layout), before);
+    assert_eq!(dir.staged(), 0);
+    // Importing the same layout again is idempotent.
+    assert_eq!(catalog.import_configured(&layout).unwrap().digest, digest);
+    assert_eq!(tree(&layout), before);
+    assert_eq!(catalog.list().unwrap().len(), 1);
+    assert_eq!(dir.staged(), 0);
+}
+
+#[test]
+fn a_bad_configured_layout_adds_nothing_is_left_intact_and_cleans_staging() {
+    let dir = Dir::new("configured-bad");
+    let catalog = dir.catalog();
+    // Not a layout: stage fails before anything is copied.
+    let empty = dir.0.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    assert!(catalog.import_configured(&empty).is_err());
+    assert_eq!(tree(&empty), BTreeMap::new());
+    // Staged fine but a blob no longer matches its digest: verification fails after the copy.
+    let (layout, _) = layout_of(&dir, &catalog, "src");
+    let blob = fs::read_dir(layout.join("blobs/sha256"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .max_by_key(|p| fs::metadata(p).unwrap().len())
+        .unwrap();
+    let mut bytes = fs::read(&blob).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&blob, bytes).unwrap();
+    let before = tree(&layout);
+    let error = catalog.import_configured(&layout).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
+    assert_eq!(tree(&layout), before);
+    assert!(catalog.list().unwrap().is_empty());
+    assert_eq!(dir.staged(), 0);
 }
 
 #[test]
@@ -254,7 +312,7 @@ fn a_digest_mismatch_adds_nothing_and_leaves_earlier_images_alone() {
         catalog.inspect("new").unwrap_err().kind(),
         ErrorKind::NotFound
     );
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
 }
 
 #[test]
@@ -301,7 +359,7 @@ fn unsafe_layer_entries_and_foreign_archives_are_rejected() {
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     }
     assert!(catalog.list().unwrap().is_empty());
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
 }
 
 #[test]
@@ -422,7 +480,7 @@ fn staging_left_by_a_crash_is_swept() {
     fs::create_dir_all(dir.0.join("images/tmp/upload-x.layout/blobs")).unwrap();
     fs::write(dir.0.join("images/tmp/upload-y.tar"), b"x").unwrap();
     drop(dir.catalog());
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
 }
 
 #[test]
@@ -556,7 +614,7 @@ fn concurrent_pins_removals_and_prunes_never_take_a_held_image() {
         ErrorKind::NotFound
     );
     assert!(published(&dir).is_empty(), "{:?}", published(&dir));
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
 }
 
 #[test]
@@ -614,7 +672,7 @@ fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging(
         )
         .unwrap_err();
     assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
     assert_eq!(published(&dir), before);
     assert_eq!(catalog.list().unwrap().len(), 1);
     assert!(catalog.inspect("new").is_err());
@@ -625,7 +683,7 @@ fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging(
     fs::write(staging.join("blobs/sha256/partial"), &full[..at + 100]).unwrap();
     drop(catalog);
     let catalog = dir.catalog();
-    assert_eq!(fs::read_dir(dir.0.join("images/tmp")).unwrap().count(), 0);
+    assert_eq!(dir.staged(), 0);
     assert_eq!(
         catalog
             .load(&dir.file("full.tar", &full), Some("new"))
@@ -735,4 +793,100 @@ fn a_write_failure_during_a_load_leaves_the_catalog_unchanged() {
         dir.catalog().inspect("keep").unwrap().info.digest,
         keep_digest
     );
+}
+
+#[test]
+fn hosts_opening_a_fresh_catalog_together_agree_on_one_identity() {
+    let dir = Dir::new("shared-init");
+    let barrier = std::sync::Barrier::new(6);
+    let ids: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    dir.catalog().host_id().to_owned()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(
+        ids.iter().all(|id| id == &ids[0] && id.len() == 32),
+        "{ids:?}"
+    );
+    assert_eq!(dir.catalog().host_id(), ids[0]);
+}
+
+#[test]
+fn opening_a_catalog_leaves_another_hosts_active_staging_and_sweeps_only_dead_hosts() {
+    let dir = Dir::new("shared-sweep");
+    let active = dir.catalog();
+    let upload = active.staging_file().unwrap();
+    fs::write(&upload, b"half an archive").unwrap();
+    let layout = active.staging_layout().unwrap();
+    fs::create_dir_all(layout.join("blobs/sha256")).unwrap();
+    // A host that died leaves its lock unheld.
+    let sessions = dir.0.join("images/sessions");
+    fs::create_dir(sessions.join("00000000deadbeef")).unwrap();
+    fs::write(sessions.join("00000000deadbeef/upload.tar"), b"x").unwrap();
+    fs::write(sessions.join("00000000deadbeef.lock"), b"").unwrap();
+    let other = dir.catalog();
+    assert_eq!(fs::read(&upload).unwrap(), b"half an archive");
+    assert!(layout.join("blobs/sha256").is_dir());
+    assert!(!sessions.join("00000000deadbeef").exists());
+    assert!(!sessions.join("00000000deadbeef.lock").exists());
+    // Each host's staging goes with it, the other's stays.
+    drop(other);
+    assert!(upload.is_file());
+    drop(active);
+    assert!(!upload.exists());
+}
+
+#[test]
+fn two_hosts_publishing_the_same_image_leave_one_intact_image_with_every_tag() {
+    let dir = Dir::new("shared-publish");
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let file = dir.file("a.tar", &bytes);
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for tag in ["first", "second"] {
+            let (dir, file, barrier, digest) = (&dir, &file, &barrier, &digest);
+            scope.spawn(move || {
+                let catalog = dir.catalog();
+                barrier.wait();
+                for round in 0..10 {
+                    let info = catalog.load(file, Some(&format!("{tag}:{round}"))).unwrap();
+                    assert_eq!(info.digest, *digest);
+                }
+            });
+        }
+    });
+    let catalog = dir.catalog();
+    let images = catalog.list().unwrap();
+    assert_eq!(images.len(), 1);
+    // Every tag from both hosts survived: updates to the tag file are not lost.
+    assert_eq!(images[0].tags.len(), 20, "{:?}", images[0].tags);
+    let hex = digest.trim_start_matches("sha256:");
+    assert_eq!(published(&dir), [hex.to_owned(), format!("{hex}.json")]);
+    let pin = catalog.pin("first:3").unwrap();
+    assert!(pin.layout().join("index.json").is_file());
+    assert_eq!(dir.staged(), 0);
+}
+
+#[test]
+fn a_pin_held_by_one_host_protects_the_image_from_removal_and_prune_by_another() {
+    let dir = Dir::new("shared-pin");
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let (first, second) = (dir.catalog(), dir.catalog());
+    first.load(&dir.file("a.tar", &bytes), None).unwrap();
+    let pin = first.pin(&digest).unwrap();
+    assert_eq!(
+        second.remove(&digest).unwrap_err().kind(),
+        ErrorKind::ResourceBusy
+    );
+    assert!(second.prune().unwrap().removed.is_empty());
+    assert!(pin.layout().join("index.json").is_file());
+    drop(pin);
+    assert!(second.remove(&digest).unwrap().1);
+    assert!(first.list().unwrap().is_empty());
 }

@@ -2,13 +2,17 @@
 //!
 //! Layout under `<store>/images`: `layouts/<hex>/` (an OCI layout directory), `layouts/<hex>.json`
 //! (written last, so a manifest means the image is published), `tags.json` (tag to digest),
-//! `pins/<hex>` (lock files held by users of an image), `tmp/` (staging) and `.lock`, which
-//! serializes changes. An image is named by the digest of its manifest; a tag is a mutable
-//! pointer to one. Content is verified before it is published and never changes afterwards.
+//! `pins/<hex>` (lock files held by users of an image), `sessions/` (one private staging
+//! directory per running host, see [`StagingArea`]), `tmp/` (what a host that predates
+//! sessions left behind) and `.lock`, which serializes changes across threads and processes.
+//! An image is named by the digest of its manifest; a tag is a mutable pointer to one.
+//! Content is verified before it is published and never changes afterwards. Hosts may share a
+//! catalog: nothing a host stages is visible to another, and only the lock-protected steps
+//! change shared files.
 use crate::host_grpc::reason::{self, ErrorReason};
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
@@ -18,6 +22,8 @@ use nestlet_images::{
 };
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
+
+use crate::system_disks::{StagingArea, random_hex};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ImageLimits {
@@ -108,6 +114,7 @@ pub struct ImageCatalog {
     root: PathBuf,
     host_id: String,
     limits: ImageLimits,
+    staging: StagingArea,
 }
 
 fn invalid(text: impl Into<String>) -> io::Error {
@@ -218,30 +225,35 @@ fn dir_size(path: &Path) -> u64 {
 }
 
 impl ImageCatalog {
-    /// Open or create the catalog under a system disk store root, sweeping staging left by an
-    /// import that did not finish.
+    /// Open or create the catalog under a system disk store root. Staging of hosts that are
+    /// gone is swept; staging of running hosts is left alone.
     pub fn open(store_root: &Path, limits: ImageLimits) -> io::Result<Self> {
         let root = store_root.join("images");
         for sub in ["layouts", "pins", "tmp"] {
             private_dir(&root.join(sub))?;
         }
         let root = fs::canonicalize(root)?;
-        let host_id = match fs::read_to_string(root.join("host-id")) {
+        let staging = StagingArea::open(&root.join("sessions"))?;
+        let mut catalog = Self {
+            root,
+            host_id: String::new(),
+            limits,
+            staging,
+        };
+        let _guard = catalog.guard()?;
+        // The identity is created once, by whichever host gets here first.
+        catalog.host_id = match fs::read_to_string(catalog.root.join("host-id")) {
             Ok(id) if id.len() == 32 => id,
             _ => {
-                let mut bytes = [0u8; 16];
-                File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-                let id: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-                fs::write(root.join("host-id"), &id)?;
+                let id = random_hex(16)?;
+                let staged = catalog.staging.unique("host-id");
+                fs::write(&staged, &id)?;
+                fs::rename(staged, catalog.root.join("host-id"))?;
                 id
             }
         };
-        let catalog = Self {
-            root,
-            host_id,
-            limits,
-        };
-        let _guard = catalog.guard()?;
+        // `tmp` only holds what a host from before sessions left behind; such a host must be
+        // stopped before another opens its catalog.
         for entry in fs::read_dir(catalog.root.join("tmp"))? {
             let path = entry?.path();
             if path.is_dir() {
@@ -261,12 +273,9 @@ impl ImageCatalog {
         self.limits
     }
 
-    /// A private directory for staging an archive, inside the catalog.
+    /// A fresh path for staging an archive, in this host's staging directory of the catalog.
     pub fn staging_file(&self) -> io::Result<PathBuf> {
-        let mut bytes = [0u8; 8];
-        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-        let name: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(self.root.join("tmp").join(format!("upload-{name}.tar")))
+        Ok(self.staging.unique("upload.tar"))
     }
 
     fn guard(&self) -> io::Result<File> {
@@ -299,7 +308,8 @@ impl ImageCatalog {
 
     fn save_tags(&self, tags: &Tags) -> io::Result<()> {
         let path = self.root.join("tags.json");
-        let temporary = self.root.join("tmp").join("tags.json");
+        // Callers hold the lock, so the name is not contended; the area is this host's own.
+        let temporary = self.staging.dir().join("tags.json");
         let mut file = fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -446,7 +456,7 @@ impl ImageCatalog {
         self.publish(staging, tag)
     }
 
-    /// A fresh path under the catalog's private staging area, not yet created, for a layout
+    /// A fresh path under this host's staging area of the catalog, not yet created, for a layout
     /// a caller assembles itself (a pull) before `import_layout`.
     pub fn staging_layout(&self) -> io::Result<PathBuf> {
         Ok(self.staging_file()?.with_extension("layout"))
@@ -510,17 +520,21 @@ impl ImageCatalog {
                     .collect(),
                 config_json: described.config.to_string(),
             };
+            // Complete before it is linked: another host reads metadata without the lock, and
+            // a manifest means the image is published.
+            let staged = self.staging.unique("meta.json");
             let written = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(self.meta_path(&hex))
+                .open(&staged)
                 .and_then(|mut file| {
                     file.write_all(&serde_json::to_vec_pretty(&meta).map_err(io::Error::other)?)?;
                     file.sync_all()
-                });
+                })
+                .and_then(|()| fs::hard_link(&staged, self.meta_path(&hex)));
+            let _ = fs::remove_file(&staged);
             if let Err(error) = written {
-                let _ = fs::remove_file(self.meta_path(&hex));
                 let _ = fs::remove_dir_all(&published);
                 return Err(error);
             }

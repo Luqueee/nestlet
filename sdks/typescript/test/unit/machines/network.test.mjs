@@ -149,7 +149,6 @@ await test('invalid plans never reach the host', async () => {
       () => Network.bridge('br0').static({ ...staticOptions, gateway: '192.168.51.1' }),
       () => Network.bridge('br0').static({ ...staticOptions, gateway: '192.168.50.10' }),
       () => Network.bridge('br0').static({ ...staticOptions, gateway: 'gw' }),
-      () => Network.bridge('br0').static({ ...staticOptions, dns: ['1.1.1.1', '1.1.1.1'] }),
       () =>
         Network.bridge('br0').static({
           ...staticOptions,
@@ -180,30 +179,41 @@ await test('invalid plans never reach the host', async () => {
   }
 });
 
-await test('a plan the host does not offer fails before the request', async () => {
-  const host = await fakeHost({ negotiate: negotiate({ natNetwork: false }) });
+await test('the host refuses unsupported network plans on both start and fork', async () => {
+  const host = await fakeHost({
+    negotiate: negotiate({ natNetwork: false }),
+    start: (r) => {
+      if (r.nat)
+        throw new Fail(status.FAILED_PRECONDITION, 'secret host detail', 'network_unavailable');
+      return { machineId: 'm-1', state: MachineState.RUNNING, name: r.name };
+    },
+    fork: () => {
+      throw new Fail(status.FAILED_PRECONDITION, 'secret host detail', 'network_unavailable');
+    },
+  });
   try {
     const source = await builder(host).network('dhcp').start();
-    await assert.rejects(
-      builder(host).network(Network.nat()).start(),
-      kind('unsupported-capability'),
-    );
-    await assert.rejects(source.fork({ network: Network.nat() }), kind('unsupported-capability'));
-    assert.equal(host.requests.start.length, 1);
-    assert.equal(host.requests.fork.length, 0);
+    await assert.rejects(builder(host).network(Network.nat()).start(), kind('network-unavailable'));
+    await assert.rejects(source.fork({ network: Network.nat() }), kind('network-unavailable'));
+    assert.equal(host.requests.start.length, 2);
+    assert.ok(host.requests.start[1]?.nat);
+    assert.equal(host.requests.fork.length, 1);
+    assert.ok(host.requests.fork[0]?.nat);
   } finally {
     await host.close();
   }
   const bridgeless = await fakeHost({
     negotiate: negotiate({ bridgeNetwork: false, bridges: [], defaultBridge: '' }),
+    start: (r) => {
+      if (!r.nat)
+        throw new Fail(status.FAILED_PRECONDITION, 'secret host detail', 'network_unavailable');
+      return { machineId: 'm-1', state: MachineState.RUNNING, name: r.name };
+    },
   });
   try {
-    await assert.rejects(
-      builder(bridgeless).network('dhcp').start(),
-      kind('unsupported-capability'),
-    );
+    await assert.rejects(builder(bridgeless).network('dhcp').start(), kind('network-unavailable'));
     await builder(bridgeless).network(Network.nat()).start();
-    assert.equal(bridgeless.requests.start.length, 1);
+    assert.equal(bridgeless.requests.start.length, 2);
     assert.equal((await bridgeless.client.machines.negotiate()).defaultBridge, undefined);
   } finally {
     await bridgeless.close();

@@ -214,14 +214,13 @@ fn read_bounded(reader: impl Read, limit: u64, name: &str) -> io::Result<Vec<u8>
     Ok(data)
 }
 
-fn read_optional(path: &std::ffi::CStr) -> io::Result<String> {
+fn read_optional(root: &std::ffi::CStr, path: &std::ffi::CStr) -> io::Result<String> {
     #[repr(C)]
     struct OpenHow {
         flags: u64,
         mode: u64,
         resolve: u64,
     }
-    let root = CString::new(ROOT).unwrap();
     let fd = unsafe {
         libc::open(
             root.as_ptr(),
@@ -261,14 +260,20 @@ fn read_optional(path: &std::ffi::CStr) -> io::Result<String> {
     String::from_utf8(data).map_err(|e| invalid(e.to_string()))
 }
 
-fn identity(user: &str) -> io::Result<(u32, u32, Vec<u32>)> {
+/// The user and group ids `user` (`name[:group]`, names or numbers, empty for root) selects, read
+/// from the account files of the guest's own root filesystem.
+pub(crate) fn guest_identity(user: &str) -> io::Result<(u32, u32, Vec<u32>)> {
+    identity(c"/", user)
+}
+
+fn identity(root: &std::ffi::CStr, user: &str) -> io::Result<(u32, u32, Vec<u32>)> {
     let mut parts = if user.is_empty() { "0" } else { user }.split(':');
     let name = parts.next().unwrap();
     let group = parts.next();
     if name.is_empty() || group == Some("") || parts.next().is_some() {
         return Err(invalid("invalid image user"));
     }
-    let passwd = read_optional(c"/etc/passwd")?;
+    let passwd = read_optional(root, c"/etc/passwd")?;
     let entry = passwd
         .lines()
         .filter_map(|line| {
@@ -284,7 +289,7 @@ fn identity(user: &str) -> io::Result<(u32, u32, Vec<u32>)> {
             .ok_or_else(|| invalid("unknown workspace user"))?,
     };
     let default_gid = entry.as_ref().and_then(|v| v[3].parse().ok()).unwrap_or(0);
-    let groups_file = read_optional(c"/etc/group")?;
+    let groups_file = read_optional(root, c"/etc/group")?;
     let gid = match group {
         None => default_gid,
         Some(value) => match value.parse::<u32>() {
@@ -432,7 +437,7 @@ pub(crate) fn prepare(request: v3::StartRequest) -> io::Result<WorkspaceContext>
         None => "",
     };
     let user = request.user.unwrap_or_else(|| image_user.to_owned());
-    let (uid, gid, groups) = identity(&user)?;
+    let (uid, gid, groups) = identity(&CString::new(ROOT).unwrap(), &user)?;
     Ok(WorkspaceContext {
         request: nestlet_protocol::v3::StartRequest {
             argv: request.argv,

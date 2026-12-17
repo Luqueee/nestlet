@@ -56,7 +56,7 @@ impl Inner {
                 "only a machine that runs an image can be committed; seal a system disk machine instead",
             ));
         }
-        let dir = BuildDir::create(&self.store.root().join("build")).map_err(status_of)?;
+        let dir = BuildDir::create(&self.build_work_root()).map_err(status_of)?;
         let overlay = dir.file("overlay.qcow2");
         let (base, top) = (dir.file("base.raw"), dir.file("top.raw"));
         // The machine is paused only while its disk file is copied.

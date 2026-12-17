@@ -9,6 +9,8 @@ export interface MachinesApi {
   upload: Streams['upload'];
   /** Server-streaming RPC: the reply parts. @internal */
   download: Streams['download'];
+  /** Bidirectional RPC without a deadline. @internal */
+  duplex: Streams['duplex'];
 }
 
 export interface HostConnection {

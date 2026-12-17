@@ -1,0 +1,84 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/options.proto";
+
+// The size of a terminal; both values are 1 to 65535.
+message TerminalSize {
+  // Terminal height in character rows.
+  uint32 rows = 1 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Terminal width in character columns.
+  uint32 cols = 2 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+}
+
+// Environment variable of a process. The key is not empty and has no `=`; neither has a NUL.
+message ProcessEnv {
+  // Environment variable name.
+  string key = 1 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Environment variable value.
+  string value = 2 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+}
+
+// Starts the process. It is the first message of RunMachineProcess.
+message ProcessStart {
+  // ID of the machine to run the process in. It must be running.
+  string machine_id = 1 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Literal arguments, no shell; not empty, at most 1024 of at most 16384 bytes, none with a NUL.
+  repeated string argv = 2 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Environment added to the base of the machine: an image machine's image config `Env`, a
+  // system-disk machine's `PATH` default. A name given here replaces the base value. Nothing is
+  // inherited from the agent or the caller.
+  repeated ProcessEnv env = 3 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Absolute working directory in the machine's process root: the image's root for an image
+  // machine, the guest's for a system-disk machine. A directory that does not exist fails the
+  // start. Empty selects `/`.
+  string cwd = 4 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // `name[:group]`, each a name or a number, resolved in the machine's own /etc/passwd and
+  // /etc/group. Empty selects the root user for a system disk and the image's configured user for
+  // an image. A number need not have an account; a user without a group takes its account's
+  // group, or 0. This selects the process's identity only: it is not a sandbox, and root is a valid
+  // choice, as it is for any client of the host socket.
+  string user = 5 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Whether the client sends input. Without it, stdin is closed at once.
+  bool stdin = 6 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Runs the process on a pseudo-terminal of this size. Its output, and its stderr, come as stdout.
+  TerminalSize terminal = 7 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+}
+
+// One message of the client of RunMachineProcess: `start` first, then any of the others.
+message RunMachineProcessRequest {
+  oneof message {
+    // The process to start, sent first.
+    ProcessStart start = 1 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+    // Input for the process; at most 1 MiB per message. Only after `start.stdin`.
+    bytes stdin = 2 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+    // No more input. Only after `start.stdin`; with a terminal it sends end-of-file (^D).
+    bool eof = 3 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+    // Only with `start.terminal`.
+    TerminalSize resize = 4 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  }
+}
+
+// How a process ended.
+message ProcessExit {
+  oneof outcome {
+    // The exit code.
+    int32 code = 1;
+    // The number of the signal that ended it.
+    int32 signal = 2;
+  }
+}
+
+// One message of the host of RunMachineProcess: `started` first, `exit` last.
+message RunMachineProcessResponse {
+  oneof message {
+    // The process is running.
+    bool started = 1;
+    // Standard output.
+    bytes stdout = 2;
+    // Standard error, absent for pseudo-terminal processes.
+    bytes stderr = 3;
+    // The process's exit status.
+    ProcessExit exit = 4;
+  }
+}

@@ -71,6 +71,7 @@ fn member_type(s: &Setter) -> Result<&'static str, String> {
     Ok(match s.kind.as_str() {
         "system_disk" => "string",
         "image" => "ImageRef",
+        "u32" if s.field.supports_presence() => "*uint32",
         "u32" => "uint32",
         "plan" => "*NetworkPlan",
         "mount" => "[]mountSpec",
@@ -140,6 +141,7 @@ pub fn build(
     let excluded_by = text(&rules, "excluded_by");
     let excludes = list(&rules, "excludes");
     let label = text(&rules, "excludes_label");
+    let allowed_modes = list(&rules, "allows_mode");
     let [first_field, second_field] = one_of.as_slice() else {
         return Err(format!("{}: one_of needs two fields", request.full_name()));
     };
@@ -207,9 +209,12 @@ pub fn build(
                 );
             }
             "u32" => {
-                let mut bad = format!("{p} < {}", s.min);
+                let mut invalid = Vec::new();
+                if s.min > 0 {
+                    invalid.push(format!("{p} < {}", s.min));
+                }
                 if s.max < u64::from(u32::MAX) {
-                    bad += &format!(" || {p} > {}", s.max);
+                    invalid.push(format!("{p} > {}", s.max));
                 }
                 if s.reason.is_empty() {
                     return Err(format!(
@@ -217,10 +222,23 @@ pub fn build(
                         s.field.full_name()
                     ));
                 }
+                let check = if invalid.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "\tif {} {{\n\t\treturn b.fail(&ConfigError{{Field: {}, Problem: {}}})\n\t}}\n",
+                        invalid.join(" || "),
+                        quote(&s.name),
+                        quote(&s.reason)
+                    )
+                };
+                let value = if s.field.supports_presence() {
+                    format!("&{p}")
+                } else {
+                    p.clone()
+                };
                 out += &format!(
-                    "\n{doc}func (b *{name}) {go}({p} uint32) *{name} {{\n\tif {bad} {{\n\t\treturn b.fail(&ConfigError{{Field: {}, Problem: {}}})\n\t}}\n\tb.{k} = {p}\n\treturn b\n}}\n",
-                    quote(&s.name),
-                    quote(&s.reason)
+                    "\n{doc}func (b *{name}) {go}({p} uint32) *{name} {{\n{check}\tb.{k} = {value}\n\treturn b\n}}\n",
                 );
             }
             "plan" => {
@@ -274,8 +292,13 @@ pub fn build(
             }
         }
         if let Some(alt) = &s.alt {
+            let value = if s.field.supports_presence() {
+                "&mib"
+            } else {
+                "mib"
+            };
             out += &format!(
-                "\n// {} is like {go} but as a size in bytes, rounded up to whole MiB.\nfunc (b *{name}) {}(size uint64) *{name} {{\n\tmib, err := mebibytes({}, size)\n\tif err != nil {{\n\t\treturn b.fail(err)\n\t}}\n\tb.{k} = mib\n\treturn b\n}}\n",
+                "\n// {} is like {go} but as a size in bytes, rounded up to whole MiB.\nfunc (b *{name}) {}(size uint64) *{name} {{\n\tmib, err := mebibytes({}, size)\n\tif err != nil {{\n\t\treturn b.fail(err)\n\t}}\n\tb.{k} = {value}\n\treturn b\n}}\n",
                 exported(alt),
                 exported(alt),
                 quote(alt)
@@ -300,9 +323,14 @@ pub fn build(
             .ok_or("unknown excluded field")?;
         let s = setter_of(&setters, f)?;
         let verb = if field.is_list() { "are" } else { "is" };
+        let mut found = present(s);
+        if s.kind == "plan" {
+            for mode in &allowed_modes {
+                found += &format!(" && b.{}.Mode != {}", key(s), quote(mode));
+            }
+        }
         excluded += &format!(
-            "\tif {} {{\n\t\treturn nil, &ConfigError{{Field: {}, Problem: {}}}\n\t}}\n",
-            present(s),
+            "\tif {found} {{\n\t\treturn nil, &ConfigError{{Field: {}, Problem: {}}}\n\t}}\n",
             quote(field.json_name()),
             quote(&format!("{verb} unsupported for {label}"))
         );
@@ -381,16 +409,15 @@ pub fn build(
         indent(&literal(&pairs), 1)
     );
     start += &format!(
-        "capabilities, err := b.client.gate(ctx, \"start\", {}, \"\")\nif err != nil {{\n\treturn nil, err\n}}\nif err := requireNetwork(\"start\", b.{plan}, capabilities); err != nil {{\n\treturn nil, err\n}}\nif b.{} == nil {{\n\treq.{boot_disk} = b.{first_k}\n\treturn b.send(ctx, req)\n}}\n",
+        "if _, err := b.client.gate(ctx, \"start\", {}, \"\"); err != nil {{\n\treturn nil, err\n}}\nif b.{} == nil {{\n\treq.{boot_disk} = b.{first_k}\n\treturn b.send(ctx, req)\n}}\n",
         capability(&start_requires),
         key(chosen)
     );
     start += &format!(
-        "imageHost, imageReference, err := imageParts({}, b.{})\nif err != nil {{\n\treturn nil, err\n}}\nimages, err := b.client.gate(ctx, \"start\", {}, \"\")\nif err != nil {{\n\treturn nil, err\n}}\nif imageHost != \"\" && imageHost != images.HostID {{\n\treturn nil, &ConfigError{{Field: {}, Problem: \"was issued by another host\"}}\n}}\nreq.{image_field} = &wire.ImageRef{{HostId: imageHost, Reference: imageReference}}\nreturn b.send(ctx, req)\n",
+        "imageHost, imageReference, err := imageParts({}, b.{})\nif err != nil {{\n\treturn nil, err\n}}\nif _, err := b.client.gate(ctx, \"start\", {}, \"\"); err != nil {{\n\treturn nil, err\n}}\nreq.{image_field} = &wire.ImageRef{{HostId: imageHost, Reference: imageReference}}\nreturn b.send(ctx, req)\n",
         quote(&chosen.name),
         key(chosen),
-        capability(&image_requires),
-        quote(&chosen.name)
+        capability(&image_requires)
     );
     out += &format!(
         "\n// Start retries once after a lost connection; the host replays the original machine.\nfunc (b *{name}) Start(ctx context.Context) (*Machine, error) {{\n\tif b.err != nil {{\n\t\treturn nil, b.err\n\t}}\n{}}}\n",

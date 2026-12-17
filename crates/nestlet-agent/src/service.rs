@@ -38,6 +38,34 @@ fn validate_root(request: &StartRequest, workspace_only: bool) -> Result<(), &'s
 }
 
 #[cfg(target_os = "linux")]
+/// The root a foreground `Run` may ask for. A guest-root process may name a user (resolved by the
+/// agent from the guest's own account files); the workspace proxy defaults are workspace-only.
+fn validate_run_root(request: &StartRequest) -> Result<(), &'static str> {
+    use nestlet_protocol::v3::ProcessRoot;
+    match ProcessRoot::try_from(request.root) {
+        Ok(ProcessRoot::Workspace) => Ok(()),
+        Ok(ProcessRoot::Guest) if request.proxy_env.is_empty() => Ok(()),
+        Ok(ProcessRoot::Guest) => Err("guest root does not support proxy environment"),
+        _ => Err("valid process root required"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+/// Whether a guest-root request names what the agent will exec: an argv, an absolute cwd and
+/// well-formed environment entries, none with a NUL.
+fn valid_guest_process(request: &StartRequest) -> bool {
+    let cwd = request.cwd.as_deref().unwrap_or("");
+    !request.argv.is_empty()
+        && !request.argv[0].is_empty()
+        && request.argv.iter().all(|arg| !arg.contains('\0'))
+        && cwd.starts_with('/')
+        && !cwd.contains('\0')
+        && request.env.iter().all(|entry| {
+            !entry.key.is_empty() && !entry.key.contains(['=', '\0']) && !entry.value.contains('\0')
+        })
+}
+
+#[cfg(target_os = "linux")]
 fn file_root(root: i32) -> Option<nestlet_protocol::v3::ProcessRoot> {
     use nestlet_protocol::v3::ProcessRoot;
     match ProcessRoot::try_from(root) {
@@ -222,10 +250,10 @@ impl Control for ControlService {
                 }) => start,
                 _ => return Err(Status::invalid_argument("first input must be start")),
             };
-            let request = start
+            let mut request = start
                 .process
                 .ok_or_else(|| Status::invalid_argument("process is required"))?;
-            validate_root(&request, true).map_err(Status::invalid_argument)?;
+            validate_run_root(&request).map_err(Status::invalid_argument)?;
             if request.ignore_output {
                 return Err(Status::invalid_argument(
                     "foreground output cannot be ignored",
@@ -237,6 +265,28 @@ impl Control for ControlService {
                 .is_some_and(|size| !linux::process::valid_size(size))
             {
                 return Err(Status::invalid_argument("invalid terminal size"));
+            }
+            if request.root == nestlet_protocol::v3::ProcessRoot::Guest as i32 {
+                if !valid_guest_process(&request) {
+                    return Err(Status::invalid_argument("invalid process"));
+                }
+                // The account files are the guest's own; what they say is not reported back.
+                let identity = match request.user.clone() {
+                    Some(user) => Some(
+                        tokio::task::spawn_blocking(move || workspace::guest_identity(&user))
+                            .await
+                            .map_err(|_| Status::internal("user resolution task failed"))?
+                            .map_err(|_| Status::invalid_argument("invalid user"))?,
+                    ),
+                    None => None,
+                };
+                request.user = None;
+                let stream = self
+                    .processes
+                    .run_guest(request, identity, start.stdin, start.terminal, input)
+                    .await
+                    .map_err(|e| *e)?;
+                return Ok(Response::new(stream));
             }
             let context = tokio::task::spawn_blocking(move || workspace::prepare(request))
                 .await
@@ -575,6 +625,71 @@ mod tests {
         );
         request.root = ProcessRoot::Workspace as i32;
         assert!(validate_root(&request, true).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn foreground_runs_in_either_root_with_a_user_only_in_the_guest_root() {
+        let mut request = StartRequest {
+            root: ProcessRoot::Guest as i32,
+            user: Some("1000:1000".into()),
+            argv: vec!["/bin/true".into()],
+            cwd: Some("/".into()),
+            ..Default::default()
+        };
+        assert!(validate_run_root(&request).is_ok());
+        assert!(valid_guest_process(&request));
+        request.proxy_env.push(Env {
+            key: "HTTP_PROXY".into(),
+            value: "x".into(),
+        });
+        assert_eq!(
+            validate_run_root(&request).unwrap_err(),
+            "guest root does not support proxy environment"
+        );
+        request.root = ProcessRoot::Unspecified as i32;
+        assert!(validate_run_root(&request).is_err());
+        request.root = ProcessRoot::Workspace as i32;
+        assert!(validate_run_root(&request).is_ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_guest_process_needs_an_argv_an_absolute_cwd_and_clean_strings() {
+        let ok = StartRequest {
+            root: ProcessRoot::Guest as i32,
+            argv: vec!["/bin/true".into(), "x".into()],
+            cwd: Some("/tmp".into()),
+            env: vec![Env {
+                key: "A".into(),
+                value: "b".into(),
+            }],
+            ..Default::default()
+        };
+        assert!(valid_guest_process(&ok));
+        let bad = |change: &dyn Fn(&mut StartRequest)| {
+            let mut request = ok.clone();
+            change(&mut request);
+            assert!(!valid_guest_process(&request));
+        };
+        bad(&|r| r.argv.clear());
+        bad(&|r| r.argv[0].clear());
+        bad(&|r| r.argv[1] = "a\0b".into());
+        bad(&|r| r.cwd = None);
+        bad(&|r| r.cwd = Some("relative".into()));
+        bad(&|r| r.cwd = Some("/a\0".into()));
+        bad(&|r| r.env[0].key = String::new());
+        bad(&|r| r.env[0].key = "A=B".into());
+        bad(&|r| r.env[0].value = "\0".into());
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn the_guest_announces_guest_foreground_with_foreground() {
+        let capabilities = current::capabilities();
+        use nestlet_protocol::v3::Capability;
+        assert!(capabilities.contains(&(Capability::Foreground as i32)));
+        assert!(capabilities.contains(&(Capability::GuestForeground as i32)));
     }
 
     #[tokio::test]

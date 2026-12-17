@@ -98,6 +98,18 @@ message StaticIpv4 {
   // IPv4 resolvers, at most three.
   repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 format: "ipv4" distinct: true } }];
 }
+// Where a forward is published: always the host's IPv4 loopback address. The endpoint is
+// allocated before the machine starts and only reported once the VM has started with it; it
+// says nothing about whether a service in the guest is ready.
+message TcpEndpoint {
+  option (nestlet.model) = { name: "MachineForward" invalid: "machine forward" };
+  // Host address the forward listens on: "127.0.0.1".
+  string address = 1 [(nestlet.field) = { validate: { required: true } }];
+  // Host port allocated for the forward.
+  uint32 port = 2;
+  // The guest port it reaches.
+  uint32 guest_tcp_port = 3 [(nestlet.field) = { public_name: "guestPort" }];
+}
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
 // never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
 message NatNetwork {

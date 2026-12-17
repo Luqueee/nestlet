@@ -14,7 +14,7 @@ import { hostBinary, startFake, startReal } from './hosts.mjs';
 import { runSteps } from './steps.mjs';
 import { summary } from './report.mjs';
 
-/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, number> }, steps: any[] }} Scenario */
+/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, number | boolean> }, steps: any[] }} Scenario */
 /** @typedef {{ id: string, title: string, verifies: object, host: string, status: 'passed' | 'failed' | 'skipped', cause?: string, reason?: string, notes: string[], durationMs: number }} Outcome */
 
 /** @returns {Scenario[]} */
@@ -32,11 +32,13 @@ function reports(capabilities, name) {
   return Array.isArray(value) ? value.length > 0 : Boolean(value);
 }
 
-/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, number>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
+/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, number | boolean>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
 async function execute(scenario, kind, start) {
   const host = await start(scenario.setup?.system);
   const scratch = mkdtempSync(join(tmpdir(), 'nc-scratch-'));
   const client = createNestletClient({ socketPath: host.socket });
+  /** Every client of this scenario's steps, so none outlives its host. */
+  const opened = [client];
   try {
     const absent = (scenario.fixtures ?? []).find((name) => host.fixtures[name] === undefined);
     if (absent)
@@ -59,11 +61,16 @@ async function execute(scenario, kind, start) {
       unique: new Map(),
       scratch,
       fixtures: host.fixtures,
+      connect: () => {
+        const another = createNestletClient({ socketPath: host.socket });
+        opened.push(another);
+        return another;
+      },
     });
     return { status: 'passed', notes };
   } finally {
     delete process.env.NESTLET_SOCKET;
-    await client.close().catch(() => {});
+    await Promise.all(opened.map((one) => one.close().catch(() => {})));
     await host.stop();
     rmSync(scratch, { recursive: true, force: true });
   }

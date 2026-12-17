@@ -32,8 +32,8 @@ test(
       const old = await machines.builder('web').system(disk).start();
       await old.destroy();
       const web = await machines.builder('web').system(disk).start();
-      // The handle itself is terminal; its bare id reaches the host, which finds no such machine.
-      await assert.rejects(machines.fork(old), { kind: 'failed-precondition' });
+      // The host resolves both the stale handle and its id.
+      await assert.rejects(machines.fork(old), { kind: 'not-found' });
       await assert.rejects(machines.fork(old.id), { kind: 'not-found' });
       const tricky = await machines.builder(web.id).system(disk).start();
       await assert.rejects(machines.fork(web.id), { kind: 'invalid-argument' });

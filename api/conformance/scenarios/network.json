@@ -30,7 +30,20 @@
       "host": ["fake"],
       "steps": [
         {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/24", "gateway": "192.168.0.1"}}, "error": {"reason": "invalid_argument"}},
-        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/31", "gateway": "10.0.0.4"}}, "error": {"reason": "invalid_argument"}}
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/31", "gateway": "10.0.0.4"}}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 64, "network": {"mode": "static", "bridge": "br0", "address": "10.0.0.5/24", "gateway": "10.0.0.1", "dns": ["1.1.1.1", "8.8.8.8", "1.1.1.1"]}}, "error": {"reason": "invalid_argument"}}
+      ]
+    },
+    {
+      "id": "network.fork-without-nat",
+      "title": "The host rejects NAT on a fork when NAT is unavailable",
+      "verifies": {"capability": "machine-workloads", "requirement": "Host-owned SDK behavior", "scenario": "Equivalent workload"},
+      "requires": ["live_disk_capture"],
+      "host": ["fake", "real"],
+      "setup": {"system": {"nat": false}},
+      "steps": [
+        {"call": "fork", "args": {"source": "no-such", "options": {"cpus": 0, "memoryMiB": 0, "network": {"mode": "nat"}}}, "error": {"reason": "network_unavailable"}},
+        {"call": "fork", "args": {"source": "no-such", "options": {"cpus": 0, "memoryMiB": 0}}, "error": {"reason": "not_found"}}
       ]
     },
     {
@@ -42,6 +55,7 @@
       "steps": [
         {"call": "start", "args": {"cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
         {"call": "start", "args": {"system": "no-such-disk", "cpus": 0, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
+        {"call": "start", "args": {"system": "no-such-disk", "cpus": 1, "memoryMiB": 0}, "error": {"reason": "invalid_argument"}},
         {"call": "start", "args": {"system": "no-such-disk", "image": "no-such:1", "cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}}
       ]
     }
