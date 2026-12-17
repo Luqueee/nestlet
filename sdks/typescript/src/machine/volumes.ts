@@ -1,4 +1,4 @@
-import type { ByteSize } from '../facade/machines';
+import type { ByteSize } from './options';
 import { parseSize } from './size';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { Volume } from '../facade/volume';

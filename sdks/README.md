@@ -12,7 +12,7 @@ The SDKs also contain a hand-written runtime and conformance runner. Go wire bin
 ## What every SDK provides
 
 1. **Committed generated output**, produced by `crates/nestlet-codegen` from `api/`, and a command that fails when the committed output is stale.
-2. **A hand-written runtime** (transport, owner stream, host launch, local file walking, observation policy) kept as small as the annotations allow.
+2. **A hand-written runtime** (transport, owner stream, host launch, local file walking, observation policy) kept small.
 3. **A conformance runner** for the scenario format of `api/conformance`, using only the SDK's public API, that reports per scenario passed, failed or skipped and the host kind (`fake` or `real`).
 4. **The same four commands**, through the language's own tooling:
 

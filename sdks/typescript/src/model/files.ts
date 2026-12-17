@@ -1,5 +1,5 @@
 import type { FileWriteResult } from '../facade/files';
-import type { FileReadOptions, FileWriteOptions } from '../facade/machines';
+import type { FileReadOptions, FileWriteOptions } from '../machine/options';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineFiles } from '../machine/api';
 

@@ -59,7 +59,7 @@ export type {
 export type { CreateMachineOptions, WorkloadOptions, WorkloadStatus } from './model/workload';
 
 export type { ExecResult } from './facade/exec';
-export type { ExecOptions, RestartOptions } from './facade/machines';
+export type { ExecOptions, RestartOptions } from './machine/options';
 export type { BuildHostOptions, RegistryPolicy, SystemOptions } from './model/system';
 
 export type { MachineBuilder, MachineClient, NestletClient } from './model/client';

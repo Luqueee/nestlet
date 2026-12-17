@@ -1,5 +1,5 @@
 import type { Image, ImageDetail, ImageLayer, PruneReport, RemoveReport } from '../facade/image';
-import type { ImageOptions, LoadImageOptions, PullImageOptions } from '../facade/machines';
+import type { ImageOptions, LoadImageOptions, PullImageOptions } from '../machine/options';
 
 export type {
   Image,

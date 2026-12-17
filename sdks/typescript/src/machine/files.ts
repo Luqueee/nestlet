@@ -4,7 +4,7 @@ import { open } from 'node:fs/promises';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { FileWriteResult } from '../facade/files';
 import { toFileWriteResult } from '../facade/files_wire';
-import type { FileReadOptions, FileWriteOptions } from '../facade/machines';
+import type { FileReadOptions, FileWriteOptions } from './options';
 import { MachinesService } from '../generated/machines_pb';
 import { MachineConfigError, MachineError, mapped, resourceExhausted } from './errors';
 import { framed } from './transfer';

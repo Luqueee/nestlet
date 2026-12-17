@@ -1,5 +1,5 @@
 import type { Machine } from '../model/core';
-import type { ByteSize } from '../facade/machines';
+import type { ByteSize } from './options';
 import type { SystemDisk } from '../facade/system_disk';
 import type { Volume } from '../facade/volume';
 import type { Image } from '../facade/image';

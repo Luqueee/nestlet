@@ -15,7 +15,7 @@ import type {
   RestartOptions,
   RestoreOptions,
   SnapshotOptions,
-} from '../facade/machines';
+} from './options';
 import type { Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
 import type { Volume } from '../facade/volume';

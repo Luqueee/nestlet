@@ -1,4 +1,4 @@
-// Regenerates src/facade from the API description (api/) with nestlet-codegen. With `--check` it
+// Regenerates the reply models and the reason table in src/facade from the API description (api/) with nestlet-codegen. With `--check` it
 // writes nothing and fails when the committed output differs from what regeneration produces.
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
@@ -16,7 +16,7 @@ const sources = readdirSync(`${api}nestlet/machines/v1/`)
   .toSorted()
   .map((f) => `nestlet/machines/v1/${f}`);
 // Reply messages become the SDK's values; `wire` is where protobuf-es writes the wire bindings.
-const parameter = 'models,reasons,client,plans,wire=../generated';
+const parameter = 'wire=../generated';
 const check = process.argv.includes('--check');
 
 let plugin = process.env.NESTLET_CODEGEN;

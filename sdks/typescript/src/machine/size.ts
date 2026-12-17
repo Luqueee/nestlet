@@ -1,5 +1,5 @@
 import { MachineConfigError } from './errors';
-import type { ByteSize } from '../facade/machines';
+import type { ByteSize } from './options';
 
 const units = new Map<string, bigint>([
   ['B', 1n],

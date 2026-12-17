@@ -1,6 +1,0 @@
-
-export interface {{ m.name }} {
-{% for f in m.fields %}
-  {{ f.name }}?: {{ f.ts_type }}{{ "[]" if f.repeated }};
-{% endfor %}
-}

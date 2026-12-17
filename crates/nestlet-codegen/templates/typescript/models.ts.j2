@@ -2,26 +2,6 @@
 {% if type_imports %}
 {{ type_imports }}
 {% endif %}
-{% if byte_size %}
-
-/** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
-export type ByteSize = number | bigint | string;
-{% endif %}
-{% for o in option_types %}
-
-export interface {{ o.name }} {
-{% for m in o.members %}
-{% if m[2] %}
-{{ m[2] }}
-{% endif %}
-  readonly {{ m[0] }}?: {{ m[1] }};
-{% endfor %}
-{% if o.signal %}
-  /** Aborting cancels the call. */
-  readonly signal?: AbortSignal;
-{% endif %}
-}
-{% endfor %}
 {% for e in enums %}
 
 {% if e.doc %}
