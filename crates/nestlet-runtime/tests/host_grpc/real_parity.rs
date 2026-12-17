@@ -17,6 +17,10 @@ use tonic::transport::Channel;
 use super::super::host::{ListWorkspacesRequest, ListWorkspacesResponse, WorkspaceState};
 use super::cli::{capture, success};
 use super::{POLL, WAIT, channel, launch_with, release, rpc, rpc_within};
+use super::{
+    http as workspace_http, inspect as workspace, renew as renew_workspace,
+    start as start_workspace,
+};
 
 #[allow(dead_code, unused_imports)]
 pub(super) mod wire {
@@ -484,4 +488,84 @@ async fn real_qemu_machine_cleanup_failure_is_retained_then_retried() {
         assert!(done.cleanup_failure.is_empty(), "{done:?}");
         empty(&host.runtime).await;
     }
+}
+
+/// Old and new clients on one host: a legacy workspace is created, served and released over the
+/// unchanged `WorkspacesService` wire path while a machine runs beside it.
+#[tokio::test]
+#[ignore = "requires real QEMU/KVM, pinned control fixture, static OCI helper, rebuilt static agent and static BusyBox shell"]
+async fn real_qemu_workspace_and_machine_coexist() {
+    let agent = PathBuf::from(
+        env::var_os("NESTLET_FOREGROUND_AGENT").expect("rebuilt static guest agent required"),
+    );
+    let shell = PathBuf::from(
+        env::var_os("NESTLET_CLI_SMOKE_SHELL").expect("static BusyBox shell required"),
+    );
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false, true);
+    fs::write(&host.gate, b"").unwrap();
+    let channel = timeout(WAIT, channel(root.path().join("host.sock")))
+        .await
+        .unwrap();
+
+    start_workspace(&channel, super::FIRST, "legacy").await;
+    let endpoint = timeout(WAIT, async {
+        loop {
+            renew_workspace(&channel, super::FIRST).await;
+            if let Some(endpoint) = workspace(&channel, super::FIRST).await.endpoint {
+                return endpoint;
+            }
+            sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("legacy workspace did not publish its endpoint");
+    workspace_http(&channel, super::FIRST, &endpoint, "legacy").await;
+
+    let id = create(&channel, CREATE_SERVE).await;
+    start(&channel, &id, SERVE_ID, &["/workload", "serve"]).await;
+    until(&channel, &id, |m| {
+        m.workload
+            .as_ref()
+            .is_some_and(|w| w.state() == wire::WorkloadState::Running)
+    })
+    .await;
+
+    // Both are live at once: the workspace still answers and both inventories list their own.
+    workspace_http(&channel, super::FIRST, &endpoint, "legacy").await;
+    let listed = workspaces(&channel).await;
+    assert!(
+        listed.workspaces.iter().any(
+            |item| item.workspace_id == super::FIRST && item.state() == WorkspaceState::Running
+        ),
+        "{listed:?}"
+    );
+    let listed: wire::ListMachinesResponse = rpc(
+        &channel,
+        "/nestlet.machines.v1.MachinesService/ListMachines",
+        wire::ListMachinesRequest::default(),
+    )
+    .await;
+    assert!(
+        listed.machines.iter().any(|m| m.machine_id == id),
+        "{listed:?}"
+    );
+
+    // Releasing the workspace leaves the machine running.
+    tokio::select! {
+        () = release(&channel, super::FIRST) => {}
+        _ = async { loop { renew(&channel, &id).await; sleep(Duration::from_millis(250)).await; } } => {}
+    }
+    let kept = leased(&channel, &id, machine(&channel, &id)).await;
+    assert_eq!(kept.state(), wire::MachineState::Running, "{kept:?}");
+    let deleted = delete(&channel, &id).await;
+    assert_eq!(
+        deleted.state(),
+        wire::MachineState::Destroyed,
+        "{deleted:?}"
+    );
+    empty(&host.runtime).await;
 }
