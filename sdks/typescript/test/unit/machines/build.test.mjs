@@ -240,7 +240,6 @@ await test('low-level options are checked before the host is asked to build', as
       ['dockerfile', { dockerfile: '' }],
       ['network', { network: 'internet' }],
       ['network', { network: '' }],
-      ['timeoutMs', { timeoutMs: 0 }],
       ['timeoutMs', { timeoutMs: 1.5 }],
       ['timeoutMs', { timeoutMs: 2 ** 32 }],
       ['cache', { cache: 'no' }],

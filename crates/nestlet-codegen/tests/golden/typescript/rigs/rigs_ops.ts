@@ -90,7 +90,7 @@ function sourceId(field: string, source: Machine | string): string {
 
 function optionalText(field: string, value: string | undefined, shape: RegExp | undefined, reason: string): string {
   if (value === undefined) return '';
-  if (typeof value !== 'string' || !value || (shape && !shape.test(value)))
+  if (typeof value !== 'string' || (shape && !shape.test(value)))
     throw new MachineConfigError(field, reason);
   return value;
 }
@@ -206,7 +206,7 @@ export function machineOperations(
   return {
     /** Starts a rig. */
     builder(name?: string): RigBuilder {
-      const nameValue = optionalText("name", name, undefined, "must be a non-empty string when given");
+      const nameValue = optionalText("name", name, undefined, "must be a string");
       const send = (request: object) =>
         replayed("start", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Rigs.method.start, request, t.signal, 1000))));
       const make = (spec: StartSpec): RigBuilder => {

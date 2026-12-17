@@ -17,7 +17,7 @@ message CreateMachineRequest {
     (google.api.field_info).format = UUID4
   ];
   // Optional; unique among live machines. The host always assigns a distinct machine_id.
-  string name = 2 [(nestlet.field) = { from: "name" validate: {reason: "must be a non-empty string when given"} }];
+  string name = 2 [(nestlet.field) = { from: "name" validate: {reason: "must be a string"} }];
   // The sealed disk to boot, from `openDisk` or `seal`, or its id.
   string disk_id = 3 [(nestlet.field) = { setter: "system" accepts: "system_disk" requires: "system_disks" }];
   // Virtual CPUs of the machine; absent defaults to 1. An explicit zero is INVALID_ARGUMENT.
@@ -140,7 +140,7 @@ message ForkMachineRequest {
   // name of another is ambiguous: INVALID_ARGUMENT.
   string source = 2 [(nestlet.field) = { from: "source" internal: "bound by the machine handle the operation is called on" }];
   // Optional name of the child; the child never inherits the source's name.
-  string name = 3 [(nestlet.field) = { from: "options.name" validate: {reason: "must be a non-empty string when given"} }];
+  string name = 3 [(nestlet.field) = { from: "options.name" validate: {reason: "must be a string"} }];
   // Zero inherits the source's CPU count.
   uint32 cpus = 4 [(nestlet.field) = { from: "options.cpus" default_value: "the source machine's" validate: { min: 0 max: 4294967295 reason: "must be a 32-bit unsigned integer" } }];
   // Zero inherits the source's memory.

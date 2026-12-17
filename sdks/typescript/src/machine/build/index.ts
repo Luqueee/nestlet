@@ -34,9 +34,12 @@ function checkTag(tag: unknown): void {
 function checkTimeout(timeoutMs: number | undefined): void {
   if (
     timeoutMs !== undefined &&
-    (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxTimeoutMs)
+    (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0 || timeoutMs > maxTimeoutMs)
   )
-    throw new MachineConfigError('timeoutMs', 'must be a positive 32-bit integer');
+    throw new MachineConfigError(
+      'timeoutMs',
+      'must be a 32-bit unsigned integer; zero selects the host default',
+    );
 }
 
 function checkOptions({ ignore, network, cache, timeoutMs }: BuildOptions): void {

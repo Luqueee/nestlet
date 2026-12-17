@@ -255,7 +255,6 @@ await test('rejects wrong kinds and bad inputs before sending anything', async (
     // @ts-expect-error an image is not a Snapshot
     await assert.rejects(machines.restore(image), field('snapshot'));
     await assert.rejects(machines.restore(''), field('snapshot'));
-    await assert.rejects(machines.restore('s', { name: '' }), field('name'));
     await assert.rejects(machines.restore('s', { startTimeoutMs: 0 }), field('startTimeoutMs'));
     // @ts-expect-error a SystemDisk is not a Snapshot
     await assert.rejects(machines.removeSnapshot(disk), field('snapshot'));

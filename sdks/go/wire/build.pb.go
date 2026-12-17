@@ -1035,7 +1035,7 @@ const file_nestlet_machines_v1_build_proto_rawDesc = "" +
 	"\anetwork\x18\x03 \x01(\tB\x04\xa2\xb5\x18\x00R\anetwork\x12\x1f\n" +
 	"\bno_cache\x18\x04 \x01(\bB\x04\xa2\xb5\x18\x00R\anoCache\x12?\n" +
 	"\n" +
-	"timeout_ms\x18\x05 \x01(\rB \xa2\xb5\x18\x1c\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\ttimeoutMs\x12m\n" +
+	"timeout_ms\x18\x05 \x01(\rB \xa2\xb5\x18\x1c\x12\fhost default\x1a\x02ms*\b\b\x00\x10\xff\xff\xff\xff\x0fR\ttimeoutMs\x12m\n" +
 	"\x06ignore\x18\a \x03(\tBU\xa2\xb5\x18Q2Othe SDK reads the context's own .dockerignore and its caller's patterns into itR\x06ignoreB\b\n" +
 	"\x06source\"\xc2\x02\n" +
 	"\tBuildPlan\x12P\n" +
