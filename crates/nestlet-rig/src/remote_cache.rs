@@ -254,8 +254,24 @@ pub fn prune(workdir: &Path) -> Result<(), String> {
         if retained < 2 {
             retained += 1;
         } else {
+            // Host image caches hold read-only directories, which remove_dir_all cannot enter.
+            make_removable(&path)
+                .map_err(|e| format!("making {} removable: {e}", path.display()))?;
             fs::remove_dir_all(&path).map_err(|e| format!("removing {}: {e}", path.display()))?;
         }
+    }
+    Ok(())
+}
+
+/// Gives the owner access to every directory below `path`, never following symlinks.
+fn make_removable(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Ok(());
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    for entry in fs::read_dir(path)? {
+        make_removable(&entry?.path())?;
     }
     Ok(())
 }
@@ -294,6 +310,15 @@ mod tests {
             fs::write(path.join(MARKER), format!("complete:{id}\n")).unwrap();
             std::thread::sleep(Duration::from_millis(5));
         }
+        // A host image cache leaves read-only directories behind.
+        let readonly = entries.join(&ids[1]).join("cache");
+        fs::create_dir(&readonly).unwrap();
+        fs::write(readonly.join("disk"), "x").unwrap();
+        fs::set_permissions(
+            &readonly,
+            std::os::unix::fs::PermissionsExt::from_mode(0o500),
+        )
+        .unwrap();
         let active = OpenOptions::new()
             .write(true)
             .create(true)
