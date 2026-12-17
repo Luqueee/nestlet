@@ -403,4 +403,62 @@ mod tests {
         fs::write(dir.0.join("prepared.env"), b"changed").unwrap();
         assert!(!valid(&dir.0, "key"));
     }
+
+    /// An agent that lacks `foreground` (needed to run a process in an image machine) is only visible by
+    /// booting it: the boot validation of the prepared guest must refuse it by capability name, leave no
+    /// cache entry and no QEMU. Lab: `NESTLET_LAB_ENV_FILE`, plus `NESTLET_HOST_BIN`.
+    #[test]
+    #[ignore = "requires KVM, QEMU, the musl toolchain, Go and a lab (NESTLET_LAB_ENV_FILE, NESTLET_HOST_BIN)"]
+    fn an_agent_without_a_needed_capability_is_refused_at_boot_validation_and_leaves_nothing() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let env =
+            PathBuf::from(std::env::var_os("NESTLET_LAB_ENV_FILE").expect("NESTLET_LAB_ENV_FILE"));
+        let host = PathBuf::from(std::env::var_os("NESTLET_HOST_BIN").expect("NESTLET_HOST_BIN"));
+        let dir = scratch();
+        let target = std::env::temp_dir().join("nestlet-hidden-agent-target");
+        let binaries = crate::guest_build::build_with(
+            &repo,
+            &target,
+            &dir.0.join("bin"),
+            &[("RUSTFLAGS", r#"--cfg nestlet_hide_capability="foreground""#)],
+        )
+        .unwrap();
+        let runner = dir.0.join("runner");
+        let built = std::process::Command::new("go")
+            .env("GOTOOLCHAIN", "local")
+            .env("GOPROXY", "off")
+            .args(["build", "-buildvcs=false", "-trimpath", "-o"])
+            .arg(&runner)
+            .arg("./conformance")
+            .current_dir(repo.join("sdks/go"))
+            .status()
+            .unwrap();
+        assert!(built.success());
+        let cache = dir.0.join("cache");
+        let error = prepare(
+            &env,
+            &binaries,
+            &host,
+            &runner,
+            &repo.join("api/conformance"),
+            &cache,
+            600,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("validation scenario") && error.contains("foreground"),
+            "{error}"
+        );
+        let left: Vec<_> = fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.ends_with(".lock"))
+            .collect();
+        assert!(left.is_empty(), "cache entries left behind: {left:?}");
+        let qemu = std::process::Command::new("pgrep")
+            .args(["-f", &format!("qemu-system.*{}", dir.0.display())])
+            .status()
+            .unwrap();
+        assert!(!qemu.success(), "QEMU left running");
+    }
 }

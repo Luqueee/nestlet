@@ -95,3 +95,14 @@ func TestRetryRepeatsAStepUntilItHoldsOrTheBoundPasses(t *testing.T) {
 		t.Fatalf("the last failure was not reported: %v", err)
 	}
 }
+
+func TestAnUnexpectedRefusalNamesTheHostsMetadata(t *testing.T) {
+	refused := &nestlet.Error{Operation: "run", Kind: nestlet.KindUnsupportedCapability, Metadata: map[string]string{"capability": "foreground"}}
+	err := judge(step{}, nil, refused, scopeWith(nil), "step 3 (run)")
+	if err == nil || !strings.Contains(err.Error(), "capability:foreground") {
+		t.Fatalf("diagnostic does not name the capability: %v", err)
+	}
+	if got := metadataOf(errors.New("plain")); got != "" {
+		t.Fatalf("a plain error has no metadata, got %q", got)
+	}
+}

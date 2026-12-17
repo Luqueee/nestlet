@@ -156,7 +156,7 @@ pub(crate) fn platform() -> nestlet_protocol::v3::Platform {
 
 pub(crate) fn capabilities() -> Vec<i32> {
     use nestlet_protocol::v3::Capability;
-    vec![
+    let all = vec![
         Capability::WorkspaceRoot as i32,
         Capability::WorkspaceProxyEnv as i32,
         Capability::Foreground as i32,
@@ -166,5 +166,13 @@ pub(crate) fn capabilities() -> Vec<i32> {
         Capability::Files as i32,
         Capability::LanNetwork as i32,
         Capability::GuestForeground as i32,
-    ]
+    ];
+    // Test-only (`RUSTFLAGS='--cfg nestlet_hide_capability="foreground"'`): an agent that lacks a
+    // capability image workloads need, to prove the boot validation of a prepared guest refuses it.
+    #[cfg(nestlet_hide_capability = "foreground")]
+    let all = all
+        .into_iter()
+        .filter(|c| *c != Capability::Foreground as i32)
+        .collect();
+    all
 }

@@ -190,11 +190,21 @@ func runStep(ctx context.Context, c *nestlet.Client, table map[string]operation,
 	return judge(s, result, err, cx, where)
 }
 
+// metadataOf is the host's ErrorInfo metadata of err (`capability=foreground` for a guest that cannot
+// run processes), so an unexpected refusal names what it refused; empty when there is none.
+func metadataOf(err error) string {
+	var e *nestlet.Error
+	if !errors.As(err, &e) || len(e.Metadata) == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %v", e.Metadata)
+}
+
 // judge checks the outcome of a step's call against its `expect` or `error`, and captures it.
 func judge(s step, result any, err error, cx *scope, where string) error {
 	if err != nil {
 		if s.Error == nil {
-			return fail(where, "failed with %s: %v", cmp(nestlet.ReasonOf(err), "an unknown reason"), err)
+			return fail(where, "failed with %s: %v%s", cmp(nestlet.ReasonOf(err), "an unknown reason"), err, metadataOf(err))
 		}
 		return checkError(s.Error, err, cx, where)
 	}
