@@ -369,7 +369,8 @@ pub(super) fn build(
     );
     let deadline_ms = deadline(o);
     let body = vec![
-        "const nameValue = optionalText(\"name\", name, undefined, \"must be a non-empty string when given\");".to_owned(),
+        "const nameValue = optionalText(\"name\", name, undefined, \"must be a string\");"
+            .to_owned(),
         format!(
             "const send = (request: object) =>\n        replayed(\"start\", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(Machines.method.{rpc}, request, t.signal, {deadline_ms}))));",
             rpc = lower_first(method.name())

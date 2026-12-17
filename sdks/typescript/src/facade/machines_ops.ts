@@ -113,7 +113,7 @@ function sourceId(field: string, source: Machine | string): string {
 
 function optionalText(field: string, value: string | undefined, shape: RegExp | undefined, reason: string): string {
   if (value === undefined) return '';
-  if (typeof value !== 'string' || !value || (shape && !shape.test(value)))
+  if (typeof value !== 'string' || (shape && !shape.test(value)))
     throw new MachineConfigError(field, reason);
   return value;
 }
@@ -341,7 +341,7 @@ export function machineOperations(
      * identical input returns the original machine; with different input, ALREADY_EXISTS.
      */
     builder(name?: string): MachineBuilder {
-      const nameValue = optionalText("name", name, undefined, "must be a non-empty string when given");
+      const nameValue = optionalText("name", name, undefined, "must be a string");
       const send = (request: object) =>
         replayed("start", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(MachinesService.method.createMachine, request, t.signal, 180000))));
       const make = (spec: StartSpec): MachineBuilder => {
@@ -418,7 +418,7 @@ export function machineOperations(
     async fork(source: Machine | string, options: ForkOptions = {}): Promise<Machine> {
       const sourceValue = sourceId("source", source);
       const planValue = options.network === undefined ? undefined : networkPlan(options.network);
-      const request = { requestId: randomUUID(), source: sourceValue, name: optionalText("name", options.name, undefined, "must be a non-empty string when given"), cpus: bounded("cpus", options.cpus, 0, 4294967295, "must be a 32-bit unsigned integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 0, 4294967295, "must be a 32-bit unsigned integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
+      const request = { requestId: randomUUID(), source: sourceValue, name: optionalText("name", options.name, undefined, "must be a string"), cpus: bounded("cpus", options.cpus, 0, 4294967295, "must be a 32-bit unsigned integer"), memoryMib: options.memory === undefined ? bounded("memoryMiB", options.memoryMiB, 0, 4294967295, "must be a 32-bit unsigned integer") : (exclusive("memory", "memoryMiB", options.memoryMiB), mebibytes("memory", options.memory)), ...attachment(planValue) };
       await gate("fork", "liveDiskCapture");
       return replayed("fork", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(MachinesService.method.forkMachine, request, t.signal, 400000))));
     },

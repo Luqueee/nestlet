@@ -136,7 +136,7 @@ function exclusive(field: string, other: string, otherValue: unknown): void {
 pub(super) const SUPPORT_OPTIONAL_TEXT: &str = r#"
 function optionalText(field: string, value: string | undefined, shape: RegExp | undefined, reason: string): string {
   if (value === undefined) return '';
-  if (typeof value !== 'string' || !value || (shape && !shape.test(value)))
+  if (typeof value !== 'string' || (shape && !shape.test(value)))
     throw new MachineConfigError(field, reason);
   return value;
 }

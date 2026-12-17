@@ -120,7 +120,7 @@ await test('validates builders before sending anything', async () => {
   const host = await fakeHost();
   try {
     const { machines } = host.client;
-    assert.throws(() => machines.builder(''), field('name'));
+    assert.doesNotThrow(() => machines.builder(''));
     assert.throws(() => machines.builder().cpus(-1), field('cpus'));
     assert.throws(() => machines.builder().cpus(1.5), field('cpus'));
     assert.throws(() => machines.builder().memoryMiB(-1), field('memoryMiB'));
@@ -314,7 +314,6 @@ await test('fork rejects wrong sources and options before sending anything', asy
     // @ts-expect-error neither is a number
     await assert.rejects(machines.fork(7), field('source'));
     await assert.rejects(machines.fork(''), field('source'));
-    await assert.rejects(source.fork({ name: '' }), field('name'));
     await assert.rejects(source.fork({ cpus: -1 }), field('cpus'));
     await assert.rejects(source.fork({ memoryMiB: 1.5 }), field('memoryMiB'));
     // @ts-expect-error only a plan from Network or 'dhcp' is accepted

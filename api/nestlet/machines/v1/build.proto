@@ -47,7 +47,7 @@ message BuildHeader {
   uint32 timeout_ms = 5 [(nestlet.field) = {
     unit: "ms"
     default_value: "host default"
-    validate: { min: 1 max: 4294967295 }
+    validate: { min: 0 max: 4294967295 }
   }];
   // `.dockerignore` patterns the host applies to the context entries, in order, the last match
   // deciding: blank lines and `#` comments are skipped; `*`, `?`, `**`, a trailing `/` (directories

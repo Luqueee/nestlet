@@ -204,7 +204,6 @@ await test('an invalid plan fails before any start request and names the field',
     await assert.rejects(Machine.start('base', { cpus: -1 }), field('cpus'));
     await assert.rejects(Machine.start('base', { memory: '2XB' }), field('memory'));
     await assert.rejects(Machine.start('base', { memory: 0 }), field('memory'));
-    await assert.rejects(Machine.start('base', { name: '' }), field('name'));
     assert.equal(host.requests.start.length, 0);
   });
 });
