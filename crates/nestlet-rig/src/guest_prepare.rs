@@ -572,6 +572,7 @@ fn append_initramfs(
     binaries: &GuestBinaries,
     out_dir: &Path,
 ) -> Result<(), String> {
+    check_baseline(baseline)?;
     let stage = out_dir.join(STAGE_DIR);
     private_dir(&stage)?;
     let target = out_dir.join(INITRAMFS);
@@ -594,12 +595,143 @@ fn append_initramfs(
     fs::remove_dir_all(&stage).map_err(|e| format!("removing {}: {e}", stage.display()))
 }
 
+/// Refuses a baseline the appended archives cannot complete: it must be gzip-compressed newc cpio
+/// and provide `/init`, which nothing appended replaces. The `agent` and `nestlet-oci-prepare` entries
+/// are supplied by the appended archives, so the baseline need not hold them.
+/// Whether the agent advertises what image workloads need is compiled into the binary and only
+/// visible by running it, so that is left to the boot validation scenarios.
+fn check_baseline(baseline: &Path) -> Result<(), String> {
+    let shown = baseline.display();
+    let output = Command::new("gzip")
+        .arg("-dc")
+        .arg(baseline)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("running gzip: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "unsupported initramfs {shown}: not a gzip-compressed archive"
+        ));
+    }
+    let names =
+        newc_names(&output.stdout).map_err(|e| format!("unsupported initramfs {shown}: {e}"))?;
+    if !names.iter().any(|n| n == "init") {
+        return Err(format!(
+            "unsupported initramfs {shown}: it has no /init to start the guest"
+        ));
+    }
+    Ok(())
+}
+
+/// Entry names (without a leading `./`) of every concatenated newc archive in `data`.
+fn newc_names(data: &[u8]) -> Result<Vec<String>, String> {
+    let hex = |at: usize, field: usize| -> Result<usize, String> {
+        let start = at + 6 + 8 * field;
+        data.get(start..start + 8)
+            .and_then(|b| std::str::from_utf8(b).ok())
+            .and_then(|s| usize::from_str_radix(s, 16).ok())
+            .ok_or_else(|| "a cpio header is truncated or malformed".to_owned())
+    };
+    let (mut names, mut at) = (Vec::new(), 0);
+    loop {
+        while data.get(at) == Some(&0) {
+            at += 1;
+        }
+        if at >= data.len() {
+            return Ok(names);
+        }
+        if data.get(at..at + 6) != Some(b"070701") {
+            return Err("it is not a newc (070701) cpio archive".into());
+        }
+        let (size, name_size) = (hex(at, 6)?, hex(at, 11)?);
+        let name = data
+            .get(at + 110..at + 110 + name_size.saturating_sub(1))
+            .ok_or("a cpio entry name is truncated")?;
+        let name = String::from_utf8_lossy(name);
+        let name = name.trim_start_matches("./");
+        at += (110 + name_size).next_multiple_of(4);
+        at += size.next_multiple_of(4);
+        if name != "TRAILER!!!" {
+            names.push(name.to_owned());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// The interrupt flag is process-wide: tests that run commands or raise signals take turns.
     static FLAG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Writes a gzip-compressed newc archive of `files` (name, content) to `path`.
+    fn write_baseline(dir: &Path, path: &Path, files: &[(&str, &str)]) {
+        let root = dir.join("baseline-root");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut list = String::from(".\n");
+        for (name, content) in files {
+            fs::write(root.join(name), content).unwrap();
+            list.push_str(&format!("./{name}\n"));
+        }
+        run_captured(
+            Command::new("bash")
+                .args([
+                    "-c",
+                    r#"cd "$1" && printf '%s' "$3" | cpio --quiet -o -H newc | gzip -n > "$2""#,
+                    "sh",
+                ])
+                .arg(&root)
+                .arg(path)
+                .arg(list),
+            "writing the test baseline",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn initramfs_refuses_an_unsupported_baseline_and_copies_nothing() {
+        let _turn = FLAG.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("guest-initramfs-bad-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("out")).unwrap();
+        let (agent, helper) = (dir.join("a"), dir.join("h"));
+        fs::write(&agent, b"A").unwrap();
+        fs::write(&helper, b"H").unwrap();
+        let binaries = GuestBinaries {
+            agent,
+            oci_prepare: helper,
+            workload: PathBuf::new(),
+            fixture_script: PathBuf::new(),
+        };
+        let try_baseline = |baseline: &Path| {
+            let error = append_initramfs(baseline, &binaries, &dir.join("out")).unwrap_err();
+            assert!(!dir.join("out").join(INITRAMFS).exists());
+            assert!(!dir.join("out").join(STAGE_DIR).exists());
+            error
+        };
+        let plain = dir.join("plain");
+        fs::write(&plain, b"BASELINE").unwrap();
+        assert!(try_baseline(&plain).contains("not a gzip"));
+        let newc_not_gzip = dir.join("raw.cpio");
+        fs::write(&newc_not_gzip, b"").unwrap();
+        run_captured(
+            Command::new("bash")
+                .args([
+                    "-c",
+                    r#"printf './init\n' | cpio --quiet -o -H crc > "$1"; gzip -n "$1""#,
+                    "sh",
+                ])
+                .arg(&newc_not_gzip),
+            "writing a crc archive",
+        )
+        .unwrap();
+        assert!(try_baseline(&dir.join("raw.cpio.gz")).contains("not a newc"));
+        let no_init = dir.join("no-init");
+        write_baseline(&dir, &no_init, &[("agent", "x"), ("etc", "y")]);
+        assert!(try_baseline(&no_init).contains("no /init"));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn initramfs_keeps_the_baseline_and_appends_both_binaries() {
@@ -608,7 +740,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let (baseline, agent, helper) = (dir.join("base"), dir.join("a"), dir.join("h"));
-        fs::write(&baseline, b"BASELINE").unwrap();
+        write_baseline(&dir, &baseline, &[("init", "INIT"), ("kept", "KEPT-ENTRY")]);
+        let baseline_bytes = fs::read(&baseline).unwrap();
         fs::write(&agent, b"AGENT-BYTES").unwrap();
         fs::write(&helper, b"HELPER-BYTES").unwrap();
         let out = dir.join("out");
@@ -625,9 +758,24 @@ mod tests {
         )
         .unwrap();
         let bytes = fs::read(out.join(INITRAMFS)).unwrap();
-        assert!(bytes.starts_with(b"BASELINE"));
+        assert!(
+            bytes.starts_with(&baseline_bytes),
+            "the baseline is kept verbatim"
+        );
+        let unpacked = Command::new("gzip")
+            .arg("-dc")
+            .arg(out.join(INITRAMFS))
+            .output()
+            .unwrap();
+        let names = newc_names(&unpacked.stdout).unwrap();
+        assert!(
+            ["init", "kept", "agent", "nestlet-oci-prepare"]
+                .iter()
+                .all(|n| names.contains(&n.to_string())),
+            "{names:?}"
+        );
         assert!(!out.join(STAGE_DIR).exists());
-        fs::write(dir.join("tail.gz"), &bytes[8..]).unwrap();
+        fs::write(dir.join("tail.gz"), &bytes[baseline_bytes.len()..]).unwrap();
         let appended = Command::new("gzip")
             .arg("-dc")
             .stdin(fs::File::open(dir.join("tail.gz")).unwrap())
@@ -769,6 +917,60 @@ mod tests {
                 .contains("not in the report")
         );
         assert!(check_outcome("a", b"{").is_err());
+    }
+
+    #[test]
+    fn a_lab_without_its_inputs_is_refused_by_name_before_any_unit_runs() {
+        let dir = std::env::temp_dir().join(format!("guest-inputs-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (store, out) = (dir.join("store"), dir.join("out"));
+        fs::create_dir_all(store.join("disks")).unwrap();
+        fs::write(store.join("disks/sys.json"), r#"{"role":"system"}"#).unwrap();
+        fs::write(store.join("disks/bld.json"), "{}").unwrap();
+        let binaries = GuestBinaries {
+            agent: dir.join("agent"),
+            oci_prepare: dir.join("helper"),
+            workload: dir.join("workload"),
+            fixture_script: dir.join("build.sh"),
+        };
+        let refused = |lines: &str| {
+            let env = dir.join("lab.env");
+            fs::write(
+                &env,
+                format!(
+                    "export NESTLET_SYSTEM_DISK_ID=sys\nexport NESTLET_BUILD_DISK_ID=bld\n{lines}"
+                ),
+            )
+            .unwrap();
+            // The go driver and host do not exist: anything that ran a unit would name them instead.
+            let error = prepare(
+                &env,
+                &binaries,
+                Path::new("/no/host"),
+                Path::new("/no/go"),
+                Path::new("/c"),
+                &Dirs {
+                    staging: &out,
+                    final_dir: Path::new("/final"),
+                },
+                30,
+            )
+            .unwrap_err();
+            assert!(
+                fs::read_dir(&out).unwrap().next().is_none(),
+                "left behind: {error}"
+            );
+            error
+        };
+        let store_line = format!("export NESTLET_SYSTEM_DISK_STORE={}\n", store.display());
+        assert!(refused("export NESTLET_INITRAMFS=/i\n").contains("NESTLET_SYSTEM_DISK_STORE"));
+        assert!(refused(&store_line).contains("NESTLET_INITRAMFS"));
+        let error = refused(&format!("{store_line}export NESTLET_INITRAMFS=/i\n"));
+        assert!(
+            error.contains("bld.json") && error.contains("has no role"),
+            "{error}"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

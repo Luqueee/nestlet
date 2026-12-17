@@ -44,6 +44,11 @@ pub(crate) struct Guard {
 
 impl Guard {
     pub(crate) fn acquire(node: &Node, id: &str) -> Result<Self, String> {
+        Self::acquire_via("ssh", node, id)
+    }
+
+    /// `ssh` names the program that runs the lock script (tests substitute one).
+    fn acquire_via(ssh: &str, node: &Node, id: &str) -> Result<Self, String> {
         if !valid_id(id) {
             return Err("invalid remote cache identity".into());
         }
@@ -60,7 +65,7 @@ impl Guard {
             quote(&root),
             quote(&lock(&node.workdir, id))
         );
-        let mut child = Command::new("ssh")
+        let mut child = Command::new(ssh)
             .args([
                 "-o",
                 "BatchMode=yes",
@@ -290,6 +295,48 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn unavailable_copy_protection_fails_closed_with_a_named_diagnostic() {
+        let root = Scratch(std::env::temp_dir().join(format!(
+            "nestlet-remote-protect-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        )));
+        fs::create_dir_all(&root.0).unwrap();
+        let node = Node {
+            name: "r".into(),
+            ssh: Some("host".into()),
+            cpus: 2,
+            memory_mb: 1536,
+            runners: vec![crate::config::Runner::Go],
+            env_file: String::new(),
+            workdir: "/w".into(),
+        };
+        let id = "0".repeat(64);
+        // flock missing or refusing on the node: the script never prints `shared`.
+        let fake = |name: &str, body: &str| {
+            let path = root.0.join(name);
+            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        for ssh in [fake("silent", "exit 1"), fake("wrong", "echo unavailable")] {
+            let error = Guard::acquire_via(&ssh, &node, &id)
+                .err()
+                .expect("must fail");
+            assert!(error.contains("remote cache protection failed"), "{error}");
+        }
+        let error = Guard::acquire_via(&root.0.join("missing").to_string_lossy(), &node, &id)
+            .err()
+            .expect("must fail");
+        assert!(
+            error.contains("starting remote cache protection"),
+            "{error}"
+        );
+        assert!(Guard::acquire_via("ssh", &node, "short").is_err());
     }
 
     #[test]
