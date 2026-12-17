@@ -20,8 +20,9 @@ message ExecMachineCommandRequest {
     unit: "ms"
     default_value: "host default"
     validate: {
-      min: 1
+      min: 0
       max: 4294967295
+      reason: "must be a 32-bit unsigned integer"
     }
   }];
   // Per-stream cap; zero selects the host default. Excess is dropped and reported.
@@ -30,8 +31,9 @@ message ExecMachineCommandRequest {
     unit: "bytes"
     default_value: "host default"
     validate: {
-      min: 1
+      min: 0
       max: 4294967295
+      reason: "must be a 32-bit unsigned integer"
     }
   }];
 }

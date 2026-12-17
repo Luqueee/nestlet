@@ -136,7 +136,6 @@ await test('validates builders before sending anything', async () => {
     const machine = await machines.builder().system('b').cpus(1).memoryMiB(1).start();
     await assert.rejects(machine.exec([]), field('command'));
     await assert.rejects(machine.exec(''), field('command'));
-    await assert.rejects(machine.exec('x', { timeoutMs: 0 }), field('timeoutMs'));
     await assert.rejects(machine.exec('x', { maxOutputBytes: -1 }), field('maxOutputBytes'));
     await assert.rejects(machine.seal(''), field('diskId'));
     assert.deepEqual(host.order, ['Negotiate', 'Start']);

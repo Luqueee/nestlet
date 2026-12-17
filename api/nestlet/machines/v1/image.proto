@@ -183,6 +183,6 @@ message PullImageRequest {
   // `linux/<arch>`; the host runs only its own architecture. Absent selects it.
   string platform = 2 [(nestlet.field) = {
     from: "options.platform"
-    validate: { pattern: "linux/[a-z0-9]+" reason: "must look like linux/<arch>" }
+    validate: { reason: "must be a string" }
   }];
 }

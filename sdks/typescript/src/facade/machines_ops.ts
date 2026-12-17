@@ -359,7 +359,7 @@ export function machineOperations(
       return next({ image });
     },
     networkTimeoutMs(networkTimeoutMs) {
-      return next({ networkTimeoutMs: integer("networkTimeoutMs", networkTimeoutMs, 0, 600000, "must be an integer from 0 to 600000") });
+      return next({ networkTimeoutMs: integer("networkTimeoutMs", networkTimeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer") });
     },
     forward(forward) {
       return next({ forward: integer("forward", forward, 0, 4294967295, "must be a 32-bit unsigned integer") });
@@ -416,7 +416,7 @@ export function machineOperations(
     async snapshot(source: Machine | string, name: string, options: SnapshotOptions = {}): Promise<Snapshot> {
       const sourceValue = sourceId("source", source);
       const nameValue = text("name", name);
-      const request = { requestId: randomUUID(), source: sourceValue, name: nameValue, timeoutMs: bounded("timeoutMs", options.timeoutMs, 1, 4294967295, "must be a positive 32-bit integer") };
+      const request = { requestId: randomUUID(), source: sourceValue, name: nameValue, timeoutMs: bounded("timeoutMs", options.timeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer") };
       await gate("snapshot", "memoryCheckpoint");
       return replayed("snapshot", async () => toSnapshot(await (await t.machines()).call(MachinesService.method.createSnapshot, request, t.signal, Math.max(300000, request.timeoutMs + 30000))));
     },
@@ -435,7 +435,7 @@ export function machineOperations(
     /** Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot. */
     async restore(snapshot: Snapshot | string, options: RestoreOptions = {}): Promise<Machine> {
       const snapshotValue = reference("snapshot", "snapshot", snapshot, undefined);
-      const request = { requestId: randomUUID(), snapshot: snapshotValue.name, name: optionalText("name", options.name, undefined, "must be a non-empty string"), startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 1, 4294967295, "must be a positive 32-bit integer"), snapshotId: snapshotValue.id };
+      const request = { requestId: randomUUID(), snapshot: snapshotValue.name, name: optionalText("name", options.name, undefined, "must be a non-empty string"), startTimeoutMs: bounded("startTimeoutMs", options.startTimeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer"), snapshotId: snapshotValue.id };
       await gate("restore", "memoryCheckpoint");
       return replayed("restore", async () => {
   const reply = await (await t.machines()).call(MachinesService.method.restoreSnapshot, request, t.signal, Math.max(360000, request.startTimeoutMs + 30000));
@@ -542,7 +542,7 @@ export function machineOperations(
     async pullImage(reference: string, options: PullImageOptions = {}): Promise<Image> {
       const referenceValue = text("reference", reference, /^(?:[^\x00-\x1f\x7f]{1,255})$/, "must be 1-255 characters without control characters");
       const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-      const request = { reference: referenceValue, platform: optionalText("platform", options.platform, /^(?:linux\/[a-z0-9]+)$/, "must look like linux/<arch>") };
+      const request = { reference: referenceValue, platform: optionalText("platform", options.platform, undefined, "must be a string") };
       await gate("pullImage", "imagePull");
       return mapped("pullImage", async () => toImage(await (await t.machines()).call(MachinesService.method.pullImage, request, signal, 2100000)));
     },
@@ -601,7 +601,7 @@ export function machineCalls(
     /** Runs one command as guest root and returns when it ends or a bound is hit. */
     async exec(command: readonly string[] | string, options: ExecOptions = {}): Promise<ExecResult> {
       const commandValue = shellOrArgv("command", command);
-      const request = { machineId: id, argv: 'argv' in commandValue ? [...commandValue.argv] : [], shell: 'shell' in commandValue ? commandValue.shell : '', timeoutMs: bounded("timeoutMs", options.timeoutMs, 1, 4294967295, "must be a positive 32-bit integer"), maxOutputBytes: bounded("maxOutputBytes", options.maxOutputBytes, 1, 4294967295, "must be a positive 32-bit integer") };
+      const request = { machineId: id, argv: 'argv' in commandValue ? [...commandValue.argv] : [], shell: 'shell' in commandValue ? commandValue.shell : '', timeoutMs: bounded("timeoutMs", options.timeoutMs, 0, 4294967295, "must be a 32-bit unsigned integer"), maxOutputBytes: bounded("maxOutputBytes", options.maxOutputBytes, 0, 4294967295, "must be a 32-bit unsigned integer") };
       return mapped("exec", async () => toExecResult(await (await t.machines()).call(MachinesService.method.execMachineCommand, request, t.signal, (request.timeoutMs || 600000) + 30000)));
     },
     /** Powers the guest off gracefully and keeps the machine's disk under the host. */
