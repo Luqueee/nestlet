@@ -229,15 +229,15 @@ var File_nestlet_machines_v1_exec_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_exec_proto_rawDesc = "" +
 	"\n" +
-	"\x1enestlet/machines/v1/exec.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x8a\x03\n" +
+	"\x1enestlet/machines/v1/exec.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xd1\x03\n" +
 	"\x19ExecMachineCommandRequest\x12_\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB@\xa2\xb5\x18<26bound by the machine handle the operation is called onR\x02idR\tmachineId\x12&\n" +
 	"\x04argv\x18\x02 \x03(\tB\x12\xa2\xb5\x18\x0eR\fcommand.argvR\x04argv\x12)\n" +
-	"\x05shell\x18\x03 \x01(\tB\x13\xa2\xb5\x18\x0fR\rcommand.shellR\x05shell\x12R\n" +
+	"\x05shell\x18\x03 \x01(\tB\x13\xa2\xb5\x18\x0fR\rcommand.shellR\x05shell\x12u\n" +
 	"\n" +
-	"timeout_ms\x18\x04 \x01(\rB3\xa2\xb5\x18/\x12\fhost default\x1a\x02ms*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x11options.timeoutMsR\ttimeoutMs\x12e\n" +
-	"\x10max_output_bytes\x18\x05 \x01(\rB;\xa2\xb5\x187\x12\fhost default\x1a\x05bytes*\b\b\x01\x10\xff\xff\xff\xff\x0fR\x16options.maxOutputBytesR\x0emaxOutputBytes\"\x9a\x02\n" +
+	"timeout_ms\x18\x04 \x01(\rBV\xa2\xb5\x18R\x12\fhost default\x1a\x02ms*+\b\x00\x10\xff\xff\xff\xff\x0f2!must be a 32-bit unsigned integerR\x11options.timeoutMsR\ttimeoutMs\x12\x88\x01\n" +
+	"\x10max_output_bytes\x18\x05 \x01(\rB^\xa2\xb5\x18Z\x12\fhost default\x1a\x05bytes*+\b\x00\x10\xff\xff\xff\xff\x0f2!must be a 32-bit unsigned integerR\x16options.maxOutputBytesR\x0emaxOutputBytes\"\x9a\x02\n" +
 	"\x1aExecMachineCommandResponse\x12$\n" +
 	"\x04code\x18\x01 \x01(\x05B\x0e\xa2\xb5\x18\n" +
 	":\bexitCodeH\x00R\x04code\x12&\n" +

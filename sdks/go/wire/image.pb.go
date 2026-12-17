@@ -1171,10 +1171,10 @@ const file_nestlet_machines_v1_image_proto_rawDesc = "" +
 	"\x13PruneImagesResponse\x12'\n" +
 	"\x0fremoved_digests\x18\x01 \x03(\tR\x0eremovedDigests\x12'\n" +
 	"\x0freclaimed_bytes\x18\x02 \x01(\x04R\x0ereclaimedBytes:\x11\xaa\xb5\x18\r\n" +
-	"\vPruneReport\"\xf7\x01\n" +
+	"\vPruneReport\"\xdb\x01\n" +
 	"\x10PullImageRequest\x12\x7f\n" +
-	"\treference\x18\x01 \x01(\tBa\xa2\xb5\x18]*P\x1a\x17[^\\x00-\\x1f\\x7f]{1,255} \x0123must be 1-255 characters without control charactersR\treferenceR\treference\x12b\n" +
-	"\bplatform\x18\x02 \x01(\tBF\xa2\xb5\x18B*.\x1a\x0flinux/[a-z0-9]+2\x1bmust look like linux/<arch>R\x10options.platformR\bplatformB\xc1\x01\n" +
+	"\treference\x18\x01 \x01(\tBa\xa2\xb5\x18]*P\x1a\x17[^\\x00-\\x1f\\x7f]{1,255} \x0123must be 1-255 characters without control charactersR\treferenceR\treference\x12F\n" +
+	"\bplatform\x18\x02 \x01(\tB*\xa2\xb5\x18&*\x122\x10must be a stringR\x10options.platformR\bplatformB\xc1\x01\n" +
 	"\x17com.nestlet.machines.v1B\n" +
 	"ImageProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 

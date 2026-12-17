@@ -41,7 +41,7 @@ message CreateMachineRequest {
   // Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED
   // "network not configured: <detail>" and the machine is torn down; no other address, port
   // forward or network is substituted.
-  uint32 network_timeout_ms = 11 [(nestlet.field) = { setter: "networkTimeoutMs" accepts: "u32" unit: "ms" default_value: "30000" validate: { min: 0 max: 600000 reason: "must be an integer from 0 to 600000" } }];
+  uint32 network_timeout_ms = 11 [(nestlet.field) = { setter: "networkTimeoutMs" accepts: "u32" unit: "ms" default_value: "30000" validate: { min: 0 max: 4294967295 reason: "must be a 32-bit unsigned integer" } }];
   // Publish this guest TCP port (1 to 65535) on a loopback endpoint of the host; zero means no
   // forward. Needs `nat` (INVALID_ARGUMENT without it or with a bridge `network`) and
   // NegotiateCapabilities.tcp_forward (otherwise FAILED_PRECONDITION, reason

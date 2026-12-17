@@ -868,9 +868,6 @@ func (c *Client) PullImage(ctx context.Context, reference string, options *PullI
 	if options == nil {
 		options = &PullImageOptions{}
 	}
-	if options.Platform != "" && !matches("linux/[a-z0-9]+", options.Platform) {
-		return nil, &ConfigError{Field: "platform", Problem: "must look like linux/<arch>"}
-	}
 	req := &wire.PullImageRequest{
 		Reference: reference,
 		Platform:  options.Platform,

@@ -209,6 +209,17 @@
         {"call": "exec", "on": "m", "args": {"command": "echo alive"}, "expect": {"exitCode": 0, "stdout": {"$text": "alive\n"}}},
         {"call": "destroy", "on": "m"}
       ]
+    },
+    {
+      "id": "images.invalid-platform-is-refused-by-host",
+      "title": "A platform the host does not run is sent as given and refused with the host's reason",
+      "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
+      "requires": ["image_pull"],
+      "host": ["real"],
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "windows/amd64"}, "error": {"reason": "invalid_argument"}},
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "amd64"}, "error": {"reason": "invalid_argument"}}
+      ]
     }
   ]
 }

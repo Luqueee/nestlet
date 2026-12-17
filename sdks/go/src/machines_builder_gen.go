@@ -102,9 +102,6 @@ func (b *MachineBuilder) Image(image ImageRef) *MachineBuilder {
 }
 
 func (b *MachineBuilder) NetworkTimeoutMs(networkTimeoutMs uint32) *MachineBuilder {
-	if networkTimeoutMs > 600000 {
-		return b.fail(&ConfigError{Field: "networkTimeoutMs", Problem: "must be an integer from 0 to 600000"})
-	}
 	b.networkTimeoutMs = networkTimeoutMs
 	return b
 }

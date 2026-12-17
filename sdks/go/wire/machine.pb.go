@@ -805,7 +805,7 @@ const file_nestlet_machines_v1_machine_proto_rawDesc = "" +
 	"\x05image\x18\t \x01(\v2\x1d.nestlet.machines.v1.ImageRefB\x1a\xa2\xb5\x18\x16\n" +
 	"\x05image\"\x06imagesr\x05imageH\x04R\x05image\x88\x01\x01\x12\x81\x01\n" +
 	"\x12network_timeout_ms\x18\v \x01(\rBS\xa2\xb5\x18O\n" +
-	"\x10networkTimeoutMs\x12\x0530000\x1a\x02ms*+\b\x00\x10\xc0\xcf$2#must be an integer from 0 to 600000r\x03u32R\x10networkTimeoutMs\x12k\n" +
+	"\x10networkTimeoutMs\x12\x0530000\x1a\x02ms*+\b\x00\x10\xff\xff\xff\xff\x0f2!must be a 32-bit unsigned integerr\x03u32R\x10networkTimeoutMs\x12k\n" +
 	"\x0eguest_tcp_port\x18\f \x01(\rBE\xa2\xb5\x18A\n" +
 	"\aforward\x1a\x04port*+\b\x00\x10\xff\xff\xff\xff\x0f2!must be a 32-bit unsigned integerr\x03u32R\fguestTcpPort\x12[\n" +
 	"\x13configured_image_id\x18\r \x01(\tB+\xa2\xb5\x18'2%set through the generated gRPC clientR\x11configuredImageId\x12v\n" +
