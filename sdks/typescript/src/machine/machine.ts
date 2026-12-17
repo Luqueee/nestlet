@@ -144,11 +144,10 @@ export function machineHandle(
   };
   const seen = (reply: MachineReply) =>
     reply.state === 'destroyed' ? adopt(reply) : view.observed(reply);
-  const cancelOwner = ownerStream(transport, initial.id, seen, () => calls.refresh());
-  const release = () => {
-    cancelOwner();
-    onRelease(result);
-  };
+  const cancelOwner = ops.lease
+    ? () => undefined
+    : ownerStream(transport, initial.id, seen, () => calls.refresh());
+  const owner = releaseOwner(cancelOwner, () => onRelease(result));
   const result: Machine = {
     id: initial.id,
     ...identity(initial),

@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"example.com/rigs/wire"
-	"google.golang.org/grpc/codes"
 )
 
 // NetPlan describes how a machine attaches to a network. Make it with Bridge or NAT; nothing
@@ -72,7 +71,7 @@ func (p BridgePlans) Fixed(o Fixed) (NetPlan, error) {
 	if gatewayIP == ip {
 		return NetworkPlan{}, &ConfigError{Field: "net", Problem: "gateway must differ from the address"}
 	}
-	dns, err := ipv4List("net", "dns", o.DNS, 2, true)
+	dns, err := ipv4List("net", "dns", o.DNS, 2)
 	if err != nil {
 		return NetworkPlan{}, err
 	}
@@ -119,21 +118,6 @@ func attachment(plan *NetPlan) (*wire.Bridge, *wire.Nat) {
 	}
 	message.Addressing = &wire.Bridge_Fixed{Fixed: &wire.Fixed{Address: plan.Address, Gateway: plan.Gateway, Dns: plan.DNS}}
 	return message, nil
-}
-
-// requireNetwork refuses a plan the host does not offer before any request.
-func requireNetwork(operation string, plan *NetPlan, capabilities *HostCapabilities) error {
-	if plan == nil {
-		return nil
-	}
-	offered := capabilities.Bridges
-	if plan.Mode == "nat" {
-		offered = capabilities.NAT
-	}
-	if !offered {
-		return refuse(operation, codes.FailedPrecondition, KindUnsupportedCapability)
-	}
-	return nil
 }
 
 // parseIPv4 reads a dotted-quad IPv4 address as an unsigned integer; no leading zeros.
@@ -187,20 +171,14 @@ func parseCIDR(field, name, text string) (ip, size uint32, err error) {
 }
 
 // ipv4List checks a list of IPv4 addresses and returns a copy.
-func ipv4List(field, name string, list []string, limit int, distinct bool) ([]string, error) {
+func ipv4List(field, name string, list []string, limit int) ([]string, error) {
 	if len(list) > limit {
 		return nil, &ConfigError{Field: field, Problem: fmt.Sprintf("%s must be an array of at most %d addresses", name, limit)}
 	}
-	seen := make(map[uint32]bool, len(list))
 	for _, entry := range list {
-		n, err := parseIPv4(field, name, entry)
-		if err != nil {
+		if _, err := parseIPv4(field, name, entry); err != nil {
 			return nil, err
 		}
-		if distinct && seen[n] {
-			return nil, &ConfigError{Field: field, Problem: name + " addresses must be distinct"}
-		}
-		seen[n] = true
 	}
 	return append([]string(nil), list...), nil
 }

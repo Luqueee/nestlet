@@ -5,7 +5,7 @@ package nestlet
 import (
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // `configuring`: no address yet. `configured`: the guest confirmed one. `lost`: it had one and

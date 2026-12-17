@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // The last state the host reported for a machine.

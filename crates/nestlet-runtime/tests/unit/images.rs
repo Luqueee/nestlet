@@ -205,6 +205,35 @@ fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {
     assert_eq!(dir.staged(), 0);
 }
 
+/// A standalone OCI layout of one image, unpacked from an archive.
+fn layout_of(dir: &Dir, catalog: &ImageCatalog, name: &str) -> (PathBuf, String) {
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let path = dir.0.join(name);
+    catalog
+        .unpack(&dir.file(&format!("{name}.tar"), &bytes), &path)
+        .unwrap();
+    (path, digest)
+}
+
+fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in fs::read_dir(at).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                out.insert(
+                    path.strip_prefix(root).unwrap().into(),
+                    fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out);
+    out
+}
+
 #[test]
 fn a_configured_layout_is_imported_untagged_and_left_intact() {
     let dir = Dir::new("configured");

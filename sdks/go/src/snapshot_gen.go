@@ -5,7 +5,7 @@ package nestlet
 import (
 	"time"
 
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // A running machine's disk and memory at one instant, kept by the host. It can hold credentials.

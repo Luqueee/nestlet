@@ -1,0 +1,24 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "nestlet/machines/v1/machine.proto";
+import "nestlet/options.proto";
+
+// Lists the machines of the host, one page at a time. Pages are in machine_id order, so a walk
+// returns every machine that exists throughout it exactly once. Destroyed machines still
+// retained by the host session are listed with their final state.
+message ListMachinesRequest {
+  // Most machines in the reply: 0 selects the host default of 100 and the host caps it at 1000.
+  int32 page_size = 1 [(nestlet.field) = {internal: "the SDK follows next_page_token itself and asks for the host default size"}];
+  // The `next_page_token` of the previous reply; empty selects the first page. The token is
+  // opaque; a malformed token or one for another list is INVALID_ARGUMENT.
+  string page_token = 2 [(nestlet.field) = {internal: "the SDK sets it from the previous reply"}];
+}
+
+// One page of the machines of the host. Entries never hold environment values or output.
+message ListMachinesResponse {
+  // Machines in this page, ordered by machine_id.
+  repeated Machine machines = 1;
+  // `page_token` of the request for the next page; empty on the last page.
+  string next_page_token = 2;
+}

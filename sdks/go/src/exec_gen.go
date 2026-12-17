@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // How a command ended and what it wrote.

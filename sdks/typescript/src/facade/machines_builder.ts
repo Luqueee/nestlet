@@ -9,9 +9,9 @@ import type { NetworkInput } from "./network_plan";
 export interface MachineBuilder {
   /** The sealed disk to boot, from `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
-  /** Virtual CPUs of the machine; defaults to 1. */
+  /** Virtual CPUs of the machine; absent defaults to 1. An explicit zero is INVALID_ARGUMENT. */
   cpus(cpus: number): MachineBuilder;
-  /** Guest memory in MiB; defaults to 512. */
+  /** Guest memory in MiB; absent defaults to 512. An explicit zero is INVALID_ARGUMENT. */
   memoryMiB(memoryMiB: number): MachineBuilder;
   /** Like `memoryMiB` but as a size, rounded up to whole MiB. */
   memory(size: ByteSize): MachineBuilder;
@@ -23,7 +23,7 @@ export interface MachineBuilder {
    */
   mount(volume: Volume | string, path: string): MachineBuilder;
   /**
-   * Boot a local image instead of a system disk: exactly one of disk_id and image. The
+   * Boot a local image instead of a system disk or configured image. The
    * machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
    * machine cannot be sealed, snapshotted or forked. Image commands are never run.
    */

@@ -1,0 +1,83 @@
+syntax = "proto3";
+package nestlet.machines.v1;
+
+import "google/api/field_info.proto";
+import "nestlet/machines/v1/process.proto";
+import "nestlet/options.proto";
+
+// What the host retains about the primary workload of a machine, for the host session only.
+// It never holds environment values or output.
+message WorkloadStatus {
+  // Lifecycle state of the primary workload.
+  WorkloadState state = 1 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // The confirmed exit code or signal; absent until the state is EXITED.
+  optional ProcessExit exit = 2 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // Why the workload did not start or end, as the host diagnoses it; empty otherwise. This is
+  // the execution outcome, never guest output.
+  string failure = 3 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // Why the release requested with `release_on_exit` was not confirmed; empty when it was, or
+  // when none was asked for. The workload's own result is not changed by it.
+  string cleanup_failure = 4 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // The machine is released once the workload exits.
+  bool release_on_exit = 5 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+}
+
+// Starts the primary workload of a running image machine. Booting never starts one.
+message StartMachineWorkloadRequest {
+  // Caller-generated UUID version 4 (INVALID_ARGUMENT otherwise), unique within the host session.
+  // Scopes replay: the same input returns the machine as the first call left it; other input is
+  // ALREADY_EXISTS.
+  string request_id = 1 [
+    (nestlet.field) = {internal: "set by the generated gRPC client"},
+    (google.api.field_info).format = UUID4
+  ];
+  // The machine_id assigned by the host, never a name.
+  string machine_id = 2 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // Run the image's `Entrypoint` followed by its `Cmd`. Exactly one of this and `argv`; an
+  // image without a valid nonempty command is FAILED_PRECONDITION.
+  bool image_default = 3 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // Literal arguments, no shell; as for `ProcessStart.argv`. Exactly one of this and `image_default`.
+  repeated string argv = 4 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // Replaces the image's environment entries of the same name; nothing else is inherited.
+  repeated ProcessEnv env = 5 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // Absolute directory; empty selects the image's `WorkingDir`, or `/` when it has none.
+  string cwd = 6 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // `name[:group]` as for `ProcessStart.user`; empty selects the image's user.
+  string user = 7 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+  // Delete the machine when the workload exits (the workspace behavior); a release that cannot
+  // be confirmed is reported in `WorkloadStatus.cleanup_failure`.
+  bool release_on_exit = 8 [(nestlet.field) = {internal: "set by the generated gRPC client"}];
+}
+
+// Extends the lease of a machine created with OWNERSHIP_MODE_LEASE by its TTL from now.
+message RenewMachineLeaseRequest {
+  // The machine_id assigned by the host, never a name.
+  string machine_id = 1 [(nestlet.field) = {internal: "bound by the machine handle the operation is called on"}];
+}
+
+// Who keeps a machine alive.
+enum OwnershipMode {
+  // Same as STREAM: the owner stream and the host grace period (the default).
+  OWNERSHIP_MODE_UNSPECIFIED = 0;
+  // The machine lives while an `OwnMachine` stream is attached, plus the host's grace period.
+  OWNERSHIP_MODE_STREAM = 1;
+  // The host enforces a lease of its configured TTL, which starts when the machine is RUNNING
+  // and which `RenewMachineLease` extends; no stream is involved. Release (`DeleteMachine`) or
+  // expiry reclaims the machine and its workloads. `OwnMachine` is FAILED_PRECONDITION.
+  OWNERSHIP_MODE_LEASE = 2;
+}
+
+// The state of the primary workload of a machine.
+enum WorkloadState {
+  // No workload state has been specified.
+  WORKLOAD_STATE_UNSPECIFIED = 0;
+  // Accepted; the guest has not yet confirmed that it runs.
+  WORKLOAD_STATE_STARTING = 1;
+  // The guest confirmed that the workload is running.
+  WORKLOAD_STATE_RUNNING = 2;
+  // The guest confirmed its exit; `exit` holds the code or signal.
+  WORKLOAD_STATE_EXITED = 3;
+  // It did not start, or its end is unknown (the machine went away, or the guest was lost);
+  // `failure` says which. A failed workload can be replaced by a start with a new request_id.
+  WORKLOAD_STATE_FAILED = 4;
+}

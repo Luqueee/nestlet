@@ -71,25 +71,24 @@ func imageParts(field string, image ImageRef) (hostID, reference string, err err
 // MachineRef names a machine: a *Machine of this client, which must be running where the
 // operation needs it, or a MachineID, the ID or name the host knows it by.
 type MachineRef interface {
-	machineTarget() (id string, state MachineState)
+	machineTarget() string
 }
 
 // MachineID is a machine referred to by its ID or name.
 type MachineID string
 
-func (n MachineID) machineTarget() (string, MachineState) { return string(n), "" }
+func (n MachineID) machineTarget() string { return string(n) }
 
-// machineTarget is the ID of a machine reference and the state of its handle ("" for an ID).
-func machineTarget(field string, machine MachineRef) (string, MachineState, error) {
+// machineTarget is the ID of a machine reference.
+func machineTarget(field string, machine MachineRef) (string, error) {
 	var id string
-	var state MachineState
 	if machine != nil {
-		id, state = machine.machineTarget()
+		id = machine.machineTarget()
 	}
 	if id == "" {
-		return "", "", &ConfigError{Field: field, Problem: "must be a Machine or a machine ID or name"}
+		return "", &ConfigError{Field: field, Problem: "must be a Machine or a machine ID or name"}
 	}
-	return id, state, nil
+	return id, nil
 }
 
 // Command is what a machine runs: a shell command line or the literal arguments of one program.

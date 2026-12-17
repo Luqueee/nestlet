@@ -119,6 +119,7 @@ export function machineClient(
       negotiate,
       ...operations,
       open: (id) => openObserver(transport, id, negotiate),
+      ...primaryOperations(transport, owner, lifecycle),
       ...buildOps(transport, negotiate, uploadBuild),
     },
     async close() {

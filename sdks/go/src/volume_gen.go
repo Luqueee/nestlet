@@ -3,7 +3,7 @@
 package nestlet
 
 import (
-	"github.com/Luqueee/nestlet/sdks/go/internal/wire"
+	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 // A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.

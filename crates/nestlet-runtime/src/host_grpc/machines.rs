@@ -898,6 +898,23 @@ impl Slot {
                 .lan
                 .as_ref()
                 .map(|lan| self.net.lock().unwrap().status(&lan.plan)),
+            forward: if info.state == MachineState::Running {
+                self.forward.lock().unwrap().clone()
+            } else {
+                None
+            },
+            workload: self
+                .workload
+                .lock()
+                .unwrap()
+                .as_ref()
+                .map(workload::Record::wire),
+            ownership_mode: if self.lease.is_set() {
+                wire::OwnershipMode::Lease
+            } else {
+                wire::OwnershipMode::Stream
+            } as i32,
+            lease_remaining_ms: self.lease.remaining_ms(Instant::now()),
         }
     }
 
