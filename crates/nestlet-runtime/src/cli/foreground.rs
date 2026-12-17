@@ -1,15 +1,17 @@
+use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
+use tonic::Streaming;
 
 use super::{
     client::Client,
     terminal::{self, Terminal},
 };
-use crate::host_grpc::wire;
+use crate::host_grpc::machines::wire;
 
 const QUEUE: usize = 4;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -20,127 +22,171 @@ fn error(message: &'static str) -> Error {
     io::Error::other(message).into()
 }
 
-pub(super) async fn run(
-    mut client: Client,
-    mut start: wire::AttachStart,
-    tty: bool,
-) -> Result<u8, Error> {
+/// What `nestlet run` asks of the host: one machine from a configured image, one process in it.
+pub(super) struct Start {
+    pub(super) request_id: String,
+    pub(super) image_id: String,
+    pub(super) argv: Vec<String>,
+    pub(super) env: HashMap<String, String>,
+    pub(super) stdin: bool,
+    pub(super) network: bool,
+}
+
+/// The machine of a run, as far as it got: it is destroyed at the end, and it lives as long as
+/// the owner stream is held.
+#[derive(Default)]
+struct Session {
+    id: Option<String>,
+    owner: Option<Streaming<wire::Machine>>,
+}
+
+pub(super) async fn run(mut client: Client, start: Start, tty: bool) -> Result<u8, Error> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
     let mut resize = signal(SignalKind::window_change())?;
-    if tty {
-        start.terminal = Some(terminal::size());
-    }
+    let size = tty.then(terminal::size);
     let mut terminal = if tty && start.stdin {
         Some(Terminal::enter()?)
     } else {
         None
     };
-    let id = start.workspace_id.clone();
+    let mut session = Session::default();
     let result = tokio::select! {
-        result = attach(&mut client, start, tty, &mut resize) => result,
-        _ = interrupt.recv() => Err((error("attachment interrupted"), false)),
-        _ = terminate.recv() => Err((error("attachment terminated"), false)),
-        _ = hangup.recv() => Err((error("attachment terminated"), false)),
+        result = execute(&mut client, start, size, &mut session, &mut resize) => result,
+        _ = interrupt.recv() => Err(error("attachment interrupted")),
+        _ = terminate.recv() => Err(error("attachment terminated")),
+        _ = hangup.recv() => Err(error("attachment terminated")),
     };
     let restore = terminal.as_mut().map(Terminal::restore).transpose();
     drop(terminal);
-    let duplicate = matches!(&result, Err((_, true)));
-    if !duplicate {
-        let release = result.is_err() || restore.is_err();
-        if cleanup(&mut client, &id, release).await.is_err() {
-            let reason = match &result {
-                Err((err, _)) => err.to_string(),
-                Ok(_) if restore.is_err() => "cannot restore terminal mode".to_owned(),
-                Ok(_) => "guest exited".to_owned(),
-            };
-            return Err(io::Error::other(format!(
-                "{reason}; workspace cleanup could not be confirmed: {id}"
-            ))
-            .into());
-        }
+    if let Some(id) = session.id.take()
+        && cleanup(&mut client, id.clone()).await.is_err()
+    {
+        let reason = match &result {
+            Err(err) => err.to_string(),
+            Ok(_) if restore.is_err() => "cannot restore terminal mode".to_owned(),
+            Ok(_) => "guest exited".to_owned(),
+        };
+        return Err(io::Error::other(format!(
+            "{reason}; machine cleanup could not be confirmed: {id}"
+        ))
+        .into());
     }
+    drop(session.owner);
     restore.map_err(|_| error("cannot restore terminal mode"))?;
-    result.map_err(|(err, _)| err)
+    result
 }
 
-async fn cleanup(client: &mut Client, id: &str, release: bool) -> Result<(), Error> {
+/// Destroying is synchronous and idempotent: the reply says whether the machine is gone.
+async fn cleanup(client: &mut Client, id: String) -> Result<(), Error> {
     tokio::time::timeout(CLEANUP_TIMEOUT, async {
-        let workspace_id = || id.to_owned();
-        let mut state = if release {
-            client
-                .release(wire::ReleaseWorkspaceRequest {
-                    workspace_id: workspace_id(),
-                })
-                .await
-                .map_err(|_| error("release failed"))?
-                .state
-        } else {
-            client
-                .inspect(wire::GetWorkspaceRequest {
-                    workspace_id: workspace_id(),
-                })
-                .await
-                .map_err(|_| error("inspect failed"))?
-                .state
-        };
-        loop {
-            if state == wire::WorkspaceState::Released as i32 {
-                return Ok(());
-            }
-            if state == wire::WorkspaceState::CleanupFailed as i32 {
-                return Err(error("cleanup failed"));
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            state = client
-                .inspect(wire::GetWorkspaceRequest {
-                    workspace_id: workspace_id(),
-                })
-                .await
-                .map_err(|_| error("inspect failed"))?
-                .state;
+        let machine = client
+            .delete(id)
+            .await
+            .map_err(|_| error("release failed"))?;
+        match wire::MachineState::try_from(machine.state) {
+            Ok(wire::MachineState::Destroyed) => Ok(()),
+            Ok(wire::MachineState::CleanupFailed) => Err(error("cleanup failed")),
+            _ => Err(error("cleanup incomplete")),
         }
     })
     .await
     .map_err(|_| error("cleanup timed out"))?
 }
 
-type AttachResult = Result<u8, (Error, bool)>;
-
-async fn attach(
+async fn execute(
     client: &mut Client,
-    start: wire::AttachStart,
-    tty: bool,
+    start: Start,
+    terminal: Option<wire::TerminalSize>,
+    session: &mut Session,
     resize: &mut tokio::signal::unix::Signal,
-) -> AttachResult {
-    let stdin = start.stdin;
-    let network = start.network;
-    let id = start.workspace_id.clone();
-    let (request, request_rx) = mpsc::channel(QUEUE);
-    request
-        .send(wire::AttachWorkspaceRequest {
-            input: Some(wire::attach_workspace_request::Input::Start(start)),
+) -> Result<u8, Error> {
+    let Start {
+        request_id,
+        image_id,
+        argv,
+        env,
+        stdin,
+        network,
+    } = start;
+    if network {
+        let nat = match tokio::time::timeout(ATTACH_TIMEOUT, client.negotiate())
+            .await
+            .map_err(|_| error("host attachment timed out"))?
+        {
+            Ok(capabilities) => capabilities.nat_network,
+            // A host that predates machines cannot have acknowledged networking.
+            Err(status) if status.code() == tonic::Code::Unimplemented => false,
+            Err(_) => return Err(error("attachment failed")),
+        };
+        check_network_ack(true, nat)?;
+    }
+    let machine = client
+        .create(wire::CreateMachineRequest {
+            request_id,
+            configured_image_id: image_id,
+            nat: network.then_some(wire::NatNetwork {}),
+            ownership_mode: wire::OwnershipMode::Stream as i32,
+            ..Default::default()
         })
         .await
-        .map_err(|_| (error("attachment failed"), false))?;
-    let mut stream = tokio::time::timeout(
-        ATTACH_TIMEOUT,
-        client.attach(ReceiverStream::new(request_rx)),
+        .map_err(|_| {
+            error(if network {
+                "network-enabled machine failed to start"
+            } else {
+                "machine failed to start"
+            })
+        })?;
+    let id = machine.machine_id;
+    session.id = Some(id.clone());
+    session.owner = Some(
+        tokio::time::timeout(ATTACH_TIMEOUT, client.own(id.clone()))
+            .await
+            .map_err(|_| error("host attachment timed out"))?
+            .map_err(|_| error("attachment failed"))?,
+    );
+    process(
+        client,
+        wire::ProcessStart {
+            machine_id: id,
+            argv,
+            env: env
+                .into_iter()
+                .map(|(key, value)| wire::ProcessEnv { key, value })
+                .collect(),
+            stdin,
+            terminal,
+            ..Default::default()
+        },
+        resize,
     )
     .await
-    .map_err(|_| (error("host attachment timed out"), false))?
-    .map_err(|status| {
-        let duplicate = status.code() == tonic::Code::AlreadyExists;
-        (
-            error(if duplicate {
-                "workspace id already used"
-            } else {
-                "attachment failed"
-            }),
-            duplicate,
-        )
-    })?;
+}
+
+async fn process(
+    client: &mut Client,
+    start: wire::ProcessStart,
+    resize: &mut tokio::signal::unix::Signal,
+) -> Result<u8, Error> {
+    use wire::run_machine_process_request::Message as Input;
+    use wire::run_machine_process_response::Message as Event;
+    let stdin = start.stdin;
+    let tty = start.terminal.is_some();
+    let (request, request_rx) = mpsc::channel(QUEUE);
+    request
+        .send(wire::RunMachineProcessRequest {
+            message: Some(Input::Start(start)),
+        })
+        .await
+        .map_err(|_| error("attachment failed"))?;
+    let mut stream = tokio::time::timeout(
+        ATTACH_TIMEOUT,
+        client.run_process(ReceiverStream::new(request_rx)),
+    )
+    .await
+    .map_err(|_| error("host attachment timed out"))?
+    .map_err(|_| error("attachment failed"))?;
     let (input_tx, mut input_rx) = mpsc::channel(QUEUE);
     if stdin {
         std::thread::spawn(move || {
@@ -148,15 +194,15 @@ async fn attach(
             loop {
                 let mut buf = vec![0; 8192];
                 let next = match input.read(&mut buf) {
-                    Ok(0) => Ok(wire::attach_workspace_request::Input::Eof(true)),
+                    Ok(0) => Ok(Input::Eof(true)),
                     Ok(n) => {
                         buf.truncate(n);
-                        Ok(wire::attach_workspace_request::Input::Stdin(buf))
+                        Ok(Input::Stdin(buf))
                     }
                     Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                     Err(_) => Err(()),
                 };
-                let done = !matches!(&next, Ok(wire::attach_workspace_request::Input::Stdin(_)));
+                let done = !matches!(&next, Ok(Input::Stdin(_)));
                 if input_tx.blocking_send(next).is_err() || done {
                     break;
                 }
@@ -178,37 +224,29 @@ async fn attach(
             item = input_rx.recv(), if input_open && pending_input.is_none() => {
                 match item {
                     Some(Ok(input)) => pending_input = Some(input),
-                    Some(Err(())) => return Err((error("cannot read standard input"), false)),
+                    Some(Err(())) => return Err(error("cannot read standard input")),
                     None => input_open = false,
                 }
             }
-            _ = &mut stdout_done => return Err((error("cannot write standard output"), false)),
-            _ = &mut stderr_done => return Err((error("cannot write standard error"), false)),
+            _ = &mut stdout_done => return Err(error("cannot write standard output")),
+            _ = &mut stderr_done => return Err(error("cannot write standard error")),
             permit = request.reserve(), if pending_resize.is_some() || pending_input.is_some() => {
-                let input = if let Some(size) = pending_resize.take() { wire::attach_workspace_request::Input::Resize(size) } else { pending_input.take().unwrap() };
-                permit.map_err(|_| (error("attachment input closed"), false))?.send(wire::AttachWorkspaceRequest { input: Some(input) });
+                let input = if let Some(size) = pending_resize.take() { Input::Resize(size) } else { pending_input.take().unwrap() };
+                permit.map_err(|_| error("attachment input closed"))?.send(wire::RunMachineProcessRequest { message: Some(input) });
             }
             permit = stdout.reserve(), if pending_output.as_ref().is_some_and(|(err, _)| !err) => {
-                permit.map_err(|_| (error("cannot write standard output"), false))?.send(pending_output.take().unwrap().1);
+                permit.map_err(|_| error("cannot write standard output"))?.send(pending_output.take().unwrap().1);
             }
             permit = stderr.reserve(), if pending_output.as_ref().is_some_and(|(err, _)| *err) => {
-                permit.map_err(|_| (error("cannot write standard error"), false))?.send(pending_output.take().unwrap().1);
+                permit.map_err(|_| error("cannot write standard error"))?.send(pending_output.take().unwrap().1);
             }
             event = stream.message(), if pending_output.is_none() => {
-                use wire::attach_workspace_response::Event;
-                match event.map_err(|_| (error(if network && !started {
-                    "network-enabled workspace failed to start"
-                } else {
-                    "attachment lost"
-                }), false))? {
-                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Started(reference)), network_enabled }) if !started && reference.workspace_id == id => {
-                        check_network_ack(network, network_enabled).map_err(|err| (err, false))?;
-                        started = true;
-                    }
-                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Stdout(data)), .. }) if started => pending_output = Some((false, data)),
-                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Stderr(data)), .. }) if started => pending_output = Some((true, data)),
-                    Some(wire::AttachWorkspaceResponse { event: Some(Event::Exit(exit)), .. }) if started => break exit,
-                    _ => return Err((error("invalid attachment response"), false)),
+                match event.map_err(|_| error("attachment lost"))? {
+                    Some(wire::RunMachineProcessResponse { message: Some(Event::Started(true)) }) if !started => started = true,
+                    Some(wire::RunMachineProcessResponse { message: Some(Event::Stdout(data)) }) if started => pending_output = Some((false, data)),
+                    Some(wire::RunMachineProcessResponse { message: Some(Event::Stderr(data)) }) if started => pending_output = Some((true, data)),
+                    Some(wire::RunMachineProcessResponse { message: Some(Event::Exit(exit)) }) if started => break exit,
+                    _ => return Err(error("invalid attachment response")),
                 }
             }
         }
@@ -217,13 +255,13 @@ async fn attach(
     drop(stderr);
     stdout_done
         .await
-        .map_err(|_| (error("cannot write standard output"), false))?
-        .map_err(|_| (error("cannot write standard output"), false))?;
+        .map_err(|_| error("cannot write standard output"))?
+        .map_err(|_| error("cannot write standard output"))?;
     stderr_done
         .await
-        .map_err(|_| (error("cannot write standard error"), false))?
-        .map_err(|_| (error("cannot write standard error"), false))?;
-    exit_code(exit).ok_or_else(|| (error("invalid guest exit status"), false))
+        .map_err(|_| error("cannot write standard error"))?
+        .map_err(|_| error("cannot write standard error"))?;
+    exit_code(exit).ok_or_else(|| error("invalid guest exit status"))
 }
 
 fn check_network_ack(requested: bool, enabled: bool) -> Result<(), Error> {
@@ -235,12 +273,12 @@ fn check_network_ack(requested: bool, enabled: bool) -> Result<(), Error> {
     Ok(())
 }
 
-fn exit_code(exit: wire::ExitStatus) -> Option<u8> {
+fn exit_code(exit: wire::ProcessExit) -> Option<u8> {
     match exit.outcome {
-        Some(wire::exit_status::Outcome::Code(code)) if (0..=255).contains(&code) => {
+        Some(wire::process_exit::Outcome::Code(code)) if (0..=255).contains(&code) => {
             Some(code as u8)
         }
-        Some(wire::exit_status::Outcome::Signal(signal)) if (1..=127).contains(&signal) => {
+        Some(wire::process_exit::Outcome::Signal(signal)) if (1..=127).contains(&signal) => {
             Some((128 + signal) as u8)
         }
         _ => None,
@@ -286,25 +324,25 @@ mod tests {
 
     #[test]
     fn guest_exit_status_is_preserved() {
-        use wire::exit_status::Outcome;
+        use wire::process_exit::Outcome;
         assert_eq!(
-            exit_code(wire::ExitStatus {
+            exit_code(wire::ProcessExit {
                 outcome: Some(Outcome::Code(42))
             }),
             Some(42)
         );
         assert_eq!(
-            exit_code(wire::ExitStatus {
+            exit_code(wire::ProcessExit {
                 outcome: Some(Outcome::Signal(2))
             }),
             Some(130)
         );
         assert_eq!(
-            exit_code(wire::ExitStatus {
+            exit_code(wire::ProcessExit {
                 outcome: Some(Outcome::Signal(0))
             }),
             None
         );
-        assert_eq!(exit_code(wire::ExitStatus { outcome: None }), None);
+        assert_eq!(exit_code(wire::ProcessExit { outcome: None }), None);
     }
 }

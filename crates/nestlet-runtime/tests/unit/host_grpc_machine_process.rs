@@ -670,3 +670,25 @@ async fn a_guest_that_lost_its_connection_leaves_the_process_unconfirmed() {
     assert_eq!(error.code(), Code::Internal);
     assert!(!f.probe.seal_entered.load(Ordering::SeqCst));
 }
+
+async fn isolation_asked(f: &Fixture) -> bool {
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    open(f, start(&id)).await.unwrap();
+    let mut guest = taken(f);
+    let guest::run_input::Input::Start(run) = from_host(&mut guest).await else {
+        panic!("the guest is first asked to start");
+    };
+    run.guest_statistics
+}
+
+#[tokio::test]
+async fn only_an_image_machine_is_isolated_and_only_when_the_host_enables_it() {
+    let f = fixture(&[], 1);
+    f.probe.image_processes.store(true, Ordering::SeqCst);
+    assert!(!isolation_asked(&f).await);
+    let f = with_statistics(fixture(&[], 1));
+    assert!(!isolation_asked(&f).await, "a system disk has no workspace");
+    let f = with_statistics(fixture(&[], 1));
+    f.probe.image_processes.store(true, Ordering::SeqCst);
+    assert!(isolation_asked(&f).await);
+}

@@ -17,8 +17,8 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::super::host::{ListWorkspacesRequest, ListWorkspacesResponse, WorkspaceState};
-use super::{POLL, WAIT, channel, inspect, launch, rpc};
+use super::parity::wire;
+use super::{POLL, WAIT, channel, launch_with, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
 
@@ -240,7 +240,8 @@ async fn two_terminals(config: &Path) {
 
     let mut observer = Terminal::start(config, &["ps"]);
     let rows = observer.read_until(b"running").await;
-    assert!(String::from_utf8_lossy(&rows).contains("fixture"));
+    // A machine reports the digest of the image it runs, not the catalog ID the CLI was given.
+    assert!(String::from_utf8_lossy(&rows).contains("sha256:"));
     observer.finished(0).await;
 
     shell.send(b"/workload pty-probe\n").await;
@@ -270,7 +271,7 @@ async fn two_terminals(config: &Path) {
 
     let empty = capture(config, &["list"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"WORKSPACE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
 
     let mut cancelled = Terminal::start(config, &["run"]);
     cancelled.send(b"printf 'nestlet-%s\\n' cancelled\n").await;
@@ -280,7 +281,7 @@ async fn two_terminals(config: &Path) {
     cancelled.finished(1).await;
     let empty = capture(config, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"WORKSPACE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
 }
 
 async fn controlled_dns(config: &Path) {
@@ -339,7 +340,8 @@ async fn real_qemu_native_cli() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let host = launch(root.path(), Some(&agent), Some(&shell), false);
+    // The CLI runs on the machines API, over the configured `fixture` image.
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false, true);
     fs::write(&host.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
     let observer = timeout(WAIT, channel(socket)).await.unwrap();
@@ -412,17 +414,23 @@ async fn real_qemu_native_cli() {
         .await
         .expect("networked guest did not connect")
         .unwrap();
-    let inventory: ListWorkspacesResponse = rpc(
+    let inventory: wire::ListMachinesResponse = rpc(
         &observer,
-        "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
-        ListWorkspacesRequest::default(),
+        "/nestlet.machines.v1.MachinesService/ListMachines",
+        wire::ListMachinesRequest::default(),
     )
     .await;
-    assert_eq!(inventory.workspaces.len(), 1);
-    let status = inspect(&observer, &inventory.workspaces[0].workspace_id).await;
-    assert_eq!(status.state(), WorkspaceState::Running);
+    // Destroyed machines stay listed for a while; `nestlet ps` omits them.
+    let live: Vec<_> = inventory
+        .machines
+        .iter()
+        .filter(|machine| machine.state() != wire::MachineState::Destroyed)
+        .collect();
+    assert_eq!(live.len(), 1, "{inventory:?}");
+    let status = live[0];
+    assert_eq!(status.state(), wire::MachineState::Running);
     assert!(
-        status.endpoint.is_none(),
+        status.forward.is_none(),
         "networked run advertised a forward"
     );
     let mut request = [0; b"GET /nestlet-network ".len()];
@@ -495,7 +503,7 @@ async fn real_qemu_guest_statistics() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let host = launch(root.path(), Some(&agent), Some(&shell), true);
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), true, true);
     fs::write(&host.gate, b"").unwrap();
     timeout(WAIT, channel(root.path().join("host.sock")))
         .await
@@ -518,6 +526,6 @@ async fn real_qemu_guest_statistics() {
 
     let empty = capture(&config, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"WORKSPACE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
     assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
 }

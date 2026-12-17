@@ -216,7 +216,7 @@ The local host socket supports the additive `WorkspacesService.AttachWorkspace` 
 
 An initial terminal size enables a real guest PTY. Terminal output is then combined; resize updates that terminal and Ctrl-C has guest terminal semantics. A PTY cannot half-close its input: explicit EOF sends ASCII EOT, interpreted by the guest line discipline in canonical mode and delivered as a byte in raw mode. Without a PTY, stdout and stderr stay separate, and EOF closes the stdin pipe. Foreground execution requires a matching guest agent that advertises the capability. Existing unary workspaces still work with older guests.
 
-`AttachWorkspace` is disconnected by default. An explicit network opt-in (`nestlet run --network`) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
+`AttachWorkspace` is disconnected by default. An explicit network opt-in (an API caller's request; the CLI now uses machines, see [Migrating the CLI from workspaces to machines](#migrating-the-cli-from-workspaces-to-machines)) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
 
 `ListWorkspaces` returns a snapshot of the workspace IDs, image IDs and states on this host, in ID order, one page at a time (`page_size` 0 selects 100, at most 1000; follow `next_page_token` until it is empty). It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
 
@@ -242,6 +242,25 @@ cargo test --locked -p nestlet-runtime --test host_grpc \
 This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host. The same smoke exercises DNS and HTTP against controlled host endpoints with `--network`, confirms that no port is forwarded and checks that a subsequent run remains offline.
 
 For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. The writable guest disk must fit both the image and the downloaded package indexes. The small test fixture disk is not sized for Debian package management.
+
+### Migrating the CLI from workspaces to machines
+
+`nestlet run` and `nestlet ps` (alias `nestlet list`) no longer use `WorkspacesService`; they use `nestlet.machines.v1.MachinesService` on the same local socket. Arguments, exit codes, standard streams, PTY handling, signals and error messages are unchanged. `WorkspacesService` is still served by the host for other callers.
+
+- `nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND...]` creates a machine from the configured (local catalog) image `IMAGE` with `CreateMachine` (stream ownership, offline unless `--network`), keeps it alive with `OwnMachine`, runs the command with `RunMachineProcess` (stdin, EOF, PTY size and resize), and ends with `DeleteMachine` on exit, error, Ctrl-C or `SIGTERM`/`SIGHUP`. The exit code is the process's code, or 128 plus its signal.
+- `--network` asks for the `nat` network (QEMU user-mode NIC, no forward). The CLI first reads `NegotiateCapabilities` and refuses to continue unless `nat_network` is set, with `host did not acknowledge networking; update the host and retry`.
+- `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the machine's image digest) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted, as released workspaces were. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
+- `--network` also needs `"nat": true` in the host's `system` section; without it the machine is refused with `nat network is not available`.
+- With `foreground_guest_statistics` enabled, the command of an image machine runs in the same isolated guest PID namespace as a workspace command did (the shell is PID 2 and PID 1's root is not visible). A guest agent without `guest_statistics` refuses the run.
+- The host must serve machines (a `system` section in its configuration) and a guest agent with the `machine_process` capability. A host without machines now refuses `nestlet run` even if it still serves workspaces.
+
+Operator steps:
+
+1. Upgrade the host first, then the CLI. Check that `NegotiateCapabilities` reports `machine_process` (and `nat_network` if anyone uses `--network`).
+2. Run `nestlet run IMAGE /bin/true` and `nestlet ps`; the machine must not remain listed after the command ends.
+3. Update scripts that parse the `ps` header (`WORKSPACE ID` is now `MACHINE ID`) or the image column.
+
+Rollback: install the previous `nestlet` binary. There is no switch or compatibility mode in the CLI. The host keeps serving the workspace API, so the previous binary works against it without host changes. A machine left behind by a CLI killed with `SIGKILL` is reclaimed by the host after its ownership grace expires.
 
 ## Backend conformance
 

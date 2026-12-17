@@ -46,7 +46,14 @@ pub(in crate::host_grpc) trait ProcessHost: Send + Sync {
     /// Whether processes run in the guest's own root rather than an image's.
     fn guest_root(&self) -> bool;
     /// Opens the guest's side: `input` starts with the start message, and the events come back.
-    async fn run(&self, input: mpsc::Receiver<guest::RunInput>) -> Result<Events, Box<Status>>;
+    ///
+    /// `guest_statistics` is what the start message asked: the process runs isolated, with the
+    /// guest's statistics. A guest that cannot do so refuses.
+    async fn run(
+        &self,
+        input: mpsc::Receiver<guest::RunInput>,
+        guest_statistics: bool,
+    ) -> Result<Events, Box<Status>>;
     /// Ends process `id` of the guest and returns whether the guest confirmed that it has been
     /// reaped. `false` means the outcome is uncertain, not that it is alive.
     async fn stop(&self, id: u64) -> bool;
@@ -74,20 +81,28 @@ impl ProcessHost for GuestProcesses {
         !self.image
     }
 
-    async fn run(&self, input: mpsc::Receiver<guest::RunInput>) -> Result<Events, Box<Status>> {
-        use guest::Capability::{Foreground, GuestForeground, WorkspaceRoot};
-        let (needed, missing) = if self.image {
-            ([WorkspaceRoot, Foreground], "workspace_root")
+    async fn run(
+        &self,
+        input: mpsc::Receiver<guest::RunInput>,
+        guest_statistics: bool,
+    ) -> Result<Events, Box<Status>> {
+        use guest::Capability::{Foreground, GuestForeground, GuestStatistics, WorkspaceRoot};
+        let mut needed = if self.image {
+            vec![
+                (WorkspaceRoot, "workspace_root"),
+                (Foreground, "foreground"),
+            ]
         } else {
-            ([Foreground, GuestForeground], "guest_foreground")
+            vec![
+                (Foreground, "foreground"),
+                (GuestForeground, "guest_foreground"),
+            ]
         };
-        for capability in needed {
+        if guest_statistics {
+            needed.push((GuestStatistics, "guest_statistics"));
+        }
+        for (capability, name) in needed {
             if !self.session.supports(capability) {
-                let name = if capability == Foreground {
-                    "foreground"
-                } else {
-                    missing
-                };
                 return Err(reason::status(
                     Code::FailedPrecondition,
                     ErrorReason::UnsupportedCapability,
@@ -98,7 +113,7 @@ impl ProcessHost for GuestProcesses {
             }
         }
         let events = if self.image {
-            crate::foreground::run(&self.session, input, false, false).await?
+            crate::foreground::run(&self.session, input, guest_statistics, false).await?
         } else {
             crate::foreground::run_guest(&self.session, input).await?
         };
@@ -313,7 +328,11 @@ fn valid_size(size: &wire::TerminalSize) -> bool {
 
 /// What the guest is asked to run. A system disk has no image defaults, so it gets the same
 /// directory and `PATH` as a unary command; an image keeps its own.
-fn guest_start(start: wire::ProcessStart, guest_root: bool) -> guest::RunInput {
+fn guest_start(
+    start: wire::ProcessStart,
+    guest_root: bool,
+    guest_statistics: bool,
+) -> guest::RunInput {
     let mut env: Vec<_> = start
         .env
         .into_iter()
@@ -359,7 +378,7 @@ fn guest_start(start: wire::ProcessStart, guest_root: bool) -> guest::RunInput {
                 rows: size.rows,
                 cols: size.cols,
             }),
-            guest_statistics: false,
+            guest_statistics,
         })),
     }
 }
@@ -542,12 +561,14 @@ where
     let (host, mut live) = begin(&slot).await?;
     let (stdin, terminal) = (start.stdin, start.terminal.is_some());
     let (tx, rx) = mpsc::channel(QUEUE);
-    tx.send(guest_start(start, host.guest_root()))
+    // Only an image's root has a workspace context to isolate the process in.
+    let guest_statistics = !host.guest_root() && inner.guest_statistics;
+    tx.send(guest_start(start, host.guest_root(), guest_statistics))
         .await
         .expect("the receiver is held");
     let opened = tokio::select! {
         biased;
-        opened = host.run(rx) => opened,
+        opened = host.run(rx, guest_statistics) => opened,
         // The guest may have started it already: this process is unconfirmed.
         () = stopping(&mut live.stopped) => return Err(reason::aborted("the machine is stopping")),
     };

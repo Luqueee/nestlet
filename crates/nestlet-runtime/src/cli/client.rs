@@ -5,7 +5,7 @@ use tonic::{
     transport::Channel,
 };
 
-use crate::host_grpc::wire;
+use crate::host_grpc::machines::wire;
 
 pub(super) struct Client(Grpc<Channel>);
 
@@ -14,15 +14,19 @@ impl Client {
         Self(Grpc::new(channel))
     }
 
+    async fn ready(&mut self) -> Result<(), Box<Status>> {
+        self.0
+            .ready()
+            .await
+            .map_err(|_| Status::unavailable("host connection unavailable").into())
+    }
+
     async fn unary<I, O>(&mut self, path: &'static str, request: I) -> Result<O, Box<Status>>
     where
         I: Message + Send + 'static,
         O: Message + Default + Send + 'static,
     {
-        self.0
-            .ready()
-            .await
-            .map_err(|_| Status::unavailable("host connection unavailable"))?;
+        self.ready().await?;
         self.0
             .unary(
                 Request::new(request),
@@ -34,21 +38,31 @@ impl Client {
             .map_err(Into::into)
     }
 
-    pub(super) async fn list(&mut self) -> Result<wire::ListWorkspacesResponse, Box<Status>> {
-        let mut all = wire::ListWorkspacesResponse::default();
+    pub(super) async fn negotiate(
+        &mut self,
+    ) -> Result<wire::NegotiateCapabilitiesResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/NegotiateCapabilities",
+            wire::NegotiateCapabilitiesRequest {},
+        )
+        .await
+    }
+
+    pub(super) async fn list(&mut self) -> Result<wire::ListMachinesResponse, Box<Status>> {
+        let mut all = wire::ListMachinesResponse::default();
         let mut seen = std::collections::HashSet::new();
         let mut page_token = String::new();
         loop {
-            let page: wire::ListWorkspacesResponse = self
+            let page: wire::ListMachinesResponse = self
                 .unary(
-                    "/nestlet.host.v1.WorkspacesService/ListWorkspaces",
-                    wire::ListWorkspacesRequest {
+                    "/nestlet.machines.v1.MachinesService/ListMachines",
+                    wire::ListMachinesRequest {
                         page_size: 0,
                         page_token: std::mem::take(&mut page_token),
                     },
                 )
                 .await?;
-            all.workspaces.extend(page.workspaces);
+            all.machines.extend(page.machines);
             if page.next_page_token.is_empty() {
                 return Ok(all);
             }
@@ -59,37 +73,54 @@ impl Client {
         }
     }
 
-    pub(super) async fn inspect(
+    pub(super) async fn create(
         &mut self,
-        reference: wire::GetWorkspaceRequest,
-    ) -> Result<wire::Workspace, Box<Status>> {
-        self.unary("/nestlet.host.v1.WorkspacesService/GetWorkspace", reference)
-            .await
-    }
-
-    pub(super) async fn release(
-        &mut self,
-        reference: wire::ReleaseWorkspaceRequest,
-    ) -> Result<wire::Workspace, Box<Status>> {
+        request: wire::CreateMachineRequest,
+    ) -> Result<wire::Machine, Box<Status>> {
         self.unary(
-            "/nestlet.host.v1.WorkspacesService/ReleaseWorkspace",
-            reference,
+            "/nestlet.machines.v1.MachinesService/CreateMachine",
+            request,
         )
         .await
     }
 
-    pub(super) async fn attach(
+    pub(super) async fn delete(
         &mut self,
-        input: ReceiverStream<wire::AttachWorkspaceRequest>,
-    ) -> Result<Streaming<wire::AttachWorkspaceResponse>, Box<Status>> {
+        machine_id: String,
+    ) -> Result<wire::Machine, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/DeleteMachine",
+            wire::DeleteMachineRequest { machine_id },
+        )
+        .await
+    }
+
+    /// The stream that keeps a machine alive: the host reclaims it when this ends.
+    pub(super) async fn own(
+        &mut self,
+        machine_id: String,
+    ) -> Result<Streaming<wire::Machine>, Box<Status>> {
+        self.ready().await?;
         self.0
-            .ready()
+            .server_streaming(
+                Request::new(wire::OwnMachineRequest { machine_id }),
+                PathAndQuery::from_static("/nestlet.machines.v1.MachinesService/OwnMachine"),
+                ProstCodec::default(),
+            )
             .await
-            .map_err(|_| Status::unavailable("host connection unavailable"))?;
+            .map(tonic::Response::into_inner)
+            .map_err(Into::into)
+    }
+
+    pub(super) async fn run_process(
+        &mut self,
+        input: ReceiverStream<wire::RunMachineProcessRequest>,
+    ) -> Result<Streaming<wire::RunMachineProcessResponse>, Box<Status>> {
+        self.ready().await?;
         self.0
             .streaming(
                 Request::new(input),
-                PathAndQuery::from_static("/nestlet.host.v1.WorkspacesService/AttachWorkspace"),
+                PathAndQuery::from_static("/nestlet.machines.v1.MachinesService/RunMachineProcess"),
                 ProstCodec::default(),
             )
             .await
