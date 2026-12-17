@@ -1,7 +1,7 @@
 // The shape of a fluent plan. Only what the host cannot see is checked here (the base is an Image of
 // this host or a string); the host validates every step it receives.
 import { InvalidReferenceError, MachineConfigError } from '../errors';
-import { isImage } from '../../facade/machines_ops';
+import { isImage } from '../references';
 
 export type Step =
   | { readonly kind: 'run'; readonly command: string | readonly string[] }

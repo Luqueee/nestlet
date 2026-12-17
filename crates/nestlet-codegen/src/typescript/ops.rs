@@ -125,7 +125,19 @@ const HAND_WRITTEN: &[Hand] = &[
         module: "build/upload",
         args: "t",
     },
+    Hand {
+        ops: &["builder"],
+        factory: "startBuilder",
+        module: "start",
+        args: "t, gate, hooks",
+    },
 ];
+
+/// Whether the fluent builder of this file is written by hand: the machines service's `start`
+/// (`src/machine/start.ts`); another service's builder is still generated.
+fn hand_builder(file: &FileDescriptor) -> bool {
+    is_hand("builder") && file.name() == "nestlet/machines/v1/machines.proto"
+}
 
 /// Whether the client operation `name` is written by hand.
 fn is_hand(name: &str) -> bool {
@@ -265,8 +277,20 @@ fn conversion(
     })
 }
 
+/// Types only the public interfaces of hand-written operations name: no helper or import of the
+/// generated operations file follows from them.
+#[derive(Default)]
+struct Named {
+    size: bool,
+    volume: bool,
+    snapshot: bool,
+    image: bool,
+    report: bool,
+}
+
 #[derive(Default)]
 struct Uses {
+    named: Named,
     text: bool,
     size: bool,
     reference: bool,
@@ -304,11 +328,11 @@ impl Uses {
         }
         let mut own = Uses::default();
         let built = f(&mut own);
-        self.size |= own.size;
-        self.volume |= own.volume;
-        self.snapshot |= own.snapshot;
-        self.image |= own.image;
-        self.report |= own.report;
+        self.named.size |= own.size;
+        self.named.volume |= own.volume;
+        self.named.snapshot |= own.snapshot;
+        self.named.image |= own.image;
+        self.named.report |= own.report;
         built
     }
 }
@@ -834,7 +858,8 @@ pub fn client(
                 continue;
             };
             if !text(&o, "builder").is_empty() {
-                let built = builder::build(&cx, &method, &o, &mut uses)?;
+                let hand = hand_builder(file);
+                let built = uses.build(hand, |u| builder::build(&cx, &method, &o, u, hand))?;
                 prelude += &built.prelude;
                 ops.push(built.op);
             }
@@ -923,7 +948,14 @@ pub fn client(
         types.push("RestoreReport".into());
         api_types.push("RestoreReport".into());
     }
-    let mut wired = types.clone();
+    // A hand-written operation adopts replies itself: only an emitted one needs `toMachineReply`.
+    let adopts_here = ops.iter().any(|o| !o.hand && o.ret == "Machine")
+        || calls.iter().any(|o| !o.hand && o.ret == "void");
+    let mut wired: Vec<String> = types
+        .iter()
+        .filter(|n| adopts_here || *n != "MachineReply")
+        .cloned()
+        .collect();
     if negotiate_info.is_some() {
         wired.push("HostCapabilities".into());
     }
@@ -940,6 +972,20 @@ pub fn client(
     ] {
         if flag {
             extra.push(name.into());
+        }
+    }
+    let mut api_extra = extra.clone();
+    if uses.named.report {
+        api_extra.push("RestoreReport".into());
+    }
+    for (flag, name) in [
+        (uses.named.size, "ByteSize"),
+        (uses.named.volume, "Volume"),
+        (uses.named.snapshot, "Snapshot"),
+        (uses.named.image, "Image"),
+    ] {
+        if flag {
+            api_extra.push(name.into());
         }
     }
     // The option types of a hand-written operation are only named by the public types.
@@ -959,7 +1005,7 @@ pub fn client(
             .filter(|n| replace_word(&emitted, n, "") != emitted),
     );
     types.extend(extra.iter().cloned());
-    api_types.extend(extra);
+    api_types.extend(api_extra);
     let home = |name: &str| homes.get(name).cloned().unwrap_or_else(|| own.clone());
     let group = |names: &[String], suffix: &str, prefix: &str, kind: &str| {
         let mut by: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
@@ -1001,7 +1047,7 @@ pub fn client(
     errors.sort_unstable();
     let builders: String = ops
         .iter()
-        .filter(|o| o.sync)
+        .filter(|o| o.sync && !o.hand)
         .map(|o| format!("\nimport type {{ {} }} from \"./{own}_builder\";", o.ret))
         .collect();
     let service = file
@@ -1105,8 +1151,7 @@ pub fn client(
         source: file.name().to_owned(),
         imports,
         support,
-        size_file: uses
-            .size
+        size_file: (uses.size || uses.named.size)
             .then(|| format!("{SIZE_FILE_HEAD}{own}\";\n{SIZE_FILE}",)),
         call_state: calls.iter().flat_map(|c| c.state.clone()).collect(),
         call_gate: calls.iter().any(|c| c.gated),

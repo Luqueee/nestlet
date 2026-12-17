@@ -116,6 +116,7 @@ pub(super) fn build(
     method: &prost_reflect::MethodDescriptor,
     o: &DynamicMessage,
     uses: &mut Uses,
+    hand: bool,
 ) -> Result<Built, String> {
     let name = text(o, "builder");
     let request = method.input();
@@ -207,7 +208,9 @@ pub(super) fn build(
                         s.field.full_name()
                     ));
                 }
-                prelude += MOUNTS;
+                if !hand {
+                    prelude += MOUNTS;
+                }
                 "return next({ mounts: addMount(spec.mounts, volume, path) });".to_owned()
             }
             other => {
@@ -313,10 +316,14 @@ pub(super) fn build(
         ),
         "return make({ mounts: [] });".to_owned(),
     ];
-    let prelude = format!(
-        "\ninterface MountSpec {{ readonly volume: string; readonly volumeId: string; readonly path: string }}\n\ninterface StartSpec {{\n{}\n}}\n{prelude}",
-        spec.join("\n")
-    );
+    let prelude = if hand {
+        String::new()
+    } else {
+        format!(
+            "\ninterface MountSpec {{ readonly volume: string; readonly volumeId: string; readonly path: string }}\n\ninterface StartSpec {{\n{}\n}}\n{prelude}",
+            spec.join("\n")
+        )
+    };
     let types = format!(
         "{}\nexport interface {name} {{\n{}\n  /** Retries once after a lost connection; the host replays the original machine. */\n  start(): Promise<Machine>;\n}}\n",
         crate::core::Docs::new(&request.parent_file()).jsdoc(request.path(), ""),
@@ -335,7 +342,7 @@ pub(super) fn build(
             gated: false,
             on_handle: String::new(),
             hidden: false,
-            hand: false,
+            hand,
         },
         types,
         prelude,

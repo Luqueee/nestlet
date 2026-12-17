@@ -101,7 +101,7 @@ pub fn builder_types(
             if let Some(o) = option(&method.options(), &ext.method)
                 && !text(&o, "builder").is_empty()
             {
-                let built = builder::build(&cx, &method, &o, &mut Uses::default())?;
+                let built = builder::build(&cx, &method, &o, &mut Uses::default(), false)?;
                 types += &built.types;
                 models.extend(built.models);
             }

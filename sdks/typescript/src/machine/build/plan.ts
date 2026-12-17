@@ -6,7 +6,7 @@ import type { MachineClient } from '../../model/client';
 import { fromReference, type Step } from './check';
 import { canPlan, submitPlan, type Plan } from './index';
 import { MachineConfigError } from '../errors';
-import { isImage } from '../../facade/machines_ops';
+import { isImage } from '../references';
 
 const maxDockerfileBytes = 1 << 20;
 

@@ -4,15 +4,14 @@ import type { Image } from '../facade/image';
 import { toImage } from '../facade/image_wire';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
-import type { ByteSize, ForkOptions, ImageOptions } from '../facade/machines';
-import { parseSize } from '../facade/machines_size';
+import type { ForkOptions, ImageOptions } from '../facade/machines';
 import { attachment } from '../facade/network_plan_wire';
 import { networkPlan } from '../facade/network_planner';
 import type { RestoreReport } from '../facade/snapshot';
 import { MachinesService } from '../generated/machines_pb';
 import type { Machine } from '../model/core';
 import { MachineConfigError, mapped, replayed } from './errors';
-import { nonEmpty, optionalString, sourceId, u32 } from './references';
+import { mebibytes, nonEmpty, optionalString, sourceId, u32 } from './references';
 import type { Transport } from './transport';
 
 type Gate = (
@@ -25,12 +24,6 @@ interface Context {
   readonly t: Transport;
   readonly gate: Gate;
   readonly hooks: Hooks;
-}
-
-function mebibytes(field: string, value: ByteSize): number {
-  const mib = (parseSize(field, value) + 1048575n) / 1048576n;
-  if (mib > 0xffff_ffffn) throw new MachineConfigError(field, 'is too large');
-  return Number(mib);
 }
 
 /** The memory of a fork: `memory` or `memoryMiB`, never both. */
