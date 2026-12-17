@@ -166,10 +166,6 @@ await test('an image machine takes NAT and a forward but no bridge, and stays of
     assert.equal(plain?.guestTcpPort, 0);
     assert.ok(forwarded?.nat);
     assert.equal(forwarded?.guestTcpPort, 8080);
-    await assert.rejects(
-      machines.builder().image('app:1').network(Network.bridge('br0').dhcp()).start(),
-      (e) => e instanceof MachineConfigError && e.field === 'network',
-    );
   } finally {
     await host.close();
   }

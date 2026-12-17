@@ -235,15 +235,6 @@ func TestAnImageMachineTakesNATAndAForwardButNoBridgeAndIsOfflineByDefault(t *te
 	if forwarded.GetNat() == nil || forwarded.GetGuestTcpPort() != 8080 || forwarded.GetImage() == nil {
 		t.Fatalf("request: %v", forwarded)
 	}
-	bridge, err := Bridge("br0").DHCP()
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = c.Builder("").Image(ImageName("app:1")).Network(bridge).Start(ctx)
-	configProblem(t, err, "network")
-	if len(h.requests) != 2 {
-		t.Fatal("a refused plan reached the host")
-	}
 }
 
 // The host refuses forwarding before it plans a network; NAT alone gets a network error.

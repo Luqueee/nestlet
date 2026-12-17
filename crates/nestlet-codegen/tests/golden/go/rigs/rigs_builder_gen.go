@@ -142,19 +142,6 @@ func (b *RigBuilder) Start(ctx context.Context) (*Machine, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
-	if b.system != "" && b.image != nil {
-		return nil, &ConfigError{Field: "image", Problem: "cannot be combined with system"}
-	}
-	if b.image != nil {
-		if b.network != nil {
-			return nil, &ConfigError{Field: "link", Problem: "is unsupported for image rigs"}
-		}
-		if len(b.slots) > 0 {
-			return nil, &ConfigError{Field: "slots", Problem: "are unsupported for image rigs"}
-		}
-	} else if b.system == "" {
-		return nil, &ConfigError{Field: "system", Problem: "or image is required"}
-	}
 	cores := b.cores
 	if cores == 0 {
 		cores = 2
@@ -178,11 +165,11 @@ func (b *RigBuilder) Start(ctx context.Context) (*Machine, error) {
 		Slots:     mounts,
 		SettleMs:  b.settleMs,
 	}
+	req.System = b.system
 	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.Systems }, ""); err != nil {
 		return nil, err
 	}
 	if b.image == nil {
-		req.System = b.system
 		return b.send(ctx, req)
 	}
 	imageHost, imageReference, err := imageParts("image", b.image)

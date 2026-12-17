@@ -84,26 +84,6 @@ fn member_type(s: &Setter) -> Result<&'static str, String> {
     })
 }
 
-/// The condition that tells a setter was used.
-fn present(s: &Setter) -> String {
-    let k = key(s);
-    match s.kind.as_str() {
-        "system_disk" => format!("b.{k} != \"\""),
-        "mount" => format!("len(b.{k}) > 0"),
-        _ => format!("b.{k} != nil"),
-    }
-}
-
-/// The condition that tells a setter was not used.
-fn absent(s: &Setter) -> String {
-    let k = key(s);
-    match s.kind.as_str() {
-        "system_disk" => format!("b.{k} == \"\""),
-        "mount" => format!("len(b.{k}) == 0"),
-        _ => format!("b.{k} == nil"),
-    }
-}
-
 fn setter_of<'a>(setters: &'a [Setter], field: &str) -> Result<&'a Setter, String> {
     setters
         .iter()
@@ -139,14 +119,10 @@ pub fn build(
     let setters = setters(cx, &request)?;
     let one_of = list(&rules, "one_of");
     let excluded_by = text(&rules, "excluded_by");
-    let excludes = list(&rules, "excludes");
-    let label = text(&rules, "excludes_label");
-    let allowed_modes = list(&rules, "allows_mode");
-    let [first_field, second_field] = one_of.as_slice() else {
+    let [first_field, _] = one_of.as_slice() else {
         return Err(format!("{}: one_of needs two fields", request.full_name()));
     };
     let first = setter_of(&setters, first_field)?;
-    let second = setter_of(&setters, second_field)?;
     let chosen = setter_of(&setters, &excluded_by)?;
 
     // The type.
@@ -287,41 +263,9 @@ pub fn build(
     }
     out += &prelude;
 
-    // Start.
-    let (first_k, second_k) = (key(first), key(second));
-    let mut checks = format!(
-        "if {} && {} {{\n\treturn nil, &ConfigError{{Field: {}, Problem: {}}}\n}}\n",
-        present(first),
-        present(second),
-        quote(&second.name),
-        quote(&format!("cannot be combined with {}", first_k))
-    );
-    let mut excluded = String::new();
-    for f in &excludes {
-        let field = request
-            .get_field_by_name(f)
-            .ok_or("unknown excluded field")?;
-        let s = setter_of(&setters, f)?;
-        let verb = if field.is_list() { "are" } else { "is" };
-        let mut found = present(s);
-        if s.kind == "plan" {
-            for mode in &allowed_modes {
-                found += &format!(" && b.{}.Mode != {}", key(s), quote(mode));
-            }
-        }
-        excluded += &format!(
-            "\tif {found} {{\n\t\treturn nil, &ConfigError{{Field: {}, Problem: {}}}\n\t}}\n",
-            quote(field.json_name()),
-            quote(&format!("{verb} unsupported for {label}"))
-        );
-    }
-    checks += &format!(
-        "if {} {{\n{excluded}}} else if {} {{\n\treturn nil, &ConfigError{{Field: {}, Problem: {}}}\n}}\n",
-        present(chosen),
-        absent(first),
-        quote(&first_k),
-        quote(&format!("or {second_k} is required"))
-    );
+    // Start. The host validates which sources and networks a machine may combine; the builder
+    // only sends what was set.
+    let first_k = key(first);
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut defaults = String::new();
     let mut plan = None;
@@ -378,7 +322,7 @@ pub fn build(
         "requires",
     );
     let start_requires = text(o, "requires");
-    let mut start = format!("{checks}{defaults}");
+    let mut start = defaults;
     start += &format!("network, nat := attachment(b.{plan})\n");
     start += &format!(
         "mounts := make([]*wire.{mount_message}, 0, len(b.{mount_key}))\nfor _, mount := range b.{mount_key} {{\n\tmounts = append(mounts, &wire.{mount_message}{{Volume: mount.volume, VolumeId: mount.volumeID, Path: mount.path}})\n}}\n"
@@ -389,7 +333,7 @@ pub fn build(
         indent(&literal(&pairs), 1)
     );
     start += &format!(
-        "if _, err := b.client.gate(ctx, \"start\", {}, \"\"); err != nil {{\n\treturn nil, err\n}}\nif b.{} == nil {{\n\treq.{boot_disk} = b.{first_k}\n\treturn b.send(ctx, req)\n}}\n",
+        "req.{boot_disk} = b.{first_k}\nif _, err := b.client.gate(ctx, \"start\", {}, \"\"); err != nil {{\n\treturn nil, err\n}}\nif b.{} == nil {{\n\treturn b.send(ctx, req)\n}}\n",
         capability(&start_requires),
         key(chosen)
     );
