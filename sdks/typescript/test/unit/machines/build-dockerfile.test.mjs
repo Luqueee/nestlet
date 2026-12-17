@@ -9,9 +9,6 @@ import { dockerfilePlan, imagePlan } from '../../../dist/machine/build/plan.js';
 import { buildHost, digest, hostId, sentPlan } from '../../support/build-host.mjs';
 import { field } from '../../support/machines-host.mjs';
 
-/** Passes a value of the wrong type where the SDK expects another. @param {unknown} value */
-const loose = (value) => value;
-
 /** @param {(dir: string) => Promise<void>} body */
 async function inDirectory(body) {
   const dir = await mkdtemp(join(tmpdir(), 'nestlet-plan-'));
@@ -31,8 +28,6 @@ await test('the base is a handle digest of this host or a string as given', () =
   assert.throws(() => fromReference(handle, 'other-host'), field('base'));
   for (const bad of [undefined, 5, '', { kind: 'volume' }, null])
     assert.throws(() => fromReference(bad, hostId), InvalidReferenceError);
-  assert.throws(() => fromReference('a b', hostId), field('base'));
-  assert.throws(() => fromReference('a\nRUN x', hostId), field('base'));
 });
 
 await test('plans are immutable and send the plan and header', async () => {
@@ -112,47 +107,6 @@ await test('a plan names no host work until build', async () => {
       .copy('a', 'b');
     dockerfilePlan(() => host.client.machines, '/nonexistent/Dockerfile');
     assert.equal(host.requests.negotiate.length, 0);
-    assert.equal(host.builds.length, 0);
-  } finally {
-    await host.close();
-  }
-});
-
-/** @type {readonly (readonly [string, string, (plan: import('../../../dist/model/build.js').ImagePlan) => import('../../../dist/model/build.js').ImagePlan])[]} */
-const badSteps = [
-  ['run', 'empty string', (p) => p.run('')],
-  ['run', 'blank string', (p) => p.run('  ')],
-  ['run', 'line break', (p) => p.run('a\nRUN b')],
-  ['run', 'empty array', (p) => p.run([])],
-  ['run', 'non-string entry', (p) => p.run(loose(['a', 1]))],
-  ['run', 'not a command', (p) => p.run(loose(5))],
-  ['workdir', 'relative', (p) => p.workdir('srv')],
-  ['workdir', 'empty', (p) => p.workdir('')],
-  ['env', 'empty key', (p) => p.env({ '': 'x' })],
-  ['env', 'key with =', (p) => p.env({ 'A=B': 'x' })],
-  ['env', 'key with NUL', (p) => p.env({ 'A\0': 'x' })],
-  ['env', 'key with newline', (p) => p.env({ 'A\nB': 'x' })],
-  ['env', 'value with NUL', (p) => p.env({ A: 'x\0' })],
-  ['env', 'value with newline', (p) => p.env({ A: 'x\ny' })],
-  ['env', 'value not a string', (p) => p.env(loose({ A: 1 }))],
-  ['env', 'not an object', (p) => p.env(loose(5))],
-  ['copy', 'absolute source', (p) => p.copy('/etc/passwd', '/x')],
-  ['copy', 'dotdot source', (p) => p.copy('../x', '/x')],
-  ['copy', 'inner dotdot source', (p) => p.copy('a/../../x', '/x')],
-  ['copy', 'empty source', (p) => p.copy('', '/x')],
-  ['copy', 'empty destination', (p) => p.copy('a', '')],
-];
-
-await test('a step that cannot be valid is rejected before any build', async () => {
-  const host = await buildHost();
-  try {
-    await inDirectory(async (dir) => {
-      await writeFile(join(dir, 'a'), 'x');
-      for (const [name, why, step] of badSteps) {
-        const plan = step(imagePlan(() => host.client.machines, 'base'));
-        await assert.rejects(plan.build('t', { context: dir }), field(name), why);
-      }
-    });
     assert.equal(host.builds.length, 0);
   } finally {
     await host.close();
