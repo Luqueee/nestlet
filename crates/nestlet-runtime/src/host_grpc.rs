@@ -18,7 +18,7 @@ use crate::{
 };
 
 mod driver;
-mod machines;
+pub(crate) mod machines;
 mod paging;
 pub(crate) mod reason;
 mod state;
@@ -475,6 +475,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     let machines = match config.system {
         Some(system) => system
             .into_service(&config.backend, host.clone(), ttl)?
+            .with_foreground_guest_statistics(config.foreground_guest_statistics)
             .with_configured_images(config.images.clone()),
         None => machines::Service::unconfigured(),
     };

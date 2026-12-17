@@ -189,7 +189,8 @@ exec mkfs.ext4 "$@"
         fs::write(&code, b"").unwrap();
         fs::write(&vars, b"").unwrap();
         settings["system"] = json!({
-            "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2
+            "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2,
+            "nat": true
         });
     }
     if shell.is_some() {

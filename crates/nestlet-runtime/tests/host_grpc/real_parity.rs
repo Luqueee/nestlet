@@ -19,7 +19,7 @@ use super::cli::{capture, success};
 use super::{POLL, WAIT, channel, launch_with, release, rpc, rpc_within};
 
 #[allow(dead_code, unused_imports)]
-mod wire {
+pub(super) mod wire {
     tonic::include_proto!("nestlet.machines.v1");
 }
 

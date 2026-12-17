@@ -720,3 +720,23 @@ async fn a_configured_image_is_one_exclusive_source_the_host_resolves() {
     catalog.remove(&digest).unwrap();
     assert_eq!(fs::read(layout.join("index.json")).unwrap(), index);
 }
+
+#[tokio::test]
+async fn a_workload_is_isolated_only_when_the_host_enables_it() {
+    for enabled in [false, true] {
+        let f = fixture(&[], 2);
+        let f = if enabled { with_statistics(f) } else { f };
+        let id = image_machine(&f).await.0.machine_id;
+        let (_, mut guest) = running_workload(&f, workload(&id, W1, &["/app"])).await;
+        let guest::run_input::Input::Start(run) = tokio::time::timeout(WAIT, guest.input.recv())
+            .await
+            .unwrap()
+            .unwrap()
+            .input
+            .unwrap()
+        else {
+            panic!("the guest is first asked to start");
+        };
+        assert_eq!(run.guest_statistics, enabled);
+    }
+}

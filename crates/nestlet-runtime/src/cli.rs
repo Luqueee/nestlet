@@ -14,7 +14,7 @@ use tonic::transport::Endpoint;
 
 use crate::{
     host::default_argv,
-    host_grpc::{Config, wire},
+    host_grpc::{Config, machines::wire},
 };
 
 mod args;
@@ -126,6 +126,23 @@ fn terminal_env(
     env
 }
 
+/// The inventory line of a machine; a destroyed one is gone, as a released workspace was.
+fn inventory_row(machine: &wire::Machine) -> Option<String> {
+    let state = match wire::MachineState::try_from(machine.state) {
+        Ok(wire::MachineState::Running) => "running",
+        Ok(wire::MachineState::Stopped) => "stopped",
+        Ok(wire::MachineState::Destroyed) => return None,
+        Ok(wire::MachineState::CleanupFailed) => "cleanup_failed",
+        _ => "unknown",
+    };
+    Some(format!(
+        "{}\t{}\t{}",
+        safe(&machine.machine_id),
+        safe(&machine.image_digest),
+        state
+    ))
+}
+
 fn safe(value: &str) -> String {
     use std::fmt::Write;
     let mut result = String::new();
@@ -156,23 +173,9 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 .await
                 .map_err(|_| error("host inventory timed out"))?
                 .map_err(|_| error("host inventory failed"))?;
-            println!("WORKSPACE ID\tIMAGE\tSTATE");
-            for workspace in response.workspaces {
-                let state = match wire::WorkspaceState::try_from(workspace.state) {
-                    Ok(wire::WorkspaceState::Starting) => "starting",
-                    Ok(wire::WorkspaceState::Running) => "running",
-                    Ok(wire::WorkspaceState::Failed) => "failed",
-                    Ok(wire::WorkspaceState::Releasing) => "releasing",
-                    Ok(wire::WorkspaceState::Released) => "released",
-                    Ok(wire::WorkspaceState::CleanupFailed) => "cleanup_failed",
-                    _ => "unknown",
-                };
-                println!(
-                    "{}\t{}\t{}",
-                    safe(&workspace.workspace_id),
-                    safe(&workspace.image_id),
-                    state
-                );
+            println!("MACHINE ID\tIMAGE\tSTATE");
+            for row in response.machines.iter().filter_map(inventory_row) {
+                println!("{row}");
             }
             Ok(0)
         }
@@ -216,17 +219,16 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             if argv.first().is_none_or(|s| s.is_empty()) || argv.iter().any(|s| s.contains('\0')) {
                 return Err(error("command must have a valid executable and arguments").into());
             }
-            let workspace_id = random_uuid().map_err(|_| error("cannot generate workspace ID"))?;
+            let request_id = random_uuid().map_err(|_| error("cannot generate machine ID"))?;
             let client = connect(&config.socket).await?;
             foreground::run(
                 client,
-                wire::AttachStart {
-                    workspace_id,
+                foreground::Start {
+                    request_id,
                     image_id: image,
                     argv,
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,
-                    terminal: None,
                     network,
                 },
                 tty,
@@ -265,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_ids_are_distinct_random_version_4_uuids() {
+    fn request_ids_are_distinct_random_version_4_uuids() {
         let ids: Vec<_> = (0..8).map(|_| random_uuid().unwrap()).collect();
         for id in &ids {
             let parts: Vec<_> = id.split('-').map(str::len).collect();
@@ -284,5 +286,32 @@ mod tests {
     #[test]
     fn inventory_fields_cannot_inject_terminal_controls() {
         assert_eq!(safe("image\u{1b}[2J\nnext"), "image\\u{1b}[2J\\nnext");
+        let machine = wire::Machine {
+            machine_id: "id\n".into(),
+            image_digest: "sha256:\u{1b}x".into(),
+            state: wire::MachineState::Running as i32,
+            ..Default::default()
+        };
+        assert_eq!(
+            inventory_row(&machine).unwrap(),
+            "id\\n\tsha256:\\u{1b}x\trunning"
+        );
+    }
+
+    #[test]
+    fn inventory_names_states_and_omits_destroyed_machines() {
+        let row = |state: wire::MachineState| {
+            inventory_row(&wire::Machine {
+                state: state as i32,
+                ..Default::default()
+            })
+        };
+        assert_eq!(row(wire::MachineState::Stopped).unwrap(), "\t\tstopped");
+        assert_eq!(
+            row(wire::MachineState::CleanupFailed).unwrap(),
+            "\t\tcleanup_failed"
+        );
+        assert_eq!(row(wire::MachineState::Unspecified).unwrap(), "\t\tunknown");
+        assert_eq!(row(wire::MachineState::Destroyed), None);
     }
 }

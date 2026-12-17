@@ -1,6 +1,6 @@
 use std::io;
 
-use crate::host_grpc::wire;
+use crate::host_grpc::machines::wire;
 
 pub(super) struct Terminal {
     original: libc::termios,

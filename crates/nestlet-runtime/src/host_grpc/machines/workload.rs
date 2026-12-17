@@ -359,12 +359,12 @@ pub(super) async fn start(
     };
     let (host, mut live) = process::begin(&slot).await.map_err(abandon)?;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
-    tx.send(guest_start(&request, argv))
+    tx.send(guest_start(&request, argv, inner.guest_statistics))
         .await
         .expect("the receiver is held");
     let opened = tokio::select! {
         biased;
-        opened = host.run(rx) => opened,
+        opened = host.run(rx, inner.guest_statistics) => opened,
         // The guest may have started it already: it is unconfirmed.
         () = process::stopping(&mut live.stopped) => {
             return Err(failed(reason::aborted("the machine is stopping"), false));
@@ -426,7 +426,11 @@ async fn replay(slot: &Slot) -> Result<wire::Machine, Status> {
 
 /// What the guest is asked to run: the image's root with its configuration, plus only what the
 /// caller overrode. No input, no terminal.
-fn guest_start(request: &wire::StartMachineWorkloadRequest, argv: Vec<String>) -> guest::RunInput {
+fn guest_start(
+    request: &wire::StartMachineWorkloadRequest,
+    argv: Vec<String>,
+    guest_statistics: bool,
+) -> guest::RunInput {
     guest::RunInput {
         input: Some(guest::run_input::Input::Start(guest::RunStart {
             process: Some(guest::StartRequest {
@@ -447,7 +451,7 @@ fn guest_start(request: &wire::StartMachineWorkloadRequest, argv: Vec<String>) -
             }),
             stdin: false,
             terminal: None,
-            guest_statistics: false,
+            guest_statistics,
         })),
     }
 }

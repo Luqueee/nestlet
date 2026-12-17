@@ -1148,6 +1148,8 @@ struct Inner {
     nat: bool,
     /// The backend can forward a host loopback port to a NAT guest.
     tcp_forward: bool,
+    /// Image machines run processes in the isolated PID namespace of a workspace.
+    guest_statistics: bool,
     tap_source: nestlet_vmm::tap::TapSource,
     /// Static addresses held per bridge, from admission until the machine has stopped.
     addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
@@ -1329,6 +1331,14 @@ impl Service {
         self
     }
 
+    /// Run image machines' processes isolated, with the guest's statistics.
+    pub(super) fn with_foreground_guest_statistics(mut self, enabled: bool) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.guest_statistics = enabled;
+        }
+        self
+    }
+
     /// Allow pulls from the registries the host's policy names.
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1406,6 +1416,7 @@ impl Service {
                 default_bridge: None,
                 nat: false,
                 tcp_forward: false,
+                guest_statistics: false,
                 tap_source: nestlet_vmm::tap::create,
                 addresses: Arc::default(),
                 max_machines,

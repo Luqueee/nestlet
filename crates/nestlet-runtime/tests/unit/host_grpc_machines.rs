@@ -184,6 +184,8 @@ struct Probe {
     >,
     /// The guest refuses foreground processes.
     processes_refused: AtomicBool,
+    /// The guest runs processes in an image's root, as an image machine's does.
+    image_processes: AtomicBool,
     /// Ids the host asked the guest to stop, and how it answers: held until cleared, then
     /// confirmed unless `stop_unconfirmed`.
     process_stops: Mutex<Vec<u64>>,
@@ -206,12 +208,13 @@ struct FakeProcesses(Arc<Probe>);
 #[tonic::async_trait]
 impl ProcessHost for FakeProcesses {
     fn guest_root(&self) -> bool {
-        true
+        !self.0.image_processes.load(Ordering::SeqCst)
     }
 
     async fn run(
         &self,
         input: tokio::sync::mpsc::Receiver<nestlet_protocol::v3::RunInput>,
+        _guest_statistics: bool,
     ) -> Result<process::Events, Box<Status>> {
         if self.0.processes_refused.load(Ordering::SeqCst) {
             return Err(Status::failed_precondition("no foreground").into());
@@ -963,6 +966,14 @@ fn networked(bridges: &[&str], default: Option<&str>, nat: bool) -> Fixture {
             .service
             .with_networks(default.map(str::to_owned), nat, true)
             .with_tap_source(fake_tap),
+        ..f
+    }
+}
+
+/// A host whose service asks guests for isolated processes.
+fn with_statistics(f: Fixture) -> Fixture {
+    Fixture {
+        service: f.service.with_foreground_guest_statistics(true),
         ..f
     }
 }
