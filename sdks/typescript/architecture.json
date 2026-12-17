@@ -112,10 +112,11 @@
     "src/generated/build_pb.ts",
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
-    "src/machine/transport.ts",
-    "src/model/core.ts",
+    "src/machine/images.ts",
     "src/machine/snapshots.ts",
-    "src/machine/volumes.ts"
+    "src/machine/transport.ts",
+    "src/machine/volumes.ts",
+    "src/model/core.ts"
   ],
   "src/facade/machines_size.ts": ["src/facade/machines.ts", "src/machine/errors.ts"],
   "src/facade/machines.ts": ["src/facade/network_plan.ts"],
@@ -377,6 +378,18 @@
     "src/machine/transport.ts",
     "src/model/core.ts"
   ],
+  "src/machine/images.ts": [
+    "node:fs/promises",
+    "src/facade/capabilities.ts",
+    "src/facade/image.ts",
+    "src/facade/image_wire.ts",
+    "src/facade/machines.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/references.ts",
+    "src/machine/transfer.ts",
+    "src/machine/transport.ts"
+  ],
   "src/machine/index.ts": [
     "node:crypto",
     "src/facade/machine_wire.ts",
@@ -451,6 +464,12 @@
     "src/model/workload.ts"
   ],
   "src/machine/size.ts": ["src/facade/machines_size.ts"],
+  "src/machine/transfer.ts": [
+    "node:crypto",
+    "node:fs/promises",
+    "src/machine/errors.ts",
+    "src/machine/references.ts"
+  ],
   "src/machine/transport.ts": ["src/rpc/connection.ts"],
   "src/machine/volumes.ts": [
     "src/facade/capabilities.ts",

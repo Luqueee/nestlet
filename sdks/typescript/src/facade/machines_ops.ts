@@ -4,7 +4,7 @@ import type { BuiltImage } from "./build";
 import type { HostCapabilities } from "./capabilities";
 import type { ExecResult } from "./exec";
 import type { FileWriteResult } from "./files";
-import type { Image, ImageDetail, PruneReport, RemoveReport } from "./image";
+import type { Image } from "./image";
 import type { MachineReply } from "./machine";
 import type { ByteSize, ExecOptions, FileReadOptions, FileWriteOptions, ForkOptions, ImageOptions, LoadImageOptions, PullImageOptions, RestartOptions, RestoreOptions, SnapshotOptions } from "./machines";
 import type { RestoreReport, Snapshot } from "./snapshot";
@@ -14,7 +14,7 @@ import { toBuiltImage } from "./build_wire";
 import { toHostCapabilities } from "./capabilities_wire";
 import { toExecResult } from "./exec_wire";
 import { toFileWriteResult } from "./files_wire";
-import { toImage, toImageDetail, toPruneReport, toRemoveReport } from "./image_wire";
+import { toImage } from "./image_wire";
 import { toMachineReply } from "./machine_wire";
 import { toRestoreReport } from "./snapshot_wire";
 import { toSystemDisk } from "./system_disk_wire";
@@ -23,13 +23,13 @@ import type { Transport } from "../machine/transport";
 import type { MachineBuilder } from "./machines_builder";
 import { volumeOperations } from "../machine/volumes";
 import { snapshotOperations } from "../machine/snapshots";
+import { imageOperations } from "../machine/images";
 import { parseSize } from "./machines_size";
 import type { NetworkPlan } from "./network_plan";
 import { networkPlan } from "./network_planner";
 import { attachment } from "./network_plan_wire";
 import { randomUUID } from "node:crypto";
-import { randomBytes } from "node:crypto";
-import { link, lstat, open, unlink } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { constants } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
 import type { Machine } from "../model/core";
@@ -217,52 +217,6 @@ async function* fileChunks(handle: FileHandle, size: number): AsyncGenerator<Uin
   if (sent !== size) throw changed();
 }
 
-async function regularFile(path: unknown): Promise<{ handle: FileHandle; size: bigint }> {
-  const wire = text('path', path);
-  const handle = await open(wire, 'r').catch(() => {
-    throw new MachineConfigError('path', 'must be an existing regular file');
-  });
-  try {
-    const stat = await handle.stat({ bigint: true });
-    if (!stat.isFile()) throw new MachineConfigError('path', 'must be an existing regular file');
-    return { handle, size: stat.size };
-  } catch (error) {
-    await handle.close();
-    throw error;
-  }
-}
-
-async function* archiveData(
-  chunks: AsyncIterable<{ readonly part: { readonly case: string | undefined; readonly value?: unknown } }>,
-): AsyncGenerator<Uint8Array> {
-  for await (const chunk of chunks) {
-    if (chunk.part.case !== 'data') throw new Error('Invalid Nestlet image archive');
-    yield chunk.part.value as Uint8Array;
-  }
-}
-
-/** Writes `chunks` to a private temporary file beside `path`, then links it into place. */
-async function writeNew(path: string, chunks: AsyncIterable<Uint8Array>): Promise<void> {
-  const partial = `${path}.partial-${randomBytes(8).toString('hex')}`;
-  const handle = await open(partial, 'wx', 0o600);
-  try {
-    try {
-      for await (const chunk of chunks) await handle.writeFile(chunk);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    // A link, unlike a rename, never replaces a file created since the caller's check.
-    await link(partial, path).catch((error: unknown) => {
-      if (error instanceof Error && 'code' in error && error.code === 'EEXIST')
-        throw new MachineConfigError('path', 'already exists');
-      throw error;
-    });
-  } finally {
-    await unlink(partial).catch(() => undefined);
-  }
-}
-
 interface MountSpec { readonly volume: string; readonly volumeId: string; readonly path: string }
 
 interface StartSpec {
@@ -387,90 +341,6 @@ export function machineOperations(
       await gate("fork", "liveDiskCapture");
       return replayed("fork", async () => hooks.adopt(toMachineReply(await (await t.machines()).call(MachinesService.method.forkMachine, request, t.signal, 400000))));
     },
-    /** Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection. */
-    async loadImage(path: string, options: LoadImageOptions = {}): Promise<Image> {
-      const tag = options.tag === undefined ? '' : text('tag', options.tag);
-      const { handle, size } = await regularFile(path);
-      try {
-        const capabilities = await gate("loadImage", "images");
-        if (size > capabilities.maxArchiveBytes) throw new MachineError("loadImage", resourceExhausted);
-        const chunks = handle.createReadStream({ highWaterMark: 1 << 20, autoClose: false });
-        const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-        return await mapped("loadImage", async () => toImage(await (await t.machines()).upload(MachinesService.method.loadImage, framed({ tag }, chunks), signal, 1800000)));
-      } finally {
-        await handle.close();
-      }
-    },
-    /** Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file. */
-    async saveImage(image: Image | string, path: string, options: ImageOptions = {}): Promise<void> {
-      const pathValue = text('path', path);
-      if (await lstat(pathValue).then(() => true, () => false))
-        throw new MachineConfigError('path', 'already exists');
-      const imageValue = imageTarget('image', image);
-      await gate("saveImage", "images");
-      const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-      const request = { hostId: imageValue.hostId, reference: imageValue.reference };
-      await mapped("saveImage", async () => writeNew(pathValue, archiveData((await t.machines()).download(MachinesService.method.saveImage, request, signal, 1800000))));
-    },
-    /** Lists the images in the host's catalog. */
-    async listImages(): Promise<readonly Image[]> {
-      const request = {  };
-      await gate("listImages", "images");
-      return mapped("listImages", async () => {
-  const items: Image[] = [];
-  const seen = new Set<string>();
-  for (let pageToken = ''; ; ) {
-    const reply = await (await t.machines()).call(MachinesService.method.listImages, { ...request, pageToken }, t.signal, 5000);
-    items.push(...reply.images.map(value => toImage(value)));
-    pageToken = reply.nextPageToken;
-    if (pageToken === '') return Object.freeze(items);
-    if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');
-    seen.add(pageToken);
-  }
-});
-    },
-    /** Returns an image with its layers and config. */
-    async inspectImage(image: Image | string): Promise<ImageDetail> {
-      const imageValue = imageTarget("image", image);
-      const request = { hostId: imageValue.hostId, reference: imageValue.reference };
-      await gate("inspectImage", "images");
-      return mapped("inspectImage", async () => toImageDetail(await (await t.machines()).call(MachinesService.method.inspectImage, request, t.signal, 5000)));
-    },
-    /** Points a tag at the image; a moved tag leaves the old content in place. */
-    async tagImage(image: Image | string, tag: string): Promise<Image> {
-      const imageValue = imageTarget("image", image);
-      const tagValue = text("tag", tag);
-      const request = { image: imageValue, tag: tagValue };
-      await gate("tagImage", "images");
-      return mapped("tagImage", async () => toImage(await (await t.machines()).call(MachinesService.method.tagImage, request, t.signal, 120000)));
-    },
-    /**
-     * A tag reference only removes that tag. A digest reference deletes the content and every tag
-     * on it, unless a machine uses it: FAILED_PRECONDITION "image in use: <reference>".
-     */
-    async removeImage(image: Image | string): Promise<RemoveReport> {
-      const imageValue = imageTarget("image", image);
-      const request = { hostId: imageValue.hostId, reference: imageValue.reference };
-      await gate("removeImage", "images");
-      return mapped("removeImage", async () => toRemoveReport(await (await t.machines()).call(MachinesService.method.removeImage, request, t.signal, 120000)));
-    },
-    /**
-     * Download an image from a registry the host's policy names, verify every digest and add
-     * it to the catalog under its reference as a tag (none for a reference by digest).
-     */
-    async pullImage(reference: string, options: PullImageOptions = {}): Promise<Image> {
-      const referenceValue = text("reference", reference, /^(?:[^\x00-\x1f\x7f]{1,255})$/, "must be 1-255 characters without control characters");
-      const signal = options.signal ? AbortSignal.any([t.signal, options.signal]) : t.signal;
-      const request = { reference: referenceValue, platform: optionalText("platform", options.platform, undefined, "must be a string") };
-      await gate("pullImage", "imagePull");
-      return mapped("pullImage", async () => toImage(await (await t.machines()).call(MachinesService.method.pullImage, request, signal, 2100000)));
-    },
-    /** Deletes untagged, unused images and reports what was freed. */
-    async pruneImages(): Promise<PruneReport> {
-      const request = {  };
-      await gate("pruneImages", "images");
-      return mapped("pruneImages", async () => toPruneReport(await (await t.machines()).call(MachinesService.method.pruneImages, request, t.signal, 120000)));
-    },
     /** Sends the build header, then the context entries and file data; the build runs on the host. */
     async uploadBuild(request: MessageInitShape<typeof BuildHeaderSchema>, parts: AsyncIterable<{ readonly case: "entry"; readonly value: MessageInitShape<typeof BuildEntrySchema> } | { readonly case: "data"; readonly value: Uint8Array }>, signal: AbortSignal): Promise<BuiltImage> {
       return mapped("buildImage", async () => toBuiltImage(await (await t.machines()).upload(MachinesService.method.buildImage, framedParts(request, parts), signal, (request.timeoutMs || 3600000) + 120000)));
@@ -497,6 +367,7 @@ export function machineOperations(
     },
     ...volumeOperations(t, gate),
     ...snapshotOperations(t, gate, hooks),
+    ...imageOperations(t, gate),
   };
 }
 

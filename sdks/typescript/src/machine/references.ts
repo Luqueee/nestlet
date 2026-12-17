@@ -36,3 +36,25 @@ export function optionalString(field: string, value: string | undefined): string
   if (typeof value !== 'string') throw new MachineConfigError(field, 'must be a string');
   return value;
 }
+
+const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
+
+function isImage(value: unknown): value is { hostId: string; digest: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'kind' in value &&
+    value.kind === 'image' &&
+    'hostId' in value &&
+    text(value.hostId) &&
+    'digest' in value &&
+    text(value.digest)
+  );
+}
+
+/** The handle's host (empty for a string) and the reference to send, checked before any request. */
+export function imageTarget(field: string, value: unknown): { hostId: string; reference: string } {
+  if (text(value)) return { hostId: '', reference: value };
+  if (isImage(value)) return { hostId: value.hostId, reference: value.digest };
+  throw new InvalidReferenceError(field, 'must be an Image or a tag or digest string');
+}

@@ -379,7 +379,7 @@ pub fn build(
             gated: !gate.is_empty(),
             on_handle: String::new(),
             hidden: flag(s, "internal"),
-            hand: false,
+            hand: super::is_hand(&name),
         },
         handle,
     })
