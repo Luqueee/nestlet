@@ -105,6 +105,17 @@ pub(crate) fn build(what: &str, command: &mut std::process::Command) -> Result<(
     }
 }
 
+/// A node whose CPU or memory budget is below one scenario cannot host a guest.
+fn require_a_slot(node: &Node) -> Result<(), String> {
+    if node.slots() == 0 {
+        return Err(format!(
+            "{} has insufficient resources for a guest",
+            node.name
+        ));
+    }
+    Ok(())
+}
+
 /// Returns the exit code.
 pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     let repo = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -221,12 +232,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
         let conformance = repo.join("api/conformance");
         for node in selected.iter_mut().filter(|n| n.ssh.is_none()) {
             at = (node.name.clone(), "prepare the guests");
-            if node.slots() == 0 {
-                return Err(format!(
-                    "{} has insufficient resources for a guest",
-                    node.name
-                ));
-            }
+            require_a_slot(node)?;
             eprintln!("preparing guests on {}", node.name);
             let (env, id) = crate::guest_cache::prepare(
                 Path::new(&node.env_file),
@@ -264,12 +270,7 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
                 scenarios: repo.join("api/conformance"),
             };
             for node in selected.iter_mut().filter(|n| n.ssh.is_some()) {
-                if node.slots() == 0 {
-                    return Err(format!(
-                        "{} has insufficient resources for a guest",
-                        node.name
-                    ));
-                }
+                require_a_slot(node)?;
                 at = (node.name.clone(), "install on the node");
                 eprintln!("installing on {}", node.name);
                 if let Some(env) = &local_lab {
@@ -780,6 +781,31 @@ mod validation_tests {
                 log: None,
             }],
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_node_below_one_slot_is_refused_by_name() {
+        use crate::config::{SLOT_CPUS, SLOT_MEMORY_MB};
+        let node = |cpus, memory_mb| Node {
+            name: "small".into(),
+            ssh: None,
+            cpus,
+            memory_mb,
+            runners: vec![Runner::Go],
+            env_file: String::new(),
+            workdir: String::new(),
+        };
+        assert!(require_a_slot(&node(SLOT_CPUS, SLOT_MEMORY_MB)).is_ok());
+        for refused in [
+            node(SLOT_CPUS - 1, SLOT_MEMORY_MB),
+            node(SLOT_CPUS, SLOT_MEMORY_MB - 1),
+        ] {
+            let error = require_a_slot(&refused).unwrap_err();
+            assert!(
+                error.contains("small") && error.contains("insufficient"),
+                "{error}"
+            );
         }
     }
 
