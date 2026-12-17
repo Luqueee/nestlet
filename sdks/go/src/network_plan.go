@@ -19,7 +19,7 @@ type NetworkPlan struct {
 	DNS []string
 }
 
-// BridgePlans makes the plans of one bridge; the plan methods check the rest.
+// BridgePlans makes the plans of one bridge; the host checks the addresses and the bridge name.
 type BridgePlans struct {
 	bridge string
 }
