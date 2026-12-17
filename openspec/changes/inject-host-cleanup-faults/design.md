@@ -22,18 +22,18 @@ The retry and state rules exist and are unit tested with fakes (`host_grpc_machi
 ```json
 "faults": {
   "shutdown_timeout_ms": 1500,
-  "qemu_terminate": {"mode": "ignore" | "delay", "delay_ms": 5000, "times": 1},
-  "guest_stop":     {"mode": "unconfirmed", "times": 1},
-  "cleanup":        {"step": "processes" | "instance_stop", "mode": "fail" | "delay", "delay_ms": 3000, "times": 1}
+  "qemu_terminate": {"mode": "ignore" | "delay", "delay_ms": 5000, "times": 1, "machine_name": "a"},
+  "guest_stop":     {"mode": "unconfirmed", "times": 1, "machine_name": "a"},
+  "cleanup":        {"step": "processes" | "instance_stop", "mode": "fail" | "delay", "delay_ms": 3000, "times": 1, "machine_name": "a"}
 }
 ```
 
 - `qemu_terminate` wraps the backend's `Machine`. `ignore` makes `terminate` return success without signalling the VM; the real QEMU keeps running, `exited` reports the truth, and the existing shutdown timeout turns it into a cleanup failure. `delay` signals the VM only after `delay_ms` (a short helper thread calls the wrapped `terminate`), covering a VM that dies after the host's wait elapsed: the first attempt fails while the VM is still alive, and a later attempt finds it gone. The VM is never killed by the fault itself, only late or on retry.
 - `guest_stop` wraps the machine's `ProcessHost`: `stop` returns `false` without asking the guest, which is the existing "uncertain, not alive" meaning. The process and the guest are left to the real agent.
 - `cleanup` wraps `Instance::stop` (step `instance_stop`) and `Procs::close_and_join` in destroy (step `processes`). `fail` returns an error before touching anything, so the step is idempotent and its retry is the real one; `delay` stalls the step while it holds the machine's resources lock, which is the window in which a concurrent delete, renewal, lease sweep or get races the cleanup. These two names are the only ones: they bracket the steps that today release a VM, files, address, volumes and the process streams. New names are added with a new real failure mode, not speculatively.
-- `times` is counted per machine and per point; the fault fires for the first `times` occurrences and then the real code runs. Absent means every occurrence. `shutdown_timeout_ms` lowers the machine shutdown timeout (default 30 s) so an ignored terminate costs seconds in conformance runs; it is accepted only with the feature.
+- `times` is counted per machine and per point; the fault fires for the first `times` occurrences and then the real code runs. Absent means every occurrence. `shutdown_timeout_ms` lowers the machine shutdown timeout (default 30 s) so an ignored terminate costs seconds in conformance runs; it is accepted only with the feature and stays inside `faults`; it is not a normal host option (owner decision).
 
-**Per-machine trigger: none.** Faults apply to every machine a fault host launches. Every conformance scenario and Rust real test already starts a fresh host, and each uses one machine per fault, so a name filter would be unused. If a scenario ever needs a faulty and a healthy machine, selecting by `CreateMachineRequest.name` is the extension; the config shape allows adding it.
+**Per-machine trigger: optional `machine_name`.** Each fault point may carry `machine_name`; the fault applies only to machines whose `CreateMachineRequest.name` equals it, and `times` counts per matching machine. Absent, the fault applies to every machine of the host. This lets one host hold a faulty machine and a healthy one, and is decided by the owner. The name is the existing client-supplied machine name; nothing else is added to the API. A machine without a name never matches a filter.
 
 **Observable host behavior** (specified in the delta spec). Under `qemu_terminate` ignore, delete returns the machine as `CLEANUP_FAILED` with a non-empty `cleanup_failure`, the QEMU process and every resource remain, capacity is still counted; once `times` is spent, an explicit delete, the lease sweep or an owner-loss reclaim reaches `DESTROYED` with no QEMU and an empty runtime directory. Under `guest_stop`, stop-type operations fail with the existing internal error and state `CLEANUP_FAILED` while the guest runs, and delete ends the VM and reaches `DESTROYED`. Under `cleanup` fail, the same retained-then-retried sequence as ignore; under `cleanup` delay, a concurrent delete or sweep neither runs cleanup twice nor reports success early, and every caller sees the same final state. Reasons and states are the existing ones; no new wire value is introduced.
 
@@ -41,7 +41,7 @@ The retry and state rules exist and are unit tested with fakes (`host_grpc_machi
 
 **Rust real tests.** Real-QEMU tests (`#[ignore]`, like the existing ones) are compiled with `--features fault-injection` and reuse `launch_with`, adding the `faults` section to the config they write. A test checks the process table for the VM, the runtime directory and the state through gRPC. A default-feature test asserts that a config with `faults` is refused.
 
-**Rig.** `nestlet-rig` builds the host twice when the real run includes fault scenarios (once without, once with `--features fault-injection`), exports `NESTLET_FAULT_HOST_BIN` for the runners on every node, and leaves the default host untouched. Each fault host is killed with its process group by the existing runner teardown, which also removes a QEMU the host deliberately failed to kill.
+**Rig.** `nestlet-rig` builds the host twice when the real run includes fault scenarios (once without, once with `--features fault-injection`), syncs the fault binary to every node, including the SSH VM, exports `NESTLET_FAULT_HOST_BIN` for the runners there, and leaves the default host untouched. The fault scenarios therefore run on every node (owner decision). Each fault host is killed with its process group by the existing runner teardown, which also removes a QEMU the host deliberately failed to kill.
 
 ## Risks / Trade-offs
 
@@ -55,8 +55,9 @@ The retry and state rules exist and are unit tested with fakes (`host_grpc_machi
 
 Additive: no config or API of a host without the section changes. Land the feature and decorators first, then tests and scenarios, then the rig. Rollback is removing the feature, the scenarios and the fixture; nothing persistent is written.
 
-## Open Questions
+## Decided by the owner
 
-- Whether `faults` should also accept a `machine_name` filter now (see Decisions).
-- Whether `shutdown_timeout_ms` should instead become a normal host option; here it exists only under the feature.
-- Whether the rig should run the fault scenarios on the SSH VM node as well as locally, or only locally to save wall time.
+- Gate: Cargo feature plus a separate fault binary, as above.
+- `machine_name` filter exists now, per fault point.
+- `shutdown_timeout_ms` stays inside `faults` and is not a normal host option.
+- The rig runs fault scenarios on every node, including the SSH VM, so the fault binary is synced to remote nodes.

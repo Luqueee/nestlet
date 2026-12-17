@@ -25,14 +25,25 @@ A host built with the feature SHALL act on faults only when `system.faults` is p
 - **THEN** no request field, metadata or capability changes or reveals fault behavior
 
 ### Requirement: Fault points and their schedule
-The `faults` section SHALL accept only `shutdown_timeout_ms`, `qemu_terminate`, `guest_stop` and `cleanup`, rejecting unknown keys, modes and steps at start-up. A fault SHALL apply to every machine of that host. `shutdown_timeout_ms` SHALL replace the machine shutdown timeout.
+The `faults` section SHALL accept only `shutdown_timeout_ms`, `qemu_terminate`, `guest_stop` and `cleanup`, rejecting unknown keys, modes and steps at start-up. `shutdown_timeout_ms` SHALL replace the machine shutdown timeout.
 
 #### Scenario: Invalid fault configuration
 - **WHEN** the section holds an unknown key, mode or step
 - **THEN** the host refuses to start naming it
 
+### Requirement: Faults select machines by name
+A fault point MAY carry `machine_name`, and SHALL then apply only to machines whose name equals it. Without it, the fault SHALL apply to every machine of the host. A machine without a name SHALL NOT match a filter.
+
+#### Scenario: Fault on one machine only
+- **WHEN** a fault names machine A and a host holds machines A and B
+- **THEN** the fault affects A and leaves B unaffected, so B is deleted normally while A is retained
+
+#### Scenario: No filter
+- **WHEN** a fault has no `machine_name`
+- **THEN** it applies to every machine of the host
+
 ### Requirement: Faults fire a bounded number of times
-Each fault point SHALL accept `times`: it SHALL fire for its first `times` occurrences per machine and then leave the real behavior, or fire every time when `times` is absent.
+Each fault point SHALL accept `times`: it SHALL fire for its first `times` occurrences per matching machine and then leave the real behavior, or fire every time when `times` is absent.
 
 #### Scenario: Faults end after their count
 - **WHEN** a fault with `times` of 1 has fired once for a machine

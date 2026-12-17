@@ -13,9 +13,9 @@ A real QEMU cannot be made to ignore `kill`, and a real agent confirms every sto
 ## What Changes
 
 - Add an opt-in Cargo feature `fault-injection` to `nestlet-runtime`. Only a host built with it accepts a `faults` object inside the host config's `system` section; every other build refuses a config that contains one and does not start.
-- Define three fault points: `qemu_terminate` (ignore or delay the host's termination request to the real VM process), `guest_stop` (the guest's answer to a process stop is treated as unconfirmed) and `cleanup` (a named cleanup step fails or stalls). Each fires for a configured number of occurrences per machine, then stops, so the host's retry can succeed.
+- Define three fault points: `qemu_terminate` (ignore or delay the host's termination request to the real VM process), `guest_stop` (the guest's answer to a process stop is treated as unconfirmed) and `cleanup` (a named cleanup step fails or stalls). Each fires for a configured number of occurrences per machine, then stops, so the host's retry can succeed, and may be limited to machines of one name so a healthy machine can share the host.
 - Faults are injected by decorators at existing seams (the VMM backend's `Machine`, the guest `ProcessHost`, the instance's `stop`). No wire API, no proto field and no SDK change.
-- Extend the conformance vocabulary: scenario fixture `fault_host` (a host binary built with the feature, named by `NESTLET_FAULT_HOST_BIN`) and `setup.system.faults`. A runner without the fixture skips the scenario naming it.
+- Extend the conformance vocabulary: scenario fixture `fault_host` (a host binary built with the feature, named by `NESTLET_FAULT_HOST_BIN`, synced to every rig node) and `setup.system.faults`. A runner without the fixture skips the scenario naming it.
 - Add real-QEMU Rust tests and `faults.*` conformance scenarios, run by both SDKs, and make the rig build and provide the fault host.
 - Update tasks 2.9, 3.2 and 3.3 of `converge-workspaces-on-machines` with the new evidence.
 
