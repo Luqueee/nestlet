@@ -12,7 +12,7 @@ mod ops;
 mod plans;
 mod reasons;
 
-use prost_reflect::{DescriptorPool, MessageDescriptor};
+use prost_reflect::{DescriptorPool, FileDescriptor, MessageDescriptor};
 
 use crate::core::{Language, Output, Params, stem};
 
@@ -66,6 +66,7 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
             ops_written = true;
         }
         if params.plans
+            && !hand_plans(&file)
             && let Some(body) = plans::plans(pool, &file)?
         {
             outputs.push((format!("{stem}_plan_gen.go"), unit.file(&body)));
@@ -85,6 +86,12 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
         outputs.push(("support_gen.go".to_owned(), unit.file(SUPPORT)));
     }
     Ok(outputs)
+}
+
+/// The machines network plans are written by hand (task 3.2 of `retire-nestlet-codegen`) in
+/// `sdks/go/src/network_plan.go`; another file's plans are still generated.
+fn hand_plans(file: &FileDescriptor) -> bool {
+    file.name() == "nestlet/machines/v1/network.proto"
 }
 
 /// What every generated file shares.

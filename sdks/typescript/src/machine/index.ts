@@ -8,8 +8,7 @@ import { machineOperations, negotiator } from '../facade/machines_ops';
 import { randomUUID } from 'node:crypto';
 import { MachinesService, OwnershipMode } from '../generated/machines_pb';
 import { toMachineReply } from '../facade/machine_wire';
-import { attachment } from '../facade/network_plan_wire';
-import { networkPlan } from '../facade/network_planner';
+import { attachment, networkPlan } from './network';
 import { mapped, replayed } from './errors';
 import { workloadCalls } from './workload';
 import type { CreateMachineOptions } from '../model/workload';
@@ -22,7 +21,7 @@ export {
   UnsupportedHostError,
 } from './errors';
 export type { MachineFailureKind } from './errors';
-export { Network } from '../facade/network_planner';
+export { Network } from './network';
 
 type Lifecycle = {
   adopted(): void;
