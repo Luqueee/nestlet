@@ -71,11 +71,11 @@ jq -cn --arg arch "$arch" --arg manifest "$manifest" --argjson size "$manifest_s
 printf '%s\n' '{"imageLayoutVersion":"1.0.0"}' > "$out/layout/oci-layout"
 {
     echo "image architecture: $arch"
-    if [ -n "$workload" ]; then echo "workload: prebuilt $workload"; else "$cc" --version | head -n 1; fi
-    if [ -z "$workload" ]; then ld --version | head -n 1; fi
-    tar --version | head -n 1
+    if [ -n "$workload" ]; then echo "workload: prebuilt $workload"; else "$cc" --version | sed -n 1p; fi
+    if [ -z "$workload" ]; then ld --version | sed -n 1p; fi
+    tar --version | sed -n 1p
     jq --version
-    sha256sum --version | head -n 1
+    sha256sum --version | sed -n 1p
     if [ -n "$workload" ]; then
         # Only the script itself and the supplied binary exist beside a synced copy of this recipe.
         sha256sum "$0" "$out/staging/lower/workload"
