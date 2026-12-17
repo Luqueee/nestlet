@@ -415,6 +415,22 @@
         {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "br0"}}, "error": {"reason": "unsupported_for_image_machines"}},
         {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "data", "path": "/data"}]}, "error": {"reason": "unsupported_for_image_machines"}}
       ]
+    },
+    {
+      "id": "machines.configured-image-is-pinned-while-the-machine-lives",
+      "title": "The catalog image imported for a configured image cannot be removed while its machine exists and can be once the machine is destroyed",
+      "verifies": {"capability": "machine-workloads", "requirement": "Configured OCI image compatibility", "scenario": "Configured image import"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"configuredImage": "fixture", "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running", "imageDigest": {"$matches": "^sha256:[0-9a-f]{64}$"}}},
+        {"call": "images.remove", "args": {"image": {"$var": "m.imageDigest"}}, "error": {"reason": "image_in_use"}},
+        {"call": "images.inspect", "args": {"image": {"$var": "m.imageDigest"}}, "expect": {"image.digest": {"$var": "m.imageDigest"}}},
+        {"call": "destroy", "on": "m"},
+        {"call": "images.remove", "args": {"image": {"$var": "m.imageDigest"}}, "expect": {"contentDeleted": true}}
+      ]
     }
   ]
 }

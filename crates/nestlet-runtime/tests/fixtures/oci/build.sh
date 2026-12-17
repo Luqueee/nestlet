@@ -10,6 +10,8 @@ fi
 # unless NESTLET_OCI_CC names another). NESTLET_OCI_WORKLOAD names an already built static workload
 # to use instead of compiling workload.c; no compiler is needed then.
 arch=${NESTLET_OCI_ARCH:-amd64}
+# NESTLET_OCI_USER sets the image configuration User (default root).
+user=${NESTLET_OCI_USER:-0:0}
 case $arch in
     amd64)
         [ "$(uname -m)" = x86_64 ] || { echo 'x86_64 Linux host required' >&2; exit 1; }
@@ -63,7 +65,7 @@ blob() {
 }
 read -r lower lower_size < <(blob "$out/staging/lower.tar")
 read -r upper upper_size < <(blob "$out/staging/upper.tar")
-jq -cn --arg arch "$arch" --arg lower "$lower" --arg upper "$upper" --arg command "$default_cmd" '{architecture:$arch,os:"linux",config:{Entrypoint:["/workload"],Cmd:[$command],Env:["FIXTURE=oci"],WorkingDir:"/",User:"0:0"},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
+jq -cn --arg user "$user" --arg arch "$arch" --arg lower "$lower" --arg upper "$upper" --arg command "$default_cmd" '{architecture:$arch,os:"linux",config:{Entrypoint:["/workload"],Cmd:[$command],Env:["FIXTURE=oci"],WorkingDir:"/",User:$user},rootfs:{type:"layers",diff_ids:[("sha256:"+$lower),("sha256:"+$upper)]}}' > "$out/staging/config.json"
 read -r config config_size < <(blob "$out/staging/config.json")
 jq -cn --arg config "$config" --argjson config_size "$config_size" --arg lower "$lower" --argjson lower_size "$lower_size" --arg upper "$upper" --argjson upper_size "$upper_size" '{schemaVersion:2,mediaType:"application/vnd.oci.image.manifest.v1+json",config:{mediaType:"application/vnd.oci.image.config.v1+json",digest:("sha256:"+$config),size:$config_size},layers:[{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$lower),size:$lower_size},{mediaType:"application/vnd.oci.image.layer.v1.tar",digest:("sha256:"+$upper),size:$upper_size}]}' > "$out/staging/manifest.json"
 read -r manifest manifest_size < <(blob "$out/staging/manifest.json")
