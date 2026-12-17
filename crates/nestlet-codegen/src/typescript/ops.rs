@@ -40,6 +40,8 @@ pub struct Client {
     pub api_file: String,
     /// Keeps the capabilities the host reported for the connection.
     pub negotiator: Option<String>,
+    /// Some operations are written by hand and spread into the operations object.
+    pub hand: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -61,7 +63,13 @@ pub struct Op {
     pub on_handle: String,
     /// Not part of the public types.
     pub hidden: bool,
+    /// Written by hand in `src/machine`: kept in the public types, not emitted as a body.
+    pub hand: bool,
 }
+
+/// Client operations the TypeScript SDK writes by hand (spike of task 3.1 of
+/// `retire-nestlet-codegen`): `src/machine/volumes.ts`. Go still generates them.
+const HAND_WRITTEN: &[&str] = &["createVolume", "openVolume", "removeVolume"];
 
 /// An argument after resolution.
 struct Arg {
@@ -695,6 +703,7 @@ fn op(
         gated: false,
         on_handle: text(o, "on_handle"),
         hidden: bound.as_ref().is_some_and(|b| flag(b, "internal")),
+        hand: bound.is_none() && HAND_WRITTEN.contains(&text(o, "operation").as_str()),
     })
 }
 
@@ -775,32 +784,39 @@ pub fn client(
     }
     let homes = crate::core::homes(pool, &ext);
     let own = crate::core::stem(file);
-    let mut types: Vec<String> = ops
-        .iter()
-        .chain(&calls)
-        .filter(|o| o.ret != "Machine" && o.ret != "void" && o.ret != "Uint8Array" && !o.sync)
-        .map(|o| {
-            o.ret
-                .trim_start_matches("readonly ")
-                .trim_end_matches("[]")
-                .to_owned()
-        })
-        .collect();
-    if ops.iter().any(|o| o.ret == "Machine") || calls.iter().any(|o| o.ret == "void") {
-        types.push("MachineReply".into());
-    }
+    let ret_types = |skip_hand: bool| {
+        let mut types: Vec<String> = ops
+            .iter()
+            .chain(&calls)
+            .filter(|o| !(skip_hand && o.hand))
+            .filter(|o| o.ret != "Machine" && o.ret != "void" && o.ret != "Uint8Array" && !o.sync)
+            .map(|o| {
+                o.ret
+                    .trim_start_matches("readonly ")
+                    .trim_end_matches("[]")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        if ops.iter().any(|o| o.ret == "Machine") || calls.iter().any(|o| o.ret == "void") {
+            types.push("MachineReply".into());
+        }
+        types
+    };
+    let mut types = ret_types(true);
+    let mut api_types = ret_types(false);
     if uses.report {
         types.push("RestoreReport".into());
+        api_types.push("RestoreReport".into());
     }
     let mut wired = types.clone();
     if negotiate_info.is_some() {
         wired.push("HostCapabilities".into());
     }
+    let mut extra: Vec<String> = Vec::new();
     if ops.iter().any(|o| o.ret == "Machine") && !uses.report {
-        types.push("RestoreReport".into());
+        extra.push("RestoreReport".into());
     }
-    types.push("HostCapabilities".into());
-
+    extra.push("HostCapabilities".into());
     for (flag, name) in [
         (uses.size, "ByteSize"),
         (uses.volume, "Volume"),
@@ -808,12 +824,14 @@ pub fn client(
         (uses.image, "Image"),
     ] {
         if flag {
-            types.push(name.into());
+            extra.push(name.into());
         }
     }
     for t in option_types(pool, file)? {
-        types.push(t.name);
+        extra.push(t.name);
     }
+    types.extend(extra.iter().cloned());
+    api_types.extend(extra);
     let home = |name: &str| homes.get(name).cloned().unwrap_or_else(|| own.clone());
     let group = |names: &[String], suffix: &str, prefix: &str, kind: &str| {
         let mut by: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
@@ -876,6 +894,9 @@ pub fn client(
         service = service,
     );
     imports += &builders;
+    if ops.iter().any(|o| o.hand) {
+        imports += "\nimport { volumeOperations } from \"../machine/volumes\";";
+    }
     if uses.size {
         imports += &format!("\nimport {{ parseSize }} from \"./{own}_size\";");
     }
@@ -937,7 +958,14 @@ pub fn client(
             "/** Asks the host once what it can do and keeps the answer; a failure is not kept. */\nexport function negotiator(t: Transport): () => Promise<HostCapabilities> {{\n  let negotiated: Promise<HostCapabilities> | undefined;\n  return () =>\n    (negotiated ??= mapped('negotiate', async () =>\n      to{model}(await (await t.machines()).call({service}.method.{rpc}, {{}}, t.signal, {timeout})),\n    ).catch((error: unknown) => {{\n      negotiated = undefined;\n      throw error;\n    }}));\n}}"
         )
     });
-    let api_file = api_file(&ops, &calls, &groups, negotiator.is_some(), &types, &group);
+    let api_file = api_file(
+        &ops,
+        &calls,
+        &groups,
+        negotiator.is_some(),
+        &api_types,
+        &group,
+    );
     Ok(Some(Client {
         api_file,
         negotiator,
@@ -953,6 +981,7 @@ pub fn client(
         call_gate: calls.iter().any(|c| c.gated),
         call_groups: groups,
         calls: plain,
+        hand: ops.iter().any(|o| o.hand),
         ops,
     }))
 }

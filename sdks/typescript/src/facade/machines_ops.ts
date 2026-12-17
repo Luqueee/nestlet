@@ -18,10 +18,10 @@ import { toImage, toImageDetail, toPruneReport, toRemoveReport } from "./image_w
 import { toMachineReply } from "./machine_wire";
 import { toRestoreReport, toSnapshot } from "./snapshot_wire";
 import { toSystemDisk } from "./system_disk_wire";
-import { toVolume } from "./volume_wire";
 import { InvalidReferenceError, MachineConfigError, MachineError, failedPrecondition, mapped, replayed, resourceExhausted } from "../machine/errors";
 import type { Transport } from "../machine/transport";
 import type { MachineBuilder } from "./machines_builder";
+import { volumeOperations } from "../machine/volumes";
 import { parseSize } from "./machines_size";
 import type { NetworkPlan } from "./network_plan";
 import { networkPlan } from "./network_planner";
@@ -420,31 +420,6 @@ export function machineOperations(
   return hooks.adopt(toMachineReply(reply.machine), toRestoreReport(reply));
 });
     },
-    /**
-     * Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
-     * the size is above the host's per-volume limit or the total quota.
-     */
-    async createVolume(name: string, sizeBytes: ByteSize): Promise<Volume> {
-      const nameValue = text("name", name);
-      const sizeBytesValue = size64("sizeBytes", sizeBytes);
-      const request = { name: nameValue, sizeBytes: sizeBytesValue };
-      await gate("createVolume", "volumes");
-      return mapped("createVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.createVolume, request, t.signal, 60000)));
-    },
-    /** Resolves a volume by name, optionally pinned to the id it was issued for. */
-    async openVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("name", "volume", volume, undefined);
-      const request = { name: volumeValue.name, id: volumeValue.id };
-      await gate("openVolume", "volumes");
-      return mapped("openVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.getVolume, request, t.signal, 5000)));
-    },
-    /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
-    async removeVolume(volume: Volume | string): Promise<Volume> {
-      const volumeValue = reference("volume", "volume", volume, undefined);
-      const request = { name: volumeValue.name, id: volumeValue.id };
-      await gate("removeVolume", "volumes");
-      return mapped("removeVolume", async () => toVolume(await (await t.machines()).call(MachinesService.method.deleteVolume, request, t.signal, 60000)));
-    },
     /** Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection. */
     async loadImage(path: string, options: LoadImageOptions = {}): Promise<Image> {
       const tag = options.tag === undefined ? '' : text('tag', options.tag);
@@ -553,6 +528,7 @@ export function machineOperations(
       await gate("commitMachine", "commit", { kind: "unsupported-capability" });
       return mapped("commitMachine", async () => toImage(await (await t.machines()).call(MachinesService.method.publishMachineImage, request, signal, 600000)));
     },
+    ...volumeOperations(t, gate),
   };
 }
 

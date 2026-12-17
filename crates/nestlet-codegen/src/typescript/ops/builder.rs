@@ -335,6 +335,7 @@ pub(super) fn build(
             gated: false,
             on_handle: String::new(),
             hidden: false,
+            hand: false,
         },
         types,
         prelude,
