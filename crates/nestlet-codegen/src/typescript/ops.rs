@@ -105,6 +105,24 @@ const HAND_WRITTEN: &[Hand] = &[
         module: "images",
         args: "t, gate",
     },
+    Hand {
+        ops: &["openDisk"],
+        factory: "diskOperations",
+        module: "disks",
+        args: "t, gate",
+    },
+    Hand {
+        ops: &["listMachines", "fork", "commitMachine"],
+        factory: "inventoryOperations",
+        module: "inventory",
+        args: "t, gate, hooks",
+    },
+    Hand {
+        ops: &["uploadBuild"],
+        factory: "buildOperations",
+        module: "build/upload",
+        args: "t",
+    },
 ];
 
 /// Whether the client operation `name` is written by hand.
@@ -995,7 +1013,7 @@ pub fn client(
     if uses.local_file || uses.archive_file {
         imports += "\nimport { constants } from \"node:fs\";\nimport type { FileHandle } from \"node:fs/promises\";";
     }
-    if uses.machine {
+    if uses.machine || ops.iter().any(|o| o.ret == "Machine") {
         imports += "\nimport type { Machine } from \"../model/core\";";
     }
     if !uses.parts.is_empty() {

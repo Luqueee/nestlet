@@ -1,3 +1,4 @@
+import type { Machine } from '../model/core';
 import { InvalidReferenceError, MachineConfigError } from './errors';
 
 /** A handle of this kind selects its exact generation (name and id); a string, whatever the host calls the name. */
@@ -57,4 +58,12 @@ export function imageTarget(field: string, value: unknown): { hostId: string; re
   if (text(value)) return { hostId: '', reference: value };
   if (isImage(value)) return { hostId: value.hostId, reference: value.digest };
   throw new InvalidReferenceError(field, 'must be an Image or a tag or digest string');
+}
+
+/** A machine handle that can be forked, or the ID or name the host knows it by. */
+export function sourceId(source: Machine | string): string {
+  const id = typeof source === 'string' ? source : source?.id;
+  if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
+    throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
+  return id;
 }
