@@ -128,24 +128,6 @@ async function joined(chunks: AsyncIterable<{ readonly data: Uint8Array }>): Pro
 
 const chunkBytes = 1 << 20;
 
-function absolutePath(field: string, value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.includes('\0'))
-    throw new MachineConfigError(field, 'must be an absolute path without NUL');
-  return value;
-}
-
-function fileMode(mode = 0): number {
-  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777)
-    throw new MachineConfigError('mode', 'must be an integer from 0 to 0o7777');
-  return mode;
-}
-
-function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
-    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
-  return maxBytes;
-}
-
 function bytesOf(data: unknown): Uint8Array {
   if (typeof data === 'string') return Buffer.from(data, 'utf8');
   if (data instanceof Uint8Array) return data;
@@ -273,10 +255,8 @@ export function machineCalls(
     files: {
     /** Reads the whole file. */
       async peek(path: string, options: PeekOptions = {}): Promise<Uint8Array> {
-        const pathValue = absolutePath('path', path);
-        const maxBytes = readBound(options.maxBytes);
         await gate("peek", "files");
-        const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };
+        const request = { machineId: id, path, maxBytes: BigInt(options.maxBytes ?? 0) };
         return mapped("peek", async () => joined((await t.machines()).download(Rigs.method.peek, request, t.signal, 4000)));
       },
     },

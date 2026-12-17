@@ -40,9 +40,6 @@ func (f MachineFiles) Peek(ctx context.Context, path string, options *PeekOption
 	if options == nil {
 		options = &PeekOptions{}
 	}
-	if err := absolutePath("path", path); err != nil {
-		return nil, err
-	}
 	_, err := c.gate(ctx, "peek", func(h *HostCapabilities) bool { return h.Files }, "")
 	if err != nil {
 		return nil, err

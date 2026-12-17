@@ -49,24 +49,6 @@ async function joined(chunks: AsyncIterable<{ readonly data: Uint8Array }>): Pro
 pub const SUPPORT_FILE_CHECKS: &str = r#"
 const chunkBytes = 1 << 20;
 
-function absolutePath(field: string, value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.includes('\0'))
-    throw new MachineConfigError(field, 'must be an absolute path without NUL');
-  return value;
-}
-
-function fileMode(mode = 0): number {
-  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777)
-    throw new MachineConfigError('mode', 'must be an integer from 0 to 0o7777');
-  return mode;
-}
-
-function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
-    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
-  return maxBytes;
-}
-
 function bytesOf(data: unknown): Uint8Array {
   if (typeof data === 'string') return Buffer.from(data, 'utf8');
   if (data instanceof Uint8Array) return data;
@@ -226,10 +208,8 @@ pub fn build(
                 format!("path: string, options: {options_ty} = {{}}"),
                 "Uint8Array".to_owned(),
                 vec![
-                    "const pathValue = absolutePath('path', path);".into(),
-                    "const maxBytes = readBound(options.maxBytes);".into(),
                     format!("await gate({operation:?}, {gate:?});"),
-                    "const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };".into(),
+                    "const request = { machineId: id, path, maxBytes: BigInt(options.maxBytes ?? 0) };".into(),
                     format!(
                         "return mapped({operation:?}, async () => joined({}));",
                         call(&format!("download(Machines.method.{rpc}, request, {signal}, {timeout})"))
@@ -247,11 +227,12 @@ pub fn build(
                     "upload(Machines.method.{rpc}, framed(header, chunks), {signal}, {timeout})"
                 ))
             );
-            let tail = vec!["const header = { machineId: id, path: pathValue, mode };".to_owned()];
+            let tail = vec![format!(
+                "const header = {{ machineId: id, path: {}, mode: options.mode ?? 0 }};",
+                if local { "remotePath" } else { "path" }
+            )];
             let mut body = if local {
                 vec![
-                    "const pathValue = absolutePath('remotePath', remotePath);".to_owned(),
-                    "const mode = fileMode(options.mode);".into(),
                     "const { handle, size } = await localFile(localPath);".into(),
                     "try {".into(),
                     format!(
@@ -261,8 +242,6 @@ pub fn build(
                 ]
             } else {
                 vec![
-                    "const pathValue = absolutePath('path', path);".to_owned(),
-                    "const mode = fileMode(options.mode);".into(),
                     "const bytes = bytesOf(data);".into(),
                     format!("const capabilities = await gate({operation:?}, {gate:?});"),
                     format!("if (bytes.length > capabilities.{limit}) throw {too_large};"),

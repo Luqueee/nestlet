@@ -182,8 +182,6 @@ await test('bounds a read', async () => {
     assert.equal((await files.read('/blob', { maxBytes: bound })).length, 3 * Number(mib));
     await assert.rejects(files.read('/blob', { maxBytes: 0 }), kind('file-too-large'));
     await assert.rejects(files.read('/blob', { maxBytes: bound + 1 }), kind('invalid-argument'));
-    for (const maxBytes of [-1, 1.5, Number.NaN])
-      await assert.rejects(files.read('/blob', { maxBytes }), field('maxBytes'), String(maxBytes));
     assert.equal(host.reads.length, 5);
     assert.equal(host.reads[3]?.maxBytes, 0n);
     assert.equal(host.reads[4]?.maxBytes, BigInt(bound + 1));
@@ -218,21 +216,10 @@ await test('maps host failures to typed errors without leaking host text', async
   }
 });
 
-await test('validates paths, modes and data before any request', async () => {
+await test('validates data before any request', async () => {
   const host = await fileHost();
   try {
     const { files } = host.machine;
-    for (const path of ['', 'relative', './a', 'a\0b', '/a\0b', 1, undefined]) {
-      // @ts-expect-error deliberately invalid
-      await assert.rejects(files.read(path), field('path'));
-      // @ts-expect-error deliberately invalid
-      await assert.rejects(files.write(path, 'x'), field('path'));
-    }
-    await assert.rejects(files.upload('/tmp/x', 'rel'), field('remotePath'));
-    for (const mode of [-1, 0o10000, 1.5, Number.NaN, Infinity]) {
-      await assert.rejects(files.write('/a', 'x', { mode }), field('mode'), String(mode));
-      await assert.rejects(files.upload('/tmp/x', '/a', { mode }), field('mode'));
-    }
     // @ts-expect-error deliberately invalid
     await assert.rejects(files.write('/a', 5), field('data'));
     // @ts-expect-error deliberately invalid

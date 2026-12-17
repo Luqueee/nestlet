@@ -88,9 +88,6 @@ func (f MachineFiles) Read(ctx context.Context, path string, options *FileReadOp
 	if options == nil {
 		options = &FileReadOptions{}
 	}
-	if err := absolutePath("path", path); err != nil {
-		return nil, err
-	}
 	_, err := c.gate(ctx, "readFile", func(h *HostCapabilities) bool { return h.Files }, "")
 	if err != nil {
 		return nil, err
@@ -115,12 +112,6 @@ func (f MachineFiles) Write(ctx context.Context, path string, data []byte, optio
 	c := m.client
 	if options == nil {
 		options = &FileWriteOptions{}
-	}
-	if err := absolutePath("path", path); err != nil {
-		return nil, err
-	}
-	if err := fileMode(options.Mode); err != nil {
-		return nil, err
 	}
 	capabilities, err := c.gate(ctx, "writeFile", func(h *HostCapabilities) bool { return h.Files }, "")
 	if err != nil {
@@ -156,12 +147,6 @@ func (f MachineFiles) Upload(ctx context.Context, localPath, remotePath string, 
 	c := m.client
 	if options == nil {
 		options = &FileWriteOptions{}
-	}
-	if err := absolutePath("remotePath", remotePath); err != nil {
-		return nil, err
-	}
-	if err := fileMode(options.Mode); err != nil {
-		return nil, err
 	}
 	file, size, err := openLocal("localPath", localPath)
 	if err != nil {

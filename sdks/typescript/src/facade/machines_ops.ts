@@ -168,24 +168,6 @@ async function* framedParts<H, P>(header: H, parts: AsyncIterable<P>) {
 
 const chunkBytes = 1 << 20;
 
-function absolutePath(field: string, value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.includes('\0'))
-    throw new MachineConfigError(field, 'must be an absolute path without NUL');
-  return value;
-}
-
-function fileMode(mode = 0): number {
-  if (!Number.isInteger(mode) || mode < 0 || mode > 0o7777)
-    throw new MachineConfigError('mode', 'must be an integer from 0 to 0o7777');
-  return mode;
-}
-
-function readBound(maxBytes: number | undefined): number | undefined {
-  if (maxBytes !== undefined && (!Number.isSafeInteger(maxBytes) || maxBytes < 0))
-    throw new MachineConfigError('maxBytes', 'must be a nonnegative safe integer');
-  return maxBytes;
-}
-
 function bytesOf(data: unknown): Uint8Array {
   if (typeof data === 'string') return Buffer.from(data, 'utf8');
   if (data instanceof Uint8Array) return data;
@@ -635,32 +617,26 @@ export function machineCalls(
     files: {
     /** Reads the whole file into memory. */
       async read(path: string, options: FileReadOptions = {}): Promise<Uint8Array> {
-        const pathValue = absolutePath('path', path);
-        const maxBytes = readBound(options.maxBytes);
         await gate("readFile", "files");
-        const request = { machineId: id, path: pathValue, maxBytes: BigInt(maxBytes ?? 0) };
+        const request = { machineId: id, path, maxBytes: BigInt(options.maxBytes ?? 0) };
         return mapped("readFile", async () => joined((await t.machines()).download(MachinesService.method.downloadMachineFile, request, t.signal, 600000)));
       },
     /** Creates the file or atomically replaces it; the parent directory must exist. A string is UTF-8. A link at the final component is refused. */
       async write(path: string, data: Uint8Array | string, options: FileWriteOptions = {}): Promise<FileWriteResult> {
-        const pathValue = absolutePath('path', path);
-        const mode = fileMode(options.mode);
         const bytes = bytesOf(data);
         const capabilities = await gate("writeFile", "files");
         if (bytes.length > capabilities.maxFileBytes) throw new MachineError("writeFile", resourceExhausted, { kind: "file-too-large" });
         const chunks = slices(bytes);
-        const header = { machineId: id, path: pathValue, mode };
+        const header = { machineId: id, path: path, mode: options.mode ?? 0 };
         return mapped("writeFile", async () => toFileWriteResult(await (await t.machines()).upload(MachinesService.method.uploadMachineFile, framed(header, chunks), t.signal, 600000)));
       },
     /** Streams the local regular file `localPath` (never a link, directory or pipe) to `remotePath` like `write`. A file that changes size while it is sent aborts the upload and leaves nothing. The only operation that reads a caller-selected local path. */
       async upload(localPath: string, remotePath: string, options: FileWriteOptions = {}): Promise<FileWriteResult> {
-        const pathValue = absolutePath('remotePath', remotePath);
-        const mode = fileMode(options.mode);
         const { handle, size } = await localFile(localPath);
         try {
           if (size > (await gate("writeFile", "files")).maxFileBytes) throw new MachineError("writeFile", resourceExhausted, { kind: "file-too-large" });
           const chunks = fileChunks(handle, size);
-          const header = { machineId: id, path: pathValue, mode };
+          const header = { machineId: id, path: remotePath, mode: options.mode ?? 0 };
           return await mapped("writeFile", async () => toFileWriteResult(await (await t.machines()).upload(MachinesService.method.uploadMachineFile, framed(header, chunks), t.signal, 600000)));
         } finally {
           await handle.close();
