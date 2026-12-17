@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,18 +29,16 @@ await test('@nestlet/client re-exports every entry point of nestlet', async () =
     for (const cwd of [root, aliasRoot]) {
       await run('npm', ['pack', '--ignore-scripts', '--pack-destination', dir], { cwd });
     }
-    await writeFile(join(dir, 'package.json'), '{"private":true,"type":"module"}');
-    await run(
-      'npm',
-      [
-        'install',
-        '--offline',
-        '--no-audit',
-        `./nestlet-${String(main.version)}.tgz`,
-        `./nestlet-client-${String(alias.version)}.tgz`,
-      ],
-      { cwd: dir },
-    );
+    const modules = join(dir, 'node_modules');
+    const targets = [
+      [`nestlet-${String(main.version)}.tgz`, join(modules, 'nestlet')],
+      [`nestlet-client-${String(alias.version)}.tgz`, join(modules, '@nestlet', 'client')],
+    ];
+    for (const [file, target] of targets) {
+      await mkdir(target, { recursive: true });
+      await run('tar', ['-xzf', join(dir, file), '-C', target, '--strip-components=1']);
+    }
+    await symlink(join(root, 'node_modules'), join(modules, 'nestlet', 'node_modules'));
     const entries = Object.keys(main.exports).map((key) => key.slice(1));
     const script = `
 const out = {};
