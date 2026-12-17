@@ -7,8 +7,8 @@ pub mod model;
 mod names;
 mod params;
 
-pub(crate) use context::{Context, Docs, homes, stem};
-pub(crate) use names::{camel, field_opts, upper_snake};
+pub(crate) use context::{Context, Docs, stem};
+pub(crate) use names::upper_snake;
 pub use params::Params;
 
 use prost_reflect::DescriptorPool;

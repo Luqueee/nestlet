@@ -4,7 +4,7 @@ import type { Image } from '../facade/image';
 import { toImage } from '../facade/image_wire';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
-import type { ForkOptions, ImageOptions } from '../facade/machines';
+import type { ForkOptions, ImageOptions } from './options';
 import { attachment, networkPlan } from './network';
 import type { RestoreReport } from '../facade/snapshot';
 import { MachinesService } from '../generated/machines_pb';

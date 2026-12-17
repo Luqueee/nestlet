@@ -69,7 +69,7 @@ fn protoc_plugin_matches_golden() {
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!("--nestlet_out={}", dir.path().display()))
         .arg("widgets.proto"));
-    for name in ["widgets.ts", "widgets_wire.ts", "widgets_requests.ts"] {
+    for name in ["widgets.ts", "widgets_wire.ts"] {
         golden(
             name,
             &std::fs::read_to_string(dir.path().join(name)).unwrap(),
@@ -78,13 +78,13 @@ fn protoc_plugin_matches_golden() {
 }
 
 #[test]
-fn parameter_selects_what_is_written() {
+fn wire_parameter_sets_the_import_of_the_bindings() {
     let dir = tempfile::tempdir().unwrap();
     let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
     run(protoc()
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!(
-            "--nestlet_out=models,wire=../bindings:{}",
+            "--nestlet_out=wire=../bindings:{}",
             dir.path().display()
         ))
         .arg("widgets.proto"));
@@ -107,8 +107,8 @@ fn parameter_selects_what_is_written() {
             .output()
             .unwrap()
     };
-    assert!(check("models,wire=../bindings").status.success());
-    assert!(!check("models").status.success());
+    assert!(check("wire=../bindings").status.success());
+    assert!(!check("").status.success());
 }
 
 /// Every `ErrorReason` of the API has an SDK kind: the table has one row per enum value.
@@ -118,7 +118,7 @@ fn every_error_reason_has_a_kind_in_the_table() {
     let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
     run(protoc()
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
-        .arg(format!("--nestlet_out=reasons:{}", dir.path().display()))
+        .arg(format!("--nestlet_out={}", dir.path().display()))
         .arg("nestlet/machines/v1/errors.proto"));
     let table = std::fs::read_to_string(dir.path().join("errors_reasons.ts")).unwrap();
     let source =
@@ -152,7 +152,7 @@ fn committed_sdk_output_is_current() {
     let stale = nestlet_codegen::check(
         &set,
         &root().join("../../sdks/typescript/src/facade"),
-        "models,client,plans,wire=../generated",
+        "wire=../generated",
     )
     .unwrap();
     assert!(
@@ -188,11 +188,10 @@ fn check_fails_when_output_drifts() {
     assert!(String::from_utf8_lossy(&missing.stderr).contains("widgets.ts"));
 
     let golden =
-        std::fs::read_to_string(root().join("tests/golden/typescript/widgets_requests.ts"))
-            .unwrap();
+        std::fs::read_to_string(root().join("tests/golden/typescript/widgets_wire.ts")).unwrap();
     std::fs::write(
-        stale.join("widgets_requests.ts"),
-        golden.replace("at least 64", "at least 65"),
+        stale.join("widgets_wire.ts"),
+        golden.replace("Reads the host", "Reads a host"),
     )
     .unwrap();
     assert!(!check(&stale).status.success());
@@ -211,15 +210,15 @@ fn sdk_sources() -> Vec<String> {
     files
 }
 
-/// Plans, builders and forks are checked against a fixture that exercises every rule.
+/// The models of a fixture that exercises every model rule are checked against a golden.
 #[test]
-fn plans_builder_and_fork_match_golden() {
+fn rigs_models_match_golden() {
     let dir = tempfile::tempdir().unwrap();
     let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
     run(protoc()
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!(
-            "--nestlet_out=models,client,plans,wire=../bindings:{}",
+            "--nestlet_out=wire=../bindings:{}",
             dir.path().display()
         ))
         .arg("rigs.proto"));
@@ -228,20 +227,7 @@ fn plans_builder_and_fork_match_golden() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(
-        names,
-        [
-            "rigs.ts",
-            "rigs_api.ts",
-            "rigs_builder.ts",
-            "rigs_ops.ts",
-            "rigs_plan.ts",
-            "rigs_plan_wire.ts",
-            "rigs_planner.ts",
-            "rigs_size.ts",
-            "rigs_wire.ts"
-        ]
-    );
+    assert_eq!(names, ["rigs.ts", "rigs_wire.ts"]);
     for name in names {
         golden(
             &format!("rigs/{name}"),
@@ -263,7 +249,7 @@ fn golden_go(name: &str, actual: &str) {
     );
 }
 
-/// The Go target over the fixture that exercises every rule; the files are named per input.
+/// The Go target over the fixture that exercises every model rule; the files are named per input.
 #[test]
 fn go_output_matches_golden() {
     let dir = tempfile::tempdir().unwrap();
@@ -271,7 +257,7 @@ fn go_output_matches_golden() {
     run(protoc()
         .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
         .arg(format!(
-            "--nestlet_out=lang=go,models,reasons,client,plans,package=rigs,wire=example.com/rigs/wire:{}",
+            "--nestlet_out=lang=go,package=rigs,wire=example.com/rigs/wire:{}",
             dir.path().display()
         ))
         .arg("rigs.proto"));
@@ -280,7 +266,7 @@ fn go_output_matches_golden() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert!(names.contains(&"support_gen.go".to_owned()), "{names:?}");
+    assert_eq!(names, ["rigs_gen.go"]);
     for name in names {
         golden_go(
             &format!("rigs/{name}"),
@@ -306,7 +292,7 @@ fn committed_go_output_is_current() {
     let stale = nestlet_codegen::check(
         &set,
         &root().join("../../sdks/go/src"),
-        "lang=go,models,reasons,client,plans,wire=github.com/Luqueee/nestlet/sdks/go/wire,model=github.com/Luqueee/nestlet/sdks/go/src/model",
+        "lang=go,wire=github.com/Luqueee/nestlet/sdks/go/wire,model=github.com/Luqueee/nestlet/sdks/go/src/model",
     )
     .unwrap();
     assert!(

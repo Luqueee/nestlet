@@ -1,22 +1,17 @@
 //! The Go target: the same annotations, rendered as the generated layer of a Go package.
 //!
-//! Per proto file `<name>` it writes `<name>_gen.go` (the models and their wire mappers),
-//! `<name>_ops_gen.go` and `<name>_builder_gen.go` (the client's operations, the handle's
-//! methods, the fluent builder), `<name>_plan_gen.go` (plan constructors) and
-//! `<name>_reasons_gen.go` (the reason-to-kind table), plus `support_gen.go` once: the argument
-//! checks and stream helpers every operation shares. The output is gofmt-clean by construction.
+//! Per proto file `<name>` it writes `<name>_gen.go` (the models and their wire mappers) and
+//! `<name>_reasons_gen.go` (the reason-to-kind table). With `model=` the machines models go to
+//! their own package and `models_alias_gen.go` aliases them in the root package. The output is
+//! gofmt-clean by construction.
 
 mod doc;
 mod models;
-mod ops;
-mod plans;
 mod reasons;
 
 use prost_reflect::{DescriptorPool, FileDescriptor, MessageDescriptor};
 
 use crate::core::{Language, Output, Params, stem};
-
-const SUPPORT: &str = include_str!("../../templates/go/support.go.tmpl");
 
 pub struct Go;
 
@@ -35,10 +30,8 @@ impl Language for Go {
     }
 }
 
-/// Go renders the files in this order of groups; each group is optional.
 fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Vec<Output>, String> {
     let mut outputs = Vec::new();
-    let mut ops_written = false;
     let mut split_bodies = Vec::new();
     for name in files {
         let file = pool
@@ -52,9 +45,7 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
             source: name.rsplit('/').next().unwrap_or(name),
         };
         let split = split_models(&file, params);
-        if params.models
-            && let Some(body) = models::models(pool, &file, split)?
-        {
+        if let Some(body) = models::models(pool, &file, split)? {
             if split {
                 let package = params.model.rsplit('/').next().unwrap_or(&params.model);
                 let unit = Unit { package, ..unit };
@@ -64,27 +55,7 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
                 outputs.push((format!("{stem}_gen.go"), unit.file(&body)));
             }
         }
-        if params.client
-            && let Some(client) = ops::client(pool, &file)?
-        {
-            if !client.ops.is_empty() {
-                outputs.push((format!("{stem}_ops_gen.go"), unit.file(&client.ops)));
-            }
-            if let Some(builder) = client.builder {
-                outputs.push((format!("{stem}_builder_gen.go"), unit.file(&builder)));
-            }
-            // The machines SDK keeps its helpers in `sdks/go/src/support.go` (task 3.3).
-            ops_written |= !ops::hand_ops(&file);
-        }
-        if params.plans
-            && !hand_plans(&file)
-            && let Some(body) = plans::plans(pool, &file)?
-        {
-            outputs.push((format!("{stem}_plan_gen.go"), unit.file(&body)));
-        }
-        if params.reasons
-            && let Some(body) = reasons::table(pool, &file)?
-        {
+        if let Some(body) = reasons::table(pool, &file)? {
             outputs.push((format!("{stem}_reasons_gen.go"), unit.file(&body)));
         }
     }
@@ -99,9 +70,6 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
             "models_alias_gen.go".to_owned(),
             unit.file(&aliases(&params.model, &split_bodies)),
         ));
-    }
-    if ops_written {
-        outputs.push(("support_gen.go".to_owned(), unit.file(SUPPORT)));
     }
     Ok(outputs)
 }
@@ -153,12 +121,6 @@ fn aliases(model: &str, bodies: &[String]) -> String {
         consts.join("\n"),
         helpers.join("\n")
     )
-}
-
-/// The machines network plans are written by hand (task 3.2 of `retire-nestlet-codegen`) in
-/// `sdks/go/src/network_plan.go`; another file's plans are still generated.
-fn hand_plans(file: &FileDescriptor) -> bool {
-    file.name() == "nestlet/machines/v1/network.proto"
 }
 
 /// What every generated file shares.

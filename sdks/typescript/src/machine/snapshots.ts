@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
-import type { RestoreOptions, SnapshotOptions } from '../facade/machines';
+import type { RestoreOptions, SnapshotOptions } from './options';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import { toRestoreReport, toSnapshot } from '../facade/snapshot_wire';
 import { MachinesService } from '../generated/machines_pb';

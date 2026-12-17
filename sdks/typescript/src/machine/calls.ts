@@ -4,7 +4,7 @@ import type { ExecResult } from '../facade/exec';
 import { toExecResult } from '../facade/exec_wire';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
-import type { ExecOptions, RestartOptions } from '../facade/machines';
+import type { ExecOptions, RestartOptions } from './options';
 import type { SystemDisk } from '../facade/system_disk';
 import { toSystemDisk } from '../facade/system_disk_wire';
 import { MachinesService } from '../generated/machines_pb';

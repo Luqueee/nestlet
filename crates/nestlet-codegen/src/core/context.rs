@@ -4,8 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use prost_reflect::{
-    DescriptorPool, DynamicMessage, EnumDescriptor, FieldDescriptor, FileDescriptor,
-    MessageDescriptor,
+    DynamicMessage, EnumDescriptor, FieldDescriptor, FileDescriptor, MessageDescriptor,
 };
 
 use super::model::{Extensions, option, text, ts_name as wire_name};
@@ -46,37 +45,6 @@ pub(crate) fn stem(file: &FileDescriptor) -> String {
     let name = file.name();
     let name = name.strip_suffix(".proto").unwrap_or(name);
     name.rsplit('/').next().unwrap_or(name).to_owned()
-}
-
-/// The stem of the file that declares each model and enum model of the pool.
-pub(crate) fn homes(
-    pool: &DescriptorPool,
-    ext: &Extensions,
-) -> std::collections::BTreeMap<String, String> {
-    let mut out = std::collections::BTreeMap::new();
-    for m in pool.all_messages() {
-        if let Some(o) = option(&m.options(), &ext.model) {
-            let name = text(&o, "name");
-            out.insert(
-                if name.is_empty() { wire_name(&m) } else { name },
-                stem(&m.parent_file()),
-            );
-        }
-    }
-    for e in pool.all_enums() {
-        if let Some(o) = option(&e.options(), &ext.enum_model) {
-            let name = text(&o, "name");
-            out.insert(
-                if name.is_empty() {
-                    e.name().to_owned()
-                } else {
-                    name
-                },
-                stem(&e.parent_file()),
-            );
-        }
-    }
-    out
 }
 
 impl<'a> Context<'a> {

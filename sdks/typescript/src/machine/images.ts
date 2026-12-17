@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { Image, ImageDetail, PruneReport, RemoveReport } from '../facade/image';
 import { toImage, toImageDetail, toPruneReport, toRemoveReport } from '../facade/image_wire';
-import type { ImageOptions, LoadImageOptions, PullImageOptions } from '../facade/machines';
+import type { ImageOptions, LoadImageOptions, PullImageOptions } from './options';
 import { MachinesService } from '../generated/machines_pb';
 import { MachineConfigError, MachineError, mapped, resourceExhausted } from './errors';
 import { imageTarget, nonEmpty, optionalString } from './references';

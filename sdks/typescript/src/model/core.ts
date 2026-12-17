@@ -1,4 +1,4 @@
-import type { ByteSize, ForkOptions, RestoreOptions, SnapshotOptions } from '../facade/machines';
+import type { ByteSize, ForkOptions, RestoreOptions, SnapshotOptions } from '../machine/options';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { MachineMount, Volume } from '../facade/volume';
 import type { MachineHandleOps } from '../machine/api';
