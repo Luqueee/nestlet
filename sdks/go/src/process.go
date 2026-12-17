@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 
 	"google.golang.org/grpc"
@@ -14,10 +13,7 @@ import (
 )
 
 const (
-	maxProcessArgs   = 1024
-	maxProcessString = 16384
-	maxProcessUser   = 256
-	maxProcessSize   = 65535
+	maxProcessSize = 65535
 	// maxProcessInput is the host's limit of one input message.
 	maxProcessInput = 1 << 20
 )
@@ -155,39 +151,10 @@ func (in *processInput) Close() error {
 	return in.p.send(&wire.RunMachineProcessRequest{Message: &wire.RunMachineProcessRequest_Eof{Eof: true}})
 }
 
-func cleanText(value string, limit int) bool {
-	return len(value) <= limit && !strings.ContainsRune(value, 0)
-}
-
+// checkTerminal guards a resize: the host ends the process on a size it refuses.
 func checkTerminal(size *TerminalSize) error {
 	if size.Rows < 1 || size.Rows > maxProcessSize || size.Cols < 1 || size.Cols > maxProcessSize {
 		return &ConfigError{Field: "terminal", Problem: "rows and cols must be from 1 to 65535"}
-	}
-	return nil
-}
-
-func checkProcess(argv []string, o *ProcessOptions) error {
-	if len(argv) == 0 || len(argv) > maxProcessArgs || argv[0] == "" {
-		return &ConfigError{Field: "argv", Problem: "must be 1 to 1024 strings, the first not empty"}
-	}
-	for _, arg := range argv {
-		if !cleanText(arg, maxProcessString) {
-			return &ConfigError{Field: "argv", Problem: "must hold strings without NUL"}
-		}
-	}
-	for key, value := range o.Env {
-		if key == "" || strings.Contains(key, "=") || !cleanText(key, maxProcessString) || !cleanText(value, maxProcessString) {
-			return &ConfigError{Field: "env", Problem: "needs keys without \"=\" and strings without NUL"}
-		}
-	}
-	if !cleanText(o.Cwd, maxProcessString) || (o.Cwd != "" && o.Cwd[0] != '/') {
-		return &ConfigError{Field: "cwd", Problem: "must be an absolute path"}
-	}
-	if !cleanText(o.User, maxProcessUser) {
-		return &ConfigError{Field: "user", Problem: "must be name[:group]"}
-	}
-	if o.Terminal != nil {
-		return checkTerminal(o.Terminal)
 	}
 	return nil
 }
@@ -209,9 +176,6 @@ func processStart(id string, argv []string, o *ProcessOptions) *wire.RunMachineP
 func (m *Machine) Spawn(ctx context.Context, argv []string, options *ProcessOptions) (*Process, error) {
 	if options == nil {
 		options = &ProcessOptions{}
-	}
-	if err := checkProcess(argv, options); err != nil {
-		return nil, err
 	}
 	c := m.client
 	if _, err := c.gate(ctx, "run", func(h *HostCapabilities) bool { return h.MachineProcess }, KindUnsupportedCapability); err != nil {

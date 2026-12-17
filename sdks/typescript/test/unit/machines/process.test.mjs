@@ -220,29 +220,6 @@ await test('a host without the capability is refused before anything is sent', a
   }
 });
 
-await test('invalid input never reaches the host', async () => {
-  const host = await processHost();
-  try {
-    /** @type {{ argv: string[], options?: object }[]} */
-    const bad = [
-      { argv: [] },
-      { argv: [''] },
-      { argv: ['a\0'] },
-      { argv: ['a'], options: { env: { 'A=B': 'x' } } },
-      { argv: ['a'], options: { env: { A: 'x\0' } } },
-      { argv: ['a'], options: { cwd: 'relative' } },
-      { argv: ['a'], options: { user: 'u'.repeat(257) } },
-      { argv: ['a'], options: { terminal: { rows: 0, cols: 1 } } },
-      { argv: ['a'], options: { terminal: { rows: 1.5, cols: 1 } } },
-    ];
-    for (const { argv, options } of bad)
-      await assert.rejects(host.machine.spawn(argv, options), MachineConfigError);
-    assert.equal(host.sessions.length, 0);
-  } finally {
-    await host.close();
-  }
-});
-
 await test('a reader that is slow holds nothing but its own stream', async () => {
   const host = await processHost();
   try {

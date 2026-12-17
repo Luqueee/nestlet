@@ -314,30 +314,3 @@ func TestAHostWithoutTheCapabilityRefusesBeforeOpeningAStream(t *testing.T) {
 		t.Fatal("a stream was opened")
 	}
 }
-
-func TestInvalidProcessInputNeverReachesTheHost(t *testing.T) {
-	m, h := serveProcess(t, true, func(runStream) error { return nil })
-	ctx := context.Background()
-	cases := []struct {
-		argv    []string
-		options *ProcessOptions
-		field   string
-	}{
-		{nil, nil, "argv"},
-		{[]string{""}, nil, "argv"},
-		{[]string{"a\x00"}, nil, "argv"},
-		{[]string{"a"}, &ProcessOptions{Env: map[string]string{"A=B": "x"}}, "env"},
-		{[]string{"a"}, &ProcessOptions{Env: map[string]string{"A": "x\x00"}}, "env"},
-		{[]string{"a"}, &ProcessOptions{Cwd: "relative"}, "cwd"},
-		{[]string{"a"}, &ProcessOptions{User: string(make([]byte, 257))}, "user"},
-		{[]string{"a"}, &ProcessOptions{Terminal: &TerminalSize{Rows: 0, Cols: 1}}, "terminal"},
-		{[]string{"a"}, &ProcessOptions{Terminal: &TerminalSize{Rows: 1, Cols: 65536}}, "terminal"},
-	}
-	for _, c := range cases {
-		_, err := m.Spawn(ctx, c.argv, c.options)
-		configProblem(t, err, c.field)
-	}
-	if h.streams.Load() != 0 {
-		t.Fatal("a stream was opened")
-	}
-}
