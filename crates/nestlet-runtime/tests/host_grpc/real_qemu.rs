@@ -123,6 +123,15 @@ fn launch_with(
         image.env("NESTLET_CLI_SMOKE_SHELL", shell);
     }
     run(&mut image);
+    if machines {
+        // The same image with a non-default user, to compare what the configured identity applies.
+        let mut user = Command::new("bash");
+        user.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh"))
+            .arg(root.join("oci-user"))
+            .env("NESTLET_OCI_USER", "1000:1000")
+            .env_remove("NESTLET_CLI_SMOKE_SHELL");
+        run(&mut user);
+    }
     let initramfs = root.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
     fs::set_permissions(&initramfs, fs::Permissions::from_mode(0o600)).unwrap();
@@ -192,6 +201,9 @@ exec mkfs.ext4 "$@"
             "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2,
             "nat": true
         });
+    }
+    if machines {
+        settings["images"]["fixture-user"] = json!(root.join("oci-user/layout"));
     }
     if shell.is_some() {
         settings["default_image"] = json!("fixture");

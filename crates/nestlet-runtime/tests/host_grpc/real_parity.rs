@@ -490,6 +490,41 @@ async fn real_qemu_machine_cleanup_failure_is_retained_then_retried() {
     }
 }
 
+/// The user of the image configuration reaches the process of a machine: the default image runs as
+/// root, the same image configured with another user runs as that user.
+#[tokio::test]
+#[ignore = "requires real QEMU/KVM, pinned control fixture, static OCI helper, rebuilt static agent and static BusyBox shell"]
+async fn real_qemu_machine_process_runs_as_the_image_user() {
+    let agent = PathBuf::from(
+        env::var_os("NESTLET_FOREGROUND_AGENT").expect("rebuilt static guest agent required"),
+    );
+    let shell = PathBuf::from(
+        env::var_os("NESTLET_CLI_SMOKE_SHELL").expect("static BusyBox shell required"),
+    );
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false, true);
+    fs::write(&host.gate, b"").unwrap();
+    let _channel = timeout(WAIT, channel(root.path().join("host.sock")))
+        .await
+        .unwrap();
+    let config = root.path().join("host.json");
+    for (image, identity) in [
+        ("fixture", "uid=0 gid=0"),
+        ("fixture-user", "uid=1000 gid=1000"),
+    ] {
+        let run = capture(&config, &["run", image, "/workload", "context"], None).await;
+        success(&run, 0);
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            format!("cwd=/ {identity} FIXTURE=oci EXTRA=\n")
+        );
+    }
+    empty(&host.runtime).await;
+}
+
 /// Old and new clients on one host: a legacy workspace is created, served and released over the
 /// unchanged `WorkspacesService` wire path while a machine runs beside it.
 #[tokio::test]
