@@ -39,6 +39,7 @@ impl Language for Go {
 fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Vec<Output>, String> {
     let mut outputs = Vec::new();
     let mut ops_written = false;
+    let mut split_bodies = Vec::new();
     for name in files {
         let file = pool
             .get_file_by_name(name)
@@ -47,12 +48,21 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
         let unit = Unit {
             package: &params.package,
             wire: &params.wire,
+            model: &params.model,
             source: name.rsplit('/').next().unwrap_or(name),
         };
+        let split = split_models(&file, params);
         if params.models
-            && let Some(body) = models::models(pool, &file)?
+            && let Some(body) = models::models(pool, &file, split)?
         {
-            outputs.push((format!("{stem}_gen.go"), unit.file(&body)));
+            if split {
+                let package = params.model.rsplit('/').next().unwrap_or(&params.model);
+                let unit = Unit { package, ..unit };
+                outputs.push((format!("{package}/{stem}_gen.go"), unit.file(&body)));
+                split_bodies.push(body);
+            } else {
+                outputs.push((format!("{stem}_gen.go"), unit.file(&body)));
+            }
         }
         if params.client
             && let Some(client) = ops::client(pool, &file)?
@@ -77,15 +87,71 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
             outputs.push((format!("{stem}_reasons_gen.go"), unit.file(&body)));
         }
     }
+    let unit = Unit {
+        package: &params.package,
+        wire: &params.wire,
+        model: &params.model,
+        source: "the API description",
+    };
+    if !split_bodies.is_empty() {
+        outputs.push((
+            "models_alias_gen.go".to_owned(),
+            unit.file(&aliases(&params.model, &split_bodies)),
+        ));
+    }
     if ops_written {
-        let unit = Unit {
-            package: &params.package,
-            wire: &params.wire,
-            source: "the API description",
-        };
         outputs.push(("support_gen.go".to_owned(), unit.file(SUPPORT)));
     }
     Ok(outputs)
+}
+
+/// The machines models go into their own package when `model=` names it; the root package
+/// keeps every name through `models_alias_gen.go`.
+fn split_models(file: &FileDescriptor, params: &Params) -> bool {
+    !params.model.is_empty() && file.package_name() == "nestlet.machines.v1"
+}
+
+/// The root package's view of the split models: a type alias for every type, a constant for
+/// every constant, and an unexported variable for each helper the client calls
+/// (`imageFromWire`, `imageTarget`), read off the generated models.
+fn aliases(model: &str, bodies: &[String]) -> String {
+    let package = model.rsplit('/').next().unwrap_or(model);
+    let (mut types, mut consts, mut helpers) = (Vec::new(), Vec::new(), Vec::new());
+    let exported = |name: &str| name.starts_with(|c: char| c.is_uppercase());
+    for line in bodies.iter().flat_map(|b| b.lines()) {
+        if let Some(rest) = line.strip_prefix("type ") {
+            let name = rest.split(' ').next().unwrap_or_default();
+            if exported(name) {
+                types.push(format!("type {name} = {package}.{name}"));
+            }
+        } else if let Some(rest) = line.strip_prefix('\t')
+            && rest.contains(" = \"")
+            && exported(rest)
+        {
+            let name = rest.split(' ').next().unwrap_or_default();
+            consts.push(format!("const {name} = {package}.{name}"));
+        } else if let Some(rest) = line.strip_prefix("func ")
+            && exported(rest)
+        {
+            let name = rest.split('(').next().unwrap_or_default();
+            let mut chars = name.chars();
+            let first = chars
+                .next()
+                .map(|c| c.to_ascii_lowercase())
+                .unwrap_or_default();
+            helpers.push(format!("var {first}{} = {package}.{name}", chars.as_str()));
+        }
+    }
+    // The order of the files differs between protoc and a descriptor set.
+    for list in [&mut types, &mut consts, &mut helpers] {
+        list.sort();
+    }
+    format!(
+        "// The models are declared in package {package}; these are the names the SDK exposes.\n\n{}\n\n{}\n\n// The helpers the client uses to read replies.\n{}\n",
+        types.join("\n"),
+        consts.join("\n"),
+        helpers.join("\n")
+    )
 }
 
 /// The machines network plans are written by hand (task 3.2 of `retire-nestlet-codegen`) in
@@ -98,6 +164,8 @@ fn hand_plans(file: &FileDescriptor) -> bool {
 struct Unit<'a> {
     package: &'a str,
     wire: &'a str,
+    /// The import path of the models package; empty when they are in `package`.
+    model: &'a str,
     source: &'a str,
 }
 
@@ -150,6 +218,13 @@ impl Unit<'_> {
         }
         if uses("wire.") {
             external.push(format!("\t\"{}\"", self.wire));
+        }
+        if uses(&format!(
+            "{}.",
+            self.model.rsplit('/').next().unwrap_or_default()
+        )) && !self.model.is_empty()
+        {
+            external.push(format!("\t\"{}\"", self.model));
         }
         external.sort();
         let mut imports = Vec::new();

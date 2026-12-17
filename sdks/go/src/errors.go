@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/Luqueee/nestlet/sdks/go/src/model"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -98,7 +99,7 @@ func refuse(operation string, code codes.Code, kind ErrorKind) *Error {
 }
 
 // invalidReply is the error for a host reply that does not have the shape the API promises.
-func invalidReply(what string) error { return fmt.Errorf("nestlet: host sent an invalid %s", what) }
+func invalidReply(what string) error { return model.InvalidReply(what) }
 
 // failure gives a failed call its typed form. It is nil for no error, the caller's own error when
 // ctx ended, and the error itself when it did not come from the host.

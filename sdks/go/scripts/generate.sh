@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerates the committed generated output of the Go SDK from the API description (api/):
 #   wire/*.pb.go             messages and gRPC stubs, from protoc-gen-go and protoc-gen-go-grpc
-#   *_gen.go                 the facade (models, operations, builders, plans, reasons), from nestlet-codegen
+#   *_gen.go, model/*_gen.go the facade (models, operations, builders, plans, reasons), from nestlet-codegen
 # With --check it writes nothing and fails when what is committed differs from regeneration.
 # Tools: Buf, PROTOC, the two protoc plugins on PATH (or in NESTLET_GO_BIN) and cargo, or NESTLET_CODEGEN.
 set -Eeuo pipefail
@@ -38,7 +38,7 @@ include=(-I "$api")
 )
 
 # The facade.
-parameter="lang=go,models,reasons,client,plans,wire=$wire"
+parameter="lang=go,models,reasons,client,plans,wire=$wire,model=$module/src/model"
 mkdir -p "$scratch/facade"
 set_file=$scratch/api.pb
 # shellcheck disable=SC2086

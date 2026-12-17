@@ -337,7 +337,7 @@ fn map_field(
     Ok(mapped)
 }
 
-fn model(cx: &Context, m: &MessageDescriptor) -> Result<String, String> {
+fn model(cx: &Context, m: &MessageDescriptor, split: bool) -> Result<String, String> {
     let o = cx.model_options(m).ok_or("not a model")?;
     let name = go_name(cx, m)?;
     let invalid = text(&o, "invalid");
@@ -504,27 +504,45 @@ fn model(cx: &Context, m: &MessageDescriptor) -> Result<String, String> {
     out += "\t}, nil\n}\n";
     // A handle names the resource it stands for.
     if let Some(h) = option(&m.options(), &cx.ext.handle) {
-        out += &handle(m, &h, &name)?;
+        out += &handle(m, &h, &name, split)?;
     }
     Ok(out)
 }
 
 /// The reference types of a handle: the handle itself, or the name of what it stands for.
-fn handle(m: &MessageDescriptor, h: &DynamicMessage, name: &str) -> Result<String, String> {
+fn handle(
+    m: &MessageDescriptor,
+    h: &DynamicMessage,
+    name: &str,
+    split: bool,
+) -> Result<String, String> {
     let kind = text(h, "kind");
     if kind == "machine" {
         return Ok(String::new());
     }
     let id = field_of(m, h, "id_field")?;
     let target = format!("{}Target", local(name));
+    // The reference interface is sealed by its unexported method; in a subpackage the client
+    // reaches it through this function.
+    let select = |results: &str| {
+        if split {
+            format!(
+                "\n// {name}Target is what ref selects: the pair its {target}() method returns.\nfunc {name}Target(ref {name}Ref) {results} {{\n\treturn ref.{target}()\n}}\n"
+            )
+        } else {
+            String::new()
+        }
+    };
     if kind == "image" {
         return Ok(format!(
-            "\n// {name}Ref names an image: a *{name}, which selects its exact content on its host, or an\n// {name}Name, a tag or digest the host resolves.\ntype {name}Ref interface {{\n\t{target}() (hostID, reference string)\n}}\n\n// {name}Name is an image referred to by tag or digest.\ntype {name}Name string\n\nfunc (n {name}Name) {target}() (string, string) {{ return \"\", string(n) }}\n\nfunc (v *{name}) {target}() (string, string) {{\n\tif v == nil {{\n\t\treturn \"\", \"\"\n\t}}\n\treturn v.HostID, v.{id}\n}}\n"
+            "\n// {name}Ref names an image: a *{name}, which selects its exact content on its host, or an\n// {name}Name, a tag or digest the host resolves.\ntype {name}Ref interface {{\n\t{target}() (hostID, reference string)\n}}\n\n// {name}Name is an image referred to by tag or digest.\ntype {name}Name string\n\nfunc (n {name}Name) {target}() (string, string) {{ return \"\", string(n) }}\n\nfunc (v *{name}) {target}() (string, string) {{\n\tif v == nil {{\n\t\treturn \"\", \"\"\n\t}}\n\treturn v.HostID, v.{id}\n}}\n{}",
+            select("(hostID, reference string)")
         ));
     }
     let name_field = field_of(m, h, "name_field")?;
     Ok(format!(
-        "\n// {name}Ref names a {kind}: a *{name}, which selects its exact generation, or a {name}Name,\n// which selects whatever the host calls that name now.\ntype {name}Ref interface {{\n\t{target}() (name, id string)\n}}\n\n// {name}Name is a {kind} referred to by name.\ntype {name}Name string\n\nfunc (n {name}Name) {target}() (string, string) {{ return string(n), \"\" }}\n\nfunc (v *{name}) {target}() (string, string) {{\n\tif v == nil {{\n\t\treturn \"\", \"\"\n\t}}\n\treturn v.{name_field}, v.{id}\n}}\n"
+        "\n// {name}Ref names a {kind}: a *{name}, which selects its exact generation, or a {name}Name,\n// which selects whatever the host calls that name now.\ntype {name}Ref interface {{\n\t{target}() (name, id string)\n}}\n\n// {name}Name is a {kind} referred to by name.\ntype {name}Name string\n\nfunc (n {name}Name) {target}() (string, string) {{ return string(n), \"\" }}\n\nfunc (v *{name}) {target}() (string, string) {{\n\tif v == nil {{\n\t\treturn \"\", \"\"\n\t}}\n\treturn v.{name_field}, v.{id}\n}}\n{}",
+        select("(name, id string)")
     ))
 }
 
@@ -536,8 +554,14 @@ fn field_of(m: &MessageDescriptor, h: &DynamicMessage, role: &str) -> Result<Str
     Ok(exported(f.json_name()))
 }
 
-/// The Go models of `file`; `None` when it declares none.
-pub fn models(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<String>, String> {
+/// The Go models of `file`; `None` when it declares none. `split` writes them for a package of
+/// their own: the helpers the client package calls are exported there (`xFromWire` is
+/// `XFromWire`, `invalidReply` is `InvalidReply`) and each reference gets a `XTarget` function.
+pub fn models(
+    pool: &DescriptorPool,
+    file: &FileDescriptor,
+    split: bool,
+) -> Result<Option<String>, String> {
     let ext = Extensions::new(pool)?;
     let cx = Context::new(&ext, file);
     let mut blocks = Vec::new();
@@ -548,7 +572,33 @@ pub fn models(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<Str
         blocks.extend(enum_model(&cx, &e)?);
     }
     for m in file.messages().filter(|m| cx.model_options(m).is_some()) {
-        blocks.push(model(&cx, &m)?);
+        blocks.push(model(&cx, &m, split)?);
     }
-    Ok((!blocks.is_empty()).then(|| blocks.join("\n")))
+    let body = blocks.join("\n");
+    Ok((!blocks.is_empty()).then(|| if split { export_helpers(&body) } else { body }))
+}
+
+/// Capitalizes every identifier of `code` that is `invalidReply` or ends in `FromWire`.
+fn export_helpers(code: &str) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut word = String::new();
+    for c in code.chars().chain(Some('\n')) {
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        let helper = word == "invalidReply"
+            || (word.ends_with("FromWire") && word.starts_with(|c: char| c.is_lowercase()));
+        if helper {
+            let mut chars = word.chars();
+            out.extend(chars.next().map(|first| first.to_ascii_uppercase()));
+            out.push_str(chars.as_str());
+        } else {
+            out.push_str(&word);
+        }
+        word.clear();
+        out.push(c);
+    }
+    out.pop();
+    out
 }

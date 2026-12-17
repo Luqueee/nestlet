@@ -60,7 +60,7 @@ func checkReference(field, what, name, pattern string) error {
 // imageParts is the host of an image handle (empty for a tag or digest) and the reference to send.
 func imageParts(field string, image ImageRef) (hostID, reference string, err error) {
 	if image != nil {
-		hostID, reference = image.imageTarget()
+		hostID, reference = imageTarget(image)
 	}
 	if reference == "" {
 		return "", "", &ConfigError{Field: field, Problem: "must be an Image or a tag or digest string"}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/Luqueee/nestlet/sdks/go/src/model"
+	"github.com/Luqueee/nestlet/sdks/go/src/plan"
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
@@ -44,7 +46,7 @@ func (b *MachineBuilder) fail(err error) *MachineBuilder {
 func (b *MachineBuilder) System(disk SystemDiskRef) *MachineBuilder {
 	var id string
 	if disk != nil {
-		id = disk.systemDiskID()
+		id = model.SystemDiskID(disk)
 	}
 	if id == "" {
 		return b.fail(&ConfigError{Field: "system", Problem: "must be a SystemDisk or its id"})
@@ -74,7 +76,7 @@ func (b *MachineBuilder) Memory(size uint64) *MachineBuilder {
 }
 
 func (b *MachineBuilder) Network(plan NetworkPlan) *MachineBuilder {
-	checked, err := plan.checked()
+	checked, err := checkedPlan(plan)
 	if err != nil {
 		return b.fail(err)
 	}
@@ -109,23 +111,18 @@ func (b *MachineBuilder) Forward(forward uint32) *MachineBuilder {
 	return b
 }
 
-// SystemDiskRef names a system disk: a *SystemDisk, or a DiskID.
-type SystemDiskRef interface {
-	systemDiskID() string
-}
-
-// DiskID is a system disk referred to by its id.
-type DiskID string
-
-func (d DiskID) systemDiskID() string { return string(d) }
-
-func (d *SystemDisk) systemDiskID() string { return d.ID }
+type (
+	// SystemDiskRef names a system disk: a *SystemDisk, or a DiskID.
+	SystemDiskRef = model.SystemDiskRef
+	// DiskID is a system disk referred to by its id.
+	DiskID = model.DiskID
+)
 
 // addMount adds one more mount to those already given; the host validates paths and overlaps.
 func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {
 	var name, id string
 	if volume != nil {
-		name, id = volume.volumeTarget()
+		name, id = volumeTarget(volume)
 	}
 	if err := checkReference("mount", "Volume", name, ""); err != nil {
 		return nil, err
@@ -138,7 +135,7 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
-	network, nat := attachment(b.network)
+	network, nat := plan.Attachment(b.network)
 	mounts := make([]*wire.Mount, 0, len(b.mounts))
 	for _, mount := range b.mounts {
 		mounts = append(mounts, &wire.Mount{Volume: mount.volume, VolumeId: mount.volumeID, Path: mount.path})

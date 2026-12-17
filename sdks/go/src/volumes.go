@@ -33,7 +33,7 @@ func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64
 func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, error) {
 	var volumeName, volumeID string
 	if volume != nil {
-		volumeName, volumeID = volume.volumeTarget()
+		volumeName, volumeID = volumeTarget(volume)
 	}
 	if err := checkReference("name", "Volume", volumeName, ""); err != nil {
 		return nil, err
@@ -58,7 +58,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, error) {
 	var volumeName, volumeID string
 	if volume != nil {
-		volumeName, volumeID = volume.volumeTarget()
+		volumeName, volumeID = volumeTarget(volume)
 	}
 	if err := checkReference("volume", "Volume", volumeName, ""); err != nil {
 		return nil, err
