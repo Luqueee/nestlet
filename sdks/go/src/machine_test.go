@@ -39,6 +39,12 @@ func TestObservationPolicy(t *testing.T) {
 	if m.IP() != "10.0.0.2" {
 		t.Fatal("an owner message without a network cleared it")
 	}
+	unobserved := &MachineNetwork{State: NetworkStateUnknown, Mode: "dhcp", Mac: "m"}
+	m.observe(unobserved, false) // a status without an observation (no guest to ask) replaces any
+	if m.Network() != unobserved || m.IP() != "" {
+		t.Fatal("a status without an observation did not replace the last one")
+	}
+	m.observe(configured(300), false)
 	m.observe(nil, true) // the answer to a direct request is authoritative
 	if m.Network() != nil || m.IP() != "" {
 		t.Fatal("a direct reply without a network kept an old one")

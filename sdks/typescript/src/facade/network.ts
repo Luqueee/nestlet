@@ -32,8 +32,11 @@ export interface MachineNetwork {
   readonly mac: string;
   /** Short reason when the state is not CONFIGURED (for example "duplicate address"). */
   readonly detail?: string;
-  /** When the host last heard from the guest. */
-  readonly observedAt: Date;
+  /**
+   * When the host last heard from the guest; absent when it has not heard from it (the machine is
+   * not running or the guest has not been observed yet).
+   */
+  readonly observedAt: Date | undefined;
 }
 
 /**

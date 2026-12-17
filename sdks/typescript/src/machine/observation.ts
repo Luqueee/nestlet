@@ -7,9 +7,17 @@ export function tracked(initial: MachineReply) {
   let { state, mounts, forward } = initial;
   let network: MachineNetwork | undefined;
   // A reply that omits the network leaves it alone unless it answers a direct request about this
-  // machine; an older observation never replaces a newer one.
+  // machine; an older observation never replaces a newer one, and a status without an observation
+  // (no guest to ask now) replaces any.
   const take = (incoming: MachineNetwork | undefined, direct: boolean) => {
-    if (incoming ? !network || incoming.observedAt >= network.observedAt : direct)
+    if (
+      incoming
+        ? !network ||
+          !incoming.observedAt ||
+          !network.observedAt ||
+          incoming.observedAt >= network.observedAt
+        : direct
+    )
       network = incoming;
     // A machine that is not running has no guest to ask.
     if (state !== 'running' && network?.state === 'configured') {

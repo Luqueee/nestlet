@@ -128,7 +128,7 @@ The host attaches a per-machine TAP to the bridge and reserves a static address 
 ```ts
 machine.ip; // '192.168.77.20', or undefined unless the last observation is `configured`
 machine.network; // frozen, or undefined for a machine without a network
-// { state, mode: 'dhcp' | 'static' | 'nat', address?, prefix?, gateway?, dns, mac, detail?, observedAt: Date }
+// { state, mode: 'dhcp' | 'static' | 'nat', address?, prefix?, gateway?, dns, mac, detail?, observedAt?: Date }
 await machine.refresh(); // reads the host's current observation (also `state` and `mounts`)
 ```
 
@@ -514,6 +514,10 @@ Every file needs `NESTLET_HOST_BIN` (the built `nestlet-host`), `NESTLET_KERNEL`
 - `NESTLET_OCI_ARCHIVE`: the OCI fixture archive. `image-start.test.mjs`, `pull.test.mjs` and the image case of `commands.test.mjs`. `pull.test.mjs` also pulls `alpine` from Docker Hub.
 
 `host.test.mjs` boots no guest (placeholder assets and a QEMU stand-in). `packed.test.mjs` runs the packed machines entry point against a real host under Node and Bun. Run one file at a time: the tests assume they own every QEMU process on the machine.
+
+## Bridged forks lab
+
+`bash test/manual/bridge-forks.sh` (after `npm run build`, with the real-host variables above) runs `test/manual/bridge-forks.mjs` in a disposable user and network namespace with a bridge `br0` and `dnsmasq`: three concurrent forks attached to it with DHCP get distinct MACs and leases, a bridged machine cannot be forked, and the children keep their addresses after the source is destroyed. Needs `dnsmasq`, `ip`, a C compiler and `/dev/net/tun`; no root.
 
 ## Packed KVM smoke
 

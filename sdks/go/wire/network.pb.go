@@ -106,7 +106,8 @@ type NetworkStatus struct {
 	Mac string `protobuf:"bytes,7,opt,name=mac,proto3" json:"mac,omitempty"`
 	// Short reason when the state is not CONFIGURED (for example "duplicate address").
 	Detail string `protobuf:"bytes,8,opt,name=detail,proto3" json:"detail,omitempty"`
-	// When the host last heard from the guest.
+	// When the host last heard from the guest; absent when it has not heard from it (the machine is
+	// not running or the guest has not been observed yet).
 	ObserveTime   *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=observe_time,json=observeTime,proto3" json:"observe_time,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -512,7 +513,7 @@ var File_nestlet_machines_v1_network_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_network_proto_rawDesc = "" +
 	"\n" +
-	"!nestlet/machines/v1/network.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x96\x05\n" +
+	"!nestlet/machines/v1/network.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x98\x05\n" +
 	"\rNetworkStatus\x12>\n" +
 	"\x05state\x18\x01 \x01(\x0e2(.nestlet.machines.v1.NetworkStatus.StateR\x05state\x12-\n" +
 	"\x04mode\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x13*\x04dhcp*\x06static*\x03natR\x04mode\x12 \n" +
@@ -521,10 +522,10 @@ const file_nestlet_machines_v1_network_proto_rawDesc = "" +
 	"\agateway\x18\x05 \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\agateway\x12\x10\n" +
 	"\x03dns\x18\x06 \x03(\tR\x03dns\x12\x1a\n" +
 	"\x03mac\x18\a \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x03mac\x12\x1e\n" +
-	"\x06detail\x18\b \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\x06detail\x12Z\n" +
+	"\x06detail\x18\b \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\x06detail\x12\\\n" +
 	"\fobserve_time\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampB\x1b\xa2\xb5\x18\x17:\n" +
-	"observedAtB\ttimestampR\vobserveTime\"\x82\x01\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampB\x1d\xa2\xb5\x18\x19:\n" +
+	"observedAtB\ttimestampH\x01R\vobserveTime\"\x82\x01\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11STATE_CONFIGURING\x10\x01\x12\x14\n" +
