@@ -12,6 +12,15 @@ The inventory (task 3.4 of `converge-workspaces-on-machines`) found 22 SDK-side 
 - Capability gates stay until older hosts are known not to exist; they are negotiation, not validation.
 - Retire the generator only when the ergonomic layer is replaced and both SDKs pass the shared conformance scenarios and the real rig with no generated facade.
 
+## Ergonomic layer without `nestlet-codegen` (task 3.1, for review)
+Size of what the generator emits today (generated lines, excluding protobuf output): about 1,600 in the TypeScript facade (`machines_ops.ts` 659, the rest builders, models, plans, capabilities and the reason table) and about 2,300 in Go (`machines_ops_gen.go` 953, 34 operations; builders 193; plans 319; support 329).
+
+- **Chosen direction (maintainer's answer, to be confirmed in review): a minimal generator.** It keeps emitting only what is a pure function of the protos: reply models (field lists, flattening, state gates) and the reason table. Builders, plans, operations (timeouts, retries, streaming, gates) become hand-written code in each SDK on top of a small shared call helper.
+- **Why not hand-write everything:** models and the reason table are long, mechanical and the likeliest to drift from the protos; a drift check (`npm run generate` / `make generate` plus a clean-tree CI step) already guards them.
+- **Why not keep everything generated:** the generator's remaining weight is the plan emitters and the builder rules that this change moved to the host; its annotations (`nestlet.field`, `nestlet.method`, `nestlet.handle`) are the part nobody can read at the call site.
+- **Spike (the acceptance of 3.1):** hand-write the `volumes` operations (create, open, list, remove; the smallest family with a gate, a handle and a typed error) in the TypeScript SDK, delete their generated counterparts, and compare: lines, readability at the call site, and that shared conformance and the unit tests pass unchanged. The result decides whether Go follows the same shape. The spike is not merged as a half state: either the whole TypeScript `volumes` family is hand-written with its generator output removed, or the spike branch is dropped.
+- **Not decided here:** whether the `nestlet.*` options survive after the spike (see open questions); the generator is removed only by task 3.3.
+
 ## Open questions
 
 - Hand-written layer per SDK or a minimal generator for models, builders and the reason table.
