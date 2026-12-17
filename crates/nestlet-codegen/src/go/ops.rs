@@ -742,7 +742,7 @@ fn options_type(name: &str, members: &[Option_]) -> String {
 /// Whether the operations of this file are written by hand (task 3.2 of `retire-nestlet-codegen`):
 /// the machines service's client and handle operations and its fluent builder live in
 /// `sdks/go/src/*.go`. Another service's operations are still generated.
-fn hand_ops(file: &FileDescriptor) -> bool {
+pub(super) fn hand_ops(file: &FileDescriptor) -> bool {
     file.name() == "nestlet/machines/v1/machines.proto"
 }
 

@@ -73,7 +73,8 @@ fn render(pool: &DescriptorPool, files: &[String], params: &Params) -> Result<Ve
             if let Some(builder) = client.builder {
                 outputs.push((format!("{stem}_builder_gen.go"), unit.file(&builder)));
             }
-            ops_written = true;
+            // The machines SDK keeps its helpers in `sdks/go/src/support.go` (task 3.3).
+            ops_written |= !ops::hand_ops(&file);
         }
         if params.plans
             && !hand_plans(&file)
