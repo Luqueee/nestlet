@@ -21,19 +21,13 @@ message HandleOptions {
 message BuilderOptions {
   // Builder entry point, e.g. "machines.builder".
   string name = 1;
-  // Fields of which exactly one is set (the boot source). Setting two fails on the second
-  // ("cannot be combined with <first setter>"), setting none on the first ("or <second setter> is
-  // required").
+  // Fields of which the host wants exactly one (the boot source). The SDK sends what was set and
+  // the host refuses a combination it does not accept.
   repeated string one_of = 2;
-  // When this one of `one_of` is chosen, the fields in `excludes` cannot be set ("is unsupported
-  // for <excludes_label>", "are" for a repeated field).
+  // The `one_of` field that selects the image form of the request (its setter takes an image).
   string excluded_by = 3;
-  // Fields that cannot be set when `excluded_by` is chosen.
-  repeated string excludes = 4;
-  // What the SDK calls the chosen source in the error it raises, for example "image machines".
-  string excludes_label = 5;
-  // A plan field in `excludes` stays allowed for plans of these modes, such as "nat".
-  repeated string allows_mode = 6;
+  reserved 4, 5, 6;
+  reserved "excludes", "excludes_label", "allows_mode";
 }
 
 // A constraint an SDK checks before the call, with the same rule the host applies.

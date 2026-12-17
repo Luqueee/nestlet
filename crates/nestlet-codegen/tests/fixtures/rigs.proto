@@ -80,7 +80,7 @@ message Nat {
 
 message BuildRequest {
   option (nestlet.builder) = {
-    name: "rigs.builder" one_of: "system" one_of: "pic" excluded_by: "pic" excludes: "link" excludes: "slots" excludes_label: "image rigs"
+    name: "rigs.builder" one_of: "system" one_of: "pic" excluded_by: "pic"
   };
   string request_id = 1 [(nestlet.field) = { from: "uuid" internal: "per call" }];
   string label = 2 [(nestlet.field) = { from: "name" validate: { reason: "must be a non-empty string when given" } }];
