@@ -51,7 +51,7 @@ const dnsmasq = spawn(
   { stdio: 'ignore', env: { ...process.env, LD_PRELOAD: env('BRIDGE_FORKS_PRELOAD') } },
 );
 const dnsmasqExited = new Promise((resolve) => dnsmasq.once('exit', resolve));
-const mac = (machine) =>
+const mac = (/** @type {import('../../dist/index.js').Machine} */ machine) =>
   run(machine, 'cat /sys/class/net/$(ls /sys/class/net | grep -E "^(en|eth)" | head -1)/address');
 const dhcp = () => Network.bridge('br0').dhcp();
 
