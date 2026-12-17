@@ -110,7 +110,7 @@ pub fn build(
     let (params, ret, body) = match via.as_str() {
         "bytes_out" => {
             let body = format!(
-                "{prelude}{option_init}if err := absolutePath(\"path\", path); err != nil {{\n\treturn nil, err\n}}\n{}req := &wire.{}{{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\ndata, err := readAll(stream)\nif err != nil {{\n\t{}\n}}\nreturn data, nil\n",
+                "{prelude}{option_init}{}req := &wire.{}{{MachineId: m.id, Path: path, MaxBytes: options.MaxBytes}}\n{call_ctx}stream, err := c.wire.{rpc_name}(callCtx, req)\nif err != nil {{\n\t{}\n}}\ndata, err := readAll(stream)\nif err != nil {{\n\t{}\n}}\nreturn data, nil\n",
                 gate_call("return nil, err", "_"),
                 pb_message(&request),
                 fail("return nil, "),
@@ -137,15 +137,8 @@ pub fn build(
                 "func(chunk []byte) error {{\n\t\treturn send(&wire.{chunk}{{Part: &{}{{Data: chunk}}}})\n\t}}",
                 part_type("data")
             );
-            let (path_arg, header_path) = if local_file {
-                ("remotePath", "remotePath")
-            } else {
-                ("path", "path")
-            };
-            let checks = format!(
-                "{prelude}{option_init}if err := absolutePath({}, {path_arg}); err != nil {{\n\treturn nil, err\n}}\nif err := fileMode(options.Mode); err != nil {{\n\treturn nil, err\n}}\n",
-                quote(if local_file { "remotePath" } else { "path" })
-            );
+            let header_path = if local_file { "remotePath" } else { "path" };
+            let checks = format!("{prelude}{option_init}");
             let (open, size, feed) = if local_file {
                 (
                     "file, size, err := openLocal(\"localPath\", localPath)\nif err != nil {\n\treturn nil, err\n}\ndefer file.Close()\n".to_owned(),

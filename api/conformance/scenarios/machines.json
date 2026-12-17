@@ -431,6 +431,22 @@
         {"call": "destroy", "on": "m"},
         {"call": "images.remove", "args": {"image": {"$var": "m.imageDigest"}}, "expect": {"contentDeleted": true}}
       ]
+    },
+    {
+      "id": "machines.invalid-file-path-and-mode-are-refused-by-host",
+      "title": "A relative or NUL file path and a mode above 0o7777 are sent as given and refused by the host",
+      "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
+      "requires": ["system_disks", "files"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "files.read", "on": "m", "args": {"path": "relative"}, "error": {"reason": "invalid_argument"}},
+        {"call": "files.write", "on": "m", "args": {"path": "relative", "data": "x"}, "error": {"reason": "invalid_argument"}},
+        {"call": "files.write", "on": "m", "args": {"path": "/tmp/x", "data": "x", "options": {"mode": 4096}}, "error": {"reason": "invalid_argument"}},
+        {"call": "destroy", "on": "m"}
+      ]
     }
   ]
 }

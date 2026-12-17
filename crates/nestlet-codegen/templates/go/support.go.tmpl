@@ -150,20 +150,6 @@ func normalized(path string) bool {
 	return true
 }
 
-func absolutePath(field, value string) error {
-	if !strings.HasPrefix(value, "/") || strings.ContainsRune(value, 0) {
-		return &ConfigError{Field: field, Problem: "must be an absolute path without NUL"}
-	}
-	return nil
-}
-
-func fileMode(mode uint32) error {
-	if mode > 0o7777 {
-		return &ConfigError{Field: "mode", Problem: "must be an integer from 0 to 0o7777"}
-	}
-	return nil
-}
-
 // openLocal opens the local file as it is: never a link, and regular.
 func openLocal(field, path string) (*os.File, uint64, error) {
 	if path == "" || strings.ContainsRune(path, 0) {
