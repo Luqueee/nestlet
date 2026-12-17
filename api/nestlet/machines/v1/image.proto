@@ -7,12 +7,11 @@ import "nestlet/options.proto";
 // Publishes the disk of a machine as a local image under a tag.
 message PublishMachineImageRequest {
   // ID of the machine to commit.
-  string machine_id = 1 [(nestlet.field) = {
-    from: "machine"
-    internal: "bound by the machine handle the operation is called on"
-  }];
+  string machine_id = 1 [(nestlet.field) = {internal: "bound by the machine handle the operation is called on"}];
   // Local tag to publish ("name:tag"); required.
-  string tag = 2 [(nestlet.field) = { from: "tag" validate: { required: true } }];
+  string tag = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // An image reference: a tag ("name:tag", or "name" meaning ":latest") or a manifest digest
 // ("sha256:" and 64 lowercase hex digits). `host_id` is empty for a caller-typed string and set
@@ -20,54 +19,46 @@ message PublishMachineImageRequest {
 // whether or not the digest exists here.
 message ImageRef {
   // Identity of the host that issued the image handle; empty for a reference a caller typed.
-  string host_id = 1 [(nestlet.field) = {
-    from: "image.hostId"
-    internal: "set from the Image handle when one is given"
-  }];
+  string host_id = 1 [(nestlet.field) = {internal: "set from the Image handle when one is given"}];
   // The tag or digest, as described on the message.
-  string reference = 2 [(nestlet.field) = { from: "image.reference" validate: { required: true } }];
+  string reference = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // Selects the image InspectImage acts on; an image reference as described on ImageRef.
 message InspectImageRequest {
   // Identity of the host that issued the image handle; empty for a reference a caller typed.
-  string host_id = 1 [(nestlet.field) = {
-    from: "image.hostId"
-    internal: "set from the Image handle when one is given"
-  }];
+  string host_id = 1 [(nestlet.field) = {internal: "set from the Image handle when one is given"}];
   // The tag or digest, as described on ImageRef.
-  string reference = 2 [(nestlet.field) = { from: "image.reference" validate: { required: true } }];
+  string reference = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // Selects the image RemoveImage acts on; an image reference as described on ImageRef.
 message RemoveImageRequest {
   // Identity of the host that issued the image handle; empty for a reference a caller typed.
-  string host_id = 1 [(nestlet.field) = {
-    from: "image.hostId"
-    internal: "set from the Image handle when one is given"
-  }];
+  string host_id = 1 [(nestlet.field) = {internal: "set from the Image handle when one is given"}];
   // The tag or digest, as described on ImageRef.
-  string reference = 2 [(nestlet.field) = { from: "image.reference" validate: { required: true } }];
+  string reference = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // Selects the image SaveImage acts on; an image reference as described on ImageRef.
 message SaveImageRequest {
   // Identity of the host that issued the image handle; empty for a reference a caller typed.
-  string host_id = 1 [(nestlet.field) = {
-    from: "image.hostId"
-    internal: "set from the Image handle when one is given"
-  }];
+  string host_id = 1 [(nestlet.field) = {internal: "set from the Image handle when one is given"}];
   // The tag or digest, as described on ImageRef.
-  string reference = 2 [(nestlet.field) = { from: "image.reference" validate: { required: true } }];
+  string reference = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // One message of an image archive upload: the header first, then data parts in archive order.
 message LoadImageRequest {
   oneof part {
     // Must be the first message of the stream and appear only there.
-    LoadHeader header = 1 [(nestlet.field) = {
-      internal: "stream framing; the SDK builds the messages from its own arguments"
-    }];
+    LoadHeader header = 1 [(nestlet.field) = {internal: "stream framing; the SDK builds the messages from its own arguments"}];
     // Archive bytes; the host concatenates the data parts in order.
-    bytes data = 2 [(nestlet.field) = {
-      internal: "stream framing; the SDK builds the messages from its own arguments"
-    }];
+    bytes data = 2 [(nestlet.field) = {internal: "stream framing; the SDK builds the messages from its own arguments"}];
   }
 }
 // One part of an image archive download, in archive order.
@@ -80,19 +71,29 @@ message SaveImageResponse {
 // First message of an image archive upload.
 message LoadHeader {
   // Optional tag to apply once the image is verified.
-  string tag = 1 [(nestlet.field) = { from: "options.tag" }];
+  string tag = 1;
 }
 // An OCI image in the host's verified local catalog. Host-scoped: only the host that issued it
 // accepts it. It is not a system disk; a machine boots it with `image`.
 message Image {
   reserved 5;
   reserved "created_unix_ms";
-  option (nestlet.handle) = { kind: "image" id_field: "digest" };
-  option (nestlet.model) = { invalid: "image" kind: "image" };
+  option (nestlet.handle) = {
+    kind: "image"
+    id_field: "digest"
+  };
+  option (nestlet.model) = {
+    invalid: "image"
+    kind: "image"
+  };
   // Identity of the host that issued this handle.
-  string host_id = 1 [(nestlet.field) = { validate: { required: true } }];
+  string host_id = 1 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // "sha256:<hex>" of the image manifest.
-  string digest = 2 [(nestlet.field) = { validate: { pattern: "sha256:[0-9a-f]{64}" } }];
+  string digest = 2 [(nestlet.field) = {
+    validate: {pattern: "sha256:[0-9a-f]{64}"}
+  }];
   // Local tags that point at this image; empty for an untagged image.
   repeated string tags = 3;
   // Sum of the manifest's config and layer sizes.
@@ -120,22 +121,28 @@ message ImageLayer {
 }
 // An image with its layers and its config.
 message InspectImageResponse {
-  option (nestlet.model) = { name: "ImageDetail" invalid: "image detail" };
+  option (nestlet.model) = {
+    name: "ImageDetail"
+    invalid: "image detail"
+  };
   // The image this detail describes.
   Image image = 1;
   // The layers of the image, in manifest order.
   repeated ImageLayer layers = 2;
   // The image config as JSON; it is never executed.
-  string config_json = 3 [(nestlet.field) = { public_name: "config" repr: "json" }];
+  string config_json = 3 [(nestlet.field) = {
+    public_name: "config"
+    repr: "json"
+  }];
 }
 // Lists the images in the host's catalog, one page at a time. Pages are in the order of the
 // catalog's digests, so a walk returns every image that exists throughout it exactly once.
 message ListImagesRequest {
   // Most images in the reply: 0 selects the host default of 100 and the host caps it at 1000.
-  int32 page_size = 1 [(nestlet.field) = { internal: "the SDK follows next_page_token itself and asks for the host default size" }];
+  int32 page_size = 1 [(nestlet.field) = {internal: "the SDK follows next_page_token itself and asks for the host default size"}];
   // The `next_page_token` of the previous reply; empty selects the first page. The token is
   // opaque; one the host did not issue for this call is INVALID_ARGUMENT.
-  string page_token = 2 [(nestlet.field) = { internal: "the SDK sets it from the previous reply" }];
+  string page_token = 2 [(nestlet.field) = {internal: "the SDK sets it from the previous reply"}];
 }
 // One page of the images in the host's catalog.
 message ListImagesResponse {
@@ -147,13 +154,20 @@ message ListImagesResponse {
 // Adds a tag to an image of the host's catalog.
 message TagImageRequest {
   // The image to tag.
-  ImageRef image = 1 [(nestlet.field) = { from: "image" validate: { required: true } }];
+  ImageRef image = 1 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // The new local tag ("name:tag"); a tag that exists already moves to this image.
-  string tag = 2 [(nestlet.field) = { from: "tag" validate: { required: true } }];
+  string tag = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // What an image removal deleted.
 message RemoveImageResponse {
-  option (nestlet.model) = { name: "RemoveReport" invalid: "image removal" };
+  option (nestlet.model) = {
+    name: "RemoveReport"
+    invalid: "image removal"
+  };
   // The image that was removed or untagged.
   Image image = 1;
   // False when only a tag was removed.
@@ -163,7 +177,7 @@ message RemoveImageResponse {
 message PruneImagesRequest {}
 // What an image prune deleted.
 message PruneImagesResponse {
-  option (nestlet.model) = { name: "PruneReport" };
+  option (nestlet.model) = {name: "PruneReport"};
   // Digests of the images that were deleted.
   repeated string removed_digests = 1;
   // Bytes the deletion freed on the host.
@@ -173,16 +187,11 @@ message PruneImagesResponse {
 message PullImageRequest {
   // `[registry/]repository[:tag][@sha256:digest]`; the registry must be one the host permits.
   string reference = 1 [(nestlet.field) = {
-    from: "reference"
     validate: {
       required: true
       pattern: "[^\\x00-\\x1f\\x7f]{1,255}"
-      reason: "must be 1-255 characters without control characters"
     }
   }];
   // `linux/<arch>`; the host runs only its own architecture. Absent selects it.
-  string platform = 2 [(nestlet.field) = {
-    from: "options.platform"
-    validate: { reason: "must be a string" }
-  }];
+  string platform = 2;
 }

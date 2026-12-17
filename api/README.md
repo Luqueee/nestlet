@@ -1,6 +1,6 @@
 # API description
 
-`nestlet/*.proto` is the annotation vocabulary, `nestlet/machines/v1/*.proto` and `nestlet/host/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Every import is a path from `api/` (`import "nestlet/machines/v1/machine.proto"`), as protoc is invoked with `-I api`; each file stays under 250 non-blank lines.
+`nestlet/options.proto` is the annotation vocabulary (what the model and reason generators read), `nestlet/machines/v1/*.proto` and `nestlet/host/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Every import is a path from `api/` (`import "nestlet/machines/v1/machine.proto"`), as protoc is invoked with `-I api`; each file stays under 250 non-blank lines.
 
 ## Checks
 
@@ -34,8 +34,6 @@ cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . nestlet/
 A rule is off, or a file exempt from it, only with a comment above the entry saying why. An entry that says `pending task 4.x` waits for that task of `openspec/changes/lint-api-description/tasks.md` (fixes that change the wire or the names); delete it when the task lands. `api-linter` scopes a rule per file, so a new finding of an excepted rule in a listed file is hidden until the entry goes.
 
 Every file lives in the directory of its package (`nestlet/machines/v1`, `nestlet/host/v1`) and imports by its path from `api/` (`import "nestlet/machines/v1/machine.proto";`), so protoc and the SDK scripts use `-I api` only.
-
-`buf format` is not yet applied to the domain files of `nestlet/machines/v1`: it sorts their imports, which changes the descriptor bytes of the generated Go SDK, and it expands the one-line `option (nestlet.method)` literals past the size ceiling.
 
 ## Names
 

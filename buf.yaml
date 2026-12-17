@@ -19,7 +19,6 @@ lint:
     # `nestlet` is the annotation vocabulary (extensions and option messages), not a versioned
     # API.
     PACKAGE_VERSION_SUFFIX:
-      - api/nestlet/method.proto
       - api/nestlet/options.proto
     # The standard methods return the resource itself (AIP-131, 133 and 135) and several custom
     # methods return the resource they act on (AIP-136), so one message is the response of

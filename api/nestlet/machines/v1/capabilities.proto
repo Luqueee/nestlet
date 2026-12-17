@@ -7,7 +7,7 @@ import "nestlet/options.proto";
 message NegotiateCapabilitiesRequest {}
 // What the host reports it can do.
 message NegotiateCapabilitiesResponse {
-  option (nestlet.model) = { name: "HostCapabilities" };
+  option (nestlet.model) = {name: "HostCapabilities"};
   // Machines can be booted from sealed system disks (GetDisk, CreateMachine, SealMachine).
   bool system_disks = 1;
   // Machines can be attached to an approved host bridge; see `bridges`.
@@ -15,7 +15,7 @@ message NegotiateCapabilitiesResponse {
   // Bridges the administrator approved. Empty when bridge networking is off.
   repeated string bridges = 3;
   // The bridge a network without a name selects; empty when none is configured.
-  string default_bridge = 20 [(nestlet.field) = { omit_empty: true }];
+  string default_bridge = 20 [(nestlet.field) = {omit_empty: true}];
   // Explicit user-mode NAT is available.
   bool nat_network = 21;
   // CreateMachineRequest.guest_tcp_port is available: user-mode NAT with host loopback forwards.
@@ -54,9 +54,9 @@ message NegotiateCapabilitiesResponse {
   // Networks a build may ask for, besides none.
   repeated string build_networks = 17;
   // Largest build context BuildImage accepts, in bytes. Zero when builds are unavailable.
-  uint64 max_context_bytes = 18 [(nestlet.field) = { repr: "number" }];
+  uint64 max_context_bytes = 18 [(nestlet.field) = {repr: "number"}];
   // DownloadMachineFile and UploadMachineFile are available.
   bool files = 14;
   // Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable.
-  uint64 max_file_bytes = 15 [(nestlet.field) = { repr: "number" }];
+  uint64 max_file_bytes = 15 [(nestlet.field) = {repr: "number"}];
 }

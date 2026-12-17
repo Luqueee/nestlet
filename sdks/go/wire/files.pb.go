@@ -332,19 +332,19 @@ var File_nestlet_machines_v1_files_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_files_proto_rawDesc = "" +
 	"\n" +
-	"\x1fnestlet/machines/v1/files.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xe1\x01\n" +
+	"\x1fnestlet/machines/v1/files.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\xb4\x01\n" +
 	"\x1aDownloadMachineFileRequest\x12[\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\x12\x1c\n" +
-	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12H\n" +
-	"\tmax_bytes\x18\x03 \x01(\x04B+\xa2\xb5\x18'\x12\fhost default\x1a\x05bytesR\x10options.maxBytesR\bmaxBytes\"1\n" +
+	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12\x1b\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\"1\n" +
 	"\x1bDownloadMachineFileResponse\x12\x12\n" +
-	"\x04data\x18\x01 \x01(\fR\x04data\"\xba\x01\n" +
+	"\x04data\x18\x01 \x01(\fR\x04data\"\xa0\x01\n" +
 	"\x0fWriteFileHeader\x12[\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\x12\x1c\n" +
-	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12,\n" +
-	"\x04mode\x18\x03 \x01(\rB\x18\xa2\xb5\x18\x14\x12\x040644R\foptions.modeR\x04mode\"\x8d\x02\n" +
+	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\rR\x04mode\"\x8d\x02\n" +
 	"\x18UploadMachineFileRequest\x12\x88\x01\n" +
 	"\x06header\x18\x01 \x01(\v2$.nestlet.machines.v1.WriteFileHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12^\n" +
 	"\x04data\x18\x02 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +

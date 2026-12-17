@@ -23,10 +23,10 @@
     - core::0191::java-outer-classname
     - core::0191::java-multiple-files
 
-# api/nestlet/method.proto and options.proto define the annotation vocabulary (extensions and
-# their option messages), not a resource API: they are in package `nestlet` with no version,
-# hold no resources, and their members are named for what they configure (`excluded_by`,
-# `from`, `base_ms`, `uint64` bounds), not for AIP naming and typing rules.
+# api/nestlet/options.proto defines the annotation vocabulary (extensions and their option
+# messages), not a resource API: it is in package `nestlet` with no version, holds no resources,
+# and its members are named for what they configure (`state_field`, `omit_empty`), not for AIP
+# naming and typing rules.
 - included_paths:
     - nestlet/*.proto
   disabled_rules:

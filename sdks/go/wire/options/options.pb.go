@@ -5,8 +5,8 @@
 // source: nestlet/options.proto
 
 // The annotation vocabulary of the Nestlet API description. SDK generators read these options
-// to emit handles, builders, validation and capability gates; behavior never lives in a
-// language-specific hand-written copy of what these options say.
+// to emit the reply models, their wire converters and the reason tables; the operations, builders
+// and plans of an SDK are hand-written.
 
 package options
 
@@ -90,107 +90,22 @@ func (x *HandleOptions) GetNameField() string {
 	return ""
 }
 
-// How a request message is exposed as a fluent builder.
-type BuilderOptions struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Builder entry point, e.g. "machines.builder".
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Fields of which the host wants exactly one (the boot source). The SDK sends what was set and
-	// the host refuses a combination it does not accept.
-	OneOf []string `protobuf:"bytes,2,rep,name=one_of,json=oneOf,proto3" json:"one_of,omitempty"`
-	// The `one_of` field that selects the image form of the request (its setter takes an image).
-	ExcludedBy    string `protobuf:"bytes,3,opt,name=excluded_by,json=excludedBy,proto3" json:"excluded_by,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *BuilderOptions) Reset() {
-	*x = BuilderOptions{}
-	mi := &file_nestlet_options_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *BuilderOptions) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*BuilderOptions) ProtoMessage() {}
-
-func (x *BuilderOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use BuilderOptions.ProtoReflect.Descriptor instead.
-func (*BuilderOptions) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *BuilderOptions) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *BuilderOptions) GetOneOf() []string {
-	if x != nil {
-		return x.OneOf
-	}
-	return nil
-}
-
-func (x *BuilderOptions) GetExcludedBy() string {
-	if x != nil {
-		return x.ExcludedBy
-	}
-	return ""
-}
-
 // A constraint an SDK checks before the call, with the same rule the host applies.
 type ValidateOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Smallest value the field may have.
-	Min *uint64 `protobuf:"varint,1,opt,name=min,proto3,oneof" json:"min,omitempty"`
-	// Largest value the field may have.
-	Max *uint64 `protobuf:"varint,2,opt,name=max,proto3,oneof" json:"max,omitempty"`
-	// A regular expression the whole string matches.
-	Pattern string `protobuf:"bytes,3,opt,name=pattern,proto3" json:"pattern,omitempty"`
 	// The field is required unless the message states otherwise.
 	Required bool `protobuf:"varint,4,opt,name=required,proto3" json:"required,omitempty"`
+	// A regular expression the whole string matches.
+	Pattern string `protobuf:"bytes,3,opt,name=pattern,proto3" json:"pattern,omitempty"`
 	// The string must be one of these; an SDK model types the field as their union.
-	Values []string `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty"`
-	// What an SDK says when the value breaks the rule, after the field name ("must be ...").
-	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
-	// The string has a known shape: "ipv4" (a dotted quad) or "ipv4_cidr_host" (an IPv4 address
-	// with a prefix of 1 to 30, naming a host address of its subnet; the SDK reads the address and
-	// the size of the subnet from it for the rules below). The wording of the errors is the SDK's.
-	Format string `protobuf:"bytes,7,opt,name=format,proto3" json:"format,omitempty"`
-	// With `ipv4`: the address must be inside the subnet of the `ipv4_cidr_host` field of this name.
-	SameSubnetAs string `protobuf:"bytes,8,opt,name=same_subnet_as,json=sameSubnetAs,proto3" json:"same_subnet_as,omitempty"`
-	// With `ipv4`: the address must not be the one of the `ipv4_cidr_host` field of this name.
-	DiffersFrom string `protobuf:"bytes,9,opt,name=differs_from,json=differsFrom,proto3" json:"differs_from,omitempty"`
-	// With `repeated`: no two entries are equal.
-	Distinct bool `protobuf:"varint,10,opt,name=distinct,proto3" json:"distinct,omitempty"`
-	// With `repeated` messages: the string field of this name never makes two entries equal or
-	// nested ("/a" and "/a/b") as paths. A path is absolute, normalized and not "/" (`format`:
-	// "abs_path": `/`-separated names without empty, `.` or `..` parts, within `max`).
-	DisjointBy    string `protobuf:"bytes,11,opt,name=disjoint_by,json=disjointBy,proto3" json:"disjoint_by,omitempty"`
+	Values        []string `protobuf:"bytes,5,rep,name=values,proto3" json:"values,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ValidateOptions) Reset() {
 	*x = ValidateOptions{}
-	mi := &file_nestlet_options_proto_msgTypes[2]
+	mi := &file_nestlet_options_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -202,7 +117,7 @@ func (x *ValidateOptions) String() string {
 func (*ValidateOptions) ProtoMessage() {}
 
 func (x *ValidateOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[2]
+	mi := &file_nestlet_options_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -215,28 +130,7 @@ func (x *ValidateOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValidateOptions.ProtoReflect.Descriptor instead.
 func (*ValidateOptions) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{2}
-}
-
-func (x *ValidateOptions) GetMin() uint64 {
-	if x != nil && x.Min != nil {
-		return *x.Min
-	}
-	return 0
-}
-
-func (x *ValidateOptions) GetMax() uint64 {
-	if x != nil && x.Max != nil {
-		return *x.Max
-	}
-	return 0
-}
-
-func (x *ValidateOptions) GetPattern() string {
-	if x != nil {
-		return x.Pattern
-	}
-	return ""
+	return file_nestlet_options_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ValidateOptions) GetRequired() bool {
@@ -246,6 +140,13 @@ func (x *ValidateOptions) GetRequired() bool {
 	return false
 }
 
+func (x *ValidateOptions) GetPattern() string {
+	if x != nil {
+		return x.Pattern
+	}
+	return ""
+}
+
 func (x *ValidateOptions) GetValues() []string {
 	if x != nil {
 		return x.Values
@@ -253,218 +154,9 @@ func (x *ValidateOptions) GetValues() []string {
 	return nil
 }
 
-func (x *ValidateOptions) GetReason() string {
-	if x != nil {
-		return x.Reason
-	}
-	return ""
-}
-
-func (x *ValidateOptions) GetFormat() string {
-	if x != nil {
-		return x.Format
-	}
-	return ""
-}
-
-func (x *ValidateOptions) GetSameSubnetAs() string {
-	if x != nil {
-		return x.SameSubnetAs
-	}
-	return ""
-}
-
-func (x *ValidateOptions) GetDiffersFrom() string {
-	if x != nil {
-		return x.DiffersFrom
-	}
-	return ""
-}
-
-func (x *ValidateOptions) GetDistinct() bool {
-	if x != nil {
-		return x.Distinct
-	}
-	return false
-}
-
-func (x *ValidateOptions) GetDisjointBy() string {
-	if x != nil {
-		return x.DisjointBy
-	}
-	return ""
-}
-
-// How a message that attaches a resource (a network) is exposed as plan constructors: a plan is
-// plain data the caller builds with `<factory>.<method>(...)` and hands to a builder, checked
-// when it is made and again when it is used. A `oneof` of the message gives one constructor
-// per member (`<factory>.<method>(arg).<plan_method>(options)`), and its other scalar field
-// (at most one) is the optional argument of `<method>`.
-type PlanOptions struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// The SDK object that holds the constructors, such as `Network`.
-	Factory string `protobuf:"bytes,1,opt,name=factory,proto3" json:"factory,omitempty"`
-	// Name of the constructor, such as `bridge`.
-	Method string `protobuf:"bytes,2,opt,name=method,proto3" json:"method,omitempty"`
-	// The mode of the plan when the message has no `oneof`, such as `nat`.
-	Mode string `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
-	// The field an SDK names in the error of an invalid plan.
-	ErrorField string `protobuf:"bytes,4,opt,name=error_field,json=errorField,proto3" json:"error_field,omitempty"`
-	// Names of the plan union and of what a builder accepts for it: the plans, or a shorthand.
-	PlanType string `protobuf:"bytes,5,opt,name=plan_type,json=planType,proto3" json:"plan_type,omitempty"`
-	// Name of what a builder accepts for the plan: a plan or its shorthand.
-	InputType string `protobuf:"bytes,6,opt,name=input_type,json=inputType,proto3" json:"input_type,omitempty"`
-	// A string a builder accepts instead of a plan: `<method>()` then the member of this name.
-	Shorthand     string `protobuf:"bytes,7,opt,name=shorthand,proto3" json:"shorthand,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PlanOptions) Reset() {
-	*x = PlanOptions{}
-	mi := &file_nestlet_options_proto_msgTypes[3]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PlanOptions) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PlanOptions) ProtoMessage() {}
-
-func (x *PlanOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[3]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PlanOptions.ProtoReflect.Descriptor instead.
-func (*PlanOptions) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{3}
-}
-
-func (x *PlanOptions) GetFactory() string {
-	if x != nil {
-		return x.Factory
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetMethod() string {
-	if x != nil {
-		return x.Method
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetMode() string {
-	if x != nil {
-		return x.Mode
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetErrorField() string {
-	if x != nil {
-		return x.ErrorField
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetPlanType() string {
-	if x != nil {
-		return x.PlanType
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetInputType() string {
-	if x != nil {
-		return x.InputType
-	}
-	return ""
-}
-
-func (x *PlanOptions) GetShorthand() string {
-	if x != nil {
-		return x.Shorthand
-	}
-	return ""
-}
-
-// See `FieldOptions.alt`.
-type Alt struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name of the other member or setter that takes the value.
-	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Conversion applied to the value; "mebibytes" rounds a byte size up to whole MiB.
-	Kind          string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Alt) Reset() {
-	*x = Alt{}
-	mi := &file_nestlet_options_proto_msgTypes[4]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Alt) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Alt) ProtoMessage() {}
-
-func (x *Alt) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[4]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Alt.ProtoReflect.Descriptor instead.
-func (*Alt) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{4}
-}
-
-func (x *Alt) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *Alt) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
-}
-
 // Presentation of one field in an SDK.
 type FieldOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Method name on the builder; defaults to the field name in the language's casing.
-	Setter string `protobuf:"bytes,1,opt,name=setter,proto3" json:"setter,omitempty"`
-	// Default applied by the host when unset, documented for readers; the SDK sends nothing.
-	DefaultValue string `protobuf:"bytes,2,opt,name=default_value,json=defaultValue,proto3" json:"default_value,omitempty"`
-	// Unit of a numeric field: "MiB", "ms", "bytes".
-	Unit string `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"`
-	// Capability required when the field is set.
-	Requires string `protobuf:"bytes,4,opt,name=requires,proto3" json:"requires,omitempty"`
 	// Constraint shared by host and SDKs.
 	Validate *ValidateOptions `protobuf:"bytes,5,opt,name=validate,proto3" json:"validate,omitempty"`
 	// The field is deliberately not exposed to SDK users, with the reason.
@@ -479,33 +171,14 @@ type FieldOptions struct {
 	//	"map":       a repeated message whose first two fields are key and value, as a dictionary.
 	Repr string `protobuf:"bytes,8,opt,name=repr,proto3" json:"repr,omitempty"`
 	// A model reports an empty or zero value as absent instead of as that value.
-	OmitEmpty bool `protobuf:"varint,9,opt,name=omit_empty,json=omitEmpty,proto3" json:"omit_empty,omitempty"`
-	// Where an SDK method takes the value of a request field from: an argument (`name`), a part of
-	// a handle argument (`volume.name`, `volume.id`) or `uuid` for a fresh request identity.
-	From string `protobuf:"bytes,10,opt,name=from,proto3" json:"from,omitempty"`
-	// Capability of `NegotiateResponse`, a list of registries, that must name the registry of the
-	// value (an image reference, `[registry/]repository[:tag]`; `docker.io` without one).
-	PermittedBy string `protobuf:"bytes,11,opt,name=permitted_by,json=permittedBy,proto3" json:"permitted_by,omitempty"`
-	// A `oneof` member of a plan message (`PlanOptions`): the name of the constructor it selects,
-	// which is also the `mode` of the plans it makes.
-	PlanMethod string `protobuf:"bytes,12,opt,name=plan_method,json=planMethod,proto3" json:"plan_method,omitempty"`
-	// A second way to give the same value: an SDK takes it as another member or setter `name`,
-	// converted by `kind` ("mebibytes": a byte size rounded up to whole MiB). Giving both fails.
-	Alt *Alt `protobuf:"bytes,13,opt,name=alt,proto3" json:"alt,omitempty"`
-	// What a builder setter of the field takes, converted before it is kept: "system_disk" (a
-	// `SystemDisk` or its id), "image" (an `Image`, or a tag or digest string), "u32" (an integer
-	// within `validate.min` and `validate.max`), "plan" (a network plan), "mount" (a volume and a
-	// guest path; the message's own fields name their parts with `from`).
-	Accepts string `protobuf:"bytes,14,opt,name=accepts,proto3" json:"accepts,omitempty"`
-	// What an SDK sends when the caller sets nothing, where the host's default is not wanted.
-	SdkDefault    string `protobuf:"bytes,15,opt,name=sdk_default,json=sdkDefault,proto3" json:"sdk_default,omitempty"`
+	OmitEmpty     bool `protobuf:"varint,9,opt,name=omit_empty,json=omitEmpty,proto3" json:"omit_empty,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *FieldOptions) Reset() {
 	*x = FieldOptions{}
-	mi := &file_nestlet_options_proto_msgTypes[5]
+	mi := &file_nestlet_options_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -517,7 +190,7 @@ func (x *FieldOptions) String() string {
 func (*FieldOptions) ProtoMessage() {}
 
 func (x *FieldOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[5]
+	mi := &file_nestlet_options_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -530,35 +203,7 @@ func (x *FieldOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FieldOptions.ProtoReflect.Descriptor instead.
 func (*FieldOptions) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{5}
-}
-
-func (x *FieldOptions) GetSetter() string {
-	if x != nil {
-		return x.Setter
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetDefaultValue() string {
-	if x != nil {
-		return x.DefaultValue
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetUnit() string {
-	if x != nil {
-		return x.Unit
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetRequires() string {
-	if x != nil {
-		return x.Requires
-	}
-	return ""
+	return file_nestlet_options_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *FieldOptions) GetValidate() *ValidateOptions {
@@ -596,48 +241,6 @@ func (x *FieldOptions) GetOmitEmpty() bool {
 	return false
 }
 
-func (x *FieldOptions) GetFrom() string {
-	if x != nil {
-		return x.From
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetPermittedBy() string {
-	if x != nil {
-		return x.PermittedBy
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetPlanMethod() string {
-	if x != nil {
-		return x.PlanMethod
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetAlt() *Alt {
-	if x != nil {
-		return x.Alt
-	}
-	return nil
-}
-
-func (x *FieldOptions) GetAccepts() string {
-	if x != nil {
-		return x.Accepts
-	}
-	return ""
-}
-
-func (x *FieldOptions) GetSdkDefault() string {
-	if x != nil {
-		return x.SdkDefault
-	}
-	return ""
-}
-
 // How a reply message is exposed as a read-only value of the SDK.
 type ModelOptions struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -663,7 +266,7 @@ type ModelOptions struct {
 
 func (x *ModelOptions) Reset() {
 	*x = ModelOptions{}
-	mi := &file_nestlet_options_proto_msgTypes[6]
+	mi := &file_nestlet_options_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -675,7 +278,7 @@ func (x *ModelOptions) String() string {
 func (*ModelOptions) ProtoMessage() {}
 
 func (x *ModelOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[6]
+	mi := &file_nestlet_options_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -688,7 +291,7 @@ func (x *ModelOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelOptions.ProtoReflect.Descriptor instead.
 func (*ModelOptions) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{6}
+	return file_nestlet_options_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ModelOptions) GetName() string {
@@ -756,7 +359,7 @@ type StateGate struct {
 
 func (x *StateGate) Reset() {
 	*x = StateGate{}
-	mi := &file_nestlet_options_proto_msgTypes[7]
+	mi := &file_nestlet_options_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -768,7 +371,7 @@ func (x *StateGate) String() string {
 func (*StateGate) ProtoMessage() {}
 
 func (x *StateGate) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_options_proto_msgTypes[7]
+	mi := &file_nestlet_options_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -781,7 +384,7 @@ func (x *StateGate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StateGate.ProtoReflect.Descriptor instead.
 func (*StateGate) Descriptor() ([]byte, []int) {
-	return file_nestlet_options_proto_rawDescGZIP(), []int{7}
+	return file_nestlet_options_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *StateGate) GetStateField() string {
@@ -830,26 +433,10 @@ var file_nestlet_options_proto_extTypes = []protoimpl.ExtensionInfo{
 	},
 	{
 		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
-		ExtensionType: (*BuilderOptions)(nil),
-		Field:         50002,
-		Name:          "nestlet.builder",
-		Tag:           "bytes,50002,opt,name=builder",
-		Filename:      "nestlet/options.proto",
-	},
-	{
-		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
 		ExtensionType: (*ModelOptions)(nil),
 		Field:         50005,
 		Name:          "nestlet.model",
 		Tag:           "bytes,50005,opt,name=model",
-		Filename:      "nestlet/options.proto",
-	},
-	{
-		ExtendedType:  (*descriptorpb.MessageOptions)(nil),
-		ExtensionType: (*PlanOptions)(nil),
-		Field:         50007,
-		Name:          "nestlet.plan",
-		Tag:           "bytes,50007,opt,name=plan",
 		Filename:      "nestlet/options.proto",
 	},
 	{
@@ -882,30 +469,26 @@ var file_nestlet_options_proto_extTypes = []protoimpl.ExtensionInfo{
 var (
 	// optional nestlet.HandleOptions handle = 50001;
 	E_Handle = &file_nestlet_options_proto_extTypes[0]
-	// optional nestlet.BuilderOptions builder = 50002;
-	E_Builder = &file_nestlet_options_proto_extTypes[1]
 	// optional nestlet.ModelOptions model = 50005;
-	E_Model = &file_nestlet_options_proto_extTypes[2]
-	// optional nestlet.PlanOptions plan = 50007;
-	E_Plan = &file_nestlet_options_proto_extTypes[3]
+	E_Model = &file_nestlet_options_proto_extTypes[1]
 )
 
 // Extension fields to descriptorpb.EnumOptions.
 var (
 	// optional nestlet.ModelOptions enum_model = 50006;
-	E_EnumModel = &file_nestlet_options_proto_extTypes[4]
+	E_EnumModel = &file_nestlet_options_proto_extTypes[2]
 )
 
 // Extension fields to descriptorpb.FieldOptions.
 var (
 	// optional nestlet.FieldOptions field = 50004;
-	E_Field = &file_nestlet_options_proto_extTypes[5]
+	E_Field = &file_nestlet_options_proto_extTypes[3]
 )
 
 // Extension fields to descriptorpb.EnumValueOptions.
 var (
 	// optional string error_kind = 50008;
-	E_ErrorKind = &file_nestlet_options_proto_extTypes[6]
+	E_ErrorKind = &file_nestlet_options_proto_extTypes[4]
 )
 
 var File_nestlet_options_proto protoreflect.FileDescriptor
@@ -917,62 +500,20 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x19\n" +
 	"\bid_field\x18\x02 \x01(\tR\aidField\x12\x1d\n" +
 	"\n" +
-	"name_field\x18\x03 \x01(\tR\tnameField\"\x95\x01\n" +
-	"\x0eBuilderOptions\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x15\n" +
-	"\x06one_of\x18\x02 \x03(\tR\x05oneOf\x12\x1f\n" +
-	"\vexcluded_by\x18\x03 \x01(\tR\n" +
-	"excludedByJ\x04\b\x04\x10\x05J\x04\b\x05\x10\x06J\x04\b\x06\x10\aR\bexcludesR\x0eexcludes_labelR\vallows_mode\"\xd3\x02\n" +
-	"\x0fValidateOptions\x12\x15\n" +
-	"\x03min\x18\x01 \x01(\x04H\x00R\x03min\x88\x01\x01\x12\x15\n" +
-	"\x03max\x18\x02 \x01(\x04H\x01R\x03max\x88\x01\x01\x12\x18\n" +
-	"\apattern\x18\x03 \x01(\tR\apattern\x12\x1a\n" +
-	"\brequired\x18\x04 \x01(\bR\brequired\x12\x16\n" +
-	"\x06values\x18\x05 \x03(\tR\x06values\x12\x16\n" +
-	"\x06reason\x18\x06 \x01(\tR\x06reason\x12\x16\n" +
-	"\x06format\x18\a \x01(\tR\x06format\x12$\n" +
-	"\x0esame_subnet_as\x18\b \x01(\tR\fsameSubnetAs\x12!\n" +
-	"\fdiffers_from\x18\t \x01(\tR\vdiffersFrom\x12\x1a\n" +
-	"\bdistinct\x18\n" +
-	" \x01(\bR\bdistinct\x12\x1f\n" +
-	"\vdisjoint_by\x18\v \x01(\tR\n" +
-	"disjointByB\x06\n" +
-	"\x04_minB\x06\n" +
-	"\x04_max\"\xce\x01\n" +
-	"\vPlanOptions\x12\x18\n" +
-	"\afactory\x18\x01 \x01(\tR\afactory\x12\x16\n" +
-	"\x06method\x18\x02 \x01(\tR\x06method\x12\x12\n" +
-	"\x04mode\x18\x03 \x01(\tR\x04mode\x12\x1f\n" +
-	"\verror_field\x18\x04 \x01(\tR\n" +
-	"errorField\x12\x1b\n" +
-	"\tplan_type\x18\x05 \x01(\tR\bplanType\x12\x1d\n" +
-	"\n" +
-	"input_type\x18\x06 \x01(\tR\tinputType\x12\x1c\n" +
-	"\tshorthand\x18\a \x01(\tR\tshorthand\"-\n" +
-	"\x03Alt\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
-	"\x04kind\x18\x02 \x01(\tR\x04kind\"\xda\x03\n" +
-	"\fFieldOptions\x12\x16\n" +
-	"\x06setter\x18\x01 \x01(\tR\x06setter\x12#\n" +
-	"\rdefault_value\x18\x02 \x01(\tR\fdefaultValue\x12\x12\n" +
-	"\x04unit\x18\x03 \x01(\tR\x04unit\x12\x1a\n" +
-	"\brequires\x18\x04 \x01(\tR\brequires\x124\n" +
+	"name_field\x18\x03 \x01(\tR\tnameField\"\xc0\x01\n" +
+	"\x0fValidateOptions\x12\x1a\n" +
+	"\brequired\x18\x04 \x01(\bR\brequired\x12\x18\n" +
+	"\apattern\x18\x03 \x01(\tR\apattern\x12\x16\n" +
+	"\x06values\x18\x05 \x03(\tR\x06valuesJ\x04\b\x01\x10\x02J\x04\b\x02\x10\x03J\x04\b\x06\x10\fR\x03minR\x03maxR\x06reasonR\x06formatR\x0esame_subnet_asR\fdiffers_fromR\bdistinctR\vdisjoint_by\"\xa3\x02\n" +
+	"\fFieldOptions\x124\n" +
 	"\bvalidate\x18\x05 \x01(\v2\x18.nestlet.ValidateOptionsR\bvalidate\x12\x1a\n" +
 	"\binternal\x18\x06 \x01(\tR\binternal\x12\x1f\n" +
 	"\vpublic_name\x18\a \x01(\tR\n" +
 	"publicName\x12\x12\n" +
 	"\x04repr\x18\b \x01(\tR\x04repr\x12\x1d\n" +
 	"\n" +
-	"omit_empty\x18\t \x01(\bR\tomitEmpty\x12\x12\n" +
-	"\x04from\x18\n" +
-	" \x01(\tR\x04from\x12!\n" +
-	"\fpermitted_by\x18\v \x01(\tR\vpermittedBy\x12\x1f\n" +
-	"\vplan_method\x18\f \x01(\tR\n" +
-	"planMethod\x12\x1e\n" +
-	"\x03alt\x18\r \x01(\v2\f.nestlet.AltR\x03alt\x12\x18\n" +
-	"\aaccepts\x18\x0e \x01(\tR\aaccepts\x12\x1f\n" +
-	"\vsdk_default\x18\x0f \x01(\tR\n" +
-	"sdkDefaultJ\x04\b\x10\x10\x11\"\xaa\x01\n" +
+	"omit_empty\x18\t \x01(\bR\tomitEmptyJ\x04\b\x01\x10\x05J\x04\b\n" +
+	"\x10\x11R\x06setterR\rdefault_valueR\x04unitR\brequiresR\x04fromR\fpermitted_byR\vplan_methodR\x03altR\aacceptsR\vsdk_default\"\xaa\x01\n" +
 	"\fModelOptions\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\ainvalid\x18\x02 \x01(\tR\ainvalid\x12\x12\n" +
@@ -987,10 +528,8 @@ const file_nestlet_options_proto_rawDesc = "" +
 	"\brequires\x18\x03 \x01(\tR\brequires\x12\x1c\n" +
 	"\totherwise\x18\x04 \x01(\tR\totherwise\x12\x16\n" +
 	"\x06fields\x18\x05 \x03(\tR\x06fields:Q\n" +
-	"\x06handle\x12\x1f.google.protobuf.MessageOptions\x18ц\x03 \x01(\v2\x16.nestlet.HandleOptionsR\x06handle:T\n" +
-	"\abuilder\x12\x1f.google.protobuf.MessageOptions\x18҆\x03 \x01(\v2\x17.nestlet.BuilderOptionsR\abuilder:N\n" +
-	"\x05model\x12\x1f.google.protobuf.MessageOptions\x18Ն\x03 \x01(\v2\x15.nestlet.ModelOptionsR\x05model:K\n" +
-	"\x04plan\x12\x1f.google.protobuf.MessageOptions\x18׆\x03 \x01(\v2\x14.nestlet.PlanOptionsR\x04plan:T\n" +
+	"\x06handle\x12\x1f.google.protobuf.MessageOptions\x18ц\x03 \x01(\v2\x16.nestlet.HandleOptionsR\x06handle:N\n" +
+	"\x05model\x12\x1f.google.protobuf.MessageOptions\x18Ն\x03 \x01(\v2\x15.nestlet.ModelOptionsR\x05model:T\n" +
 	"\n" +
 	"enum_model\x12\x1c.google.protobuf.EnumOptions\x18ֆ\x03 \x01(\v2\x15.nestlet.ModelOptionsR\tenumModel:L\n" +
 	"\x05field\x12\x1d.google.protobuf.FieldOptions\x18Ԇ\x03 \x01(\v2\x15.nestlet.FieldOptionsR\x05field:B\n" +
@@ -1010,43 +549,35 @@ func file_nestlet_options_proto_rawDescGZIP() []byte {
 	return file_nestlet_options_proto_rawDescData
 }
 
-var file_nestlet_options_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+var file_nestlet_options_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_nestlet_options_proto_goTypes = []any{
 	(*HandleOptions)(nil),                 // 0: nestlet.HandleOptions
-	(*BuilderOptions)(nil),                // 1: nestlet.BuilderOptions
-	(*ValidateOptions)(nil),               // 2: nestlet.ValidateOptions
-	(*PlanOptions)(nil),                   // 3: nestlet.PlanOptions
-	(*Alt)(nil),                           // 4: nestlet.Alt
-	(*FieldOptions)(nil),                  // 5: nestlet.FieldOptions
-	(*ModelOptions)(nil),                  // 6: nestlet.ModelOptions
-	(*StateGate)(nil),                     // 7: nestlet.StateGate
-	(*descriptorpb.MessageOptions)(nil),   // 8: google.protobuf.MessageOptions
-	(*descriptorpb.EnumOptions)(nil),      // 9: google.protobuf.EnumOptions
-	(*descriptorpb.FieldOptions)(nil),     // 10: google.protobuf.FieldOptions
-	(*descriptorpb.EnumValueOptions)(nil), // 11: google.protobuf.EnumValueOptions
+	(*ValidateOptions)(nil),               // 1: nestlet.ValidateOptions
+	(*FieldOptions)(nil),                  // 2: nestlet.FieldOptions
+	(*ModelOptions)(nil),                  // 3: nestlet.ModelOptions
+	(*StateGate)(nil),                     // 4: nestlet.StateGate
+	(*descriptorpb.MessageOptions)(nil),   // 5: google.protobuf.MessageOptions
+	(*descriptorpb.EnumOptions)(nil),      // 6: google.protobuf.EnumOptions
+	(*descriptorpb.FieldOptions)(nil),     // 7: google.protobuf.FieldOptions
+	(*descriptorpb.EnumValueOptions)(nil), // 8: google.protobuf.EnumValueOptions
 }
 var file_nestlet_options_proto_depIdxs = []int32{
-	2,  // 0: nestlet.FieldOptions.validate:type_name -> nestlet.ValidateOptions
-	4,  // 1: nestlet.FieldOptions.alt:type_name -> nestlet.Alt
-	7,  // 2: nestlet.ModelOptions.gate:type_name -> nestlet.StateGate
-	8,  // 3: nestlet.handle:extendee -> google.protobuf.MessageOptions
-	8,  // 4: nestlet.builder:extendee -> google.protobuf.MessageOptions
-	8,  // 5: nestlet.model:extendee -> google.protobuf.MessageOptions
-	8,  // 6: nestlet.plan:extendee -> google.protobuf.MessageOptions
-	9,  // 7: nestlet.enum_model:extendee -> google.protobuf.EnumOptions
-	10, // 8: nestlet.field:extendee -> google.protobuf.FieldOptions
-	11, // 9: nestlet.error_kind:extendee -> google.protobuf.EnumValueOptions
-	0,  // 10: nestlet.handle:type_name -> nestlet.HandleOptions
-	1,  // 11: nestlet.builder:type_name -> nestlet.BuilderOptions
-	6,  // 12: nestlet.model:type_name -> nestlet.ModelOptions
-	3,  // 13: nestlet.plan:type_name -> nestlet.PlanOptions
-	6,  // 14: nestlet.enum_model:type_name -> nestlet.ModelOptions
-	5,  // 15: nestlet.field:type_name -> nestlet.FieldOptions
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	10, // [10:16] is the sub-list for extension type_name
-	3,  // [3:10] is the sub-list for extension extendee
-	0,  // [0:3] is the sub-list for field type_name
+	1,  // 0: nestlet.FieldOptions.validate:type_name -> nestlet.ValidateOptions
+	4,  // 1: nestlet.ModelOptions.gate:type_name -> nestlet.StateGate
+	5,  // 2: nestlet.handle:extendee -> google.protobuf.MessageOptions
+	5,  // 3: nestlet.model:extendee -> google.protobuf.MessageOptions
+	6,  // 4: nestlet.enum_model:extendee -> google.protobuf.EnumOptions
+	7,  // 5: nestlet.field:extendee -> google.protobuf.FieldOptions
+	8,  // 6: nestlet.error_kind:extendee -> google.protobuf.EnumValueOptions
+	0,  // 7: nestlet.handle:type_name -> nestlet.HandleOptions
+	3,  // 8: nestlet.model:type_name -> nestlet.ModelOptions
+	3,  // 9: nestlet.enum_model:type_name -> nestlet.ModelOptions
+	2,  // 10: nestlet.field:type_name -> nestlet.FieldOptions
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	7,  // [7:11] is the sub-list for extension type_name
+	2,  // [2:7] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_nestlet_options_proto_init() }
@@ -1054,15 +585,14 @@ func file_nestlet_options_proto_init() {
 	if File_nestlet_options_proto != nil {
 		return
 	}
-	file_nestlet_options_proto_msgTypes[2].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_options_proto_rawDesc), len(file_nestlet_options_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   8,
-			NumExtensions: 7,
+			NumMessages:   5,
+			NumExtensions: 5,
 			NumServices:   0,
 		},
 		GoTypes:           file_nestlet_options_proto_goTypes,

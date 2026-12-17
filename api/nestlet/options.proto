@@ -1,8 +1,8 @@
 syntax = "proto3";
 
 // The annotation vocabulary of the Nestlet API description. SDK generators read these options
-// to emit handles, builders, validation and capability gates; behavior never lives in a
-// language-specific hand-written copy of what these options say.
+// to emit the reply models, their wire converters and the reason tables; the operations, builders
+// and plans of an SDK are hand-written.
 package nestlet;
 
 import "google/protobuf/descriptor.proto";
@@ -17,89 +17,20 @@ message HandleOptions {
   string name_field = 3;
 }
 
-// How a request message is exposed as a fluent builder.
-message BuilderOptions {
-  // Builder entry point, e.g. "machines.builder".
-  string name = 1;
-  // Fields of which the host wants exactly one (the boot source). The SDK sends what was set and
-  // the host refuses a combination it does not accept.
-  repeated string one_of = 2;
-  // The `one_of` field that selects the image form of the request (its setter takes an image).
-  string excluded_by = 3;
-  reserved 4, 5, 6;
-  reserved "excludes", "excludes_label", "allows_mode";
-}
-
 // A constraint an SDK checks before the call, with the same rule the host applies.
 message ValidateOptions {
-  // Smallest value the field may have.
-  optional uint64 min = 1;
-  // Largest value the field may have.
-  optional uint64 max = 2;
-  // A regular expression the whole string matches.
-  string pattern = 3;
   // The field is required unless the message states otherwise.
   bool required = 4;
+  // A regular expression the whole string matches.
+  string pattern = 3;
   // The string must be one of these; an SDK model types the field as their union.
   repeated string values = 5;
-  // What an SDK says when the value breaks the rule, after the field name ("must be ...").
-  string reason = 6;
-  // The string has a known shape: "ipv4" (a dotted quad) or "ipv4_cidr_host" (an IPv4 address
-  // with a prefix of 1 to 30, naming a host address of its subnet; the SDK reads the address and
-  // the size of the subnet from it for the rules below). The wording of the errors is the SDK's.
-  string format = 7;
-  // With `ipv4`: the address must be inside the subnet of the `ipv4_cidr_host` field of this name.
-  string same_subnet_as = 8;
-  // With `ipv4`: the address must not be the one of the `ipv4_cidr_host` field of this name.
-  string differs_from = 9;
-  // With `repeated`: no two entries are equal.
-  bool distinct = 10;
-  // With `repeated` messages: the string field of this name never makes two entries equal or
-  // nested ("/a" and "/a/b") as paths. A path is absolute, normalized and not "/" (`format`:
-  // "abs_path": `/`-separated names without empty, `.` or `..` parts, within `max`).
-  string disjoint_by = 11;
-}
-
-// How a message that attaches a resource (a network) is exposed as plan constructors: a plan is
-// plain data the caller builds with `<factory>.<method>(...)` and hands to a builder, checked
-// when it is made and again when it is used. A `oneof` of the message gives one constructor
-// per member (`<factory>.<method>(arg).<plan_method>(options)`), and its other scalar field
-// (at most one) is the optional argument of `<method>`.
-message PlanOptions {
-  // The SDK object that holds the constructors, such as `Network`.
-  string factory = 1;
-  // Name of the constructor, such as `bridge`.
-  string method = 2;
-  // The mode of the plan when the message has no `oneof`, such as `nat`.
-  string mode = 3;
-  // The field an SDK names in the error of an invalid plan.
-  string error_field = 4;
-  // Names of the plan union and of what a builder accepts for it: the plans, or a shorthand.
-  string plan_type = 5;
-  // Name of what a builder accepts for the plan: a plan or its shorthand.
-  string input_type = 6;
-  // A string a builder accepts instead of a plan: `<method>()` then the member of this name.
-  string shorthand = 7;
-}
-
-// See `FieldOptions.alt`.
-message Alt {
-  // Name of the other member or setter that takes the value.
-  string name = 1;
-  // Conversion applied to the value; "mebibytes" rounds a byte size up to whole MiB.
-  string kind = 2;
+  reserved 1, 2, 6 to 11;
+  reserved "min", "max", "reason", "format", "same_subnet_as", "differs_from", "distinct", "disjoint_by";
 }
 
 // Presentation of one field in an SDK.
 message FieldOptions {
-  // Method name on the builder; defaults to the field name in the language's casing.
-  string setter = 1;
-  // Default applied by the host when unset, documented for readers; the SDK sends nothing.
-  string default_value = 2;
-  // Unit of a numeric field: "MiB", "ms", "bytes".
-  string unit = 3;
-  // Capability required when the field is set.
-  string requires = 4;
   // Constraint shared by host and SDKs.
   ValidateOptions validate = 5;
   // The field is deliberately not exposed to SDK users, with the reason.
@@ -114,26 +45,8 @@ message FieldOptions {
   string repr = 8;
   // A model reports an empty or zero value as absent instead of as that value.
   bool omit_empty = 9;
-  // Where an SDK method takes the value of a request field from: an argument (`name`), a part of
-  // a handle argument (`volume.name`, `volume.id`) or `uuid` for a fresh request identity.
-  string from = 10;
-  // Capability of `NegotiateResponse`, a list of registries, that must name the registry of the
-  // value (an image reference, `[registry/]repository[:tag]`; `docker.io` without one).
-  string permitted_by = 11;
-  // A `oneof` member of a plan message (`PlanOptions`): the name of the constructor it selects,
-  // which is also the `mode` of the plans it makes.
-  string plan_method = 12;
-  // A second way to give the same value: an SDK takes it as another member or setter `name`,
-  // converted by `kind` ("mebibytes": a byte size rounded up to whole MiB). Giving both fails.
-  Alt alt = 13;
-  // What a builder setter of the field takes, converted before it is kept: "system_disk" (a
-  // `SystemDisk` or its id), "image" (an `Image`, or a tag or digest string), "u32" (an integer
-  // within `validate.min` and `validate.max`), "plan" (a network plan), "mount" (a volume and a
-  // guest path; the message's own fields name their parts with `from`).
-  string accepts = 14;
-  // What an SDK sends when the caller sets nothing, where the host's default is not wanted.
-  string sdk_default = 15;
-  reserved 16;
+  reserved 1 to 4, 10 to 16;
+  reserved "setter", "default_value", "unit", "requires", "from", "permitted_by", "plan_method", "alt", "accepts", "sdk_default";
 }
 
 // How a reply message is exposed as a read-only value of the SDK.
@@ -176,9 +89,7 @@ message StateGate {
 
 extend google.protobuf.MessageOptions {
   HandleOptions handle = 50001;
-  BuilderOptions builder = 50002;
   ModelOptions model = 50005;
-  PlanOptions plan = 50007;
 }
 
 // An enum becomes a closed set of strings in the SDK: the value names without the enum's own

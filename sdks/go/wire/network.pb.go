@@ -536,31 +536,27 @@ const file_nestlet_machines_v1_network_proto_rawDesc = "" +
 	"\x0eMachineNetwork\x12\x0fmachine network*D\n" +
 	"\x05state\x12\n" +
 	"configured\x1a\aaddress\"\aunknown*\aaddress*\x06prefix*\agateway*\x03dnsJ\x04\b\t\x10\n" +
-	"R\x10observed_unix_ms\"\x89\x03\n" +
-	"\rBridgeNetwork\x12\x8f\x01\n" +
-	"\x06bridge\x18\x01 \x01(\tBw\xa2\xb5\x18s\x12$NegotiateCapabilities.default_bridge*K\x1a\x14[A-Za-z0-9_.-]{1,15}23bridge must be 1 to 15 characters of [A-Za-z0-9_.-]R\x06bridge\x12E\n" +
-	"\x04dhcp\x18\x02 \x01(\v2#.nestlet.machines.v1.DhcpAddressingB\n" +
-	"\xa2\xb5\x18\x06b\x04dhcpH\x00R\x04dhcp\x12P\n" +
-	"\vstatic_ipv4\x18\x03 \x01(\v2\x1f.nestlet.machines.v1.StaticIpv4B\f\xa2\xb5\x18\bb\x06staticH\x00R\n" +
-	"staticIpv4:?\xba\xb5\x18;\n" +
-	"\aNetwork\x12\x06bridge\"\anetwork*\vNetworkPlan2\fNetworkInput:\x04dhcpB\f\n" +
+	"R\x10observed_unix_ms\"\xd2\x01\n" +
+	"\rBridgeNetwork\x124\n" +
+	"\x06bridge\x18\x01 \x01(\tB\x1c\xa2\xb5\x18\x18*\x16\x1a\x14[A-Za-z0-9_.-]{1,15}R\x06bridge\x129\n" +
+	"\x04dhcp\x18\x02 \x01(\v2#.nestlet.machines.v1.DhcpAddressingH\x00R\x04dhcp\x12B\n" +
+	"\vstatic_ipv4\x18\x03 \x01(\v2\x1f.nestlet.machines.v1.StaticIpv4H\x00R\n" +
+	"staticIpv4B\f\n" +
 	"\n" +
 	"addressing\"\x10\n" +
-	"\x0eDhcpAddressing\"\xa0\x01\n" +
+	"\x0eDhcpAddressing\"f\n" +
 	"\n" +
-	"StaticIpv4\x122\n" +
-	"\aaddress\x18\x01 \x01(\tB\x18\xa2\xb5\x18\x14*\x12 \x01:\x0eipv4_cidr_hostR\aaddress\x12:\n" +
-	"\agateway\x18\x02 \x01(\tB \xa2\xb5\x18\x1c*\x1a \x01:\x04ipv4B\aaddressJ\aaddressR\agateway\x12\"\n" +
-	"\x03dns\x18\x03 \x03(\tB\x10\xa2\xb5\x18\f*\n" +
-	"\x10\x03:\x04ipv4P\x01R\x03dns\"\xa3\x01\n" +
+	"StaticIpv4\x12\"\n" +
+	"\aaddress\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\aaddress\x12\"\n" +
+	"\agateway\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\agateway\x12\x10\n" +
+	"\x03dns\x18\x03 \x03(\tR\x03dns\"\xa3\x01\n" +
 	"\vTcpEndpoint\x12\"\n" +
 	"\aaddress\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\aaddress\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\rR\x04port\x125\n" +
 	"\x0eguest_tcp_port\x18\x03 \x01(\rB\x0f\xa2\xb5\x18\v:\tguestPortR\fguestTcpPort:%\xaa\xb5\x18!\n" +
-	"\x0eMachineForward\x12\x0fmachine forward\"I\n" +
+	"\x0eMachineForward\x12\x0fmachine forward\"\f\n" +
 	"\n" +
-	"NatNetwork:;\xba\xb5\x187\n" +
-	"\aNetwork\x12\x03nat\x1a\x03nat\"\anetwork*\vNetworkPlan2\fNetworkInputB\xc3\x01\n" +
+	"NatNetworkB\xc3\x01\n" +
 	"\x17com.nestlet.machines.v1B\fNetworkProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 
 var (

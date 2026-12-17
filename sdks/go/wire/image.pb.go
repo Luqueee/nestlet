@@ -1102,33 +1102,33 @@ var File_nestlet_machines_v1_image_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_image_proto_rawDesc = "" +
 	"\n" +
-	"\x1fnestlet/machines/v1/image.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\xa3\x01\n" +
-	"\x1aPublishMachineImageRequest\x12d\n" +
+	"\x1fnestlet/machines/v1/image.proto\x12\x13nestlet.machines.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x15nestlet/options.proto\"\x95\x01\n" +
+	"\x1aPublishMachineImageRequest\x12[\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tBE\xa2\xb5\x18A26bound by the machine handle the operation is called onR\amachineR\tmachineId\x12\x1f\n" +
-	"\x03tag\x18\x02 \x01(\tB\r\xa2\xb5\x18\t*\x02 \x01R\x03tagR\x03tag\"\x9d\x01\n" +
-	"\bImageRef\x12X\n" +
-	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
-	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa8\x01\n" +
-	"\x13InspectImageRequest\x12X\n" +
-	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
-	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa7\x01\n" +
-	"\x12RemoveImageRequest\x12X\n" +
-	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
-	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\xa5\x01\n" +
-	"\x10SaveImageRequest\x12X\n" +
-	"\ahost_id\x18\x01 \x01(\tB?\xa2\xb5\x18;2+set from the Image handle when one is givenR\fimage.hostIdR\x06hostId\x127\n" +
-	"\treference\x18\x02 \x01(\tB\x19\xa2\xb5\x18\x15*\x02 \x01R\x0fimage.referenceR\treference\"\x80\x02\n" +
+	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\x12\x1a\n" +
+	"\x03tag\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x03tag\"~\n" +
+	"\bImageRef\x12J\n" +
+	"\ahost_id\x18\x01 \x01(\tB1\xa2\xb5\x18-2+set from the Image handle when one is givenR\x06hostId\x12&\n" +
+	"\treference\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\treference\"\x89\x01\n" +
+	"\x13InspectImageRequest\x12J\n" +
+	"\ahost_id\x18\x01 \x01(\tB1\xa2\xb5\x18-2+set from the Image handle when one is givenR\x06hostId\x12&\n" +
+	"\treference\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\treference\"\x88\x01\n" +
+	"\x12RemoveImageRequest\x12J\n" +
+	"\ahost_id\x18\x01 \x01(\tB1\xa2\xb5\x18-2+set from the Image handle when one is givenR\x06hostId\x12&\n" +
+	"\treference\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\treference\"\x86\x01\n" +
+	"\x10SaveImageRequest\x12J\n" +
+	"\ahost_id\x18\x01 \x01(\tB1\xa2\xb5\x18-2+set from the Image handle when one is givenR\x06hostId\x12&\n" +
+	"\treference\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\treference\"\x80\x02\n" +
 	"\x10LoadImageRequest\x12\x83\x01\n" +
 	"\x06header\x18\x01 \x01(\v2\x1f.nestlet.machines.v1.LoadHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12^\n" +
 	"\x04data\x18\x02 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +
 	"\x04part\"1\n" +
 	"\x11SaveImageResponse\x12\x14\n" +
 	"\x04data\x18\x02 \x01(\fH\x00R\x04dataB\x06\n" +
-	"\x04part\"1\n" +
+	"\x04part\"\x1e\n" +
 	"\n" +
-	"LoadHeader\x12#\n" +
-	"\x03tag\x18\x01 \x01(\tB\x11\xa2\xb5\x18\rR\voptions.tagR\x03tag\"\xdf\x02\n" +
+	"LoadHeader\x12\x10\n" +
+	"\x03tag\x18\x01 \x01(\tR\x03tag\"\xdf\x02\n" +
 	"\x05Image\x12!\n" +
 	"\ahost_id\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x06hostId\x123\n" +
 	"\x06digest\x18\x02 \x01(\tB\x1b\xa2\xb5\x18\x17*\x15\x1a\x13sha256:[0-9a-f]{64}R\x06digest\x12\x12\n" +
@@ -1159,10 +1159,10 @@ const file_nestlet_machines_v1_image_proto_rawDesc = "" +
 	"page_token\x18\x02 \x01(\tB-\xa2\xb5\x18)2'the SDK sets it from the previous replyR\tpageToken\"p\n" +
 	"\x12ListImagesResponse\x122\n" +
 	"\x06images\x18\x01 \x03(\v2\x1a.nestlet.machines.v1.ImageR\x06images\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"x\n" +
-	"\x0fTagImageRequest\x12D\n" +
-	"\x05image\x18\x01 \x01(\v2\x1d.nestlet.machines.v1.ImageRefB\x0f\xa2\xb5\x18\v*\x02 \x01R\x05imageR\x05image\x12\x1f\n" +
-	"\x03tag\x18\x02 \x01(\tB\r\xa2\xb5\x18\t*\x02 \x01R\x03tagR\x03tag\"\x93\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"l\n" +
+	"\x0fTagImageRequest\x12=\n" +
+	"\x05image\x18\x01 \x01(\v2\x1d.nestlet.machines.v1.ImageRefB\b\xa2\xb5\x18\x04*\x02 \x01R\x05image\x12\x1a\n" +
+	"\x03tag\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x03tag\"\x93\x01\n" +
 	"\x13RemoveImageResponse\x120\n" +
 	"\x05image\x18\x01 \x01(\v2\x1a.nestlet.machines.v1.ImageR\x05image\x12'\n" +
 	"\x0fcontent_deleted\x18\x02 \x01(\bR\x0econtentDeleted:!\xaa\xb5\x18\x1d\n" +
@@ -1171,10 +1171,10 @@ const file_nestlet_machines_v1_image_proto_rawDesc = "" +
 	"\x13PruneImagesResponse\x12'\n" +
 	"\x0fremoved_digests\x18\x01 \x03(\tR\x0eremovedDigests\x12'\n" +
 	"\x0freclaimed_bytes\x18\x02 \x01(\x04R\x0ereclaimedBytes:\x11\xaa\xb5\x18\r\n" +
-	"\vPruneReport\"\xdb\x01\n" +
-	"\x10PullImageRequest\x12\x7f\n" +
-	"\treference\x18\x01 \x01(\tBa\xa2\xb5\x18]*P\x1a\x17[^\\x00-\\x1f\\x7f]{1,255} \x0123must be 1-255 characters without control charactersR\treferenceR\treference\x12F\n" +
-	"\bplatform\x18\x02 \x01(\tB*\xa2\xb5\x18&*\x122\x10must be a stringR\x10options.platformR\bplatformB\xc1\x01\n" +
+	"\vPruneReport\"o\n" +
+	"\x10PullImageRequest\x12?\n" +
+	"\treference\x18\x01 \x01(\tB!\xa2\xb5\x18\x1d*\x1b\x1a\x17[^\\x00-\\x1f\\x7f]{1,255} \x01R\treference\x12\x1a\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatformB\xc1\x01\n" +
 	"\x17com.nestlet.machines.v1B\n" +
 	"ImageProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 

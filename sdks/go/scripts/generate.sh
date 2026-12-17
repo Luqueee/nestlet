@@ -33,8 +33,7 @@ include=(-I "$api")
   cd "$repo"
   buf generate --template buf.gen.go.yaml --output "$scratch" \
     --path api/nestlet/machines/v1 \
-    --path api/nestlet/options.proto \
-    --path api/nestlet/method.proto
+    --path api/nestlet/options.proto
 )
 
 # The facade.

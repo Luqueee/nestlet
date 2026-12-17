@@ -20,22 +20,7 @@ run() { step=$1; shift; echo "==> $step"; "$@"; }
 run 'reasons for rule decisions' bash scripts/check-api-reasons.sh
 run 'reasons check fixtures' bash scripts/test-check-api-reasons.sh
 
-# `buf format` would rewrite these files, and neither effect is acceptable yet: it sorts their
-# imports (`nestlet/options.proto` after the domain files), which changes the descriptor bytes of
-# the generated Go SDK, and it expands the one-line `option (nestlet.method)` literals with nested
-# messages, which puts machines.proto and machine.proto over the 250-line ceiling (task 1.2). Drop
-# a file from this list once it is formatted; a new file is checked from the start.
-format_pending=(
-  api/nestlet/machines/v1/build.proto api/nestlet/machines/v1/capabilities.proto
-  api/nestlet/machines/v1/errors.proto api/nestlet/machines/v1/files.proto
-  api/nestlet/machines/v1/image.proto api/nestlet/machines/v1/machine.proto
-  api/nestlet/machines/v1/machines.proto api/nestlet/machines/v1/network.proto
-  api/nestlet/machines/v1/snapshot.proto api/nestlet/machines/v1/system_disk.proto
-  api/nestlet/machines/v1/volume.proto
-)
-format_args=()
-for file in "${format_pending[@]}"; do format_args+=(--exclude-path "$file"); done
-run 'buf format' buf format --diff --exit-code "${format_args[@]}"
+run 'buf format' buf format --diff --exit-code
 run 'buf lint' buf lint
 
 # Same proto root as protoc (`-I api`): every import is a path from api/.
