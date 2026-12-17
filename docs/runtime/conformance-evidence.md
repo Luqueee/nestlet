@@ -50,7 +50,7 @@ Contract handling in the SDK (a peer that serves another service version, or adv
 
 - The VZ backend declares no user network, so the network, forwarding and `guest_oci_preparation` cases are skipped there; it has no state save or restore (runtime guide).
 - The macOS guest is a separate, experimental workspace mode (see [macOS guests](../macos/README.md)). The machine API (`host.system`) is QEMU-only, so none of the machine rows above applies to it.
-- `lan-lab` is a manual script, so bridge networking has no proof in `npm run test:real`. NAT has no real-guest proof in the files read for this table.
+- `lan-lab` is a manual script, so bridge networking has no proof in `npm run test:real`. NAT of an image machine has real-guest proof through `real_qemu_native_cli` (`nestlet run --network`); NAT of a system disk has none.
 - Combinations the host refuses are listed in the table in the host's own words; a refusal is proven only where a test in that row exercises it.
 
 ## Conformance scenarios
