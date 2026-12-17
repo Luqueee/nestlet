@@ -39,7 +39,6 @@ try {
         'google/api/field_info.proto',
         'google/rpc/status.proto',
         'google/rpc/error_details.proto',
-        'nestlet/method.proto',
         'nestlet/options.proto',
       ].flatMap((file) => ['--path', `api/${file}`]),
     ],

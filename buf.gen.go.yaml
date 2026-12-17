@@ -9,9 +9,6 @@ managed:
       path: nestlet/options.proto
       value: github.com/Luqueee/nestlet/sdks/go/wire/options;options
     - file_option: go_package
-      path: nestlet/method.proto
-      value: github.com/Luqueee/nestlet/sdks/go/wire/options;options
-    - file_option: go_package
       path: google/api/field_info.proto
       value: google.golang.org/genproto/googleapis/api/annotations;annotations
 plugins:

@@ -6,36 +6,15 @@ import "nestlet/options.proto";
 // Runs one command in the guest of a running machine and waits for it to end.
 message ExecMachineCommandRequest {
   // ID of the machine to run the command in.
-  string machine_id = 1 [(nestlet.field) = {
-    from: "id"
-    internal: "bound by the machine handle the operation is called on"
-  }];
+  string machine_id = 1 [(nestlet.field) = {internal: "bound by the machine handle the operation is called on"}];
   // Literal arguments, no shell. Mutually exclusive with shell.
-  repeated string argv = 2 [(nestlet.field) = {from: "command.argv"}];
+  repeated string argv = 2;
   // Run through the guest's /bin/sh -c.
-  string shell = 3 [(nestlet.field) = {from: "command.shell"}];
+  string shell = 3;
   // Zero selects the host default.
-  uint32 timeout_ms = 4 [(nestlet.field) = {
-    from: "options.timeoutMs"
-    unit: "ms"
-    default_value: "host default"
-    validate: {
-      min: 0
-      max: 4294967295
-      reason: "must be a 32-bit unsigned integer"
-    }
-  }];
+  uint32 timeout_ms = 4;
   // Per-stream cap; zero selects the host default. Excess is dropped and reported.
-  uint32 max_output_bytes = 5 [(nestlet.field) = {
-    from: "options.maxOutputBytes"
-    unit: "bytes"
-    default_value: "host default"
-    validate: {
-      min: 0
-      max: 4294967295
-      reason: "must be a 32-bit unsigned integer"
-    }
-  }];
+  uint32 max_output_bytes = 5;
 }
 // How a command ended and what it wrote.
 message ExecMachineCommandResponse {

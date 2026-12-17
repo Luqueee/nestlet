@@ -1020,22 +1020,22 @@ var File_nestlet_machines_v1_build_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_build_proto_rawDesc = "" +
 	"\n" +
-	"\x1fnestlet/machines/v1/build.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\x1a\x1fnestlet/machines/v1/image.proto\"\x86\x03\n" +
+	"\x1fnestlet/machines/v1/build.proto\x12\x13nestlet.machines.v1\x1a\x1fnestlet/machines/v1/image.proto\x1a\x15nestlet/options.proto\"\x86\x03\n" +
 	"\x11BuildImageRequest\x12\x84\x01\n" +
 	"\x06header\x18\x01 \x01(\v2 .nestlet.machines.v1.BuildHeaderBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x06header\x12\x81\x01\n" +
 	"\x05entry\x18\x02 \x01(\v2\x1f.nestlet.machines.v1.BuildEntryBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x05entry\x12^\n" +
 	"\x04data\x18\x03 \x01(\fBH\xa2\xb5\x18D2Bstream framing; the SDK builds the messages from its own argumentsH\x00R\x04dataB\x06\n" +
-	"\x04part\"\xf3\x03\n" +
+	"\x04part\"\xc5\x03\n" +
 	"\vBuildHeader\x12\x1a\n" +
 	"\x03tag\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x03tag\x12\\\n" +
 	"\n" +
 	"dockerfile\x18\x02 \x01(\tB:\xa2\xb5\x18624the SDK sends the text of its Dockerfile build inputH\x00R\n" +
 	"dockerfile\x12o\n" +
-	"\x04plan\x18\x06 \x01(\v2\x1e.nestlet.machines.v1.BuildPlanB9\xa2\xb5\x18523the SDK builds the plan from its fluent build inputH\x00R\x04plan\x12\x1e\n" +
-	"\anetwork\x18\x03 \x01(\tB\x04\xa2\xb5\x18\x00R\anetwork\x12\x1f\n" +
-	"\bno_cache\x18\x04 \x01(\bB\x04\xa2\xb5\x18\x00R\anoCache\x12?\n" +
+	"\x04plan\x18\x06 \x01(\v2\x1e.nestlet.machines.v1.BuildPlanB9\xa2\xb5\x18523the SDK builds the plan from its fluent build inputH\x00R\x04plan\x12\x18\n" +
+	"\anetwork\x18\x03 \x01(\tR\anetwork\x12\x19\n" +
+	"\bno_cache\x18\x04 \x01(\bR\anoCache\x12\x1d\n" +
 	"\n" +
-	"timeout_ms\x18\x05 \x01(\rB \xa2\xb5\x18\x1c\x12\fhost default\x1a\x02ms*\b\b\x00\x10\xff\xff\xff\xff\x0fR\ttimeoutMs\x12m\n" +
+	"timeout_ms\x18\x05 \x01(\rR\ttimeoutMs\x12m\n" +
 	"\x06ignore\x18\a \x03(\tBU\xa2\xb5\x18Q2Othe SDK reads the context's own .dockerignore and its caller's patterns into itR\x06ignoreB\b\n" +
 	"\x06source\"\xc2\x02\n" +
 	"\tBuildPlan\x12P\n" +

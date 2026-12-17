@@ -7,73 +7,70 @@ import "nestlet/options.proto";
 message CreateVolumeRequest {
   // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
   string name = 1 [(nestlet.field) = {
-    from: "name"
-    validate: { required: true }
+    validate: {required: true}
   }];
   // Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
   uint64 size_bytes = 2 [(nestlet.field) = {
-    from: "sizeBytes"
-    unit: "bytes"
-    validate: { required: true min: 1 }
+    validate: {required: true}
   }];
 }
 // Selects the volume GetVolume resolves by name, optionally pinned to the id the host issued for it.
 message GetVolumeRequest {
   // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
-    from: "volume.name"
-    validate: { required: true }
+    validate: {required: true}
   }];
   // Optional. When set, the volume named `name` must be the one this id was issued for;
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
-  string id = 2 [(nestlet.field) = {
-    from: "volume.id"
-    internal: "set from the Volume handle when one is given"
-  }];
+  string id = 2 [(nestlet.field) = {internal: "set from the Volume handle when one is given"}];
 }
 // Selects the volume DeleteVolume deletes by name, optionally pinned to the id the host issued for it.
 message DeleteVolumeRequest {
   // Volume name, in the format of CreateVolumeRequest.name.
   string name = 1 [(nestlet.field) = {
-    from: "volume.name"
-    validate: { required: true }
+    validate: {required: true}
   }];
   // Optional. When set, the volume named `name` must be the one this id was issued for;
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
-  string id = 2 [(nestlet.field) = {
-    from: "volume.id"
-    internal: "set from the Volume handle when one is given"
-  }];
+  string id = 2 [(nestlet.field) = {internal: "set from the Volume handle when one is given"}];
 }
 // A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
 message Volume {
-  option (nestlet.handle) = { kind: "volume" id_field: "id" name_field: "name" };
-  option (nestlet.model) = { invalid: "volume" kind: "volume" };
+  option (nestlet.handle) = {
+    kind: "volume"
+    id_field: "id"
+    name_field: "name"
+  };
+  option (nestlet.model) = {
+    invalid: "volume"
+    kind: "volume"
+  };
   // Unique name on the host, as given to CreateVolume.
-  string name = 1 [(nestlet.field) = { validate: { required: true } }];
+  string name = 1 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // Capacity in bytes.
-  uint64 size_bytes = 2 [(nestlet.field) = { validate: { required: true } }];
+  uint64 size_bytes = 2 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // Some running machine currently owns the volume.
   bool mounted = 3;
   // Issued by the host when the volume is created; never reused.
-  string id = 4 [(nestlet.field) = { validate: { required: true } }];
+  string id = 4 [(nestlet.field) = {
+    validate: {required: true}
+  }];
 }
 // A volume mounted in a machine at a guest path.
 message Mount {
-  option (nestlet.model) = { name: "MachineMount" };
+  option (nestlet.model) = {name: "MachineMount"};
   // Name of the volume to mount, in the format of CreateVolumeRequest.name.
   string volume = 1 [(nestlet.field) = {
-    from: "volume.name"
-    validate: { required: true }
+    validate: {required: true}
   }];
   // Optional, as GetVolumeRequest.id.
-  string volume_id = 3 [(nestlet.field) = {
-    from: "volume.id"
-    internal: "set from the Volume handle when one is given"
-  }];
+  string volume_id = 3 [(nestlet.field) = {internal: "set from the Volume handle when one is given"}];
   // Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
   string path = 2 [(nestlet.field) = {
-    from: "path"
-    validate: { required: true }
+    validate: {required: true}
   }];
 }

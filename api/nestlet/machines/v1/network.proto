@@ -13,7 +13,7 @@ message NetworkStatus {
   // `configuring`: no address yet. `configured`: the guest confirmed one. `lost`: it had one and
   // lost it. `unknown`: the guest cannot be asked.
   enum State {
-    option (nestlet.enum_model) = { name: "NetworkState" };
+    option (nestlet.enum_model) = {name: "NetworkState"};
     // No state reported; hosts do not send it.
     STATE_UNSPECIFIED = 0;
     // The guest has not reported an address yet (the DHCP exchange is running).
@@ -33,54 +33,60 @@ message NetworkStatus {
       state: "configured"
       requires: "address"
       otherwise: "unknown"
-      fields: ["address", "prefix", "gateway", "dns"]
+      fields: [
+        "address",
+        "prefix",
+        "gateway",
+        "dns"
+      ]
     }
   };
   // Where the guest's address configuration stands.
   State state = 1;
   // The requested mode: "dhcp", "static" or "nat".
-  string mode = 2 [(nestlet.field) = { validate: { values: ["dhcp", "static", "nat"] } }];
+  string mode = 2 [(nestlet.field) = {
+    validate: {
+      values: [
+        "dhcp",
+        "static",
+        "nat"
+      ]
+    }
+  }];
   // IPv4 address without prefix; empty unless CONFIGURED.
-  string address = 3 [(nestlet.field) = { omit_empty: true }];
+  string address = 3 [(nestlet.field) = {omit_empty: true}];
   // Prefix length of `address`; absent unless CONFIGURED.
-  uint32 prefix = 4 [(nestlet.field) = { omit_empty: true }];
+  uint32 prefix = 4 [(nestlet.field) = {omit_empty: true}];
   // IPv4 gateway; empty unless CONFIGURED.
-  string gateway = 5 [(nestlet.field) = { omit_empty: true }];
+  string gateway = 5 [(nestlet.field) = {omit_empty: true}];
   // IPv4 resolvers; empty unless CONFIGURED.
   repeated string dns = 6;
   // MAC of the guest NIC, always known.
-  string mac = 7 [(nestlet.field) = { validate: { required: true } }];
+  string mac = 7 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // Short reason when the state is not CONFIGURED (for example "duplicate address").
-  string detail = 8 [(nestlet.field) = { omit_empty: true }];
+  string detail = 8 [(nestlet.field) = {omit_empty: true}];
   // When the host last heard from the guest.
-  google.protobuf.Timestamp observe_time = 10 [(nestlet.field) = { public_name: "observedAt" repr: "timestamp" }];
+  google.protobuf.Timestamp observe_time = 10 [(nestlet.field) = {
+    public_name: "observedAt"
+    repr: "timestamp"
+  }];
 }
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running
 // machine, enslaves it to the bridge and never creates the bridge or touches its uplink.
 message BridgeNetwork {
-  option (nestlet.plan) = {
-    factory: "Network"
-    method: "bridge"
-    error_field: "network"
-    plan_type: "NetworkPlan"
-    input_type: "NetworkInput"
-    shorthand: "dhcp"
-  };
   // One of the bridges NegotiateCapabilities reports. Empty selects NegotiateCapabilities.default_bridge; with no
   // default bridge the start fails with FAILED_PRECONDITION before any TAP exists.
   string bridge = 1 [(nestlet.field) = {
-    default_value: "NegotiateCapabilities.default_bridge"
-    validate: {
-      pattern: "[A-Za-z0-9_.-]{1,15}"
-      reason: "bridge must be 1 to 15 characters of [A-Za-z0-9_.-]"
-    }
+    validate: {pattern: "[A-Za-z0-9_.-]{1,15}"}
   }];
   // Exactly one is required (INVALID_ARGUMENT otherwise).
   oneof addressing {
     // The guest acquires its address from the bridge's DHCP service.
-    DhcpAddressing dhcp = 2 [(nestlet.field) = { plan_method: "dhcp" }];
+    DhcpAddressing dhcp = 2;
     // The guest applies the given static configuration.
-    StaticIpv4 static_ipv4 = 3 [(nestlet.field) = { plan_method: "static" }];
+    StaticIpv4 static_ipv4 = 3;
   }
 }
 // The guest acquires and renews its address from the DHCP service already on the bridge.
@@ -89,36 +95,32 @@ message DhcpAddressing {}
 message StaticIpv4 {
   // IPv4 address in CIDR form, a usable host address of its subnet (prefix 1..=30).
   string address = 1 [(nestlet.field) = {
-    validate: { required: true format: "ipv4_cidr_host" }
+    validate: {required: true}
   }];
   // IPv4 gateway, on the address's subnet and different from it.
   string gateway = 2 [(nestlet.field) = {
-    validate: { required: true format: "ipv4" same_subnet_as: "address" differs_from: "address" }
+    validate: {required: true}
   }];
   // IPv4 resolvers, at most three.
-  repeated string dns = 3 [(nestlet.field) = { validate: { max: 3 format: "ipv4" distinct: true } }];
+  repeated string dns = 3;
 }
 // Where a forward is published: always the host's IPv4 loopback address. The endpoint is
 // allocated before the machine starts and only reported once the VM has started with it; it
 // says nothing about whether a service in the guest is ready.
 message TcpEndpoint {
-  option (nestlet.model) = { name: "MachineForward" invalid: "machine forward" };
+  option (nestlet.model) = {
+    name: "MachineForward"
+    invalid: "machine forward"
+  };
   // Host address the forward listens on: "127.0.0.1".
-  string address = 1 [(nestlet.field) = { validate: { required: true } }];
+  string address = 1 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // Host port allocated for the forward.
   uint32 port = 2;
   // The guest port it reaches.
-  uint32 guest_tcp_port = 3 [(nestlet.field) = { public_name: "guestPort" }];
+  uint32 guest_tcp_port = 3 [(nestlet.field) = {public_name: "guestPort"}];
 }
 // Explicit user-mode NAT: the guest reaches the outside, nothing reaches the guest. It is
 // never a fallback and is only offered when NegotiateCapabilities.nat_network is true.
-message NatNetwork {
-  option (nestlet.plan) = {
-    factory: "Network"
-    method: "nat"
-    mode: "nat"
-    error_field: "network"
-    plan_type: "NetworkPlan"
-    input_type: "NetworkInput"
-  };
-}
+message NatNetwork {}

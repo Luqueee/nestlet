@@ -52,7 +52,7 @@ One step form: a call and what must follow it.
 {"call": "exec", "on": "m", "args": {"command": ["echo", "x"]}, "expect": {"stdout": {"$text": "x\n"}}}
 ```
 
-- `call`: an operation name of the API annotations (`(nestlet.method).operation` in `api/nestlet/machines/v1`),
+- `call`: an operation name listed in `operations.json` (next to this file),
   with `args` named as the SDK-neutral model names (`memoryMiB`, `sizeBytes`, `diskId`, ...).
   The check refuses a name the annotations do not define.
 - `on`: the captured machine (or observer) an operation of a handle runs on.

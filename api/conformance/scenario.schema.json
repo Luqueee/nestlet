@@ -184,7 +184,7 @@
           }
         },
         "call": {
-          "description": "An operation name of the API annotations (`(nestlet.method).operation`).",
+          "description": "An operation name listed in `api/conformance/operations.json`.",
           "type": "string",
           "pattern": "^[a-zA-Z]+(\\.[a-zA-Z]+)?$"
         },

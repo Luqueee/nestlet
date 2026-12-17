@@ -55,15 +55,13 @@ enum ErrorReason {
   // FAILED_PRECONDITION. Metadata: `action`.
   ERROR_REASON_UNSUPPORTED_WITH_VOLUMES = 25 [(nestlet.error_kind) = "unsupported-with-volumes"];
   // FAILED_PRECONDITION. Metadata: `action`.
-  ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES = 26
-      [(nestlet.error_kind) = "unsupported-for-image-machines"];
+  ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES = 26 [(nestlet.error_kind) = "unsupported-for-image-machines"];
   // FAILED_PRECONDITION. A machine that had a volume cannot restart.
   ERROR_REASON_RESTART_UNSUPPORTED = 27 [(nestlet.error_kind) = "restart-unsupported"];
   // FAILED_PRECONDITION. Metadata: `property`, the host property that changed.
   ERROR_REASON_INCOMPATIBLE_SNAPSHOT = 28 [(nestlet.error_kind) = "incompatible-snapshot"];
   // INVALID_ARGUMENT. An image archive or registry document failed verification.
-  ERROR_REASON_IMAGE_VERIFICATION_FAILED = 29
-      [(nestlet.error_kind) = "image-verification-failed"];
+  ERROR_REASON_IMAGE_VERIFICATION_FAILED = 29 [(nestlet.error_kind) = "image-verification-failed"];
   // FAILED_PRECONDITION. Metadata: `image`, the reference.
   ERROR_REASON_IMAGE_IN_USE = 30 [(nestlet.error_kind) = "image-in-use"];
   // PERMISSION_DENIED. The host's policy does not allow the registry. Metadata: `registry`.
@@ -71,8 +69,7 @@ enum ErrorReason {
   // PERMISSION_DENIED. The registry refused the pull. Metadata: `registry`.
   ERROR_REASON_REGISTRY_DENIED = 32 [(nestlet.error_kind) = "registry-denied"];
   // NOT_FOUND. The registry has no such image. Metadata: `registry`.
-  ERROR_REASON_IMAGE_NOT_FOUND_IN_REGISTRY = 33
-      [(nestlet.error_kind) = "image-not-found-in-registry"];
+  ERROR_REASON_IMAGE_NOT_FOUND_IN_REGISTRY = 33 [(nestlet.error_kind) = "image-not-found-in-registry"];
   // NOT_FOUND. The file does not exist in the guest.
   ERROR_REASON_FILE_NOT_FOUND = 34 [(nestlet.error_kind) = "file-not-found"];
   // PERMISSION_DENIED. The path leaves the allowed root.

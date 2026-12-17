@@ -1,5 +1,5 @@
 // Package nestlet is the Go SDK of the Nestlet host: machines, volumes, images, snapshots and
-// builds over the host's gRPC API. The operations and models are generated from the API
+// builds over the host's gRPC API. The models are generated from the API
 // description (the `*_gen.go` files); this file and its siblings are the runtime they run on.
 package nestlet
 

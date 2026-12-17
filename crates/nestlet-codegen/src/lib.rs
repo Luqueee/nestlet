@@ -20,7 +20,7 @@ use core::{Language, Output, Params};
 /// The languages the plugin can generate, selected by `lang=<name>`.
 const LANGUAGES: [&dyn Language; 2] = [&typescript::TypeScript, &go::Go];
 
-/// protoc feature bit for proto3 `optional` fields, which the annotation vocabulary uses.
+/// protoc feature bit for proto3 `optional` fields, which the API description uses.
 const FEATURE_PROTO3_OPTIONAL: u64 = 1;
 
 fn render(pool: &DescriptorPool, files: &[String], parameter: &str) -> Result<Vec<Output>, String> {
@@ -109,9 +109,7 @@ pub fn check(
     let files: Vec<String> = pool
         .files()
         .map(|f| f.name().to_owned())
-        .filter(|n| {
-            !n.starts_with("google/") && n != "nestlet/options.proto" && n != "nestlet/method.proto"
-        })
+        .filter(|n| !n.starts_with("google/") && n != "nestlet/options.proto")
         .collect();
     let drifted = render(&pool, &files, parameter)?
         .into_iter()

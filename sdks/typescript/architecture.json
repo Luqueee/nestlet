@@ -204,18 +204,12 @@
     "src/generated/image_pb.ts",
     "src/generated/machine_list_pb.ts",
     "src/generated/machine_pb.ts",
-    "src/generated/nestlet/method_pb.ts",
     "src/generated/network_pb.ts",
     "src/generated/process_pb.ts",
     "src/generated/snapshot_pb.ts",
     "src/generated/system_disk_pb.ts",
     "src/generated/volume_pb.ts",
     "src/generated/workload_pb.ts"
-  ],
-  "src/generated/nestlet/method_pb.ts": [
-    "@bufbuild/protobuf",
-    "@bufbuild/protobuf/codegenv2",
-    "@bufbuild/protobuf/wkt"
   ],
   "src/generated/nestlet/options_pb.ts": [
     "@bufbuild/protobuf",

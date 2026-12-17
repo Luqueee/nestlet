@@ -1,125 +1,111 @@
 syntax = "proto3";
 package nestlet.machines.v1;
 
-import "nestlet/options.proto";
 import "nestlet/machines/v1/image.proto";
+import "nestlet/options.proto";
 
 // One message of a build upload: the header first, then context entries, each file entry followed
 // by its data parts.
 message BuildImageRequest {
   oneof part {
     // Must be the first message of the stream and appear only there.
-    BuildHeader header = 1 [(nestlet.field) = {
-      internal: "stream framing; the SDK builds the messages from its own arguments"
-    }];
+    BuildHeader header = 1 [(nestlet.field) = {internal: "stream framing; the SDK builds the messages from its own arguments"}];
     // Starts one entry of the build context. A file entry is followed by `data` parts that hold
     // exactly `size` bytes; any other entry is followed by the next entry or the end.
-    BuildEntry entry = 2 [(nestlet.field) = {
-      internal: "stream framing; the SDK builds the messages from its own arguments"
-    }];
+    BuildEntry entry = 2 [(nestlet.field) = {internal: "stream framing; the SDK builds the messages from its own arguments"}];
     // Bytes of the file entry that was started last; the data parts of an entry total its `size`.
-    bytes data = 3 [(nestlet.field) = {
-      internal: "stream framing; the SDK builds the messages from its own arguments"
-    }];
+    bytes data = 3 [(nestlet.field) = {internal: "stream framing; the SDK builds the messages from its own arguments"}];
   }
 }
 // First message of a build: what to build and how.
 message BuildHeader {
   // Local tag to publish ("name:tag"); required.
-  string tag = 1 [(nestlet.field) = { validate: { required: true } }];
+  string tag = 1 [(nestlet.field) = {
+    validate: {required: true}
+  }];
   // What to build: exactly one of a Dockerfile text or a structured plan. A Dockerfile need not
   // be inside the context. The host renders a plan to a Dockerfile and validates both the same way.
   oneof source {
     // The text of a Dockerfile.
-    string dockerfile = 2 [(nestlet.field) = {
-      internal: "the SDK sends the text of its Dockerfile build input"
-    }];
+    string dockerfile = 2 [(nestlet.field) = {internal: "the SDK sends the text of its Dockerfile build input"}];
     // A build described as steps; the host renders it to a Dockerfile.
-    BuildPlan plan = 6 [(nestlet.field) = {
-      internal: "the SDK builds the plan from its fluent build input"
-    }];
+    BuildPlan plan = 6 [(nestlet.field) = {internal: "the SDK builds the plan from its fluent build input"}];
   }
   // Empty means no network. Otherwise the name of a network the host approved for builds.
-  string network = 3 [(nestlet.field) = {}];
+  string network = 3;
   // Execute every step even when an identical one was built before.
-  bool no_cache = 4 [(nestlet.field) = {}];
+  bool no_cache = 4;
   // Zero selects the host default; above the host maximum is INVALID_ARGUMENT.
-  uint32 timeout_ms = 5 [(nestlet.field) = {
-    unit: "ms"
-    default_value: "host default"
-    validate: { min: 0 max: 4294967295 }
-  }];
+  uint32 timeout_ms = 5;
   // `.dockerignore` patterns the host applies to the context entries, in order, the last match
   // deciding: blank lines and `#` comments are skipped; `*`, `?`, `**`, a trailing `/` (directories
   // only), a leading `/` (anchored) and `!` (negation). A directory that matches takes everything
   // below it out of the context. `\`-escapes and `[...]` classes are not supported.
-  repeated string ignore = 7 [(nestlet.field) = {
-    internal: "the SDK reads the context's own .dockerignore and its caller's patterns into it"
-  }];
+  repeated string ignore = 7 [(nestlet.field) = {internal: "the SDK reads the context's own .dockerignore and its caller's patterns into it"}];
 }
 // A build as steps instead of Dockerfile text. The host renders it to a Dockerfile in the order
 // given: FROM, one ARG per argument, then the steps.
 message BuildPlan {
   // A local image reference (tag or digest); builds never pull.
-  string base = 1 [(nestlet.field) = { internal: "the SDK assembles the plan from its fluent build input" }];
+  string base = 1 [(nestlet.field) = {internal: "the SDK assembles the plan from its fluent build input"}];
   // Instructions applied to the base, in order.
-  repeated BuildStep steps = 2 [(nestlet.field) = { internal: "the SDK assembles the plan from its fluent build input" }];
+  repeated BuildStep steps = 2 [(nestlet.field) = {internal: "the SDK assembles the plan from its fluent build input"}];
   // Build arguments with their default values.
-  repeated BuildVar args = 3 [(nestlet.field) = { internal: "the SDK assembles the plan from its fluent build input" }];
+  repeated BuildVar args = 3 [(nestlet.field) = {internal: "the SDK assembles the plan from its fluent build input"}];
 }
 // One instruction of a build plan; exactly one form is set.
 message BuildStep {
   oneof step {
     // Runs a command.
-    BuildRun run = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildRun run = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // `source` is relative to the context, `destination` absolute or relative to the workdir.
-    BuildCopy copy = 2 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildCopy copy = 2 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // Sets environment variables for the later steps and the image.
-    BuildVars env = 3 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildVars env = 3 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // An absolute path.
-    string workdir = 4 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    string workdir = 4 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // Sets the user that later steps and the image run as.
-    string user = 5 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    string user = 5 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // Sets the image entrypoint.
-    BuildExec entrypoint = 6 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildExec entrypoint = 6 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // Sets the image default command.
-    BuildExec command = 7 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildExec command = 7 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // Sets image labels.
-    BuildVars labels = 8 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildVars labels = 8 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
   }
 }
 // A command to run in a build step; exactly one form is set.
 message BuildRun {
   oneof form {
     // A command line the shell runs.
-    string shell = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    string shell = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
     // The program and its arguments, run without a shell.
-    BuildExec exec = 2 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+    BuildExec exec = 2 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
   }
 }
 // A program and its arguments.
 message BuildExec {
   // The program, then its arguments, one element each.
-  repeated string argv = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  repeated string argv = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
 }
 // Copies from the build context into the image.
 message BuildCopy {
   // Path in the build context, relative to its root.
-  string source = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  string source = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
   // Path in the image, absolute or relative to the working directory.
-  string destination = 2 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  string destination = 2 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
 }
 // A list of named values.
 message BuildVars {
   // The values, in order.
-  repeated BuildVar vars = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  repeated BuildVar vars = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
 }
 // One name and value.
 message BuildVar {
   // Name of the variable or label.
-  string name = 1 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  string name = 1 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
   // Value of the variable or label.
-  string value = 2 [(nestlet.field) = { internal: "part of the build plan the SDK assembles from its fluent build input" }];
+  string value = 2 [(nestlet.field) = {internal: "part of the build plan the SDK assembles from its fluent build input"}];
 }
 // One file, directory or symbolic link of the build context. The host applies the ignore
 // patterns and the path rules to the entries it receives and packs what remains; an entry that
@@ -127,19 +113,23 @@ message BuildVar {
 message BuildEntry {
   // Relative to the context, `/`-separated, with no empty, `.` or `..` segment. A directory's
   // entry comes before the entries below it.
-  string path = 1 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
+  string path = 1 [(nestlet.field) = {internal: "one context entry; the SDK sends it for each local file it walks"}];
   // Whether the entry is a file, a directory or a symbolic link.
-  BuildEntryKind kind = 2 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
+  BuildEntryKind kind = 2 [(nestlet.field) = {internal: "one context entry; the SDK sends it for each local file it walks"}];
   // Permission bits, at most 0o7777; a link is always 0o777.
-  uint32 mode = 3 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
+  uint32 mode = 3 [(nestlet.field) = {internal: "one context entry; the SDK sends it for each local file it walks"}];
   // Bytes of a file's `data` parts; zero for other entries.
-  uint64 size = 4 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
+  uint64 size = 4 [(nestlet.field) = {internal: "one context entry; the SDK sends it for each local file it walks"}];
   // Where a link points; never followed.
-  string link_target = 5 [(nestlet.field) = { internal: "one context entry; the SDK sends it for each local file it walks" }];
+  string link_target = 5 [(nestlet.field) = {internal: "one context entry; the SDK sends it for each local file it walks"}];
 }
 // The image a build produced and how the build went.
 message BuildImageResponse {
-  option (nestlet.model) = { name: "BuiltImage" invalid: "build result" flatten: "image" };
+  option (nestlet.model) = {
+    name: "BuiltImage"
+    invalid: "build result"
+    flatten: "image"
+  };
   // The image now in the host's catalog under the requested tag.
   Image image = 1;
   // The network mode applied: "none" or the approved network's name.
