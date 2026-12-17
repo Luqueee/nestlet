@@ -114,7 +114,7 @@ const t = tinfra
   )
   // A real host with the limits the real tests share (4 machines, Docker Hub). Each test file
   // starts its own and stops it when the file ends; its `socket` is what the
-  // `@nestlet/client/machines` entry point connects to through NESTLET_SOCKET.
+  // `nestlet/machines` entry point connects to through NESTLET_SOCKET.
   .bind('host', () => hostService(4, { registries }), { fresh: 'suite' })
   // The same, with the isolated build VM.
   .bind(

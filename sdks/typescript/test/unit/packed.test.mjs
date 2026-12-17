@@ -16,9 +16,9 @@ const rootExports = [
 ];
 
 const script = `
-import * as root from '@nestlet/client';
-import { Machine } from '@nestlet/client/machines';
-import { createMachineGrpcClient } from '@nestlet/client/grpc';
+import * as root from 'nestlet';
+import { Machine } from 'nestlet/machines';
+import { createMachineGrpcClient } from 'nestlet/grpc';
 const socket = process.env.NESTLET_SOCKET;
 const caps = await root.createNestletClient({ socketPath: socket }).machines.negotiate();
 const grpcCaps = await createMachineGrpcClient(socket).negotiateCapabilities({});
@@ -91,7 +91,7 @@ for (const runtime of ['node', 'bun']) {
 }
 
 const lazy = await install(`
-import { Machine } from '@nestlet/client';
+import { Machine } from 'nestlet';
 const plan = Machine.builder().system('base');
 console.log(JSON.stringify({ start: typeof plan.start }));
 `);

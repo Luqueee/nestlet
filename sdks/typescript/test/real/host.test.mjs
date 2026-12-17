@@ -11,7 +11,7 @@ const test = t.test(nodeTest);
 const workload = { imageId: 'img', argv: ['/x'], guestTcpPort: 8080 };
 const INVALID_ARGUMENT = 3;
 
-/** @param {import('@nestlet/client').NestletClient} client */
+/** @param {import('nestlet').NestletClient} client */
 async function unknownImage(client) {
   return assert.rejects(
     client.acquire({ ...workload, imageId: 'missing' }),

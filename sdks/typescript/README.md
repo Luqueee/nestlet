@@ -1,4 +1,4 @@
-# `@nestlet/client`
+# `nestlet`
 
 TypeScript client for Nestlet machines. The existing workspace lease API remains available for compatibility while migration and parity are being completed. Importing the package does not start a host. This package is experimental.
 
@@ -16,6 +16,20 @@ npm pack
 
 Install the resulting tarball into the consumer. It contains ESM JavaScript and TypeScript declarations; the gRPC bindings are generated from Nestlet's canonical proto during the build. No `protoc`, guest descriptor or Nestlet source checkout is required in the consumer.
 
+## Publishing
+
+The package is published as `nestlet`. `@nestlet/client` (`alias-client/`) is a one-release alias that depends on `nestlet` at the same version and re-exports each entry point (`.`, `./machines`, `./grpc`), so old imports keep working. Publish `nestlet` first, because the alias depends on it:
+
+```sh
+npm run verify
+npm publish                         # nestlet 0.2.0, from this directory
+npm view nestlet@0.2.0 version
+(cd alias-client && npm publish --access public)   # @nestlet/client 0.2.0
+npm view @nestlet/client@0.2.0 dependencies
+```
+
+After the release, deprecate the alias (`npm deprecate @nestlet/client "renamed to nestlet"`). `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
+
 ## Start a machine
 
 Install `nestlet-host` on `PATH` and configure its runtime profile at `$NESTLET_CONFIG`, or at
@@ -24,21 +38,21 @@ configuration without `socket`; it must point to the required local assets and s
 Load the image into the local catalog first. Managed local startup is supported on Linux.
 
 ```ts
-import { Machine } from '@nestlet/client';
+import { Machine } from 'nestlet';
 
 await using machine = await Machine.start({ image: 'app:latest' });
 const result = await machine.exec(['uname', '-a']);
 console.log(result.stdout);
 ```
 
-The SDK starts a private host for the application on first use and destroys the machine when the scope exits. It stops that host after the last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `@nestlet/client/grpc`; it exposes the wire protocol directly rather than the machine facade.
+The SDK starts a private host for the application on first use and destroys the machine when the scope exits. It stops that host after the last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`; it exposes the wire protocol directly rather than the machine facade.
 
 ## Workspace leases (compatibility)
 
 The existing workspace API is still served while machine parity is being checked:
 
 ```ts
-import { createNestletClient } from '@nestlet/client';
+import { createNestletClient } from 'nestlet';
 
 const client = createNestletClient({ socketPath: '/private/nestlet/host.sock' });
 try {
@@ -62,7 +76,7 @@ For a private launcher, replace `socketPath` with `host: { executable, assets, b
 
 ## Generated gRPC client
 
-`@nestlet/client/grpc` exports the generated machine messages and service, plus
+`nestlet/grpc` exports the generated machine messages and service, plus
 `createMachineGrpcClient(socketPath)` for a local Unix socket. This exposes the
 protocol directly: callers must manage the `OwnMachine` stream, process streams,
 request IDs, cancellation and cleanup themselves. It does not replace the
@@ -73,7 +87,7 @@ workspace lease API.
 `client.machines` is the entry point for machines booted from sealed QCOW2 system disks or OCI images. It is a lazy accessor on the same client object as `acquire`: nothing connects until its first call, and it shares the connection and private host of the lease client, which keeps its behaviour. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`; the SDK never falls back to a workspace lease.
 
 ```ts
-import { Network, createNestletClient } from '@nestlet/client';
+import { Network, createNestletClient } from 'nestlet';
 
 const { machines } = client;
 const { bridges } = await machines.negotiate(); // also defaultBridge? and natNetwork
@@ -211,7 +225,7 @@ Every call that names a resource takes either its handle or a string. A handle s
 
 A machine without a `name` is anonymous: the SDK sends no name and the host never invents one, so any number of anonymous machines coexist, each with its own `id`. The host's text for these failures is never exposed; only `MachineError.kind` is.
 
-Retries after a lost connection (`start`, `fork`, `restore`, `snapshot`) resend the identical request, ids included. In the `@nestlet/client/machines` entry point, a bare string given to `Machine.start` is still always a system disk id; use `{ image: 'tag' }` or an `Image` handle for images.
+Retries after a lost connection (`start`, `fork`, `restore`, `snapshot`) resend the identical request, ids included. In the `nestlet/machines` entry point, a bare string given to `Machine.start` is still always a system disk id; use `{ image: 'tag' }` or an `Image` handle for images.
 
 ### Files
 
@@ -293,12 +307,12 @@ This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapsho
 
 ## High-level machine API
 
-The root package and `@nestlet/client/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts a private host using the profile described above; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
+The root package and `nestlet/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts a private host using the profile described above; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
 
 Use `await using` or `destroy()` for machines and explicitly remove snapshots. The managed host stops after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` is rejected with `MachineConfigError`.
 
 ```ts
-import { Machine } from '@nestlet/client/machines';
+import { Machine } from 'nestlet/machines';
 
 // Quick start: a SystemDisk or a disk id. Defaults: 1 CPU, 512 MiB, no network, no name.
 await using machine = await Machine.start('base', { cpus: 2, memory: '2GB', name: 'web' });
@@ -309,7 +323,7 @@ console.log(exitCode, new TextDecoder().decode(stdout));
 `Machine.start(source, options)` is the builder underneath, so both forms share defaults and validation. `source` is a `SystemDisk`, a disk id string, an `Image` handle, or `{ image: 'app:1' }` (a local tag or digest). A bare string is always a disk id; wrap an image tag or digest as `{ image: tag }` (type `ImageReference`) to boot it. Image machines take no `network` or `mounts` (see "Machines from an image").
 
 ```ts
-import { Image, Machine } from '@nestlet/client/machines';
+import { Image, Machine } from 'nestlet/machines';
 
 const image = await Image.load('/tmp/app.tar', { tag: 'app:1' });
 await using fromHandle = await Machine.start(image); // pins image.digest
@@ -320,7 +334,7 @@ console.log(fromHandle.imageDigest === image.digest);
 Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
 
 ```ts
-import { Machine, Network, SystemDisk } from '@nestlet/client/machines';
+import { Machine, Network, SystemDisk } from 'nestlet/machines';
 
 const disk = await SystemDisk.open('base');
 await using machine = await Machine.builder('web')
@@ -332,7 +346,7 @@ await using machine = await Machine.builder('web')
 ```
 
 ```ts
-import { Machine, Snapshot } from '@nestlet/client/machines';
+import { Machine, Snapshot } from 'nestlet/machines';
 
 await using source = await Machine.start('base');
 await using child = await Machine.fork(source, { memory: '1GiB' }); // or Machine.fork(source.id)
@@ -344,7 +358,7 @@ await child.destroy();
 ```
 
 ```ts
-import { Machine, Volume } from '@nestlet/client/machines';
+import { Machine, Volume } from 'nestlet/machines';
 
 const volume = await Volume.create('data', '64MiB'); // bytes as a number, bigint or string
 await using machine = await Machine.start('base', { mounts: [{ volume, path: '/data' }] });
@@ -353,7 +367,7 @@ await Volume.remove(volume); // or Volume.remove('data'), once nothing has it mo
 ```
 
 ```ts
-import { Image } from '@nestlet/client/machines';
+import { Image } from 'nestlet/machines';
 
 const image = await Image.load('/tmp/app.tar', { tag: 'app:1' }); // OCI layout tar
 const { layers, config } = await Image.inspect(image); // or Image.inspect('app:1')
@@ -376,7 +390,7 @@ A host with `negotiate().build` builds images from a Dockerfile inside a throwaw
 A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. The same build VM computes the layer of `machine.commit` (`negotiate().commit`); the build disk must come from the current `build-builder.sh` (it installs `nestlet-commit`) and the boot assets need an agent that knows `agent sync`.
 
 ```ts
-import { Image } from '@nestlet/client/machines';
+import { Image } from 'nestlet/machines';
 
 const base = await Image.pull('docker.io/library/debian:12');
 const app = await Image.from(base) // an Image handle (pinned by digest), a tag or a digest string
@@ -418,7 +432,7 @@ Failures are `MachineError`s: `invalid-argument` (an invalid or unsupported Dock
 ### Commit
 
 ```ts
-import { Machine } from '@nestlet/client/machines';
+import { Machine } from 'nestlet/machines';
 
 await using machine = await Machine.start({ image: 'app:1' });
 const image = await machine.commit('base:1'); // or client.machines.commitMachine(machine, 'base:1')
@@ -445,7 +459,7 @@ The SDK never falls back from one plan to another, and forks never inherit the s
 
 - **Previous system-disk stage:** `seal` never changes the disk it came from; it makes a new generation whose `parentId` is the old one. Start from the earlier generation: `Machine.start(disk.parentId)`, or `machines.openDisk(id)` then `builder().system(disk)`.
 - **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already restored from it keep running. A snapshot lives only for the host session.
-- **Package:** pin the previous release (`npm install @nestlet/client@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
+- **Package:** pin the previous release (`npm install nestlet@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
 
 ## Migrating from leases
 
@@ -469,7 +483,7 @@ const { host, port } = await lease.ready();
 await lease.release();
 
 // after
-import { Machine, Network } from '@nestlet/client/machines';
+import { Machine, Network } from 'nestlet/machines';
 await using machine = await Machine.start('base', {
   network: Network.nat(),
   forward: 8080,
@@ -486,7 +500,7 @@ console.log(machine.forward); // probe the application separately; the forward d
 - `src/host/` uses an existing local host or owns a private process and socket directory.
 - `src/machine/` is the machine SDK over the same connection; `src/machine/build/` holds image builds (the fluent plan and its argument checks, and the walk of the local context directory; the host renders, filters and packs).
 - `src/model/` has the public types, one file per area (`core`, `build`, `commit`, `exec`, `files`, `images`, `restart`, `system`).
-- `src/entry.ts` is the `@nestlet/client/machines` entry point over `NESTLET_SOCKET`.
+- `src/entry.ts` is the `nestlet/machines` entry point over `NESTLET_SOCKET`.
 - `src/facade/` is committed output of `nestlet-codegen` from `api/nestlet/machines/v1/*.proto`: the read-only values the API returns (`Volume`, `Snapshot`, `SystemDisk`, `Image`, `HostCapabilities`, ...), the state strings, and the functions that read them from the protobuf messages. Edit the annotations in `api/`, not these files.
 - `src/rpc/` maps the generated protobuf definitions in `src/generated/` to the internal host port.
 

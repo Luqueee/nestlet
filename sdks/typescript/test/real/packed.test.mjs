@@ -10,7 +10,7 @@ import { found, install, isRecord, parse, run } from '../support/packed-support.
 const test = t.test(nodeTest);
 
 const script = `
-import { Machine, Volume } from '@nestlet/client/machines';
+import { Machine, Volume } from 'nestlet/machines';
 const text = (bytes) => new TextDecoder().decode(bytes);
 const disk = process.env.DISK;
 const volume = await Volume.create('packed-data', '32MiB');
