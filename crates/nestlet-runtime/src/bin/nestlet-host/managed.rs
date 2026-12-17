@@ -400,7 +400,7 @@ pub fn supervise(spec: Spec, reply: &mut impl Write) -> (Outcome, bool) {
     let server = spawned.id() as pid_t;
     // Forward the server's stderr and keep its tail for error messages.
     let stderr_tail = Arc::new(Mutex::new(Vec::new()));
-    if let Some(mut pipe) = spawned.stderr.take() {
+    let forwarder = spawned.stderr.take().map(|mut pipe| {
         let tail = stderr_tail.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 1024];
@@ -414,8 +414,8 @@ pub fn supervise(spec: Spec, reply: &mut impl Write) -> (Outcome, bool) {
                 let excess = t.len().saturating_sub(STDERR_TAIL);
                 t.drain(..excess);
             }
-        });
-    }
+        })
+    });
     let pgid = if leader {
         std::process::id() as pid_t
     } else {
@@ -469,6 +469,12 @@ pub fn supervise(spec: Spec, reply: &mut impl Write) -> (Outcome, bool) {
         }
         if sup.server_status.is_some() || fds[1].revents != 0 {
             sup.reap();
+            // A server that wrote and died at once may not have had its stderr read yet; a
+            // descendant that keeps the pipe open only costs this bounded wait.
+            let drained = Instant::now() + Duration::from_millis(250);
+            while forwarder.as_ref().is_some_and(|f| !f.is_finished()) && Instant::now() < drained {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             let tail = String::from_utf8_lossy(&stderr_tail.lock().unwrap())
                 .trim()
                 .to_owned();
