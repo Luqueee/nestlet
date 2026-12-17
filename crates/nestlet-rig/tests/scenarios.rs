@@ -25,3 +25,13 @@ fn the_repositorys_scenarios_load_with_unique_ids() {
     sorted.dedup();
     assert!(!ids.is_empty() && sorted.len() == ids.len());
 }
+
+#[test]
+fn fault_scenarios_are_needed_only_when_selected() {
+    use nestlet_rig::fault_host::needed;
+    let ids = ["machines.a".to_owned(), "faults.b".to_owned()];
+    assert!(needed(&ids, ""));
+    assert!(needed(&ids, "faults."));
+    assert!(!needed(&ids, "machines"));
+    assert!(!needed(&ids[..1], ""));
+}

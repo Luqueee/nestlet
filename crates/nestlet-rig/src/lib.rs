@@ -6,6 +6,7 @@ pub mod config;
 pub mod coordinator;
 pub mod digest;
 pub mod doctor;
+pub mod fault_host;
 mod guest_build;
 mod guest_cache;
 mod guest_prepare;

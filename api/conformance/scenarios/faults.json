@@ -1,0 +1,180 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "faults.terminate-ignored-then-destroy-retried",
+      "title": "A termination the VM ignores leaves the machine cleanup-failed and a second delete destroys it",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Host reaction to a VM that does not end", "scenario": "Terminate ignored then retried"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"shutdown_timeout_ms": 1500, "qemu_terminate": {"mode": "ignore", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "cleanup-failed"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.terminate-ignored-keeps-its-capacity",
+      "title": "A machine whose VM ignored termination still counts against the machine limit until it is destroyed",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Host reaction to a VM that does not end", "scenario": "Terminate ignored then retried"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"shutdown_timeout_ms": 1500, "qemu_terminate": {"mode": "ignore", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "cleanup-failed"}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "error": {"reason": "resource_exhausted"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}},
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "expect": {"state": "running"}}
+      ]
+    },
+    {
+      "id": "faults.terminate-ignored-then-lease-expiry",
+      "title": "A lease machine whose VM ignored termination is retried by the host after another grace and destroyed",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Host reaction to a VM that does not end", "scenario": "Retry by lease expiry"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"shutdown_timeout_ms": 1500, "qemu_terminate": {"mode": "ignore", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "negotiate", "capture": "host"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.terminate-ignored-then-owner-loss",
+      "title": "An abandoned machine whose VM ignored termination is cleanup-failed after the grace and destroyed by the host's retry",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Host reaction to a VM that does not end", "scenario": "Retry after owner loss"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"shutdown_timeout_ms": 1500, "qemu_terminate": {"mode": "ignore", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "negotiate", "capture": "host"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "abandon", "on": "m"},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.terminate-delayed-then-destroy-retried",
+      "title": "A termination that reaches the VM after the shutdown timeout leaves the machine cleanup-failed and a retry destroys it",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Host reaction to a VM that does not end", "scenario": "VM dies late"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"shutdown_timeout_ms": 1000, "qemu_terminate": {"mode": "delay", "delay_ms": 4000, "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "cleanup-failed"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.guest-stop-unconfirmed-fails-the-machine-stop",
+      "title": "A machine stop whose process stop the guest never confirms fails and leaves the machine cleanup-failed",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Unconfirmed guest process stop", "scenario": "Stop with an unconfirmed process"},
+      "requires": ["system_disks", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"guest_stop": {"mode": "unconfirmed", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "run", "on": "m", "args": {"command": ["/bin/sleep", "603"]}, "error": {"reason": "aborted"}, "background": {"name": "sleeper", "withinMs": 40000}},
+        {"call": "exec", "on": "m", "args": {"command": ["pgrep", "-x", "sleep"]}, "expect": {"exitCode": 0}, "retry": {"withinMs": 8000}},
+        {"call": "stop", "on": "m", "error": {"reason": "internal"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "cleanup-failed"}},
+        {"call": "destroy", "on": "m", "note": "ends the VM so no guest outlives the scenario"},
+        {"await": "sleeper"}
+      ]
+    },
+    {
+      "id": "faults.guest-stop-unconfirmed-then-destroy",
+      "title": "A delete ends the VM of a machine whose process stop was never confirmed and reaches destroyed",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Unconfirmed guest process stop", "scenario": "Delete settles an unconfirmed process"},
+      "requires": ["system_disks", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"guest_stop": {"mode": "unconfirmed", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "run", "on": "m", "args": {"command": ["/bin/sleep", "603"]}, "error": {"reason": "aborted"}, "background": {"name": "sleeper", "withinMs": 40000}},
+        {"call": "exec", "on": "m", "args": {"command": ["pgrep", "-x", "sleep"]}, "expect": {"exitCode": 0}, "retry": {"withinMs": 8000}},
+        {"call": "stop", "on": "m", "error": {"reason": "internal"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "destroyed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}},
+        {"await": "sleeper"}
+      ]
+    },
+    {
+      "id": "faults.cleanup-step-fails-then-destroy-retried",
+      "title": "A cleanup that fails at instance stop leaves the machine cleanup-failed and the next delete destroys it",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Failed cleanup step", "scenario": "Step fails then succeeds"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"cleanup": {"step": "instance_stop", "mode": "fail", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "cleanup-failed"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.cleanup-step-fails-then-lease-expiry",
+      "title": "A lease machine whose process cleanup failed is retried by the host after another grace and destroyed",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Failed cleanup step", "scenario": "Step fails then succeeds"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 1, "faults": {"cleanup": {"step": "processes", "mode": "fail", "times": 1}}}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "lease": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "negotiate", "capture": "host"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "retry": {"withinMs": {"$add": [{"$var": "host.machineLeaseMs"}, 5000]}}, "expect": {"state": "destroyed"}}
+      ]
+    },
+    {
+      "id": "faults.fault-on-one-machine-only",
+      "title": "A fault naming one machine leaves another machine of the host destroyed normally",
+      "verifies": {"capability": "host-fault-injection", "requirement": "Faults select machines by name", "scenario": "Fault on one machine only"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk", "fault_host"],
+      "setup": {"system": {"max_machines": 2, "faults": {"shutdown_timeout_ms": 1500, "qemu_terminate": {"mode": "ignore", "times": 1, "machine_name": "faulty"}}}},
+      "steps": [
+        {"call": "start", "args": {"name": "faulty", "system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "start", "args": {"name": "healthy", "system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512}, "capture": "ok", "expect": {"state": "running"}},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"state": "running"}},
+        {"call": "destroy", "on": "ok", "expect": {"state": "destroyed"}},
+        {"call": "destroy", "on": "m", "expect": {"state": "cleanup-failed"}},
+        {"call": "refresh", "on": "o", "expect": {"state": "cleanup-failed"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}}
+      ]
+    }
+  ]
+}

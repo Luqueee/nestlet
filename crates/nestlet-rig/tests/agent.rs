@@ -22,6 +22,7 @@ fn config(script: &str, tag: &str) -> AgentConfig {
         commands,
         env_file: None,
         host_binary: None,
+        fault_host_binary: None,
         sandbox: false,
         scratch: std::env::temp_dir().join(format!("rig-agent-test.{}.{tag}", std::process::id())),
         binaries: Default::default(),

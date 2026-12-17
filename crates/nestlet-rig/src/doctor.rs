@@ -25,6 +25,9 @@ if [ -x "$2/bin/nestlet-host" ]; then
 else
   echo host_bin=no
 fi
+if [ -x "$2/bin/nestlet-host-fault" ]; then
+  echo fault_host_libs_missing=$(ldd "$2/bin/nestlet-host-fault" 2>&1 | grep -c "not found")
+fi
 echo glibc=$(ldd --version 2>&1 | head -1)
 echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
 "#;
@@ -165,6 +168,16 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
                 "nestlet-host resolves its libraries and glibc symbols here ({})",
                 facts.get("glibc").map_or("glibc unknown", String::as_str)
             ),
+        );
+    }
+    // Only a node synced for fault scenarios has this second host; its absence is not a failure.
+    if node.ssh.is_some()
+        && let Some(missing) = number(facts, "fault_host_libs_missing")
+    {
+        add(
+            "fault-host-libraries",
+            missing == 0,
+            "nestlet-host-fault resolves its libraries and glibc symbols here".to_string(),
         );
     }
     let cpus = number(facts, "cpus");
