@@ -111,8 +111,11 @@
     "src/facade/volume_wire.ts",
     "src/generated/build_pb.ts",
     "src/generated/machines_pb.ts",
+    "src/machine/build/upload.ts",
+    "src/machine/disks.ts",
     "src/machine/errors.ts",
     "src/machine/images.ts",
+    "src/machine/inventory.ts",
     "src/machine/snapshots.ts",
     "src/machine/transport.ts",
     "src/machine/volumes.ts",
@@ -370,6 +373,24 @@
     "src/model/build.ts",
     "src/model/client.ts"
   ],
+  "src/machine/build/upload.ts": [
+    "@bufbuild/protobuf",
+    "src/facade/build.ts",
+    "src/facade/build_wire.ts",
+    "src/generated/build_pb.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/transport.ts"
+  ],
+  "src/machine/disks.ts": [
+    "src/facade/capabilities.ts",
+    "src/facade/system_disk.ts",
+    "src/facade/system_disk_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/references.ts",
+    "src/machine/transport.ts"
+  ],
   "src/machine/errors.ts": ["src/facade/errors_reasons.ts", "src/rpc/connection.ts"],
   "src/machine/fork.ts": [
     "src/facade/machine.ts",
@@ -408,6 +429,24 @@
     "src/model/workload.ts",
     "src/rpc/connection.ts"
   ],
+  "src/machine/inventory.ts": [
+    "node:crypto",
+    "src/facade/capabilities.ts",
+    "src/facade/image.ts",
+    "src/facade/image_wire.ts",
+    "src/facade/machine.ts",
+    "src/facade/machine_wire.ts",
+    "src/facade/machines.ts",
+    "src/facade/machines_size.ts",
+    "src/facade/network_plan_wire.ts",
+    "src/facade/network_planner.ts",
+    "src/facade/snapshot.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/references.ts",
+    "src/machine/transport.ts",
+    "src/model/core.ts"
+  ],
   "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
@@ -441,7 +480,7 @@
     "src/model/process.ts",
     "src/rpc/call.ts"
   ],
-  "src/machine/references.ts": ["src/machine/errors.ts"],
+  "src/machine/references.ts": ["src/machine/errors.ts", "src/model/core.ts"],
   "src/machine/snapshots.ts": [
     "node:crypto",
     "src/facade/capabilities.ts",

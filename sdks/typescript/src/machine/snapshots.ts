@@ -7,18 +7,11 @@ import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import { toRestoreReport, toSnapshot } from '../facade/snapshot_wire';
 import { MachinesService } from '../generated/machines_pb';
 import type { Machine } from '../model/core';
-import { InvalidReferenceError, mapped, replayed } from './errors';
-import { namedRef, nonEmpty, optionalString, u32 } from './references';
+import { mapped, replayed } from './errors';
+import { namedRef, nonEmpty, optionalString, sourceId, u32 } from './references';
 import type { Transport } from './transport';
 
 type Gate = (operation: string, capability: keyof HostCapabilities) => Promise<unknown>;
-
-function sourceId(source: Machine | string): string {
-  const id = typeof source === 'string' ? source : source?.id;
-  if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
-    throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
-  return id;
-}
 
 type Hooks = { adopt: (reply: MachineReply, report?: RestoreReport) => Machine };
 interface Context {
