@@ -114,11 +114,12 @@ func (m *Machine) observe(incoming *MachineNetwork, direct bool) {
 
 // observeLocked keeps what the handle knows about the network. A reply that omits the network
 // leaves it alone unless it answers a direct request about this machine; an older observation
-// never replaces a newer one; a machine that is not running has no guest to ask.
+// never replaces a newer one, and a status without an observation (zero time: no guest to ask
+// now) replaces any; a machine that is not running has no guest to ask.
 func (m *Machine) observeLocked(incoming *MachineNetwork, direct bool) {
 	switch {
 	case incoming != nil:
-		if m.network == nil || !incoming.ObservedAt.Before(m.network.ObservedAt) {
+		if m.network == nil || incoming.ObservedAt.IsZero() || !incoming.ObservedAt.Before(m.network.ObservedAt) {
 			m.network = incoming
 		}
 	case direct:

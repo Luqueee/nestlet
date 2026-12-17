@@ -67,10 +67,12 @@ message NetworkStatus {
   }];
   // Short reason when the state is not CONFIGURED (for example "duplicate address").
   string detail = 8 [(nestlet.field) = {omit_empty: true}];
-  // When the host last heard from the guest.
+  // When the host last heard from the guest; absent when it has not heard from it (the machine is
+  // not running or the guest has not been observed yet).
   google.protobuf.Timestamp observe_time = 10 [(nestlet.field) = {
     public_name: "observedAt"
     repr: "timestamp"
+    omit_empty: true
   }];
 }
 // A NIC on an administrator-approved host bridge. The host creates one TAP per running

@@ -142,6 +142,30 @@ await test('refresh reads the host and a lease change replaces the address', asy
   }
 });
 
+await test('a status the host has not observed (no time) is read and replaces the last one', async () => {
+  const unobserved = {
+    state: S.UNKNOWN,
+    mode: 'dhcp',
+    mac: '02:00:00:00:00:01',
+    detail: 'the machine is not running',
+  };
+  let current = /** @type {Record<string, unknown>} */ (configured());
+  const host = await fakeHost({
+    start: () => withNetwork('m-1', configured()),
+    inspect: (r) => ({ ...wire(r.machineId, MachineState.STOPPED), network: current }),
+  });
+  try {
+    const machine = await start(host);
+    current = unobserved;
+    await machine.refresh();
+    assert.equal(machine.network?.state, 'unknown');
+    assert.equal(machine.network?.observedAt, undefined);
+    assert.equal(machine.network?.detail, 'the machine is not running');
+  } finally {
+    await host.close();
+  }
+});
+
 await test('refresh without a network clears it, and a host failure keeps the last observation', async () => {
   let reply = /** @type {'none' | 'fail'} */ ('none');
   const host = await fakeHost({
