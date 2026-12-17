@@ -29,9 +29,9 @@ export function machineOperations(
 {% endfor %}
     },
 {% endfor %}
-{% if hand %}
-    ...volumeOperations(t, gate),
-{% endif %}
+{% for h in hand %}
+    {{ h }}
+{% endfor %}
   };
 }
 {% if calls or call_groups %}

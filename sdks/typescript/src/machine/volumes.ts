@@ -4,18 +4,11 @@ import type { HostCapabilities } from '../facade/capabilities';
 import type { Volume } from '../facade/volume';
 import { toVolume } from '../facade/volume_wire';
 import { MachinesService } from '../generated/machines_pb';
-import { InvalidReferenceError, MachineConfigError, mapped } from './errors';
+import { MachineConfigError, mapped } from './errors';
+import { namedRef, nonEmpty } from './references';
 import type { Transport } from './transport';
 
 type Gate = (operation: string, capability: keyof HostCapabilities) => Promise<unknown>;
-
-/** A Volume selects its exact generation (name and id); a string, whatever the host calls the name. */
-function volumeRef(field: string, value: Volume | string): { name: string; id: string } {
-  const named = typeof value === 'string' ? { name: value, id: '' } : value;
-  if (named?.name && (typeof value === 'string' || (value.kind === 'volume' && value.id)))
-    return { name: named.name, id: named.id };
-  throw new InvalidReferenceError(field, 'must be a Volume or its name');
-}
 
 /** The durable volumes of the host; the host validates names and sizes. */
 export function volumeOperations(t: Transport, gate: Gate) {
@@ -34,8 +27,7 @@ export function volumeOperations(t: Transport, gate: Gate) {
      * the size is above the host's per-volume limit or the total quota.
      */
     async createVolume(name: string, sizeBytes: ByteSize): Promise<Volume> {
-      if (typeof name !== 'string' || !name)
-        throw new MachineConfigError('name', 'must be a non-empty string');
+      nonEmpty('name', name);
       const size = parseSize('sizeBytes', sizeBytes);
       if (size > 0xffff_ffff_ffff_ffffn)
         throw new MachineConfigError('sizeBytes', 'must fit in 64 bits');
@@ -45,14 +37,14 @@ export function volumeOperations(t: Transport, gate: Gate) {
     },
     /** Resolves a volume by name, optionally pinned to the id it was issued for. */
     async openVolume(volume: Volume | string): Promise<Volume> {
-      const request = volumeRef('name', volume);
+      const request = namedRef('volume', 'name', volume);
       return call('openVolume', (m) =>
         m.call(MachinesService.method.getVolume, request, t.signal, 5000),
       );
     },
     /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
     async removeVolume(volume: Volume | string): Promise<Volume> {
-      const request = volumeRef('volume', volume);
+      const request = namedRef('volume', 'volume', volume);
       return call('removeVolume', (m) =>
         m.call(MachinesService.method.deleteVolume, request, t.signal, 60000),
       );
