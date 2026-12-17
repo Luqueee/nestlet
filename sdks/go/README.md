@@ -47,6 +47,8 @@ func main() {
 
 The same code is `src/example_test.go`, which `go vet` compiles, so it cannot drift from the API.
 
+Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for the opt-in real-host test, skipped unless `NESTLET_REAL_MANAGED=1`). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
+
 - `OpenLocal(ctx)` exposes the full client API, including `LoadImage` and `CreateVolume`, on the same managed host without a socket. Close it when finished, and keep it open while using machines started through its builder.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,

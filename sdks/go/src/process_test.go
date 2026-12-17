@@ -16,14 +16,15 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/Luqueee/nestlet/sdks/go/tests/fakehost"
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
 type runStream = grpc.BidiStreamingServer[wire.RunMachineProcessRequest, wire.RunMachineProcessResponse]
 
-// processHost serves the machine of forwardHost and runs each process stream with `run`.
+// processHost serves the machine of fakehost.Forward and runs each process stream with `run`.
 type processHost struct {
-	*forwardHost
+	*fakehost.Forward
 	run     func(runStream) error
 	streams atomic.Int32
 }
@@ -35,8 +36,8 @@ func (h *processHost) RunMachineProcess(s runStream) error {
 
 func serveProcess(t *testing.T, offered bool, run func(runStream) error) (*Machine, *processHost) {
 	t.Helper()
-	h := &processHost{forwardHost: offering(false), run: run}
-	h.caps.MachineProcess = offered
+	h := &processHost{Forward: fakehost.Offering(false), run: run}
+	h.Caps.MachineProcess = offered
 	path := filepath.Join(t.TempDir(), "s.sock")
 	lis, err := net.Listen("unix", path)
 	if err != nil {
@@ -312,5 +313,13 @@ func TestAHostWithoutTheCapabilityRefusesBeforeOpeningAStream(t *testing.T) {
 	}
 	if h.streams.Load() != 0 {
 		t.Fatal("a stream was opened")
+	}
+}
+
+func configProblem(t *testing.T, err error, field string) {
+	t.Helper()
+	var config *ConfigError
+	if !errors.As(err, &config) || config.Field != field {
+		t.Fatalf("want a ConfigError on %q, got %v", field, err)
 	}
 }

@@ -12,12 +12,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Luqueee/nestlet/sdks/go/tests/fakehost"
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-type localTestHost struct{ *forwardHost }
+type localTestHost struct{ *fakehost.Forward }
 
 func (h *localTestHost) CreateMachine(ctx context.Context, r *wire.CreateMachineRequest) (*wire.Machine, error) {
 	if r.GetImage() != nil {
@@ -28,7 +29,7 @@ func (h *localTestHost) CreateMachine(ctx context.Context, r *wire.CreateMachine
 		_, _ = fmt.Fprintf(file, "image:%s\n", r.GetImage().GetReference())
 		_ = file.Close()
 	}
-	return h.forwardHost.CreateMachine(ctx, r)
+	return h.Forward.CreateMachine(ctx, r)
 }
 
 func (h *localTestHost) CreateSnapshot(_ context.Context, r *wire.CreateSnapshotRequest) (*wire.Snapshot, error) {
@@ -61,8 +62,8 @@ func TestManagedHelper(t *testing.T) {
 		os.Exit(2)
 	}
 	server := grpc.NewServer()
-	host := offering(false)
-	host.caps.MemoryCheckpoint = true
+	host := fakehost.Offering(false)
+	host.Caps.MemoryCheckpoint = true
 	wire.RegisterMachinesServiceServer(server, &localTestHost{host})
 	go func() { _ = server.Serve(listener) }()
 	log("start")

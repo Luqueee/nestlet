@@ -1,6 +1,8 @@
-package nestlet
+package unit
 
 import (
+	"github.com/Luqueee/nestlet/sdks/go/src"
+
 	"context"
 	"fmt"
 	"net"
@@ -33,7 +35,7 @@ func image(n int) *wire.Image {
 	return &wire.Image{HostId: "h", Digest: fmt.Sprintf("sha256:%064x", n)}
 }
 
-func listClient(t *testing.T, l *lister) *Client {
+func listClient(t *testing.T, l *lister) *nestlet.Client {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "s.sock")
 	lis, err := net.Listen("unix", path)
@@ -44,7 +46,7 @@ func listClient(t *testing.T, l *lister) *Client {
 	wire.RegisterMachinesServiceServer(s, l)
 	go func() { _ = s.Serve(lis) }()
 	t.Cleanup(s.Stop)
-	c, err := Dial(path)
+	c, err := nestlet.Dial(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,4 +1,4 @@
-package nestlet
+package real
 
 import (
 	"bufio"
@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/Luqueee/nestlet/sdks/go/src"
 	"io"
 	"os"
 	"os/exec"
@@ -71,7 +72,7 @@ func TestManagedLocalReal(t *testing.T) {
 	t.Setenv("NESTLET_CONFIG", profilePath)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	machine, err := StartSystem(ctx, required("NESTLET_SYSTEM_DISK_ID"))
+	machine, err := nestlet.StartSystem(ctx, required("NESTLET_SYSTEM_DISK_ID"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +85,7 @@ func TestManagedLocalReal(t *testing.T) {
 			}
 		}
 	})
-	result, err := machine.Exec(ctx, Argv("uname", "-s"), nil)
+	result, err := machine.Exec(ctx, nestlet.Argv("uname", "-s"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func TestManagedLocalReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	machine = nil
-	client, err := OpenLocal(ctx)
+	client, err := nestlet.OpenLocal(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,25 +124,25 @@ func TestManagedLocalReal(t *testing.T) {
 	if err := os.WriteFile(profilePath, badProfile, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	machine, err = Start(ctx, image.Digest)
+	machine, err = nestlet.Start(ctx, image.Digest)
 	if err == nil {
 		t.Fatal("expected a missing kernel to prevent startup")
 	}
 	if err := os.WriteFile(profilePath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	machine, err = Start(ctx, image.Digest)
+	machine, err = nestlet.Start(ctx, image.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err = machine.Exec(ctx, Argv("/workload", "context"), nil)
+	result, err = machine.Exec(ctx, nestlet.Argv("/workload", "context"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if result.ExitCode == nil || *result.ExitCode != 0 {
 		t.Fatalf("unexpected image result: %+v", result)
 	}
-	client, err = OpenLocal(ctx)
+	client, err = nestlet.OpenLocal(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +190,7 @@ func TestManagedLocalReal(t *testing.T) {
 	if err != nil || len(sockets) != 2 {
 		t.Fatalf("expected two managed hosts: %v, %v", sockets, err)
 	}
-	attached, err := Dial(sockets[0])
+	attached, err := nestlet.Dial(sockets[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +198,7 @@ func TestManagedLocalReal(t *testing.T) {
 	if err := errors.Join(negotiateErr, attached.Close()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := machine.Exec(ctx, Argv("/workload", "context"), nil); err != nil {
+	if _, err := machine.Exec(ctx, nestlet.Argv("/workload", "context"), nil); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = io.WriteString(stdin, "stop\n")
@@ -229,7 +230,7 @@ func TestManagedLocalRealChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	client, err := OpenLocal(ctx)
+	client, err := nestlet.OpenLocal(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +239,7 @@ func TestManagedLocalRealChild(t *testing.T) {
 			t.Errorf("close client: %v", err)
 		}
 	}()
-	machine, err := Start(ctx, os.Getenv("NESTLET_CHILD_IMAGE"))
+	machine, err := nestlet.Start(ctx, os.Getenv("NESTLET_CHILD_IMAGE"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +249,8 @@ func TestManagedLocalRealChild(t *testing.T) {
 		}
 	}()
 	_, err = client.CreateVolume(ctx, os.Getenv("NESTLET_CHILD_VOLUME"), 16<<20)
-	var refusal *Error
-	if !errors.As(err, &refusal) || refusal.Kind != KindAlreadyExists {
+	var refusal *nestlet.Error
+	if !errors.As(err, &refusal) || refusal.Kind != nestlet.KindAlreadyExists {
 		t.Fatalf("expected duplicate-volume refusal, got %v", err)
 	}
 	fmt.Println("ready")
