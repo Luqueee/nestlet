@@ -8,11 +8,11 @@ Let a local user enter a fresh Nestlet microVM and inspect active microVMs from 
 
 ### Requirement: Docker-style foreground run
 
-The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`, `-t` and combined `-it`. Bare `nestlet run` SHALL open the configured shell on the configured default local image with input and a TTY. It SHALL NOT download missing images or substitute another image or shell.
+The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`, `-t` and combined `-it`. Bare `nestlet run` SHALL open `/bin/sh` on the `alpine` image with input and a TTY. A missing image SHALL be pulled by the host under its registry policy when the machine starts; the CLI SHALL NOT substitute another image or shell.
 
 #### Scenario: Enter the default image
-- **WHEN** a user runs `nestlet run` on a terminal with valid defaults
-- **THEN** a new microVM opens an interactive guest shell and is released on exit
+- **WHEN** a user runs `nestlet run` on a terminal
+- **THEN** a new microVM opens an interactive guest shell on `alpine`, pulling it first if the catalog lacks it, and is released on exit
 
 #### Scenario: Use an explicit image and command
 - **WHEN** a user runs `nestlet run -it alpine /bin/sh`
@@ -24,7 +24,7 @@ The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`
 
 ### Requirement: Active VM inventory
 
-`nestlet ps` and `nestlet list` SHALL list the current user's active microVMs on their shared local CLI host, with machine ID, image and state. Inventory SHALL NOT start a host, reveal arguments or environment, or include separate private hosts.
+`nestlet ps` and `nestlet list` SHALL list the current user's active microVMs on their shared local CLI host, with machine ID, image and state. Inventory SHALL NOT spawn a host process itself (a host held by systemd socket activation MAY start when the CLI connects), reveal arguments or environment, or include separate private hosts.
 
 #### Scenario: Inspect from a second terminal
 - **WHEN** a foreground run is active and the owner lists machines from another terminal
@@ -36,11 +36,11 @@ The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`
 
 ### Requirement: Opt in to networking for one foreground run
 
-The CLI SHALL accept `--network` before the image for `nestlet run`. With no image or command, `nestlet run --network` SHALL open the configured default shell. The option SHALL NOT enable networking for later runs, private SDK hosts, or other machines. The CLI SHALL fail explicitly if the host does not offer NAT networking (`system.nat`).
+The CLI SHALL accept `--network` before the image for `nestlet run`. With no image or command, `nestlet run --network` SHALL open the default shell on the default image. The option SHALL NOT enable networking for later runs, private SDK hosts, or other machines. The CLI SHALL fail explicitly if the host does not offer NAT networking (the host's `nat` setting, off by default).
 
 #### Scenario: Enable network on the default shell
 - **WHEN** a caller uses `nestlet run --network` with a compatible host and guest
-- **THEN** the configured default interactive shell opens in a machine with outbound networking and DNS
+- **THEN** the default interactive shell opens in a machine with outbound networking and DNS
 
 #### Scenario: Use network with explicit arguments
 - **WHEN** a caller uses `nestlet run -it --network debian /bin/sh`
@@ -69,3 +69,18 @@ The CLI SHALL propagate a usable terminal type when allocating a guest PTY. It S
 #### Scenario: Piped command
 - **WHEN** a command runs without a PTY
 - **THEN** the CLI does not add or override `TERM`
+
+### Requirement: Host discovery without configuration
+The CLI SHALL connect to `--host` or `NESTLET_HOST` when given and otherwise to the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock`. It SHALL NOT read `host.json` or `NESTLET_CONFIG`, SHALL NOT spawn a host, and SHALL keep checking that the socket and its directory are private and owned by the user. When nothing answers, it SHALL fail naming `nestlet setup` and starting `nestlet-host` in the foreground.
+
+#### Scenario: Standard socket
+- **WHEN** a user runs any command with no flags, environment or files
+- **THEN** it connects to the standard socket
+
+#### Scenario: Nothing answers
+- **WHEN** the socket does not exist or no systemd unit answers it
+- **THEN** the CLI exits nonzero with a message naming `nestlet setup` and the foreground host command
+
+#### Scenario: Insecure socket
+- **WHEN** the socket or its directory is not private to the user
+- **THEN** the CLI refuses to connect and says why
