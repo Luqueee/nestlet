@@ -77,7 +77,6 @@ export type {
 
 export type { ExecResult } from './facade/exec';
 export type { ExecOptions, RestartOptions } from './machine/options';
-export type { RegistryPolicy } from './model/system';
 
 export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 
 const mib = 1024 * 1024
 
-// runningHost is a real nestlet-host over placeholder assets, with a stand-in for QEMU that exits at
+// runningHost is a real nestlet-host over a placeholder install directory, with a stand-in for QEMU that exits at
 // once: nothing boots, so only what the host decides on its own (catalog, volumes, refusals) is
 // served. It approves the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
 type runningHost struct {
@@ -48,7 +49,21 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 		_ = os.RemoveAll(dir)
 		return nil, err
 	}
-	for _, name := range []string{"kernel", "initramfs", "boot", "blank", "ovmf-code", "ovmf-vars"} {
+	version, err := hostVersion(bin)
+	if err != nil {
+		return fail(err)
+	}
+	// An install-shaped data directory of placeholder guest files.
+	guest := filepath.Join(dir, "data/nestlet/guest", version)
+	if err := os.MkdirAll(guest, 0o755); err != nil {
+		return fail(err)
+	}
+	for _, name := range []string{"kernel", "initramfs.cpio.gz", "boot.qcow2", "blank.qcow2"} {
+		if err := os.WriteFile(filepath.Join(guest, name), []byte("x"), 0o644); err != nil {
+			return fail(err)
+		}
+	}
+	for _, name := range []string{"ovmf-code", "ovmf-vars"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
 			return fail(err)
 		}
@@ -60,30 +75,37 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 	if err := os.WriteFile(tool, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
 		return fail(err)
 	}
-	system := map[string]any{
+	config := map[string]any{
+		"backend":          map[string]string{"kind": "qemu", "qemu": tool, "qemu_img": tool},
+		"cache_dir":        filepath.Join(dir, "cache"),
 		"store":            filepath.Join(dir, "system-disks"),
 		"firmware":         map[string]string{"code": filepath.Join(dir, "ovmf-code"), "vars_template": filepath.Join(dir, "ovmf-vars")},
 		"bridges":          []string{"br0"},
 		"nat":              true,
 		"max_volume_bytes": 64 * mib,
+		"lease_ms":         1000,
 	}
 	for key, value := range limits {
-		system[key] = setting(value)
+		config[key] = setting(value)
 	}
-	client, socket, terminate, err := launchHost(ctx, nestlet.HostConfig{
-		Executable: bin,
-		Assets: nestlet.HostAssets{
-			Kernel: filepath.Join(dir, "kernel"), Initramfs: filepath.Join(dir, "initramfs"), BootImage: filepath.Join(dir, "boot"),
-			BlankDisk: filepath.Join(dir, "blank"), CacheDir: filepath.Join(dir, "cache"),
-		},
-		Backend: nestlet.HostBackend{"kind": "qemu", "qemu": tool, "qemu_img": tool},
-		System:  system,
-		LeaseMs: 1000,
-	})
+	client, socket, terminate, err := launchHost(ctx, hostSpec{executable: bin, config: config, dataHome: filepath.Join(dir, "data")})
 	if err != nil {
 		return fail(fmt.Errorf("starting nestlet-host: %w", err))
 	}
 	return &runningHost{client: client, socket: socket, terminate: terminate, dir: dir, fixtures: map[string]string{}}, nil
+}
+
+// hostVersion asks a host binary for its version, which names its guest/<version> directory.
+func hostVersion(bin string) (string, error) {
+	out, err := exec.Command(bin, "--version").Output()
+	if err != nil {
+		return "", fmt.Errorf("%s --version: %w", bin, err)
+	}
+	fields := strings.Fields(string(out))
+	if len(fields) != 2 {
+		return "", fmt.Errorf("unexpected version output %q", out)
+	}
+	return fields[1], nil
 }
 
 // setting is a `setup.system` value as the host's configuration has it: a limit is an unsigned
@@ -95,19 +117,26 @@ func setting(value any) any {
 	return value
 }
 
-// launchHost starts a nestlet-host like nestlet.Launch does, but keeps the socket and the host apart
-// from the client: a scenario with two clients closes one and dials the other while the host
-// stays. Launch hides its socket and ties the host to its one client, and the SDK may not grow a
-// public API for tests.
-func launchHost(ctx context.Context, cfg nestlet.HostConfig) (*nestlet.Client, string, func(), error) {
+// hostSpec is one host of a scenario: the `host.json` fields (the socket is added) and the
+// install-shaped directory its guest assets come from.
+type hostSpec struct {
+	executable string
+	config     map[string]any
+	dataHome   string
+}
+
+// launchHost starts a nestlet-host with a per-scenario host.json and keeps the socket and the host
+// apart from the client: a scenario with two clients closes one and dials the other while the host
+// stays. The SDK's private host has no such seam, and it may not grow a public API for tests.
+func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, func(), error) {
 	dir, err := os.MkdirTemp("", "nestlet-")
 	if err != nil {
 		return nil, "", nil, err
 	}
 	socket := filepath.Join(dir, "host.sock")
-	body := map[string]any{"socket": socket, "assets": cfg.Assets, "backend": cfg.Backend, "system": cfg.System}
-	if cfg.LeaseMs != 0 {
-		body["lease_ms"] = cfg.LeaseMs
+	body := map[string]any{"socket": socket}
+	for key, value := range spec.config {
+		body[key] = value
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -119,7 +148,8 @@ func launchHost(ctx context.Context, cfg nestlet.HostConfig) (*nestlet.Client, s
 		_ = os.RemoveAll(dir)
 		return nil, "", nil, err
 	}
-	cmd := exec.Command(cfg.Executable, config)
+	cmd := exec.Command(spec.executable, config)
+	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+spec.dataHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a guest runner the host starts goes with it
 	if err := cmd.Start(); err != nil {
 		_ = os.RemoveAll(dir)

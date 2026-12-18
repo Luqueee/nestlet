@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run lan-lab.mjs in a disposable user and network namespace: a bridge br0 with 192.168.77.1/24
-# and no uplink. Needs the lab environment of the real tests (NESTLET_HOST_BIN, NESTLET_KERNEL,
-# NESTLET_INITRAMFS, NESTLET_BOOT_IMAGE, NESTLET_BLANK_DISK, NESTLET_CACHE_DIR,
+# and no uplink. Needs the lab environment of the real tests (NESTLET_HOST_BIN, XDG_DATA_HOME
+# as the install-shaped guest directory, NESTLET_CACHE_DIR,
 # NESTLET_OVMF_CODE, NESTLET_OVMF_VARS, NESTLET_SYSTEM_DISK_STORE) and NESTLET_SYSTEM_DISK_ID, the
 # id of a disk sealed with a LAN-capable agent; also dnsmasq, tcpdump, ip, node, a C compiler and
 # /dev/net/tun. A rootless user namespace denies setgroups, which dnsmasq calls at start-up even as

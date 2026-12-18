@@ -69,7 +69,9 @@ pub fn lab_variables(env_file: &Path) -> Result<Vec<(String, String)>, String> {
     let mut found: Vec<(String, String)> = String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|l| l.split_once('='))
-        .filter(|(k, _)| k.starts_with("NESTLET_") && !k.starts_with("NESTLET_RIG_"))
+        .filter(|(k, _)| {
+            (k.starts_with("NESTLET_") && !k.starts_with("NESTLET_RIG_")) || *k == "XDG_DATA_HOME"
+        })
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect();
     found.sort();
@@ -287,8 +289,13 @@ fn lab_files(env_file: &Path) -> Result<Vec<(PathBuf, String)>, String> {
     let store = Path::new(get("NESTLET_SYSTEM_DISK_STORE")?);
     let mut files = vec![
         (
-            PathBuf::from(get("NESTLET_INITRAMFS")?),
-            "$NESTLET_INITRAMFS".to_owned(),
+            nestlet_runtime::install::guest_dir(Path::new(get("XDG_DATA_HOME")?))
+                .join(nestlet_runtime::install::INITRAMFS),
+            format!(
+                "$XDG_DATA_HOME/nestlet/guest/{}/{}",
+                nestlet_runtime::install::VERSION,
+                nestlet_runtime::install::INITRAMFS
+            ),
         ),
         // The generated OCI fixture: a truncated or stale copy would pass every disk check.
         (
@@ -358,7 +365,7 @@ mod tests {
             ("NESTLET_SYSTEM_DISK_STORE", "/store"),
             ("NESTLET_SYSTEM_DISK_ID", "sys"),
             ("NESTLET_BUILD_DISK_ID", "bld"),
-            ("NESTLET_INITRAMFS", "/rd"),
+            ("XDG_DATA_HOME", "/rd"),
             ("NESTLET_OCI_ARCHIVE", "/gen/oci-fixture.tar"),
         ] {
             text.push_str(&format!("export {k}='{v}'\n"));

@@ -1,7 +1,8 @@
 use std::{
+    env,
     fs::{self, File},
     io::{self, Read},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -13,7 +14,7 @@ use tokio_stream::{Stream, StreamExt, wrappers::UnixListenerStream};
 
 use crate::{
     BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
-    VzGuest, host::tool,
+    VzGuest, host::tool, install,
 };
 
 mod faults;
@@ -23,29 +24,37 @@ pub(crate) mod reason;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+/// The optional host configuration: every field has a default, a present file is strict.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
-    pub(crate) socket: PathBuf,
-    assets: Assets,
+    /// `$XDG_RUNTIME_DIR/nestlet/host.sock` when absent; ignored under `--managed`.
+    socket: Option<PathBuf>,
+    /// QEMU with tools from `PATH` when absent.
+    #[serde(default)]
     backend: Backend,
     /// Removed; kept only to fail with the replacement instead of "unknown field".
+    assets: Option<serde::de::IgnoredAny>,
+    /// Removed; same.
     images: Option<serde::de::IgnoredAny>,
+    /// Removed; same.
+    system: Option<serde::de::IgnoredAny>,
     #[serde(default = "default_lease_ms")]
     lease_ms: u32,
+    /// Still read by the CLI until it stops reading this file.
     pub(crate) default_image: Option<String>,
+    /// Still read by the CLI until it stops reading this file.
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
     foreground_guest_statistics: bool,
-    /// Present only on a host that serves machines booted from system disks.
-    system: Option<System>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct System {
-    store: PathBuf,
-    firmware: SystemFirmware,
+    /// Machine store; `$XDG_STATE_HOME/nestlet/store` when absent.
+    store: Option<PathBuf>,
+    /// Shared image cache; `$XDG_STATE_HOME/nestlet/cache` when absent.
+    cache_dir: Option<PathBuf>,
+    /// `mkfs.ext4`; searched on `PATH` when absent.
+    mkfs_ext4: Option<PathBuf>,
+    /// OVMF code and variable template; found in the known distribution paths when absent.
+    firmware: Option<SystemFirmware>,
     #[serde(default)]
     bridges: Vec<String>,
     /// What a DHCP or empty-bridge request attaches to; must be one of `bridges`.
@@ -113,17 +122,6 @@ struct SystemFirmware {
     vars_template: PathBuf,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Assets {
-    kernel: PathBuf,
-    initramfs: PathBuf,
-    boot_image: PathBuf,
-    blank_disk: PathBuf,
-    cache_dir: PathBuf,
-    mkfs_ext4: Option<PathBuf>,
-}
-
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum Backend {
@@ -147,6 +145,15 @@ enum Guest {
     MacOs,
 }
 
+impl Default for Backend {
+    fn default() -> Self {
+        Backend::Qemu {
+            qemu: None,
+            qemu_img: None,
+        }
+    }
+}
+
 impl Backend {
     /// A VZ backend names its guest, and a macOS guest names its bundle.
     fn validate(&self) -> io::Result<()> {
@@ -163,20 +170,122 @@ impl Backend {
     }
 }
 
-impl System {
-    fn validate(&self) -> io::Result<()> {
-        if ![
-            &self.store,
-            &self.firmware.code,
-            &self.firmware.vars_template,
-        ]
-        .iter()
-        .all(|path| path.is_absolute())
+/// The `0700` directory a default path lives in; an existing directory is left as it is.
+fn create_private_dir(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+}
+
+impl Config {
+    /// The configuration file to read: the argument, else `NESTLET_CONFIG`, else
+    /// `$XDG_CONFIG_HOME/nestlet/host.json` when it exists. `None` means all defaults.
+    fn locate(argument: Option<&Path>) -> io::Result<Option<PathBuf>> {
+        if let Some(path) = argument {
+            return Ok(Some(path.to_owned()));
+        }
+        if let Some(path) = env::var_os("NESTLET_CONFIG").filter(|path| !path.is_empty()) {
+            return Ok(Some(path.into()));
+        }
+        let Ok(home) = install::config_home() else {
+            return Ok(None);
+        };
+        let path = home.join("nestlet/host.json");
+        match fs::metadata(&path) {
+            Ok(_) => Ok(Some(path)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The located configuration, or the defaults when there is none.
+    pub(crate) fn open(argument: Option<&Path>) -> io::Result<Self> {
+        match Self::locate(argument)? {
+            Some(path) => Self::load(&path),
+            None => Self::parse(b"{}"),
+        }
+    }
+
+    pub(crate) fn load(path: &Path) -> io::Result<Self> {
+        let file = File::open(path)?;
+        let mut bytes = Vec::new();
+        file.take(MAX_MESSAGE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_MESSAGE_BYTES {
+            return Err(invalid("host configuration exceeds 64 KiB"));
+        }
+        Self::parse(&bytes)
+    }
+
+    fn parse(bytes: &[u8]) -> io::Result<Self> {
+        let config: Self = serde_json::from_slice(bytes).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid host JSON configuration: {error}"),
+            )
+        })?;
+        if config.images.is_some() {
+            return Err(invalid(
+                "invalid host JSON configuration: removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive",
+            ));
+        }
+        if config.assets.is_some() {
+            return Err(invalid(
+                "invalid host JSON configuration: removed field `assets`: guest assets are resolved from the install location (`nestlet setup`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field",
+            ));
+        }
+        if config.system.is_some() {
+            return Err(invalid(
+                "invalid host JSON configuration: removed field `system`: move its fields (`store`, `firmware`, `bridges`, ...) to the top level",
+            ));
+        }
+        config.backend.validate()?;
+        config.validate_machines()?;
+        Ok(config)
+    }
+
+    /// The socket to bind or connect to.
+    pub(crate) fn socket(&self) -> io::Result<PathBuf> {
+        match &self.socket {
+            Some(socket) => Ok(socket.clone()),
+            None => install::default_socket(),
+        }
+    }
+
+    /// The machine store, without creating it.
+    fn store_path(&self) -> io::Result<PathBuf> {
+        match &self.store {
+            Some(store) => Ok(store.clone()),
+            None => Ok(install::state_dir()?.join("store")),
+        }
+    }
+
+    fn cache_path(&self) -> io::Result<PathBuf> {
+        match &self.cache_dir {
+            Some(cache) => Ok(cache.clone()),
+            None => Ok(install::state_dir()?.join("cache")),
+        }
+    }
+
+    fn validate_machines(&self) -> io::Result<()> {
+        if self
+            .store
+            .iter()
+            .chain(&self.cache_dir)
+            .chain(
+                self.firmware
+                    .iter()
+                    .flat_map(|f| [&f.code, &f.vars_template]),
+            )
+            .any(|path| !path.is_absolute())
         {
-            return Err(invalid("system paths must be absolute"));
+            return Err(invalid(
+                "store, cache_dir and firmware paths must be absolute",
+            ));
         }
         if !(1..=64).contains(&self.max_machines) {
-            return Err(invalid("system max_machines out of range"));
+            return Err(invalid("max_machines out of range"));
         }
         let mut seen = std::collections::HashSet::new();
         if !self
@@ -184,36 +293,60 @@ impl System {
             .iter()
             .all(|bridge| BridgeAttachment::is_valid_bridge_name(bridge) && seen.insert(bridge))
         {
-            return Err(invalid("system bridges must be unique interface names"));
+            return Err(invalid("bridges must be unique interface names"));
         }
         if self
             .default_bridge
             .as_ref()
             .is_some_and(|default| !self.bridges.contains(default))
         {
-            return Err(invalid("system default_bridge must be one of the bridges"));
+            return Err(invalid("default_bridge must be one of the bridges"));
         }
         Ok(())
     }
 
-    fn into_service(
-        self,
-        backend: &Backend,
-        host: Arc<Host>,
-        ttl: Duration,
-    ) -> io::Result<machines::Service> {
-        let Backend::Qemu { qemu, qemu_img } = backend else {
-            return Err(invalid("system disks need the qemu backend"));
+    fn validate_host(&self) -> io::Result<()> {
+        if !(1_000..=300_000).contains(&self.lease_ms) {
+            return Err(invalid("host lease out of range"));
+        }
+        faults::check(self.faults.as_ref())?;
+        Ok(())
+    }
+
+    /// The host of this configuration: guest assets from the install location, the cache
+    /// directory created.
+    fn host(&self) -> io::Result<Host> {
+        let cache_dir = self.cache_path()?;
+        create_private_dir(&cache_dir)?;
+        let assets = host_assets(
+            install::guest_assets()?,
+            cache_dir,
+            self.backend.clone(),
+            self.mkfs_ext4.clone(),
+        )?;
+        Host::new(assets)
+    }
+
+    fn into_service(self, host: Arc<Host>, ttl: Duration) -> io::Result<machines::Service> {
+        let Backend::Qemu { qemu, qemu_img } = &self.backend else {
+            // A VZ host serves no machines.
+            return Ok(machines::Service::unconfigured());
         };
+        let (qemu, qemu_img) = (qemu.clone(), qemu_img.clone());
+        let store_dir = self.store_path()?;
         faults::install(self.faults);
+        let (code, vars_template) = match self.firmware {
+            Some(firmware) => (firmware.code, firmware.vars_template),
+            None => install::find_firmware()?,
+        };
         let firmware = Firmware {
-            code: self.firmware.code,
-            vars_template: self.firmware.vars_template,
+            code,
+            vars_template,
         };
         if !firmware.code.is_file() || !firmware.vars_template.is_file() {
-            return Err(invalid("system firmware files must exist"));
+            return Err(invalid("firmware files must exist"));
         }
-        let store = SystemDiskStore::open(&self.store)?;
+        let store = SystemDiskStore::open(&store_dir)?;
         let backend = QemuBackend::new(
             tool("qemu-system-x86_64", qemu.clone())?,
             tool("qemu-img", qemu_img.clone())?,
@@ -308,96 +441,62 @@ impl System {
     }
 }
 
-impl Config {
-    pub(crate) fn load(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
-        let mut bytes = Vec::new();
-        file.take(MAX_MESSAGE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_MESSAGE_BYTES {
-            return Err(invalid("host configuration exceeds 64 KiB"));
+/// The files and tools of a host; overrides and the cache directory must be absolute.
+fn host_assets(
+    guest: install::GuestAssets,
+    cache_dir: PathBuf,
+    backend: Backend,
+    mkfs_ext4: Option<PathBuf>,
+) -> io::Result<HostAssets> {
+    let (backend, overrides) = match backend {
+        Backend::Qemu { qemu, qemu_img } => {
+            let overrides = [qemu.clone(), qemu_img.clone()];
+            (BackendConfig::Qemu { qemu, qemu_img }, overrides.to_vec())
         }
-        let config: Self = serde_json::from_slice(&bytes).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("invalid host JSON configuration: {error}"),
-            )
-        })?;
-        if config.images.is_some() {
-            return Err(invalid(
-                "invalid host JSON configuration: removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive",
-            ));
+        Backend::Vz {
+            helper,
+            guest,
+            bundle,
+        } => {
+            let overrides = vec![Some(helper.clone()), bundle.clone()];
+            let guest = match (guest, bundle) {
+                (Guest::MacOs, Some(bundle)) => VzGuest::MacOs { bundle },
+                _ => VzGuest::Linux,
+            };
+            (BackendConfig::Vz { helper, guest }, overrides)
         }
-        config.backend.validate()?;
-        if let Some(system) = &config.system {
-            if !matches!(config.backend, Backend::Qemu { .. }) {
-                return Err(invalid("system disks need the qemu backend"));
-            }
-            system.validate()?;
-        }
-        Ok(config)
+    };
+    if std::iter::once(&cache_dir)
+        .chain(overrides.iter().flatten())
+        .chain(&mkfs_ext4)
+        .any(|p| !p.is_absolute())
+    {
+        return Err(invalid(
+            "host asset paths and tool overrides must be absolute",
+        ));
     }
-
-    fn validate_host(&self) -> io::Result<()> {
-        if !(1_000..=300_000).contains(&self.lease_ms) {
-            return Err(invalid("host lease out of range"));
-        }
-        faults::check(
-            self.system
-                .as_ref()
-                .and_then(|system| system.faults.as_ref()),
-        )?;
-        Ok(())
-    }
+    Ok(HostAssets {
+        kernel: guest.kernel,
+        initramfs: guest.initramfs,
+        boot_image: guest.boot_image,
+        blank_disk: guest.blank_disk,
+        cache_dir,
+        backend,
+        mkfs_ext4,
+    })
 }
 
-impl Assets {
-    fn into_host(self, backend: Backend) -> io::Result<Host> {
-        let (backend, overrides) = match backend {
-            Backend::Qemu { qemu, qemu_img } => {
-                let overrides = [qemu.clone(), qemu_img.clone()];
-                (BackendConfig::Qemu { qemu, qemu_img }, overrides.to_vec())
-            }
-            Backend::Vz {
-                helper,
-                guest,
-                bundle,
-            } => {
-                let overrides = vec![Some(helper.clone()), bundle.clone()];
-                let guest = match (guest, bundle) {
-                    (Guest::MacOs, Some(bundle)) => VzGuest::MacOs { bundle },
-                    _ => VzGuest::Linux,
-                };
-                (BackendConfig::Vz { helper, guest }, overrides)
-            }
-        };
-        let required = [
-            &self.kernel,
-            &self.initramfs,
-            &self.boot_image,
-            &self.blank_disk,
-            &self.cache_dir,
-        ];
-        if required
-            .into_iter()
-            .chain(overrides.iter().flatten())
-            .chain(&self.mkfs_ext4)
-            .any(|p| !p.is_absolute())
-        {
-            return Err(invalid(
-                "host asset paths and tool overrides must be absolute",
-            ));
-        }
-        Host::new(HostAssets {
-            kernel: self.kernel,
-            initramfs: self.initramfs,
-            boot_image: self.boot_image,
-            blank_disk: self.blank_disk,
-            cache_dir: self.cache_dir,
-            backend,
-            mkfs_ext4: self.mkfs_ext4,
-        })
-    }
+/// The configuration file a host would read (`NESTLET_CONFIG`, else the user's `host.json` when it
+/// exists); `None` means defaults.
+#[doc(hidden)]
+pub fn locate_host_config() -> io::Result<Option<PathBuf>> {
+    Config::locate(None)
+}
+
+/// The machine store a configuration file selects (default `$XDG_STATE_HOME/nestlet/store`).
+#[doc(hidden)]
+pub fn host_store(config_file: &Path) -> io::Result<PathBuf> {
+    Config::load(config_file)?.store_path()
 }
 
 fn invalid(message: &'static str) -> io::Error {
@@ -450,21 +549,24 @@ fn only_host_user(
     })
 }
 
-/// Start the private per-session host service from the launcher's JSON configuration.
-pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::load(config_file)?;
+/// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
+/// `host.json`, else the defaults.
+pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+    let config = Config::open(config_file)?;
     config.validate_host()?;
-    let host = Arc::new(config.assets.into_host(config.backend.clone())?);
+    let socket = config.socket()?;
+    if config.socket.is_none() {
+        create_private_dir(socket.parent().expect("a default socket has a directory"))?;
+    }
+    let host = Arc::new(config.host()?);
     let ttl = Duration::from_millis(config.lease_ms.into());
-    let machines = match config.system {
-        Some(system) => system
-            .into_service(&config.backend, host.clone(), ttl)?
-            .with_foreground_guest_statistics(config.foreground_guest_statistics),
-        None => machines::Service::unconfigured(),
-    };
+    let statistics = config.foreground_guest_statistics;
+    let machines = config
+        .into_service(host.clone(), ttl)?
+        .with_foreground_guest_statistics(statistics);
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
     const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
-    let listener = bind(&config.socket)?;
+    let listener = bind(&socket)?;
     // A connection that goes silent is dropped, which ends its owner streams.
     let (interval, timeout) = machines::keepalive(ttl);
     let server = tonic::transport::Server::builder()

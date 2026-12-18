@@ -118,55 +118,32 @@ pub fn parse(args: &[OsString]) -> Result<PathBuf, Failure> {
     }
 }
 
-pub fn profile_path(
-    nestlet_config: Option<OsString>,
-    xdg: Option<OsString>,
-    home: Option<OsString>,
-) -> Result<PathBuf, Failure> {
-    let non_empty = |v: Option<OsString>| v.filter(|v| !v.is_empty());
-    if let Some(path) = non_empty(nestlet_config) {
-        return Ok(path.into());
-    }
-    let base = match (non_empty(xdg), non_empty(home)) {
-        (Some(xdg), _) => PathBuf::from(xdg),
-        (None, Some(home)) => PathBuf::from(home).join(".config"),
-        _ => {
-            return Err(fail(
-                "config_missing",
-                "set NESTLET_CONFIG or HOME to locate the host profile",
-            ));
+/// The host configuration for `socket`: the optional profile (see `locate_host_config`) with the
+/// socket set, whatever it said. The server validates the rest when it loads the file.
+pub fn host_config(profile: Option<&Path>, socket: &Path) -> Result<String, Failure> {
+    let mut value = match profile {
+        None => serde_json::Value::Object(Default::default()),
+        Some(profile) => {
+            let file = File::open(profile).map_err(|e| {
+                fail(
+                    "config_missing",
+                    format!("cannot open host profile {}: {e}", profile.display()),
+                )
+            })?;
+            let mut bytes = Vec::new();
+            file.take(PROFILE_MAX + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| fail("config_invalid", format!("cannot read host profile: {e}")))?;
+            if bytes.len() as u64 > PROFILE_MAX {
+                return Err(fail("config_invalid", "host profile exceeds 64 KiB"));
+            }
+            serde_json::from_slice(&bytes)
+                .map_err(|e| fail("config_invalid", format!("invalid host profile JSON: {e}")))?
         }
     };
-    Ok(base.join("nestlet/host.json"))
-}
-
-/// The host configuration for `socket`: the profile with the socket added. The server validates
-/// the rest when it loads the file.
-pub fn host_config(profile: &Path, socket: &Path) -> Result<String, Failure> {
-    let file = File::open(profile).map_err(|e| {
-        fail(
-            "config_missing",
-            format!("cannot open host profile {}: {e}", profile.display()),
-        )
-    })?;
-    let mut bytes = Vec::new();
-    file.take(PROFILE_MAX + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| fail("config_invalid", format!("cannot read host profile: {e}")))?;
-    if bytes.len() as u64 > PROFILE_MAX {
-        return Err(fail("config_invalid", "host profile exceeds 64 KiB"));
-    }
-    let mut value: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|e| fail("config_invalid", format!("invalid host profile JSON: {e}")))?;
     let object = value
         .as_object_mut()
         .ok_or_else(|| fail("config_invalid", "host profile must be a JSON object"))?;
-    if object.contains_key("socket") {
-        return Err(fail(
-            "config_invalid",
-            "host profile must not set socket; the application chooses it",
-        ));
-    }
     let socket = socket
         .to_str()
         .ok_or_else(|| fail("usage", "socket path must be UTF-8"))?;
@@ -535,9 +512,9 @@ pub fn run(args: &[OsString]) -> i32 {
         Ok(s) => s,
         Err(f) => return bail(&mut reply, f, "none"),
     };
-    let var = |k| std::env::var_os(k);
-    let config = match profile_path(var("NESTLET_CONFIG"), var("XDG_CONFIG_HOME"), var("HOME"))
-        .and_then(|p| host_config(&p, &socket))
+    let config = match nestlet_runtime::locate_host_config()
+        .map_err(|e| fail("config_invalid", format!("cannot locate host profile: {e}")))
+        .and_then(|p| host_config(p.as_deref(), &socket))
     {
         Ok(c) => c,
         Err(f) => return bail(&mut reply, f, "none"),
@@ -676,16 +653,11 @@ pub fn run(args: &[OsString]) -> i32 {
     // Without a confirmed-empty group nothing is reclaimed, whatever happens to the lock.
     drop(lock);
     let mut reclaim_failure = None;
-    if confirmed {
-        let store = serde_json::from_str::<serde_json::Value>(&config)
-            .ok()
-            .and_then(|c| c.pointer("/system/store")?.as_str().map(PathBuf::from));
-        if let Some(store) = store {
-            match nestlet_runtime::SystemDiskStore::reclaim_host_scratch(&store, &dir) {
-                Ok(true) => {}
-                Ok(false) => reclaim_failure = Some("the session lock is still held".to_owned()),
-                Err(e) => reclaim_failure = Some(format!("cannot reclaim host scratch: {e}")),
-            }
+    if confirmed && let Ok(store) = nestlet_runtime::host_store(&config_file) {
+        match nestlet_runtime::SystemDiskStore::reclaim_host_scratch(&store, &dir) {
+            Ok(true) => {}
+            Ok(false) => reclaim_failure = Some("the session lock is still held".to_owned()),
+            Err(e) => reclaim_failure = Some(format!("cannot reclaim host scratch: {e}")),
         }
     }
     let confirmed = confirmed && reclaim_failure.is_none();
@@ -767,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn arguments_and_profile_location() {
+    fn arguments() {
         let os = |s: &str| OsString::from(s);
         assert_eq!(
             parse(&[os("--socket"), os("/a/s")]),
@@ -781,41 +753,31 @@ mod tests {
         ] {
             assert_eq!(parse(&bad).unwrap_err().code, "usage");
         }
-        let p = |c, x, h| profile_path(c, x, h).map_err(|f| f.code);
-        assert_eq!(
-            p(Some(os("/c.json")), Some(os("/x")), None),
-            Ok("/c.json".into())
-        );
-        assert_eq!(
-            p(None, Some(os("/x")), Some(os("/h"))),
-            Ok("/x/nestlet/host.json".into())
-        );
-        assert_eq!(
-            p(None, Some(os("")), Some(os("/h"))),
-            Ok("/h/.config/nestlet/host.json".into())
-        );
-        assert_eq!(p(None, None, None), Err("config_missing"));
     }
 
     #[test]
-    fn profile_gets_the_socket_and_may_not_choose_one() {
+    fn profile_is_optional_and_always_gets_the_socket() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("host.json");
+        let socket = |config: String| serde_json::from_str::<serde_json::Value>(&config).unwrap();
         assert_eq!(
-            host_config(&path, Path::new("/s")).unwrap_err().code,
+            socket(host_config(None, Path::new("/s")).unwrap()),
+            serde_json::json!({ "socket": "/s" })
+        );
+        assert_eq!(
+            host_config(Some(&path), Path::new("/s")).unwrap_err().code,
             "config_missing"
         );
-        fs::write(&path, r#"{"lease_ms": 5}"#).unwrap();
-        let v: serde_json::Value =
-            serde_json::from_str(&host_config(&path, Path::new("/s")).unwrap()).unwrap();
+        fs::write(&path, r#"{"lease_ms": 5, "socket": "/x"}"#).unwrap();
+        let v = socket(host_config(Some(&path), Path::new("/s")).unwrap());
         assert_eq!(
             (v["socket"].as_str(), v["lease_ms"].as_u64()),
             (Some("/s"), Some(5))
         );
-        for bad in [r#"{"socket":"/x"}"#, "[]", "nope"] {
+        for bad in ["[]", "nope"] {
             fs::write(&path, bad).unwrap();
             assert_eq!(
-                host_config(&path, Path::new("/s")).unwrap_err().code,
+                host_config(Some(&path), Path::new("/s")).unwrap_err().code,
                 "config_invalid"
             );
         }

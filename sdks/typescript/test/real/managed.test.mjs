@@ -11,6 +11,22 @@ import { hostConfig } from '../support/real-support.mjs';
 
 const test = t.test(nodeTest);
 
+/**
+ * Runs `start` with `XDG_DATA_HOME` pointing at a directory with no install.
+ * @template T
+ * @param {string} dir
+ * @param {() => Promise<T>} start
+ */
+async function withoutInstall(dir, start) {
+  const installed = process.env.XDG_DATA_HOME;
+  process.env.XDG_DATA_HOME = join(dir, 'no-install');
+  try {
+    return await start();
+  } finally {
+    process.env.XDG_DATA_HOME = installed;
+  }
+}
+
 /** @param {string} dir */
 async function hostSockets(dir) {
   return (
@@ -43,7 +59,8 @@ test(
   'managed hosts boot images independently against one real store',
   { needs: ['lab', 'ociArchive', 'qemus'] },
   async ({ lab, ociArchive, qemus }) => {
-    const { Image, Machine, Volume, createNestletClient } = await import('../../dist/index.js');
+    const { HostSetupError, Image, Machine, Volume, createNestletClient } =
+      await import('../../dist/index.js');
     const dir = await mkdtemp(join(lab.cacheDir, 'managed-test-'));
     const executable = join(dir, 'nestlet-host');
     const profile = join(dir, 'host.json');
@@ -68,17 +85,10 @@ test(
       process.env.NESTLET_CONFIG = profile;
       delete process.env.NESTLET_SOCKET;
       const image = await Image.load(ociArchive);
-      await writeFile(
-        profile,
-        JSON.stringify({
-          ...config,
-          assets: { ...config.assets, kernel: join(dir, 'missing-kernel') },
-        }),
+      await assert.rejects(
+        withoutInstall(dir, () => Machine.start(image)),
+        (error) => error instanceof HostSetupError && /nestlet setup/.test(error.message),
       );
-      await assert.rejects(async () => {
-        machine = await Machine.start(image);
-      });
-      await writeFile(profile, JSON.stringify(config));
       machine = await Machine.start(image);
       const volumeName = `managed-${randomUUID().slice(0, 8)}`;
       volume = await Volume.create(volumeName, '16MiB');

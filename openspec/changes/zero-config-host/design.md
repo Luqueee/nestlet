@@ -109,7 +109,7 @@ A private host shares `$XDG_STATE_HOME/nestlet/` with the daemon; the existing r
 | Optional config | `$XDG_CONFIG_HOME/nestlet/host.json` |
 | Units | `$XDG_CONFIG_HOME/systemd/user/nestlet.socket`, `nestlet.service` |
 
-Asset lookup order: user data dir, then the directory next to the binary. Tests and the rig point `XDG_DATA_HOME` at a directory laid out like an install; there is no asset-path option.
+Fixed file names in `guest/<version>/` (`<version>` is the host crate version, printed by `nestlet-host --version`): `kernel`, `initramfs.cpio.gz`, `boot.qcow2`, `blank.qcow2`. A directory is used only when it holds all four. Asset lookup order: user data dir, then `<directory of the binary>/../share/nestlet/guest/<version>/`. Tests and the rig point `XDG_DATA_HOME` at a directory laid out like an install; there is no asset-path option.
 
 ## Migration
 

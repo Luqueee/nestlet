@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs';
 import { service, tinfra } from 'tinfra';
 import { countOwnedQemus, ownerVariable } from './test/support/qemu-owner.mjs';
 import { hostConfig, realClient } from './test/support/real-support.mjs';
-import type { SystemOptions } from './dist/index.js';
 import type { Lab, RealClient } from './test/support/real-support.mjs';
 
 const registries = [
@@ -48,10 +47,7 @@ function readLab(): Lab {
   };
   const lab: Lab = {
     hostBin: read('NESTLET_HOST_BIN'),
-    kernel: read('NESTLET_KERNEL'),
-    initramfs: read('NESTLET_INITRAMFS'),
-    bootImage: read('NESTLET_BOOT_IMAGE'),
-    blankDisk: read('NESTLET_BLANK_DISK'),
+    dataHome: read('XDG_DATA_HOME'),
     cacheDir: read('NESTLET_CACHE_DIR'),
     systemDiskStore: read('NESTLET_SYSTEM_DISK_STORE'),
     systemDiskId: read('NESTLET_SYSTEM_DISK_ID', false),
@@ -72,6 +68,7 @@ function hostService(maxMachines: number, system: Record<string, unknown> = {}) 
   const lab = readLab();
   return service({
     command: [lab.hostBin, '{dir}/host.json'],
+    env: { XDG_DATA_HOME: lab.dataHome },
     files: { 'host.json': JSON.stringify(hostConfig(lab, '{dir}/host.sock', maxMachines, system)) },
     ready: { type: 'socket', path: '{dir}/host.sock', timeoutMs: 20_000 },
   });
@@ -94,8 +91,8 @@ const t = tinfra
     'realClient',
     ({ lab }) => {
       const clients: RealClient[] = [];
-      const open = (maxMachines: number, extra?: Partial<SystemOptions>) => {
-        const client = realClient(lab, maxMachines, extra);
+      const open = async (maxMachines: number, extra?: Record<string, unknown>) => {
+        const client = await realClient(lab, maxMachines, extra);
         clients.push(client);
         return client;
       };

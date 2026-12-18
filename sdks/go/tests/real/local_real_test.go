@@ -46,18 +46,14 @@ func TestManagedLocalReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	profile := map[string]any{
-		"assets": map[string]any{
-			"kernel": required("NESTLET_KERNEL"), "initramfs": required("NESTLET_INITRAMFS"),
-			"boot_image": required("NESTLET_BOOT_IMAGE"), "blank_disk": required("NESTLET_BLANK_DISK"), "cache_dir": cache,
-		},
-		"backend": map[string]any{"kind": "qemu"},
-		"system": map[string]any{
-			"store":        required("NESTLET_SYSTEM_DISK_STORE"),
-			"firmware":     map[string]any{"code": required("NESTLET_OVMF_CODE"), "vars_template": required("NESTLET_OVMF_VARS")},
-			"max_machines": 2,
-		},
-		"lease_ms": 3000,
+		"cache_dir":    cache,
+		"store":        required("NESTLET_SYSTEM_DISK_STORE"),
+		"firmware":     map[string]any{"code": required("NESTLET_OVMF_CODE"), "vars_template": required("NESTLET_OVMF_VARS")},
+		"max_machines": 2,
+		"lease_ms":     3000,
 	}
+	// The guest comes from the install-shaped XDG_DATA_HOME the environment already holds.
+	required("XDG_DATA_HOME")
 	data, err := json.Marshal(profile)
 	if err != nil {
 		t.Fatal(err)
@@ -114,22 +110,14 @@ func TestManagedLocalReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	client = nil
-	assets := profile["assets"].(map[string]any)
-	assets["kernel"] = filepath.Join(dir, "missing-kernel")
-	badProfile, err := json.Marshal(profile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(profilePath, badProfile, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// A start with no install under XDG_DATA_HOME fails with the setup error.
+	installed := os.Getenv("XDG_DATA_HOME")
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "no-install"))
 	machine, err = nestlet.Start(ctx, image.Digest)
-	if err == nil {
-		t.Fatal("expected a missing kernel to prevent startup")
+	if err == nil || !strings.Contains(err.Error(), "nestlet setup") {
+		t.Fatalf("expected missing guest assets to prevent startup naming `nestlet setup`: %v", err)
 	}
-	if err := os.WriteFile(profilePath, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("XDG_DATA_HOME", installed)
 	machine, err = nestlet.Start(ctx, image.Digest)
 	if err != nil {
 		t.Fatal(err)

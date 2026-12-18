@@ -152,12 +152,12 @@ refused or silent endpoint as `connected: false`, which is what a released forwa
 A run uses one host kind and says so in its report; a claim of conformance names it.
 Both kinds are the real `nestlet-host` binary, started fresh for each scenario.
 
-- **fake**: placeholder assets and a stand-in for QEMU that exits at once (the same host as
+- **fake**: a placeholder install directory (`XDG_DATA_HOME`) and a stand-in for QEMU that exits at once (the same host as
   `test/support/fake-host.mjs`). No guest boots, so it serves what the host decides alone: the
   catalog, volumes, capability reports and every refusal made before a boot. It approves the bridge
   `br0`, sets no default bridge and limits volumes to 64 MiB; scenarios may rely on that.
 - **real**: QEMU/KVM guests, from the lab of the real-host tests (`NESTLET_HOST_BIN`,
-  `NESTLET_KERNEL`, ..., `NESTLET_SYSTEM_DISK_ID`; `NESTLET_OCI_ARCHIVE` and `NESTLET_BUILD_DISK_ID`
+  `XDG_DATA_HOME` (an install-shaped guest directory), ..., `NESTLET_SYSTEM_DISK_ID`; `NESTLET_OCI_ARCHIVE` and `NESTLET_BUILD_DISK_ID`
   enable the scenarios that need them). Docker Hub is its one registry.
 
 ## Skipping and the report

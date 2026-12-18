@@ -2,168 +2,58 @@ package nestlet
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"syscall"
+	"strings"
 	"time"
 )
 
-// HostAssets are the files and directories a launched host boots guests from.
-type HostAssets struct {
-	Kernel    string `json:"kernel"`
-	Initramfs string `json:"initramfs"`
-	BootImage string `json:"boot_image"`
-	BlankDisk string `json:"blank_disk"`
-	CacheDir  string `json:"cache_dir"`
-	MkfsExt4  string `json:"mkfs_ext4,omitempty"`
-}
-
-// HostBackend selects what runs the guests: `{"kind": "qemu", "qemu": ..., "qemu_img": ...}` or
-// `{"kind": "vz", "helper": ...}`.
-type HostBackend map[string]string
-
-// HostConfig is the configuration of a nestlet-host that Launch starts. The names inside System
-// are the host's own (`store`, `firmware`, `bridges`, `registries`, `build`, ...); the host
-// refuses a configuration it does not accept.
-type HostConfig struct {
-	// Executable is the nestlet-host binary.
-	Executable string `json:"-"`
-	Assets     HostAssets
-	Backend    HostBackend
-	// System is the section that makes the host serve machines; without it it serves none.
-	System map[string]any
-	// LeaseMs is sent only when non-zero; the host then defaults it to 3000 ms.
-	LeaseMs uint32
-}
-
-const maxConfigBytes = 64 * 1024
-
-// socketWait bounds how long a launched host has to create its socket.
+// socketWait bounds how long a private host has to answer ready.
 const socketWait = 20 * time.Second
 
-// Launch starts a nestlet-host with cfg in a private temporary directory, waits for its socket and
-// returns a client for it. Close stops the host and removes the directory.
-func Launch(ctx context.Context, cfg HostConfig) (*Client, error) {
-	dir, err := os.MkdirTemp("", "nestlet-")
-	if err != nil {
-		return nil, err
+// SetupError means no host can run here: `nestlet-host` is not on PATH, or the host reports that
+// its guest assets or /dev/kvm are missing. Its message names `nestlet setup`.
+type SetupError struct {
+	Reason string
+	Err    error
+}
+
+func (e *SetupError) Error() string { return "nestlet: " + e.Reason }
+func (e *SetupError) Unwrap() error { return e.Err }
+
+// standardSocket is $XDG_RUNTIME_DIR/nestlet/host.sock, or "" without an absolute runtime directory.
+func standardSocket() string {
+	runtime := os.Getenv("XDG_RUNTIME_DIR")
+	if !filepath.IsAbs(runtime) {
+		return ""
 	}
-	socket := filepath.Join(dir, "host.sock")
-	host, err := startHost(ctx, cfg, dir, socket)
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, err
+	return filepath.Join(runtime, "nestlet/host.sock")
+}
+
+// Connect returns a client for the host this user would use: the standard socket
+// ($XDG_RUNTIME_DIR/nestlet/host.sock) when something accepts connections there (a running daemon
+// or socket activation; closing the client never stops it), else a private `nestlet-host
+// --managed` found on PATH, stopped by Close. A private host reads the same optional host.json and
+// finds the same installed guest assets as any host; nothing configures it here and nothing is
+// downloaded. When no host can run (`nestlet-host` missing, assets not installed, no usable
+// /dev/kvm) the error is a *SetupError naming `nestlet setup`. Use Dial for a socket you name.
+func Connect(ctx context.Context) (*Client, error) {
+	if socket := standardSocket(); socket != "" {
+		var dialer net.Dialer
+		if conn, err := dialer.DialContext(ctx, "unix", socket); err == nil {
+			_ = conn.Close()
+			return Dial(socket)
+		}
 	}
-	client, err := connect("unix:"+socket, func() error {
-		err := host.terminate()
-		return errors.Join(err, os.RemoveAll(dir))
-	})
-	if err != nil {
-		_ = host.terminate()
-		_ = os.RemoveAll(dir)
+	client, err := startLocal(ctx)
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		return nil, &SetupError{Reason: "nestlet-host was not found on PATH: install Nestlet and run `nestlet setup`", Err: err}
+	case err != nil && strings.Contains(err.Error(), "nestlet setup"):
+		return nil, &SetupError{Reason: strings.TrimPrefix(err.Error(), "nestlet: "), Err: err}
 	}
 	return client, err
-}
-
-func startHost(ctx context.Context, cfg HostConfig, dir, socket string) (*process, error) {
-	body := map[string]any{"socket": socket, "assets": cfg.Assets, "backend": cfg.Backend}
-	if cfg.System != nil {
-		body["system"] = cfg.System
-	}
-	if cfg.LeaseMs != 0 {
-		body["lease_ms"] = cfg.LeaseMs
-	}
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxConfigBytes {
-		return nil, errors.New("nestlet: host configuration is too large")
-	}
-	path := filepath.Join(dir, "host.json")
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return nil, err
-	}
-	// Its own process group: a guest runner the host starts goes with it.
-	cmd := exec.Command(cfg.Executable, path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	host := &process{cmd: cmd, exited: make(chan struct{})}
-	go func() {
-		_ = cmd.Wait()
-		close(host.exited)
-	}()
-	deadline := time.NewTimer(socketWait)
-	defer deadline.Stop()
-	for {
-		if conn, err := net.Dial("unix", socket); err == nil {
-			_ = conn.Close()
-			if err := checkPermissions(dir, path, socket); err != nil {
-				_ = host.terminate()
-				return nil, err
-			}
-			return host, nil
-		}
-		select {
-		case <-host.exited:
-			return nil, errors.New("nestlet: host exited during startup")
-		case <-deadline.C:
-			_ = host.terminate()
-			return nil, fmt.Errorf("nestlet: host did not create %s in %s", socket, socketWait)
-		case <-ctx.Done():
-			_ = host.terminate()
-			return nil, ctx.Err()
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
-
-// checkPermissions refuses a host whose socket, configuration or directory another user could
-// reach: the directory and its files must be private to this user and the socket a socket.
-func checkPermissions(dir, config, socket string) error {
-	for _, want := range []struct {
-		path string
-		mode os.FileMode
-	}{{dir, 0o700}, {config, 0o600}, {socket, 0o600}} {
-		info, err := os.Lstat(want.path)
-		if err != nil {
-			return err
-		}
-		owner, ok := info.Sys().(*syscall.Stat_t)
-		isSocket := want.path != socket || info.Mode()&os.ModeSocket != 0
-		if !ok || int(owner.Uid) != os.Getuid() || info.Mode().Perm() != want.mode || !isSocket {
-			return errors.New("nestlet: launcher permissions are invalid")
-		}
-	}
-	return nil
-}
-
-type process struct {
-	cmd    *exec.Cmd
-	exited chan struct{}
-}
-
-// terminate asks the host to stop and, when it has not within a few seconds, kills its group.
-func (p *process) terminate() error {
-	select {
-	case <-p.exited:
-		return nil
-	default:
-	}
-	_ = p.cmd.Process.Signal(syscall.SIGTERM)
-	select {
-	case <-p.exited:
-		return nil
-	case <-time.After(5 * time.Second):
-		_ = syscall.Kill(-p.cmd.Process.Pid, syscall.SIGKILL)
-		<-p.exited
-		return errors.New("nestlet: host did not stop on SIGTERM and was killed")
-	}
 }

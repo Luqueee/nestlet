@@ -121,13 +121,13 @@ fn launch_with(
     launch_configured(root, agent, shell, guest_statistics, None)
 }
 
-/// As [`launch_with`], with the keys of `system` (an object) added to the host's `system` section.
+/// As [`launch_with`], with the keys of `extra` (an object) added to the host configuration.
 fn launch_configured(
     root: &Path,
     agent: Option<&Path>,
     shell: Option<&Path>,
     guest_statistics: bool,
-    system: Option<serde_json::Value>,
+    extra: Option<serde_json::Value>,
 ) -> Launcher {
     let BackendConfig::Qemu { qemu, qemu_img } = crate::registry::selected_backend() else {
         panic!("this test drives QEMU only")
@@ -160,19 +160,29 @@ fn launch_configured(
         .env("NESTLET_OCI_USER", "1000:1000")
         .env_remove("NESTLET_CLI_SMOKE_SHELL");
     run(&mut user);
-    let initramfs = root.join("initramfs.cpio.gz");
+    // The prepared guest laid out like an install; the host finds it through `XDG_DATA_HOME`.
+    let data = root.join("data");
+    let guest = nestlet_runtime::install::guest_dir(&data);
+    fs::create_dir_all(&guest).unwrap();
+    for (name, source) in [
+        (nestlet_runtime::install::KERNEL, "bzImage"),
+        (nestlet_runtime::install::BOOT_IMAGE, "base.qcow2"),
+    ] {
+        std::os::unix::fs::symlink(fixture.join(source), guest.join(name)).unwrap();
+    }
+    let initramfs = guest.join(nestlet_runtime::install::INITRAMFS);
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
     fs::set_permissions(&initramfs, fs::Permissions::from_mode(0o600)).unwrap();
-    fs::copy(helper, root.join("nestlet-oci-prepare")).unwrap();
-    run(Command::new("bash").args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"]).current_dir(root));
+    fs::copy(helper, guest.join("nestlet-oci-prepare")).unwrap();
+    run(Command::new("bash").args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"]).current_dir(&guest));
     if let Some(agent) = agent {
-        fs::copy(agent, root.join("agent")).expect("copy rebuilt static guest agent");
+        fs::copy(agent, guest.join("agent")).expect("copy rebuilt static guest agent");
         run(Command::new("bash")
             .args(["-c", "set -euo pipefail; printf 'agent\\n' | cpio -o -H newc | gzip -n >> initramfs.cpio.gz"])
-            .current_dir(root));
+            .current_dir(&guest));
     }
     let raw = root.join("blank.raw");
-    let blank = root.join("blank.qcow2");
+    let blank = guest.join(nestlet_runtime::install::BLANK_DISK);
     fs::File::create(&raw)
         .unwrap()
         .set_len(128 * 1024 * 1024)
@@ -210,9 +220,8 @@ exec mkfs.ext4 "$@"
         "lease_ms": 3000,
         "foreground_guest_statistics": guest_statistics,
         "backend": { "kind": "qemu", "qemu": qemu, "qemu_img": qemu_img },
-        "assets": { "kernel": fixture.join("bzImage"), "initramfs": initramfs,
-            "boot_image": fixture.join("base.qcow2"), "blank_disk": blank,
-            "cache_dir": cache, "mkfs_ext4": mkfs }
+        "cache_dir": cache,
+        "mkfs_ext4": mkfs
     });
     // Image machines boot like any machine; the firmware files only have to exist.
     let (store, code, vars) = (
@@ -224,15 +233,15 @@ exec mkfs.ext4 "$@"
     fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
     fs::write(&code, b"").unwrap();
     fs::write(&vars, b"").unwrap();
-    settings["system"] = json!({
-        "store": store, "firmware": { "code": code, "vars_template": vars }, "max_machines": 2,
-        "nat": true
-    });
-    if let Some(system) = system {
-        settings["system"]
+    settings["store"] = json!(store);
+    settings["firmware"] = json!({ "code": code, "vars_template": vars });
+    settings["max_machines"] = json!(2);
+    settings["nat"] = json!(true);
+    if let Some(extra) = extra {
+        settings
             .as_object_mut()
             .expect("a machines host")
-            .extend(system.as_object().expect("system keys").clone());
+            .extend(extra.as_object().expect("configuration keys").clone());
     }
     if shell.is_some() {
         settings["default_image"] = json!("fixture");
@@ -242,6 +251,7 @@ exec mkfs.ext4 "$@"
     let child = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
         .arg(config)
         .env("TMPDIR", &runtime)
+        .env("XDG_DATA_HOME", &data)
         .env("NESTLET_SMOKE_ENTERED", root.join("entered"))
         .env("NESTLET_SMOKE_GATE", &gate)
         .spawn()

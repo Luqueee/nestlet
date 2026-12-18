@@ -95,7 +95,7 @@ test(
   'the catalog verifies, tags, saves, prunes and removes images',
   { needs: ['realClient'] },
   async ({ realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     const dir = mkdtempSync(join(tmpdir(), 'nestlet-images-'));
     /** @param {string} name @param {Uint8Array} bytes */
     const write = (name, bytes) => {
@@ -168,7 +168,7 @@ test(
   'an archive of several megabytes streams in and out intact',
   { needs: ['realClient'] },
   async ({ realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     const dir = mkdtempSync(join(tmpdir(), 'nestlet-images-big-'));
     try {
       const { machines } = client;

@@ -31,27 +31,21 @@ const check = (name, ok, detail = '') => {
 // ---- the host
 const config = {
   socket: path.join(work, 'host.sock'),
-  assets: {
-    kernel: env('NESTLET_KERNEL'),
-    initramfs: env('NESTLET_INITRAMFS'),
-    boot_image: env('NESTLET_BOOT_IMAGE'),
-    blank_disk: env('NESTLET_BLANK_DISK'),
-    cache_dir: env('NESTLET_CACHE_DIR'),
-  },
+  cache_dir: env('NESTLET_CACHE_DIR'),
   backend: { kind: 'qemu' },
-  system: {
-    store: env('NESTLET_SYSTEM_DISK_STORE'),
-    firmware: { code: env('NESTLET_OVMF_CODE'), vars_template: env('NESTLET_OVMF_VARS') },
-    max_machines: 4,
-    bridges: [bridge],
-    default_bridge: bridge,
-    nat: true,
-  },
+  store: env('NESTLET_SYSTEM_DISK_STORE'),
+  firmware: { code: env('NESTLET_OVMF_CODE'), vars_template: env('NESTLET_OVMF_VARS') },
+  max_machines: 4,
+  bridges: [bridge],
+  default_bridge: bridge,
+  nat: true,
   lease_ms: 30_000,
 };
 fs.writeFileSync(path.join(work, 'host.json'), JSON.stringify(config));
 const disk = env('NESTLET_SYSTEM_DISK_ID');
 const host = spawn(env('NESTLET_HOST_BIN'), [path.join(work, 'host.json')], {
+  // The guest assets: XDG_DATA_HOME holds nestlet/guest/<version>/ (the lab's install layout).
+  env: { ...process.env, XDG_DATA_HOME: env('XDG_DATA_HOME') },
   stdio: ['ignore', fs.openSync(path.join(work, 'host.log'), 'w'), fs.openSync(path.join(work, 'host.log'), 'a')],
 });
 for (let i = 0; i < 200 && !fs.existsSync(config.socket); i++) await sleep(100);

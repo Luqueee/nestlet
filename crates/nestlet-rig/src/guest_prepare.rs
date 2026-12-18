@@ -6,7 +6,9 @@
 //! The guest layout is the documented one of the fixtures (`tests/fixtures/system-disk`): the agent is
 //! `/usr/local/bin/nestlet-agent` and a build disk also has the tools in `BUILD_TOOLS`. The lab needs
 //! `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_BUILD_DISK_ID` (different) and
-//! `NESTLET_INITRAMFS` (the baseline), The OCI fixture is generated, so a configured
+//! `XDG_DATA_HOME` (an install-shaped directory holding the baseline guest files, see
+//! `nestlet_runtime::install`). The prepared result is laid out the same way under `data/` and the
+//! generated environment exports its `XDG_DATA_HOME`. The OCI fixture is generated, so a configured
 //! `NESTLET_OCI_ARCHIVE` is ignored and never read.
 
 use crate::guest_build::GuestBinaries;
@@ -21,7 +23,9 @@ use std::time::{Duration, Instant};
 
 const STORE_DIR: &str = "store";
 const FLAT_DIR: &str = "flat";
-const INITRAMFS: &str = "initramfs.cpio.gz";
+const INITRAMFS: &str = nestlet_runtime::install::INITRAMFS;
+/// The install-shaped data directory of a result: `data/nestlet/guest/<version>/`.
+const DATA_DIR: &str = "data";
 const ENV_FILE: &str = "prepared.env";
 const STAGE_DIR: &str = ".stage";
 const OCI_DIR: &str = ".oci";
@@ -77,7 +81,7 @@ pub(crate) fn prepare(
     let created = [
         STORE_DIR,
         FLAT_DIR,
-        INITRAMFS,
+        DATA_DIR,
         ENV_FILE,
         VALIDATION_DIR,
         STAGE_DIR,
@@ -133,7 +137,7 @@ fn prepare_into(
         );
     }
     let source_store = PathBuf::from(lab.required("NESTLET_SYSTEM_DISK_STORE")?);
-    let initramfs = PathBuf::from(lab.required("NESTLET_INITRAMFS")?);
+    let baseline = nestlet_runtime::install::guest_dir(Path::new(lab.required("XDG_DATA_HOME")?));
     // Read before anything runs: a lab without roles is a configuration error, not a default.
     let roles = [
         read_role(&source_store, system_id)?,
@@ -157,7 +161,7 @@ fn prepare_into(
     // The store holds its own copies now; the flattened ones would only double the size.
     fs::remove_dir_all(&flat).map_err(|e| format!("removing {}: {e}", flat.display()))?;
 
-    append_initramfs(&initramfs, binaries, out_dir)?;
+    install_guest(&baseline, binaries, out_dir)?;
 
     build_oci_fixture(lab, binaries, out_dir)?;
 
@@ -183,7 +187,27 @@ fn prepare_into(
     Ok(path)
 }
 
-/// The prepared lab: the same variables with the store, initramfs and OCI fixture moved to `final_dir`.
+/// Lays the guest out as an install under `out_dir/data`: the baseline's kernel, boot image and blank
+/// disk, and its initramfs with the current binaries appended.
+fn install_guest(baseline: &Path, binaries: &GuestBinaries, out_dir: &Path) -> Result<(), String> {
+    use nestlet_runtime::install;
+    let guest = install::guest_dir(&out_dir.join(DATA_DIR));
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&guest)
+            .map_err(|e| format!("creating {}: {e}", guest.display()))?;
+    }
+    for name in [install::KERNEL, install::BOOT_IMAGE, install::BLANK_DISK] {
+        fs::copy(baseline.join(name), guest.join(name))
+            .map_err(|e| format!("copying {}: {e}", baseline.join(name).display()))?;
+    }
+    append_initramfs(&baseline.join(INITRAMFS), binaries, &guest)
+}
+
+/// The prepared lab: the same variables with the store, guest install and OCI fixture moved to `final_dir`.
 /// The configured `NESTLET_OCI_ARCHIVE` is replaced by the generated one (added when it was not set).
 fn render_env(lab: &Lab, final_dir: &Path) -> String {
     let mut text = String::new();
@@ -204,7 +228,7 @@ fn render_env(lab: &Lab, final_dir: &Path) -> String {
     for (name, value) in vars {
         let value = match name {
             "NESTLET_SYSTEM_DISK_STORE" => final_dir.join(STORE_DIR).to_string_lossy().into_owned(),
-            "NESTLET_INITRAMFS" => final_dir.join(INITRAMFS).to_string_lossy().into_owned(),
+            "XDG_DATA_HOME" => final_dir.join(DATA_DIR).to_string_lossy().into_owned(),
             _ => value,
         };
         text.push_str(&format!("export {name}={}\n", quote(&value)));
@@ -212,7 +236,7 @@ fn render_env(lab: &Lab, final_dir: &Path) -> String {
     text
 }
 
-/// What the environment file exports, in a clean environment: `NESTLET_*` and `PATH`.
+/// What the environment file exports, in a clean environment: `NESTLET_*`, `XDG_DATA_HOME` and `PATH`.
 struct Lab {
     vars: Vec<(String, String)>,
     path: Option<String>,
@@ -243,7 +267,7 @@ impl Lab {
         for item in String::from_utf8_lossy(env0).split('\0') {
             match item.split_once('=') {
                 Some(("PATH", value)) => lab.path = Some(value.to_owned()),
-                Some((name, value)) if name.starts_with("NESTLET_") => {
+                Some((name, value)) if name.starts_with("NESTLET_") || name == "XDG_DATA_HOME" => {
                     lab.vars.push((name.to_owned(), value.to_owned()))
                 }
                 _ => {}
@@ -522,9 +546,9 @@ fn validate(
     out_dir: &Path,
     timeout_s: u64,
 ) -> Result<(), String> {
-    let (store, initramfs, archive) = (
+    let (store, data, archive) = (
         out_dir.join(STORE_DIR),
-        out_dir.join(INITRAMFS),
+        out_dir.join(DATA_DIR),
         out_dir.join(OCI_ARCHIVE),
     );
     let reports = out_dir.join(VALIDATION_DIR);
@@ -536,7 +560,7 @@ fn validate(
             host,
             &[
                 ("NESTLET_SYSTEM_DISK_STORE", &store),
-                ("NESTLET_INITRAMFS", &initramfs),
+                ("XDG_DATA_HOME", &data),
                 ("NESTLET_OCI_ARCHIVE", &archive),
             ],
             timeout_s,
@@ -806,8 +830,10 @@ mod tests {
     }
 
     #[test]
-    fn lab_parses_only_nestlet_and_path() {
-        let lab = Lab::parse(b"HOME=/h\0PATH=/bin:/sbin\0NESTLET_B=2\0NESTLET_A=x=y\0");
+    fn lab_parses_only_nestlet_data_home_and_path() {
+        let lab = Lab::parse(
+            b"HOME=/h\0XDG_STATE_HOME=/s\0PATH=/bin:/sbin\0NESTLET_B=2\0NESTLET_A=x=y\0",
+        );
         assert_eq!(lab.path.as_deref(), Some("/bin:/sbin"));
         assert_eq!(
             lab.vars,
@@ -823,15 +849,15 @@ mod tests {
     #[test]
     fn env_points_at_the_final_directory_and_keeps_the_rest() {
         let lab = Lab::parse(
-            b"PATH=/usr/sbin\0NESTLET_SYSTEM_DISK_STORE=/lab/store\0NESTLET_INITRAMFS=/lab/i.gz\0NESTLET_KERNEL=/lab/k y\0",
+            b"PATH=/usr/sbin\0NESTLET_SYSTEM_DISK_STORE=/lab/store\0XDG_DATA_HOME=/lab/data\0NESTLET_CACHE_DIR=/lab/c y\0",
         );
         let text = render_env(&lab, Path::new("/cache/abc"));
         assert!(
             text.contains("export NESTLET_SYSTEM_DISK_STORE=") && text.contains("/cache/abc/store")
         );
-        assert!(text.contains("/cache/abc/initramfs.cpio.gz"));
-        assert!(text.contains("/lab/k y") && text.contains("/usr/sbin"));
-        assert!(!text.contains("/lab/store") && !text.contains("/lab/i.gz"));
+        assert!(text.contains("export XDG_DATA_HOME=") && text.contains("/cache/abc/data"));
+        assert!(text.contains("/lab/c y") && text.contains("/usr/sbin"));
+        assert!(!text.contains("/lab/store") && !text.contains("/lab/data"));
     }
 
     #[test]
@@ -890,14 +916,17 @@ mod tests {
 
     #[test]
     fn generated_oci_archive_replaces_the_configured_one() {
-        let configured = Lab::parse(b"NESTLET_OCI_ARCHIVE=/lab/old.tar\0NESTLET_KERNEL=/k\0");
+        let configured = Lab::parse(b"NESTLET_OCI_ARCHIVE=/lab/old.tar\0NESTLET_CACHE_DIR=/k\0");
         let text = render_env(&configured, Path::new("/cache/abc"));
         assert!(
             text.contains("NESTLET_OCI_ARCHIVE=") && text.contains("/cache/abc/oci-fixture.tar")
         );
         assert!(!text.contains("/lab/old.tar"));
         assert_eq!(text.matches("NESTLET_OCI_ARCHIVE").count(), 1);
-        let unset = render_env(&Lab::parse(b"NESTLET_KERNEL=/k\0"), Path::new("/cache/abc"));
+        let unset = render_env(
+            &Lab::parse(b"NESTLET_CACHE_DIR=/k\0"),
+            Path::new("/cache/abc"),
+        );
         assert!(unset.contains("/cache/abc/oci-fixture.tar"));
         // Sandboxed commands never see the configured archive; callers pass the generated one.
         let command = sandboxed(&configured, Path::new("/h"), &[], 5);
@@ -977,9 +1006,9 @@ mod tests {
             error
         };
         let store_line = format!("export NESTLET_SYSTEM_DISK_STORE={}\n", store.display());
-        assert!(refused("export NESTLET_INITRAMFS=/i\n").contains("NESTLET_SYSTEM_DISK_STORE"));
-        assert!(refused(&store_line).contains("NESTLET_INITRAMFS"));
-        let error = refused(&format!("{store_line}export NESTLET_INITRAMFS=/i\n"));
+        assert!(refused("export XDG_DATA_HOME=/i\n").contains("NESTLET_SYSTEM_DISK_STORE"));
+        assert!(refused(&store_line).contains("XDG_DATA_HOME"));
+        let error = refused(&format!("{store_line}export XDG_DATA_HOME=/i\n"));
         assert!(
             error.contains("bld.json") && error.contains("has no role"),
             "{error}"
@@ -1110,7 +1139,7 @@ echo "{\"role\":\"$role\"}" > "$d/$tgt.json"
             fs::write(
                 &env,
                 format!(
-                    "export PATH={}:/usr/bin:/bin\nexport NESTLET_SYSTEM_DISK_ID=sys\nexport NESTLET_BUILD_DISK_ID=bld\nexport NESTLET_SYSTEM_DISK_STORE={}\nexport NESTLET_INITRAMFS=/i\nexport NESTLET_FAKE_FAIL={fail}\nexport NESTLET_FAKE_ROLE={role}\n",
+                    "export PATH={}:/usr/bin:/bin\nexport NESTLET_SYSTEM_DISK_ID=sys\nexport NESTLET_BUILD_DISK_ID=bld\nexport NESTLET_SYSTEM_DISK_STORE={}\nexport XDG_DATA_HOME=/i\nexport NESTLET_FAKE_FAIL={fail}\nexport NESTLET_FAKE_ROLE={role}\n",
                     bin.display(),
                     store.display()
                 ),

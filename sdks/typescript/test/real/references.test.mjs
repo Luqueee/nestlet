@@ -9,7 +9,7 @@ test(
   'stale and ambiguous references select nothing on a real host',
   { needs: ['lab', 'realClient', 'qemus'] },
   async ({ lab, realClient, qemus }) => {
-    const client = realClient(3);
+    const client = await realClient(3);
     try {
       const { machines } = client;
       // A volume created again under a removed name is another volume.

@@ -9,6 +9,8 @@ mod guest_oci;
 mod host;
 mod host_grpc;
 mod images;
+#[doc(hidden)]
+pub mod install;
 mod lifecycle;
 mod process;
 mod readiness;
@@ -26,7 +28,7 @@ pub use guest_oci::{
 };
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
 #[doc(hidden)]
-pub use host_grpc::serve_host;
+pub use host_grpc::{host_store, locate_host_config, serve_host};
 pub use images::{ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
 pub use lifecycle::{
     MacOsWorkspaceConfig, ProxyConfig, StartError, SystemWorkspaceConfig, Workspace,

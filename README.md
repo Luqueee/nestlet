@@ -39,9 +39,9 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. Use the [local host configuration](docs/runtime/README.md#host-grpc-wire-contract) with a matching foreground-capable guest agent. Add `"default_image": "alpine"` (an image reference) and `"default_shell": ["/bin/sh"]` for bare `run`. There is no image map in the host file: `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it first (`alpine` is `docker.io/library/alpine:latest`; Docker Hub is the default registry, set `registries` in the host file to change or disable that).
+Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. The host needs no configuration file: it finds its guest assets (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet-host --version` prints the version; `nestlet setup` will install them in a later release), OVMF in the distribution paths, and keeps its state under `$XDG_STATE_HOME/nestlet/`. An optional `host.json` sets limits and the like (see the [host configuration](docs/runtime/README.md#host-grpc-wire-contract)). `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it first (`alpine` is `docker.io/library/alpine:latest`; Docker Hub is the default registry, set `registries` in the host file to change or disable that). Bare `nestlet run` still needs `"default_image": "alpine"` and `"default_shell": ["/bin/sh"]` in `host.json` until the CLI carries those defaults itself.
 
-In one terminal, start the shared host with `nestlet-host /absolute/path/to/host.json`. In another, with both binaries on `PATH`:
+In one terminal, start the shared host with `nestlet-host` (or `nestlet-host /absolute/path/to/host.json`). In another, with both binaries on `PATH`:
 
 ```sh
 export NESTLET_CONFIG=/absolute/path/to/host.json
@@ -53,7 +53,7 @@ nestlet ps                   # active microVMs on this host
 nestlet list                 # same inventory
 ```
 
-If `NESTLET_CONFIG` is unset, the CLI reads `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
+The CLI reads `NESTLET_CONFIG`, else `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`, for `socket`, `default_image` and `default_shell` only; without a file it connects to `$XDG_RUNTIME_DIR/nestlet/host.sock`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
 
 For a local Debian image with Bash installed, set `"default_image": "debian"` and `"default_shell": ["/bin/bash", "-i"]` in the host configuration to use interactive Bash for bare `nestlet run`. Explicit commands and other image defaults are unchanged. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
