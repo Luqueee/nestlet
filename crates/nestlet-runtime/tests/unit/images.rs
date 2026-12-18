@@ -452,6 +452,77 @@ fn tags_move_without_touching_content_and_remove_respects_pins() {
     assert_eq!(catalog.remove(&d1).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
+/// Docker's short form: what a pull stores and what a lookup, load, tag or remove resolves.
+#[test]
+fn references_normalize_to_docker_short_names() {
+    for (given, normalized) in [
+        ("alpine", "alpine:latest"),
+        ("alpine:latest", "alpine:latest"),
+        ("docker.io/alpine", "alpine:latest"),
+        ("docker.io/library/alpine:latest", "alpine:latest"),
+        ("library/alpine:3.20", "alpine:3.20"),
+        ("fixture:1", "fixture:1"),
+        ("acme/app:1.2", "acme/app:1.2"),
+        ("docker.io/acme/app:1.2", "acme/app:1.2"),
+        ("docker.io/library/a/b", "library/a/b:latest"),
+        ("ghcr.io/acme/app", "ghcr.io/acme/app:latest"),
+        ("localhost/app:dev", "localhost/app:dev"),
+        ("localhost:5000/app", "localhost:5000/app:latest"),
+        (
+            "registry.example.com:5000/team/app",
+            "registry.example.com:5000/team/app:latest",
+        ),
+    ] {
+        assert_eq!(normalize_tag(given).unwrap(), normalized, "{given}");
+    }
+}
+
+#[test]
+fn every_spelling_of_a_tag_finds_the_same_image_and_old_catalogs_still_resolve() {
+    let dir = Dir::new("spellings");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let file = dir.file("a.tar", &bytes);
+    // Stored as a pull stores it (fully qualified) and as a local load names it.
+    catalog
+        .load(&file, Some("docker.io/library/alpine:latest"))
+        .unwrap();
+    catalog.tag(&digest, "fixture:1").unwrap();
+    for spelling in [
+        "alpine",
+        "alpine:latest",
+        "docker.io/library/alpine:latest",
+        "fixture:1",
+    ] {
+        assert_eq!(
+            catalog.inspect(spelling).unwrap().info.digest,
+            digest,
+            "{spelling}"
+        );
+        assert!(catalog.contains(spelling).unwrap());
+    }
+    assert!(!catalog.contains("alpine:3").unwrap());
+    assert!(catalog.contains(&format!("alpine@{digest}")).unwrap());
+    assert_eq!(
+        catalog.inspect(&digest).unwrap().info.tags,
+        ["alpine:latest", "fixture:1"]
+    );
+    // A catalog written before the short form kept the qualified name as its key.
+    let legacy = Dir::new("legacy-tags");
+    let old = legacy.catalog();
+    old.load(&legacy.file("a.tar", &bytes), None).unwrap();
+    std::fs::write(
+        legacy.0.join("images").join("tags.json"),
+        serde_json::json!({"tags": {"docker.io/library/alpine:3": digest}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(old.inspect("alpine:3").unwrap().info.digest, digest);
+    // Removing by another spelling removes that tag only.
+    catalog.remove("docker.io/library/alpine").unwrap();
+    assert!(!catalog.contains("alpine").unwrap());
+    assert!(catalog.contains("fixture:1").unwrap());
+}
+
 #[test]
 fn references_are_validated_and_the_host_identity_is_stable() {
     let dir = Dir::new("refs");
@@ -465,7 +536,7 @@ fn references_are_validated_and_the_host_identity_is_stable() {
         "sha256:abc",
         "x:",
         "x:-y",
-        &"n".repeat(129),
+        &"n".repeat(256),
     ] {
         assert_eq!(
             normalize_tag(tag).unwrap_err().kind(),
@@ -480,6 +551,8 @@ fn references_are_validated_and_the_host_identity_is_stable() {
     ] {
         assert_eq!(normalize_tag(given).unwrap(), normalized);
     }
+    let digest = format!("app@sha256:{}", "0".repeat(64));
+    assert!(normalize_tag(&digest).is_err());
     assert_eq!(
         catalog.inspect("sha256:zz").unwrap_err().kind(),
         ErrorKind::InvalidInput

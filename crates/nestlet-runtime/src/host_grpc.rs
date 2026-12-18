@@ -62,9 +62,9 @@ struct System {
     volume_quota_bytes: Option<u64>,
     /// Largest image archive in bytes; the default of `ImageLimits` when absent.
     max_archive_bytes: Option<u64>,
-    /// The registries a pull may contact; none means pulling is off.
-    #[serde(default)]
-    registries: Vec<crate::RegistryPolicy>,
+    /// The registries a pull may contact; replaces the default (Docker Hub, anonymous). An empty
+    /// list turns pulling off.
+    registries: Option<Vec<crate::RegistryPolicy>>,
     /// Present only on a host that builds images.
     build: Option<BuildConfig>,
     /// Test-only faults; a host without the `fault-injection` feature refuses the section.
@@ -251,7 +251,11 @@ impl System {
                 ..image_defaults
             },
         )?;
-        let registries = crate::Registries::new(&self.registries)?;
+        let registries = crate::Registries::new(
+            &self
+                .registries
+                .unwrap_or_else(|| vec![crate::RegistryPolicy::docker_hub()]),
+        )?;
         let build = self
             .build
             .map(|build| {

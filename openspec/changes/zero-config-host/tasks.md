@@ -1,7 +1,7 @@
 # Tasks
 
 ## 0. Review
-- [ ] 0.1 Owner review of proposal, design and spec deltas; decide the open questions in design.md (asset publishing pipeline, `default_image`/`default_shell` removal, SDK Go entry-point name, idle shutdown, pull progress).
+- [ ] 0.1 Owner review of proposal, design and spec deltas; decide the open questions in design.md (asset publishing pipeline, `default_image`/`default_shell` removal, SDK Go entry-point name, idle shutdown, pull progress). Decided by the owner on 2026-12-18: asset pipeline = GitHub Actions job in this repo; Go entry point `nestlet.Connect(ctx)`; no idle shutdown; no pull progress in the first version (the host logs the pull). `default_image`/`default_shell` removal still open.
 
 ## 1. Host defaults and optional config
 - [ ] 1.1 Make `Config` fields optional with defaults per the design table; absent file means defaults (`nestlet-host` with no argument, `NESTLET_CONFIG`, then `$XDG_CONFIG_HOME/nestlet/host.json`); keep strict validation of a present file.
@@ -13,11 +13,11 @@
 - [ ] 1.7 Verify whether the old `system.store` layout is the machine store (design Migration inference); document `store` override.
 
 ## 2. Auto-pull and image source
-- [ ] 2.1 Default registry policy `docker.io` anonymous; `registries` replaces it, empty list turns pulling off.
-- [ ] 2.2 Docker-style reference normalization at lookup, pull and pinning.
-- [ ] 2.3 Pull missing reference on machine start with shared single-flight pulls, existing bounds, error surfaces the registry reason (rate limits); decide pull progress/timeouts.
+- [x] 2.1 Default registry policy `docker.io` anonymous; `registries` replaces it, empty list turns pulling off. Default `docker.io` policy via `RegistryPolicy::docker_hub()` when `registries` is absent; docs updated.
+- [x] 2.2 Docker-style reference normalization at lookup, pull and pinning. One short-form catalog name (`alpine:latest`) in `normalize_tag`/`Reference::tag_name`; `name@digest` resolves by digest; old keys normalized on read.
+- [x] 2.3 Pull missing reference on machine start with shared single-flight pulls, existing bounds, error surfaces the registry reason (rate limits); decide pull progress/timeouts. `CreateMachine` calls `Inner::ensure_image` (per-reference async lock, recheck, then the same `fetch` as `PullImage`); the host logs pull start and end.
 - [ ] 2.4 Remove `images` map, `with_configured_images`, `validate_host` image check and the configured-image path; reject then reserve `configured_image_id` (field 13) in the proto; regenerate Go and TS clients; enforce one machine source.
-- [ ] 2.5 Tests: normalization table, cached vs missing, refused pull leaves no machine/catalog entry, concurrent first starts, digest mismatch.
+- [x] 2.5 Tests: normalization table, cached vs missing, refused pull leaves no machine/catalog entry, concurrent first starts, digest mismatch. Rust unit tests: `host_grpc_autopull.rs`, `images.rs` normalization; no conformance scenario (no registry fixture reachable from fake or real hosts).
 
 ## 3. `nestlet setup` and units
 - [ ] 3.1 Pinned asset manifest (names, sizes, SHA-256, version) generated at build time and embedded.

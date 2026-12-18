@@ -5140,3 +5140,6 @@ mod process_tests;
 
 #[path = "host_grpc_machine_workload.rs"]
 mod workload_tests;
+
+#[path = "host_grpc_autopull.rs"]
+mod autopull;

@@ -32,6 +32,21 @@ pub struct RegistryPolicy {
     pub token_hosts: Vec<String>,
 }
 
+impl RegistryPolicy {
+    /// The registry a host permits when its configuration names none: Docker Hub, anonymously.
+    pub fn docker_hub() -> Self {
+        Self {
+            name: "docker.io".to_owned(),
+            endpoint: Some("registry-1.docker.io".to_owned()),
+            insecure_http: false,
+            ca_file: None,
+            username: None,
+            password_file: None,
+            token_hosts: vec!["auth.docker.io".to_owned()],
+        }
+    }
+}
+
 pub(super) struct Registry {
     pub(super) name: String,
     pub(super) endpoint: String,

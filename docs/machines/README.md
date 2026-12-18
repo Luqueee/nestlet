@@ -37,7 +37,7 @@ Prerequisites this repository cannot provide (supply them yourself; the tests ne
 - **A sealed system disk.** `tests/fixtures/system-disk/build.sh` seals a Debian 13 `genericcloud` image with the guest agent; it needs a static x86-64 `nestlet-agent` and the image you download ([recipe](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md)). **There is no CLI or RPC to import the first disk into the store.** The fixture README calls `SystemDiskStore::import_base(id, role, file)` from "a scratch test"; `grep` finds no other caller outside tests. Until a supported import path exists, an operator needs a Rust scratch program or a copied test to publish a base disk.
 - **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build: the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
 - **A bridge** (`br0`) with a DHCP service or a free static range. The host never creates a bridge, assigns addresses or touches an uplink (`tap.rs`). Exclude static addresses from the DHCP pool; local checks cannot prove LAN uniqueness (`design.md`).
-- **Registry access** (network, accounts, CA files) if you want `pullImage`. Nothing is pulled unless `system.registries` lists the registry.
+- **Registry access** (network, accounts, CA files) for pulls. A host with no `registries` setting pulls from Docker Hub anonymously; a `registries` list replaces that default and `[]` turns pulling off (see the tradeoff below the configuration table).
 - **BuildKit disk** for builds: a generation sealed with `build-builder.sh`, which pins BuildKit and runc binaries you provide.
 
 ### Host configuration
@@ -72,8 +72,10 @@ The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`den
 | `max_machines` | Concurrent machines | 4; 1-64 |
 | `max_volume_bytes`, `volume_quota_bytes` | Largest volume; sum of all volumes | 64 GiB; 256 GiB (`volumes.rs`) |
 | `max_archive_bytes` | Largest image archive `loadImage` accepts | 16 GiB (`images.rs`) |
-| `registries` | Registries a pull may contact: `name`, `endpoint`, `insecure_http`, `ca_file`, `username`, `password_file`, `token_hosts` | empty: pulling is off |
+| `registries` | Registries a pull may contact: `name`, `endpoint`, `insecure_http`, `ca_file`, `username`, `password_file`, `token_hosts` | absent: Docker Hub (`docker.io`, anonymous); a list replaces it; empty list: pulling is off |
 | `build` | `disk_id`, `networks` (each also in `bridges`), `cache_bytes`, `max_context_bytes`, `output_bytes`, `cpus`, `memory_mib` | absent: builds off; 8 GiB cache, 256 MiB context, 4 GiB output, 2 CPUs, 2048 MiB |
+
+**Docker Hub by default.** Starting a machine from an image the catalog lacks (`image: 'alpine'`) pulls it first, so a host with no `registries` setting lets every process of the host's user make the host download and run public Docker Hub images (verified by digest, bounded by the pull limits). Set `registries` to the registries you trust, or `[]` to allow only loaded and built images. References normalize like Docker's: `alpine`, `alpine:latest` and `docker.io/library/alpine:latest` are one tag, listed as `alpine:latest`.
 
 Start it in a caller-owned `0700` directory: the host refuses a socket directory that is not owned by its user with mode `0700`, never replaces an existing socket and sets the socket to `0600`.
 
