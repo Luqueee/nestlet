@@ -23,8 +23,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .into());
         }
     };
-    tokio::runtime::Builder::new_current_thread()
+    let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
-        .build()?
-        .block_on(nestlet_runtime::serve_host(config.as_deref()))
+        .build()?;
+    let result = runtime.block_on(nestlet_runtime::serve_host(config.as_deref()));
+    // A blocking task stuck behind a killed process must not hold up the exit.
+    runtime.shutdown_background();
+    result
 }

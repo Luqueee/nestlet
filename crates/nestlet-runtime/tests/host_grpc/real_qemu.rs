@@ -25,6 +25,8 @@ mod cli;
 #[cfg(feature = "fault-injection")]
 #[path = "real_faults.rs"]
 mod faults;
+#[path = "real_shutdown.rs"]
+mod shutdown;
 
 #[allow(dead_code, unused_imports)]
 pub(super) mod wire {
@@ -47,6 +49,16 @@ struct Launcher {
     cache: PathBuf,
 }
 
+impl Launcher {
+    /// Whether any instance directory is left: machines prepared from an image run under
+    /// `<cache>/.run` (on the cache's file system), others under the host's `TMPDIR`.
+    fn has_instance_files(&self) -> bool {
+        [self.runtime.clone(), self.cache.join(".run")]
+            .iter()
+            .any(|dir| fs::read_dir(dir).is_ok_and(|mut items| items.next().is_some()))
+    }
+}
+
 impl Drop for Launcher {
     fn drop(&mut self) {
         if std::thread::panicking() {
@@ -54,9 +66,7 @@ impl Drop for Launcher {
             let _ = fs::write(&self.gate, b"");
             let started = Instant::now();
             while started.elapsed() < WAIT {
-                if started.elapsed() > Duration::from_secs(4)
-                    && fs::read_dir(&self.runtime).is_ok_and(|mut items| items.next().is_none())
-                {
+                if started.elapsed() > Duration::from_secs(4) && !self.has_instance_files() {
                     break;
                 }
                 std::thread::sleep(POLL);

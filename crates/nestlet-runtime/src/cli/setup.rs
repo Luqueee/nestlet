@@ -63,8 +63,13 @@ fn service_unit(host: &Path) -> io::Result<String> {
          After={SOCKET_UNIT}\n\
          \n\
          [Service]\n\
-         ExecStart={}\n",
-        exec_word(host)?
+         ExecStart={}\n\
+         KillMode=mixed\n\
+         TimeoutStopSec={}\n",
+        exec_word(host)?,
+        // The host destroys its machines within its bound (SIGTERM goes to it alone); the
+        // margin covers the kill it does itself after that. Past this systemd kills the cgroup.
+        crate::host_grpc::SHUTDOWN_BOUND.as_secs() + 20
     ))
 }
 
@@ -286,7 +291,7 @@ mod tests {
         );
         assert_eq!(
             service_unit(Path::new("/opt/nest let/nestlet-host")).unwrap(),
-            "[Unit]\nDescription=Nestlet host\nRequires=nestlet.socket\nAfter=nestlet.socket\n\n[Service]\nExecStart=\"/opt/nest let/nestlet-host\"\n"
+            "[Unit]\nDescription=Nestlet host\nRequires=nestlet.socket\nAfter=nestlet.socket\n\n[Service]\nExecStart=\"/opt/nest let/nestlet-host\"\nKillMode=mixed\nTimeoutStopSec=60\n"
         );
     }
 

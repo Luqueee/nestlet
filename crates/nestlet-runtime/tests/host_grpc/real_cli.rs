@@ -241,8 +241,12 @@ async fn two_terminals(socket: &Path) {
 
     let mut observer = Terminal::start(socket, &["ps"]);
     let rows = observer.read_until(b"running").await;
-    // A machine reports the digest of the image it runs, not the catalog ID the CLI was given.
-    assert!(String::from_utf8_lossy(&rows).contains("sha256:"));
+    // A machine reports the reference it was started from: bare `run` opens `alpine`.
+    assert!(
+        String::from_utf8_lossy(&rows).contains("\talpine\trunning"),
+        "{}",
+        String::from_utf8_lossy(&rows)
+    );
     observer.finished(0).await;
 
     shell.send(b"/workload pty-probe\n").await;
@@ -503,7 +507,7 @@ async fn real_qemu_native_cli() {
         .output()
         .unwrap();
     success(&flag, 0);
-    assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
+    assert!(!host.has_instance_files());
 }
 
 #[tokio::test]
@@ -541,5 +545,5 @@ async fn real_qemu_guest_statistics() {
     let empty = capture(&socket, &["ps"], None).await;
     success(&empty, 0);
     assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
-    assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
+    assert!(!host.has_instance_files());
 }

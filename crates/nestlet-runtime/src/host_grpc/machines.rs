@@ -1173,6 +1173,58 @@ struct Inner {
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
+    /// Whether the host is shutting down, and how many operations that boot a VM are running.
+    gate: Mutex<Gate>,
+}
+
+#[derive(Default)]
+struct Gate {
+    closing: bool,
+    boots: usize,
+}
+
+/// An operation that boots a VM, counted until it ends so that a shutdown waits for it.
+struct Boot(Arc<Inner>);
+
+impl Drop for Boot {
+    fn drop(&mut self) {
+        self.0.gate.lock().unwrap().boots -= 1;
+    }
+}
+
+/// How long a shutdown lets an operation that holds a machine run before it ends the host's
+/// processes under it.
+const BUSY_GRACE: Duration = Duration::from_secs(2);
+
+/// SIGKILL every process this one spawned (the machines' QEMU, helpers), and return how many.
+fn kill_children() -> usize {
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    let mut killed = 0;
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        // The fields after the command name, which may itself contain spaces and parentheses.
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+            .and_then(|ppid| ppid.parse::<u32>().ok());
+        // SAFETY: a plain signal to a child of this process; a reaped pid only yields ESRCH.
+        if parent == Some(me) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+            killed += 1;
+        }
+    }
+    killed
 }
 
 impl Drop for Inner {
@@ -1378,6 +1430,17 @@ impl Service {
         }
     }
 
+    /// Refuse new boots and destroy every machine, those in the middle of a start included, by
+    /// the paths a destroy and an expiry take. Returns once every machine is destroyed and no
+    /// boot is running. Once `abort` is set the host's child processes are killed instead of
+    /// waited for, and the result is an error however the machines end up. A machine whose
+    /// cleanup keeps failing is retried until `abort`.
+    pub(super) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+        self.inner
+            .as_ref()
+            .map_or(Ok(()), |inner| inner.shutdown(abort))
+    }
+
     pub(super) fn unconfigured() -> Self {
         Self { inner: None }
     }
@@ -1430,6 +1493,7 @@ impl Service {
                 max_machines,
                 grace,
                 registry: Mutex::default(),
+                gate: Mutex::default(),
             })),
         })
     }
@@ -3072,6 +3136,81 @@ impl Inner {
         }
     }
 
+    /// Take part in a boot, unless the host is shutting down.
+    fn enter(self: &Arc<Self>) -> Result<Boot, Status> {
+        let mut gate = self.gate.lock().unwrap();
+        if gate.closing {
+            return Err(reason::unavailable("the host is shutting down"));
+        }
+        gate.boots += 1;
+        Ok(Boot(self.clone()))
+    }
+
+    fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+        self.gate.lock().unwrap().closing = true;
+        let mut busy_since: Option<Instant> = None;
+        let mut forced = false;
+        loop {
+            let aborted = abort.load(Ordering::SeqCst);
+            let slots: Vec<_> = self
+                .registry
+                .lock()
+                .unwrap()
+                .machines
+                .values()
+                .cloned()
+                .collect();
+            let (mut pending, mut busy) = (0, 0);
+            for slot in slots {
+                match slot.resources.try_lock() {
+                    Ok(mut owned) => {
+                        if matches!(
+                            slot.state(),
+                            MachineState::Unspecified | MachineState::Destroyed
+                        ) {
+                            continue;
+                        }
+                        self.destroy_locked(&slot, &mut owned);
+                        if slot.state() != MachineState::Destroyed {
+                            eprintln!(
+                                "nestlet-host: machine {} is not destroyed ({:?}), retrying",
+                                slot.id,
+                                slot.state()
+                            );
+                            pending += 1;
+                        }
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => busy += 1,
+                    Err(std::sync::TryLockError::Poisoned(_)) => pending += 1,
+                }
+            }
+            let boots = self.gate.lock().unwrap().boots;
+            if pending + busy == 0 && boots == 0 {
+                return if forced {
+                    Err("processes were killed after the bound or a second signal".into())
+                } else {
+                    Ok(())
+                };
+            }
+            // Machines that could be locked are done by now. A boot is cut short at once; what
+            // else holds a machine (a command) gets a moment. Either is ended by ending its VM,
+            // which its own failure path then cleans up.
+            let stuck = boots > 0
+                || busy > 0 && busy_since.get_or_insert_with(Instant::now).elapsed() >= BUSY_GRACE;
+            if busy == 0 {
+                busy_since = None;
+            }
+            if stuck || aborted {
+                let killed = kill_children();
+                if killed > 0 {
+                    eprintln!("nestlet-host: killed {killed} process(es) of busy machines");
+                }
+                forced |= aborted;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
         let slot = self.slot(id)?;
         // Seen before the machine's lock is waited for, so a renewal cannot outlast a release.
@@ -3476,7 +3615,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.start(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.start(request)
+        })
+        .await
     }
 
     async fn fork_machine(
@@ -3485,7 +3629,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.fork(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.fork(request)
+        })
+        .await
     }
 
     async fn get_machine(
@@ -3534,6 +3683,7 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::BuildImageResponse>, Status> {
         use wire::build_image_request::Part;
         let inner = self.inner()?;
+        let _boot = inner.enter()?;
         let settings = inner.build_settings()?.clone();
         let mut stream = request.into_inner();
         let header = match stream
@@ -3717,7 +3867,12 @@ impl MachinesService for Service {
         request: Request<wire::RestartMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        blocking(move || inner.restart(request.into_inner())).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restart(request.into_inner())
+        })
+        .await
     }
 
     type RunMachineProcessStream =
@@ -3854,7 +4009,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.restore(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restore(request)
+        })
+        .await
     }
 }
 

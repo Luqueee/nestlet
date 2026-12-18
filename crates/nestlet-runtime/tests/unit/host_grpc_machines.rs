@@ -3263,6 +3263,49 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
 }
 
 #[tokio::test]
+async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
+    let f = fixture(&[], 4);
+    let first = f.start("s1", "one").await.unwrap();
+    f.start("s2", "two").await.unwrap();
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 2);
+    let service = f.service.clone();
+    tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+    let state =
+        MachinesService::get_machine(&f.service, Request::new(machine_ref(&first.machine_id)))
+            .await
+            .unwrap()
+            .into_inner()
+            .state;
+    assert_eq!(state, wire::MachineState::Destroyed as i32);
+    let refused = f.start("s3", "three").await.unwrap_err();
+    assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn shutdown_retries_a_cleanup_it_cannot_confirm_until_it_works() {
+    let f = fixture(&[], 4);
+    f.start("t1", "stuck").await.unwrap();
+    f.probe.stop_fails.store(true, Ordering::SeqCst);
+    let service = f.service.clone();
+    let work = std::thread::spawn(move || service.shutdown(&AtomicBool::new(false)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        !work.is_finished(),
+        "a machine that is still up ended the shutdown"
+    );
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
+    // The cleanup works on a later attempt: the shutdown ends with every machine destroyed.
+    f.probe.stop_fails.store(false, Ordering::SeqCst);
+    work.join().unwrap().unwrap();
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn a_repeated_restart_or_seal_returns_the_first_outcome_and_a_changed_one_is_refused() {
     let f = fixture(&[], 4);
     let machine = f.start("p1", "web").await.unwrap();

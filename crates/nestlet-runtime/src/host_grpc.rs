@@ -669,9 +669,49 @@ fn only_host_user(
     })
 }
 
+/// The most a shutdown takes to destroy the machines: the time a machine's own teardown may take
+/// (`machines::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
+/// `nestlet setup` gives the service a stop timeout above this.
+pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
+
+/// What a killed shutdown waits for the processes it killed to be reaped.
+const FORCE_WAIT: Duration = Duration::from_secs(5);
+
+/// The signals that end the host.
+struct Terminations([tokio::signal::unix::Signal; 3], [&'static str; 3]);
+
+impl Terminations {
+    fn new() -> io::Result<Self> {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(Self(
+            [
+                signal(SignalKind::terminate())?,
+                signal(SignalKind::interrupt())?,
+                signal(SignalKind::hangup())?,
+            ],
+            ["SIGTERM", "SIGINT", "SIGHUP"],
+        ))
+    }
+
+    async fn next(&mut self) -> &'static str {
+        let [term, int, hup] = &mut self.0;
+        tokio::select! {
+            _ = term.recv() => self.1[0],
+            _ = int.recv() => self.1[1],
+            _ = hup.recv() => self.1[2],
+        }
+    }
+}
+
 /// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
 /// `host.json`, else the defaults.
+///
+/// SIGTERM, SIGINT and SIGHUP end it: no new connection or machine start is accepted, every
+/// machine is destroyed (a start in progress is cut short), and the call returns `Ok` once no
+/// process of a machine is left. A second signal, or [`SHUTDOWN_BOUND`] passing, kills what is
+/// left instead and returns an error.
 pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut signals = Terminations::new()?;
     let inherited = inherited_listener()?;
     let config = Config::open(config_file)?;
     config.validate_host()?;
@@ -699,6 +739,7 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         (None, socket) => bind(&socket.expect("a host without an inherited socket has a path"))?,
     };
     // A connection that goes silent is dropped, which ends its owner streams.
+    let (closing, closed) = tokio::sync::watch::channel(false);
     let (interval, timeout) = machines::keepalive(ttl);
     let server = tonic::transport::Server::builder()
         .http2_keepalive_interval(Some(interval))
@@ -707,23 +748,77 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
             machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
-        .serve_with_incoming(only_host_user(
-            UnixListenerStream::new(listener),
-            rustix::process::geteuid().as_raw(),
-        ));
-    tokio::pin!(server);
+        .serve_with_incoming_shutdown(
+            only_host_user(
+                UnixListenerStream::new(listener),
+                rustix::process::geteuid().as_raw(),
+            ),
+            async move {
+                let _ = closed.clone().wait_for(|closing| *closing).await;
+            },
+        );
+    let mut server = Box::pin(server);
     let mut timer = tokio::time::interval(machines::sweep(ttl));
-    loop {
+    let signal = loop {
         tokio::select! {
             result = &mut server => return result.map_err(Into::into),
+            signal = signals.next() => break signal,
             _ = timer.tick() => {
                 let machines = machines.clone();
                 let sweep = tokio::task::spawn_blocking(move || machines.expire());
                 tokio::select! {
                     result = &mut server => return result.map_err(Into::into),
+                    signal = signals.next() => break signal,
                     result = sweep => { result?; }
                 }
             }
+        }
+    };
+    eprintln!("nestlet-host: {signal}: refusing new work and destroying the machines");
+    // Stops accepting connections; the server keeps answering the ones it has until we leave,
+    // so owners see their machines end.
+    closing.send_replace(true);
+    let abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let work = {
+        let (machines, abort) = (machines.clone(), abort.clone());
+        tokio::task::spawn_blocking(move || machines.shutdown(&abort))
+    };
+    tokio::pin!(work);
+    let deadline = tokio::time::sleep(SHUTDOWN_BOUND);
+    tokio::pin!(deadline);
+    let (mut forced, mut served) = (None, false);
+    let outcome = loop {
+        tokio::select! {
+            result = &mut work => break result.map_err(|error| error.to_string()).and_then(|r| r),
+            _ = &mut server, if !served => served = true,
+            signal = signals.next(), if forced.is_none() => {
+                forced = Some(format!("{signal} received again"));
+                eprintln!("nestlet-host: {signal} again: killing what is left");
+                abort.store(true, std::sync::atomic::Ordering::SeqCst);
+                deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
+            }
+            _ = &mut deadline => {
+                if forced.is_some() {
+                    break Err("killed processes were not confirmed gone".into());
+                }
+                forced = Some(format!("shutdown took more than {}s", SHUTDOWN_BOUND.as_secs()));
+                eprintln!("nestlet-host: {}: killing what is left", forced.as_ref().unwrap());
+                abort.store(true, std::sync::atomic::Ordering::SeqCst);
+                deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
+            }
+        }
+    };
+    drop(server);
+    drop(machines);
+    match (outcome, forced) {
+        (Ok(()), None) => {
+            eprintln!("nestlet-host: every machine is destroyed");
+            Ok(())
+        }
+        (outcome, forced) => {
+            let why = forced.or(outcome.err()).unwrap_or_default();
+            eprintln!("nestlet-host: shutdown incomplete: {why}");
+            Err(format!("shutdown incomplete: {why}").into())
         }
     }
 }

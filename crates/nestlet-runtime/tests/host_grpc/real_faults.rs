@@ -77,7 +77,7 @@ impl Fx {
 
     /// Whether the files of a machine are still on the host.
     fn files(&self) -> bool {
-        fs::read_dir(&self.host.runtime).unwrap().next().is_some()
+        self.host.has_instance_files()
     }
 
     async fn files_gone(&self) {
