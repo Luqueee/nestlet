@@ -112,8 +112,10 @@ impl StagingArea {
             let Ok(file) = File::open(parent.join(&name)) else {
                 continue;
             };
-            // Only a lock nobody holds belongs to a process that is gone.
-            if matches!(try_lock(file), Ok(Some(_))) {
+            // Only a lock nobody holds belongs to a process that is gone. Hold it until the lock
+            // file is unlinked: a new session that locks the same file in between would otherwise
+            // create its directory and see it removed.
+            if let Ok(Some(_held)) = try_lock(file) {
                 match fs::remove_dir_all(parent.join(id)) {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                     _ => {}
