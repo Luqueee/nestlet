@@ -10,6 +10,7 @@ mod policy;
 mod pull;
 mod reference;
 
+pub(crate) use http::download;
 pub use policy::{Registries, RegistryPolicy};
 pub use pull::{PullLimits, pull_layout};
 pub use reference::Reference;

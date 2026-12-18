@@ -1,0 +1,189 @@
+//! `nestlet setup` end to end, without touching the real user: every directory is a temporary
+//! one and `systemctl` is a stub on `PATH` that records its arguments.
+
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::{Command, Output},
+};
+
+use nestlet_runtime::install;
+
+struct Rig {
+    root: tempfile::TempDir,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let rig = Self {
+            root: tempfile::tempdir().unwrap(),
+        };
+        let bin = rig.path("bin");
+        fs::create_dir(&bin).unwrap();
+        for tool in ["qemu-system-x86_64", "qemu-img", "mkfs.ext4"] {
+            script(&bin.join(tool), "exit 0");
+        }
+        script(
+            &bin.join("systemctl"),
+            &format!("echo \"$*\" >> {}", rig.path("systemctl.log").display()),
+        );
+        fs::create_dir(rig.path("assets")).unwrap();
+        for name in install::GUEST_FILES {
+            fs::write(rig.path("assets").join(name), name).unwrap();
+        }
+        rig
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
+    fn systemctl_calls(&self) -> String {
+        fs::read_to_string(self.path("systemctl.log")).unwrap_or_default()
+    }
+
+    fn setup(&self, path: &Path, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_nestlet"))
+            .arg("setup")
+            .args(args)
+            .env_clear()
+            .env("PATH", path)
+            .env("HOME", self.path("home"))
+            .env("XDG_DATA_HOME", self.path("data"))
+            .env("XDG_CONFIG_HOME", self.path("config"))
+            .output()
+            .unwrap()
+    }
+}
+
+fn script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn setup_installs_assets_and_units_and_is_repeatable() {
+    let rig = Rig::new();
+    let bin = rig.path("bin");
+    let first = rig.setup(&bin, &["--assets", rig.path("assets").to_str().unwrap()]);
+    let (out, err) = (text(&first.stdout), text(&first.stderr));
+    // The machine running this may lack KVM or OVMF; those are reported, never hidden.
+    assert!(out.contains("UNVERIFIED"), "{out}\n{err}");
+    for name in install::GUEST_FILES {
+        let installed = install::guest_dir(&rig.path("data")).join(name);
+        assert_eq!(fs::read_to_string(installed).unwrap(), name);
+    }
+    let units = rig.path("config/systemd/user");
+    let host = Path::new(env!("CARGO_BIN_EXE_nestlet-host"))
+        .canonicalize()
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(units.join("nestlet.socket")).unwrap(),
+        "[Unit]\nDescription=Nestlet host socket\n\n[Socket]\nListenStream=%t/nestlet/host.sock\nDirectoryMode=0700\nSocketMode=0600\n\n[Install]\nWantedBy=sockets.target\n"
+    );
+    assert_eq!(
+        fs::read_to_string(units.join("nestlet.service")).unwrap(),
+        format!(
+            "[Unit]\nDescription=Nestlet host\nRequires=nestlet.socket\nAfter=nestlet.socket\n\n[Service]\nExecStart=\"{}\"\n",
+            host.display()
+        )
+    );
+    assert_eq!(
+        rig.systemctl_calls(),
+        "--user daemon-reload\n--user enable --now nestlet.socket\n"
+    );
+    // Real units pass systemd's own check (copied so nothing real is touched).
+    if let Ok(analyze) = which("systemd-analyze") {
+        let copy = rig.path("verify");
+        fs::create_dir(&copy).unwrap();
+        for unit in ["nestlet.socket", "nestlet.service"] {
+            fs::copy(units.join(unit), copy.join(unit)).unwrap();
+        }
+        let verified = Command::new(analyze)
+            .args(["--user", "verify"])
+            .arg(copy.join("nestlet.socket"))
+            .arg(copy.join("nestlet.service"))
+            .output()
+            .unwrap();
+        assert!(verified.status.success(), "{}", text(&verified.stderr));
+    }
+
+    // A second run succeeds the same way and rewrites nothing that is current.
+    let before = fs::metadata(units.join("nestlet.socket"))
+        .unwrap()
+        .modified()
+        .unwrap();
+    let second = rig.setup(&bin, &["--assets", rig.path("assets").to_str().unwrap()]);
+    assert_eq!(second.status.code(), first.status.code());
+    assert_eq!(
+        fs::metadata(units.join("nestlet.socket"))
+            .unwrap()
+            .modified()
+            .unwrap(),
+        before
+    );
+    assert_eq!(rig.systemctl_calls().lines().count(), 4);
+}
+
+#[test]
+fn no_units_leaves_systemd_alone() {
+    let rig = Rig::new();
+    let output = rig.setup(
+        &rig.path("bin"),
+        &[
+            "--no-units",
+            "--assets",
+            rig.path("assets").to_str().unwrap(),
+        ],
+    );
+    assert!(text(&output.stdout).contains("skipped  systemd user units"));
+    assert_eq!(rig.systemctl_calls(), "");
+    assert!(!rig.path("config").exists());
+}
+
+#[test]
+fn without_published_assets_setup_asks_for_a_directory_and_installs_nothing() {
+    let rig = Rig::new();
+    let output = rig.setup(&rig.path("bin"), &["--no-units"]);
+    assert_eq!(output.status.code(), Some(1));
+    let err = text(&output.stderr);
+    assert!(
+        err.contains("no published guest assets for version") && err.contains("--assets DIR"),
+        "{err}"
+    );
+    assert!(!rig.path("data").exists());
+}
+
+#[test]
+fn missing_prerequisites_are_named_and_setup_does_not_claim_success() {
+    let rig = Rig::new();
+    let empty = rig.path("empty");
+    fs::create_dir(&empty).unwrap();
+    let output = rig.setup(
+        &empty,
+        &[
+            "--no-units",
+            "--assets",
+            rig.path("assets").to_str().unwrap(),
+        ],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let err = text(&output.stderr);
+    for tool in ["qemu-system-x86_64", "qemu-img", "mkfs.ext4"] {
+        assert!(err.contains(&format!("{tool} is not on PATH")), "{err}");
+    }
+    assert!(err.contains("setup incomplete"), "{err}");
+    assert!(!text(&output.stdout).contains("setup done"));
+}
+
+fn which(name: &str) -> Result<PathBuf, ()> {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .ok_or(())
+}

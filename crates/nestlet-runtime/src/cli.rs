@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs, io,
     os::unix::fs::{FileTypeExt, MetadataExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -11,18 +11,45 @@ use hyper_util::rt::TokioIo;
 use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
-use crate::host_grpc::{Config, machines::wire};
+use crate::{host_grpc::machines::wire, install};
 
 mod args;
+mod assets;
 mod client;
 mod foreground;
+mod setup;
 mod terminal;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]\n       nestlet ps | list\n       nestlet help";
+/// A socket-activated host starts on the first connection, so the handshake may wait for it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]   (alpine, /bin/sh)\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\nFirst use: `nestlet setup` installs the guest assets and the user service.";
+/// What a bare `nestlet run` opens.
+const DEFAULT_IMAGE: &str = "alpine";
+const DEFAULT_SHELL: &str = "/bin/sh";
 
-fn error(message: &'static str) -> io::Error {
+fn error(message: impl Into<Box<dyn Error + Send + Sync>>) -> io::Error {
     io::Error::other(message)
+}
+
+/// The host socket: `--host`, else `NESTLET_HOST`, else the standard path.
+fn host_socket(flag: Option<PathBuf>) -> io::Result<PathBuf> {
+    match flag.or_else(|| {
+        env::var_os("NESTLET_HOST")
+            .filter(|v| !v.is_empty())
+            .map(Into::into)
+    }) {
+        Some(path) => Ok(path),
+        None => install::default_socket(),
+    }
+}
+
+/// Nothing answers at `socket`: say how to get a host.
+fn no_host(socket: &Path) -> io::Error {
+    error(format!(
+        "no host answers at {}: run `nestlet setup` to install the user service, or start `nestlet-host` in a terminal (if the service is installed, see `journalctl --user -u nestlet.service`)",
+        socket.display()
+    ))
 }
 
 fn valid_argv(argv: &[String]) -> bool {
@@ -33,10 +60,10 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     let dir = socket
         .parent()
         .filter(|_| socket.is_absolute() && socket.file_name().is_some())
-        .ok_or_else(|| error("invalid host socket path"))?;
+        .ok_or_else(|| error("invalid host socket path: it must be absolute"))?;
     let owner = rustix::process::geteuid().as_raw();
-    let parent = fs::symlink_metadata(dir).map_err(|_| error("host socket unavailable"))?;
-    let file = fs::symlink_metadata(socket).map_err(|_| error("host socket unavailable"))?;
+    let parent = fs::symlink_metadata(dir).map_err(|_| no_host(socket))?;
+    let file = fs::symlink_metadata(socket).map_err(|_| no_host(socket))?;
     if !parent.is_dir()
         || parent.uid() != owner
         || parent.mode() & 0o7777 != 0o700
@@ -44,11 +71,15 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
         || file.uid() != owner
         || file.mode() & 0o7777 != 0o600
     {
-        return Err(error("host socket must be private and owned by this user").into());
+        return Err(error(format!(
+            "host socket {} must be private and owned by this user (directory mode 0700, socket mode 0600)",
+            socket.display()
+        ))
+        .into());
     }
     let path = socket.to_owned();
     let channel = tokio::time::timeout(
-        TIMEOUT,
+        CONNECT_TIMEOUT,
         Endpoint::from_static("http://[::]:50051").connect_with_connector(tower::service_fn(
             move |_| {
                 let path = path.clone();
@@ -58,7 +89,7 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     )
     .await
     .map_err(|_| error("host connection timed out"))?
-    .map_err(|_| error("host connection failed"))?;
+    .map_err(|_| no_host(socket))?;
     Ok(client::Client::new(channel))
 }
 
@@ -140,17 +171,20 @@ fn safe(value: &str) -> String {
     result
 }
 
-/// Run the local foreground CLI without starting a host.
+/// Run the local foreground CLI. It never spawns a host (systemd may activate one when the CLI
+/// connects) and reads no configuration file.
 pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8, Box<dyn Error>> {
-    let command = args::parse(args)?;
-    if command == args::Command::Help {
-        println!("{USAGE}");
-        return Ok(0);
-    }
-    let config = Config::open(None).map_err(|_| error("cannot read valid host configuration"))?;
-    let socket = config.socket()?;
+    let args::Invocation { host, command } = args::parse(args)?;
+    let socket = match command {
+        args::Command::Help => {
+            println!("{USAGE}");
+            return Ok(0);
+        }
+        args::Command::Setup(options) => return setup::run(options).await,
+        _ => host_socket(host)?,
+    };
     match command {
-        args::Command::Help => unreachable!(),
+        args::Command::Help | args::Command::Setup(_) => unreachable!(),
         args::Command::List => {
             let mut client = connect(&socket).await?;
             let response = tokio::time::timeout(TIMEOUT, client.list())
@@ -175,15 +209,8 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 None => {
                     stdin = true;
                     tty = true;
-                    argv = config
-                        .default_shell
-                        .ok_or_else(|| error("default shell is not configured"))?;
-                    if argv.first().is_none_or(|s| s.is_empty()) {
-                        return Err(error("default shell must have an executable").into());
-                    }
-                    config
-                        .default_image
-                        .ok_or_else(|| error("default image is not configured"))?
+                    argv = vec![DEFAULT_SHELL.to_owned()];
+                    DEFAULT_IMAGE.to_owned()
                 }
             };
             if image.is_empty() || image.len() > 128 {

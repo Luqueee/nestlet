@@ -42,7 +42,7 @@ One command, idempotent, no root:
 4. Install and enable the user units (absolute `ExecStart` of the `nestlet-host` found next to the CLI, else on `PATH`).
 5. Print what was done and what is still missing (QEMU not on `PATH`, lingering).
 
-The assets (kernel, initramfs with agent, boot image, blank disk; about 18 MB) are today built reproducibly from `crates/nestlet-runtime/tests/fixtures/control`. Setup downloads them from the Nestlet repository's release artifacts for the same version; the SHA-256 values are pinned in the binary so the download location is not trusted. **Decision recorded:** pinned in the binary, not fetched with a manifest, so a compromised release page cannot change what a given binary accepts. Who builds and publishes the artifacts in CI is an open question (below).
+The assets (kernel, initramfs with agent, boot image, blank disk; about 18 MB) are today built reproducibly from `crates/nestlet-runtime/tests/fixtures/control`. Setup downloads them from the Nestlet repository's release artifacts for the same version; the SHA-256 values are pinned in the binary so the download location is not trusted. **Decision recorded:** pinned in the binary, not fetched with a manifest, so a compromised release page cannot change what a given binary accepts. The pin is `crates/nestlet-runtime/guest-assets.json` (version, `base_url` template `https://github.com/Luqueee/nestlet/releases/download/v{version}/`, per file name, size, SHA-256) embedded at build time; until the release pipeline publishes assets (task 4) its values are placeholders, and `nestlet setup` without `--assets` then fails with `no published guest assets for version X; use --assets DIR` instead of downloading. Who builds and publishes the artifacts in CI is an open question (below).
 
 No other component names guest asset paths: not CLI flags, not SDK options, not `host.json`. The host resolves assets only from the install location for its own version.
 
@@ -126,7 +126,7 @@ The change is reversible per release: older binaries read the old `host.json`; t
 ## Open questions
 
 1. **Who builds and publishes the guest assets in CI?** Candidate: the release workflow runs the reproducible fixture build, attaches the files and a digest list to the GitHub release, and a later step regenerates the digests compiled into the binary. The digests must exist before the binary is built, so the build is two-stage; needs an owner decision.
-2. Offline or air-gapped setup (a local archive source for `nestlet setup`) is not specified; it would still verify the pinned digests.
+2. ~~Offline or air-gapped setup~~ Decided in PR 4: `nestlet setup --assets DIR` installs the four files from a local directory. It verifies them against the pinned digests like a download; while the manifest holds placeholders it accepts the files and reports them `UNVERIFIED` (dev, lab). It is the only way to install before assets are published.
 3. ~~Pull progress and timeout~~ Decided by the owner on 2026-12-18: no progress in the first version; the host logs the pull start and end.
 4. ~~Idle shutdown of the daemon (see 1).~~ Decided by the owner on 2026-12-18: none.
 5. Credentials for private registries via the optional config are not specified here.

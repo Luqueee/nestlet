@@ -39,23 +39,28 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. The host needs no configuration file: it finds its guest assets (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet-host --version` prints the version; `nestlet setup` will install them in a later release), OVMF in the distribution paths, and keeps its state under `$XDG_STATE_HOME/nestlet/`. An optional `host.json` sets limits and the like (see the [host configuration](docs/runtime/README.md#host-grpc-wire-contract)). `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it first (`alpine` is `docker.io/library/alpine:latest`; Docker Hub is the default registry, set `registries` in the host file to change or disable that). Bare `nestlet run` still needs `"default_image": "alpine"` and `"default_shell": ["/bin/sh"]` in `host.json` until the CLI carries those defaults itself.
-
-In one terminal, start the shared host with `nestlet-host` (or `nestlet-host /absolute/path/to/host.json`). In another, with both binaries on `PATH`:
+Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`, then:
 
 ```sh
-export NESTLET_CONFIG=/absolute/path/to/host.json
-nestlet run                  # enter a new microVM with the configured shell
-nestlet run --network        # enable outbound networking and DNS for this run
+nestlet setup                # once: checks /dev/kvm, OVMF and QEMU, installs the guest assets and the systemd user units
 nestlet run -it alpine /bin/sh
+```
+
+`nestlet setup` needs no root. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestlet.socket` and `nestlet.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`; nobody starts a second terminal. It reports what is still missing (`/dev/kvm` access, OVMF, QEMU, `loginctl enable-linger` so the service survives logout) and exits nonzero until nothing is. `nestlet setup --assets DIR` installs the four files from a local directory (offline, lab or development; verified against the digests when the build has published ones, otherwise accepted and reported as unverified) and `--no-units` skips systemd (then run `nestlet-host` in a terminal). Until a release publishes its assets, `nestlet setup` without `--assets` stops with `no published guest assets for version X; use --assets DIR`.
+
+The host needs no configuration file and keeps its state under `$XDG_STATE_HOME/nestlet/`. An optional `host.json` sets limits and the like for the operator of a shared host (see the [host configuration](docs/runtime/README.md#host-grpc-wire-contract)). `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it (Docker Hub, anonymously, by default; see the registry policy there).
+
+```sh
+nestlet run                  # enter a new microVM: alpine with /bin/sh
+nestlet run --network        # enable outbound networking and DNS for this run
+nestlet run -it debian /bin/bash
 nestlet run alpine           # pull alpine if missing, run its OCI ENTRYPOINT + CMD
 nestlet ps                   # active microVMs on this host
 nestlet list                 # same inventory
+nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
 ```
 
-The CLI reads `NESTLET_CONFIG`, else `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`, for `socket`, `default_image` and `default_shell` only; without a file it connects to `$XDG_RUNTIME_DIR/nestlet/host.sock`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
-
-For a local Debian image with Bash installed, set `"default_image": "debian"` and `"default_shell": ["/bin/bash", "-i"]` in the host configuration to use interactive Bash for bare `nestlet run`. Explicit commands and other image defaults are unchanged. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
 Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables QEMU user-mode networking and DNS but no port forwarding. A networked VM may reach host or LAN services. Use trusted workloads; this is not an egress firewall.
 
