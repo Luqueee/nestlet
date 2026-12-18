@@ -1,5 +1,5 @@
 // Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter]
+// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [zig] [zigbuild]
 import { append, mkdirp, mkdtemp } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
@@ -86,6 +86,19 @@ for (const tool of Bun.argv.slice(2)) {
         'ignore',
       );
       await exposeBin(`${tools}/openspec/node_modules/.bin`);
+      break;
+    case 'zig': // 0.14.1, the musl C compiler and linker of the guest assets (guest:build)
+      await fetchTo(
+        'https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz',
+        '24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c',
+        `${tools}/zig.txz`,
+      );
+      await must(['tar', 'xJf', `${tools}/zig.txz`, '-C', tools]);
+      await exposeBin(`${tools}/zig-x86_64-linux-0.14.1`);
+      break;
+    case 'zigbuild': // cargo-zigbuild 0.24.0 (needs `cargo`)
+      await must(['cargo', 'install', '--locked', '--root', tools, 'cargo-zigbuild@0.24.0']);
+      await exposeBin(`${tools}/bin`);
       break;
     default:
       fail(`unknown tool: ${tool}`, 2);
