@@ -335,7 +335,7 @@ fn session(dir: &Dir, name: &str) -> PathBuf {
 /// What the supervisor holds; a QEMU may or may not keep it.
 fn hold(session: &Path) -> File {
     let file = File::open(session.join("lock")).unwrap();
-    flock(&file, FlockOperation::LockShared).unwrap();
+    rustix::fs::flock(&file, FlockOperation::LockShared).unwrap();
     file
 }
 

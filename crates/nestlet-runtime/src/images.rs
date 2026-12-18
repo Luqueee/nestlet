@@ -20,10 +20,11 @@ use nestlet_images::{
     GuestArch, LayerInfo, MaterializeLimits, OciError, OciLimits, describe_oci_layout,
     scan_oci_layers,
 };
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 
 use crate::Reference;
+use crate::flock::{Locked, try_lock};
 use crate::system_disks::{StagingArea, random_hex};
 
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +74,7 @@ pub struct Pruned {
 pub struct ImagePin {
     digest: String,
     layout: PathBuf,
-    _lock: File,
+    _lock: Locked,
 }
 
 impl ImagePin {
@@ -257,15 +258,14 @@ impl ImageCatalog {
         Ok(self.staging.unique("upload.tar"))
     }
 
-    fn guard(&self) -> io::Result<File> {
+    fn guard(&self) -> io::Result<Locked> {
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
             .open(self.root.join(".lock"))?;
-        flock(&file, FlockOperation::LockExclusive)?;
-        Ok(file)
+        Ok(Locked::new(file, FlockOperation::LockExclusive)?)
     }
 
     fn layout(&self, hex: &str) -> PathBuf {
@@ -717,7 +717,7 @@ impl ImageCatalog {
             .write(true)
             .mode(0o600)
             .open(self.root.join("pins").join(&hex))?;
-        flock(&lock, FlockOperation::LockShared)?;
+        let lock = Locked::new(lock, FlockOperation::LockShared)?;
         Ok(ImagePin {
             digest: format!("sha256:{hex}"),
             layout: self.layout(&hex),
@@ -731,11 +731,7 @@ impl ImageCatalog {
         let Ok(file) = File::open(&path) else {
             return Ok(false);
         };
-        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => Ok(false),
-            Err(rustix::io::Errno::WOULDBLOCK) => Ok(true),
-            Err(error) => Err(error.into()),
-        }
+        Ok(try_lock(file)?.is_none())
     }
 
     fn delete(&self, hex: &str) -> io::Result<u64> {
