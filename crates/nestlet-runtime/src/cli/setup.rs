@@ -135,6 +135,8 @@ fn install_units(config_home: &Path, host: &Path) -> io::Result<PathBuf> {
     write_unit(&dir.join(SOCKET_UNIT), socket_unit())?;
     write_unit(&dir.join(SERVICE_UNIT), &service_unit(host)?)?;
     systemctl(&["daemon-reload"])?;
+    // A host that failed before setup was finished (e.g. no OVMF) leaves the units rate-limited.
+    systemctl(&["reset-failed", SOCKET_UNIT, SERVICE_UNIT])?;
     systemctl(&["enable", "--now", SOCKET_UNIT])?;
     Ok(dir)
 }

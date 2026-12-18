@@ -114,7 +114,7 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
     );
     assert_eq!(
         rig.systemctl_calls(),
-        "--user daemon-reload\n--user enable --now nestlet.socket\n"
+        "--user daemon-reload\n--user reset-failed nestlet.socket nestlet.service\n--user enable --now nestlet.socket\n"
     );
     // Real units pass systemd's own check (copied so nothing real is touched).
     if let Ok(analyze) = which("systemd-analyze") {
@@ -146,7 +146,7 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
             .unwrap(),
         before
     );
-    assert_eq!(rig.systemctl_calls().lines().count(), 4);
+    assert_eq!(rig.systemctl_calls().lines().count(), 6);
 }
 
 #[test]
