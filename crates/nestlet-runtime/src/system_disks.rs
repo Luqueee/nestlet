@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use nestlet_vmm::Backend;
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::FlockOperation;
+
+use crate::flock::{Locked, try_lock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -93,7 +95,7 @@ pub(crate) struct StagingArea {
     dir: PathBuf,
     lock: PathBuf,
     next: AtomicU64,
-    _live: File,
+    _live: Locked,
 }
 
 impl StagingArea {
@@ -111,7 +113,7 @@ impl StagingArea {
                 continue;
             };
             // Only a lock nobody holds belongs to a process that is gone.
-            if flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok() {
+            if matches!(try_lock(file), Ok(Some(_))) {
                 match fs::remove_dir_all(parent.join(id)) {
                     Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                     _ => {}
@@ -132,9 +134,11 @@ impl StagingArea {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             };
-            flock(&file, FlockOperation::LockExclusive)?;
+            let file = Locked::new(file, FlockOperation::LockExclusive)?;
             // A sweeper that opened the file before it was locked may have unlinked it.
-            if fs::metadata(&lock).map(|meta| meta.ino()).ok() != Some(file.metadata()?.ino()) {
+            if fs::metadata(&lock).map(|meta| meta.ino()).ok()
+                != Some(file.file().metadata()?.ino())
+            {
                 continue;
             }
             let dir = parent.join(&id);
@@ -309,7 +313,7 @@ fn session_owner(dir: &Path) -> Option<SessionOwner> {
 /// reclaiming its own group.
 fn host_gone(owner: &SessionOwner, ignoring: Option<u32>) -> bool {
     let lock_free = match File::open(&owner.lock) {
-        Ok(file) => flock(&file, FlockOperation::NonBlockingLockExclusive).is_ok(),
+        Ok(file) => matches!(try_lock(file), Ok(Some(_))),
         // A cleaned temporary directory proves nothing, the group check decides.
         Err(error) => error.kind() == io::ErrorKind::NotFound,
     };
@@ -318,15 +322,14 @@ fn host_gone(owner: &SessionOwner, ignoring: Option<u32>) -> bool {
 
 /// Serializes the removals of host directories across processes, so two sweepers (or a
 /// supervisor and a sweeper) never act on the same directory at once.
-fn sweep_guard(hosts: &Path) -> io::Result<File> {
+fn sweep_guard(hosts: &Path) -> io::Result<Locked> {
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(0o600)
         .open(hosts.join(".sweep.lock"))?;
-    flock(&file, FlockOperation::LockExclusive)?;
-    Ok(file)
+    Ok(Locked::new(file, FlockOperation::LockExclusive)?)
 }
 
 fn remove_tree(path: &Path) -> io::Result<()> {
@@ -533,7 +536,7 @@ pub struct Stage {
 #[derive(Debug)]
 pub struct DiskLease {
     path: PathBuf,
-    _pin: File,
+    _pin: Locked,
 }
 
 impl DiskLease {
@@ -628,15 +631,14 @@ impl SystemDiskStore {
     }
 
     /// Serializes every change to the store across threads and processes.
-    fn guard(&self) -> io::Result<File> {
+    fn guard(&self) -> io::Result<Locked> {
         let file = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
             .open(self.root.join(".disks.lock"))?;
-        flock(&file, FlockOperation::LockExclusive)?;
-        Ok(file)
+        Ok(Locked::new(file, FlockOperation::LockExclusive)?)
     }
 
     fn disk_path(&self, id: &str) -> PathBuf {
@@ -858,14 +860,14 @@ impl SystemDiskStore {
     pub fn lease(&self, id: &str) -> io::Result<DiskLease> {
         let path = self.verify(id)?;
         let file = File::open(&path)?;
-        flock(&file, FlockOperation::NonBlockingLockShared).map_err(|error| {
+        let file = Locked::new(file, FlockOperation::NonBlockingLockShared).map_err(|error| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
                 format!("disk {id} is being removed: {error}"),
             )
         })?;
         // A removal that finished after `verify` leaves this lock on a file nobody can name.
-        if !is_current(&file, &path)? {
+        if !is_current(file.file(), &path)? {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("disk {id} was removed"),
@@ -897,7 +899,7 @@ impl SystemDiskStore {
             }
         }
         let file = File::open(self.disk_path(id))?;
-        flock(&file, FlockOperation::NonBlockingLockExclusive).map_err(|_| {
+        let _lock = Locked::new(file, FlockOperation::NonBlockingLockExclusive).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
                 format!("disk {id} is in use by a running machine"),

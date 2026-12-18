@@ -4,6 +4,7 @@ mod build;
 mod captures;
 mod cli;
 mod control;
+mod flock;
 mod foreground;
 mod guest_oci;
 mod host;

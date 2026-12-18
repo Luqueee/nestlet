@@ -12,7 +12,9 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::FlockOperation;
+
+use crate::flock::{Locked, try_lock};
 use serde::{Deserialize, Serialize};
 
 use crate::system_disks::{is_current, valid_name};
@@ -66,18 +68,6 @@ pub struct VolumeLease {
     _lock: Locked,
 }
 
-/// A held `flock`, released explicitly when dropped. Closing the file is not enough: a child
-/// process forked elsewhere before its `exec` shares the open file description, and the lock
-/// lives until every copy is closed.
-#[derive(Debug)]
-struct Locked(File);
-
-impl Drop for Locked {
-    fn drop(&mut self) {
-        let _ = flock(&self.0, FlockOperation::Unlock);
-    }
-}
-
 impl VolumeLease {
     /// The image to attach as a raw writable disk.
     pub fn path(&self) -> &Path {
@@ -98,15 +88,6 @@ fn busy(name: &str) -> io::Error {
         format!("volume in use: {name}"),
         &[("volume", name)],
     )
-}
-
-/// A non-blocking exclusive lock; `Ok(None)` when another owner holds it.
-fn try_lock(file: File) -> io::Result<Option<Locked>> {
-    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(Locked(file))),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
 }
 
 impl VolumeStore {
@@ -159,8 +140,7 @@ impl VolumeStore {
     /// Serializes creation and removal across threads and processes.
     fn guard(&self) -> io::Result<Locked> {
         let file = self.lock_file()?;
-        flock(&file, FlockOperation::LockExclusive)?;
-        Ok(Locked(file))
+        Locked::new(file, FlockOperation::LockExclusive).map_err(Into::into)
     }
 
     /// The lock, or `None` while another thread or process holds it.
@@ -323,7 +303,7 @@ impl VolumeStore {
         };
         // A removal that finished after the manifest was read leaves this lock on a file
         // nobody can name, or on the image of a volume created again under the name.
-        if !is_current(&lock.0, &path)? || self.manifest(name)?.id != manifest.id {
+        if !is_current(lock.file(), &path)? || self.manifest(name)?.id != manifest.id {
             return Err(stale(name));
         }
         Ok(VolumeLease { path, _lock: lock })
