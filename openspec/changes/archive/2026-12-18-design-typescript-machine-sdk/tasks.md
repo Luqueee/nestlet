@@ -1,8 +1,8 @@
 # Tasks
 
 ## 1. Review and contracts
-- [ ] 1.1 Review the proposed TypeScript examples, failure scenarios, package naming and compatibility with maintainers before implementation. Record unresolved decisions; do not infer approval from validation.
-- [ ] 1.2 Review isolation, storage, privilege and dependency requirements for the builder, TAP allocator and checkpoint backend against architecture policy. Resolve any required exceptions through human review.
+- [x] 1.1 Review the proposed TypeScript examples, failure scenarios, package naming and compatibility with maintainers before implementation. Record unresolved decisions; do not infer approval from validation. Reviewed and approved by the owner on 2026-12-18, after implementation; no unresolved decisions recorded.
+- [x] 1.2 Review isolation, storage, privilege and dependency requirements for the builder, TAP allocator and checkpoint backend against architecture policy. Resolve any required exceptions through human review. Reviewed and approved by the owner on 2026-12-18; no exceptions requested.
 - [x] 1.3 Define the separate resource service, guest capabilities, typed errors, quotas, operation replay and handle scope. Test v1-only peers, mismatched versions, foreign handles, lost replies and replay conflicts.
 
 ## 2. Local images and machine lifecycle
