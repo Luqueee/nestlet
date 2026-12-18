@@ -216,7 +216,8 @@ fn missing_prerequisites_are_named_and_setup_does_not_claim_success() {
     );
     assert_eq!(output.status.code(), Some(1));
     let err = text(&output.stderr);
-    for tool in ["qemu-system-x86_64", "qemu-img", "mkfs.ext4"] {
+    // mkfs.ext4 is also searched in /usr/sbin and /sbin, where this machine may have it.
+    for tool in ["qemu-system-x86_64", "qemu-img"] {
         assert!(err.contains(&format!("{tool} is not on PATH")), "{err}");
     }
     assert!(err.contains("setup incomplete"), "{err}");
@@ -228,4 +229,28 @@ fn which(name: &str) -> Result<PathBuf, ()> {
         .map(|dir| dir.join(name))
         .find(|path| path.is_file())
         .ok_or(())
+}
+
+#[test]
+fn a_host_without_an_install_fails_naming_setup_whatever_else_is_missing() {
+    let rig = Rig::new();
+    let config = rig.path("host.json");
+    fs::write(&config, "{}").unwrap();
+    // An empty PATH: no tool resolves, yet the missing install is what the host reports.
+    let output = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
+        .arg(&config)
+        .env_clear()
+        .env("PATH", rig.path("empty"))
+        .env("HOME", rig.path("home"))
+        .env("XDG_DATA_HOME", rig.path("data"))
+        .env("XDG_STATE_HOME", rig.path("state"))
+        .env("XDG_RUNTIME_DIR", rig.path("run"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        text(&output.stderr).contains("run `nestlet setup`"),
+        "{}",
+        text(&output.stderr)
+    );
 }

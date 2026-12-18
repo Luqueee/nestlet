@@ -182,7 +182,9 @@ pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
     ] {
         match tool(name, None) {
             Ok(path) => println!("ok       {name}: {}", path.display()),
-            Err(_) => missing.push(format!("{name} is not on PATH: install {package}")),
+            Err(_) => missing.push(format!(
+                "{name} is not on PATH (or /usr/sbin, /sbin): install {package}"
+            )),
         }
     }
 

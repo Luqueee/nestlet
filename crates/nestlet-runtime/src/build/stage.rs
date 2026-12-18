@@ -113,7 +113,7 @@ pub(crate) fn image_of(directory: &Path, image: &Path) -> io::Result<()> {
     let bytes = tree_bytes(directory)?;
     // Room for the file system's own structures and some slack.
     sparse_file(image, (bytes + bytes / 4 + 64 * MIB).next_multiple_of(MIB))?;
-    run(Command::new("mkfs.ext4")
+    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
         .args(["-q", "-F", "-m", "0", "-d"])
         .arg(directory)
         .arg(image))
@@ -121,14 +121,14 @@ pub(crate) fn image_of(directory: &Path, image: &Path) -> io::Result<()> {
 
 pub(crate) fn blank_image(image: &Path, bytes: u64) -> io::Result<()> {
     sparse_file(image, bytes)?;
-    run(Command::new("mkfs.ext4")
+    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
         .args(["-q", "-F", "-m", "0"])
         .arg(image))
 }
 
 /// Copies `/<name>` out of an ext4 image.
 pub(crate) fn extract(image: &Path, name: &str, to: &Path) -> io::Result<()> {
-    run(Command::new("debugfs")
+    run(Command::new(crate::host::tool("debugfs", None)?)
         .arg("-R")
         .arg(format!("dump -p /{name} {}", to.display()))
         .arg(image))?;

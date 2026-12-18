@@ -84,6 +84,7 @@ pub(crate) fn workspace_exec(harness: &Harness) {
     harness.disk_from_raw(&raw, &base);
     let mut workspace = Workspace::start_with_workspace_disk(
         WorkspaceConfig {
+            run_root: None,
             proxy: Some(ProxyConfig {
                 http: Some("automatic-http".into()),
                 https: Some("automatic-https".into()),
@@ -432,6 +433,7 @@ pub(crate) fn workspace_disk(harness: &Harness) {
     let boot = harness.base_image(&fixture);
     let boot_hash = sha256(&boot);
     let config = || WorkspaceConfig {
+        run_root: None,
         initramfs: initramfs.clone(),
         ..harness.workspace(&fixture)
     };

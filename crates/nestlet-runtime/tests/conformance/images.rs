@@ -125,6 +125,7 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
     let base = dir.join("base.qcow2");
     harness.disk_from_raw(&raw, &base);
     let config = || WorkspaceConfig {
+        run_root: None,
         initramfs: initramfs.clone(),
         ..harness.workspace(&fixture)
     };

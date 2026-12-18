@@ -78,9 +78,14 @@ impl crate::DiskStore for RawDisks {
 fn disk_file_names_follow_the_overlay_format() {
     let fixture = Fixture::new("exit 1");
     let base = fixture.0.join("base.qcow2");
-    let mut resources =
-        Resources::prepare_with_workspace(&RawDisks, &base, Some(&base), Duration::from_secs(5))
-            .unwrap();
+    let mut resources = Resources::prepare_with_workspace(
+        &RawDisks,
+        &base,
+        Some(&base),
+        None,
+        Duration::from_secs(5),
+    )
+    .unwrap();
     assert_eq!(resources.overlay_path().file_name().unwrap(), "overlay.raw");
     assert_eq!(
         resources.workspace_overlay().unwrap().file_name().unwrap(),
@@ -130,6 +135,7 @@ fn failed_workspace_overlay_removes_both_partial_images() {
         &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
         &base,
         Some(&base),
+        None,
         Duration::from_secs(5),
     )
     .unwrap_err();
@@ -320,4 +326,25 @@ fn timeout_reaps_owned_helper_before_cleanup_without_pipe_deadlock() {
         fs::read(fixture.0.join("base.qcow2")).unwrap(),
         b"unchanged base"
     );
+}
+
+#[test]
+fn instance_directory_is_created_under_the_run_root() {
+    let fixture = Fixture::new("exit 1");
+    let base = fixture.0.join("base.qcow2");
+    let root = fixture.0.join("missing").join("run");
+    let mut resources = Resources::prepare_with_workspace(
+        &RawDisks,
+        &base,
+        Some(&base),
+        Some(&root),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert_eq!(
+        resources.directory().parent().unwrap(),
+        fs::canonicalize(&root).unwrap()
+    );
+    assert_eq!(fs::metadata(&root).unwrap().mode() & 0o777, 0o700);
+    resources.cleanup().unwrap();
 }

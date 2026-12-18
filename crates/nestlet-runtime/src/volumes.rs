@@ -222,7 +222,7 @@ impl VolumeStore {
             file.set_len(bytes)?;
             file.sync_all()?;
             drop(file);
-            let output = Command::new("mkfs.ext4")
+            let output = Command::new(crate::host::tool("mkfs.ext4", None)?)
                 .args(["-q", "-F", "-m", "0"])
                 .args([
                     "-E",

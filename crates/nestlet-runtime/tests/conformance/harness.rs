@@ -116,6 +116,7 @@ impl Harness {
 
     pub(crate) fn workspace(&self, fixture: &Path) -> WorkspaceConfig {
         WorkspaceConfig {
+            run_root: None,
             backend: self.backend(),
             platform: self.platform(),
             resources: MachineResources::default(),

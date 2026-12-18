@@ -85,6 +85,28 @@ fn a_missing_or_wrong_kind_item_is_named() {
 }
 
 #[test]
+fn tools_resolve_from_path_first_then_the_sbin_directories() {
+    let fixture = Assets::new();
+    let sbin = fixture.dir.path().to_str().unwrap();
+    let empty = std::ffi::OsString::from("/nonexistent");
+    // Not on PATH but in an sbin directory: found there (Debian's user PATH omits sbin).
+    assert_eq!(
+        find_executable("mkfs", Some(&empty), &[sbin]),
+        Some(fixture.path("mkfs"))
+    );
+    assert_eq!(find_executable("mkfs", Some(&empty), &[]), None);
+    // A hit on PATH wins over the sbin directories.
+    let other = tempfile::tempdir().unwrap();
+    let first = other.path().join("mkfs");
+    fs::write(&first, b"#!/bin/sh\n").unwrap();
+    fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        find_executable("mkfs", Some(other.path().as_os_str()), &[sbin]),
+        Some(first)
+    );
+}
+
+#[test]
 fn an_unresolvable_tool_is_named_and_a_symlink_to_a_file_is_accepted() {
     let fixture = Assets::new();
     let mut assets = fixture.assets();
