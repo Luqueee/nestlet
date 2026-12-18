@@ -1,23 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { countOwnedQemus, ownerVariable } from '../support/qemu-owner.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'qowner-'));
-// A script is named after its file by the kernel (node names its own thread), as QEMU is after its binary.
+// The kernel names a process after the path it executed, as QEMU after its binary. `sleep` run
+// through this link is one process: a shell loop would fork children that carry the same name and
+// tag until they exec, and be counted twice now and then.
 const link = join(dir, 'qemu-system-test');
-writeFileSync(link, '#!/bin/sh\nwhile :; do sleep 1; done\n');
-chmodSync(link, 0o755);
+symlinkSync(execFileSync('sh', ['-c', 'command -v sleep']).toString().trim(), link);
 /** @type {number[]} */
 const started = [];
 
 /** A stand-in QEMU that carries `tag`. @param {string} tag */
 async function qemu(tag) {
-  const child = spawn(link, [], {
+  // argv[0] stays `sleep` for a multi-call coreutils; the process name comes from the link's path.
+  const child = spawn(link, ['infinity'], {
+    argv0: 'sleep',
     env: { ...process.env, [ownerVariable]: tag },
     stdio: 'ignore',
   });
@@ -54,13 +57,9 @@ await test('a QEMU that outlived the process that started it is still counted', 
   const tag = `orphan-${process.pid}`;
   // The shell exits at once and leaves the QEMU without its parent, as a dead host does.
   const pid = Number(
-    execFileSync(
-      'sh',
-      ['-c', `"${link}" -e "setTimeout(() => {}, 60000)" >/dev/null 2>&1 & echo $!`],
-      {
-        env: { ...process.env, [ownerVariable]: tag },
-      },
-    ).toString(),
+    execFileSync('sh', ['-c', `"${link}" infinity >/dev/null 2>&1 & echo $!`], {
+      env: { ...process.env, [ownerVariable]: tag },
+    }).toString(),
   );
   started.push(pid);
   for (let waited = 0; countOwnedQemus([tag]) === 0 && waited < 3000; waited += 20) await sleep(20);
