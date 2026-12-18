@@ -18,4 +18,4 @@
 - [x] 4.2 README and `docs/development/README.md`
 
 ## 5. Publish
-- [ ] 5.1 Publish v0.2.0 and verify install on a clean machine
+- [x] 5.1 Publish v0.2.0 and verify install on a clean machine
