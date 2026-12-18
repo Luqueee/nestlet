@@ -4,7 +4,7 @@ Go client for a Nestlet host: machines booted from sealed system disks, volumes,
 snapshots and image builds, over the host's gRPC API on a Unix socket.
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src
+go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
 ```
 
 The package is `nestlet`. See [`../README.md`](../README.md) for the contract every SDK meets.

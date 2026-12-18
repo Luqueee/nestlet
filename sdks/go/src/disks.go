@@ -9,7 +9,7 @@ import (
 
 // Resolves a system disk generation in the host's store.
 func (c *Client) OpenDisk(ctx context.Context, id string) (*SystemDisk, error) {
-	if err := checkText("diskId", id, "", ""); err != nil {
+	if err := checkText("diskId", id); err != nil {
 		return nil, err
 	}
 	req := &wire.GetDiskRequest{

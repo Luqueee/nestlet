@@ -124,7 +124,7 @@ func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec,
 	if volume != nil {
 		name, id = volumeTarget(volume)
 	}
-	if err := checkReference("mount", "Volume", name, ""); err != nil {
+	if err := checkReference("mount", "Volume", name); err != nil {
 		return nil, err
 	}
 	return append(existing[:len(existing):len(existing)], mountSpec{volume: name, volumeID: id, path: path}), nil

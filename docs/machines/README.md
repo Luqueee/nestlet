@@ -4,7 +4,7 @@ Operator and SDK guide for **machines**: VMs booted from sealed system disks (or
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
-**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
+**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
 
 ## Installation
 
@@ -87,12 +87,18 @@ nestlet-host /etc/nestlet/host.json
 **Go** (module `github.com/Luqueee/nestlet/sdks/go`, package `nestlet`; Go 1.26 per `go.mod`):
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src
+go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
 ```
 
-`TO CONFIRM`: that this path resolves from a public proxy (the repository's visibility and tags are not checked here, `sdks/go/go.mod`). From a checkout, use a `replace` directive to `sdks/go`.
+Releases are tagged `sdks/go/v<version>` (the module lives in `sdks/go`); `@latest` resolves the newest tag. From a checkout, use a `replace` directive to `sdks/go`.
 
-**TypeScript** (`nestlet`, ESM, Node 24): published on npm as `nestlet`; the old name `@nestlet/client` is a one-release alias (`sdks/typescript/README.md`). Build a tarball and install that:
+**TypeScript** (`nestlet`, ESM, Node 24): published on npm as `nestlet`. The old name `@nestlet/client` is deprecated ("renamed to nestlet") and stops at 0.3.0.
+
+```sh
+npm install nestlet
+```
+
+To test unreleased changes, pack a tarball from a checkout and install that:
 
 ```sh
 cd sdks/typescript
