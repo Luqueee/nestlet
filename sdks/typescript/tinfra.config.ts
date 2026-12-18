@@ -1,6 +1,7 @@
 // The project of the real-host tests: what they need from the machine (a real `nestlet-host`
 // with QEMU/KVM) is declared here, and `npm run test:real` runs them through Tinfra.
 import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { service, tinfra } from 'tinfra';
 import { countOwnedQemus, ownerVariable } from './test/support/qemu-owner.mjs';
 import { hostConfig, realClient } from './test/support/real-support.mjs';
@@ -63,12 +64,14 @@ function readLab(): Lab {
   return lab;
 }
 
+const hostInStore = fileURLToPath(new URL('./test/support/host-in-store.mjs', import.meta.url));
+
 /** A real `nestlet-host` as a Tinfra resource: its config is written into a private directory and it is ready once its socket accepts connections. */
 function hostService(maxMachines: number, system: Record<string, unknown> = {}) {
   const lab = readLab();
   return service({
-    command: [lab.hostBin, '{dir}/host.json'],
-    env: { XDG_DATA_HOME: lab.dataHome },
+    command: [process.execPath, hostInStore, lab.hostBin, '{dir}/host.json'],
+    env: { XDG_DATA_HOME: lab.dataHome, NESTLET_SYSTEM_DISK_ID: lab.systemDiskId },
     files: { 'host.json': JSON.stringify(hostConfig(lab, '{dir}/host.sock', maxMachines, system)) },
     ready: { type: 'socket', path: '{dir}/host.sock', timeoutMs: 20_000 },
   });

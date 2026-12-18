@@ -121,7 +121,7 @@ test(
     try {
       const { machines } = client;
       const image = await machines.pullImage('docker.io/library/alpine:3.20');
-      assert.deepEqual(image.tags, ['docker.io/library/alpine:3.20']);
+      assert.deepEqual(image.tags, ['alpine:3.20']);
       const detail = await machines.inspectImage(image);
       assert.equal(detail.image.os, 'linux');
       assert.ok(detail.layers.length >= 1);

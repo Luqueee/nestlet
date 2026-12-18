@@ -103,19 +103,19 @@ test(
       let destroyedAt;
       /** @type {number | undefined} */
       let goneAt;
-      while (goneAt === undefined) {
+      // The host marks the machine destroyed just after QEMU exits: wait for both.
+      while (goneAt === undefined || destroyedAt === undefined) {
         const elapsed = performance.now() - killedAt;
         assert.ok(elapsed < machineLeaseMs + marginMs, `not reclaimed after ${elapsed} ms`);
         if (destroyedAt === undefined && (await state()) === MachineState.DESTROYED)
           destroyedAt = performance.now() - killedAt;
-        if (qemus.count() === 0) goneAt = performance.now() - killedAt;
-        else await sleep(25);
+        if (goneAt === undefined && qemus.count() === 0) goneAt = performance.now() - killedAt;
+        await sleep(25);
       }
       console.log(
-        `owner killed: machine destroyed after ${Math.round(destroyedAt ?? goneAt)} ms, QEMU gone after ${Math.round(goneAt)} ms, advertised bound ${machineLeaseMs} ms`,
+        `owner killed: machine destroyed after ${Math.round(destroyedAt)} ms, QEMU gone after ${Math.round(goneAt)} ms, advertised bound ${machineLeaseMs} ms`,
       );
       assert.ok(goneAt <= machineLeaseMs + marginMs);
-      assert.equal(await state(), MachineState.DESTROYED);
     } finally {
       owner?.kill('SIGKILL');
       api.close();

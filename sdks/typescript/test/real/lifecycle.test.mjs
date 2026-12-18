@@ -106,7 +106,8 @@ test(
         (/** @type {unknown} */ error) => error,
       );
     await sleep(1500);
-    await client.close();
+    // The host stays up: it is the one that must destroy the VM it was starting.
+    await client.disconnect();
     assert.ok(await outcome, 'the start was cancelled');
     await until(() => qemus.count() === 0, 20000);
   },
