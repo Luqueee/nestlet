@@ -31,7 +31,7 @@ Every row's host assumption includes QEMU with KVM on Linux x86-64 and a host st
 
 Contract handling in the SDK (a peer that serves another service version, or advertises a capability it does not implement, is `UnsupportedHostError`) is unit-level only: `sdks/typescript/test/unit/host-contract.test.mjs`. `Negotiate` carries no version number.
 
-## Workspace conformance (v1 leases)
+## Workspace conformance (runtime library)
 
 `crates/nestlet-runtime/tests/conformance.rs` and `conformance/*.rs` run one case list against a selected backend. Each case declares the capabilities it needs and is reported as skipped when the backend or fixtures lack one. These are workspace cases, not machine cases.
 

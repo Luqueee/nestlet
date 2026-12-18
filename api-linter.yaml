@@ -46,7 +46,6 @@
     - nestlet/machines/v1/machine.proto
     - nestlet/machines/v1/network.proto
     - nestlet/machines/v1/workload.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0216::state-field-output-only
 
@@ -60,7 +59,6 @@
     - nestlet/machines/v1/machine.proto
     - nestlet/machines/v1/snapshot.proto
     - nestlet/machines/v1/system_disk.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0142::time-field-type
 
@@ -81,7 +79,6 @@
     - nestlet/machines/v1/snapshot.proto
     - nestlet/machines/v1/system_disk.proto
     - nestlet/machines/v1/volume.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0141::forbidden-types
 
@@ -100,7 +97,6 @@
     - nestlet/machines/v1/snapshot.proto
     - nestlet/machines/v1/system_disk.proto
     - nestlet/machines/v1/volume.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0131::method-signature
     - core::0131::request-name-behavior
@@ -126,7 +122,6 @@
 # messages carry no `google.api.resource`.
 - included_paths:
     - nestlet/machines/v1/machines.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0136::response-message-name
 
@@ -149,6 +144,5 @@
 # them for a naming preference only.
 - included_paths:
     - nestlet/machines/v1/machine.proto
-    - nestlet/host/v1/workspaces.proto
   disabled_rules:
     - core::0216::nesting

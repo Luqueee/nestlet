@@ -47,59 +47,12 @@ export type NestletClientOptions =
         readonly assets: HostAssets;
         readonly backend: HostBackend;
         readonly images: Readonly<Record<string, string>>;
-        /** Lease time-to-live in milliseconds; the host's own default when absent. */
+        /** Machine lease grace in milliseconds; the host's own default when absent. */
         readonly leaseMs?: number;
-        /** Machine records the host keeps; the host's own default when absent. */
-        readonly maxRecords?: number;
-        /** Machines running at once; the host's own default when absent. */
-        readonly maxActive?: number;
         /** Enables the machine API. Requires the `qemu` backend. */
         readonly system?: SystemOptions;
       };
     };
-
-export interface WorkspaceOptions {
-  readonly imageId: string;
-  readonly argv: readonly string[];
-  readonly guestTcpPort: number;
-  readonly env?: Readonly<Record<string, string>>;
-}
-
-export type WorkspaceState =
-  | 'starting'
-  | 'running'
-  | 'failed'
-  | 'releasing'
-  | 'released'
-  | 'cleanup-failed';
-
-/** Where the host says a workspace failed. The host's own diagnostic text is never exposed. */
-export type WorkspaceFailure =
-  | 'preparation'
-  | 'workspace-start'
-  | 'workload-start'
-  | 'workload-exit'
-  | 'observation-lost'
-  | 'lease-expired'
-  | 'cleanup';
-
-export interface WorkspaceStatus {
-  readonly state: WorkspaceState;
-  readonly endpoint?: { readonly host: '127.0.0.1'; readonly port: number };
-  readonly primaryFailure?: WorkspaceFailure;
-  readonly cleanupFailure?: WorkspaceFailure;
-}
-
-export interface WorkspaceLease {
-  readonly id: string;
-  readonly status: WorkspaceStatus;
-  readonly failed: Promise<never>;
-  /** Waits for the forwarded endpoint, not for application readiness. */
-  ready(options?: {
-    readonly signal?: AbortSignal;
-  }): Promise<{ readonly host: '127.0.0.1'; readonly port: number }>;
-  release(): Promise<void>;
-}
 
 export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   /** Assigned by the host. */

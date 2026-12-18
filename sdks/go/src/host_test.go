@@ -27,13 +27,11 @@ func TestStartHostSendsOnlyTheLeaseAndCapacityValuesItWasGiven(t *testing.T) {
 		return body
 	}
 	body := read(HostConfig{Images: map[string]string{"image": "/image"}})
-	for _, key := range []string{"lease_ms", "max_records", "max_active"} {
-		if _, ok := body[key]; ok {
-			t.Fatalf("%s was sent although it was zero", key)
-		}
+	if _, ok := body["lease_ms"]; ok {
+		t.Fatal("lease_ms was sent although it was zero")
 	}
-	body = read(HostConfig{LeaseMs: 5000, MaxRecords: 8, MaxActive: 2})
-	if body["lease_ms"] != 5000.0 || body["max_records"] != 8.0 || body["max_active"] != 2.0 {
+	body = read(HostConfig{LeaseMs: 5000})
+	if body["lease_ms"] != 5000.0 {
 		t.Fatalf("explicit values lost: %v", body)
 	}
 	if _, ok := body["images"]; ok {

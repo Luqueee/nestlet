@@ -1,6 +1,5 @@
 // The packed package against a real host with QEMU, under Node and Bun: the machines entry
-// point over NESTLET_SOCKET, async disposal and typed sizes. The lease client has its own real
-// smoke in packed-kvm.mjs.
+// point over NESTLET_SOCKET, async disposal and typed sizes.
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
 import { nodeTest } from 'tinfra/node-test';

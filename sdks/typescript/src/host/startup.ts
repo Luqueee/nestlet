@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { HostRpcError, type HostConnection } from '../rpc/connection';
 import type { NestletClientOptions } from '../model/core';
-import { probeId } from '../rpc/channel';
+
+const ready = new Set([5, 12]);
+const retryable = new Set([4, 14]);
 
 export async function waitForHost(
   connection: HostConnection,
@@ -18,12 +20,13 @@ export async function waitForHost(
     if (failed() || child.exitCode !== null || child.signalCode !== null)
       throw new Error('Nestlet host exited during startup');
     try {
-      await connection.inspect(probeId, startup);
-      throw new Error('Nestlet readiness returned an unexpected workspace');
+      await connection.probe(startup);
+      throw new Error('Nestlet readiness returned an unexpected machine');
     } catch (error) {
       if (!(error instanceof HostRpcError)) throw error;
-      if (error.code === 5) return;
-      if (error.code !== 4 && error.code !== 14) throw error;
+      // NOT_FOUND from a host with machines, UNIMPLEMENTED from one without `system`.
+      if (ready.has(error.code)) return;
+      if (!retryable.has(error.code)) throw error;
     }
     await delay(50, undefined, { signal: startup });
   }
@@ -70,8 +73,6 @@ export async function writeConfig(
     images: host.images,
     system: host.system && systemSection(host.system),
     lease_ms: host.leaseMs,
-    max_records: host.maxRecords,
-    max_active: host.maxActive,
   });
   if (Buffer.byteLength(data) > 65536) throw new Error('Nestlet host configuration is too large');
   await writeFile(config, data, { mode: 0o600, flag: 'wx' });

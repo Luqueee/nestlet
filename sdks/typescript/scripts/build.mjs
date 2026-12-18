@@ -16,13 +16,11 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const api = path('../../../api/');
 const repository = path('../../../');
 const output = path('../src/generated/');
-const packages = ['machines', 'host'].map((p) => `nestlet/${p}/v1/`);
-const files = packages.flatMap((dir) =>
-  readdirSync(`${api}${dir}`)
-    .filter((f) => f.endsWith('.proto'))
-    .toSorted()
-    .map((f) => `${dir}${f}`),
-);
+const dir = 'nestlet/machines/v1/';
+const files = readdirSync(`${api}${dir}`)
+  .filter((f) => f.endsWith('.proto'))
+  .toSorted()
+  .map((f) => `${dir}${f}`);
 const scratch = mkdtempSync(`${tmpdir()}/nestlet-buf-`);
 try {
   execFileSync(
@@ -35,7 +33,6 @@ try {
       scratch,
       ...[
         'nestlet/machines/v1',
-        'nestlet/host/v1',
         'google/api/field_info.proto',
         'google/rpc/status.proto',
         'google/rpc/error_details.proto',
@@ -50,21 +47,19 @@ try {
   rmSync(scratch, { recursive: true, force: true });
 }
 // protobuf-es mirrors the proto path (`nestlet/machines/v1/machine_pb`); the SDK imports the
-// modules of both packages as `generated/machine_pb`, so they move up and their two relative
-// imports of the vendored and annotation files follow.
-for (const dir of packages) {
-  for (const f of readdirSync(`${output}${dir}`)) {
-    const code = readFileSync(`${output}${dir}${f}`, 'utf8')
-      .replaceAll('"../../../', '"./')
-      .replaceAll('"../../', '"./nestlet/');
-    writeFileSync(`${output}${f}`, code);
-  }
-  rmSync(`${output}${dir}`, { recursive: true });
+// modules as `generated/machine_pb`, so they move up and their two relative imports of the
+// vendored and annotation files follow.
+for (const f of readdirSync(`${output}${dir}`)) {
+  const code = readFileSync(`${output}${dir}${f}`, 'utf8')
+    .replaceAll('"../../../', '"./')
+    .replaceAll('"../../', '"./nestlet/');
+  writeFileSync(`${output}${f}`, code);
 }
+rmSync(`${output}${dir}`, { recursive: true });
 // machines.proto only declares the service; the SDK and its tests read the whole package from
 // `machines_pb`, as before the messages moved to domain files.
 for (const file of files.map((f) => f.split('/').at(-1))) {
-  if (file === 'machines.proto' || file === 'workspaces.proto') continue;
+  if (file === 'machines.proto') continue;
   appendFileSync(
     `${output}machines_pb.ts`,
     `export * from './${file.replace('.proto', '_pb')}';\n`,

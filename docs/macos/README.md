@@ -2,7 +2,7 @@
 
 **Status: experimental; run on one Mac, at the runtime's Rust API.** A macOS workspace starts with
 `Workspace::start_macos` (see [Starting a guest](#starting-a-guest)); the host service
-(`nestlet.host.v1`), the CLI and the TypeScript client do not expose it, and a host configured with a
+(`nestlet.machines.v1`), the CLI and the TypeScript client do not expose it, and a host configured with a
 macOS guest refuses OCI preparation. Everything was run on one machine (see
 [Evidence](#evidence)). Nothing here claims networking, saving or restoring state, a minimum macOS
 version, performance, a security property or any licensing position; those are untested or out of

@@ -15,7 +15,6 @@ check=0
 [[ ${1:-} == --check ]] && check=1
 [[ -n ${NESTLET_GO_BIN:-} ]] && PATH=$NESTLET_GO_BIN:$PATH
 protoc=${PROTOC:-protoc}
-# nestlet/host/v1 is the lease service, which has no SDK surface here.
 files=$(cd "$api" && ls nestlet/machines/v1/*.proto)
 
 codegen=${NESTLET_CODEGEN:-}

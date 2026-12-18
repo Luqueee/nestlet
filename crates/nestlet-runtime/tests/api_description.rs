@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use prost_reflect::{DescriptorPool, DynamicMessage, ExtensionDescriptor};
 
-const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nestlet.host.v1.bin"));
+const DESCRIPTORS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nestlet.machines.v1.bin"));
 struct Description {
     pool: DescriptorPool,
     handle: ExtensionDescriptor,
@@ -76,20 +76,18 @@ fn every_api_file_is_compiled() {
     let d = description();
     let api = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../api");
     let mut count = 0;
-    for package in ["machines", "host"] {
-        let dir = format!("nestlet/{package}/v1");
-        for entry in std::fs::read_dir(api.join(&dir)).unwrap() {
-            let name = format!(
-                "{dir}/{}",
-                entry.unwrap().file_name().into_string().unwrap()
+    let dir = "nestlet/machines/v1";
+    for entry in std::fs::read_dir(api.join(dir)).unwrap() {
+        let name = format!(
+            "{dir}/{}",
+            entry.unwrap().file_name().into_string().unwrap()
+        );
+        if name.ends_with(".proto") {
+            count += 1;
+            assert!(
+                d.pool.get_file_by_name(&name).is_some(),
+                "{name} is not compiled"
             );
-            if name.ends_with(".proto") {
-                count += 1;
-                assert!(
-                    d.pool.get_file_by_name(&name).is_some(),
-                    "{name} is not compiled"
-                );
-            }
         }
     }
     assert!(count > 1);

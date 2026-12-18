@@ -99,10 +99,8 @@ function validMachines(count: number | undefined): boolean {
 }
 
 function validLimits(host: Extract<NestletClientOptions, { host: unknown }>['host']): boolean {
-  const { leaseMs, maxRecords, maxActive } = host;
-  return [leaseMs, maxRecords, maxActive].every(
-    (value) => value === undefined || (Number.isSafeInteger(value) && value >= 1),
-  );
+  const { leaseMs } = host;
+  return leaseMs === undefined || (Number.isSafeInteger(leaseMs) && leaseMs >= 1);
 }
 
 function validBridgeAndBytes(system: Partial<SystemOptions>): boolean {

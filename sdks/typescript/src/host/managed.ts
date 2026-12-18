@@ -108,24 +108,19 @@ function managedConnection(
   let closing: Promise<void> | undefined;
   return {
     ...connection,
-    close: ({ retain }) => {
+    close: () => {
       if (closing) return closing;
       closing = (async () => {
         const errors: unknown[] = [];
         try {
-          await connection.close({ retain });
+          await connection.close();
         } catch (error) {
           errors.push(error);
         }
-        if (retain) {
-          child.unref();
-          errors.push(new Error(`Nestlet cleanup is uncertain; retained directory: ${directory}`));
-        } else {
-          try {
-            await stop();
-          } catch (error) {
-            errors.push(error);
-          }
+        try {
+          await stop();
+        } catch (error) {
+          errors.push(error);
         }
         if (errors.length) throw new AggregateError(errors, 'Nestlet host cleanup failed');
       })();

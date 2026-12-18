@@ -49,8 +49,6 @@ const config = {
     nat: true,
   },
   lease_ms: 30_000,
-  max_records: 128,
-  max_active: 16,
 };
 fs.writeFileSync(path.join(work, 'host.json'), JSON.stringify(config));
 const disk = env('NESTLET_SYSTEM_DISK_ID');

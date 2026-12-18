@@ -215,7 +215,7 @@ The Rust host SHALL own validation, defaults, authorization, lifecycle and error
 - **THEN** the host treats that field as omitted, since the wire representation does not retain the caller's intent
 
 ### Requirement: Safe migration from workspace API
-The existing workspace service and CLI behavior SHALL remain available until equivalent real-host behavior has been verified, in-repository callers have migrated, external compatibility has been assessed, and an actual human has approved a documented removal and rollback decision. A validation result or agent action SHALL NOT count as approval.
+The workspace service and the TypeScript lease API SHALL be removed only after equivalent real-host behavior has been verified, in-repository callers have migrated, external compatibility has been assessed, and an actual human has approved a documented removal and rollback decision; until then they SHALL remain available. A validation result or agent action SHALL NOT count as approval.
 
 #### Scenario: Compatibility remains unknown
 - **WHEN** external workspace callers cannot be ruled out or removal has not received human approval
@@ -224,3 +224,7 @@ The existing workspace service and CLI behavior SHALL remain available until equ
 #### Scenario: Parity before retirement
 - **WHEN** removal is proposed
 - **THEN** evidence covers workload startup and retained exit, real OCI inputs and defaults, discovery, forwarding, interactive streams, network behavior, both ownership modes, errors and cleanup on a real host, and documents migration and rollback for known consumers
+
+#### Scenario: Approved removal
+- **WHEN** the owner has approved the removal and its rollback plan and external compatibility has been assessed
+- **THEN** the host no longer serves the workspace service, the TypeScript lease API is removed, and rollback is reinstalling the previous host binary and `nestlet@0.2.0`

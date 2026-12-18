@@ -1,6 +1,12 @@
 # `nestlet`
 
-TypeScript client for Nestlet machines. The existing workspace lease API remains available for compatibility while migration and parity are being completed. Importing the package does not start a host. This package is experimental.
+TypeScript client for Nestlet machines. Importing the package does not start a host. This package is experimental.
+
+## Breaking changes in 0.3.0
+
+- The workspace lease API is removed: `client.acquire`, `WorkspaceLease`, `WorkspaceOptions`, `WorkspaceState`, `WorkspaceFailure` and `WorkspaceStatus`. The host no longer serves `nestlet.host.v1.WorkspacesService`, so 0.3.0 needs a host of the same release and `nestlet@0.2.0` needs a host that still serves it. Use machines: see [Machines from system disks](#machines-from-system-disks). `Machine.start('base', { network: Network.nat(), forward: 8080 })` then `machine.spawn(argv)` replaces `acquire({ imageId, argv, guestTcpPort })` and `machine.destroy()` (or `await using`) replaces `lease.release()`; `machine.forward` is the forwarded loopback endpoint.
+- `createNestletClient` stays, with `.machines` and `close()`. The host options `maxRecords` and `maxActive` are removed (the host rejects `max_records` and `max_active`); `leaseMs` remains and is the grace a machine without an owner stream gets.
+- Rollback: reinstall the previous host binary and `nestlet@0.2.0`.
 
 ## Build and pack locally
 
@@ -22,10 +28,10 @@ The package is published as `nestlet`. `@nestlet/client` (`alias-client/`) is a 
 
 ```sh
 npm run verify
-npm publish                         # nestlet 0.2.0, from this directory
-npm view nestlet@0.2.0 version
-(cd alias-client && npm publish --access public)   # @nestlet/client 0.2.0
-npm view @nestlet/client@0.2.0 dependencies
+npm publish                         # nestlet 0.3.0, from this directory
+npm view nestlet@0.3.0 version
+(cd alias-client && npm publish --access public)   # @nestlet/client 0.3.0
+npm view @nestlet/client@0.3.0 dependencies
 ```
 
 After the release, deprecate the alias (`npm deprecate @nestlet/client "renamed to nestlet"`). `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
@@ -47,44 +53,35 @@ console.log(result.stdout);
 
 The SDK starts a private host for the application on first use and destroys the machine when the scope exits. It stops that host after the last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`; it exposes the wire protocol directly rather than the machine facade.
 
-## Workspace leases (compatibility)
+## Explicit host client
 
-The existing workspace API is still served while machine parity is being checked:
+`createNestletClient` connects to a host you name and exposes the machine API as `client.machines`:
 
 ```ts
 import { createNestletClient } from 'nestlet';
 
 const client = createNestletClient({ socketPath: '/private/nestlet/host.sock' });
 try {
-  const lease = await client.acquire({
-    imageId: 'http',
-    argv: ['/workload', 'serve-http'],
-    guestTcpPort: 8080,
-  });
-  const { host, port } = await lease.ready();
-  // Probe the application separately; the forwarded port does not prove HTTP readiness.
-  console.log(`http://${host}:${port}`);
-  await lease.release();
+  const { systemDisks } = await client.machines.negotiate();
 } finally {
   await client.close();
 }
 ```
 
-For a private launcher, replace `socketPath` with `host: { executable, assets, backend, images }`, optionally with `leaseMs`, `maxRecords` and `maxActive` (positive integers; absent ones are not written, so the host's defaults of 3000 ms, 128 and 16 apply and its ranges are checked at start). Use a matching `nestlet-host` binary, absolute paths and a writable cache. The TypeScript `assets` keys are `kernel`, `initramfs`, `bootImage`, `blankDisk`, `cacheDir`, plus optional `mkfsExt4`. Set `backend` to `{ kind: 'qemu' }`, optionally with `qemu` and `qemuImg` executable overrides (Linux x64 with an accessible `/dev/kvm`), or to `{ kind: 'vz', helper }` with the absolute path of the signed `nestlet-vz-helper` (macOS arm64 only; see the [runtime guide](../../docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), where the backend is documented as run on one Mac only). A backend the host cannot run fails before any process starts, naming the missing requirement. `images` maps IDs to local OCI layout directories. Follow the [runtime fixture instructions](../../docs/runtime/README.md#host-grpc-wire-contract) for guest assets, tools and image requirements. Use a short `TMPDIR` for the Unix socket. No implicit downloads or provisioning.
+For a private launcher, replace `socketPath` with `host: { executable, assets, backend, images }`, optionally with `leaseMs` (a positive integer; absent, it is not written, so the host's default of 3000 ms applies and its range is checked at start). Use a matching `nestlet-host` binary, absolute paths and a writable cache. The TypeScript `assets` keys are `kernel`, `initramfs`, `bootImage`, `blankDisk`, `cacheDir`, plus optional `mkfsExt4`. Set `backend` to `{ kind: 'qemu' }`, optionally with `qemu` and `qemuImg` executable overrides (Linux x64 with an accessible `/dev/kvm`), or to `{ kind: 'vz', helper }` with the absolute path of the signed `nestlet-vz-helper` (macOS arm64 only; see the [runtime guide](../../docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), where the backend is documented as run on one Mac only). A backend the host cannot run fails before any process starts, naming the missing requirement. `images` maps IDs to local OCI layout directories. Follow the [runtime fixture instructions](../../docs/runtime/README.md#host-grpc-wire-contract) for guest assets, tools and image requirements. Use a short `TMPDIR` for the Unix socket. No implicit downloads or provisioning.
 
-`lease.status` is the latest observed status, `lease.failed` rejects on a terminal or lost-observation outcome, and `lease.ready({ signal })` waits for a valid IPv4 loopback endpoint. `client.acquire` also accepts `{ signal }`. An aborted acquisition cleans up even if Start may have succeeded. Closing a client releases its leases, stops its private host only after confirmed release, and never stops a borrowed host. If release is unconfirmed, use the workspace ID and socket in the error to investigate; do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
+Closing a client destroys the machines it still owns and stops its private host only after confirmed shutdown; it never stops a borrowed host. If shutdown is unconfirmed, the error names the retained directory: do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
 
 ## Generated gRPC client
 
 `nestlet/grpc` exports the generated machine messages and service, plus
 `createMachineGrpcClient(socketPath)` for a local Unix socket. This exposes the
 protocol directly: callers must manage the `OwnMachine` stream, process streams,
-request IDs, cancellation and cleanup themselves. It does not replace the
-workspace lease API.
+request IDs, cancellation and cleanup themselves.
 
 ## Machines from system disks
 
-`client.machines` is the entry point for machines booted from sealed QCOW2 system disks or OCI images. It is a lazy accessor on the same client object as `acquire`: nothing connects until its first call, and it shares the connection and private host of the lease client, which keeps its behaviour. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`; the SDK never falls back to a workspace lease.
+`client.machines` is the entry point for machines booted from sealed QCOW2 system disks or OCI images. It is a lazy accessor on the client object: nothing connects until its first call. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`.
 
 ```ts
 import { Network, createNestletClient } from 'nestlet';
@@ -461,42 +458,9 @@ The SDK never falls back from one plan to another, and forks never inherit the s
 - **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already restored from it keep running. A snapshot lives only for the host session.
 - **Package:** pin the previous release (`npm install nestlet@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
 
-## Migrating from leases
-
-`client.acquire` and `WorkspaceLease` are unchanged and still supported. Machines are a separate API, not a drop-in replacement: a lease runs one configured `imageId` with an `argv` and forwards one loopback port; a machine boots a system disk (or an image) and you drive it with `exec`, which returns when the command exits.
-
-| Lease                               | Machine                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `client.acquire({ imageId, argv })` | `Machine.start(disk)` (or `Machine.start({ image })`), then `machine.spawn(argv)` for a long-running process |
-| `guestTcpPort` + `lease.ready()`    | `Network.nat()` and `forward`, then `machine.forward`; neither endpoint proves application readiness         |
-| `lease.release()`                   | `machine.destroy()` (or `await using`)                                                                       |
-| (none)                              | `Machine.fork(machine)` for a copy of a running machine's disk                                               |
-
-```ts
-// before
-const lease = await client.acquire({
-  imageId: 'http',
-  argv: ['/job'],
-  guestTcpPort: 8080,
-});
-const { host, port } = await lease.ready();
-await lease.release();
-
-// after
-import { Machine, Network } from 'nestlet/machines';
-await using machine = await Machine.start('base', {
-  network: Network.nat(),
-  forward: 8080,
-});
-const process = await machine.spawn(['/job']);
-console.log(machine.forward); // probe the application separately; the forward does not prove readiness
-// Consume process.stdout and process.stderr, and monitor process.exited while using the service.
-```
-
 ## Source layout
 
-- `src/client/` manages the public client's lifetime and active acquisitions.
-- `src/workspace/` owns renewal, observation, deadlines and lease cleanup.
+- `src/client/` manages the public client's lifetime and its lazily opened host connection.
 - `src/host/` uses an existing local host or owns a private process and socket directory.
 - `src/machine/` is the machine SDK over the same connection; `src/machine/build/` holds image builds (the fluent plan and its argument checks, and the walk of the local context directory; the host renders, filters and packs).
 - `src/model/` has the public types, one file per area (`core`, `build`, `commit`, `exec`, `files`, `images`, `restart`, `system`).
@@ -520,19 +484,15 @@ Both write `conformance-report.<host>.json` and print a summary: per scenario pa
 
 ## Real-host tests
 
-The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness and `files` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, `fakeHost`, ...); a test that leaves a QEMU process behind fails.
+The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness and `files` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, ...); a test that leaves a QEMU process behind fails.
 
 Every file needs `NESTLET_HOST_BIN` (the built `nestlet-host`), `NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`, `NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`; a run without them fails with one error naming every missing variable. Two more are needed only by some files:
 
 - `NESTLET_BUILD_DISK_ID`: a disk generated by `build-builder.sh` in the system disk store, and the guest-oci assets. `build.test.mjs` and `commit.test.mjs` (the build VM; the boot assets need an agent that knows `agent sync`); they pull `busybox` from Docker Hub.
 - `NESTLET_OCI_ARCHIVE`: the OCI fixture archive. `image-start.test.mjs`, `pull.test.mjs` and the image case of `commands.test.mjs`. `pull.test.mjs` also pulls `alpine` from Docker Hub.
 
-`host.test.mjs` boots no guest (placeholder assets and a QEMU stand-in). `packed.test.mjs` runs the packed machines entry point against a real host under Node and Bun. Run one file at a time: the tests assume they own every QEMU process on the machine.
+`packed.test.mjs` runs the packed machines entry point against a real host under Node and Bun. Run one file at a time: the tests assume they own every QEMU process on the machine.
 
 ## Bridged forks lab
 
 `bash test/manual/bridge-forks.sh` (after `npm run build`, with the real-host variables above) runs `test/manual/bridge-forks.mjs` in a disposable user and network namespace with a bridge `br0` and `dnsmasq`: three concurrent forks attached to it with DHCP get distinct MACs and leases, a bridged machine cannot be forked, and the children keep their addresses after the source is destroyed. Needs `dnsmasq`, `ip`, a C compiler and `/dev/net/tun`; no root.
-
-## Packed KVM smoke
-
-Copy `test/manual/packed-kvm.mjs` into a clean consumer with the tarball installed. Supply a short, dedicated `TMPDIR` and `NESTLET_CLIENT_SMOKE_INPUT` pointing to JSON with `host.executable`, `host.assets` and `host.images.http`. Use the [Nestlet OCI fixture](../../crates/nestlet-runtime/tests/fixtures/oci/build.sh) as image `http`. Run `node packed-kvm.mjs` and `bun packed-kvm.mjs` separately. The smoke requires QEMU/KVM, fails explicitly when inputs are missing, and verifies renewal and independent teardown with two real workspaces.

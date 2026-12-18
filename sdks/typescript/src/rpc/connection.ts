@@ -1,5 +1,4 @@
 import type { Call, Streams } from './call';
-import type { WorkspaceOptions, WorkspaceStatus } from '../model/core';
 
 /** The host's machines service. Failures reject with `HostRpcError`. */
 export interface MachinesApi {
@@ -16,11 +15,9 @@ export interface MachinesApi {
 export interface HostConnection {
   readonly socketPath: string;
   readonly machines: MachinesApi;
-  start(id: string, options: WorkspaceOptions, signal: AbortSignal): Promise<WorkspaceStatus>;
-  inspect(id: string, signal: AbortSignal): Promise<WorkspaceStatus>;
-  renew(id: string, signal: AbortSignal): Promise<number>;
-  release(id: string, signal: AbortSignal): Promise<WorkspaceStatus>;
-  close(options: { readonly retain: boolean }): Promise<void>;
+  /** Asks for a machine no host has, to prove the service answers: it rejects with `HostRpcError`. */
+  probe(signal: AbortSignal): Promise<unknown>;
+  close(): Promise<void>;
 }
 
 export type HostConnector = (signal: AbortSignal) => Promise<HostConnection>;

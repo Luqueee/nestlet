@@ -21,7 +21,7 @@ use serde_json::json;
 use tokio::time::{sleep, timeout};
 use tonic::{Code, Request, client::Grpc, codec::ProstCodec, transport::Channel};
 
-use super::parity::wire;
+use super::wire;
 use super::{Launcher, POLL, WAIT, channel, launch_configured};
 
 const SERVICE: &str = "/nestlet.machines.v1.MachinesService/";
@@ -281,7 +281,6 @@ async fn fault_host(faults: serde_json::Value, max_machines: u32) -> Fx {
         Some(&agent),
         Some(&shell),
         false,
-        true,
         Some(json!({ "faults": faults, "max_machines": max_machines })),
     );
     fs::write(&host.gate, b"").unwrap();

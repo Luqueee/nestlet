@@ -171,13 +171,6 @@ run_case guest-conformance 'guest_control guest_process_execution workspace_exec
   env -u NESTLET_CLI_SMOKE_SHELL NESTLET_TEST_BACKEND=qemu NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_NETWORK_FIXTURE" \
   NESTLET_NETWORK_HELPER="$NESTLET_NETWORK_HELPER" NESTLET_OCI_HELPER="$NESTLET_OCI_HELPER" \
   bash crates/nestlet-runtime/tests/fixtures/control/test-default-dns.sh guest_conformance
-run_case host-grpc '' -- \
-  env -u NESTLET_CLI_SMOKE_SHELL NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_CONTROL_SMOKE_FIXTURE" \
-  NESTLET_OCI_HELPER="$NESTLET_OCI_HELPER" $(host_grpc real_qemu::real_qemu_host_grpc)
-run_case foreground-attach '' -- \
-  env -u NESTLET_CLI_SMOKE_SHELL NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_CONTROL_SMOKE_FIXTURE" \
-  NESTLET_OCI_HELPER="$NESTLET_OCI_HELPER" NESTLET_FOREGROUND_AGENT="$NESTLET_FOREGROUND_AGENT" \
-  $(host_grpc real_qemu::foreground::real_qemu_foreground_attach)
 for test in real_qemu::cli::real_qemu_native_cli real_qemu::cli::real_qemu_guest_statistics; do
   run_case "${test##*::real_qemu_}" '' -- \
     env NESTLET_CONTROL_SMOKE_FIXTURE="$NESTLET_CONTROL_SMOKE_FIXTURE" \

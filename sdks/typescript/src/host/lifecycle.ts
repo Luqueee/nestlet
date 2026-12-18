@@ -78,7 +78,7 @@ export class HostResources {
       (value) =>
         Effect.promise(async () => {
           try {
-            await value.close({ retain: this.retain });
+            await value.close();
           } catch (error) {
             this.errors.push(error);
           }
@@ -86,9 +86,8 @@ export class HostResources {
     );
   }
 
-  close(keep: boolean): Promise<void> {
+  close(): Promise<void> {
     if (this.closed) return this.closed;
-    this.retain = keep;
     this.closed = Effect.runPromise(Scope.close(this.scope, Exit.void)).then(() => {
       if (this.errors.length === 1) throw this.errors[0];
       if (this.errors.length > 1)

@@ -85,16 +85,16 @@ no_cargo_test() { ! grep -q -- '--exact' "$LOG"; }
 
 # Success: every command and its fixture inputs, nothing leaked.
 run || { cat "$tmp/out" >&2; exit 1; }
-[[ $(grep -c '^PASS' "$diag/summary.txt") == 7 && ! $(grep FAIL "$diag/summary.txt") ]]
+[[ $(grep -c '^PASS' "$diag/summary.txt") == 5 && ! $(grep FAIL "$diag/summary.txt") ]]
 grep -q '^revision: 0123456789abcdef' "$diag/summary.txt"
 [[ -z $(ls -A "$tmp/tmpdir") ]]
-for t in guest_ready_and_owned_cleanup legacy_guest_control_rejected guest_conformance real_qemu::real_qemu_host_grpc \
-  real_qemu::foreground::real_qemu_foreground_attach real_qemu::cli::real_qemu_native_cli real_qemu::cli::real_qemu_guest_statistics; do
+for t in guest_ready_and_owned_cleanup legacy_guest_control_rejected guest_conformance \
+  real_qemu::cli::real_qemu_native_cli real_qemu::cli::real_qemu_guest_statistics; do
   [[ $(grep -c -- "--exact --nocapture" <(grep -- " $t --locked --offline" "$LOG")) == 1 ]] || { echo "$t not run once" >&2; exit 1; }
 done
 grep -q "conformance legacy_guest_control_rejected.*NESTLET_CONTROL_SMOKE_FIXTURE=$tmp/fx/legacy" "$LOG"
 grep -q "conformance guest_conformance.*NESTLET_CONTROL_SMOKE_FIXTURE=$tmp/fx/network" "$LOG"
-grep -q "host_grpc real_qemu::real_qemu_host_grpc.*NESTLET_CONTROL_SMOKE_FIXTURE=$tmp/fx/control" "$LOG"
+grep -q "host_grpc real_qemu::cli::real_qemu_native_cli.*NESTLET_CONTROL_SMOKE_FIXTURE=$tmp/fx/control" "$LOG"
 [[ -s $diag/environment.txt && -s $diag/guest-conformance.log ]]
 
 # Missing or invalid prerequisites fail before any test runs.
@@ -121,8 +121,8 @@ status=0; env PATH="$bin" NESTLET_REAL_VM_DIAGNOSTICS=$tmp/occupied "$realbash" 
 # Build failure, then failures that must not stop later cases or be reported as coverage.
 fails 'Build failed or timed out' FAIL_BUILD=1; no_cargo_test
 fails 'FAIL guest-conformance' INJECT=guest_conformance:fail
-grep -q '^PASS host-grpc' "$tmp/out"; grep -q 'exit status 101' "$tmp/out"
-fails 'the requested test did not run exactly once and pass' INJECT=real_qemu::real_qemu_host_grpc:zero
+grep -q '^PASS native_cli' "$tmp/out"; grep -q 'exit status 101' "$tmp/out"
+fails 'the requested test did not run exactly once and pass' INJECT=real_qemu::cli::real_qemu_guest_statistics:zero
 fails 'a case was skipped or failed' INJECT=guest_conformance:skip
 fails 'timed out after 1s' INJECT=legacy_guest_control_rejected:hang NESTLET_REAL_VM_CASE_TIMEOUT=1
 fails 'resources leaked: nestlet-1-1' INJECT=real_qemu::cli::real_qemu_native_cli:leak
