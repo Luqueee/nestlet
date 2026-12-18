@@ -63,7 +63,19 @@ fn random_id() -> io::Result<String> {
 #[derive(Debug)]
 pub struct VolumeLease {
     path: PathBuf,
-    _lock: File,
+    _lock: Locked,
+}
+
+/// A held `flock`, released explicitly when dropped. Closing the file is not enough: a child
+/// process forked elsewhere before its `exec` shares the open file description, and the lock
+/// lives until every copy is closed.
+#[derive(Debug)]
+struct Locked(File);
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = flock(&self.0, FlockOperation::Unlock);
+    }
 }
 
 impl VolumeLease {
@@ -89,10 +101,10 @@ fn busy(name: &str) -> io::Error {
 }
 
 /// A non-blocking exclusive lock; `Ok(None)` when another owner holds it.
-fn try_lock(file: &File) -> io::Result<bool> {
-    match flock(file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(true),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
+fn try_lock(file: File) -> io::Result<Option<Locked>> {
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(Locked(file))),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
         Err(error) => Err(error.into()),
     }
 }
@@ -145,16 +157,15 @@ impl VolumeStore {
     }
 
     /// Serializes creation and removal across threads and processes.
-    fn guard(&self) -> io::Result<File> {
+    fn guard(&self) -> io::Result<Locked> {
         let file = self.lock_file()?;
         flock(&file, FlockOperation::LockExclusive)?;
-        Ok(file)
+        Ok(Locked(file))
     }
 
     /// The lock, or `None` while another thread or process holds it.
-    fn try_guard(&self) -> io::Result<Option<File>> {
-        let file = self.lock_file()?;
-        Ok(try_lock(&file)?.then_some(file))
+    fn try_guard(&self) -> io::Result<Option<Locked>> {
+        try_lock(self.lock_file()?)
     }
 
     pub fn manifest(&self, name: &str) -> io::Result<VolumeManifest> {
@@ -295,8 +306,7 @@ impl VolumeStore {
         if !id.is_empty() && manifest.id != id {
             return Err(stale(name));
         }
-        let image = File::open(self.image(name))?;
-        let free = try_lock(&image)?;
+        let free = try_lock(File::open(self.image(name))?)?.is_some();
         Ok((manifest, !free))
     }
 
@@ -308,16 +318,15 @@ impl VolumeStore {
             return Err(stale(name));
         }
         let path = self.image(name);
-        let file = File::open(&path)?;
-        if !try_lock(&file)? {
+        let Some(lock) = try_lock(File::open(&path)?)? else {
             return Err(busy(name));
-        }
+        };
         // A removal that finished after the manifest was read leaves this lock on a file
         // nobody can name, or on the image of a volume created again under the name.
-        if !is_current(&file, &path)? || self.manifest(name)?.id != manifest.id {
+        if !is_current(&lock.0, &path)? || self.manifest(name)?.id != manifest.id {
             return Err(stale(name));
         }
-        Ok(VolumeLease { path, _lock: file })
+        Ok(VolumeLease { path, _lock: lock })
     }
 
     /// Delete an unmounted volume and its data. A non-empty `id` must be the one the volume
@@ -328,10 +337,9 @@ impl VolumeStore {
         if !id.is_empty() && manifest.id != id {
             return Err(stale(name));
         }
-        let image = File::open(self.image(name))?;
-        if !try_lock(&image)? {
+        let Some(_image) = try_lock(File::open(self.image(name))?)? else {
             return Err(busy(name));
-        }
+        };
         fs::remove_file(self.manifest_path(name))?;
         fs::remove_file(self.image(name))?;
         Ok(manifest)
