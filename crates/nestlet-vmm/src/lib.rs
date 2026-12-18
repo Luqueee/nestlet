@@ -9,7 +9,9 @@ use std::time::Duration;
 
 mod diagnostics;
 pub mod macos_bundle;
+pub mod orphans;
 pub mod qemu;
+mod spawner;
 pub mod tap;
 mod tool;
 pub mod vz;

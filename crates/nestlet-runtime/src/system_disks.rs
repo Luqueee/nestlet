@@ -364,6 +364,9 @@ impl HostScratch {
             let _guard = sweep_guard(&parent)?;
             for entry in fs::read_dir(&parent)? {
                 let path = entry?.path();
+                // Kill what a dead host left running first: a live machine would otherwise
+                // keep its host from being proven gone.
+                nestlet_vmm::orphans::reap_dead_hosts(&path.join("run"))?;
                 if session_owner(&path).is_some_and(|owner| host_gone(&owner, None)) {
                     remove_tree(&path)?;
                 }
