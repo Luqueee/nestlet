@@ -388,6 +388,7 @@ fn a_macos_platform_cannot_use_networks_workspace_disks_or_the_linux_start() {
     let bundle = Fixture::sealed();
     let backend = Arc::new(FakeMac::new(Some(bundle.0.clone()), Launch::Ready));
     let linux_config = |network: bool| crate::WorkspaceConfig {
+        run_root: None,
         backend: backend.clone(),
         platform: Platform::MACOS_AARCH64,
         resources: MachineResources::default(),

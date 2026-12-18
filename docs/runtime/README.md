@@ -157,8 +157,8 @@ Run a host with `nestlet-host [CONFIG.json]` (or `cargo run --locked -p nestlet-
 | `backend` | `{"kind": "qemu"}`: QEMU from `PATH`, with optional absolute `qemu` and `qemu_img` overrides. `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md)). A VZ host serves no machines. Unknown fields are rejected. |
 | `firmware` | OVMF found in the distribution paths below; `{"code": ..., "vars_template": ...}` (absolute) overrides it for unusual layouts. |
 | `store` | `$XDG_STATE_HOME/nestlet/store` (`$HOME/.local/state` when unset), created `0700`: system disks, volumes, image catalog, snapshots, build cache. |
-| `cache_dir` | `$XDG_STATE_HOME/nestlet/cache`, created `0700`: the shared guest image cache. |
-| `mkfs_ext4` | `mkfs.ext4` from `PATH`. |
+| `cache_dir` | `$XDG_STATE_HOME/nestlet/cache`, created `0700`: the shared guest image cache. Image preparation runs in `.run` inside it, so publishing never crosses file systems whatever `TMPDIR` is. |
+| `mkfs_ext4` | `mkfs.ext4` from `PATH`, then `/usr/sbin` and `/sbin` (a Debian user's `PATH` omits them); `debugfs` is searched the same way. |
 | `bridges`, `default_bridge` | none; `default_bridge` must be one of `bridges`. |
 | `nat` | `false`: guests are disconnected unless the operator enables user-mode NAT here (`nestlet run --network` needs it). |
 | `max_machines` | 4 (1–64). |

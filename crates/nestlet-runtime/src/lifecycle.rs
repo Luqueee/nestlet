@@ -50,6 +50,10 @@ pub struct WorkspaceConfig {
     pub initramfs: PathBuf,
     /// Read-only qcow2 backing image.
     pub base_image: PathBuf,
+    /// Where the instance directory is created; the system temporary directory if `None`.
+    /// Anything the workspace later hard-links elsewhere (an exported disk) needs the same
+    /// file system as that destination, which the system temporary directory rarely is.
+    pub run_root: Option<PathBuf>,
     /// None leaves the guest disconnected; Some attaches a user-mode network.
     pub network: Option<NetworkConfig>,
     /// Proxy settings offered only to processes that opt in.
@@ -341,6 +345,7 @@ impl Workspace {
             config.backend.disks(),
             &config.base_image,
             workspace_base,
+            config.run_root.as_deref(),
             config.startup_timeout,
         )
         .map_err(|error| StartError {

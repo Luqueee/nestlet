@@ -25,7 +25,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 | --- | --- | --- |
 | Linux x86-64, `/dev/kvm` accessible to the host user | QEMU/KVM guests; machines need the QEMU backend (a `{"kind": "vz"}` host serves none) | QEMU, when a machine starts |
 | `qemu-system-x86_64` and `qemu-img` on `PATH`, or `backend.qemu` / `backend.qemu_img` | boot, overlays, disk checks | `host.rs` (`tool`) |
-| `mkfs.ext4` on `PATH` | volumes and the build VM. `mkfs_ext4` is the workspace override; `volumes.rs` runs the bare name `mkfs.ext4` (`TO CONFIRM`: that the override does not reach volumes, `volumes.rs:221`) | `volumes.rs`, `build/stage.rs` |
+| `mkfs.ext4` on `PATH`, `/usr/sbin` or `/sbin` | volumes and the build VM. `mkfs_ext4` is the workspace override; `volumes.rs` runs the bare name `mkfs.ext4` (`TO CONFIRM`: that the override does not reach volumes, `volumes.rs:221`) | `volumes.rs`, `build/stage.rs` |
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |
 | OVMF firmware: a code file and a variables template | UEFI boot of system disks; the template is copied per machine | searched in the distribution paths; `firmware` overrides |
 | The guest assets: `kernel`, `initramfs.cpio.gz`, `boot.qcow2`, `blank.qcow2` in `guest/<version>/` | the host's control guest | `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `<binary dir>/../share/nestlet/guest/<version>/` |
@@ -60,7 +60,7 @@ Keys (all from `host_grpc.rs`, `struct Config`; every path absolute):
 | `socket` | Where the host listens | `$XDG_RUNTIME_DIR/nestlet/host.sock`; ignored under `--managed` |
 | `backend` | `{"kind": "qemu"}` (tool overrides `qemu`, `qemu_img`) or `{"kind": "vz", ...}` | QEMU from `PATH` |
 | `store` | Root of system disks, volumes, images, snapshots and build files. Created with mode `0700` when new. | `$XDG_STATE_HOME/nestlet/store` |
-| `cache_dir` | The shared guest image cache. Created `0700`. | `$XDG_STATE_HOME/nestlet/cache` |
+| `cache_dir` | The shared guest image cache. Created `0700`; image preparation runs in its `.run` subdirectory, never in `TMPDIR`. | `$XDG_STATE_HOME/nestlet/cache` |
 | `firmware.code`, `firmware.vars_template` | OVMF files; must exist | found in the distribution paths |
 | `bridges` | The approved bridge names; unique interface names (1-15 characters) | none: no bridge machine can start |
 | `default_bridge` | What a request without a bridge name attaches to; must be in `bridges` | none |

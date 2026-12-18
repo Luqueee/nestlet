@@ -53,8 +53,10 @@ pub struct HostAssets {
     pub boot_image: PathBuf,
     /// Trusted standalone qcow2 image holding an empty ext4 filesystem.
     pub blank_disk: PathBuf,
-    /// Existing private directory for the shared image cache. It must be on the
-    /// filesystem of the temporary directory and must not be modified by others.
+    /// Existing private directory for the shared image cache. It must not be modified
+    /// by others. The host keeps its instance directories in `.run` inside it, so a
+    /// disk prepared there is published without crossing file systems whatever
+    /// `TMPDIR` is.
     pub cache_dir: PathBuf,
     /// Backend selection and tool overrides.
     pub backend: BackendConfig,
@@ -266,6 +268,7 @@ impl Host {
             kernel: self.kernel.clone(),
             initramfs: self.initramfs.clone(),
             base_image: self.boot_image.clone(),
+            run_root: Some(self.cache_dir.join(".run")),
             network: None,
             proxy: None,
             startup_timeout: Duration::from_secs(60),
@@ -391,21 +394,39 @@ fn is_executable(m: &fs::Metadata) -> bool {
     m.is_file() && m.permissions().mode() & 0o111 != 0
 }
 
-/// Use `given` when present, else the first executable `name` on `PATH`.
+const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
+/// The tools of `e2fsprogs`, which distributions install in sbin.
+const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs"];
+
+/// The first executable `name` in the `path` directories, then in `extra`.
+fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
+    path.into_iter()
+        .flat_map(|paths| env::split_paths(paths).collect::<Vec<_>>())
+        .chain(extra.iter().map(PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|candidate| fs::metadata(candidate).is_ok_and(|m| is_executable(&m)))
+}
+
+/// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4` and
+/// `debugfs` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
+/// `PATH` (Debian's) omits.
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join(name))
-        .find(|candidate| fs::metadata(candidate).is_ok_and(|m| is_executable(&m)))
+    let extra = if SBIN_TOOLS.contains(&name) {
+        SBIN
+    } else {
+        &[]
+    };
+    find_executable(name, env::var_os("PATH").as_deref(), extra)
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("{name} not found on PATH; install it or set it in HostAssets"),
+                format!(
+                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*; run `nestlet setup` to check) or set its path in host.json"
+                ),
             )
         })
 }
