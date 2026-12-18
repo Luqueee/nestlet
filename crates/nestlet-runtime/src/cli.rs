@@ -97,8 +97,14 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
 /// system's entropy source.
 fn random_uuid() -> io::Result<String> {
     let mut bytes = [0u8; 16];
+    // The libc crate has no getentropy for musl; getrandom(2) reads 16 bytes atomically.
     // SAFETY: the pointer and length describe `bytes`, which is writable.
-    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+    #[cfg(target_os = "linux")]
+    let failed = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) } != 16;
+    // SAFETY: as above.
+    #[cfg(not(target_os = "linux"))]
+    let failed = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0;
+    if failed {
         return Err(io::Error::last_os_error());
     }
     bytes[6] = bytes[6] & 0x0f | 0x40;
