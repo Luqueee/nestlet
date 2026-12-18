@@ -1,0 +1,64 @@
+# Tasks
+
+## 0. Review
+- [ ] 0.1 Owner review of proposal, design and spec deltas; decide the open questions in design.md (asset publishing pipeline, `default_image`/`default_shell` removal, SDK Go entry-point name, idle shutdown, pull progress).
+
+## 1. Host defaults and optional config
+- [ ] 1.1 Make `Config` fields optional with defaults per the design table; absent file means defaults (`nestlet-host` with no argument, `NESTLET_CONFIG`, then `$XDG_CONFIG_HOME/nestlet/host.json`); keep strict validation of a present file.
+- [ ] 1.2 Flatten `system` into the top level; always construct the machine service; default store/cache under `$XDG_STATE_HOME/nestlet/`.
+- [ ] 1.3 Reject removed fields (`assets`, `images`, `default_image`, `default_shell`, `system`, `socket` under activation/managed is ignored) with errors naming the replacement; default backend QEMU (`vm-backends`).
+- [ ] 1.4 Resolve guest assets from the standard locations for the host's version; discover OVMF from known paths with the `firmware` override; error naming `nestlet setup`.
+- [ ] 1.5 Socket activation: adopt `LISTEN_FDS` fd 3 (checks per spec), keep the peer-uid filter, refuse a foreground bind over a systemd-held socket; standard socket default.
+- [ ] 1.6 `--managed` host uses the same defaults and optional config; no SDK-written profile.
+- [ ] 1.7 Verify whether the old `system.store` layout is the machine store (design Migration inference); document `store` override.
+
+## 2. Auto-pull and image source
+- [ ] 2.1 Default registry policy `docker.io` anonymous; `registries` replaces it, empty list turns pulling off.
+- [ ] 2.2 Docker-style reference normalization at lookup, pull and pinning.
+- [ ] 2.3 Pull missing reference on machine start with shared single-flight pulls, existing bounds, error surfaces the registry reason (rate limits); decide pull progress/timeouts.
+- [ ] 2.4 Remove `images` map, `with_configured_images`, `validate_host` image check and the configured-image path; reject then reserve `configured_image_id` (field 13) in the proto; regenerate Go and TS clients; enforce one machine source.
+- [ ] 2.5 Tests: normalization table, cached vs missing, refused pull leaves no machine/catalog entry, concurrent first starts, digest mismatch.
+
+## 3. `nestlet setup` and units
+- [ ] 3.1 Pinned asset manifest (names, sizes, SHA-256, version) generated at build time and embedded.
+- [ ] 3.2 Download, verify, extract to temporary dir, atomic rename; idempotent; clean on mismatch.
+- [ ] 3.3 `/dev/kvm`, OVMF and `qemu` checks with remedies; linger hint.
+- [ ] 3.4 `nestlet.socket` (`ListenStream=%t/nestlet/host.sock`, `DirectoryMode=0700`, `SocketMode=0600`) and `nestlet.service` units with absolute `ExecStart`; install, `daemon-reload`, `enable --now nestlet.socket`.
+- [ ] 3.5 Test units with `systemd-analyze --user verify` and an activation test on a real user manager.
+
+## 4. Asset release pipeline
+- [ ] 4.1 Decide the owner of the pipeline (design open question 1).
+- [ ] 4.2 CI job builds the guest assets reproducibly from `crates/nestlet-runtime/tests/fixtures/control`, publishes them with their SHA-256 list as release artifacts.
+- [ ] 4.3 Two-stage build: digests exist before the binary is built; check that the embedded digests equal the published ones before release.
+
+## 5. TypeScript SDK
+- [ ] 5.1 `createNestletClient()` with no arguments: explicit `socketPath`, then standard socket, then private `nestlet-host --managed` from `PATH`; typed error naming `nestlet setup`.
+- [ ] 5.2 Remove the `host: { executable, assets, backend, images, system }` option and config writing (`host/config.ts`, `startup.ts`); runtime rejection of the former option.
+- [ ] 5.3 Update unit/types/conformance tests, README; minor version bump (0.x).
+
+## 6. Go SDK
+- [ ] 6.1 Add the zero-argument connect/launch entry (name decided in 0.1), same resolution as TS; keep `Dial`.
+- [ ] 6.2 Remove asset fields from `HostConfig`/`Launch`; update tests, conformance and README.
+
+## 7. CLI
+- [ ] 7.1 Standard socket, `--host`/`NESTLET_HOST`; stop reading `host.json`/`NESTLET_CONFIG`; keep the socket privacy checks.
+- [ ] 7.2 Bare `nestlet run` uses `alpine` and `/bin/sh`; missing image pulled by the host.
+- [ ] 7.3 Add `nestlet setup`; error messages naming `nestlet setup` and the foreground host.
+- [ ] 7.4 Usage text; `ps` wording.
+
+## 8. Docs
+- [ ] 8.1 README "Run a command": `nestlet setup` then `nestlet run`.
+- [ ] 8.2 `docs/runtime/README.md` config reference, socket activation, standard paths, `docs/machines/README.md` installation/configuration table and Rollback.
+- [ ] 8.3 State the Docker Hub default and its tradeoff, and how to restrict it.
+- [ ] 8.4 Migration notes for existing `host.json` files and SDK callers.
+
+## 9. Conformance and rig
+- [ ] 9.1 `nestlet-rig`, `fault_host.rs`, `lan-lab.mjs`, `real_cli.rs`, `real_qemu.rs`, `host_grpc.rs` tests: stop writing `assets`/`images`/`system`; lay assets out as an install directory and set `XDG_DATA_HOME` (no asset-path option).
+- [ ] 9.2 Replace tests that preload a local OCI layout with load into the catalog or a local test registry.
+- [ ] 9.3 `rig-guest-preparation`: output the install layout.
+
+## 10. Verification
+- [ ] 10.1 `openspec validate --all --strict`, `cargo test --locked`, TS and Go unit and conformance suites.
+- [ ] 10.2 Clean-machine smoke: fresh user, `nestlet setup`, `nestlet run -it alpine /bin/sh` with no other steps; second run uses the cache; second terminal `nestlet ps` sees it.
+- [ ] 10.3 SDK smoke with no daemon (private host) and with the daemon (shared host); missing install gives the typed error.
+- [ ] 10.4 Negative checks: digest mismatch in setup, `registries: []`, old `host.json` errors.
