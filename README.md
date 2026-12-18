@@ -39,12 +39,15 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`, then:
+Install the static Linux x86-64 `nestlet` and `nestlet-host` from the latest release (into `~/.local/bin`, or `NESTLET_INSTALL_DIR`; `NESTLET_VERSION=0.2.0` picks a release; the download is checked against the release's SHA-256), then:
 
 ```sh
+curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
 nestlet setup                # once: checks /dev/kvm, OVMF and QEMU, installs the guest assets and the systemd user units
 nestlet run -it alpine /bin/sh
 ```
+
+To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`.
 
 `nestlet setup` needs no root. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestlet.socket` and `nestlet.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`; nobody starts a second terminal. It reports what is still missing (`/dev/kvm` access, OVMF, QEMU, `loginctl enable-linger` so the service survives logout; `nestlet setup --linger` runs it for you) and exits nonzero until nothing is. `nestlet setup --assets DIR` installs the four files from a local directory (offline, lab or development; verified against the digests when the build has published ones, otherwise accepted and reported as unverified) and `--no-units` skips systemd (then run `nestlet-host` in a terminal). Until a release publishes its assets, `nestlet setup` without `--assets` stops with `no published guest assets for version X; use --assets DIR`.
 
