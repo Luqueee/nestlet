@@ -150,3 +150,26 @@ await test('a retried step is repeated until it holds, and its last mismatch is 
     /machineLeaseMs: 1 is not 2/,
   );
 });
+
+await test('an input item with `after` waits for output that arrives later and fails naming the text', async () => {
+  const { capture } = await import('../conformance/capture.mjs');
+  const enc = new TextEncoder();
+  async function* slow() {
+    yield enc.encode('ready\npty-size 24 ');
+    await new Promise((r) => setTimeout(r, 30));
+    yield enc.encode('80');
+  }
+  const out = capture(slow());
+  await out.waitFor('pty-size 24 80');
+  assert.equal((await out.done).toString(), 'ready\npty-size 24 80');
+  await assert.rejects(out.waitFor('never'), /ended without "never".*pty-size 24 80/);
+
+  async function* silent() {
+    yield enc.encode('hello');
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  await assert.rejects(
+    capture(silent()).waitFor('never', 50),
+    /did not contain "never" within 50 ms.*"hello"/,
+  );
+});

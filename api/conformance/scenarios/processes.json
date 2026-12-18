@@ -612,10 +612,12 @@
             },
             "input": [
               {
-                "stdin": "size\n"
+                "stdin": "size\n",
+                "after": "pty-ready"
               },
               {
-                "stdin": "exit\n"
+                "stdin": "exit\n",
+                "after": "pty-size 24 80"
               }
             ]
           },
@@ -651,10 +653,12 @@
                 }
               },
               {
-                "stdin": "size\n"
+                "stdin": "size\n",
+                "after": "pty-ready"
               },
               {
-                "stdin": "exit\n"
+                "stdin": "exit\n",
+                "after": "pty-size 40 100"
               }
             ]
           },

@@ -124,7 +124,7 @@ Operations of a machine handle take `on`.
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
-| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string} \| {resize: {rows, cols}} \| {eof: true}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
+| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string, after?} \| {resize: {rows, cols}, after?} \| {eof: true, after?}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
 | `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
@@ -140,7 +140,7 @@ Operations of a machine handle take `on`.
 | `buildImage` | `tag`, `plan: {base, steps: [{run} \| {env} \| {workdir} \| {copy: {source, destination}}]}` or `dockerfile`, `context?`, `ignore?`, `network?`, `cache?`, `timeoutMs?` | image |
 
 `run` is the SDK's process API (spawn, stream, wait) driven to its end: the runner reads stdout and
-stderr while it feeds `input`, and `killAfterMs` ends the process through the SDK (kill, `Close`).
+stderr while it feeds `input`. An item with `after` (a string) is sent only once the stdout read so far contains it, as a person types the next command after the answer to the last; the step fails, naming the text and the output so far, when stdout ends or 10 s pass without it. `killAfterMs` ends the process through the SDK (kill, `Close`).
 `killed: true` is then the whole result: an error other than the one that kill causes is a failure.
 A terminal merges stderr into `stdout` (`\r\n` line ends) and `stderr` is empty. `connect` reports a
 refused or silent endpoint as `connected: false`, which is what a released forward looks like.
