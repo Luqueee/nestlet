@@ -24,6 +24,8 @@ pub(super) struct Options {
     pub assets: Option<PathBuf>,
     /// Leave systemd alone.
     pub no_units: bool,
+    /// Run `loginctl enable-linger` so the user service survives logout.
+    pub linger: bool,
 }
 
 fn socket_unit() -> &'static str {
@@ -154,6 +156,24 @@ fn lingering() -> bool {
         .is_ok_and(|user| Path::new("/var/lib/systemd/linger").join(user).exists())
 }
 
+/// Enable lingering for the current user; polkit decides whether that needs privileges.
+fn enable_linger() -> Result<(), String> {
+    let manual =
+        "run `loginctl enable-linger` yourself (it may need `sudo loginctl enable-linger $USER`)";
+    match std::process::Command::new("loginctl")
+        .arg("enable-linger")
+        .output()
+    {
+        Ok(output) if output.status.success() => Ok(()),
+        Ok(output) => Err(format!(
+            "`loginctl enable-linger` failed ({}): {}; {manual}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        )),
+        Err(error) => Err(format!("cannot run `loginctl`: {error}; {manual}")),
+    }
+}
+
 pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         return Err(io::Error::other("nestlet setup supports Linux x86-64 only").into());
@@ -225,10 +245,18 @@ pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
             "ok       systemd user units installed in {} and {SOCKET_UNIT} enabled and started",
             dir.display()
         );
-        if !lingering() {
+        if !options.linger && !lingering() {
             println!(
-                "note     the user service stops when you log out: run `loginctl enable-linger` to keep it running"
+                "note     the user service stops when you log out: run `nestlet setup --linger` (or `loginctl enable-linger`) to keep it running"
             );
+        }
+    }
+    if options.linger {
+        match enable_linger() {
+            Ok(()) => {
+                println!("ok       linger enabled: the user service keeps running after logout")
+            }
+            Err(problem) => missing.push(problem),
         }
     }
 

@@ -44,10 +44,12 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut options = setup::Options {
         assets: None,
         no_units: false,
+        linger: false,
     };
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--no-units") => options.no_units = true,
+            Some("--linger") => options.linger = true,
             Some("--assets") => options.assets = Some(args.next().ok_or_else(invalid)?.into()),
             Some(other) if other.starts_with("--assets=") => {
                 options.assets = Some(other["--assets=".len()..].into());
@@ -123,7 +125,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | run [--network] | ps | list | setup [--assets DIR] [--no-units] | help",
+        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | run [--network] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
     )
 }
 
@@ -159,16 +161,19 @@ mod tests {
             setup(&["setup"]),
             setup::Options {
                 assets: None,
-                no_units: false
+                no_units: false,
+                linger: false
             }
         );
         assert_eq!(
             setup(&["setup", "--no-units", "--assets", "/a"]),
             setup::Options {
                 assets: Some("/a".into()),
-                no_units: true
+                no_units: true,
+                linger: false
             }
         );
+        assert!(setup(&["setup", "--linger"]).linger);
         assert_eq!(setup(&["setup", "--assets=/b"]).assets, Some("/b".into()));
         for args in [
             &["setup", "--assets"][..],

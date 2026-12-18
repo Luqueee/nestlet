@@ -727,6 +727,8 @@ struct Slot {
     disk_id: String,
     /// Digest of the image it booted; empty for a system disk.
     image_digest: String,
+    /// The reference the machine was started from; empty for a system disk.
+    image_reference: String,
     mac: String,
     /// Attached to user-mode NAT, which a memory snapshot cannot restore.
     nat: bool,
@@ -779,7 +781,7 @@ impl Slot {
     fn new(
         name: String,
         disk_id: String,
-        image_digest: String,
+        (image_digest, image_reference): (String, String),
         planned: Option<&Planned>,
         shape: MachineResources,
         frozen: bool,
@@ -793,6 +795,7 @@ impl Slot {
             name,
             disk_id,
             image_digest,
+            image_reference,
             mac: bridge
                 .map(crate::BridgeAttachment::mac_string)
                 .unwrap_or_default(),
@@ -898,6 +901,7 @@ impl Slot {
             name: self.name.clone(),
             disk_id: self.disk_id.clone(),
             image_digest: self.image_digest.clone(),
+            image_reference: self.image_reference.clone(),
             state: info.state as i32,
             mac: self.mac.clone(),
             cleanup_failure: if info.cleanup_failure.is_empty() {
@@ -2186,6 +2190,7 @@ impl Inner {
             return replayed(&original);
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
+        let image_reference = image.clone().unwrap_or_default();
         let pin = match image {
             Some(reference) => {
                 // A missing image is pulled here, after every check the request can fail and a
@@ -2198,9 +2203,12 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             request.disk_id.clone(),
-            pin.as_ref()
-                .map(|pin| pin.digest().to_owned())
-                .unwrap_or_default(),
+            (
+                pin.as_ref()
+                    .map(|pin| pin.digest().to_owned())
+                    .unwrap_or_default(),
+                image_reference,
+            ),
             Some(&planned),
             resources,
             false,
@@ -2381,7 +2389,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             source.disk_id.clone(),
-            String::new(),
+            Default::default(),
             Some(&planned),
             shape,
             true,
@@ -2758,7 +2766,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             saved.base_disk.clone(),
-            String::new(),
+            Default::default(),
             None,
             saved.shape,
             true,
