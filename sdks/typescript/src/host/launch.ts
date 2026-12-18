@@ -16,7 +16,7 @@ async function failStartup(
       ? error
       : new Error('Nestlet host startup failed');
   try {
-    await owned.close(false);
+    await owned.close();
   } catch (cleanupError) {
     throw new AggregateError(
       [startupError, cleanupError],
@@ -62,7 +62,6 @@ export async function launch(
   const result = await Effect.runPromise(
     Effect.result(Effect.provideService(acquire, Scope.Scope, owned.scope)),
   );
-  if (Result.isSuccess(result))
-    return { ...result.success, close: ({ retain }) => owned.close(retain) };
+  if (Result.isSuccess(result)) return { ...result.success, close: () => owned.close() };
   return failStartup(result.failure, signal, owned);
 }

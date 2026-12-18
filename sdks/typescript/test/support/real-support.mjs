@@ -89,7 +89,5 @@ export function hostConfig(lab, socket, maxMachines, system = {}) {
       ...system,
     },
     lease_ms: 3000,
-    max_records: 128,
-    max_active: 16,
   };
 }

@@ -26,12 +26,10 @@ lint:
     # message of its own per method, which AIP-131 forbids for Get.
     RPC_REQUEST_RESPONSE_UNIQUE:
       - api/nestlet/machines/v1/machines.proto
-      - api/nestlet/host/v1/workspaces.proto
     # Same reason as RPC_REQUEST_RESPONSE_UNIQUE: a response named after the resource, not after
     # the method.
     RPC_RESPONSE_STANDARD_NAME:
       - api/nestlet/machines/v1/machines.proto
-      - api/nestlet/host/v1/workspaces.proto
 breaking:
   use:
     # The wire is the contract: the binary encoding and its JSON mapping. Source compatibility of

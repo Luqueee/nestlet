@@ -75,17 +75,12 @@ export type {
   RestoreOptions,
   RestoreReport,
   SnapshotOptions,
-  WorkspaceFailure,
-  WorkspaceLease,
-  WorkspaceOptions,
-  WorkspaceState,
-  WorkspaceStatus,
 } from './model/core';
 
 export { Image, Machine, Snapshot, SystemDisk, Volume } from './entry';
 export type { ImageReference, StartOptions } from './entry';
 
-/** Creates a lazy client. Connecting or launching a host starts only on acquire. */
+/** Creates a lazy client. Connecting or launching a host starts on the first machine call. */
 export function createNestletClient(options: NestletClientOptions): NestletClient {
   return managedClient(hostConnector(options));
 }

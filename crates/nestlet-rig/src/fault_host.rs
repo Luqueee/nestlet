@@ -81,8 +81,6 @@ pub fn check_default_refuses(host: &Path, lab: &[(String, String)]) -> Result<()
                 "faults": {"shutdown_timeout_ms": 1500},
             },
             "lease_ms": 3000,
-            "max_records": 128,
-            "max_active": 16,
         });
         let file = dir.join("host.json");
         std::fs::write(&file, config.to_string()).map_err(|e| e.to_string())?;

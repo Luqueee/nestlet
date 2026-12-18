@@ -10,7 +10,6 @@ const path = (relative) => fileURLToPath(new URL(relative, import.meta.url));
 const protoc = process.env.PROTOC ?? 'protoc';
 const api = path('../../../api/');
 const output = path('../src/facade/');
-// nestlet/host/v1 is the lease service, which has no SDK surface here.
 const sources = readdirSync(`${api}nestlet/machines/v1/`)
   .filter((f) => f.endsWith('.proto'))
   .toSorted()

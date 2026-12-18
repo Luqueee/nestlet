@@ -1,7 +1,7 @@
 {
   "name": "nestlet",
-  "version": "0.2.0",
-  "description": "TypeScript client for Nestlet machines and workspace leases",
+  "version": "0.3.0",
+  "description": "TypeScript client for Nestlet machines",
   "files": [
     "dist"
   ],

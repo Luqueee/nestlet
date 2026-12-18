@@ -17,7 +17,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::parity::wire;
+use super::wire;
 use super::{POLL, WAIT, channel, launch_with, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
@@ -341,7 +341,7 @@ async fn real_qemu_native_cli() {
         .tempdir()
         .unwrap();
     // The CLI runs on the machines API, over the configured `fixture` image.
-    let host = launch_with(root.path(), Some(&agent), Some(&shell), false, true);
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false);
     fs::write(&host.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
     let observer = timeout(WAIT, channel(socket)).await.unwrap();
@@ -503,7 +503,7 @@ async fn real_qemu_guest_statistics() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    let host = launch_with(root.path(), Some(&agent), Some(&shell), true, true);
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), true);
     fs::write(&host.gate, b"").unwrap();
     timeout(WAIT, channel(root.path().join("host.sock")))
         .await

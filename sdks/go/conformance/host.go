@@ -85,12 +85,10 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 			Kernel: filepath.Join(dir, "kernel"), Initramfs: filepath.Join(dir, "initramfs"), BootImage: filepath.Join(dir, "boot"),
 			BlankDisk: filepath.Join(dir, "blank"), CacheDir: filepath.Join(dir, "cache"),
 		},
-		Backend:    nestlet.HostBackend{"kind": "qemu", "qemu": tool, "qemu_img": tool},
-		Images:     map[string]string{"img": filepath.Join(dir, "image"), "empty": filepath.Join(dir, "empty")},
-		System:     system,
-		LeaseMs:    1000,
-		MaxRecords: 8,
-		MaxActive:  2,
+		Backend: nestlet.HostBackend{"kind": "qemu", "qemu": tool, "qemu_img": tool},
+		Images:  map[string]string{"img": filepath.Join(dir, "image"), "empty": filepath.Join(dir, "empty")},
+		System:  system,
+		LeaseMs: 1000,
 	})
 	if err != nil {
 		return fail(fmt.Errorf("starting nestlet-host: %w", err))
@@ -167,10 +165,8 @@ func launchHost(ctx context.Context, cfg nestlet.HostConfig) (*nestlet.Client, s
 	}
 	socket := filepath.Join(dir, "host.sock")
 	body := map[string]any{"socket": socket, "assets": cfg.Assets, "backend": cfg.Backend, "images": cfg.Images, "system": cfg.System}
-	for key, value := range map[string]uint32{"lease_ms": cfg.LeaseMs, "max_records": cfg.MaxRecords, "max_active": cfg.MaxActive} {
-		if value != 0 {
-			body[key] = value
-		}
+	if cfg.LeaseMs != 0 {
+		body["lease_ms"] = cfg.LeaseMs
 	}
 	data, err := json.Marshal(body)
 	if err != nil {

@@ -40,11 +40,8 @@ type HostConfig struct {
 	Images map[string]string
 	// System is the section that makes the host serve machines; without it it serves none.
 	System map[string]any
-	// LeaseMs, MaxRecords and MaxActive are sent only when non-zero; the host then defaults them
-	// to 3000 ms, 128 records and 16 active machines.
-	LeaseMs    uint32
-	MaxRecords uint32
-	MaxActive  uint32
+	// LeaseMs is sent only when non-zero; the host then defaults it to 3000 ms.
+	LeaseMs uint32
 }
 
 const maxConfigBytes = 64 * 1024
@@ -84,12 +81,8 @@ func startHost(ctx context.Context, cfg HostConfig, dir, socket string) (*proces
 	if cfg.System != nil {
 		body["system"] = cfg.System
 	}
-	for key, value := range map[string]uint32{
-		"lease_ms": cfg.LeaseMs, "max_records": cfg.MaxRecords, "max_active": cfg.MaxActive,
-	} {
-		if value != 0 {
-			body[key] = value
-		}
+	if cfg.LeaseMs != 0 {
+		body["lease_ms"] = cfg.LeaseMs
 	}
 	data, err := json.Marshal(body)
 	if err != nil {

@@ -93,7 +93,7 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 | Choose a user, command or working directory | [Workspace execution](docs/runtime/README.md#explicit-execution-in-a-prepared-workspace) |
 | Connect services inside a VM | [Loopback, devices, procfs and DNS](docs/runtime/README.md#linux-environment-and-dns) |
 | Reach a service from the host | [Networking, forwarding and proxies](docs/runtime/README.md#guest-networking) |
-| Run machines from system disks with the Go or TypeScript SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback, migration from leases |
+| Run machines from system disks with the Go or TypeScript SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback |
 | Handle output, timeouts and termination | [Processes and logs](docs/runtime/README.md#boot-guest-processes-and-logs) |
 
 Nestlet does not pull images from registries, evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.

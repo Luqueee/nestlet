@@ -1,6 +1,6 @@
 # API description
 
-`nestlet/options.proto` is the annotation vocabulary (what the model and reason generators read), `nestlet/machines/v1/*.proto` and `nestlet/host/v1/*.proto` the wire API (packages `nestlet.machines.v1` and `nestlet.host.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Every import is a path from `api/` (`import "nestlet/machines/v1/machine.proto"`), as protoc is invoked with `-I api`; each file stays under 250 non-blank lines.
+`nestlet/options.proto` is the annotation vocabulary (what the model and reason generators read), `nestlet/machines/v1/*.proto` the wire API (package `nestlet.machines.v1`), `google/rpc` and `google/api` vendored copies of googleapis (no language options; the 250-line ceiling and the linters apply to `nestlet/` only), and `conformance/` language-neutral test data. Every import is a path from `api/` (`import "nestlet/machines/v1/machine.proto"`), as protoc is invoked with `-I api`; each file stays under 250 non-blank lines.
 
 ## Checks
 
@@ -33,11 +33,11 @@ cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . nestlet/
 
 A rule is off, or a file exempt from it, only with a comment above the entry saying why. An entry that says `pending task 4.x` waits for that task of `openspec/changes/lint-api-description/tasks.md` (fixes that change the wire or the names); delete it when the task lands. `api-linter` scopes a rule per file, so a new finding of an excepted rule in a listed file is hidden until the entry goes.
 
-Every file lives in the directory of its package (`nestlet/machines/v1`, `nestlet/host/v1`) and imports by its path from `api/` (`import "nestlet/machines/v1/machine.proto";`), so protoc and the SDK scripts use `-I api` only.
+Every file lives in the directory of its package (`nestlet/machines/v1`) and imports by its path from `api/` (`import "nestlet/machines/v1/machine.proto";`), so protoc and the SDK scripts use `-I api` only.
 
 ## Names
 
-Services are named `<Name>Service` (`MachinesService`, `WorkspacesService`). A call that creates, reads or deletes one resource is a standard method of AIP-131, 133 and 135: `CreateMachine`, `GetVolume`, `DeleteSnapshot`, `ListImages`. Every other call is a custom method of AIP-136 named `VerbNoun` (`StopMachine`, `RestoreSnapshot`, `PullImage`) with a request `VerbNounRequest` of its own, and a response `VerbNounResponse` or the resource itself when the call returns it. The SDKs keep their public names: they come from `(nestlet.method).operation`, not from the RPC name, and the conformance scenarios use those names. `Machines.Start`, `Inspect`, `Destroy`, `OpenX` and `RemoveX` became `CreateMachine`, `GetMachine`, `DeleteMachine`, `GetX` and `DeleteX`; `Negotiate` became `NegotiateCapabilities`, `ReadFile` and `WriteFile` `DownloadMachineFile` and `UploadMachineFile`, `CommitMachine` `PublishMachineImage` (AIP-162 reserves `Commit` for revisions); `RemoveImage` stays because its report is neither `Empty` nor the image (AIP-135).
+Services are named `<Name>Service` (`MachinesService`). A call that creates, reads or deletes one resource is a standard method of AIP-131, 133 and 135: `CreateMachine`, `GetVolume`, `DeleteSnapshot`, `ListImages`. Every other call is a custom method of AIP-136 named `VerbNoun` (`StopMachine`, `RestoreSnapshot`, `PullImage`) with a request `VerbNounRequest` of its own, and a response `VerbNounResponse` or the resource itself when the call returns it. The SDKs keep their public names: they come from `(nestlet.method).operation`, not from the RPC name, and the conformance scenarios use those names. `Machines.Start`, `Inspect`, `Destroy`, `OpenX` and `RemoveX` became `CreateMachine`, `GetMachine`, `DeleteMachine`, `GetX` and `DeleteX`; `Negotiate` became `NegotiateCapabilities`, `ReadFile` and `WriteFile` `DownloadMachineFile` and `UploadMachineFile`, `CommitMachine` `PublishMachineImage` (AIP-162 reserves `Commit` for revisions); `RemoveImage` stays because its report is neither `Empty` nor the image (AIP-135).
 
 ## Lists
 

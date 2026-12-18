@@ -1,6 +1,6 @@
 # Running machines
 
-Operator and SDK guide for **machines**: VMs booted from sealed system disks (or local OCI images) and driven through `nestlet.machines.v1.MachinesService` with the [Go](../../sdks/go/README.md) or [TypeScript](../../sdks/typescript/README.md) SDK. It covers installing and configuring a host with a `system` section, who owns a machine, what is exposed to a network, which files hold secrets, how to go back, and how to move from workspace leases. It states only what the code or the repository's own docs show; anything else is marked `TO CONFIRM` with the file that was read.
+Operator and SDK guide for **machines**: VMs booted from sealed system disks (or local OCI images) and driven through `nestlet.machines.v1.MachinesService` with the [Go](../../sdks/go/README.md) or [TypeScript](../../sdks/typescript/README.md) SDK. It covers installing and configuring a host with a `system` section, who owns a machine, what is exposed to a network, which files hold secrets, how to go back, and what replaced the workspace service. It states only what the code or the repository's own docs show; anything else is marked `TO CONFIRM` with the file that was read.
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
@@ -14,10 +14,10 @@ You need [Rust 1.99.1](../../rust-toolchain.toml), `protoc` 36.2 (or `PROTOC`) a
 
 ```sh
 rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
-# target/release/nestlet-host (the host), target/release/nestlet (the workspace CLI)
+# target/release/nestlet-host (the host), target/release/nestlet (the CLI)
 ```
 
-`nestlet-host CONFIG.json` takes exactly one argument. It serves both services on one Unix socket: `WorkspacesService` always, `MachinesService` only with a `system` section (without it every machine call is `UNIMPLEMENTED`; the TypeScript SDK reports `UnsupportedHostError`).
+`nestlet-host CONFIG.json` takes exactly one argument. It serves `MachinesService` on one Unix socket, with machines only when there is a `system` section (without it every machine call is `UNIMPLEMENTED`; the TypeScript SDK reports `UnsupportedHostError`).
 
 ### Host prerequisites
 
@@ -28,7 +28,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 | `mkfs.ext4` on `PATH` | volumes and the build VM. `assets.mkfs_ext4` is the workspace override; `volumes.rs` runs the bare name `mkfs.ext4` (`TO CONFIRM`: that the override does not reach volumes, `volumes.rs:221`) | `volumes.rs`, `build/stage.rs` |
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |
 | OVMF firmware: a code file and a variables template | UEFI boot of system disks; the template is copied per machine | `system.firmware` |
-| A kernel, an initramfs, a boot image, a blank disk and a cache directory | the host's control guest, also for workspaces | `assets` |
+| A kernel, an initramfs, a boot image, a blank disk and a cache directory | the host's control guest | `assets` |
 | A writable store directory | system disks, volumes, images, snapshots, build cache | `system.store` |
 | For bridge networking: an existing Linux bridge, `/dev/net/tun` and `CAP_NET_ADMIN` for the host process | per-machine TAP devices | `nestlet-vmm/src/tap.rs` |
 
@@ -42,7 +42,7 @@ Prerequisites this repository cannot provide (supply them yourself; the tests ne
 
 ### Host configuration
 
-The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. Note that `images` must be a non-empty map of existing absolute directories, even on a host that serves only machines (leaving it out reports the same catalog error). `lease_ms`, `max_records` and `max_active` are optional and default to 3000, 128 and 16; explicit values keep their ranges (1,000-300,000, 1-1,024 and 1-64 no greater than `max_records`).
+The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. Note that `images` must be a non-empty map of existing absolute directories, even on a host that serves only machines (leaving it out reports the same catalog error). `lease_ms` is optional and defaults to 3000; an explicit value must be 1,000-300,000. `max_records` and `max_active` no longer exist and are rejected.
 
 ```json
 {
@@ -146,7 +146,7 @@ const client = createNestletClient({
 Differences to know:
 
 - **Go** passes `System` through as given, so any key of the table works (`nat`, `default_bridge`, volume limits). `LeaseMs`, `MaxRecords` and `MaxActive` are sent only when non-zero; the host then defaults them to 3000, 128 and 16. `Images` must still name at least one catalog.
-- **TypeScript** maps `store`, `firmware`, `bridges`, `defaultBridge` (must be in `bridges`), `nat`, `maxMachines`, `maxVolumeBytes`, `volumeQuotaBytes`, `maxArchiveBytes`, `build` and `registries` under `host.system`, and `leaseMs`, `maxRecords` and `maxActive` under `host`. Absent options are not written, so the host defaults apply (`src/host/startup.ts`).
+- **TypeScript** maps `store`, `firmware`, `bridges`, `defaultBridge` (must be in `bridges`), `nat`, `maxMachines`, `maxVolumeBytes`, `volumeQuotaBytes`, `maxArchiveBytes`, `build` and `registries` under `host.system`, and `leaseMs` under `host`. Absent options are not written, so the host defaults apply (`src/host/startup.ts`).
 - Both launchers use a directory under `TMPDIR`; keep the path short (Unix socket paths are limited to about 100 bytes).
 
 ## Ownership
@@ -193,7 +193,7 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 - A snapshot of a bridge or NAT machine is refused (`failed-precondition`), as is restarting a machine that had volumes.
 - The host never creates a bridge, address or uplink; a TAP exists only while the host holds its descriptor, so a crash leaves none. A build may use a network only if it is in both `build.networks` and `bridges`; without one the build VM has none.
 - After the guest agent confirms the configuration (`network_timeout_ms`, default 30 s) `machine.ip` / `machine.network` report the guest's own observation. A confirmed address is not service readiness.
-- The only listening endpoint of the host is its Unix socket. Workspaces are separate: a lease forwards one guest TCP port to `127.0.0.1` only, and `nestlet run --network` gives a machine `Network.nat()` with no forward (it needs `system.nat`). The SDKs include `DialTCP` in Go; the host never listens on TCP, so using it means you put your own forwarder in front of the socket, which removes the permission boundary above.
+- The only listening endpoint of the host is its Unix socket. A machine forward (`guest_tcp_port`) publishes one guest TCP port on `127.0.0.1` only, and `nestlet run --network` gives a machine `Network.nat()` with no forward (it needs `system.nat`). The SDKs include `DialTCP` in Go; the host never listens on TCP, so using it means you put your own forwarder in front of the socket, which removes the permission boundary above.
 - Guest firewalls, VPNs and routes are the guest's. The agent controls the guest over virtio-serial, independent of the guest's network.
 
 **Not verified.** NAT of an image machine has real-guest proof only through `nestlet run --network` (`real_qemu_native_cli`: DNS and HTTP from the guest to a listener on the host); NAT of a system disk has none. Bridge networking was exercised only by the manual `lan-lab.sh` in a rootless user and network namespace on a disposable bridge with no uplink (19 checks on one host). Not covered: IPv6, a bridge with an uplink or a real LAN, other DHCP servers and guest images, other distributions ([fixture README](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)). The whole bridge path as run by `npm run test:real` has no proof.
@@ -228,12 +228,12 @@ What to do:
 
 ## Rollback
 
-Plan for rollback before you enable machines: **nothing is deleted automatically and v1 workspace ids are not converted** (`design.md`).
+Plan for rollback before you enable machines: **nothing is deleted automatically** (`design.md`).
 
 | Goal | How | Not reversible |
 | --- | --- | --- |
 | Stop using machines | Destroy each machine (`destroy()` / `Destroy`), or close the owner and wait `machineLeaseMs`; remove snapshots, then volumes (after the machine is stopped), then images | a destroyed machine's overlay (writes since the sealed disk) is discarded; a removed volume is unlinked, not recoverable; a removed snapshot is gone |
-| Turn machines off on a host | remove the `system` section and restart the host. Machine calls then answer `UNIMPLEMENTED`; workspaces are unaffected. The store stays on disk untouched | restarting the host empties `run/`, `snapshots/` and `captures/`, so running machines and snapshots do not survive it |
+| Turn machines off on a host | remove the `system` section and restart the host. Machine calls then answer `UNIMPLEMENTED`. The store stays on disk untouched | restarting the host empties `run/`, `snapshots/` and `captures/`, so running machines and snapshots do not survive it |
 | Go back to an earlier system disk | `seal` never changes the disk it came from; it publishes a new immutable generation whose parent is the old one, and never overwrites an id. Start from the earlier id (`openDisk(id)`, or `disk.parentId`) | a generation cannot be removed while a child, a stage or a running machine uses it; a force-stopped disk is never sealed |
 | Go back to an earlier stage | `stages/<name>.<generation>.json` are kept; the library `SystemDiskStore::stage(name, Some(generation))` selects one. `TO CONFIRM`: no RPC or SDK call exposes stages (`api/nestlet/machines/v1/machines.proto`) | n/a |
 | Remove everything | stop the host, delete `system.store` | everything in it, including durable volumes |
@@ -242,119 +242,46 @@ Plan for rollback before you enable machines: **nothing is deleted automatically
 
 The wire API was renamed. A client and a host must come from the same side of the change:
 
-- Services are `nestlet.machines.v1.MachinesService` and `nestlet.host.v1.WorkspacesService`. The old paths `/nestlet.machines.v1.Machines/*` and `/nestlet.host.v1.Workspaces/*` are **gone**, not aliased, and methods were renamed (`Start` became `CreateMachine`, `Inspect` `GetMachine`, `Destroy` `DeleteMachine`, `Negotiate` `NegotiateCapabilities`, `ReadFile` / `WriteFile` `DownloadMachineFile` / `UploadMachineFile`, `CommitMachine` `PublishMachineImage`; [API names](../../api/README.md#names)). SDK public names are unchanged.
+- The only service is `nestlet.machines.v1.MachinesService`. The old paths `/nestlet.machines.v1.Machines/*` and every path of `nestlet.host.v1.WorkspacesService` are **gone**, not aliased, and methods were renamed (`Start` became `CreateMachine`, `Inspect` `GetMachine`, `Destroy` `DeleteMachine`, `Negotiate` `NegotiateCapabilities`, `ReadFile` / `WriteFile` `DownloadMachineFile` / `UploadMachineFile`, `CommitMachine` `PublishMachineImage`; [API names](../../api/README.md#names)). SDK public names are unchanged.
 - Instants are `google.protobuf.Timestamp` (for example `observe_time`; the old `observed_unix_ms` is reserved).
-- List calls (`ListImages`, `ListWorkspaces`) are paged with `page_size` and `next_page_token`; the SDKs follow the tokens. A raw gRPC client that read one reply as the whole list sees only the first page.
-- `buf breaking` accepted this change through a `Breaking-API:` commit trailer ([API compatibility](../../api/README.md#wire-compatibility)).
+- List calls (`ListImages`, `ListMachines`) are paged with `page_size` and `next_page_token`; the SDKs follow the tokens. A raw gRPC client that read one reply as the whole list sees only the first page.
+- `buf breaking` accepted these changes through `Breaking-API:` commit trailers ([API compatibility](../../api/README.md#wire-compatibility)).
 
-So a client pinned to an older build **must be rolled back together with the host**: an older client calls paths a new host no longer serves, and a new client calls paths an older host does not have. Roll the host back with its matching guest assets (kernel, initramfs, boot image, agent) as the [runtime reference](../runtime/README.md#host-grpc-wire-contract) requires, and drain active workspaces first. A system disk sealed with an older agent cannot be snapshotted (`failed-precondition`) and one without the LAN-capable agent cannot get a bridge network; rebuild the disk, do not edit a sealed one. A host that lacks an operation the client uses rejects it (`UnsupportedHostError`, `failed-precondition`, `unsupported-capability`); check `negotiate()` first.
+So a client pinned to an older build **must be rolled back together with the host**: an older client calls paths a new host no longer serves, and a new client calls paths an older host does not have. Roll the host back with its matching guest assets (kernel, initramfs, boot image, agent) as the [runtime reference](../runtime/README.md#host-grpc-wire-contract) requires, and drain active machines first. A system disk sealed with an older agent cannot be snapshotted (`failed-precondition`) and one without the LAN-capable agent cannot get a bridge network; rebuild the disk, do not edit a sealed one. A host that lacks an operation the client uses rejects it (`UnsupportedHostError`, `failed-precondition`, `unsupported-capability`); check `negotiate()` first.
 
-`TO CONFIRM`: whether anything outside this repository still calls `nestlet.host.v1` or `nestlet.machines.v1` by the old paths. The repository cannot show it (the earlier session notes record this as unknown).
+The owner confirmed on 2026-12-18 that there are no external users of the Nestlet API or of Tinfra.
 
-## Migration from leases
+## The removed workspace service
 
-> **Draft for review: the current lease users are not known to the author.** The mapping below is derived from the protos, the host code and the SDK READMEs, not from a real lease deployment. Do not treat it as a tested procedure. Questions for a maintainer are at the end.
+`nestlet.host.v1.WorkspacesService` (`CreateWorkspace`, `GetWorkspace`, `RenewWorkspace`, `ReleaseWorkspace`, `AttachWorkspace`, `ListWorkspaces`), the TypeScript `client.acquire` and the host fields `max_records` and `max_active` were removed. The owner approved this breaking change on 2026-12-18 and confirmed there are no external users of the Nestlet API or of Tinfra. `nestlet run` and `nestlet ps` already use machines. The old behavior maps as follows:
 
-Workspace leases (`WorkspacesService`: `CreateWorkspace`, `GetWorkspace`, `RenewWorkspace`, `ReleaseWorkspace`, `AttachWorkspace`, `ListWorkspaces`; `client.acquire` in TypeScript; `nestlet run`) are unchanged and still served on the same host. Machines are a separate service, not a drop-in replacement. Both can run on one host, so you can move callers one at a time.
-
-### Concepts
-
-| Lease / workspace | Machine |
+| Workspace | Machine |
 | --- | --- |
-| `imageId` from the host's `images` map (a local OCI layout directory) | a sealed system disk (`builder().system(disk)`), or an image in the machine catalog (`builder().image(...)`, filled by `loadImage`, `pullImage` or a build). The host `images` map is not the machine catalog |
-| `acquire({ imageId, argv, env, guestTcpPort })` starts the workload | `CreateMachine` with `configured_image_id` (the same `images` map) boots a VM and runs no workload by itself; `StartMachineWorkload` starts one (`image_default` for the image's own command, or `argv`), once per `request_id`. `exec` and `RunMachineProcess` run further commands |
-| `RenewWorkspace`, done by the SDK on a timer | the owner stream; no renew call |
-| `release()`; expiry releases the workspace | `destroy()`, `await using`; owner loss reclaims the machine within `machineLeaseMs` |
-| `lease_ms` bounds the lease | `lease_ms` is the grace without an owner |
-| `max_active`, `max_records` | `max_machines` (default 4) |
-| `lease.ready()` returns a loopback `host:port` | `machine.ip` after a bridge plan; you probe the service |
-| `AttachWorkspace`: stdin, PTY, resize, streamed output | `RunMachineProcess`: the same (stdin, EOF, PTY and resize, streamed output, `env`, `cwd`, `user`). `exec` stays unary: literal argv or a shell string, `timeoutMs`, `maxOutputBytes`, buffered output |
-| `nestlet run --network` (user-mode NIC, no forward) | the same command, now a machine with `Network.nat()` (needs `system.nat`); bridge plans are for system disks |
-| none | system disks, `seal`, volumes, `fork`, snapshots with memory, files, image catalog, builds, commit |
+| `imageId` from the host's `images` map | `CreateMachine` with `configured_image_id` (the same `images` map), or an image of the machine catalog (`builder().image(...)`) |
+| `acquire({ imageId, argv, env, guestTcpPort })` | `CreateMachine`, then `StartMachineWorkload` (`image_default` or `argv`); a forwarded guest TCP port is `guest_tcp_port` and needs `nat` and the `tcp_forward` capability |
+| `RenewWorkspace` on a timer; `release()` | the owner stream (no renew call); `destroy()`, `await using`; owner loss reclaims the machine within `machineLeaseMs` |
+| `lease.ready()` | `machine.forward` (a loopback endpoint) or `machine.ip`; you probe the service |
+| `AttachWorkspace`: stdin, PTY, resize, streamed output | `RunMachineProcess`, with `env`, `cwd` and `user` |
+| `ListWorkspaces` | `ListMachines` |
+| `lease_ms` bounds the lease | `lease_ms` is the grace a machine without an owner gets |
+| `max_active`, `max_records` | `system.max_machines` (default 4) |
 
-### What workspaces still do that machines do not
-
-- **Lease API in the Go SDK.** Go has none: Go callers use `nestlet run`, raw gRPC or the machine API.
-- **Per-workspace limits.** `max_active` and `max_records` bound only workspaces; machines use `system.max_machines`.
-- The TypeScript `createNestletClient`/`acquire` facade is still implemented over `WorkspacesService` (task 4.2 keeps it); the machine facade is its replacement, not a drop-in.
-
-Since the convergence, machines also cover what this section used to list as missing: process streaming with stdin, PTY and resize, `env`/`cwd`/`user`, the image's default command, NAT for image machines and a forwarded guest TCP port (`guest_tcp_port`, needs `nat` and the `tcp_forward` capability).
-
-### Steps
-
-1. **Inventory** the callers (in this repository: none outside tests, the vendored `tinfra` workspaces package and the retained TypeScript facade; see `tasks.md` 1.2): `acquire(`, `CreateWorkspace`, `AttachWorkspace`, `nestlet run`. For each, note whether it needs a forwarded port, stdin, a PTY, `env` or `user`.
-2. **Decide per caller.** Keep a lease where one of the items above is required. Move the rest.
-3. **Prepare the host**: build and seal a system disk, add `system`, check `negotiate()` (`bridges`, `natNetwork`, `machineLeaseMs`, `files`, `images`, `memoryCheckpoint`, `liveDiskCapture`). Enabling `system` does not change workspaces.
-4. **Replace the start.** `acquire` becomes `builder().system(disk).start()`; keep the client open for as long as the machine must live, and use `await using` or `defer machine.Destroy`.
-5. **Replace the readiness and the endpoint.** Drop `guestTcpPort` and `lease.ready()`; give the machine a bridge plan, read `machine.ip` and probe your service.
-6. **Replace the command.** The workload is no longer started for you: `exec` it, or start a service in the guest (for example a systemd unit in the disk).
-7. **Replace the teardown.** Destroy the machine; if the caller can die without cleaning up, rely on `machineLeaseMs` and check `state` with `open(id)`.
-8. **Re-check what you rely on**: cleanup after a crash, address reuse, and data you want to keep (a volume, a seal, a commit); none of it is created for you.
-9. **Roll back** per the section above; the lease path is untouched until you delete its callers.
-
-### Before and after
-
-TypeScript (before: the TypeScript README's lease example; after: a system-disk machine):
+TypeScript, before and after:
 
 ```ts
-// before
+// before (nestlet 0.2.0)
 const lease = await client.acquire({ imageId: 'http', argv: ['/workload', 'serve-http'], guestTcpPort: 8080 });
 const { host, port } = await lease.ready();
 await lease.release();
 
-// after: the service must already run in the disk, or be started by exec
-import { Network } from 'nestlet';
-const { machines } = client;
-const disk = await machines.openDisk('base');
-await using machine = await machines
-  .builder('web')
-  .system(disk)
-  .cpus(2)
-  .memoryMiB(1024)
-  .network(Network.bridge('br0').dhcp())
-  .start();
-await machine.exec(['/workload', 'serve-http']); // returns when the command exits; a long-running server needs a service unit instead
-console.log(machine.ip); // a confirmed address is not readiness: probe the service
+// after
+import { Machine, Network } from 'nestlet';
+await using machine = await Machine.start({ image: 'http:latest' }, { network: Network.nat(), forward: 8080 });
+const server = await machine.spawn(['/workload', 'serve-http']);
+console.log(machine.forward); // probe the application; the forward does not prove readiness
 ```
 
-Go (no lease API exists; the equivalent after):
-
-```go
-client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
-if err != nil {
-	return err
-}
-defer client.Close()
-
-disk, err := client.OpenDisk(ctx, "base")
-if err != nil {
-	return err
-}
-plan, err := nestlet.Bridge("br0").DHCP()
-if err != nil {
-	return err
-}
-machine, err := client.Builder("web").System(disk).Cpus(2).MemoryMiB(1024).Network(plan).Start(ctx)
-if err != nil {
-	return err
-}
-defer machine.Destroy(ctx)
-result, err := machine.Exec(ctx, nestlet.Argv("/workload", "serve-http"), nil)
-if err != nil {
-	return err
-}
-fmt.Printf("%s %s\n", result.Stdout, machine.IP())
-```
-
-### Questions for a maintainer
-
-1. Who still uses `acquire`, `CreateWorkspace` or `nestlet run`, and which of them need the forwarded port, stdin, PTY, `env` or `user`? The answer decides whether leases are deprecated or just kept.
-2. Is there a supported way to publish the first system disk (`import_base` has no CLI or RPC)?
-3. Should the machine service authenticate the socket peer and bind handles to the owner, as `design.md` states, or is the `0600` socket the intended boundary?
-4. What should happen to machines and QEMU children when the host itself is killed? Should it handle `SIGTERM` and destroy machines?
-5. Does anything outside this repository call the pre-rename gRPC paths?
-6. Is the Go module path public and tagged?
-7. Should a stage (`publish_stage`, `stage`) and disk removal be reachable through the API?
+Rollback: reinstall the previous host binary and package (`nestlet@0.2.0`) together.
 
 ## Image machines: configured images, network and protocol rules
 

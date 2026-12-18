@@ -1,13 +1,5 @@
 {
-  "src/client/index.ts": [
-    "node:crypto",
-    "src/machine/index.ts",
-    "src/model/client.ts",
-    "src/model/core.ts",
-    "src/rpc/connection.ts",
-    "src/workspace/lease.ts",
-    "src/workspace/operations.ts"
-  ],
+  "src/client/index.ts": ["src/machine/index.ts", "src/model/client.ts", "src/rpc/connection.ts"],
   "src/grpc.ts": [
     "@connectrpc/connect",
     "@connectrpc/connect-node",
@@ -253,7 +245,6 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
   ],
-  "src/generated/workspaces_pb.ts": ["@bufbuild/protobuf", "@bufbuild/protobuf/codegenv2"],
   "src/host/config.ts": [
     "node:fs",
     "node:fs/promises",
@@ -303,7 +294,6 @@
     "node:path",
     "node:timers/promises",
     "src/model/core.ts",
-    "src/rpc/channel.ts",
     "src/rpc/connection.ts"
   ],
   "src/index.ts": [
@@ -586,14 +576,13 @@
   "src/rpc/channel.ts": [
     "@bufbuild/protobuf",
     "@grpc/grpc-js",
-    "src/generated/workspaces_pb.ts",
-    "src/model/core.ts",
+    "src/generated/machines_pb.ts",
     "src/rpc/connection.ts",
     "src/rpc/machines.ts",
     "src/rpc/reason.ts",
     "src/rpc/streams.ts"
   ],
-  "src/rpc/connection.ts": ["src/model/core.ts", "src/rpc/call.ts"],
+  "src/rpc/connection.ts": ["src/rpc/call.ts"],
   "src/rpc/machines.ts": ["@bufbuild/protobuf", "src/rpc/call.ts", "src/rpc/connection.ts"],
   "src/rpc/reason.ts": [
     "@bufbuild/protobuf",
@@ -609,12 +598,5 @@
     "src/rpc/call.ts",
     "src/rpc/connection.ts",
     "src/rpc/reason.ts"
-  ],
-  "src/workspace/lease.ts": [
-    "effect",
-    "src/model/core.ts",
-    "src/rpc/connection.ts",
-    "src/workspace/operations.ts"
-  ],
-  "src/workspace/operations.ts": ["effect", "src/model/core.ts", "src/rpc/connection.ts"]
+  ]
 }

@@ -6,46 +6,14 @@ import { join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials, status } from '@grpc/grpc-js';
 import { UnsupportedHostError, createNestletClient } from '../../dist/index.js';
-import { hostConnector } from '../../dist/host/index.js';
-import {
-  GetWorkspaceRequestSchema,
-  WorkspaceState,
-  WorkspaceSchema,
-} from '../../dist/generated/workspaces_pb.js';
 import { MachineState } from '../../dist/generated/machines_pb.js';
 import { Fail, fakeHost, kind, stored, wire } from '../support/machines-host.mjs';
 import { methods, typeName } from '../support/methods.mjs';
 
-const inspect = {
-  path: '/nestlet.host.v1.WorkspacesService/GetWorkspace',
-  requestStream: false,
-  responseStream: false,
-  requestSerialize: (
-    /** @type {import('@bufbuild/protobuf').MessageShape<typeof GetWorkspaceRequestSchema>} */ v,
-  ) => Buffer.from(toBinary(GetWorkspaceRequestSchema, v)),
-  requestDeserialize: (/** @type {Buffer} */ b) => fromBinary(GetWorkspaceRequestSchema, b),
-  responseSerialize: (
-    /** @type {import('@bufbuild/protobuf').MessageShape<typeof WorkspaceSchema>} */ v,
-  ) => Buffer.from(toBinary(WorkspaceSchema, v)),
-  responseDeserialize: (/** @type {Buffer} */ b) => fromBinary(WorkspaceSchema, b),
-};
-
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
-const inspectWorkspace = (call, callback) =>
-  callback(
-    null,
-    create(WorkspaceSchema, {
-      workspaceId: call.request.workspaceId,
-      state: WorkspaceState.RUNNING,
-      endpoint: { host: '127.0.0.1', port: 4321 },
-    }),
-  );
-
-await test('a v1-only peer rejects machine operations and keeps serving leases', async () => {
+await test('a peer without the machines service rejects machine operations', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-v1-'));
   const socket = join(directory, 'host.sock');
   const server = new Server();
-  server.addService({ Inspect: inspect }, { Inspect: inspectWorkspace });
   await new Promise((resolve, reject) =>
     server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
       error ? reject(error) : resolve(undefined),
@@ -59,13 +27,6 @@ await test('a v1-only peer rejects machine operations and keeps serving leases',
     await assert.rejects(machines.createVolume('v', 1), UnsupportedHostError);
     await assert.rejects(machines.openSnapshot('s'), UnsupportedHostError);
     await assert.rejects(machines.builder().system('base').start(), UnsupportedHostError);
-    const connection = await hostConnector({ socketPath: socket })(new AbortController().signal);
-    try {
-      const reply = await connection.inspect('w', new AbortController().signal);
-      assert.equal(reply.state, 'running');
-    } finally {
-      await connection.close({ retain: false });
-    }
   } finally {
     await client.close();
     server.forceShutdown();

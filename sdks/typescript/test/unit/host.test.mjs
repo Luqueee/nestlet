@@ -3,18 +3,13 @@ import assert from 'node:assert/strict';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
-import { Server, ServerCredentials, status } from '@grpc/grpc-js';
+import { fromBinary, toBinary } from '@bufbuild/protobuf';
+import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { hostConnector } from '../../dist/host/index.js';
 import { writeConfig } from '../../dist/host/startup.js';
 import { validate } from '../../dist/host/config.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
-import {
-  FailureKind,
-  GetWorkspaceRequestSchema,
-  WorkspaceState,
-  WorkspaceSchema,
-} from '../../dist/generated/workspaces_pb.js';
+import { GetMachineRequestSchema, MachineSchema } from '../../dist/generated/machine_pb.js';
 
 await test('writes the explicit backend and rejects missing or unknown kinds', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-config-'));
@@ -181,36 +176,30 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
   );
 });
 
-/** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
-const inspect = {
-  path: '/nestlet.host.v1.WorkspacesService/GetWorkspace',
+/** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/machine_pb.js').GetMachineRequest, import('../../dist/generated/machine_pb.js').Machine>} */
+const getMachine = {
+  path: '/nestlet.machines.v1.MachinesService/GetMachine',
   requestStream: false,
   responseStream: false,
-  requestSerialize: (value) => Buffer.from(toBinary(GetWorkspaceRequestSchema, value)),
-  requestDeserialize: (value) => fromBinary(GetWorkspaceRequestSchema, value),
-  responseSerialize: (value) => Buffer.from(toBinary(WorkspaceSchema, value)),
-  responseDeserialize: (value) => fromBinary(WorkspaceSchema, value),
+  requestSerialize: (value) => Buffer.from(toBinary(GetMachineRequestSchema, value)),
+  requestDeserialize: (value) => fromBinary(GetMachineRequestSchema, value),
+  responseSerialize: (value) => Buffer.from(toBinary(MachineSchema, value)),
+  responseDeserialize: (value) => fromBinary(MachineSchema, value),
 };
-/** @type {import('@grpc/grpc-js').handleUnaryCall<import('../../dist/generated/workspaces_pb.js').GetWorkspaceRequest, import('../../dist/generated/workspaces_pb.js').Workspace>} */
-const inspectWorkspace = (call, callback) => {
-  if (call.request.workspaceId === 'error')
-    callback({ code: status.UNAVAILABLE, message: 'secret host detail' });
-  else
-    callback(
-      null,
-      create(WorkspaceSchema, {
-        workspaceId: call.request.workspaceId,
-        state: WorkspaceState.RUNNING,
-        endpoint: { host: '127.0.0.1', port: 4321 },
-        primaryFailure: { kind: FailureKind.PREPARATION, message: 'secret failure detail' },
-      }),
-    );
-};
-await test('borrowed host validates status and preserves sanitized RPC codes', async () => {
+await test('borrowed host probe preserves sanitized RPC codes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
   const socket = join(directory, 'host.sock');
   const server = new Server();
-  server.addService({ Inspect: inspect }, { Inspect: inspectWorkspace });
+  let code = 5;
+  server.addService(
+    { GetMachine: getMachine },
+    {
+      GetMachine: (
+        /** @type {unknown} */ _call,
+        /** @type {(error: { code: number, message: string }) => void} */ callback,
+      ) => callback({ code, message: 'secret host detail' }),
+    },
+  );
   try {
     await new Promise((resolve, reject) =>
       server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
@@ -219,18 +208,18 @@ await test('borrowed host validates status and preserves sanitized RPC codes', a
     );
     const connection = await hostConnector({ socketPath: socket })(new AbortController().signal);
     try {
-      assert.deepEqual(await connection.inspect('id', new AbortController().signal), {
-        state: 'running',
-        endpoint: { host: '127.0.0.1', port: 4321 },
-        primaryFailure: 'preparation',
-      });
-      await assert.rejects(
-        connection.inspect('error', new AbortController().signal),
-        (error) =>
-          error instanceof HostRpcError && error.code === 14 && !error.message.includes('secret'),
-      );
+      for (const expected of [5, 14]) {
+        code = expected;
+        await assert.rejects(
+          connection.probe(new AbortController().signal),
+          (error) =>
+            error instanceof HostRpcError &&
+            error.code === expected &&
+            !error.message.includes('secret'),
+        );
+      }
     } finally {
-      await connection.close({ retain: false });
+      await connection.close();
     }
   } finally {
     server.forceShutdown();

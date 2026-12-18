@@ -2,10 +2,8 @@
 // with QEMU/KVM) is declared here, and `npm run test:real` runs them through Tinfra.
 import { existsSync } from 'node:fs';
 import { service, tinfra } from 'tinfra';
-import { startFakeHost } from './test/support/fake-host.mjs';
 import { countOwnedQemus, ownerVariable } from './test/support/qemu-owner.mjs';
 import { hostConfig, realClient } from './test/support/real-support.mjs';
-import type { FakeHost } from './test/support/fake-host.mjs';
 import type { SystemOptions } from './dist/index.js';
 import type { Lab, RealClient } from './test/support/real-support.mjs';
 
@@ -125,29 +123,6 @@ const t = tinfra
         build: { disk_id: optional('NESTLET_BUILD_DISK_ID'), memory_mib: 2048 },
       }),
     { fresh: 'suite' },
-  )
-  // `fakeHost(tool)`: a host with placeholder assets and a QEMU stand-in running the shell body
-  // `tool`; no guest boots. Stopped when the test ends.
-  .value(
-    'fakeHost',
-    ({ lab }) => {
-      const started: FakeHost[] = [];
-      const start = async (tool: string) => {
-        const host = await startFakeHost(lab.hostBin, tool);
-        started.push(host);
-        return host;
-      };
-      return Object.assign(start, {
-        stopAll: async () => {
-          for (const host of started.splice(0)) await host.stop();
-        },
-      });
-    },
-    {
-      scope: 'test',
-      needs: ['lab'],
-      dispose: (start) => start.stopAll(),
-    },
   );
 
 export default t;

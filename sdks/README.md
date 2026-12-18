@@ -27,7 +27,7 @@ The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conform
 
 The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
 
-Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts, rollback and migration from leases): [`../docs/machines/README.md`](../docs/machines/README.md).
+Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts and rollback): [`../docs/machines/README.md`](../docs/machines/README.md).
 
 ## The host
 

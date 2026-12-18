@@ -1,7 +1,7 @@
 import type { MachineClientOps } from '../machine/api';
 import type { MachineBuilder } from '../machine/builder';
 import type { BuildClient } from './build';
-import type { Machine, MachineObserver, WorkspaceLease, WorkspaceOptions } from './core';
+import type { Machine, MachineObserver } from './core';
 import type { CreateMachineOptions } from './workload';
 
 export type { MachineBuilder };
@@ -20,9 +20,5 @@ export interface MachineClient extends MachineClientOps<Machine, MachineBuilder>
 export interface NestletClient {
   /** Machines booted from system disks. Nothing connects until the first call. */
   readonly machines: MachineClient;
-  acquire(
-    workspace: WorkspaceOptions,
-    options?: { readonly signal?: AbortSignal },
-  ): Promise<WorkspaceLease>;
   close(): Promise<void>;
 }

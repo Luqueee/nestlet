@@ -145,13 +145,13 @@ entry must be made writable.
 
 ## Host gRPC wire contract
 
-The [host proto](../../api/nestlet/host/v1/workspaces.proto) defines
-`nestlet.host.v1.WorkspacesService`. The runtime build generates the server bindings
-and `nestlet.host.v1.bin` descriptor with the repository's pinned `protoc`.
+The [machines protos](../../api/nestlet/machines/v1) define
+`nestlet.machines.v1.MachinesService`, the host's only service. The runtime build generates the server bindings
+and the `nestlet.machines.v1.bin` descriptor with the repository's pinned `protoc`.
 The guest agent uses the separate `nestlet.control.v3` protocol. Upgrade the
 host with a matching agent, initramfs and preparation helper; v1/v2 guests
 still report boot readiness but cannot enable control with a v3 host. Drain
-active workspaces before replacing the host. To roll back, restore the older
+active machines before replacing the host. To roll back, restore the older
 host together with its matching guest assets. Existing cache entries stay
 immutable; changed guest asset bytes select a different cache key.
 
@@ -165,74 +165,16 @@ JSON object with these fields:
 | `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
 | `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md); `guest` defaults to `linux` and a bundle is only valid with `macos`). Unknown fields are rejected. |
 | `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
-| `lease_ms` | Optional, default 3000. Workspace lease lifetime, 1,000–300,000 ms. For machines it is the grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
-| `max_records` | Optional, default 128. Total distinct workspace IDs admitted during this host's lifetime, 1–1,024. |
-| `max_active` | Optional, default 16. Concurrent unreleased workspaces, 1–64 and no greater than `max_records`. |
-| `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop`. Does not affect unary workspaces or enable network access. |
+| `lease_ms` | Optional, default 3000, 1,000–300,000 ms. The grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
+| `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop` to the command of an image machine. Does not enable network access. |
 
-`CreateWorkspace` reserves an ID and begins preparation. `GetWorkspace` distinguishes workload
-acknowledgement from application readiness; probe HTTP separately. Renew during
-preparation as well as execution. If a call is cancelled or times out, send
-`ReleaseWorkspace` with the same workspace ID and an independent deadline. A completed
-RPC is not proof of cleanup: wait for `RELEASED`. If cleanup fails, `ReleaseWorkspace`
-retries it and status preserves the original failure separately.
+The launcher owns the socket directory: stop the machines before stopping the host process and remove the private directory afterwards. A crash or forced stop of the host itself is not covered by lease expiry.
 
-A released or expired lease can fence startup and prevent endpoint publication
-while synchronous preparation settles; it does not interrupt that step
-immediately. A QEMU host-port collision is a start failure, not a successful
-forward. The launcher owns the socket directory: release workspaces before
-stopping the host process and remove the private directory afterwards. A crash
-or forced stop of the host itself is not covered by lease expiry.
+### Native CLI smoke
 
-To exercise just unary gRPC from Bun to a Rust test server on a Unix socket,
-run from the repository root:
+For the real host smoke, use the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md), rebuild the static preparation helper as in the [OCI preparation smoke](#guest-oci-preparation) and build a matching static `nestlet-agent` using the control fixture build instructions.
 
-```sh
-cargo test --locked -p nestlet-runtime --test host_grpc bun_inspects_over_unix_socket -- --ignored
-```
-
-This needs Bun on `PATH` and `protoc` 36.2 (or `PROTOC`). It does not boot QEMU,
-test host leases, or exercise the production launcher.
-
-For the real host smoke, use the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md)
-and rebuild the static preparation helper as in the
-[OCI preparation smoke](#guest-oci-preparation). With QEMU/KVM available:
-
-```sh
-NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
-NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
-  cargo test --locked -p nestlet-runtime --test host_grpc \
-    real_qemu_host_grpc -- --ignored --nocapture
-```
-
-The test launches `nestlet-host`, gates preparation while a lease expires, and
-exercises two concurrent workspaces from the same cached image through distinct
-HTTP endpoints. A successful release removes the workspace and its forwarding
-listener, not the shared cache.
-
-### Foreground workspaces and inventory
-
-The local host socket supports the additive `WorkspacesService.AttachWorkspace` and `WorkspacesService.ListWorkspaces` RPCs. `AttachWorkspace` creates one workspace for the caller's UUID, without a TCP forward. Send a `Start` input with explicit image and argv before input bytes, EOF or resize. The host renews the lease while the attachment is alive. Send an explicit `eof: true` to end stdin while keeping the gRPC request stream open; closing the attachment initiates release. A UUID cannot be attached twice. An exit event confirms guest completion, not disposal; use `Inspect` to confirm `RELEASED`.
-
-An initial terminal size enables a real guest PTY. Terminal output is then combined; resize updates that terminal and Ctrl-C has guest terminal semantics. A PTY cannot half-close its input: explicit EOF sends ASCII EOT, interpreted by the guest line discipline in canonical mode and delivered as a byte in raw mode. Without a PTY, stdout and stderr stay separate, and EOF closes the stdin pipe. Foreground execution requires a matching guest agent that advertises the capability. Existing unary workspaces still work with older guests.
-
-`AttachWorkspace` is disconnected by default. An explicit network opt-in (an API caller's request; the CLI now uses machines, see [Migrating the CLI from workspaces to machines](#migrating-the-cli-from-workspaces-to-machines)) attaches the QEMU user-mode NIC with no host forwarding. A compatible guest configures the NIC and resolver. The host acknowledges the mode on `Started`; a CLI that requested networking fails and releases the workspace if an older host does not acknowledge it. This is not a DNS or egress policy: an opted-in guest may reach host and LAN services, and DNS or remote applications can still be unavailable.
-
-`ListWorkspaces` returns a snapshot of the workspace IDs, image IDs and states on this host, in ID order, one page at a time (`page_size` 0 selects 100, at most 1000; follow `next_page_token` until it is empty). It does not expose arguments or environment. Released records are omitted; workspaces awaiting cleanup or with failed cleanup remain visible.
-
-For the opt-in foreground smoke, build a matching static `nestlet-agent` using the [control fixture build instructions](../../crates/nestlet-runtime/tests/fixtures/control/README.md) and supply it with the original fixture and matching static OCI helper:
-
-```sh
-NESTLET_CONTROL_SMOKE_FIXTURE=/absolute/path/to/control-fixture \
-NESTLET_FOREGROUND_AGENT=/absolute/path/to/static/nestlet-agent \
-NESTLET_OCI_HELPER=/absolute/path/to/static/nestlet-oci-prepare \
-  cargo test --locked -p nestlet-runtime --test host_grpc \
-    real_qemu_foreground_attach -- --ignored --nocapture
-```
-
-The smoke exercises a real guest terminal, piped input, independent inventory and release after a client disconnects without reading output.
-
-The native CLI smoke uses the same inputs plus `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh`, `nslookup` and `wget` applets. The fixture makes them available through `/bin/sh` and `/bin/busybox` in the local OCI image. With those variables set, run:
+The native CLI smoke needs `NESTLET_CONTROL_SMOKE_FIXTURE`, `NESTLET_OCI_HELPER`, `NESTLET_FOREGROUND_AGENT` (the static agent) and `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh`, `nslookup` and `wget` applets. The fixture makes them available through `/bin/sh` and `/bin/busybox` in the local OCI image. With those variables set, run:
 
 ```sh
 cargo test --locked -p nestlet-runtime --test host_grpc \
@@ -243,16 +185,16 @@ This runs the default shell in a local PTY, lists it from a second terminal and 
 
 For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. The writable guest disk must fit both the image and the downloaded package indexes. The small test fixture disk is not sized for Debian package management.
 
-### Migrating the CLI from workspaces to machines
+### The CLI on machines
 
-`nestlet run` and `nestlet ps` (alias `nestlet list`) no longer use `WorkspacesService`; they use `nestlet.machines.v1.MachinesService` on the same local socket. Arguments, exit codes, standard streams, PTY handling, signals and error messages are unchanged. `WorkspacesService` is still served by the host for other callers.
+`nestlet run` and `nestlet ps` (alias `nestlet list`) use `nestlet.machines.v1.MachinesService` on the local socket. The host no longer serves the removed `nestlet.host.v1.WorkspacesService`.
 
 - `nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND...]` creates a machine from the configured (local catalog) image `IMAGE` with `CreateMachine` (stream ownership, offline unless `--network`), keeps it alive with `OwnMachine`, runs the command with `RunMachineProcess` (stdin, EOF, PTY size and resize), and ends with `DeleteMachine` on exit, error, Ctrl-C or `SIGTERM`/`SIGHUP`. The exit code is the process's code, or 128 plus its signal.
 - `--network` asks for the `nat` network (QEMU user-mode NIC, no forward). The CLI first reads `NegotiateCapabilities` and refuses to continue unless `nat_network` is set, with `host did not acknowledge networking; update the host and retry`.
-- `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the machine's image digest) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted, as released workspaces were. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
+- `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the machine's image digest) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
 - `--network` also needs `"nat": true` in the host's `system` section; without it the machine is refused with `nat network is not available`.
-- With `foreground_guest_statistics` enabled, the command of an image machine runs in the same isolated guest PID namespace as a workspace command did (the shell is PID 2 and PID 1's root is not visible). A guest agent without `guest_statistics` refuses the run.
-- The host must serve machines (a `system` section in its configuration) and a guest agent with the `machine_process` capability. A host without machines now refuses `nestlet run` even if it still serves workspaces.
+- With `foreground_guest_statistics` enabled, the command of an image machine runs in an isolated guest PID namespace (the shell is PID 2 and PID 1's root is not visible). A guest agent without `guest_statistics` refuses the run.
+- The host must serve machines (a `system` section in its configuration) and a guest agent with the `machine_process` capability. A host without machines refuses `nestlet run`.
 
 Operator steps:
 
@@ -260,7 +202,7 @@ Operator steps:
 2. Run `nestlet run IMAGE /bin/true` and `nestlet ps`; the machine must not remain listed after the command ends.
 3. Update scripts that parse the `ps` header (`WORKSPACE ID` is now `MACHINE ID`) or the image column.
 
-Rollback: install the previous `nestlet` binary. There is no switch or compatibility mode in the CLI. The host keeps serving the workspace API, so the previous binary works against it without host changes. A machine left behind by a CLI killed with `SIGKILL` is reclaimed by the host after its ownership grace expires.
+Rollback: reinstall the previous host binary and `nestlet` binary together (and `nestlet@0.2.0` for TypeScript callers). There is no switch or compatibility mode. A machine left behind by a CLI killed with `SIGKILL` is reclaimed by the host after its ownership grace expires.
 
 ## Host fault injection (test builds only)
 
@@ -671,8 +613,8 @@ and non-directories prevent startup. Mounts hide any underlying entries until
 the namespace disappears and are not exported with the disk. Empty mountpoint
 directories may remain. Boot-guest commands do not receive these mounts.
 
-When `foreground_guest_statistics` is enabled, Attach requires a guest agent
-that advertises support for this view. The workspace runs in its own PID
+When `foreground_guest_statistics` is enabled, an image machine's command requires a guest agent
+that advertises support for this view. It runs in its own PID
 namespace with a private read-only procfs that includes the microVM's global
 statistics (`/proc/stat`, `/proc/meminfo`), not the host's. The workload
 cannot access the guest agent's processes or remount procfs. This mode is

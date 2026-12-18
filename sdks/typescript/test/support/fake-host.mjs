@@ -134,7 +134,5 @@ function hostJson(dir, tool, system) {
       },
     }),
     lease_ms: 1000,
-    max_records: 8,
-    max_active: 2,
   };
 }

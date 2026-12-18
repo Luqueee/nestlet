@@ -197,8 +197,7 @@ fn check_fails_when_output_drifts() {
     assert!(!check(&stale).status.success());
 }
 
-/// The API files of the machines SDK: every file of the package except the lease service
-/// (`nestlet.host.v1`).
+/// The API files of the machines SDK: every file of the package.
 fn sdk_sources() -> Vec<String> {
     let mut files: Vec<String> = std::fs::read_dir(root().join("../../api/nestlet/machines/v1"))
         .unwrap()

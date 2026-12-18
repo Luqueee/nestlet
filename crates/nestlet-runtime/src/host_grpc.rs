@@ -17,15 +17,10 @@ use crate::{
     VzGuest, host::tool,
 };
 
-mod driver;
 mod faults;
 pub(crate) mod machines;
 mod paging;
 pub(crate) mod reason;
-mod state;
-pub(crate) mod wire {
-    tonic::include_proto!("nestlet.host.v1");
-}
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -39,10 +34,6 @@ pub(crate) struct Config {
     pub(crate) images: BTreeMap<String, PathBuf>,
     #[serde(default = "default_lease_ms")]
     lease_ms: u32,
-    #[serde(default = "default_max_records")]
-    max_records: usize,
-    #[serde(default = "default_max_active")]
-    max_active: usize,
     pub(crate) default_image: Option<String>,
     pub(crate) default_shell: Option<Vec<String>>,
     #[serde(default)]
@@ -109,23 +100,11 @@ fn default_max_machines() -> usize {
     4
 }
 
-/// Lease time-to-live in milliseconds when the configuration gives none.
+/// Machine lease grace in milliseconds when the configuration gives none.
 const DEFAULT_LEASE_MS: u32 = 3000;
-/// Machine records kept when the configuration gives none.
-const DEFAULT_MAX_RECORDS: usize = 128;
-/// Machines running at once when the configuration gives none.
-const DEFAULT_MAX_ACTIVE: usize = 16;
 
 fn default_lease_ms() -> u32 {
     DEFAULT_LEASE_MS
-}
-
-fn default_max_records() -> usize {
-    DEFAULT_MAX_RECORDS
-}
-
-fn default_max_active() -> usize {
-    DEFAULT_MAX_ACTIVE
 }
 
 #[derive(Deserialize)]
@@ -352,11 +331,8 @@ impl Config {
     }
 
     fn validate_host(&self) -> io::Result<()> {
-        if !(1_000..=300_000).contains(&self.lease_ms)
-            || !(1..=1_024).contains(&self.max_records)
-            || !(1..=64.min(self.max_records)).contains(&self.max_active)
-        {
-            return Err(invalid("host lease or capacity out of range"));
+        if !(1_000..=300_000).contains(&self.lease_ms) {
+            return Err(invalid("host lease out of range"));
         }
         faults::check(
             self.system
@@ -485,29 +461,17 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         Some(system) => system
             .into_service(&config.backend, host.clone(), ttl)?
             .with_foreground_guest_statistics(config.foreground_guest_statistics)
-            .with_configured_images(config.images.clone()),
+            .with_configured_images(config.images),
         None => machines::Service::unconfigured(),
     };
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
     const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
     let listener = bind(&config.socket)?;
-    let service = state::Service::new(
-        Arc::new(driver::RuntimeDriver(host)),
-        config.images,
-        ttl,
-        config.max_records,
-        config.max_active,
-        config.foreground_guest_statistics,
-    );
     // A connection that goes silent is dropped, which ends its owner streams.
     let (interval, timeout) = machines::keepalive(ttl);
     let server = tonic::transport::Server::builder()
         .http2_keepalive_interval(Some(interval))
         .http2_keepalive_timeout(Some(timeout))
-        .add_service(
-            wire::workspaces_service_server::WorkspacesServiceServer::new(service.clone())
-                .max_decoding_message_size(MAX_MESSAGE_BYTES),
-        )
         .add_service(
             machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
@@ -522,7 +486,6 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
         tokio::select! {
             result = &mut server => return result.map_err(Into::into),
             _ = timer.tick() => {
-                service.expire();
                 let machines = machines.clone();
                 let sweep = tokio::task::spawn_blocking(move || machines.expire());
                 tokio::select! {

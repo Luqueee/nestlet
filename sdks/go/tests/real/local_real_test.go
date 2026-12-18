@@ -57,7 +57,7 @@ func TestManagedLocalReal(t *testing.T) {
 			"firmware":     map[string]any{"code": required("NESTLET_OVMF_CODE"), "vars_template": required("NESTLET_OVMF_VARS")},
 			"max_machines": 2,
 		},
-		"lease_ms": 3000, "max_records": 128, "max_active": 16,
+		"lease_ms": 3000,
 	}
 	data, err := json.Marshal(profile)
 	if err != nil {
