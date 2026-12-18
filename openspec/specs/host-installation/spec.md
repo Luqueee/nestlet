@@ -64,7 +64,11 @@ Host, CLI and SDKs SHALL agree without configuration on: socket `$XDG_RUNTIME_DI
 
 #### Scenario: Lingering
 - **WHEN** the user's systemd instance would stop at logout
-- **THEN** setup says so and names `loginctl enable-linger` without running it
+- **THEN** setup says so and names `nestlet setup --linger` and `loginctl enable-linger`; without the flag it does not run it
+
+#### Scenario: Linger requested
+- **WHEN** setup runs with `--linger`
+- **THEN** it runs `loginctl enable-linger` and reports linger as enabled, or, if the system refuses, reports the error and the manual command and exits nonzero
 
 ### Requirement: Guest assets have one source
 Guest asset paths SHALL NOT be named by CLI flags, SDK options or the host configuration. The host SHALL resolve them only from the standard locations.
