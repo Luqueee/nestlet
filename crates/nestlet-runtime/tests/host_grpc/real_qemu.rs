@@ -168,7 +168,8 @@ fn launch_configured(
         (nestlet_runtime::install::KERNEL, "bzImage"),
         (nestlet_runtime::install::BOOT_IMAGE, "base.qcow2"),
     ] {
-        std::os::unix::fs::symlink(fixture.join(source), guest.join(name)).unwrap();
+        // The host opens guest assets without following symlinks, so the layout holds copies.
+        fs::copy(fixture.join(source), guest.join(name)).unwrap();
     }
     let initramfs = guest.join(nestlet_runtime::install::INITRAMFS);
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
