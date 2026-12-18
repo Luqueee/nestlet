@@ -1,0 +1,93 @@
+// Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
+// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter]
+import { append, mkdirp, mkdtemp } from '../lib/fs';
+import { sha256File } from '../lib/hash';
+import { exec } from '../lib/run';
+import { fail } from '../lib/tools';
+
+const tools = `${Bun.env.RUNNER_TEMP || (await mkdtemp())}/tools`;
+await mkdirp(`${tools}/bin`);
+const pathFile = Bun.env.GITHUB_PATH || '/dev/null';
+const envFile = Bun.env.GITHUB_ENV || '/dev/null';
+
+async function must(
+  cmd: string[],
+  env?: Record<string, string>,
+  stdout: 'inherit' | 'ignore' = 'inherit',
+): Promise<void> {
+  const { status } = await exec(cmd, { env, stdout });
+  if (status) process.exit(status);
+}
+async function fetchTo(url: string, sha256: string, destination: string): Promise<void> {
+  await must(['curl', '-fsSL', '--retry', '3', '-o', destination, url]);
+  if ((await sha256File(destination)) !== sha256)
+    fail(`${destination}: SHA-256 mismatch for ${url}`);
+}
+const goInstall = (pkg: string) => must(['go', 'install', pkg], { GOBIN: `${tools}/bin` });
+const exposeBin = (dir: string) => append(pathFile, `${dir}\n`);
+
+for (const tool of Bun.argv.slice(2)) {
+  switch (tool) {
+    case 'protoc': // 36.2
+      await fetchTo(
+        'https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip',
+        '121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278',
+        `${tools}/protoc.zip`,
+      );
+      await must(['unzip', '-q', `${tools}/protoc.zip`, '-d', `${tools}/protoc`]);
+      await append(envFile, `PROTOC=${tools}/protoc/bin/protoc\n`);
+      break;
+    case 'deny': {
+      // 0.22.3
+      const dir = 'cargo-deny-0.22.3-x86_64-unknown-linux-musl';
+      await fetchTo(
+        `https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/${dir}.tar.gz`,
+        'f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c',
+        `${tools}/deny.tgz`,
+      );
+      await must([
+        'tar',
+        'xzf',
+        `${tools}/deny.tgz`,
+        '-C',
+        `${tools}/bin`,
+        '--strip-components=1',
+        `${dir}/cargo-deny`,
+      ]);
+      await exposeBin(`${tools}/bin`);
+      break;
+    }
+    case 'go-plugins': // protoc-gen-go 1.36.10, protoc-gen-go-grpc 1.5.1 (needs `go`, from setup-go)
+      await goInstall('google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.10');
+      await goInstall('google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1');
+      await exposeBin(`${tools}/bin`);
+      break;
+    case 'buf': // 1.76.0 (needs `go`, from setup-go)
+      await goInstall('github.com/bufbuild/buf/cmd/buf@v1.76.0');
+      await exposeBin(`${tools}/bin`);
+      break;
+    case 'api-linter': // 2.4.1 (needs `go`; its go.mod asks for Go 1.26, which the go command downloads)
+      await goInstall('github.com/googleapis/api-linter/v2/cmd/api-linter@v2.4.1');
+      await exposeBin(`${tools}/bin`);
+      break;
+    case 'openspec': // 2.3.0
+      await must(
+        [
+          'npm',
+          'install',
+          '--prefix',
+          `${tools}/openspec`,
+          '--save-exact',
+          '--no-audit',
+          '--no-fund',
+          '@fission-ai/openspec@2.3.0',
+        ],
+        {},
+        'ignore',
+      );
+      await exposeBin(`${tools}/openspec/node_modules/.bin`);
+      break;
+    default:
+      fail(`unknown tool: ${tool}`, 2);
+  }
+}

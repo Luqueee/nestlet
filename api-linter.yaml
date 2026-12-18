@@ -1,7 +1,7 @@
 # api-linter 2.4.1 configuration for the API description under api/ (see api/README.md).
 #
 # Every entry below disables rules and MUST carry a comment above it with the reason; the
-# check scripts/check-api-reasons.sh rejects an entry without one. Entries named `pending task
+# check scripts/api/reasons.ts rejects an entry without one. Entries named `pending task
 # 4.x` are fixes that change the wire or the names and are decided one at a time by that task of
 # openspec/changes/lint-api-description/tasks.md; the entry is deleted when the task lands.
 # api-linter can only scope a rule per file here: a new finding of such a rule in a listed file

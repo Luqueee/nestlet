@@ -25,7 +25,7 @@ The SDKs also contain a hand-written runtime and conformance runner. Go wire bin
 
 The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conformance:real` for TypeScript and `make conformance-real` for Go; see [`go/README.md`](go/README.md).
 
-The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
+The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci/tools.ts go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
 
 Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts and rollback): [`../docs/machines/README.md`](../docs/machines/README.md).
 

@@ -106,7 +106,7 @@ Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/c
 
 ```sh
 npm --prefix sdks/typescript ci --ignore-scripts
-bash scripts/test-verify.sh && bash scripts/verify.sh local
+cd scripts && bun test && bun run check
 ```
 
 These checks do not run the opt-in QEMU tests or replace human review. The manual [real-VM verification](docs/development/README.md#real-vm-verification) runs them on a dedicated runner; none is currently registered.

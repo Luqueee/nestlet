@@ -42,7 +42,10 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc
       - run: rustup run 1.99.1 cargo fmt --all -- --check
       - run: rustup run 1.99.1 cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: rustup run 1.99.1 cargo test --workspace --locked
@@ -77,7 +80,10 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc buf
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc buf
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
       # `verify` also runs the conformance scenarios against a fake host: the built `nestlet-host`
       # with placeholder assets and a QEMU stand-in (no VM).
@@ -114,7 +120,10 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc go-plugins buf
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc go-plugins buf
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
       - run: make -C sdks/go verify
@@ -151,7 +160,10 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc buf
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc buf
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - name: Client against the real host
@@ -174,8 +186,11 @@ jobs:
         with:
           go-version-file: sdks/go/go.mod
           cache: false
-      - run: bash scripts/ci-tools.sh buf api-linter
-      - run: bash scripts/check-api.sh
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci buf api-linter
+      - run: cd scripts && bun run check:api
         env:
           API_BASE: origin/${{ github.base_ref }}
 
@@ -190,7 +205,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
-      - run: bash scripts/ci-tools.sh openspec
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci openspec
       - run: openspec validate --all --strict --no-interactive
 
   full:
@@ -222,12 +240,14 @@ jobs:
             target
           key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-${{ runner.os }}-
-      - run: bash scripts/ci-tools.sh protoc deny openspec go-plugins buf api-linter
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc deny openspec go-plugins buf api-linter
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       # The pull request already ran `buf breaking` against its base; `main` has no base to compare with.
-      - run: bash scripts/check-api.sh
+      - run: cd scripts && bun run check:api
         env:
           API_BREAKING: skip
-      - run: bash scripts/test-verify.sh
-      - run: bash scripts/test-real-vm-tests.sh
-      - run: bash scripts/verify.sh local
+      - run: cd scripts && bun test
+      - run: cd scripts && bun run check
