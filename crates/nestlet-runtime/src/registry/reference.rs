@@ -80,12 +80,21 @@ impl Reference {
         })
     }
 
-    /// The catalog tag a pulled reference gets: none when pinned by digest.
+    /// The catalog tag a reference gets, in Docker's short form (`alpine:latest`, `acme/app:1.2`,
+    /// `ghcr.io/acme/app:1`): none when pinned by digest.
     pub fn tag_name(&self) -> Option<String> {
-        match &self.target {
-            Target::Tag(tag) => Some(format!("{}/{}:{tag}", self.registry, self.repository)),
-            Target::Digest(_) => None,
-        }
+        let Target::Tag(tag) = &self.target else {
+            return None;
+        };
+        let name = match (self.registry.as_str(), self.repository.as_str()) {
+            ("docker.io", repository) => repository
+                .strip_prefix("library/")
+                .filter(|rest| !rest.contains('/'))
+                .unwrap_or(repository)
+                .to_owned(),
+            (registry, repository) => format!("{registry}/{repository}"),
+        };
+        Some(format!("{name}:{tag}"))
     }
 
     /// What the registry API takes after `/manifests/`.

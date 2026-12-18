@@ -5,7 +5,7 @@
 // tonic's `Status` is the error type of every handler here.
 #![allow(clippy::result_large_err)]
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io,
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
@@ -1153,6 +1153,8 @@ struct Inner {
     build_turn: Mutex<()>,
     /// Pulls in progress; a few at once bound bandwidth and staging disk.
     pulls: AtomicUsize,
+    /// One lock per reference being pulled for a machine start.
+    pull_turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     bridges: Vec<String>,
     /// What `network { dhcp }` and an empty bridge name resolve to; one of `bridges`.
     default_bridge: Option<String>,
@@ -1424,6 +1426,7 @@ impl Service {
                 build: None,
                 build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
+                pull_turns: Mutex::default(),
                 bridges,
                 default_bridge: None,
                 nat: false,
@@ -1591,6 +1594,126 @@ impl Inner {
             return Err(reason::not_found("unknown image"));
         }
         Ok(image.reference)
+    }
+
+    /// Pull `reference` into the catalog under the registry policy and the pull limits. A tag
+    /// reference is stored under its canonical tag, a digest reference untagged.
+    async fn fetch(
+        self: &Arc<Self>,
+        reference: &Reference,
+        platform: Option<&str>,
+    ) -> Result<ImageInfo, Status> {
+        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
+        struct Staging(PathBuf);
+        impl Drop for Staging {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        /// One of the few pulls allowed at once.
+        struct PullSlot(Arc<Inner>);
+        impl Drop for PullSlot {
+            fn drop(&mut self) {
+                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        const MAX_PULLS: usize = 2;
+        if self.registries.names().is_empty() {
+            return Err(reason::failed_precondition(
+                "this host has no registries configured",
+            ));
+        }
+        if self.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
+            self.pulls.fetch_sub(1, Ordering::SeqCst);
+            return Err(reason::resource_exhausted("too many pulls in progress"));
+        }
+        let _slot = PullSlot(self.clone());
+        let staging = Staging(self.images.staging_layout().map_err(status_of)?);
+        let limits = PullLimits {
+            max_bytes: self.images.limits().max_archive_bytes,
+        };
+        let name = format!(
+            "{}/{}:{}",
+            reference.registry,
+            reference.repository,
+            reference.target_text()
+        );
+        eprintln!("nestlet-host: pulling {name}");
+        let pulled = pull_layout(&self.registries, reference, platform, &staging.0, limits)
+            .await
+            .map_err(|error| pull_status(error, &reference.registry));
+        if let Err(status) = &pulled {
+            eprintln!("nestlet-host: pull of {name} failed: {}", status.message());
+        }
+        pulled?;
+        let (inner, path, tag) = (self.clone(), staging.0.clone(), reference.tag_name());
+        let info = blocking(move || {
+            inner
+                .images
+                .import_layout(&path, tag.as_deref())
+                .map_err(status_of)
+        })
+        .await?
+        .into_inner();
+        eprintln!("nestlet-host: pulled {name} as {}", info.digest);
+        Ok(info)
+    }
+
+    /// Make sure the catalog holds a reference a machine is about to start from, pulling it when
+    /// it is missing and the host permits. Concurrent starts of one reference share one pull: they
+    /// take turns on its lock and the later ones find the image the first pulled.
+    async fn ensure_image(self: &Arc<Self>, text: &str) -> Result<(), Status> {
+        // An image ID names catalog content only; with pulling off the catalog is all there is.
+        if text.starts_with("sha256:") || self.registries.names().is_empty() {
+            return Ok(());
+        }
+        let reference = Reference::parse(text).map_err(status_of)?;
+        let present = || {
+            let (inner, text) = (self.clone(), text.to_owned());
+            blocking(move || inner.images.contains(&text).map_err(status_of))
+        };
+        if present().await?.into_inner() {
+            return Ok(());
+        }
+        let key = reference.tag_name().unwrap_or_else(|| {
+            format!(
+                "{}/{}@{}",
+                reference.registry,
+                reference.repository,
+                reference.target_text()
+            )
+        });
+        // The entry goes when the last holder leaves, so the map holds only references in flight.
+        struct Turn {
+            inner: Arc<Inner>,
+            key: String,
+            lock: Arc<tokio::sync::Mutex<()>>,
+        }
+        impl Drop for Turn {
+            fn drop(&mut self) {
+                let mut turns = self.inner.pull_turns.lock().unwrap();
+                if Arc::strong_count(&self.lock) == 2 {
+                    turns.remove(&self.key);
+                }
+            }
+        }
+        let lock = self
+            .pull_turns
+            .lock()
+            .unwrap()
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let turn = Turn {
+            inner: self.clone(),
+            key,
+            lock,
+        };
+        let _held = turn.lock.clone().lock_owned().await;
+        if present().await?.into_inner() {
+            return Ok(());
+        }
+        self.fetch(&reference, None).await.map(|_| ())
     }
 
     fn image_message(&self, info: &ImageInfo) -> wire::Image {
@@ -1993,7 +2116,10 @@ impl Inner {
         Ok(Some(port))
     }
 
-    fn start(&self, request: wire::CreateMachineRequest) -> Result<wire::Machine, Status> {
+    fn start(
+        self: &Arc<Self>,
+        request: wire::CreateMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2083,7 +2209,12 @@ impl Inner {
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
         let pin = match (image, layout) {
-            (Some(reference), _) => Some(self.images.pin(&reference).map_err(status_of)?),
+            (Some(reference), _) => {
+                // A missing image is pulled here, after every check the request can fail and a
+                // replay can return; this thread is a blocking one, so it may wait on the pull.
+                tokio::runtime::Handle::current().block_on(self.ensure_image(&reference))?;
+                Some(self.images.pin(&reference).map_err(status_of)?)
+            }
             // A private bounded copy enters the catalog; the operator's layout is never given to it.
             (None, Some(layout)) => {
                 let info = self
@@ -3243,57 +3374,13 @@ impl MachinesService for Service {
         &self,
         request: Request<wire::PullImageRequest>,
     ) -> Result<Response<wire::Image>, Status> {
-        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
-        struct Staging(PathBuf);
-        impl Drop for Staging {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        /// One of the few pulls allowed at once.
-        struct PullSlot(Arc<Inner>);
-        impl Drop for PullSlot {
-            fn drop(&mut self) {
-                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        const MAX_PULLS: usize = 2;
         let inner = self.inner()?;
         let request = request.into_inner();
         // Everything that can be refused is refused before any network access.
         let reference = Reference::parse(&request.reference).map_err(status_of)?;
-        let tag = reference
-            .tag_name()
-            .map(|tag| crate::images::normalize_tag(&tag))
-            .transpose()
-            .map_err(status_of)?;
-        if inner.registries.names().is_empty() {
-            return Err(reason::failed_precondition(
-                "this host has no registries configured",
-            ));
-        }
-        if inner.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
-            inner.pulls.fetch_sub(1, Ordering::SeqCst);
-            return Err(reason::resource_exhausted("too many pulls in progress"));
-        }
-        let _slot = PullSlot(inner.clone());
-        let staging = Staging(inner.images.staging_layout().map_err(status_of)?);
         let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
-        let limits = PullLimits {
-            max_bytes: inner.images.limits().max_archive_bytes,
-        };
-        pull_layout(&inner.registries, &reference, platform, &staging.0, limits)
-            .await
-            .map_err(|error| pull_status(error, &reference.registry))?;
-        let path = staging.0.clone();
-        blocking(move || {
-            let info = inner
-                .images
-                .import_layout(&path, tag.as_deref())
-                .map_err(status_of)?;
-            Ok(inner.image_message(&info))
-        })
-        .await
+        let info = inner.fetch(&reference, platform).await?;
+        Ok(Response::new(inner.image_message(&info)))
     }
 
     async fn tag_image(

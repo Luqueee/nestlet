@@ -255,14 +255,14 @@ An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `s
 
 ### Pulling
 
-`pullImage(reference, { platform?, signal? })` fetches an OCI image from a registry into the catalog and resolves with the same `Image` handle `loadImage` returns. It works only against registries the host's policy lists: the launcher's `system.registries` (a host started another way configures the same `registries` section in its own config). `negotiate()` reports `imagePull` and the permitted `registries`.
+`pullImage(reference, { platform?, signal? })` fetches an OCI image from a registry into the catalog and resolves with the same `Image` handle `loadImage` returns. It works only against registries the host's policy permits: Docker Hub (anonymous) unless the launcher's `system.registries` (a host started another way configures the same `registries` section in its own config). `negotiate()` reports `imagePull` and the permitted `registries`.
 
 ```ts
 const system = {
   store: '/var/lib/nestlet/disks',
   firmware: { code: '/usr/share/OVMF/OVMF_CODE.fd', varsTemplate: '/usr/share/OVMF/OVMF_VARS.fd' },
   registries: [
-    { name: 'docker.io' }, // anonymous
+    { name: 'docker.io', endpoint: 'registry-1.docker.io', tokenHosts: ['auth.docker.io'] }, // the default, anonymous
     {
       name: 'registry.example.com',
       username: 'ci',
@@ -274,7 +274,7 @@ const system = {
 };
 // createNestletClient({ host: { executable, assets, backend, images, system } })
 const image = await client.machines.pullImage('docker.io/library/debian:12');
-image.tags; // ['docker.io/library/debian:12']; a reference by digest gets no tag
+image.tags; // ['debian:12'], Docker's short form; a reference by digest gets no tag
 ```
 
 Registry rules: a reference's registry is its first path component when that contains `.` or `:` or is `localhost`, otherwise `docker.io`. A reference or platform the SDK can reject (empty, over 255 characters, control characters, a `platform` other than `linux/<arch>`), no `imagePull` (`kind: 'failed-precondition'`, no registries configured) and a registry outside `negotiate().registries` (`kind: 'registry-not-permitted'`) are refused before any request. `platform` must be this host's architecture, which is also the default. A pull can take minutes (the SDK waits up to 35 minutes) and takes `{ signal }` to cancel; it is not retried.
@@ -285,7 +285,7 @@ Credentials live only in the host policy: `username` and `passwordFile` are read
 
 ### Machines from an image
 
-`builder().image(imageOrReference)` boots a machine from the local catalog instead of a system disk; it takes an `Image` handle (its digest is sent, so the machine pins exactly that digest) or a tag or digest string the host resolves. It shares the defaults (1 CPU, 512 MiB) and validation of the system form.
+`builder().image(imageOrReference)` boots a machine from the local catalog instead of a system disk; it takes an `Image` handle (its digest is sent, so the machine pins exactly that digest) or a tag or digest string the host resolves; a tag or digest the catalog lacks is pulled first when the host permits a registry for it (Docker Hub by default), so `.image('alpine')` works on a fresh host. It shares the defaults (1 CPU, 512 MiB) and validation of the system form.
 
 ```ts
 const machine = await client.machines.builder('app').image('app:1').cpus(2).start();

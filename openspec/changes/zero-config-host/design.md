@@ -52,6 +52,8 @@ The host `images` map and `configured_image_id` go away. Only the machine catalo
 
 References normalize like Docker: `alpine` → `docker.io/library/alpine:latest`, `user/app` → `docker.io/user/app:latest`, a first component with a dot or colon or `localhost` is a registry host, digests are kept. The platform pulled is the guest's (`amd64` on the QEMU Linux x86-64 guest).
 
+The catalog stores and lists a tag in Docker's short form: `docker.io/` and the `library/` namespace of a single-component Docker Hub name are dropped (`docker.io/library/alpine:latest` → `alpine:latest`, `docker.io/acme/app:1.2` → `acme/app:1.2`), other registries keep their host (`ghcr.io/acme/app:1`). Lookup, pull, load, tag, build and commit normalize to that one form before touching the catalog, so every spelling of a name finds the same tag and local tags such as `fixture:1` are unchanged. A catalog written with qualified pulled tags is normalized as it is read. The spec's resolved form (`docker.io/library/alpine:latest`) is the pull's registry address; the short form is its catalog name.
+
 Default registry policy: `docker.io` (anonymous). `registries` in the optional config **replaces** the default list: listing registries adds them and drops Docker Hub unless it is listed too; an empty list turns pulling off.
 
 **Security tradeoff.** The previous default (pulling off unless an operator listed a registry) meant nothing reached the network without an explicit decision. The new default lets any process of the host's user cause the host to download and run public images. Consequences:
@@ -125,7 +127,7 @@ The change is reversible per release: older binaries read the old `host.json`; t
 
 1. **Who builds and publishes the guest assets in CI?** Candidate: the release workflow runs the reproducible fixture build, attaches the files and a digest list to the GitHub release, and a later step regenerates the digests compiled into the binary. The digests must exist before the binary is built, so the build is two-stage; needs an owner decision.
 2. Offline or air-gapped setup (a local archive source for `nestlet setup`) is not specified; it would still verify the pinned digests.
-3. Pull progress and timeout: creation is a unary call and an uncached pull can take long; whether the host streams progress or the CLI prints a notice is undecided.
-4. Idle shutdown of the daemon (see 1).
+3. ~~Pull progress and timeout~~ Decided by the owner on 2026-12-18: no progress in the first version; the host logs the pull start and end.
+4. ~~Idle shutdown of the daemon (see 1).~~ Decided by the owner on 2026-12-18: none.
 5. Credentials for private registries via the optional config are not specified here.
 6. Out of scope: macOS/VZ (the SDK's private launch no longer selects a backend, so a macOS SDK user must use `socketPath` to a hand-run host until a follow-up), system-wide or multi-user daemon.

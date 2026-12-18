@@ -23,6 +23,7 @@ use nestlet_images::{
 use rustix::fs::{FlockOperation, flock};
 use serde::{Deserialize, Serialize};
 
+use crate::Reference;
 use crate::system_disks::{StagingArea, random_hex};
 
 #[derive(Clone, Copy, Debug)]
@@ -146,37 +147,15 @@ fn hex_of(digest: &str) -> Option<&str> {
     (hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(hex)
 }
 
-/// `name` or `name:tag` to its normalized `name:tag`. A digest is not a tag.
+/// A reference without a digest to the name the catalog stores it under: Docker's short form
+/// (`alpine:latest`, `acme/app:1.2`), so `alpine`, `docker.io/library/alpine:latest` and a pulled
+/// `alpine` are one tag. A digest is not a tag.
 pub fn normalize_tag(tag: &str) -> io::Result<String> {
-    // The version follows the last `:` after the last `/`, so a registry port stays in the name.
-    let last = tag.rfind('/').map_or(0, |i| i + 1);
-    let (name, version) = match tag[last..].find(':') {
-        Some(i) => (&tag[..last + i], &tag[last + i + 1..]),
-        None => (tag, "latest"),
-    };
-    let first = name.split('/').next().unwrap_or_default();
-    // Only the first path segment may carry a `:port`.
-    let port_ok = first.split_once(':').is_none_or(|(_, port)| {
-        name.contains('/') && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
-    });
-    let name_ok = (1..=128).contains(&name.len())
-        && port_ok
-        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && name.bytes().enumerate().all(|(i, b)| {
-            matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-' | b'/')
-                || (b == b':' && i < first.len())
-        })
-        && !name.contains("//")
-        && !name.ends_with('/');
-    let version_ok = (1..=128).contains(&version.len())
-        && version.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        && version
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
-    if !name_ok || !version_ok || name == "sha256" {
-        return Err(invalid(format!("invalid image tag {tag:?}")));
-    }
-    Ok(format!("{name}:{version}"))
+    Reference::parse(tag)
+        .ok()
+        .and_then(|reference| reference.tag_name())
+        .filter(|name| !name.starts_with("sha256:"))
+        .ok_or_else(|| invalid(format!("invalid image tag {tag:?}")))
 }
 
 /// Seconds since the epoch of an RFC 3339 UTC or offset timestamp, in milliseconds.
@@ -299,7 +278,15 @@ impl ImageCatalog {
 
     fn tags(&self) -> io::Result<Tags> {
         match fs::read(self.root.join("tags.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => serde_json::from_slice::<Tags>(&bytes)
+                .map(|mut tags| {
+                    // Catalogs written before one canonical form kept pulled tags fully qualified.
+                    tags.tags = std::mem::take(&mut tags.tags)
+                        .into_iter()
+                        .map(|(tag, digest)| (normalize_tag(&tag).unwrap_or(tag), digest))
+                        .collect();
+                    tags
+                })
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, format!("tags.json: {e}"))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Tags::default()),
             Err(error) => Err(error),
@@ -345,8 +332,13 @@ impl ImageCatalog {
 
     /// The hex of the digest a reference names: a digest as typed or the target of a tag.
     fn resolve(&self, reference: &str, tags: &Tags) -> io::Result<String> {
-        let hex = if reference.starts_with("sha256:") {
-            hex_of(reference)
+        // An image ID, or a reference pinned by digest (`name@sha256:...`), whose name the digest outranks.
+        let digest = match reference.split_once('@') {
+            Some((_, digest)) => Some(digest),
+            None => reference.starts_with("sha256:").then_some(reference),
+        };
+        let hex = if let Some(digest) = digest {
+            hex_of(digest)
                 .ok_or_else(|| invalid(format!("invalid image digest {reference:?}")))?
                 .to_owned()
         } else {
@@ -360,6 +352,15 @@ impl ImageCatalog {
             Ok(hex)
         } else {
             Err(not_found(reference))
+        }
+    }
+
+    /// Whether the catalog holds what `reference` names.
+    pub fn contains(&self, reference: &str) -> io::Result<bool> {
+        match self.resolve(reference, &self.tags()?) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
         }
     }
 
