@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
-import { Image, Machine, MachineConfigError, SystemDisk, Volume } from '../../dist/entry.js';
+import { Image, Machine, SystemDisk, Volume } from '../../dist/entry.js';
 
 const test = t.test(nodeTest);
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes).trim();
@@ -71,10 +71,9 @@ test(
         Machine.builder().system(disk).mount(`${name}-absent`, '/data').start(),
         { kind: 'not-found' },
       );
-      assert.throws(
-        () => Machine.builder().system(disk).mount(name, 'relative'),
-        MachineConfigError,
-      );
+      await assert.rejects(Machine.builder().system(disk).mount(name, 'relative').start(), {
+        kind: 'invalid-argument',
+      });
       assert.equal((await Volume.open(name)).mounted, false);
 
       // Image machines take no mounts, so an image committed from one holds no volume data.
