@@ -1,11 +1,5 @@
 {
   "src/client/index.ts": ["src/machine/index.ts", "src/model/client.ts", "src/rpc/connection.ts"],
-  "src/grpc.ts": [
-    "@connectrpc/connect",
-    "@connectrpc/connect-node",
-    "node:net",
-    "src/generated/machines_pb.ts"
-  ],
   "src/entry.ts": [
     "node:path",
     "src/client/index.ts",
@@ -22,28 +16,28 @@
     "src/model/files.ts",
     "src/model/images.ts",
     "src/model/network.ts",
-    "src/model/system.ts",
     "src/model/workload.ts"
   ],
+  "src/facade/build.ts": ["src/facade/image.ts"],
   "src/facade/build_wire.ts": [
     "src/facade/build.ts",
     "src/facade/image_wire.ts",
     "src/facade/image.ts",
     "src/generated/build_pb.ts"
   ],
-  "src/facade/build.ts": ["src/facade/image.ts"],
+  "src/facade/capabilities.ts": [],
   "src/facade/capabilities_wire.ts": [
     "src/facade/capabilities.ts",
     "src/generated/capabilities_pb.ts"
   ],
-  "src/facade/capabilities.ts": [],
   "src/facade/errors_reasons.ts": [],
-  "src/facade/exec_wire.ts": ["src/facade/exec.ts", "src/generated/exec_pb.ts"],
   "src/facade/exec.ts": [],
-  "src/facade/files_wire.ts": ["src/facade/files.ts", "src/generated/files_pb.ts"],
+  "src/facade/exec_wire.ts": ["src/facade/exec.ts", "src/generated/exec_pb.ts"],
   "src/facade/files.ts": [],
-  "src/facade/image_wire.ts": ["src/facade/image.ts", "src/generated/image_pb.ts"],
+  "src/facade/files_wire.ts": ["src/facade/files.ts", "src/generated/files_pb.ts"],
   "src/facade/image.ts": [],
+  "src/facade/image_wire.ts": ["src/facade/image.ts", "src/generated/image_pb.ts"],
+  "src/facade/machine.ts": ["src/facade/network.ts", "src/facade/volume.ts"],
   "src/facade/machine_wire.ts": [
     "src/facade/machine.ts",
     "src/facade/network_wire.ts",
@@ -52,78 +46,17 @@
     "src/facade/volume.ts",
     "src/generated/machine_pb.ts"
   ],
-  "src/facade/machine.ts": ["src/facade/network.ts", "src/facade/volume.ts"],
-  "src/machine/api.ts": [
-    "src/facade/capabilities.ts",
-    "src/facade/exec.ts",
-    "src/facade/files.ts",
-    "src/facade/image.ts",
-    "src/facade/machine.ts",
-    "src/machine/options.ts",
-    "src/facade/snapshot.ts",
-    "src/facade/system_disk.ts",
-    "src/facade/volume.ts"
-  ],
-  "src/machine/builder.ts": [
-    "src/facade/image.ts",
-    "src/machine/options.ts",
-    "src/facade/system_disk.ts",
-    "src/facade/volume.ts",
-    "src/machine/plans.ts",
-    "src/model/core.ts"
-  ],
-  "src/machine/operations.ts": [
-    "@bufbuild/protobuf",
-    "node:crypto",
-    "node:fs",
-    "node:fs/promises",
-    "src/facade/build_wire.ts",
-    "src/facade/build.ts",
-    "src/facade/capabilities_wire.ts",
-    "src/facade/capabilities.ts",
-    "src/facade/exec_wire.ts",
-    "src/facade/exec.ts",
-    "src/facade/files_wire.ts",
-    "src/facade/files.ts",
-    "src/facade/image_wire.ts",
-    "src/facade/image.ts",
-    "src/facade/machine_wire.ts",
-    "src/facade/machine.ts",
-    "src/machine/options.ts",
-    "src/facade/snapshot_wire.ts",
-    "src/facade/snapshot.ts",
-    "src/facade/system_disk_wire.ts",
-    "src/facade/system_disk.ts",
-    "src/facade/volume_wire.ts",
-    "src/facade/volume.ts",
-    "src/generated/build_pb.ts",
-    "src/generated/machines_pb.ts",
-    "src/machine/build/upload.ts",
-    "src/machine/builder.ts",
-    "src/machine/disks.ts",
-    "src/machine/errors.ts",
-    "src/machine/images.ts",
-    "src/machine/inventory.ts",
-    "src/machine/size.ts",
-    "src/machine/snapshots.ts",
-    "src/machine/start.ts",
-    "src/machine/transport.ts",
-    "src/machine/volumes.ts",
-    "src/model/core.ts"
-  ],
-  "src/machine/size.ts": ["src/machine/options.ts", "src/machine/errors.ts"],
-  "src/machine/options.ts": ["src/machine/plans.ts"],
-  "src/facade/network_wire.ts": ["src/facade/network.ts", "src/generated/network_pb.ts"],
   "src/facade/network.ts": [],
-  "src/facade/snapshot_wire.ts": ["src/facade/snapshot.ts", "src/generated/snapshot_pb.ts"],
+  "src/facade/network_wire.ts": ["src/facade/network.ts", "src/generated/network_pb.ts"],
   "src/facade/snapshot.ts": [],
+  "src/facade/snapshot_wire.ts": ["src/facade/snapshot.ts", "src/generated/snapshot_pb.ts"],
+  "src/facade/system_disk.ts": [],
   "src/facade/system_disk_wire.ts": [
     "src/facade/system_disk.ts",
     "src/generated/system_disk_pb.ts"
   ],
-  "src/facade/system_disk.ts": [],
-  "src/facade/volume_wire.ts": ["src/facade/volume.ts", "src/generated/volume_pb.ts"],
   "src/facade/volume.ts": [],
+  "src/facade/volume_wire.ts": ["src/facade/volume.ts", "src/generated/volume_pb.ts"],
   "src/generated/build_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
@@ -170,6 +103,12 @@
     "@bufbuild/protobuf/wkt",
     "src/generated/nestlet/options_pb.ts"
   ],
+  "src/generated/machine_list_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "src/generated/machine_pb.ts",
+    "src/generated/nestlet/options_pb.ts"
+  ],
   "src/generated/machine_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
@@ -179,12 +118,6 @@
     "src/generated/network_pb.ts",
     "src/generated/volume_pb.ts",
     "src/generated/workload_pb.ts"
-  ],
-  "src/generated/machine_list_pb.ts": [
-    "@bufbuild/protobuf",
-    "@bufbuild/protobuf/codegenv2",
-    "src/generated/machine_pb.ts",
-    "src/generated/nestlet/options_pb.ts"
   ],
   "src/generated/machines_pb.ts": [
     "@bufbuild/protobuf/codegenv2",
@@ -214,13 +147,6 @@
     "@bufbuild/protobuf/wkt",
     "src/generated/nestlet/options_pb.ts"
   ],
-  "src/generated/workload_pb.ts": [
-    "@bufbuild/protobuf",
-    "@bufbuild/protobuf/codegenv2",
-    "src/generated/google/api/field_info_pb.ts",
-    "src/generated/nestlet/options_pb.ts",
-    "src/generated/process_pb.ts"
-  ],
   "src/generated/process_pb.ts": [
     "@bufbuild/protobuf",
     "@bufbuild/protobuf/codegenv2",
@@ -245,37 +171,27 @@
     "@bufbuild/protobuf/codegenv2",
     "src/generated/nestlet/options_pb.ts"
   ],
-  "src/host/config.ts": [
-    "node:fs",
-    "node:fs/promises",
-    "node:path",
-    "src/host/registries.ts",
-    "src/model/core.ts",
-    "src/model/system.ts"
+  "src/generated/workload_pb.ts": [
+    "@bufbuild/protobuf",
+    "@bufbuild/protobuf/codegenv2",
+    "src/generated/google/api/field_info_pb.ts",
+    "src/generated/nestlet/options_pb.ts",
+    "src/generated/process_pb.ts"
   ],
+  "src/grpc.ts": [
+    "@connectrpc/connect",
+    "@connectrpc/connect-node",
+    "node:net",
+    "src/generated/machines_pb.ts"
+  ],
+  "src/host/errors.ts": [],
   "src/host/index.ts": [
+    "node:net",
     "node:path",
-    "src/host/launch.ts",
+    "src/host/managed.ts",
     "src/model/core.ts",
     "src/rpc/channel.ts",
     "src/rpc/connection.ts"
-  ],
-  "src/host/launch.ts": [
-    "effect",
-    "node:fs/promises",
-    "src/host/config.ts",
-    "src/host/lifecycle.ts",
-    "src/host/startup.ts",
-    "src/model/core.ts",
-    "src/rpc/connection.ts"
-  ],
-  "src/host/lifecycle.ts": [
-    "effect",
-    "node:child_process",
-    "node:fs/promises",
-    "node:os",
-    "node:path",
-    "src/rpc/channel.ts"
   ],
   "src/host/managed.ts": [
     "node:child_process",
@@ -284,16 +200,8 @@
     "node:os",
     "node:path",
     "node:stream",
+    "src/host/errors.ts",
     "src/rpc/channel.ts",
-    "src/rpc/connection.ts"
-  ],
-  "src/host/registries.ts": ["node:path", "src/model/system.ts"],
-  "src/host/startup.ts": [
-    "node:child_process",
-    "node:fs/promises",
-    "node:path",
-    "node:timers/promises",
-    "src/model/core.ts",
     "src/rpc/connection.ts"
   ],
   "src/index.ts": [
@@ -311,8 +219,19 @@
     "src/model/images.ts",
     "src/model/network.ts",
     "src/model/process.ts",
-    "src/model/system.ts",
-    "src/model/workload.ts"
+    "src/model/workload.ts",
+    "src/host/errors.ts"
+  ],
+  "src/machine/api.ts": [
+    "src/facade/capabilities.ts",
+    "src/facade/exec.ts",
+    "src/facade/files.ts",
+    "src/facade/image.ts",
+    "src/facade/machine.ts",
+    "src/machine/options.ts",
+    "src/facade/snapshot.ts",
+    "src/facade/system_disk.ts",
+    "src/facade/volume.ts"
   ],
   "src/machine/build/check.ts": ["src/machine/errors.ts", "src/machine/references.ts"],
   "src/machine/build/context.ts": [
@@ -353,6 +272,14 @@
     "src/generated/machines_pb.ts",
     "src/machine/errors.ts",
     "src/machine/transport.ts"
+  ],
+  "src/machine/builder.ts": [
+    "src/facade/image.ts",
+    "src/machine/options.ts",
+    "src/facade/system_disk.ts",
+    "src/facade/volume.ts",
+    "src/machine/plans.ts",
+    "src/model/core.ts"
   ],
   "src/machine/calls.ts": [
     "node:crypto",
@@ -445,7 +372,6 @@
     "src/model/core.ts"
   ],
   "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
-  "src/machine/network.ts": ["src/machine/errors.ts", "src/machine/plans.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
     "src/machine/calls.ts",
@@ -458,11 +384,52 @@
     "src/model/images.ts",
     "src/model/process.ts"
   ],
+  "src/machine/network.ts": ["src/machine/errors.ts", "src/machine/plans.ts"],
   "src/machine/observation.ts": [
     "src/facade/machine.ts",
     "src/model/core.ts",
     "src/model/network.ts"
   ],
+  "src/machine/operations.ts": [
+    "@bufbuild/protobuf",
+    "node:crypto",
+    "node:fs",
+    "node:fs/promises",
+    "src/facade/build_wire.ts",
+    "src/facade/build.ts",
+    "src/facade/capabilities_wire.ts",
+    "src/facade/capabilities.ts",
+    "src/facade/exec_wire.ts",
+    "src/facade/exec.ts",
+    "src/facade/files_wire.ts",
+    "src/facade/files.ts",
+    "src/facade/image_wire.ts",
+    "src/facade/image.ts",
+    "src/facade/machine_wire.ts",
+    "src/facade/machine.ts",
+    "src/machine/options.ts",
+    "src/facade/snapshot_wire.ts",
+    "src/facade/snapshot.ts",
+    "src/facade/system_disk_wire.ts",
+    "src/facade/system_disk.ts",
+    "src/facade/volume_wire.ts",
+    "src/facade/volume.ts",
+    "src/generated/build_pb.ts",
+    "src/generated/machines_pb.ts",
+    "src/machine/build/upload.ts",
+    "src/machine/builder.ts",
+    "src/machine/disks.ts",
+    "src/machine/errors.ts",
+    "src/machine/images.ts",
+    "src/machine/inventory.ts",
+    "src/machine/size.ts",
+    "src/machine/snapshots.ts",
+    "src/machine/start.ts",
+    "src/machine/transport.ts",
+    "src/machine/volumes.ts",
+    "src/model/core.ts"
+  ],
+  "src/machine/options.ts": ["src/machine/plans.ts"],
   "src/machine/owner.ts": [
     "src/facade/machine_wire.ts",
     "src/facade/machine.ts",
@@ -485,6 +452,7 @@
     "src/machine/size.ts",
     "src/model/core.ts"
   ],
+  "src/machine/size.ts": ["src/machine/options.ts", "src/machine/errors.ts"],
   "src/machine/snapshots.ts": [
     "node:crypto",
     "src/facade/capabilities.ts",
@@ -515,13 +483,6 @@
     "src/machine/transport.ts",
     "src/model/core.ts"
   ],
-  "src/machine/workload.ts": [
-    "node:crypto",
-    "src/generated/machines_pb.ts",
-    "src/machine/errors.ts",
-    "src/machine/transport.ts",
-    "src/model/workload.ts"
-  ],
   "src/machine/transfer.ts": [
     "node:crypto",
     "node:fs/promises",
@@ -539,6 +500,13 @@
     "src/machine/references.ts",
     "src/machine/size.ts",
     "src/machine/transport.ts"
+  ],
+  "src/machine/workload.ts": [
+    "node:crypto",
+    "src/generated/machines_pb.ts",
+    "src/machine/errors.ts",
+    "src/machine/transport.ts",
+    "src/model/workload.ts"
   ],
   "src/model/build.ts": ["src/facade/build.ts", "src/facade/capabilities.ts"],
   "src/model/client.ts": [
@@ -558,7 +526,6 @@
     "src/machine/api.ts",
     "src/model/network.ts",
     "src/model/process.ts",
-    "src/model/system.ts",
     "src/model/workload.ts"
   ],
   "src/model/files.ts": [
@@ -570,7 +537,6 @@
   "src/model/images.ts": ["src/facade/image.ts", "src/machine/options.ts"],
   "src/model/network.ts": ["src/facade/network.ts", "src/machine/plans.ts"],
   "src/model/process.ts": [],
-  "src/model/system.ts": [],
   "src/model/workload.ts": ["src/model/network.ts"],
   "src/rpc/call.ts": ["@bufbuild/protobuf"],
   "src/rpc/channel.ts": [

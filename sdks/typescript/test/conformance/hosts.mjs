@@ -1,9 +1,9 @@
 // The two host kinds a run can use. Both are the real `nestlet-host` binary and both start fresh
 // for every scenario, so a scenario never sees what another left:
-//   fake: placeholder assets and a stand-in for QEMU that exits at once. Nothing boots, so only
+//   fake: a placeholder install and a stand-in for QEMU that exits at once. Nothing boots, so only
 //         what the host decides on its own (catalog, volumes, refusals) is served; it approves
 //         the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
-//   real: the lab of `npm run test:real` (same NESTLET_* variables); guests boot under QEMU/KVM.
+//   real: the lab of `npm run test:real` (same NESTLET_* variables, and XDG_DATA_HOME as the install-shaped guest directory); guests boot under QEMU/KVM.
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
@@ -50,10 +50,7 @@ export async function startFake(bin, limits = {}) {
 function readLab() {
   const names = /** @type {const} */ ({
     hostBin: 'NESTLET_HOST_BIN',
-    kernel: 'NESTLET_KERNEL',
-    initramfs: 'NESTLET_INITRAMFS',
-    bootImage: 'NESTLET_BOOT_IMAGE',
-    blankDisk: 'NESTLET_BLANK_DISK',
+    dataHome: 'XDG_DATA_HOME',
     cacheDir: 'NESTLET_CACHE_DIR',
     systemDiskStore: 'NESTLET_SYSTEM_DISK_STORE',
     systemDiskId: 'NESTLET_SYSTEM_DISK_ID',
@@ -132,7 +129,11 @@ export async function startReal(limits = {}) {
     throw error;
   }
   const hostBin = (limits.faults && faultHostBinary()) || lab.hostBin;
-  const child = spawn(hostBin, [join(dir, 'host.json')], { stdio: 'inherit', detached: true });
+  const child = spawn(hostBin, [join(dir, 'host.json')], {
+    stdio: 'inherit',
+    detached: true,
+    env: { ...process.env, XDG_DATA_HOME: lab.dataHome },
+  });
   try {
     await listening(child, socket);
   } catch (error) {

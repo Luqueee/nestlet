@@ -5,15 +5,13 @@ import (
 	"fmt"
 	"os"
 	"strings"
-
-	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
 
-// The lab of the real tests: the same NESTLET_* variables as the TypeScript runner. The image
+// The lab of the real tests: the same variables as the TypeScript runner (XDG_DATA_HOME is the
+// install-shaped directory holding nestlet/guest/<version>/). The image
 // scenarios assume an empty image catalog (an empty NESTLET_SYSTEM_DISK_STORE/images).
 var labVariables = []string{
-	"NESTLET_HOST_BIN", "NESTLET_KERNEL", "NESTLET_INITRAMFS", "NESTLET_BOOT_IMAGE", "NESTLET_BLANK_DISK",
-	"NESTLET_CACHE_DIR", "NESTLET_SYSTEM_DISK_STORE", "NESTLET_SYSTEM_DISK_ID",
+	"NESTLET_HOST_BIN", "XDG_DATA_HOME", "NESTLET_CACHE_DIR", "NESTLET_SYSTEM_DISK_STORE", "NESTLET_SYSTEM_DISK_ID",
 	"NESTLET_OVMF_CODE", "NESTLET_OVMF_VARS",
 }
 
@@ -32,33 +30,27 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 		return nil, fmt.Errorf("the real host needs %s (README, \"Real-host tests\")", strings.Join(missing, ", "))
 	}
 	env := os.Getenv
-	system := map[string]any{
+	config := map[string]any{
+		"backend":      map[string]string{"kind": "qemu"},
+		"cache_dir":    env("NESTLET_CACHE_DIR"),
 		"store":        env("NESTLET_SYSTEM_DISK_STORE"),
 		"firmware":     map[string]string{"code": env("NESTLET_OVMF_CODE"), "vars_template": env("NESTLET_OVMF_VARS")},
 		"max_machines": uint64(4),
 		"nat":          true, // user-mode NAT and its loopback forwards
 	}
 	if disk := env("NESTLET_BUILD_DISK_ID"); disk != "" {
-		system["build"] = map[string]any{"disk_id": disk, "memory_mib": 2048}
+		config["build"] = map[string]any{"disk_id": disk, "memory_mib": 2048}
 	}
 	for key, value := range limits {
-		system[key] = setting(value)
+		config[key] = setting(value)
 	}
 	executable := env("NESTLET_HOST_BIN")
-	if _, faulty := system["faults"]; faulty {
+	if _, faulty := config["faults"]; faulty {
 		executable = env("NESTLET_FAULT_HOST_BIN") // outcomeOf skipped the scenario when unset
 	}
-	client, socket, terminate, err := launchHost(ctx, nestlet.HostConfig{
-		Executable: executable,
-		Assets: nestlet.HostAssets{
-			Kernel: env("NESTLET_KERNEL"), Initramfs: env("NESTLET_INITRAMFS"), BootImage: env("NESTLET_BOOT_IMAGE"),
-			BlankDisk: env("NESTLET_BLANK_DISK"), CacheDir: env("NESTLET_CACHE_DIR"),
-		},
-		Backend: nestlet.HostBackend{"kind": "qemu"},
-		System:  system,
-		// The lease and capacity values are left to the host's defaults on purpose: this run is the
-		// end-to-end check that a launch with none of them starts.
-	})
+	// The lease and capacity values are left to the host's defaults on purpose: this run is the
+	// end-to-end check that a host with none of them starts.
+	client, socket, terminate, err := launchHost(ctx, hostSpec{executable: executable, config: config, dataHome: env("XDG_DATA_HOME")})
 	if err != nil {
 		return nil, fmt.Errorf("starting nestlet-host: %w", err)
 	}

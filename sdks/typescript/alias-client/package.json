@@ -1,6 +1,6 @@
 {
   "name": "@nestlet/client",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Deprecated alias of the `nestlet` package; re-exports it for one release",
   "files": [
     "index.js",
@@ -26,6 +26,6 @@
     }
   },
   "dependencies": {
-    "nestlet": "0.3.0"
+    "nestlet": "0.4.0"
   }
 }

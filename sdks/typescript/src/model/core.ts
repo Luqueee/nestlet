@@ -7,7 +7,6 @@ import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
 import type { MachineForward, MachineNetwork } from './network';
 import type { MachineProcess, ProcessOptions } from './process';
-import type { SystemOptions } from './system';
 import type { WorkloadOptions, WorkloadStatus } from './workload';
 
 export type {
@@ -24,34 +23,15 @@ export type {
   Volume,
 };
 
-export interface HostAssets {
-  readonly kernel: string;
-  readonly initramfs: string;
-  readonly bootImage: string;
-  readonly blankDisk: string;
-  readonly cacheDir: string;
-  readonly mkfsExt4?: string;
+/**
+ * Where the host is: `socketPath` of a host you run, else the standard socket
+ * (`$XDG_RUNTIME_DIR/nestlet/host.sock`) when something listens there, else a private host the
+ * client starts from `nestlet-host` on `PATH` and stops on close. Nothing else configures a host:
+ * limits and backend belong to the host's own optional `host.json`.
+ */
+export interface NestletClientOptions {
+  readonly socketPath?: string;
 }
-
-/** QEMU/KVM on Linux x64, or Virtualization.framework through a signed helper on macOS arm64. */
-export type HostBackend =
-  | { readonly kind: 'qemu'; readonly qemu?: string; readonly qemuImg?: string }
-  | { readonly kind: 'vz'; readonly helper: string };
-
-export type NestletClientOptions =
-  | { readonly socketPath: string; readonly host?: never }
-  | {
-      readonly socketPath?: never;
-      readonly host: {
-        readonly executable: string;
-        readonly assets: HostAssets;
-        readonly backend: HostBackend;
-        /** Machine lease grace in milliseconds; the host's own default when absent. */
-        readonly leaseMs?: number;
-        /** Enables the machine API. Requires the `qemu` backend. */
-        readonly system?: SystemOptions;
-      };
-    };
 
 export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   /** Assigned by the host. */

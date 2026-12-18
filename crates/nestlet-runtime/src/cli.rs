@@ -3,7 +3,7 @@ use std::{
     error::Error,
     fs, io,
     os::unix::fs::{FileTypeExt, MetadataExt},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
@@ -27,22 +27,6 @@ fn error(message: &'static str) -> io::Error {
 
 fn valid_argv(argv: &[String]) -> bool {
     argv.first().is_some_and(|s| !s.is_empty()) && argv.iter().all(|s| !s.contains('\0'))
-}
-
-fn config_path() -> io::Result<PathBuf> {
-    if let Some(path) = env::var_os("NESTLET_CONFIG") {
-        return Ok(path.into());
-    }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty() && Path::new(p).is_absolute())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .filter(|p| !p.is_empty())
-                .map(|p| PathBuf::from(p).join(".config"))
-        })
-        .ok_or_else(|| error("cannot locate host configuration"))?;
-    Ok(base.join("nestlet/host.json"))
 }
 
 async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
@@ -163,12 +147,12 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
         println!("{USAGE}");
         return Ok(0);
     }
-    let config =
-        Config::load(&config_path()?).map_err(|_| error("cannot read valid host configuration"))?;
+    let config = Config::open(None).map_err(|_| error("cannot read valid host configuration"))?;
+    let socket = config.socket()?;
     match command {
         args::Command::Help => unreachable!(),
         args::Command::List => {
-            let mut client = connect(&config.socket).await?;
+            let mut client = connect(&socket).await?;
             let response = tokio::time::timeout(TIMEOUT, client.list())
                 .await
                 .map_err(|_| error("host inventory timed out"))?
@@ -210,7 +194,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 return Err(error("command must have a valid executable and arguments").into());
             }
             let request_id = random_uuid().map_err(|_| error("cannot generate machine ID"))?;
-            let client = connect(&config.socket).await?;
+            let client = connect(&socket).await?;
             foreground::run(
                 client,
                 foreground::Start {

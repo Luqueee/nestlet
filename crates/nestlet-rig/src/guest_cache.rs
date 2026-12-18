@@ -72,7 +72,7 @@ fn identity(
 ) -> Result<String, String> {
     let vars: BTreeMap<_, _> = sync::lab_variables(env)?.into_iter().collect();
     let mut inputs = BTreeMap::new();
-    inputs.insert("format".to_owned(), "prepared-guest-v2".to_owned());
+    inputs.insert("format".to_owned(), "prepared-guest-v3".to_owned());
     // The configured OCI archive no longer affects the result: the rig generates its own fixture.
     for (name, value) in vars.iter().filter(|(n, _)| *n != "NESTLET_OCI_ARCHIVE") {
         // Values may contain credentials; only the final digest is persisted.
@@ -95,17 +95,19 @@ fn identity(
     for (name, hash) in files(conformance)? {
         inputs.insert(format!("conformance:{name}"), hash);
     }
-    for name in [
-        "NESTLET_KERNEL",
-        "NESTLET_INITRAMFS",
-        "NESTLET_BOOT_IMAGE",
-        "NESTLET_BLANK_DISK",
-        "NESTLET_OVMF_CODE",
-        "NESTLET_OVMF_VARS",
-    ] {
+    for name in ["NESTLET_OVMF_CODE", "NESTLET_OVMF_VARS"] {
         if let Some(path) = vars.get(name).filter(|v| !v.is_empty()) {
             inputs.insert(format!("file:{name}"), file_hash(Path::new(path))?);
         }
+    }
+    // The baseline guest files of the lab's install directory.
+    let data = vars
+        .get("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .ok_or("XDG_DATA_HOME is missing")?;
+    let guest = nestlet_runtime::install::guest_dir(Path::new(data));
+    for name in nestlet_runtime::install::GUEST_FILES {
+        inputs.insert(format!("file:{name}"), file_hash(&guest.join(name))?);
     }
     let store = vars
         .get("NESTLET_SYSTEM_DISK_STORE")
@@ -349,12 +351,19 @@ mod tests {
         let host = file("host");
         let runner = file("runner");
         let env = dir.0.join("env");
+        let data = dir.0.join("data");
+        let guest = nestlet_runtime::install::guest_dir(&data);
+        fs::create_dir_all(&guest).unwrap();
+        for name in nestlet_runtime::install::GUEST_FILES {
+            fs::write(guest.join(name), name).unwrap();
+        }
         let write_env = |archive: &str| {
             fs::write(
                 &env,
                 format!(
-                    "export NESTLET_SYSTEM_DISK_STORE='{}'\nexport NESTLET_SYSTEM_DISK_ID=system\nexport NESTLET_BUILD_DISK_ID=builder\nexport NESTLET_OCI_ARCHIVE='{archive}'\n",
-                    dir.0.display()
+                    "export NESTLET_SYSTEM_DISK_STORE='{}'\nexport XDG_DATA_HOME='{}'\nexport NESTLET_SYSTEM_DISK_ID=system\nexport NESTLET_BUILD_DISK_ID=builder\nexport NESTLET_OCI_ARCHIVE='{archive}'\n",
+                    dir.0.display(),
+                    data.display()
                 ),
             )
             .unwrap();

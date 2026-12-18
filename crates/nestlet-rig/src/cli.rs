@@ -248,15 +248,13 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
         }
         let first_local = selected.iter().find(|n| n.ssh.is_none());
         let local_lab = first_local.map(|n| PathBuf::from(&n.env_file));
-        if fault_host.is_some()
-            && let Some(env) = &local_lab
-        {
+        if fault_host.is_some() && local_lab.is_some() {
             at = (
                 "coordinator".into(),
-                "check that the default nestlet-host refuses system.faults",
+                "check that the default nestlet-host refuses faults",
             );
-            eprintln!("checking that the default nestlet-host refuses system.faults");
-            crate::fault_host::check_default_refuses(&host, &crate::sync::lab_variables(env)?)?;
+            eprintln!("checking that the default nestlet-host refuses faults");
+            crate::fault_host::check_default_refuses(&host)?;
         }
         let local_identity = first_local.and_then(|n| fixture_ids.get(&n.name)).cloned();
         let expected = if selected.iter().any(|n| n.ssh.is_some()) {

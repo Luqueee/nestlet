@@ -22,7 +22,7 @@ test(
   { needs: ['realClient', 'ociArchive'] },
   async ({ realClient, ociArchive }) => {
     const { Network } = await import('../../dist/index.js');
-    const client = realClient(1, { nat: true });
+    const client = await realClient(1, { nat: true });
     try {
       const image = await client.machines.loadImage(ociArchive);
       const machine = await client.machines
@@ -83,7 +83,7 @@ test(
   'a machine boots a local image, runs in its root and pins it',
   { needs: ['realClient', 'ociArchive'] },
   async ({ realClient, ociArchive }) => {
-    const client = realClient(2);
+    const client = await realClient(2);
     try {
       const { machines } = client;
       const image = await machines.loadImage(ociArchive, { tag: 'fixture:1' });
