@@ -31,17 +31,15 @@ Install the resulting tarball into the consumer. It contains ESM JavaScript and 
 
 ## Publishing
 
-The package is published as `nestlet`. `@nestlet/client` (`alias-client/`) is a one-release alias that depends on `nestlet` at the same version and re-exports each entry point (`.`, `./machines`, `./grpc`), so old imports keep working. Publish `nestlet` first, because the alias depends on it:
+The package is published as `nestlet`:
 
 ```sh
 npm run verify
-npm publish                         # nestlet 0.4.0, from this directory
-npm view nestlet@0.4.0 version
-(cd alias-client && npm publish --access public)   # @nestlet/client 0.4.0
-npm view @nestlet/client@0.4.0 dependencies
+npm publish                         # nestlet <version>, from this directory
+npm view nestlet@<version> version
 ```
 
-After the release, deprecate the alias (`npm deprecate @nestlet/client "renamed to nestlet"`). `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
+`@nestlet/client` (`alias-client/`) was the one-release alias of the rename: it re-exports each entry point (`.`, `./machines`, `./grpc`) of `nestlet` at the same version. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"), and is not published any more. `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
 
 ## Start a machine
 
