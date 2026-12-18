@@ -41,10 +41,10 @@ pub(crate) struct Config {
     system: Option<serde::de::IgnoredAny>,
     #[serde(default = "default_lease_ms")]
     lease_ms: u32,
-    /// Still read by the CLI until it stops reading this file.
-    pub(crate) default_image: Option<String>,
-    /// Still read by the CLI until it stops reading this file.
-    pub(crate) default_shell: Option<Vec<String>>,
+    /// Removed (the CLI no longer reads this file); kept only to fail with the replacement.
+    default_image: Option<serde::de::IgnoredAny>,
+    /// Removed; same.
+    default_shell: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     foreground_guest_statistics: bool,
     /// Machine store; `$XDG_STATE_HOME/nestlet/store` when absent.
@@ -239,6 +239,19 @@ impl Config {
             return Err(invalid(
                 "invalid host JSON configuration: removed field `system`: move its fields (`store`, `firmware`, `bridges`, ...) to the top level",
             ));
+        }
+        for (present, name) in [
+            (config.default_image.is_some(), "default_image"),
+            (config.default_shell.is_some(), "default_shell"),
+        ] {
+            if present {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "invalid host JSON configuration: removed field `{name}`: bare `nestlet run` uses `alpine` and `/bin/sh`; pass the image and command (`nestlet run -it debian /bin/bash`)"
+                    ),
+                ));
+            }
         }
         config.backend.validate()?;
         config.validate_machines()?;
@@ -517,9 +530,116 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
             "socket directory must be owned by this user with mode 0700",
         ));
     }
-    let listener = UnixListener::bind(socket)?;
+    let listener = UnixListener::bind(socket).map_err(|error| {
+        if error.kind() != io::ErrorKind::AddrInUse {
+            return error;
+        }
+        // No probing connect: it would make systemd start the service for a held socket.
+        io::Error::new(
+            error.kind(),
+            format!(
+                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestlet.socket nestlet.service` to run a foreground host), or a stale socket file is left (remove it)",
+                socket.display()
+            ),
+        )
+    })?;
     fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
     Ok(listener)
+}
+
+/// The descriptor systemd passes first (`SD_LISTEN_FDS_START`).
+const LISTEN_FD: std::os::fd::RawFd = 3;
+
+fn socket_option(fd: std::os::fd::RawFd, name: libc::c_int) -> io::Result<libc::c_int> {
+    let mut value: libc::c_int = 0;
+    let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: `value` and `length` describe a writable c_int; an invalid fd only yields an error.
+    let result = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            name,
+            (&raw mut value).cast(),
+            &raw mut length,
+        )
+    };
+    if result == 0 {
+        Ok(value)
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// The listening socket systemd passed, per `sd_listen_fds`: `listen_pid` must be this process
+/// (`pid`) and `listen_fds` exactly one descriptor, `fd`, which must be a listening Unix stream
+/// socket. `Ok(None)` means no socket is meant for this process (the reason of a PID mismatch
+/// goes to the log); a descriptor that is meant for it but unusable is an error. The adopted
+/// descriptor is close-on-exec so machines' processes never inherit it.
+fn adopt_listener(
+    listen_pid: Option<std::ffi::OsString>,
+    listen_fds: Option<std::ffi::OsString>,
+    pid: u32,
+    fd: std::os::fd::RawFd,
+) -> io::Result<Option<std::os::unix::net::UnixListener>> {
+    use std::os::fd::FromRawFd;
+    let (Some(listen_pid), Some(listen_fds)) = (listen_pid, listen_fds) else {
+        return Ok(None);
+    };
+    let parse =
+        |value: &std::ffi::OsString| value.to_str().and_then(|text| text.parse::<u64>().ok());
+    if parse(&listen_pid) != Some(pid.into()) {
+        eprintln!(
+            "nestlet-host: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
+        );
+        return Ok(None);
+    }
+    match parse(&listen_fds) {
+        Some(0) => return Ok(None),
+        Some(1) => {}
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("LISTEN_FDS is {listen_fds:?}: the host serves exactly one socket"),
+            ));
+        }
+    }
+    let unusable = |why: String| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("inherited descriptor {fd} is not a listening Unix stream socket: {why}"),
+        )
+    };
+    let domain = socket_option(fd, libc::SO_DOMAIN).map_err(|e| unusable(e.to_string()))?;
+    let kind = socket_option(fd, libc::SO_TYPE).map_err(|e| unusable(e.to_string()))?;
+    let listening = socket_option(fd, libc::SO_ACCEPTCONN).map_err(|e| unusable(e.to_string()))?;
+    if domain != libc::AF_UNIX || kind != libc::SOCK_STREAM || listening == 0 {
+        return Err(unusable("wrong domain, type or not listening".into()));
+    }
+    // SAFETY: the activation protocol hands this descriptor to this process, and it was just
+    // checked to be a socket; nothing else owns it.
+    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) };
+    // SAFETY: plain flag change on the descriptor we now own.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    listener.set_nonblocking(true)?;
+    Ok(Some(listener))
+}
+
+/// Take the socket systemd passed (if any) and clear the activation variables so no child
+/// process mistakes them for its own.
+fn inherited_listener() -> io::Result<Option<UnixListener>> {
+    let take = |name: &str| {
+        let value = env::var_os(name);
+        // SAFETY: called at host start, before the runtime has spawned any thread.
+        unsafe { env::remove_var(name) };
+        value
+    };
+    let (pid, fds) = (take("LISTEN_PID"), take("LISTEN_FDS"));
+    take("LISTEN_FDNAMES");
+    adopt_listener(pid, fds, std::process::id(), LISTEN_FD)?
+        .map(UnixListener::from_std)
+        .transpose()
 }
 
 /// Whether a peer may use the socket: only the user the host runs as. A peer whose credentials
@@ -552,12 +672,20 @@ fn only_host_user(
 /// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
 /// `host.json`, else the defaults.
 pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
+    let inherited = inherited_listener()?;
     let config = Config::open(config_file)?;
     config.validate_host()?;
-    let socket = config.socket()?;
-    if config.socket.is_none() {
-        create_private_dir(socket.parent().expect("a default socket has a directory"))?;
-    }
+    // Under socket activation systemd owns the socket and its modes; `socket` is ignored.
+    let socket = match inherited {
+        Some(_) => None,
+        None => {
+            let socket = config.socket()?;
+            if config.socket.is_none() {
+                create_private_dir(socket.parent().expect("a default socket has a directory"))?;
+            }
+            Some(socket)
+        }
+    };
     let host = Arc::new(config.host()?);
     let ttl = Duration::from_millis(config.lease_ms.into());
     let statistics = config.foreground_guest_statistics;
@@ -566,7 +694,10 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         .with_foreground_guest_statistics(statistics);
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
     const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
-    let listener = bind(&socket)?;
+    let listener = match (inherited, socket) {
+        (Some(listener), _) => listener,
+        (None, socket) => bind(&socket.expect("a host without an inherited socket has a path"))?,
+    };
     // A connection that goes silent is dropped, which ends its owner streams.
     let (interval, timeout) = machines::keepalive(ttl);
     let server = tonic::transport::Server::builder()

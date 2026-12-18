@@ -77,38 +77,43 @@ impl Drop for Launcher {
 /// image with a non-default user): `launch_configured` built their layouts under `root`.
 async fn load_fixtures(channel: &Channel, root: &Path) {
     for (layout, tag) in [("oci", "fixture"), ("oci-user", "fixture-user")] {
-        let archive = root.join(format!("{layout}.tar"));
-        run(Command::new("tar")
-            .arg("-C")
-            .arg(root.join(layout).join("layout"))
-            .arg("-cf")
-            .arg(&archive)
-            .arg("."));
-        let bytes = fs::read(&archive).unwrap();
-        let header = wire::load_image_request::Part::Header(wire::LoadHeader { tag: tag.into() });
-        let parts = std::iter::once(header)
-            .chain(
-                bytes
-                    .chunks(1 << 20)
-                    .map(|chunk| wire::load_image_request::Part::Data(chunk.to_vec())),
-            )
-            .map(|part| wire::LoadImageRequest { part: Some(part) })
-            .collect::<Vec<_>>();
-        let mut client = Grpc::new(channel.clone());
-        client.ready().await.unwrap();
-        let mut request = Request::new(tokio_stream::iter(parts));
-        request.set_timeout(WAIT);
-        client
-            .client_streaming::<_, wire::LoadImageRequest, wire::Image, _>(
-                request,
-                tonic::codegen::http::uri::PathAndQuery::from_static(
-                    "/nestlet.machines.v1.MachinesService/LoadImage",
-                ),
-                ProstCodec::default(),
-            )
-            .await
-            .unwrap_or_else(|error| panic!("loading {tag}: {error}"));
+        load_layout(channel, root, layout, tag).await;
     }
+}
+
+/// Loads the layout `root/<layout>/layout` into the catalog as `tag`.
+async fn load_layout(channel: &Channel, root: &Path, layout: &str, tag: &str) {
+    let archive = root.join(format!("{layout}.tar"));
+    run(Command::new("tar")
+        .arg("-C")
+        .arg(root.join(layout).join("layout"))
+        .arg("-cf")
+        .arg(&archive)
+        .arg("."));
+    let bytes = fs::read(&archive).unwrap();
+    let header = wire::load_image_request::Part::Header(wire::LoadHeader { tag: tag.into() });
+    let parts = std::iter::once(header)
+        .chain(
+            bytes
+                .chunks(1 << 20)
+                .map(|chunk| wire::load_image_request::Part::Data(chunk.to_vec())),
+        )
+        .map(|part| wire::LoadImageRequest { part: Some(part) })
+        .collect::<Vec<_>>();
+    let mut client = Grpc::new(channel.clone());
+    client.ready().await.unwrap();
+    let mut request = Request::new(tokio_stream::iter(parts));
+    request.set_timeout(WAIT);
+    client
+        .client_streaming::<_, wire::LoadImageRequest, wire::Image, _>(
+            request,
+            tonic::codegen::http::uri::PathAndQuery::from_static(
+                "/nestlet.machines.v1.MachinesService/LoadImage",
+            ),
+            ProstCodec::default(),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("loading {tag}: {error}"));
 }
 
 /// Serves the machines API; the tests load the `fixture` image with [`load_fixtures`].
@@ -243,10 +248,6 @@ exec mkfs.ext4 "$@"
             .as_object_mut()
             .expect("a machines host")
             .extend(extra.as_object().expect("configuration keys").clone());
-    }
-    if shell.is_some() {
-        settings["default_image"] = json!("fixture");
-        settings["default_shell"] = json!(["/bin/sh"]);
     }
     fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))

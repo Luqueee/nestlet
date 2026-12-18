@@ -128,6 +128,8 @@ fn removed_fields_fail_naming_the_replacement() {
         ("assets", "nestlet setup"),
         ("system", "move its fields"),
         ("images", "image catalog"),
+        ("default_image", "`alpine` and `/bin/sh`"),
+        ("default_shell", "`alpine` and `/bin/sh`"),
     ] {
         let error = load_value(dir.path(), &serde_json::json!({ field: {} }))
             .err()
@@ -291,6 +293,93 @@ async fn a_peer_of_another_user_is_closed_before_a_request() {
         client.read(&mut byte).await.unwrap(),
         0,
         "the host closed it"
+    );
+}
+
+fn env_value(value: &str) -> Option<std::ffi::OsString> {
+    Some(value.into())
+}
+
+#[test]
+fn a_foreground_bind_over_a_held_socket_says_who_may_hold_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host.sock");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let _held = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let error = bind(&path).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+    assert!(error.to_string().contains("systemd holds it"), "{error}");
+}
+
+#[test]
+fn an_inherited_socket_is_adopted_only_for_this_process_and_one_descriptor() {
+    use std::os::fd::{AsRawFd, IntoRawFd};
+    let dir = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    let bound = |name: &str| std::os::unix::net::UnixListener::bind(dir.path().join(name)).unwrap();
+
+    // No variables: nothing is meant for this process.
+    assert!(adopt_listener(None, None, pid, 3).unwrap().is_none());
+    // Another process's socket is neither adopted nor an error; the descriptor stays untouched.
+    let other = bound("other.sock");
+    let fd = other.as_raw_fd();
+    assert!(
+        adopt_listener(env_value(&(pid + 1).to_string()), env_value("1"), pid, fd)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        adopt_listener(env_value("junk"), env_value("1"), pid, fd)
+            .unwrap()
+            .is_none()
+    );
+    // No descriptors, or more than one, for this process.
+    assert!(
+        adopt_listener(env_value(&pid.to_string()), env_value("0"), pid, fd)
+            .unwrap()
+            .is_none()
+    );
+    for fds in ["2", "x", ""] {
+        let error =
+            adopt_listener(env_value(&pid.to_string()), env_value(fds), pid, fd).unwrap_err();
+        assert!(error.to_string().contains("LISTEN_FDS"), "{error}");
+    }
+
+    // Not a listening Unix stream socket: a file, a datagram socket, a connected stream.
+    let file = fs::File::open(dir.path()).unwrap();
+    let datagram = std::os::unix::net::UnixDatagram::bind(dir.path().join("d.sock")).unwrap();
+    let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
+    for fd in [
+        file.as_raw_fd(),
+        datagram.as_raw_fd(),
+        stream.as_raw_fd(),
+        999,
+    ] {
+        let error =
+            adopt_listener(env_value(&pid.to_string()), env_value("1"), pid, fd).unwrap_err();
+        assert!(
+            error.to_string().contains("listening Unix stream socket"),
+            "{error}"
+        );
+    }
+
+    // A listening socket is adopted, close-on-exec and non-blocking.
+    let listener = adopt_listener(
+        env_value(&pid.to_string()),
+        env_value("1"),
+        pid,
+        other.into_raw_fd(),
+    )
+    .unwrap()
+    .expect("adopted");
+    // SAFETY: plain flag read on a descriptor the listener owns.
+    assert_ne!(
+        unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
+        0
+    );
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
     );
 }
 

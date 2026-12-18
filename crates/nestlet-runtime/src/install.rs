@@ -81,7 +81,7 @@ pub(crate) fn default_socket() -> io::Result<PathBuf> {
         Some(dir) if dir.is_absolute() => Ok(dir.join("nestlet/host.sock")),
         _ => Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "cannot locate the host socket: set `socket` in the host configuration or XDG_RUNTIME_DIR",
+            "cannot locate the host socket: XDG_RUNTIME_DIR is not set; set it, or name the socket (`--host` or NESTLET_HOST for the CLI, `socket` in the host configuration for a host)",
         )),
     }
 }

@@ -1,6 +1,8 @@
 #[cfg(not(feature = "fault-injection"))]
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
+#[path = "host_grpc/activation.rs"]
+mod activation;
 #[path = "host_grpc/real_qemu.rs"]
 mod real_qemu;
 #[path = "conformance/registry.rs"]

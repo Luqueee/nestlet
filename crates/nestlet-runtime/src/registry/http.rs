@@ -211,6 +211,42 @@ pub(super) async fn get(
     Err(unavailable("too many redirects"))
 }
 
+/// GET `url` and hand every piece of the body to `sink`. The URL's own host is the only one
+/// trusted with plain HTTP (when the URL is `http`) and with its own roots; redirects follow
+/// the same rules as a registry's (HTTPS on public addresses). A status other than 200 fails.
+pub(crate) async fn download(
+    url: &str,
+    mut sink: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let uri: Uri = url.parse().map_err(|_| denied("the URL is not valid"))?;
+    let (https, host, port) = origin(&uri).ok_or_else(|| denied("the URL is not http(s)"))?;
+    let name = if uri.port().is_some() {
+        format!("{host}:{port}")
+    } else {
+        host
+    };
+    let registries = Registries::new(&[super::RegistryPolicy {
+        name: name.clone(),
+        endpoint: None,
+        insecure_http: !https,
+        ca_file: None,
+        username: None,
+        password_file: None,
+        token_hosts: Vec::new(),
+    }])?;
+    let home = registries
+        .find(&name)
+        .ok_or_else(|| denied("the URL host is not a valid name"))?;
+    let mut response = get(&registries, home, uri, None, None).await?;
+    if response.status().as_u16() != 200 {
+        return Err(unavailable(format!("HTTP status {}", response.status())));
+    }
+    while let Some(chunk) = next_chunk(response.body_mut()).await? {
+        sink(&chunk)?;
+    }
+    Ok(())
+}
+
 /// The next piece of a body, or `None` at its end.
 pub(super) async fn next_chunk(body: &mut Incoming) -> io::Result<Option<Bytes>> {
     loop {

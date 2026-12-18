@@ -17,7 +17,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 # target/release/nestlet-host (the host), target/release/nestlet (the CLI)
 ```
 
-`nestlet-host [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below.
+`nestlet-host [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet setup` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
 
 ### Host prerequisites
 
@@ -35,7 +35,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 Prerequisites this repository cannot provide (supply them yourself; the tests never download them):
 
 - **A sealed system disk.** `tests/fixtures/system-disk/build.sh` seals a Debian 13 `genericcloud` image with the guest agent; it needs a static x86-64 `nestlet-agent` and the image you download ([recipe](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md)). **There is no CLI or RPC to import the first disk into the store.** The fixture README calls `SystemDiskStore::import_base(id, role, file)` from "a scratch test"; `grep` finds no other caller outside tests. Until a supported import path exists, an operator needs a Rust scratch program or a copied test to publish a base disk.
-- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet setup` will install them, zero-config-host 3.x): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
+- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet setup` installs them, or `nestlet setup --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
 - **A bridge** (`br0`) with a DHCP service or a free static range. The host never creates a bridge, assigns addresses or touches an uplink (`tap.rs`). Exclude static addresses from the DHCP pool; local checks cannot prove LAN uniqueness (`design.md`).
 - **Registry access** (network, accounts, CA files) for pulls. A host with no `registries` setting pulls from Docker Hub anonymously; a `registries` list replaces that default and `[]` turns pulling off (see the tradeoff below the configuration table).
 - **BuildKit disk** for builds: a generation sealed with `build-builder.sh`, which pins BuildKit and runc binaries you provide.
@@ -219,14 +219,14 @@ Migration from a `host.json` of an earlier release (`assets`, `system`):
 
 | Old | New |
 | --- | --- |
-| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet setup` will do it) |
+| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet setup` does it) |
 | `assets.cache_dir`, `assets.mkfs_ext4` | top-level `cache_dir`, `mkfs_ext4` |
 | `system: { ... }` | the same keys at the top level: `store`, `firmware`, `bridges`, `default_bridge`, `nat`, `max_machines`, `max_volume_bytes`, `volume_quota_bytes`, `max_archive_bytes`, `registries`, `build`, `faults` |
 | `backend` | optional; default QEMU |
 
 The host fails on `assets` or `system` with the replacement named. A store at the old `system.store` is the machine store: set `store` to it and nothing moves. SDK callers delete their `host` option (TypeScript) or `Launch(HostConfig)` (Go: `Connect(ctx)`).
 
-Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`.
+Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`. To remove the user service: `systemctl --user disable --now nestlet.socket nestlet.service`, then delete `nestlet.socket` and `nestlet.service` from `$XDG_CONFIG_HOME/systemd/user/` and run `systemctl --user daemon-reload`.
 
 ### API compatibility
 
@@ -279,7 +279,7 @@ How the convergence resolved the points of task 1.3, checked against the code. P
 
 **One image source.** `CreateMachine` takes exactly one of a sealed disk (`disk_id`) and a catalog image (`image`), refused with `INVALID_ARGUMENT` before anything is created otherwise. The host `images` map and `configured_image_id` (field 13, now `reserved`) are gone: the catalog (filled by pull, `LoadImage` or build) is the only image source. A reference that is not in the catalog is pulled first under the registry policy (`host_grpc/machines.rs`, `ensure_image`); one already present is used as is. The imported image cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). The image's command is read from the catalog config by `StartMachineWorkload(image_default)`; the CLI reads it with `InspectImage` to choose a default command for `nestlet run`.
 
-**Migration.** A `host.json` with an `images` key fails to load: ``removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive``. A client that sent `configured_image_id` now sends `image: { reference }`; the reserved field is ignored on the wire and the request fails the one-source check. A layout that was served from a local directory is imported once with `loadImage` (tar the layout) and then started by its tag. `default_image` now names a catalog or registry reference.
+**Migration.** A `host.json` with an `images` key fails to load: ``removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive``. A client that sent `configured_image_id` now sends `image: { reference }`; the reserved field is ignored on the wire and the request fails the one-source check. A layout that was served from a local directory is imported once with `loadImage` (tar the layout) and then started by its tag. `default_image` and `default_shell` fail to load too: bare `nestlet run` is `alpine` and `/bin/sh`, and anything else is passed on the command line (`nestlet run -it debian /bin/bash`).
 
 **Network.**
 
