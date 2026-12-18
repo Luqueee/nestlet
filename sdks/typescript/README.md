@@ -39,7 +39,7 @@ npm publish                         # nestlet <version>, from this directory
 npm view nestlet@<version> version
 ```
 
-`@nestlet/client` (`alias-client/`) was the one-release alias of the rename: it re-exports each entry point (`.`, `./machines`, `./grpc`) of `nestlet` at the same version. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"), and is not published any more. `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
+`@nestlet/client` was the one-release alias of the rename. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"); its sources were removed from this repository.
 
 ## Start a machine
 
