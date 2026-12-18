@@ -27,7 +27,7 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	if err != nil {
 		return nil, err
 	}
-	if err := checkText("name", name, "", ""); err != nil {
+	if err := checkText("name", name); err != nil {
 		return nil, err
 	}
 	if options == nil {
@@ -66,7 +66,7 @@ func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snaps
 	if snapshot != nil {
 		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
-	if err := checkReference("name", "Snapshot", snapshotName, ""); err != nil {
+	if err := checkReference("name", "Snapshot", snapshotName); err != nil {
 		return nil, err
 	}
 	req := &wire.GetSnapshotRequest{
@@ -88,7 +88,7 @@ func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Sna
 	if snapshot != nil {
 		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
-	if err := checkReference("snapshot", "Snapshot", snapshotName, ""); err != nil {
+	if err := checkReference("snapshot", "Snapshot", snapshotName); err != nil {
 		return nil, err
 	}
 	req := &wire.DeleteSnapshotRequest{
@@ -110,7 +110,7 @@ func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *Res
 	if snapshot != nil {
 		snapshotName, snapshotID = snapshotTarget(snapshot)
 	}
-	if err := checkReference("snapshot", "Snapshot", snapshotName, ""); err != nil {
+	if err := checkReference("snapshot", "Snapshot", snapshotName); err != nil {
 		return nil, err
 	}
 	if options == nil {

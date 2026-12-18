@@ -10,7 +10,7 @@ import (
 // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 // the size is above the host's per-volume limit or the total quota.
 func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64) (*Volume, error) {
-	if err := checkText("name", name, "", ""); err != nil {
+	if err := checkText("name", name); err != nil {
 		return nil, err
 	}
 	req := &wire.CreateVolumeRequest{
@@ -35,7 +35,7 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	if volume != nil {
 		volumeName, volumeID = volumeTarget(volume)
 	}
-	if err := checkReference("name", "Volume", volumeName, ""); err != nil {
+	if err := checkReference("name", "Volume", volumeName); err != nil {
 		return nil, err
 	}
 	req := &wire.GetVolumeRequest{
@@ -60,7 +60,7 @@ func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, e
 	if volume != nil {
 		volumeName, volumeID = volumeTarget(volume)
 	}
-	if err := checkReference("volume", "Volume", volumeName, ""); err != nil {
+	if err := checkReference("volume", "Volume", volumeName); err != nil {
 		return nil, err
 	}
 	req := &wire.DeleteVolumeRequest{
