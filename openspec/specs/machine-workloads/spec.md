@@ -117,6 +117,10 @@ The host SHALL enforce ownership, lifetime, timeouts and cleanup for machines, w
 - **WHEN** a VM cannot be confirmed gone within the shutdown bound, or a second signal arrives
 - **THEN** the host kills its remaining processes, reports what it could not confirm and exits nonzero
 
+#### Scenario: Host killed
+- **WHEN** the host process ends without running its shutdown (SIGKILL, a crash, the kernel's OOM killer)
+- **THEN** the kernel ends the VMs it started, and the next host on the same cache and store ends any that remain and removes the dead host's instance directories, never signalling a process by pid alone
+
 ### Requirement: Machine discovery and retained results
 The host SHALL provide paginated machine discovery and machine status, including primary workload and cleanup outcomes, under its machine access policy. Terminal observations SHALL be bounded and SHALL NOT be represented as durable across host restarts. Listings and diagnostics SHALL NOT disclose environment values or workload output.
 
