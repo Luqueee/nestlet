@@ -109,6 +109,14 @@ The host SHALL enforce ownership, lifetime, timeouts and cleanup for machines, w
 - **WHEN** a process, forwarding resource or machine cannot be cleaned up
 - **THEN** the host reports or retains the failure and does not confirm successful cleanup
 
+#### Scenario: Host is told to stop
+- **WHEN** the host receives SIGTERM, SIGINT or SIGHUP while machines run or start
+- **THEN** it refuses new machine starts, reclaims every machine and its processes as for a release (a start in progress is cut short), and exits with status 0 only once no VM of it is left
+
+#### Scenario: Shutdown cannot confirm cleanup
+- **WHEN** a VM cannot be confirmed gone within the shutdown bound, or a second signal arrives
+- **THEN** the host kills its remaining processes, reports what it could not confirm and exits nonzero
+
 ### Requirement: Machine discovery and retained results
 The host SHALL provide paginated machine discovery and machine status, including primary workload and cleanup outcomes, under its machine access policy. Terminal observations SHALL be bounded and SHALL NOT be represented as durable across host restarts. Listings and diagnostics SHALL NOT disclose environment values or workload output.
 
