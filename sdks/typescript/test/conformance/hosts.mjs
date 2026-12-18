@@ -144,7 +144,13 @@ export async function startReal(limits = {}) {
     async stop() {
       if (child.pid && child.exitCode === null) {
         process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits
-        await Promise.race([once(child, 'exit'), sleep(10_000)]);
+        // A pending timer keeps Node alive after the scenario ends: cancel it once the host exits.
+        const grace = new AbortController();
+        await Promise.race([
+          once(child, 'exit'),
+          sleep(10_000, undefined, { signal: grace.signal }).catch(() => { }),
+        ]);
+        grace.abort();
       }
       if (child.pid) killGroup(child.pid);
       await rm(dir, { recursive: true, force: true });
