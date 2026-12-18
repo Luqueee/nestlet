@@ -108,7 +108,7 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
     assert_eq!(
         fs::read_to_string(units.join("nestlet.service")).unwrap(),
         format!(
-            "[Unit]\nDescription=Nestlet host\nRequires=nestlet.socket\nAfter=nestlet.socket\n\n[Service]\nExecStart=\"{}\"\n",
+            "[Unit]\nDescription=Nestlet host\nRequires=nestlet.socket\nAfter=nestlet.socket\n\n[Service]\nExecStart=\"{}\"\nKillMode=mixed\nTimeoutStopSec=60\n",
             host.display()
         )
     );

@@ -198,13 +198,17 @@ After=nestlet.socket
 
 [Service]
 ExecStart="/absolute/path/to/nestlet-host"
+KillMode=mixed
+TimeoutStopSec=60
 ```
 
 Given a socket by systemd the host serves on it: it adopts descriptor 3 when `LISTEN_PID` equals its process ID and `LISTEN_FDS` is `1`, requires a listening Unix stream socket (anything else, or a `LISTEN_FDS` other than 0 or 1, fails the start; a `LISTEN_PID` of another process is logged and ignored), sets it close-on-exec and clears the `LISTEN_*` variables so machines' processes never see them. `socket` in the configuration is ignored then, the directory and socket modes are systemd's (`DirectoryMode`, `SocketMode`), and the peer-UID check still closes every other user's connection. A foreground `nestlet-host` (debugging, systems without systemd) binds the configured or standard socket with the directory 0700 and socket 0600 checks; over an existing socket it fails with `already in use` naming systemd's `nestlet.socket` as one possible holder (it never probes with a connect, which would start the service). The service has no idle exit. Remove it with `systemctl --user disable --now nestlet.socket nestlet.service` and delete the two unit files.
 
 `--managed` (the SDKs' private host, `nestlet-host --managed --socket <path>`) uses the same defaults and the same optional configuration; the supervisor sets `socket` whatever the file says and keeps the lifetime-pipe protocol unchanged. A private host and a daemon of the same user share `$XDG_STATE_HOME/nestlet/` unless `store`/`cache_dir` say otherwise; the store already serializes concurrent hosts.
 
-The launcher owns the socket directory: stop the machines before stopping the host process and remove the private directory afterwards. A crash or forced stop of the host itself is not covered by lease expiry.
+**Stopping the host.** SIGTERM, SIGINT and SIGHUP make the host stop accepting connections and machine starts (a refused start fails with `UNAVAILABLE`), destroy every machine by the paths a destroy and an expiry take (a start in progress is cut short by ending its VM), and exit 0 once no VM of it is left; it logs what it does on stderr. After 40 s, or on a second signal, it kills the processes that remain and exits nonzero; a cleanup it cannot confirm is logged and also exits nonzero. The service unit has `KillMode=mixed` (systemd signals the host alone, and kills the rest of the cgroup only after `TimeoutStopSec`, 60 s). `--managed` still sweeps its process group as a backstop. A crash or SIGKILL of the host itself is not covered: lease expiry needs the host.
+
+The launcher owns the socket directory: remove the private directory after the host has exited.
 
 ### Native CLI smoke
 
