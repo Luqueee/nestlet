@@ -7,7 +7,7 @@
 - [x] 1.3 Add `crates/nestlet-codegen` (protoc plugin) emitting the TypeScript facade; verify with golden-file tests of the templates.
 - [x] 1.4 Switch `sdks/typescript` generated surface to the generator output and replace hand-written model, builders and mapping; verify that all current unit tests pass without edits and `nestlet-codegen --check` passes in CI.
 
-- [ ] 1.5 Claim `nestlet` on npm, publish the TypeScript SDK under it and keep `@nestlet/client` as a re-exporting alias for one release; verify `npm view nestlet` and that an install of the old name resolves to the same exports.
+- [x] 1.5 Claim `nestlet` on npm, publish the TypeScript SDK under it and keep `@nestlet/client` as a re-exporting alias for one release; verify `npm view nestlet` and that an install of the old name resolves to the same exports. Published `nestlet@0.2.0` and `@nestlet/client@0.2.0` on 2026-12-18; `npm view` shows both (alias `latest` = 0.2.0, depends on `nestlet@0.2.0`), and a clean install of `@nestlet/client@0.2.0` exposes the same objects as `nestlet` for `.` (11 exports) and `./machines` (10).
 
 ## 2. Error reasons
 
