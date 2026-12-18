@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist Variable", sans-serif;
+  --font-display: "Instrument Serif", Georgia, serif;
+  --color-basalt: #292d2b;
+  --color-fog: #f5f5f1;
+  --color-stone-light: #e1e2db;
+}
+
+body {
+  color: var(--color-basalt);
+  background: radial-gradient(
+    ellipse at 50% 34%,
+    #fcfcfa,
+    var(--color-fog) 64%,
+    var(--color-stone-light) 120%
+  );
+  letter-spacing: -0.02em;
+  background-size: 100% 100svh;
+  background-repeat: no-repeat;
+  background-color: var(--color-fog);
+}
+
+@utility page-width {
+  @apply mx-auto w-full max-w-[1600px] px-5 sm:px-[4.5%];
+}
+
+@utility section-title {
+  @apply font-display text-[clamp(2.8rem,5.5vw,5.5rem)] leading-[1.02] tracking-[-0.035em];
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid #36423c;
+  outline-offset: 4px;
+}

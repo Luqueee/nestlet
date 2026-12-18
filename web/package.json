@@ -1,0 +1,40 @@
+{
+  "name": "nestlet-landing",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "react-router dev",
+    "build": "react-router build",
+    "preview": "vite preview --outDir build/client",
+    "typecheck": "react-router typegen && tsc --noEmit",
+    "lint": "oxlint --react-plugin --deny-warnings app *.ts",
+    "format": "oxfmt --write app *.ts package.json tsconfig.json README.md",
+    "format:check": "oxfmt --check app *.ts package.json tsconfig.json README.md"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource/instrument-serif": "5.3.1",
+    "gsap": "3.15.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-router": "8.5.4",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@react-router/dev": "8.5.4",
+    "@react-router/node": "8.5.4",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/three": "0.187.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.4"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  }
+}
