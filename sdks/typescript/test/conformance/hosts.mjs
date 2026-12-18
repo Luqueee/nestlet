@@ -80,6 +80,24 @@ function killGroup(pid) {
   }
 }
 
+/**
+ * Asks a host to stop its machines and exit, waits up to 10 s, then kills what is left.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+async function stopHost(child) {
+  if (child.pid && child.exitCode === null) {
+    process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits
+    // A pending timer keeps Node alive after the scenario ends: cancel it once the host exits.
+    const grace = new AbortController();
+    await Promise.race([
+      once(child, 'exit'),
+      sleep(10_000, undefined, { signal: grace.signal }).catch(() => {}),
+    ]);
+    grace.abort();
+  }
+  if (child.pid) killGroup(child.pid);
+}
+
 /** @param {import('node:child_process').ChildProcess} child @param {string} socket */
 async function listening(child, socket) {
   for (let waited = 0; waited < 20_000; waited += 50) {
@@ -142,17 +160,7 @@ export async function startReal(limits = {}) {
       fault_host: faultHostBinary(),
     },
     async stop() {
-      if (child.pid && child.exitCode === null) {
-        process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits
-        // A pending timer keeps Node alive after the scenario ends: cancel it once the host exits.
-        const grace = new AbortController();
-        await Promise.race([
-          once(child, 'exit'),
-          sleep(10_000, undefined, { signal: grace.signal }).catch(() => { }),
-        ]);
-        grace.abort();
-      }
-      if (child.pid) killGroup(child.pid);
+      await stopHost(child);
       await rm(dir, { recursive: true, force: true });
     },
   };
