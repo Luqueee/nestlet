@@ -189,11 +189,19 @@ pub(super) fn launch(
     } else {
         (None, Stdio::null())
     };
-    let child = command
+    command
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(Stdio::from(OwnedFd::from(writer)))
-        .spawn()?;
+        .stderr(Stdio::from(OwnedFd::from(writer)));
+    let mut child = crate::spawner::spawn(command)?;
+    // The record is how a later host finds this machine if the kernel did not kill it with us.
+    if let Some(dir) = socket.parent()
+        && let Err(error) = crate::orphans::record(&child, dir)
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
     Ok(QemuMachine {
         child,
         stderr,

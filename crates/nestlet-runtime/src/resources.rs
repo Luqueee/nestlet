@@ -374,7 +374,15 @@ impl Resources {
             pins: Vec::new(),
             cleaned: false,
         };
-        match populate(&mut resources) {
+        let claimed =
+            nestlet_vmm::orphans::claim(&resources.directory.path).map_err(|source| ImageError {
+                stage: "record instance owner",
+                path: resources.directory.path.clone(),
+                source,
+                child: None,
+                cleanup: None,
+            });
+        match claimed.and_then(|()| populate(&mut resources)) {
             Ok(()) => Ok(resources),
             Err(ImageError {
                 stage,

@@ -331,6 +331,8 @@ impl Config {
     fn host(&self) -> io::Result<Host> {
         let cache_dir = self.cache_path()?;
         create_private_dir(&cache_dir)?;
+        // Image preparation runs under `.run`; a host that died leaves its VM there.
+        nestlet_vmm::orphans::reap_dead_hosts(&cache_dir.join(".run"))?;
         let assets = host_assets(
             install::guest_assets()?,
             cache_dir,
