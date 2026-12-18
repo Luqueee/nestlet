@@ -18,7 +18,7 @@ use tokio::{
 };
 
 use super::wire;
-use super::{POLL, WAIT, channel, launch_with, rpc};
+use super::{POLL, WAIT, channel, launch_with, load_fixtures, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
 
@@ -340,11 +340,12 @@ async fn real_qemu_native_cli() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    // The CLI runs on the machines API, over the configured `fixture` image.
+    // The CLI runs on the machines API, over the `fixture` image loaded into the catalog.
     let host = launch_with(root.path(), Some(&agent), Some(&shell), false);
     fs::write(&host.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
     let observer = timeout(WAIT, channel(socket)).await.unwrap();
+    load_fixtures(&observer, root.path()).await;
     let config = root.path().join("host.json");
     two_terminals(&config).await;
     let restricted = capture(
@@ -505,9 +506,10 @@ async fn real_qemu_guest_statistics() {
         .unwrap();
     let host = launch_with(root.path(), Some(&agent), Some(&shell), true);
     fs::write(&host.gate, b"").unwrap();
-    timeout(WAIT, channel(root.path().join("host.sock")))
+    let observer = timeout(WAIT, channel(root.path().join("host.sock")))
         .await
         .unwrap();
+    load_fixtures(&observer, root.path()).await;
     let config = root.path().join("host.json");
     let probe = "test \"$$\" -eq 2 || { echo \"unexpected namespace PID: $$\" >&2; exit 1; }; \
                  test -r /proc/stat && test -r /proc/meminfo || { echo 'missing proc metrics' >&2; exit 1; }; \

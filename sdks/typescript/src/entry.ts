@@ -151,7 +151,7 @@ function configured(plan: MachineBuilder, options: StartOptions): MachineBuilder
 
 /** Machines on the local managed host, or the host named by `NESTLET_SOCKET`. */
 export const Machine = {
-  /** Starts a machine, including a configured image or lease ownership. */
+  /** Starts a machine from a system disk or a catalog image, with optional lease ownership. */
   create: async (options: CreateMachineOptions): Promise<Machine> =>
     machines().createMachine(options),
   /** Renews a lease created by this client or another client of the same host. */

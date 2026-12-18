@@ -1145,8 +1145,6 @@ struct Inner {
     scratch: PathBuf,
     scratch_owner: crate::system_disks::HostScratch,
     registries: Registries,
-    /// The OCI layouts the host configuration names by ID; never modified.
-    configured: BTreeMap<String, PathBuf>,
     /// Present when the host can build images.
     build: Option<BuildSettings>,
     /// Builds share one cache and each takes the whole build VM, so they take turns.
@@ -1361,14 +1359,6 @@ impl Service {
         self
     }
 
-    /// Let `CreateMachine` boot the layouts the host configuration names by ID.
-    pub(super) fn with_configured_images(mut self, images: BTreeMap<String, PathBuf>) -> Self {
-        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
-            inner.configured = images;
-        }
-        self
-    }
-
     /// Serve `BuildImage` with `settings`.
     pub(super) fn with_build(mut self, settings: BuildSettings) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1422,7 +1412,6 @@ impl Service {
                 scratch,
                 scratch_owner: owner,
                 registries: Registries::new(&[])?,
-                configured: BTreeMap::new(),
                 build: None,
                 build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
@@ -2126,20 +2115,14 @@ impl Inner {
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
             return Err(reason::invalid_argument("invalid machine name"));
         }
-        let configured = !request.configured_image_id.is_empty();
-        let sources = usize::from(!request.disk_id.is_empty())
-            + usize::from(request.image.is_some())
-            + usize::from(configured);
-        if sources != 1 {
-            return Err(reason::invalid_argument(if configured {
-                "exactly one of disk_id, image and configured_image_id is required"
-            } else {
-                "exactly one of disk_id and image is required"
-            }));
+        if request.disk_id.is_empty() == request.image.is_none() {
+            return Err(reason::invalid_argument(
+                "exactly one of disk_id and image (a catalog reference) is required",
+            ));
         }
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
-        let imaged = request.image.is_some() || configured;
+        let imaged = request.image.is_some();
         if imaged && (request.network.is_some() || !request.mounts.is_empty()) {
             return Err(reason::status(
                 Code::FailedPrecondition,
@@ -2152,11 +2135,6 @@ impl Inner {
         let image = match &request.image {
             Some(image) => Some(self.image_reference(Some(image.clone()))?),
             None => None,
-        };
-        let layout = if configured {
-            Some(self.configured_layout(&request.configured_image_id)?)
-        } else {
-            None
         };
         // Absent selects the documented default; an explicit zero reaches validate and is rejected.
         let resources = MachineResources {
@@ -2208,22 +2186,14 @@ impl Inner {
             return replayed(&original);
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
-        let pin = match (image, layout) {
-            (Some(reference), _) => {
+        let pin = match image {
+            Some(reference) => {
                 // A missing image is pulled here, after every check the request can fail and a
                 // replay can return; this thread is a blocking one, so it may wait on the pull.
                 tokio::runtime::Handle::current().block_on(self.ensure_image(&reference))?;
                 Some(self.images.pin(&reference).map_err(status_of)?)
             }
-            // A private bounded copy enters the catalog; the operator's layout is never given to it.
-            (None, Some(layout)) => {
-                let info = self
-                    .images
-                    .import_configured(&layout)
-                    .map_err(workload::import_status)?;
-                Some(self.images.pin(&info.digest).map_err(status_of)?)
-            }
-            (None, None) => None,
+            None => None,
         };
         let slot = Slot::new(
             request.name.clone(),

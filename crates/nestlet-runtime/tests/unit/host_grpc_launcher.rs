@@ -11,7 +11,6 @@ fn backend_configuration_is_explicit_and_strict() {
             "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
         },
         "backend": { "kind": "qemu", "qemu": "/bin/true", "qemu_img": "/bin/true" },
-        "images": { "image": "/image" },
         "lease_ms": 3000
     });
     let load = |value: &serde_json::Value| {
@@ -51,16 +50,13 @@ fn backend_configuration_is_explicit_and_strict() {
 fn lease_and_capacity_default_and_stay_range_checked() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
-    let image = dir.path().join("image");
-    fs::create_dir(&image).unwrap();
     let base = serde_json::json!({
         "socket": "/tmp/host.sock",
         "assets": {
             "kernel": "/kernel", "initramfs": "/initramfs",
             "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
         },
-        "backend": { "kind": "qemu" },
-        "images": { "image": image }
+        "backend": { "kind": "qemu" }
     });
     let load = |value: &serde_json::Value| {
         fs::write(&path, serde_json::to_vec(value).unwrap()).unwrap();
@@ -82,11 +78,14 @@ fn lease_and_capacity_default_and_stay_range_checked() {
             "{field} {error}"
         );
     }
-    let mut empty = base.clone();
-    empty.as_object_mut().unwrap().remove("images");
-    let error = load(&empty).unwrap().validate_host().unwrap_err();
+    // The removed `images` map fails loudly and names where images come from now.
+    let mut removed = base.clone();
+    removed["images"] = serde_json::json!({ "image": "/image" });
+    let error = load(&removed).err().expect("a removed field must fail");
+    let text = error.to_string();
     assert!(
-        error.to_string().contains("catalog requires image IDs"),
+        text.contains("removed field `images`: use the image catalog")
+            && text.contains("nestlet run <ref>"),
         "{error}"
     );
 }
@@ -102,7 +101,6 @@ fn the_system_section_is_optional_strict_and_qemu_only() {
             "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
         },
         "backend": { "kind": "qemu" },
-        "images": { "image": "/image" },
         "lease_ms": 3000,
         "system": {
             "store": "/store",
@@ -154,8 +152,7 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
                 "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
             },
             "backend": backend,
-            "images": { "image": "/image" },
-            "lease_ms": 3000
+                "lease_ms": 3000
         });
         fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         Config::load(&path)
@@ -298,7 +295,7 @@ async fn a_peer_of_another_user_is_closed_before_a_request() {
     );
 }
 
-fn system_config_with_faults(dir: &Path, faults: serde_json::Value) -> serde_json::Value {
+fn system_config_with_faults(faults: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "socket": "/tmp/host.sock",
         "assets": {
@@ -306,7 +303,6 @@ fn system_config_with_faults(dir: &Path, faults: serde_json::Value) -> serde_jso
             "boot_image": "/boot", "blank_disk": "/blank", "cache_dir": "/cache"
         },
         "backend": { "kind": "qemu" },
-        "images": { "image": dir },
         "system": {
             "store": "/store",
             "firmware": { "code": "/code", "vars_template": "/vars" },
@@ -327,10 +323,7 @@ fn a_host_without_the_feature_refuses_a_faults_section_before_it_serves() {
     let dir = tempfile::tempdir().unwrap();
     let config = load_value(
         dir.path(),
-        &system_config_with_faults(
-            dir.path(),
-            serde_json::json!({"qemu_terminate": {"mode": "ignore"}}),
-        ),
+        &system_config_with_faults(serde_json::json!({"qemu_terminate": {"mode": "ignore"}})),
     )
     .unwrap();
     let error = config.validate_host().unwrap_err();
@@ -341,7 +334,7 @@ fn a_host_without_the_feature_refuses_a_faults_section_before_it_serves() {
     // `faults: null` is no section.
     let none = load_value(
         dir.path(),
-        &system_config_with_faults(dir.path(), serde_json::Value::Null),
+        &system_config_with_faults(serde_json::Value::Null),
     )
     .unwrap();
     none.validate_host().unwrap();
@@ -351,7 +344,7 @@ fn a_host_without_the_feature_refuses_a_faults_section_before_it_serves() {
 #[test]
 fn a_fault_host_refuses_an_invalid_section_at_load_or_validation() {
     let dir = tempfile::tempdir().unwrap();
-    let load = |faults| load_value(dir.path(), &system_config_with_faults(dir.path(), faults));
+    let load = |faults| load_value(dir.path(), &system_config_with_faults(faults));
     assert!(load(serde_json::json!({"cleanup": {"step": "boot", "mode": "fail"}})).is_err());
     let delayless =
         load(serde_json::json!({"cleanup": {"step": "processes", "mode": "delay"}})).unwrap();

@@ -70,7 +70,6 @@ export async function writeConfig(
       backend.kind === 'vz'
         ? { kind: backend.kind, helper: backend.helper }
         : { kind: backend.kind, qemu: backend.qemu, qemu_img: backend.qemuImg },
-    images: host.images,
     system: host.system && systemSection(host.system),
     lease_ms: host.leaseMs,
   });

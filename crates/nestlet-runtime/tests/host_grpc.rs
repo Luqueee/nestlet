@@ -21,7 +21,6 @@ fn a_default_host_refuses_faults_without_serving() {
         &config,
         serde_json::to_vec(&serde_json::json!({
             "socket": socket,
-            "images": { "fixture": dir.path() },
             "backend": { "kind": "qemu" },
             "assets": {
                 "kernel": "/kernel", "initramfs": "/initramfs", "boot_image": "/boot",

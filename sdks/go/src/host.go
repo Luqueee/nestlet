@@ -35,9 +35,6 @@ type HostConfig struct {
 	Executable string `json:"-"`
 	Assets     HostAssets
 	Backend    HostBackend
-	// Images maps the id of each image layout the host may serve to its directory; the host
-	// refuses a configuration that names none.
-	Images map[string]string
 	// System is the section that makes the host serve machines; without it it serves none.
 	System map[string]any
 	// LeaseMs is sent only when non-zero; the host then defaults it to 3000 ms.
@@ -75,9 +72,6 @@ func Launch(ctx context.Context, cfg HostConfig) (*Client, error) {
 
 func startHost(ctx context.Context, cfg HostConfig, dir, socket string) (*process, error) {
 	body := map[string]any{"socket": socket, "assets": cfg.Assets, "backend": cfg.Backend}
-	if len(cfg.Images) > 0 {
-		body["images"] = cfg.Images
-	}
 	if cfg.System != nil {
 		body["system"] = cfg.System
 	}

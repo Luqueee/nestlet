@@ -6,7 +6,6 @@ export interface CreateMachineOptions {
   readonly name?: string;
   readonly diskId?: string;
   readonly image?: { readonly hostId?: string; readonly reference: string };
-  readonly configuredImageId?: string;
   readonly cpus?: number;
   readonly memoryMib?: number;
   readonly network?: NetworkInput;

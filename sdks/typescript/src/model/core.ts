@@ -46,7 +46,6 @@ export type NestletClientOptions =
         readonly executable: string;
         readonly assets: HostAssets;
         readonly backend: HostBackend;
-        readonly images: Readonly<Record<string, string>>;
         /** Machine lease grace in milliseconds; the host's own default when absent. */
         readonly leaseMs?: number;
         /** Enables the machine API. Requires the `qemu` backend. */

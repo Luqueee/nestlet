@@ -73,7 +73,6 @@ pub fn check_default_refuses(host: &Path, lab: &[(String, String)]) -> Result<()
                 "cache_dir": var("NESTLET_CACHE_DIR")?,
             },
             "backend": {"kind": "qemu"},
-            "images": {"image": var("NESTLET_IMAGE_DIR")?},
             "system": {
                 "store": var("NESTLET_SYSTEM_DISK_STORE")?,
                 "firmware": {"code": var("NESTLET_OVMF_CODE")?, "vars_template": var("NESTLET_OVMF_VARS")?},

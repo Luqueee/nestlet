@@ -39,7 +39,7 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. Use the [local host configuration](docs/runtime/README.md#host-grpc-wire-contract) with a matching foreground-capable guest agent. Add `"default_image": "alpine"` (an image ID in your local catalog) and `"default_shell": ["/bin/sh"]` for bare `run`. Neither command downloads an image.
+Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. Use the [local host configuration](docs/runtime/README.md#host-grpc-wire-contract) with a matching foreground-capable guest agent. Add `"default_image": "alpine"` (an image reference) and `"default_shell": ["/bin/sh"]` for bare `run`. There is no image map in the host file: `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it first (`alpine` is `docker.io/library/alpine:latest`; Docker Hub is the default registry, set `registries` in the host file to change or disable that).
 
 In one terminal, start the shared host with `nestlet-host /absolute/path/to/host.json`. In another, with both binaries on `PATH`:
 
@@ -48,7 +48,7 @@ export NESTLET_CONFIG=/absolute/path/to/host.json
 nestlet run                  # enter a new microVM with the configured shell
 nestlet run --network        # enable outbound networking and DNS for this run
 nestlet run -it alpine /bin/sh
-nestlet run alpine           # run the local image's OCI ENTRYPOINT + CMD
+nestlet run alpine           # pull alpine if missing, run its OCI ENTRYPOINT + CMD
 nestlet ps                   # active microVMs on this host
 nestlet list                 # same inventory
 ```
@@ -96,7 +96,7 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 | Run machines from system disks with the Go or TypeScript SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback |
 | Handle output, timeouts and termination | [Processes and logs](docs/runtime/README.md#boot-guest-processes-and-logs) |
 
-Nestlet does not pull images from registries, evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.
+Nestlet does not evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.
 
 ## Contributing
 

@@ -1,5 +1,4 @@
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{self, Read},
     os::unix::fs::{MetadataExt, PermissionsExt},
@@ -30,8 +29,8 @@ pub(crate) struct Config {
     pub(crate) socket: PathBuf,
     assets: Assets,
     backend: Backend,
-    #[serde(default)]
-    pub(crate) images: BTreeMap<String, PathBuf>,
+    /// Removed; kept only to fail with the replacement instead of "unknown field".
+    images: Option<serde::de::IgnoredAny>,
     #[serde(default = "default_lease_ms")]
     lease_ms: u32,
     pub(crate) default_image: Option<String>,
@@ -324,6 +323,11 @@ impl Config {
                 format!("invalid host JSON configuration: {error}"),
             )
         })?;
+        if config.images.is_some() {
+            return Err(invalid(
+                "invalid host JSON configuration: removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive",
+            ));
+        }
         config.backend.validate()?;
         if let Some(system) = &config.system {
             if !matches!(config.backend, Backend::Qemu { .. }) {
@@ -343,15 +347,6 @@ impl Config {
                 .as_ref()
                 .and_then(|system| system.faults.as_ref()),
         )?;
-        if self.images.is_empty()
-            || self.images.iter().any(|(id, path)| {
-                id.is_empty() || id.len() > 128 || !path.is_absolute() || !path.is_dir()
-            })
-        {
-            return Err(invalid(
-                "catalog requires image IDs and absolute local directories",
-            ));
-        }
         Ok(())
     }
 }
@@ -464,8 +459,7 @@ pub async fn serve_host(config_file: &Path) -> Result<(), Box<dyn std::error::Er
     let machines = match config.system {
         Some(system) => system
             .into_service(&config.backend, host.clone(), ttl)?
-            .with_foreground_guest_statistics(config.foreground_guest_statistics)
-            .with_configured_images(config.images),
+            .with_foreground_guest_statistics(config.foreground_guest_statistics),
         None => machines::Service::unconfigured(),
     };
     /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.

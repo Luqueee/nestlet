@@ -73,7 +73,45 @@ impl Drop for Launcher {
     }
 }
 
-/// Serves the machines API, with the configured `fixture` image.
+/// Loads the fixture images into the host's catalog as `fixture` and `fixture-user` (the same
+/// image with a non-default user): `launch_configured` built their layouts under `root`.
+async fn load_fixtures(channel: &Channel, root: &Path) {
+    for (layout, tag) in [("oci", "fixture"), ("oci-user", "fixture-user")] {
+        let archive = root.join(format!("{layout}.tar"));
+        run(Command::new("tar")
+            .arg("-C")
+            .arg(root.join(layout).join("layout"))
+            .arg("-cf")
+            .arg(&archive)
+            .arg("."));
+        let bytes = fs::read(&archive).unwrap();
+        let header = wire::load_image_request::Part::Header(wire::LoadHeader { tag: tag.into() });
+        let parts = std::iter::once(header)
+            .chain(
+                bytes
+                    .chunks(1 << 20)
+                    .map(|chunk| wire::load_image_request::Part::Data(chunk.to_vec())),
+            )
+            .map(|part| wire::LoadImageRequest { part: Some(part) })
+            .collect::<Vec<_>>();
+        let mut client = Grpc::new(channel.clone());
+        client.ready().await.unwrap();
+        let mut request = Request::new(tokio_stream::iter(parts));
+        request.set_timeout(WAIT);
+        client
+            .client_streaming::<_, wire::LoadImageRequest, wire::Image, _>(
+                request,
+                tonic::codegen::http::uri::PathAndQuery::from_static(
+                    "/nestlet.machines.v1.MachinesService/LoadImage",
+                ),
+                ProstCodec::default(),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("loading {tag}: {error}"));
+    }
+}
+
+/// Serves the machines API; the tests load the `fixture` image with [`load_fixtures`].
 fn launch_with(
     root: &Path,
     agent: Option<&Path>,
@@ -115,7 +153,7 @@ fn launch_configured(
         image.env("NESTLET_CLI_SMOKE_SHELL", shell);
     }
     run(&mut image);
-    // The same image with a non-default user, to compare what the configured identity applies.
+    // The same image with a non-default user, to compare what the image's identity applies.
     let mut user = Command::new("bash");
     user.arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/oci/build.sh"))
         .arg(root.join("oci-user"))
@@ -168,7 +206,7 @@ exec mkfs.ext4 "$@"
     fs::set_permissions(&mkfs, fs::Permissions::from_mode(0o700)).unwrap();
     let config = root.join("host.json");
     let mut settings = json!({
-        "socket": root.join("host.sock"), "images": { "fixture": root.join("oci/layout") },
+        "socket": root.join("host.sock"),
         "lease_ms": 3000,
         "foreground_guest_statistics": guest_statistics,
         "backend": { "kind": "qemu", "qemu": qemu, "qemu_img": qemu_img },
@@ -196,7 +234,6 @@ exec mkfs.ext4 "$@"
             .expect("a machines host")
             .extend(system.as_object().expect("system keys").clone());
     }
-    settings["images"]["fixture-user"] = json!(root.join("oci-user/layout"));
     if shell.is_some() {
         settings["default_image"] = json!("fixture");
         settings["default_shell"] = json!(["/bin/sh"]);

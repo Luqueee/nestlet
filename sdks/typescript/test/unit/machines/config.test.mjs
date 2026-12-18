@@ -16,7 +16,6 @@ const baseHost = {
     cacheDir: '/cache',
   },
   backend: { kind: 'qemu', qemu: '/qemu', qemuImg: '/qemu-img' },
-  images: { image: '/image' },
 };
 
 await test('writes the system section in host config form', async () => {
@@ -149,7 +148,7 @@ await test('rejects malformed registry policies', async () => {
       await chmod(path, 0o755);
       return path;
     };
-    const dirs = ['store', 'image', 'cache'].map((name) => join(directory, name));
+    const dirs = ['store', 'cache'].map((name) => join(directory, name));
     await Promise.all(dirs.map((path) => mkdir(path)));
     const system = {
       store: dirs[0],
@@ -162,10 +161,9 @@ await test('rejects malformed registry policies', async () => {
         initramfs: await file('initramfs'),
         bootImage: await file('boot'),
         blankDisk: await file('blank'),
-        cacheDir: dirs[2],
+        cacheDir: dirs[1],
       },
       backend: { kind: 'qemu' },
-      images: { image: dirs[1] },
     };
     const linux = { platform: 'linux', arch: 'x64', kvm: '/dev/null' };
     await validate({ ...host, system: { ...system, registries: [{ name: 'a' }] } }, linux);
@@ -201,9 +199,8 @@ await test('rejects a system section with the vz backend or malformed fields', a
       return path;
     };
     const store = join(directory, 'store');
-    const image = join(directory, 'image');
     const cacheDir = join(directory, 'cache');
-    await Promise.all([mkdir(store), mkdir(image), mkdir(cacheDir)]);
+    await Promise.all([mkdir(store), mkdir(cacheDir)]);
     const system = {
       store,
       firmware: { code: await file('code.fd'), varsTemplate: await file('vars.fd') },
@@ -218,7 +215,6 @@ await test('rejects a system section with the vz backend or malformed fields', a
         cacheDir,
       },
       backend: { kind: 'qemu' },
-      images: { image },
     };
     const linux = { platform: 'linux', arch: 'x64', kvm: '/dev/null' };
     const mac = { platform: 'darwin', arch: 'arm64', kvm: '/nonexistent' };

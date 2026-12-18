@@ -474,19 +474,6 @@ impl ImageCatalog {
         result
     }
 
-    /// Import a configured OCI layout without touching it: a bounded private copy is staged
-    /// and published untagged. Only the staging copy is ever removed.
-    pub(crate) fn import_configured(&self, layout: &Path) -> io::Result<ImageInfo> {
-        let staging = self.staging_layout()?;
-        if let Err(error) =
-            nestlet_images::stage(layout, &staging, nestlet_images::InputLimits::default())
-        {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(verification(error));
-        }
-        self.import_layout(&staging, None)
-    }
-
     fn publish(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
         let arch = GuestArch::native();
         let described =

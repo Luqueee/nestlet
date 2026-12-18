@@ -23,7 +23,6 @@ const lab = {
   bootImage: env('NESTLET_BOOT_IMAGE'),
   blankDisk: env('NESTLET_BLANK_DISK'),
   cacheDir: env('NESTLET_CACHE_DIR'),
-  imageDir: env('NESTLET_IMAGE_DIR'),
   systemDiskStore: env('NESTLET_SYSTEM_DISK_STORE'),
   systemDiskId: env('NESTLET_SYSTEM_DISK_ID'),
   ovmfCode: env('NESTLET_OVMF_CODE'),

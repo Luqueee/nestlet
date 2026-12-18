@@ -39,7 +39,6 @@ const config = {
     cache_dir: env('NESTLET_CACHE_DIR'),
   },
   backend: { kind: 'qemu' },
-  images: { image: env('NESTLET_IMAGE_DIR') },
   system: {
     store: env('NESTLET_SYSTEM_DISK_STORE'),
     firmware: { code: env('NESTLET_OVMF_CODE'), vars_template: env('NESTLET_OVMF_VARS') },
@@ -113,7 +112,7 @@ const qemus = () => {
 
 const machines = [];
 // The host reclaims a machine whose owner stops renewing it.
-const renewer = setInterval(() => machines.forEach((m) => call('Renew', { machine_id: m.machine_id }).catch(() => {})), 5000);
+const renewer = setInterval(() => machines.forEach((m) => call('Renew', { machine_id: m.machine_id }).catch(() => { })), 5000);
 const dhcpPlan = { bridge, dhcp: {} };
 const staticPlan = (address, gateway = '192.168.77.1', dns = ['192.168.77.1']) => ({ bridge, static_ipv4: { address, gateway, dns } });
 const sameSet = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
@@ -181,7 +180,7 @@ try {
   console.log(`  that is ${took - bootMs} ms over a plain boot, for an 8000 ms bound plus teardown`);
   check('timeout: DEADLINE_EXCEEDED "network not configured: no lease" within the bound',
     timeout?.code === grpc.status.DEADLINE_EXCEEDED && timeout.details === 'network not configured: no lease'
-      && took - bootMs < 8000 + 6000,
+    && took - bootMs < 8000 + 6000,
     timeout?.details);
   await sleep(2000);
   check('timeout: no TAP and no QEMU left from the failed start', taps() === tapsBefore && qemus() === qemusBefore,

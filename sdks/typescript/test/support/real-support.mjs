@@ -6,7 +6,7 @@ import { createNestletClient } from '../../dist/index.js';
  * The environment of the real tests, read once by the `lab` value of tinfra.config.ts.
  * @typedef {{
  *   hostBin: string, kernel: string, initramfs: string, bootImage: string, blankDisk: string,
- *   cacheDir: string, imageDir: string, systemDiskStore: string, systemDiskId: string,
+ *   cacheDir: string, systemDiskStore: string, systemDiskId: string,
  *   ovmfCode: string, ovmfVars: string,
  * }} Lab
  */
@@ -52,7 +52,6 @@ export function realClient(lab, maxMachines, extra = {}) {
         cacheDir: lab.cacheDir,
       },
       backend: { kind: 'qemu' },
-      images: { image: lab.imageDir },
       system: {
         store: lab.systemDiskStore,
         firmware: { code: lab.ovmfCode, varsTemplate: lab.ovmfVars },
@@ -81,7 +80,6 @@ export function hostConfig(lab, socket, maxMachines, system = {}) {
       cache_dir: lab.cacheDir,
     },
     backend: { kind: 'qemu' },
-    images: { image: lab.imageDir },
     system: {
       store: lab.systemDiskStore,
       firmware: { code: lab.ovmfCode, vars_template: lab.ovmfVars },

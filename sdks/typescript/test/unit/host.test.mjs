@@ -24,7 +24,6 @@ await test('writes the explicit backend and rejects missing or unknown kinds', a
       mkfsExt4: '/mkfs',
     },
     backend: { kind: 'qemu', qemu: '/qemu', qemuImg: '/qemu-img' },
-    images: { image: '/image' },
   };
   try {
     const { config } = await writeConfig(host, directory);
@@ -65,9 +64,7 @@ async function hostWith(backend) {
     return path;
   };
   const cacheDir = join(directory, 'cache');
-  const image = join(directory, 'image');
   await mkdir(cacheDir);
-  await mkdir(image);
   return {
     directory,
     host: {
@@ -80,7 +77,6 @@ async function hostWith(backend) {
         cacheDir,
       },
       backend,
-      images: { image },
     },
     file,
   };
