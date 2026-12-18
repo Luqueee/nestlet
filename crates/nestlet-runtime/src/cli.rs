@@ -8,14 +8,10 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
-use nestlet_images::{GuestArch, image_metadata};
 use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
-use crate::{
-    host::default_argv,
-    host_grpc::{Config, machines::wire},
-};
+use crate::host_grpc::{Config, machines::wire};
 
 mod args;
 mod client;
@@ -27,6 +23,10 @@ const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [
 
 fn error(message: &'static str) -> io::Error {
     io::Error::other(message)
+}
+
+fn valid_argv(argv: &[String]) -> bool {
+    argv.first().is_some_and(|s| !s.is_empty()) && argv.iter().all(|s| !s.contains('\0'))
 }
 
 fn config_path() -> io::Result<PathBuf> {
@@ -203,20 +203,10 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 }
             };
             if image.is_empty() || image.len() > 128 {
-                return Err(error("invalid image ID").into());
+                return Err(error("invalid image reference").into());
             }
-            let layout = config
-                .images
-                .get(&image)
-                .filter(|path| path.is_absolute())
-                .ok_or_else(|| error("image is not in the local catalog"))?;
-            if argv.is_empty() {
-                let metadata = image_metadata(layout, GuestArch::native())
-                    .map_err(|_| error("cannot read valid local image metadata"))?;
-                argv = default_argv(&metadata.config)
-                    .ok_or_else(|| error("image has no executable default command"))?;
-            }
-            if argv.first().is_none_or(|s| s.is_empty()) || argv.iter().any(|s| s.contains('\0')) {
+            // An empty command is resolved by the run from the image's defaults, once pulled.
+            if !argv.is_empty() && !valid_argv(&argv) {
                 return Err(error("command must have a valid executable and arguments").into());
             }
             let request_id = random_uuid().map_err(|_| error("cannot generate machine ID"))?;
@@ -225,7 +215,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 client,
                 foreground::Start {
                     request_id,
-                    image_id: image,
+                    image,
                     argv,
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,

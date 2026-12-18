@@ -26,16 +26,13 @@ func TestStartHostSendsOnlyTheLeaseAndCapacityValuesItWasGiven(t *testing.T) {
 		}
 		return body
 	}
-	body := read(HostConfig{Images: map[string]string{"image": "/image"}})
+	body := read(HostConfig{})
 	if _, ok := body["lease_ms"]; ok {
 		t.Fatal("lease_ms was sent although it was zero")
 	}
 	body = read(HostConfig{LeaseMs: 5000})
 	if body["lease_ms"] != 5000.0 {
 		t.Fatalf("explicit values lost: %v", body)
-	}
-	if _, ok := body["images"]; ok {
-		t.Fatal("an empty catalog was sent")
 	}
 }
 

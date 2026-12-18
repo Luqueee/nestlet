@@ -5,7 +5,7 @@
 /** @typedef {(args: Args, handle?: any) => Promise<unknown> | unknown} Operation */
 
 /** @param {NestletClient} client @param {Args} args */
-export function created(client, { name, system, image, cpus, memoryMiB, lease, configuredImage }) {
+export function created(client, { name, system, image, cpus, memoryMiB, lease }) {
   const diskId = typeof system === 'string' ? system : system?.id;
   const reference =
     typeof image === 'string'
@@ -18,7 +18,6 @@ export function created(client, { name, system, image, cpus, memoryMiB, lease, c
     cpus,
     memoryMib: memoryMiB,
     lease,
-    configuredImageId: configuredImage,
   };
   return client.machines.createMachine(
     Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)),

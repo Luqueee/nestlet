@@ -42,7 +42,7 @@ Prerequisites this repository cannot provide (supply them yourself; the tests ne
 
 ### Host configuration
 
-The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. Note that `images` must be a non-empty map of existing absolute directories, even on a host that serves only machines (leaving it out reports the same catalog error). `lease_ms` is optional and defaults to 3000; an explicit value must be 1,000-300,000. `max_records` and `max_active` no longer exist and are rejected.
+The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`deny_unknown_fields`). Top-level keys are the ones in the [runtime reference](../runtime/README.md#host-grpc-wire-contract) plus `system`. The `images` map no longer exists: a file that still has it fails with an error naming the replacement (below, "Migration"). `lease_ms` is optional and defaults to 3000; an explicit value must be 1,000-300,000. `max_records` and `max_active` no longer exist and are rejected.
 
 ```json
 {
@@ -51,7 +51,6 @@ The configuration is JSON, at most 64 KiB, and unknown fields are rejected (`den
               "boot_image": "/opt/nestlet/boot.qcow2", "blank_disk": "/opt/nestlet/blank.img",
               "cache_dir": "/var/lib/nestlet/cache" },
   "backend": { "kind": "qemu" },
-  "images": { "unused": "/opt/nestlet/oci/placeholder" },
   "system": {
     "store": "/var/lib/nestlet/store",
     "firmware": { "code": "/usr/share/OVMF/OVMF_CODE.fd", "vars_template": "/usr/share/OVMF/OVMF_VARS.fd" },
@@ -121,7 +120,6 @@ client, err := nestlet.Launch(ctx, nestlet.HostConfig{
 	Assets: nestlet.HostAssets{Kernel: "/opt/nestlet/vmlinuz", Initramfs: "/opt/nestlet/initramfs.img",
 		BootImage: "/opt/nestlet/boot.qcow2", BlankDisk: "/opt/nestlet/blank.img", CacheDir: "/var/lib/nestlet/cache"},
 	Backend: nestlet.HostBackend{"kind": "qemu"},
-	Images:  map[string]string{"unused": "/opt/nestlet/oci/placeholder"},
 	System: map[string]any{
 		"store":    "/var/lib/nestlet/store",
 		"firmware": map[string]string{"code": "/usr/share/OVMF/OVMF_CODE.fd", "vars_template": "/usr/share/OVMF/OVMF_VARS.fd"},
@@ -259,7 +257,7 @@ The owner confirmed on 2026-12-18 that there are no external users of the Nestle
 
 | Workspace | Machine |
 | --- | --- |
-| `imageId` from the host's `images` map | `CreateMachine` with `configured_image_id` (the same `images` map), or an image of the machine catalog (`builder().image(...)`) |
+| `imageId` from the host's `images` map | an image of the machine catalog (`builder().image(...)`, pulled when missing); the `images` map and `configured_image_id` were removed |
 | `acquire({ imageId, argv, env, guestTcpPort })` | `CreateMachine`, then `StartMachineWorkload` (`image_default` or `argv`); a forwarded guest TCP port is `guest_tcp_port` and needs `nat` and the `tcp_forward` capability |
 | `RenewWorkspace` on a timer; `release()` | the owner stream (no renew call); `destroy()`, `await using`; owner loss reclaims the machine within `machineLeaseMs` |
 | `lease.ready()` | `machine.forward` (a loopback endpoint) or `machine.ip`; you probe the service |
@@ -285,11 +283,13 @@ console.log(machine.forward); // probe the application; the forward does not pro
 
 Rollback: reinstall the previous host binary and package (`nestlet@0.2.0`) together.
 
-## Image machines: configured images, network and protocol rules
+## Image machines: image source, network and protocol rules
 
 How the convergence resolved the points of task 1.3, checked against the code. Paths are under `crates/nestlet-runtime/src`.
 
-**Configured images.** `CreateMachine` takes exactly one of a sealed disk, a catalog image and `configured_image_id`, which names an entry of the host's `images` map (a local OCI layout directory; `images` stays mandatory in the host configuration). The host resolves it in Rust (`host_grpc/machines/workload.rs`, `configured_layout`; `NOT_FOUND` if unknown). The layout is never touched: `nestlet_images::stage` copies it into a private session directory of the catalog (opened without following symlinks, lowercase SHA-256 blob names only, at most 16 GiB and 1024 blobs per import), the copy is described and scanned against the OCI limits, published by manifest digest without a tag and deleted. A layout already imported is deduplicated. The imported image stays in the catalog after the machine (`prune` removes it once nothing pins it) and cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). Errors never include host paths ("the configured image could not be imported"). The image's command is read from the imported config by `StartMachineWorkload(image_default)`; the CLI reads the original layout to choose a default command for `nestlet run`.
+**One image source.** `CreateMachine` takes exactly one of a sealed disk (`disk_id`) and a catalog image (`image`), refused with `INVALID_ARGUMENT` before anything is created otherwise. The host `images` map and `configured_image_id` (field 13, now `reserved`) are gone: the catalog (filled by pull, `LoadImage` or build) is the only image source. A reference that is not in the catalog is pulled first under the registry policy (`host_grpc/machines.rs`, `ensure_image`); one already present is used as is. The imported image cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). The image's command is read from the catalog config by `StartMachineWorkload(image_default)`; the CLI reads it with `InspectImage` to choose a default command for `nestlet run`.
+
+**Migration.** A `host.json` with an `images` key fails to load: ``removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive``. A client that sent `configured_image_id` now sends `image: { reference }`; the reserved field is ignored on the wire and the request fails the one-source check. A layout that was served from a local directory is imported once with `loadImage` (tar the layout) and then started by its tag. `default_image` now names a catalog or registry reference.
 
 **Network.**
 

@@ -16,7 +16,7 @@
 - [x] 2.1 Default registry policy `docker.io` anonymous; `registries` replaces it, empty list turns pulling off. Default `docker.io` policy via `RegistryPolicy::docker_hub()` when `registries` is absent; docs updated.
 - [x] 2.2 Docker-style reference normalization at lookup, pull and pinning. One short-form catalog name (`alpine:latest`) in `normalize_tag`/`Reference::tag_name`; `name@digest` resolves by digest; old keys normalized on read.
 - [x] 2.3 Pull missing reference on machine start with shared single-flight pulls, existing bounds, error surfaces the registry reason (rate limits); decide pull progress/timeouts. `CreateMachine` calls `Inner::ensure_image` (per-reference async lock, recheck, then the same `fetch` as `PullImage`); the host logs pull start and end.
-- [ ] 2.4 Remove `images` map, `with_configured_images`, `validate_host` image check and the configured-image path; reject then reserve `configured_image_id` (field 13) in the proto; regenerate Go and TS clients; enforce one machine source.
+- [x] 2.4 Remove `images` map, `with_configured_images`, `validate_host` image check and the configured-image path; reject then reserve `configured_image_id` (field 13) in the proto; regenerate Go and TS clients; enforce one machine source. Host `Config` fails an `images` key with ``removed field `images`: use the image catalog ...``; `CreateMachine` requires exactly one of `disk_id` and `image`; field 13 and the name are `reserved`; `nestlet run <ref>` sends `image` (host pulls), bare `run` uses `default_image` the same way (the CLI reads the default command with `InspectImage`); SDKs lose `images`/`configuredImage`.
 - [x] 2.5 Tests: normalization table, cached vs missing, refused pull leaves no machine/catalog entry, concurrent first starts, digest mismatch. Rust unit tests: `host_grpc_autopull.rs`, `images.rs` normalization; no conformance scenario (no registry fixture reachable from fake or real hosts).
 
 ## 3. `nestlet setup` and units
@@ -54,7 +54,7 @@
 
 ## 9. Conformance and rig
 - [ ] 9.1 `nestlet-rig`, `fault_host.rs`, `lan-lab.mjs`, `real_cli.rs`, `real_qemu.rs`, `host_grpc.rs` tests: stop writing `assets`/`images`/`system`; lay assets out as an install directory and set `XDG_DATA_HOME` (no asset-path option).
-- [ ] 9.2 Replace tests that preload a local OCI layout with load into the catalog or a local test registry.
+- [x] 9.2 Replace tests that preload a local OCI layout with load into the catalog or a local test registry. Done for the `images` map: real Rust tests load the fixture layouts with `LoadImage` (`load_fixtures`); conformance `machines.image-runs-with-its-defaults` loads `oci_archive` (replaces `configured-image-runs-with-its-defaults`); `machines.configured-image-is-pinned-...` deleted (covered by `images.remove-in-use`). `NESTLET_IMAGE_DIR` is gone.
 - [ ] 9.3 `rig-guest-preparation`: output the install layout.
 
 ## 10. Verification

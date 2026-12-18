@@ -4,21 +4,19 @@
 //         what the host decides on its own (catalog, volumes, refusals) is served; it approves
 //         the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
 //   real: the lab of `npm run test:real` (same NESTLET_* variables); guests boot under QEMU/KVM.
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { promisify } from 'node:util';
 import { startFakeHost } from '../support/fake-host.mjs';
 import { hostConfig } from '../support/real-support.mjs';
 
 /** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void> }} RunningHost */
 
 const MiB = 1024 * 1024;
-const extract = promisify(execFile);
 
 /** The host built with `--features fault-injection`, when NESTLET_FAULT_HOST_BIN names it; only a scenario with `setup.system.faults` runs it (`outcomeOf` skips one when unset). @returns {string | undefined} */
 export function faultHostBinary() {
@@ -57,7 +55,6 @@ function readLab() {
     bootImage: 'NESTLET_BOOT_IMAGE',
     blankDisk: 'NESTLET_BLANK_DISK',
     cacheDir: 'NESTLET_CACHE_DIR',
-    imageDir: 'NESTLET_IMAGE_DIR',
     systemDiskStore: 'NESTLET_SYSTEM_DISK_STORE',
     systemDiskId: 'NESTLET_SYSTEM_DISK_ID',
     ovmfCode: 'NESTLET_OVMF_CODE',
@@ -115,7 +112,7 @@ async function listening(child, socket) {
 }
 
 /**
- * A real host: Docker Hub as the one registry, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
+ * A real host with the default registry policy, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
  * @param {Record<string, any>} [limits] the scenario's `setup.system`
  * @returns {Promise<RunningHost>}
  */
@@ -124,20 +121,11 @@ export async function startReal(limits = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'nc-'));
   const socket = join(dir, 'host.sock');
   const { max_machines: maxMachines = 4, ...rest } = limits;
-  const registries = [
-    { name: 'docker.io', endpoint: 'registry-1.docker.io', token_hosts: ['auth.docker.io'] },
-  ];
   const build = process.env.NESTLET_BUILD_DISK_ID
     ? { build: { disk_id: process.env.NESTLET_BUILD_DISK_ID, memory_mib: 2048 } }
     : {};
-  const config = hostConfig(lab, socket, maxMachines, { registries, nat: true, ...build, ...rest });
+  const config = hostConfig(lab, socket, maxMachines, { nat: true, ...build, ...rest });
   try {
-    if (process.env.NESTLET_OCI_ARCHIVE) {
-      const layout = join(dir, 'layout');
-      await mkdir(layout);
-      await extract('tar', ['-xf', process.env.NESTLET_OCI_ARCHIVE, '-C', layout]);
-      config.images = { ...config.images, fixture: layout };
-    }
     await writeFile(join(dir, 'host.json'), JSON.stringify(config));
   } catch (error) {
     await rm(dir, { recursive: true, force: true });

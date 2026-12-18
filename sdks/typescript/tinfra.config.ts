@@ -53,7 +53,6 @@ function readLab(): Lab {
     bootImage: read('NESTLET_BOOT_IMAGE'),
     blankDisk: read('NESTLET_BLANK_DISK'),
     cacheDir: read('NESTLET_CACHE_DIR'),
-    imageDir: read('NESTLET_IMAGE_DIR'),
     systemDiskStore: read('NESTLET_SYSTEM_DISK_STORE'),
     systemDiskId: read('NESTLET_SYSTEM_DISK_ID', false),
     ovmfCode: read('NESTLET_OVMF_CODE'),

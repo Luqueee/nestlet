@@ -106,7 +106,7 @@ make -C sdks/go verify
 `make conformance-real` runs the scenarios marked `real` against a real `nestlet-host` with
 QEMU/KVM. It reads the same variables as the TypeScript runner: `NESTLET_HOST_BIN`,
 `NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`,
-`NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR` (an empty directory), `NESTLET_SYSTEM_DISK_STORE`,
+`NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE` (with an empty image catalog),
 `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`; optionally
 `NESTLET_BUILD_DISK_ID` (enables builds) and `NESTLET_OCI_ARCHIVE` (the `oci_archive` fixture).
 The report is `conformance-report.real.json`.

@@ -51,7 +51,6 @@ func TestManagedLocalReal(t *testing.T) {
 			"boot_image": required("NESTLET_BOOT_IMAGE"), "blank_disk": required("NESTLET_BLANK_DISK"), "cache_dir": cache,
 		},
 		"backend": map[string]any{"kind": "qemu"},
-		"images":  map[string]any{"image": required("NESTLET_IMAGE_DIR")},
 		"system": map[string]any{
 			"store":        required("NESTLET_SYSTEM_DISK_STORE"),
 			"firmware":     map[string]any{"code": required("NESTLET_OVMF_CODE"), "vars_template": required("NESTLET_OVMF_VARS")},

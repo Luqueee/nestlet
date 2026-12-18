@@ -604,23 +604,4 @@ impl Inner {
             next_page_token,
         })
     }
-
-    /// The layout the host configuration names `id` by.
-    pub(super) fn configured_layout(&self, id: &str) -> Result<PathBuf, Status> {
-        self.configured
-            .get(id)
-            .cloned()
-            .ok_or_else(|| reason::not_found("unknown configured image"))
-    }
-}
-
-/// An import that failed, without the paths its error names.
-pub(super) fn import_status(error: io::Error) -> Status {
-    let code = status_of(error).code();
-    reason::status(
-        code,
-        reason::generic(code),
-        "the configured image could not be imported",
-        &[],
-    )
 }

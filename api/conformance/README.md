@@ -179,8 +179,8 @@ npm run check:conformance   # schema, unique ids, every `verifies` resolves to a
                             # operations, capabilities, reasons, variables and fixtures exist
 npm run conformance:fake    # needs the built host: NESTLET_HOST_BIN or target/debug/nestlet-host
 npm run conformance:real    # the lab environment of `npm run test:real`; opt in
-# The image scenarios (images.prune among them) assume an empty image catalog: point
-# NESTLET_IMAGE_DIR at an empty directory, or the prune will also remove what the lab keeps there.
+# The image scenarios (images.prune among them) assume an empty image catalog: use a fresh
+# NESTLET_SYSTEM_DISK_STORE, or the prune will also remove what the lab keeps in its images/.
 ```
 
 `npm run verify` runs the check and the fake run.

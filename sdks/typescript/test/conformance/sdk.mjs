@@ -46,9 +46,7 @@ function builder(client, args) {
 
 /** @param {NestletClient} client @param {Args} args */
 function start(client, args) {
-  return args.lease || args.configuredImage !== undefined
-    ? created(client, args)
-    : builder(client, args).start();
+  return args.lease ? created(client, args) : builder(client, args).start();
 }
 
 /** @param {AsyncIterable<Uint8Array>} stream @returns {Promise<Buffer>} */

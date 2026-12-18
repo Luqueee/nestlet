@@ -148,15 +148,7 @@ export async function validate(
   host: Extract<NestletClientOptions, { host: unknown }>['host'],
   environment: HostEnvironment = processEnvironment,
 ): Promise<void> {
-  if (
-    !host ||
-    !host.backend ||
-    typeof host.backend !== 'object' ||
-    !validLimits(host) ||
-    !host.images ||
-    Object.entries(host.images).length === 0 ||
-    Object.keys(host.images).some((id) => !id || Buffer.byteLength(id) > 128)
-  )
+  if (!host || !host.backend || typeof host.backend !== 'object' || !validLimits(host))
     throw new Error('Invalid Nestlet host configuration');
   validateAssets(host.assets);
   validateBackendFields(host.backend);
@@ -173,7 +165,6 @@ export async function validate(
     ...[...tools, assets.mkfsExt4]
       .filter((path): path is string => path !== undefined)
       .map((path) => check(path, 'executable')),
-    ...Object.values(host.images).map((path) => check(path, 'directory')),
     ...system,
   ]);
 }

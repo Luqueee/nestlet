@@ -5,14 +5,14 @@ import { HostRpcError } from '../../../dist/rpc/connection.js';
 import { MachineState, WorkloadState } from '../../../dist/generated/machines_pb.js';
 
 await test('lease machines skip ownership streams and replay a workload with the same request id', async () => {
-  /** @type {{method: string, request: {requestId?: string, machineId?: string, configuredImageId?: string}}[]} */
+  /** @type {{method: string, request: {requestId?: string, machineId?: string, image?: {reference: string}}}[]} */
   const requests = [];
   let starts = 0;
   let streams = 0;
   const running = { machineId: 'm', state: MachineState.RUNNING, mounts: [] };
   const status = { state: WorkloadState.RUNNING };
   const api = {
-    /** @param {{name: string}} method @param {{requestId?: string, machineId?: string, configuredImageId?: string}} request */
+    /** @param {{name: string}} method @param {{requestId?: string, machineId?: string, image?: {reference: string}}} request */
     async call(method, request) {
       requests.push({ method: method.name, request });
       switch (method.name) {
@@ -41,7 +41,7 @@ await test('lease machines skip ownership streams and replay a workload with the
   const host = { machines: api };
   const owner = machineClient(async () => host, new AbortController().signal);
   try {
-    const input = { configuredImageId: 'http', lease: true };
+    const input = { image: { reference: 'http' }, lease: true };
     const machine = await owner.client.createMachine(input);
     const started = await machine.startWorkload({ imageDefault: true });
     assert.equal(started.state, 'running');
@@ -55,7 +55,7 @@ await test('lease machines skip ownership streams and replay a workload with the
     assert.ok(typeof requestId === 'string');
     assert.match(requestId, /^[0-9a-f-]{36}$/);
     assert.equal(retries[0].request.machineId, 'm');
-    assert.equal(requests[0].request.configuredImageId, 'http');
+    assert.equal(requests[0].request.image?.reference, 'http');
     assert.equal(input.requestId, undefined);
     assert.equal(streams, 0);
   } finally {

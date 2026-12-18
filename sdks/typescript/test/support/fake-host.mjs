@@ -2,62 +2,12 @@
 // guest boots. Used by test/real/host.test.mjs through the `fakeHost` value.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
 import { access, chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 /** @typedef {{ socket: string, child: import('node:child_process').ChildProcess, stop(): Promise<void> }} FakeHost */
-
-/** @param {Buffer} bytes */
-const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
-
-/**
- * A valid single-layer linux/amd64 OCI layout whose layer is an empty tar.
- * @param {string} root
- */
-export async function ociLayout(root) {
-  const blobs = join(root, 'blobs', 'sha256');
-  await mkdir(blobs, { recursive: true });
-  const put = async (/** @type {Buffer} */ bytes) => {
-    await writeFile(join(blobs, sha(bytes)), bytes);
-    return { digest: `sha256:${sha(bytes)}`, size: bytes.length };
-  };
-  const tar = Buffer.alloc(1024);
-  const layer = await put(gzipSync(tar));
-  const config = await put(
-    Buffer.from(
-      JSON.stringify({
-        architecture: 'amd64',
-        os: 'linux',
-        config: {},
-        rootfs: { type: 'layers', diff_ids: [`sha256:${sha(tar)}`] },
-      }),
-    ),
-  );
-  const manifest = await put(
-    Buffer.from(
-      JSON.stringify({
-        schemaVersion: 2,
-        mediaType: 'application/vnd.oci.image.manifest.v1+json',
-        config: { mediaType: 'application/vnd.oci.image.config.v1+json', ...config },
-        layers: [{ mediaType: 'application/vnd.oci.image.layer.v1.tar+gzip', ...layer }],
-      }),
-    ),
-  );
-  await writeFile(join(root, 'oci-layout'), '{"imageLayoutVersion":"1.0.0"}');
-  const entry = {
-    mediaType: 'application/vnd.oci.image.manifest.v1+json',
-    ...manifest,
-    platform: { architecture: 'amd64', os: 'linux' },
-  };
-  await writeFile(
-    join(root, 'index.json'),
-    JSON.stringify({ schemaVersion: 2, manifests: [entry] }),
-  );
-}
 
 /**
  * @param {import('node:child_process').ChildProcess} child
@@ -89,8 +39,6 @@ export async function startFakeHost(bin, tool, system) {
   for (const name of ['kernel', 'initramfs', 'boot', 'blank', 'ovmf-code', 'ovmf-vars'])
     await writeFile(join(dir, name), 'x');
   await mkdir(join(dir, 'cache'));
-  await mkdir(join(dir, 'empty'));
-  await ociLayout(join(dir, 'image'));
   const fake = join(dir, 'tool');
   await writeFile(fake, `#!/bin/sh\n${tool}\n`);
   await chmod(fake, 0o755);
@@ -125,7 +73,6 @@ function hostJson(dir, tool, system) {
       cache_dir: join(dir, 'cache'),
     },
     backend: { kind: 'qemu', qemu: tool, qemu_img: tool },
-    images: { img: join(dir, 'image'), empty: join(dir, 'empty') },
     ...(system && {
       system: {
         store: join(dir, 'system-disks'),

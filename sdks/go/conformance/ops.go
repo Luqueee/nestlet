@@ -86,10 +86,10 @@ func networkPlan(v any) (nestlet.NetworkPlan, error) {
 	return nestlet.Bridge(n.str("bridge")).DHCP()
 }
 
-// created starts a machine with `lease: true` or `configuredImage` through the generated request:
-// the builder has neither, and the host alone enforces both.
+// created starts a machine with `lease: true` through the generated request: the builder has no
+// lease, and the host alone enforces it.
 func created(ctx context.Context, c *nestlet.Client, a args) (any, error) {
-	req := &wire.CreateMachineRequest{Name: a.str("name"), ConfiguredImageId: a.str("configuredImage")}
+	req := &wire.CreateMachineRequest{Name: a.str("name")}
 	if a["lease"] == true {
 		req.OwnershipMode = wire.OwnershipMode_OWNERSHIP_MODE_LEASE
 	}
@@ -136,7 +136,7 @@ func listMachines(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 }
 
 func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
-	if a["lease"] == true || a.has("configuredImage") {
+	if a["lease"] == true {
 		return created(ctx, c, a)
 	}
 	b := c.Builder(a.str("name"))

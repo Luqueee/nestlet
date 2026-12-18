@@ -22,10 +22,11 @@ fn error(message: &'static str) -> Error {
     io::Error::other(message).into()
 }
 
-/// What `nestlet run` asks of the host: one machine from a configured image, one process in it.
+/// What `nestlet run` asks of the host: one machine from a catalog image reference (pulled by the
+/// host when missing), one process in it. An empty `argv` is the image's default command.
 pub(super) struct Start {
     pub(super) request_id: String,
-    pub(super) image_id: String,
+    pub(super) image: String,
     pub(super) argv: Vec<String>,
     pub(super) env: HashMap<String, String>,
     pub(super) stdin: bool,
@@ -104,7 +105,7 @@ async fn execute(
 ) -> Result<u8, Error> {
     let Start {
         request_id,
-        image_id,
+        image,
         argv,
         env,
         stdin,
@@ -125,7 +126,10 @@ async fn execute(
     let machine = client
         .create(wire::CreateMachineRequest {
             request_id,
-            configured_image_id: image_id,
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: image.clone(),
+            }),
             nat: network.then_some(wire::NatNetwork {}),
             ownership_mode: wire::OwnershipMode::Stream as i32,
             ..Default::default()
@@ -140,6 +144,19 @@ async fn execute(
         })?;
     let id = machine.machine_id;
     session.id = Some(id.clone());
+    let argv = if argv.is_empty() {
+        let detail = client
+            .inspect_image(image)
+            .await
+            .map_err(|_| error("cannot read the image's metadata"))?;
+        serde_json::from_str(&detail.config_json)
+            .ok()
+            .and_then(|config| crate::host::default_argv(&config))
+            .filter(|argv| super::valid_argv(argv))
+            .ok_or_else(|| error("image has no executable default command"))?
+    } else {
+        argv
+    };
     session.owner = Some(
         tokio::time::timeout(ATTACH_TIMEOUT, client.own(id.clone()))
             .await
