@@ -47,7 +47,7 @@ A missing or wrong-version tool means the check is not verified. Advisory checks
 
 ## Local verification and CI contract
 
-The required verification sequence uses Bash, jq, rustup with Rust 1.99.1 and its rustfmt and clippy components, cargo-deny 0.22.3, and OpenSpec CLI 2.3.0. Install the pinned cargo-deny as above. Install OpenSpec in a separate directory with Node.js >= 22.20.0 and npm (network required):
+The required verification sequence uses Bun 1.4.2 (the scripts under `scripts/` have no dependencies to install), rustup with Rust 1.99.1 and its rustfmt and clippy components, cargo-deny 0.22.3, and OpenSpec CLI 2.3.0. Install the pinned cargo-deny as above. Install OpenSpec in a separate directory with Node.js >= 22.20.0 and npm (network required):
 
 ```sh
 TOOLS="$(mktemp -d)"
@@ -60,24 +60,24 @@ Keep the cargo-deny installation's `bin` directory on `PATH` too. This pins the 
 
 ```sh
 npm --prefix sdks/typescript ci --ignore-scripts
-bash scripts/test-verify.sh && bash scripts/verify.sh local
+cd scripts && bun test && bun run check
 ```
 
-The first command tests the verification runner in an isolated temporary directory using simulated tools; it is not evidence that real tools ran. The second runs real formatting, locked compilation, Clippy, workspace tests (including architecture fixtures), dependency bans, `openspec validate --all --strict --no-interactive`, and the real architecture checker in JSON mode. It checks pinned versions and fails on missing prerequisites, failures or interruption. The checker may locally succeed with a visible pending-review warning; this is not approval. OpenSpec validation checks artifact validity, not implementation conformance. The supported analysis scope and exclusions are described above. These commands do not run the ignored real-VM smoke or verify isolation, license, advisory, other platforms or other feature configurations.
+`bun test` tests the verification scripts in an isolated temporary directory using simulated tools; it is not evidence that real tools ran. `bun run check` runs real formatting, locked compilation, Clippy, workspace tests (including architecture fixtures), dependency bans, `openspec validate --all --strict --no-interactive`, and the real architecture checker in JSON mode. It checks pinned versions and fails on missing prerequisites, failures or interruption. The checker may locally succeed with a visible pending-review warning; this is not approval. OpenSpec validation checks artifact validity, not implementation conformance. The supported analysis scope and exclusions are described above. These commands do not run the ignored real-VM smoke or verify isolation, license, advisory, other platforms or other feature configurations.
 
 The TypeScript client gate also runs its build, unit tests, the conformance scenario check and the scenarios against a fake host (it needs the built `nestlet-host`: `NESTLET_HOST_BIN`, or `target/debug/nestlet-host`), Oxfmt, type-aware Oxlint and package architecture checker. The lint and format rules match Luqu's OXC configuration, with paths adapted for generated code and the client's test files. The client checker validates its explicit import allowlist and public declaration surface separately from the Cargo policy.
 
-For a future integration job, run both required commands with `integration` instead of `local`:
+For a future integration job, pass `--integration` to the check:
 
 ```sh
-bash scripts/test-verify.sh && bash scripts/verify.sh integration
+cd scripts && bun test && bun run check --integration
 ```
 
-Integration mode always exits nonzero after the automated checks, even with no exceptions: no review platform or verifiable human approval is available. A pending exception is also reported. When a platform exists, an authorized human must configure required checks and actual review enforcement with verifiable approval evidence; local files, environment variables, bots and test fixtures cannot supply that evidence. The job must preserve tool versions and diagnostics, require successful completion of both commands and review enforcement, and treat missing, skipped, cancelled or interrupted required checks as non-success, not as optional or passed. Report the host and feature scope and explicitly identify unexercised platforms and configurations. `.github/workflows/verify.yml` keeps pull requests fast: three parallel jobs run formatting, Clippy and the workspace tests (`rust`), the TypeScript client gate (`client`), the client against the real `nestlet-host` with no VM (`client-real`, which sets `NESTLET_HOST_BIN` and `NESTLET_REQUIRE_REAL_HOST=1` so a missing binary fails instead of skipping) and OpenSpec validation (`openspec`). The full contract above (`test-verify.sh`, `verify.sh local`, which also builds the host for that suite, so also `cargo check`, dependency bans and the real architecture checker) runs on pushes to `main` and manually, and is the only run that saves the build cache; pull requests only restore it. `scripts/ci-tools.sh` installs protoc, cargo-deny and OpenSpec at the pinned versions, checking the SHA-256 of downloaded release assets. A green pull request therefore does not cover dependency bans or the architecture checker; a green run of either kind means the checks passed on a GitHub-hosted Linux runner, is not human review and does not run the opt-in QEMU tests. No branch protection, required-check rule or review integration is configured, so nothing blocks a merge on a red run.
+Integration mode always exits nonzero after the automated checks, even with no exceptions: no review platform or verifiable human approval is available. A pending exception is also reported. When a platform exists, an authorized human must configure required checks and actual review enforcement with verifiable approval evidence; local files, environment variables, bots and test fixtures cannot supply that evidence. The job must preserve tool versions and diagnostics, require successful completion of both commands and review enforcement, and treat missing, skipped, cancelled or interrupted required checks as non-success, not as optional or passed. Report the host and feature scope and explicitly identify unexercised platforms and configurations. `.github/workflows/verify.yml` keeps pull requests fast: three parallel jobs run formatting, Clippy and the workspace tests (`rust`), the TypeScript client gate (`client`), the client against the real `nestlet-host` with no VM (`client-real`, which sets `NESTLET_HOST_BIN` and `NESTLET_REQUIRE_REAL_HOST=1` so a missing binary fails instead of skipping) and OpenSpec validation (`openspec`). The full contract above (`bun test`, `bun run check` in `scripts/`, which also builds the host for that suite, so also `cargo check`, dependency bans and the real architecture checker) runs on pushes to `main` and manually, and is the only run that saves the build cache; pull requests only restore it. `bun run setup:ci` (`scripts/ci/tools.ts`) installs protoc, cargo-deny and OpenSpec at the pinned versions, checking the SHA-256 of downloaded release assets. A green pull request therefore does not cover dependency bans or the architecture checker; a green run of either kind means the checks passed on a GitHub-hosted Linux runner, is not human review and does not run the opt-in QEMU tests. No branch protection, required-check rule or review integration is configured, so nothing blocks a merge on a red run.
 
 ## Real-VM verification
 
-`.github/workflows/real-vm.yml` and `bash scripts/real-vm-tests.sh` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification. The one recorded run of this entry point was made by hand on a developer machine, not on a runner (see [Recorded runs](#recorded-runs)).
+`.github/workflows/real-vm.yml` and `cd scripts && bun run test:vm` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification. The one recorded run of this entry point was made by hand on a developer machine, not on a runner (see [Recorded runs](#recorded-runs)).
 
 The conformance scenarios of the SDKs against a real host, run in parallel on this machine and on others reachable over SSH, are covered separately in [nestlet-rig](rig.md).
 
@@ -112,14 +112,14 @@ export NESTLET_NETWORK_HELPER=/opt/nestlet-real-vm/network-helper
 export NESTLET_OCI_HELPER=/opt/nestlet-real-vm/nestlet-oci-prepare
 export NESTLET_FOREGROUND_AGENT=/opt/nestlet-real-vm/nestlet-agent
 export NESTLET_CLI_SMOKE_SHELL=/opt/nestlet-real-vm/busybox
-NESTLET_REAL_VM_DIAGNOSTICS=/absolute/new/empty/dir bash scripts/real-vm-tests.sh
+NESTLET_REAL_VM_DIAGNOSTICS=/absolute/new/empty/dir cd scripts && bun run test:vm
 ```
 
 The diagnostics directory (a fresh temporary one if unset; it must be empty) receives `environment.txt` (revision, host, QEMU versions, fixture manifest and helper digests), `build.log`, one `<case>.log` per case and `summary.txt` with the tested revision and each case's outcome.
 
 ### Prerequisites checked
 
-Linux x86-64; a readable and writable `/dev/kvm`; `rustup` with Rust 1.99.1 and the locked dependencies already fetched (`cargo fetch --locked`; cases run `--offline`); protoc 36.2 (`PROTOC` or `PATH`; `scripts/ci-tools.sh protoc` installs it with a checked hash); `qemu-system-x86_64`, `qemu-img`, `git`, `sha256sum`, `unshare`, `mount`, `ip`, `timeout`, `pgrep`, `pkill`, `gcc` with static libc, `tar`, `jq`, `mkfs.ext4` and `debugfs`; and unprivileged user, network and mount namespaces (on Ubuntu 24.04 `kernel.apparmor_restrict_unprivileged_userns` must allow them). Each fixture directory must hold regular files `bzImage`, `initramfs.cpio.gz`, `base.qcow2` and a `SHA256SUMS` that verifies, with the kernel and base disk equal to the pinned hashes below. QEMU, `qemu-img` and the Go and OCI helper toolchains are not pinned; the versions in use are recorded in `environment.txt`.
+Linux x86-64; a readable and writable `/dev/kvm`; `rustup` with Rust 1.99.1 and the locked dependencies already fetched (`cargo fetch --locked`; cases run `--offline`); protoc 36.2 (`PROTOC` or `PATH`; `bun run setup:ci protoc` installs it with a checked hash); `qemu-system-x86_64`, `qemu-img`, `git`, `sha256sum`, `unshare`, `mount`, `ip`, `timeout`, `pgrep`, `pkill`, `gcc` with static libc, `tar`, `jq`, `mkfs.ext4` and `debugfs`; and unprivileged user, network and mount namespaces (on Ubuntu 24.04 `kernel.apparmor_restrict_unprivileged_userns` must allow them). Each fixture directory must hold regular files `bzImage`, `initramfs.cpio.gz`, `base.qcow2` and a `SHA256SUMS` that verifies, with the kernel and base disk equal to the pinned hashes below. QEMU, `qemu-img` and the Go and OCI helper toolchains are not pinned; the versions in use are recorded in `environment.txt`.
 
 ### Fixture provenance and preparation
 
@@ -136,7 +136,7 @@ Prepare all inputs once, offline from this repository's revision, on a trusted b
 | `legacy-control` | pre-v3 control fixture: build the control recipe at commit `ac4cdd0200e802c010eefb6cbae6e204541b367e` (the parent of `0a794f6`, which introduced control v3) | initramfs `b0baa3f5…290e` (agent `5dc0556b…753a`), checked by the script. Rebuilt twice at that commit on 2026-12-13 with the control recipe, identical; the earlier pins (`13c0fb1a…d238`, agent `95d3cdaf…9acb`) did not reproduce, and the commit's own `control/build.sh` still carries the old agent pin, so that one line must be edited to the new agent hash to build it |
 | `busybox` | trusted static BusyBox with the `sh`, `nslookup` and `wget` applets | applets checked by the script; digest recorded in `environment.txt`. No source or digest is pinned yet |
 
-The full hashes are in the fixture READMEs and `scripts/real-vm-tests.sh`. A matching checksum identifies bytes; it is not an audit of them. The script does not download fixtures, pull images or use mocks.
+The full hashes are in the fixture READMEs and `scripts/vm/tests.ts`. A matching checksum identifies bytes; it is not an audit of them. The script does not download fixtures, pull images or use mocks.
 
 ### Runner isolation and permissions
 
@@ -156,4 +156,4 @@ Fixtures used for the first run: the readiness fixture of the readiness-fixture 
 
 ### Coverage and what is not claimed
 
-When a run succeeds, `summary.txt` states the tested revision, the seven cases above and their outcomes. It covers only Linux x86-64 with QEMU/KVM, the fixtures listed and `-cpu host` on that runner. It does not show behavior on other hosts, accelerators or guests, isolation or security guarantees, or the unpinned QEMU, Go and BusyBox contents. `scripts/test-real-vm-tests.sh` checks the entry point's prerequisite, failure, skip, timeout and cleanup handling with simulated tools; it needs no KVM and is not real-VM coverage. Its `NESTLET_REAL_VM_KVM_DEVICE` and `NESTLET_REAL_VM_PIN_*` variables exist only for it: do not set them on the runner.
+When a run succeeds, `summary.txt` states the tested revision, the seven cases above and their outcomes. It covers only Linux x86-64 with QEMU/KVM, the fixtures listed and `-cpu host` on that runner. It does not show behavior on other hosts, accelerators or guests, isolation or security guarantees, or the unpinned QEMU, Go and BusyBox contents. `scripts/test/vm.test.ts` checks the entry point's prerequisite, failure, skip, timeout and cleanup handling with simulated tools; it needs no KVM and is not real-VM coverage. Its `NESTLET_REAL_VM_KVM_DEVICE` and `NESTLET_REAL_VM_PIN_*` variables exist only for it: do not set them on the runner.

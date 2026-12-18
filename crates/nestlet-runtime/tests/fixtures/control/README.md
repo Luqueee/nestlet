@@ -239,8 +239,8 @@ timeout 3s "$HARNESS_DIR/network-failure-test"
 rm -rf -- "$HARNESS_DIR"
 ```
 
-This harness is not a real-VM test. `bash scripts/test-verify.sh` and
-`bash scripts/verify.sh local` also passed.
+This harness is not a real-VM test. `cd scripts && bun test` and
+`cd scripts && bun run check` also passed.
 
 ## Local connectivity probe
 

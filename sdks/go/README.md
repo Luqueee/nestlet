@@ -92,7 +92,7 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
 | `make conformance-real` | opt-in, see below |
 
 Tools: `PROTOC` (or `protoc` on `PATH`), `protoc-gen-go` and `protoc-gen-go-grpc` on `PATH` or in
-`NESTLET_GO_BIN` (pinned versions: `scripts/ci-tools.sh go-plugins`), Buf, `cargo` (or
+`NESTLET_GO_BIN` (pinned versions: `scripts/ci/tools.ts go-plugins`), Buf, `cargo` (or
 `NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestlet-host`:
 `NESTLET_HOST_BIN`, or `target/debug/nestlet-host`.
 

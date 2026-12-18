@@ -61,13 +61,16 @@ jobs:
           persist-credentials: false
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal
-      - run: bash scripts/ci-tools.sh protoc
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc
       - name: Fetch locked dependencies
         run: rustup run 1.99.1 cargo fetch --locked
       - name: Real-VM verification
         env:
           NESTLET_REAL_VM_DIAGNOSTICS: ${{ runner.temp }}/real-vm-diagnostics
-        run: bash scripts/real-vm-tests.sh
+        run: cd scripts && bun run test:vm
       - name: Keep diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
