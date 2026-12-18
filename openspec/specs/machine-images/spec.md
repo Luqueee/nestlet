@@ -168,21 +168,6 @@ The SDK SHALL exclude ignored files before context transfer. Registry credential
 - **WHEN** the build context contains a file matched by the supplied ignore rules and a `copy` step names it
 - **THEN** the build fails or omits it according to the ignore rules and the file is not in the image
 
-### Requirement: Existing offline workspaces unaffected
-Adding image operations SHALL NOT change the behavior of existing workspace leases, configured image IDs, v1 wire messages or the default of no network. Image operations SHALL be separate versioned operations negotiated by capability, and a host without them SHALL continue to serve existing clients unchanged. Builds and catalog operations SHALL NOT start, alter or delay existing workspaces beyond bounded resource contention reported by the host.
-
-#### Scenario: Existing lease
-- **WHEN** a client acquires a workspace lease against a configured image ID after this capability is added
-- **THEN** it works as before, offline and with the same wire semantics
-
-#### Scenario: Host without image operations
-- **WHEN** a client calls an image operation on a host that does not advertise it
-- **THEN** the call fails with an unsupported-capability error and existing operations continue
-
-#### Scenario: Build during running workspace
-- **WHEN** a build runs while workspaces are active
-- **THEN** the workspaces keep their network and filesystem unchanged
-
 ### Requirement: Host-scoped image handles
 Image references returned by the SDK SHALL be handles scoped to the host that issued them, carrying the host identity and digest. A handle SHALL be rejected by any other host or connection to a different host, and SHALL NOT be interpreted as a filesystem path or a registry name.
 
@@ -193,3 +178,14 @@ Image references returned by the SDK SHALL be handles scoped to the host that is
 #### Scenario: Same host reuse
 - **WHEN** a handle is presented again to its issuing host
 - **THEN** it resolves to the same digest while the image exists
+
+### Requirement: Image operations are negotiated and isolated
+Image operations SHALL be separate operations negotiated by capability, and a host without them SHALL answer unsupported and keep serving its other operations. Builds and catalog operations SHALL NOT start, alter or delay running machines beyond bounded resource contention reported by the host.
+
+#### Scenario: Host without image operations
+- **WHEN** a client calls an image operation on a host that does not advertise it
+- **THEN** the call fails with an unsupported-capability error and existing operations continue
+
+#### Scenario: Build during running machine
+- **WHEN** a build runs while machines are active
+- **THEN** the machines keep their network and filesystem unchanged
