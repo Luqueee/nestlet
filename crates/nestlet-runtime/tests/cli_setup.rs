@@ -24,9 +24,15 @@ impl Rig {
         for tool in ["qemu-system-x86_64", "qemu-img", "mkfs.ext4"] {
             script(&bin.join(tool), "exit 0");
         }
+        // Like systemd: `is-failed` succeeds only for a failed unit (marked by a `failed-<unit>`
+        // file), and `reset-failed` errors on a unit that is not failed or loaded.
         script(
             &bin.join("systemctl"),
-            &format!("echo \"$*\" >> {}", rig.path("systemctl.log").display()),
+            &format!(
+                "echo \"$*\" >> {log}\ncase \"$2\" in\n  is-failed) [ -e {root}/failed-$4 ] ;;\n  reset-failed) [ -e {root}/failed-$3 ] || {{ echo \"Unit $3 not loaded.\" >&2; exit 1; }} ;;\nesac",
+                log = rig.path("systemctl.log").display(),
+                root = rig.root.path().display(),
+            ),
         );
         fs::create_dir(rig.path("assets")).unwrap();
         for name in install::GUEST_FILES {
@@ -114,7 +120,7 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
     );
     assert_eq!(
         rig.systemctl_calls(),
-        "--user daemon-reload\n--user reset-failed nestlet.socket nestlet.service\n--user enable --now nestlet.socket\n"
+        "--user daemon-reload\n--user is-failed --quiet nestlet.socket\n--user is-failed --quiet nestlet.service\n--user enable --now nestlet.socket\n"
     );
     // Real units pass systemd's own check (copied so nothing real is touched).
     if let Ok(analyze) = which("systemd-analyze") {
@@ -146,7 +152,31 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
             .unwrap(),
         before
     );
-    assert_eq!(rig.systemctl_calls().lines().count(), 6);
+    assert_eq!(rig.systemctl_calls().lines().count(), 8);
+}
+
+#[test]
+fn setup_resets_a_failed_service() {
+    let rig = Rig::new();
+    // A host that exited before OVMF was installed left the service failed; the socket is fine.
+    fs::write(rig.path("failed-nestlet.service"), "").unwrap();
+    let output = rig.setup(
+        &rig.path("bin"),
+        &["--assets", rig.path("assets").to_str().unwrap()],
+    );
+    assert!(
+        !String::from_utf8_lossy(&output.stderr).contains("not loaded"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        rig.systemctl_calls()
+            .contains("--user reset-failed nestlet.service\n--user enable --now nestlet.socket\n")
+    );
+    assert!(
+        !rig.systemctl_calls()
+            .contains("reset-failed nestlet.socket")
+    );
 }
 
 #[test]

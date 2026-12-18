@@ -136,7 +136,16 @@ fn install_units(config_home: &Path, host: &Path) -> io::Result<PathBuf> {
     write_unit(&dir.join(SERVICE_UNIT), &service_unit(host)?)?;
     systemctl(&["daemon-reload"])?;
     // A host that failed before setup was finished (e.g. no OVMF) leaves the units rate-limited.
-    systemctl(&["reset-failed", SOCKET_UNIT, SERVICE_UNIT])?;
+    // Only failed units: `reset-failed` errors on a unit systemd has not loaded yet (a first setup).
+    for unit in [SOCKET_UNIT, SERVICE_UNIT] {
+        let failed = Command::new("systemctl")
+            .args(["--user", "is-failed", "--quiet", unit])
+            .status()?
+            .success();
+        if failed {
+            systemctl(&["reset-failed", unit])?;
+        }
+    }
     systemctl(&["enable", "--now", SOCKET_UNIT])?;
     Ok(dir)
 }
