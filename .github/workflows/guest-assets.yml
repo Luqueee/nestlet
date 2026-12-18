@@ -1,0 +1,98 @@
+name: guest-assets
+
+# Builds the guest assets (kernel, initramfs, boot image, blank disk) reproducibly and checks that they are
+# the ones `crates/nestlet-runtime/guest-assets.json` pins, which is what `nestlet setup` verifies after
+# downloading. A tag `v<version>` publishes them as the release's files. Nothing here boots a VM.
+# Procedure: docs/development/README.md ("Guest assets").
+on:
+  pull_request:
+    paths:
+      - crates/nestlet-agent/**
+      - crates/nestlet-images/**
+      - crates/nestlet-protocol/**
+      - crates/nestlet-runtime/guest-assets.json
+      - crates/nestlet-runtime/tests/fixtures/control/**
+      - crates/nestlet-runtime/tests/fixtures/guest/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - scripts/guest/**
+      - scripts/lib/**
+      - scripts/ci/tools.ts
+      - .github/workflows/guest-assets.yml
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guest-assets-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(jq -r .version crates/nestlet-runtime/guest-assets.json)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "tag $GITHUB_REF_NAME is not v$version, the version guest-assets.json pins" >&2
+            exit 1
+          fi
+      - name: Rust 1.99.1 with the musl target
+        run: rustup toolchain install 1.99.1 --profile minimal --target x86_64-unknown-linux-musl
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc zig zigbuild
+      - run: cd scripts && bun run guest:build
+      - name: The built files are the pinned ones
+        run: cd scripts && bun run guest:check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest-assets-${{ steps.version.outputs.version }}
+          path: |
+            dist/guest/${{ steps.version.outputs.version }}/kernel
+            dist/guest/${{ steps.version.outputs.version }}/initramfs.cpio.gz
+            dist/guest/${{ steps.version.outputs.version }}/boot.qcow2
+            dist/guest/${{ steps.version.outputs.version }}/blank.qcow2
+            dist/guest/${{ steps.version.outputs.version }}/SHA256SUMS
+            dist/guest/${{ steps.version.outputs.version }}/tool-versions.txt
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-assets-${{ needs.build.outputs.version }}
+          path: assets
+      - name: Attach the files to the release of the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd assets
+          sha256sum --check SHA256SUMS
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+              --notes "Guest assets for nestlet ${GITHUB_REF_NAME#v}, pinned by guest-assets.json."
+          gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS

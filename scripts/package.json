@@ -10,6 +10,9 @@
     "test:vm": "bun vm/tests.ts",
     "test:rig": "bun rig/run.ts",
     "setup:ci": "bun ci/tools.ts",
+    "guest:build": "bun guest/build.ts",
+    "guest:pin": "bun guest/pin.ts",
+    "guest:check": "bun guest/pin.ts --check",
     "macos:build": "bun macos/build.ts",
     "macos:seal": "bun macos/seal.ts",
     "macos:install-agent": "bun build --compile --target=bun-darwin-arm64 macos/install-agent.ts --outfile macos/dist/install-agent"

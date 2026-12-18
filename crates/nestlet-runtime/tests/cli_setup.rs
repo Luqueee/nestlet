@@ -32,6 +32,17 @@ impl Rig {
         for name in install::GUEST_FILES {
             fs::write(rig.path("assets").join(name), name).unwrap();
         }
+        // The embedded manifest pins the real release; these tests use unpublished placeholders.
+        let files: Vec<_> = install::GUEST_FILES
+            .iter()
+            .map(|name| serde_json::json!({ "name": name, "size": 0, "sha256": "0".repeat(64) }))
+            .collect();
+        fs::write(
+            rig.path("placeholder.json"),
+            serde_json::json!({ "version": install::VERSION, "base_url": "http://127.0.0.1:1/", "files": files })
+                .to_string(),
+        )
+        .unwrap();
         rig
     }
 
@@ -44,16 +55,24 @@ impl Rig {
     }
 
     fn setup(&self, path: &Path, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_nestlet"))
+        self.command(path, args)
+            .env("NESTLET_TEST_GUEST_MANIFEST", self.path("placeholder.json"))
+            .output()
+            .unwrap()
+    }
+
+    /// With the manifest embedded in the binary (the real release digests).
+    fn command(&self, path: &Path, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_nestlet"));
+        command
             .arg("setup")
             .args(args)
             .env_clear()
             .env("PATH", path)
             .env("HOME", self.path("home"))
             .env("XDG_DATA_HOME", self.path("data"))
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .output()
-            .unwrap()
+            .env("XDG_CONFIG_HOME", self.path("config"));
+        command
     }
 }
 
@@ -157,6 +176,29 @@ fn without_published_assets_setup_asks_for_a_directory_and_installs_nothing() {
         "{err}"
     );
     assert!(!rig.path("data").exists());
+}
+
+#[test]
+fn files_that_do_not_match_the_pinned_digests_are_refused_and_installs_nothing() {
+    let rig = Rig::new();
+    let output = rig
+        .command(
+            &rig.path("bin"),
+            &[
+                "--no-units",
+                "--assets",
+                rig.path("assets").to_str().unwrap(),
+            ],
+        )
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("kernel"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!install::guest_dir(&rig.path("data")).exists());
 }
 
 #[test]

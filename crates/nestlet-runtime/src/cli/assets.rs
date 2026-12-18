@@ -59,9 +59,18 @@ fn invalid(text: impl Into<String>) -> io::Error {
 }
 
 impl Manifest {
-    /// The manifest of this binary.
+    /// The manifest of this binary. Debug builds (the integration tests) read the file named by
+    /// `NESTLET_TEST_GUEST_MANIFEST` instead, so those tests need no 18 MB of real assets; release
+    /// builds ignore it.
     pub(super) fn embedded() -> io::Result<Self> {
-        let manifest = Self::parse(MANIFEST)?;
+        #[cfg(debug_assertions)]
+        let text = match std::env::var_os("NESTLET_TEST_GUEST_MANIFEST") {
+            Some(path) => fs::read_to_string(path)?,
+            None => MANIFEST.to_owned(),
+        };
+        #[cfg(not(debug_assertions))]
+        let text = MANIFEST;
+        let manifest = Self::parse(&text)?;
         if manifest.version != install::VERSION {
             return Err(invalid(format!(
                 "guest-assets.json is for nestlet {}, this is {}",
@@ -366,6 +375,8 @@ mod tests {
     fn the_embedded_manifest_is_valid_for_this_version() {
         let manifest = Manifest::embedded().unwrap();
         assert_eq!(manifest.version(), install::VERSION);
+        // A binary is released only with the digests of the published files (`bun run guest:pin`).
+        assert!(manifest.published());
         assert!(
             manifest
                 .url("kernel")
@@ -442,7 +453,15 @@ mod tests {
 
     #[tokio::test]
     async fn placeholder_digests_refuse_a_download_and_accept_a_directory_unverified() {
-        let placeholder = Manifest::embedded().unwrap();
+        let files: Vec<_> = install::GUEST_FILES
+            .iter()
+            .map(|name| serde_json::json!({ "name": name, "size": 0, "sha256": PLACEHOLDER }))
+            .collect();
+        let placeholder = Manifest::parse(
+            &serde_json::json!({ "version": install::VERSION, "base_url": "http://127.0.0.1:1/", "files": files })
+                .to_string(),
+        )
+        .unwrap();
         assert!(!placeholder.published());
         let data = tempfile::tempdir().unwrap();
         let error = install(&placeholder, data.path(), Source::Download)
