@@ -122,6 +122,9 @@ message Machine {
   OwnershipMode ownership_mode = 12 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
   // Milliseconds left on a lease; absent unless the mode is LEASE and the machine has run.
   optional uint32 lease_remaining_ms = 13 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // The image reference the machine was started from, as requested (a tag or a digest
+  // reference); empty for a system disk and for a machine derived from one.
+  string image_reference = 14 [(nestlet.field) = {internal: "used by the CLI inventory; the SDK reports the digest"}];
 }
 // Boots a stopped machine again.
 message RestartMachineRequest {

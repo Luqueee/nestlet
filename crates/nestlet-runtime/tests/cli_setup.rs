@@ -165,6 +165,69 @@ fn no_units_leaves_systemd_alone() {
     assert!(!rig.path("config").exists());
 }
 
+fn linger_setup(rig: &Rig, loginctl: &str) -> Output {
+    let bin = rig.path("bin");
+    script(
+        &bin.join("loginctl"),
+        &format!(
+            "echo \"$*\" >> {}\n{loginctl}",
+            rig.path("loginctl.log").display()
+        ),
+    );
+    rig.setup(
+        &bin,
+        &[
+            "--no-units",
+            "--linger",
+            "--assets",
+            rig.path("assets").to_str().unwrap(),
+        ],
+    )
+}
+
+#[test]
+fn linger_flag_enables_linger_and_reports_it() {
+    let rig = Rig::new();
+    let output = linger_setup(&rig, "exit 0");
+    assert!(
+        text(&output.stdout).contains("linger enabled"),
+        "{}",
+        text(&output.stdout)
+    );
+    assert_eq!(
+        fs::read_to_string(rig.path("loginctl.log")).unwrap(),
+        "enable-linger\n"
+    );
+}
+
+#[test]
+fn refused_linger_names_the_error_and_the_manual_command() {
+    let rig = Rig::new();
+    let output = linger_setup(&rig, "echo 'Access denied' >&2; exit 1");
+    assert_eq!(output.status.code(), Some(1));
+    let (out, err) = (text(&output.stdout), text(&output.stderr));
+    assert!(!out.contains("linger enabled"), "{out}");
+    assert!(
+        err.contains("Access denied") && err.contains("sudo loginctl enable-linger"),
+        "{err}"
+    );
+}
+
+#[test]
+fn without_the_flag_linger_is_left_alone() {
+    let rig = Rig::new();
+    script(&rig.path("bin").join("loginctl"), "exit 1");
+    let output = rig.setup(
+        &rig.path("bin"),
+        &["--assets", rig.path("assets").to_str().unwrap()],
+    );
+    assert!(
+        text(&output.stdout).contains("loginctl enable-linger"),
+        "{}",
+        text(&output.stdout)
+    );
+}
+
 #[test]
 fn without_published_assets_setup_asks_for_a_directory_and_installs_nothing() {
     let rig = Rig::new();

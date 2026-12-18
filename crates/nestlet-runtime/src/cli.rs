@@ -23,7 +23,7 @@ mod terminal;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]   (alpine, /bin/sh)\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\nFirst use: `nestlet setup` installs the guest assets and the user service.";
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]   (alpine, /bin/sh)\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\nFirst use: `nestlet setup` installs the guest assets and the user service.";
 /// What a bare `nestlet run` opens.
 const DEFAULT_IMAGE: &str = "alpine";
 const DEFAULT_SHELL: &str = "/bin/sh";
@@ -150,10 +150,17 @@ fn inventory_row(machine: &wire::Machine) -> Option<String> {
         Ok(wire::MachineState::CleanupFailed) => "cleanup_failed",
         _ => "unknown",
     };
+    let image = if machine.image_reference.is_empty() {
+        // `sha256:` and 12 hex digits; shorter or odd values pass through whole.
+        let digest = &machine.image_digest;
+        digest.get(..19).unwrap_or(digest)
+    } else {
+        &machine.image_reference
+    };
     Some(format!(
         "{}\t{}\t{}",
         safe(&machine.machine_id),
-        safe(&machine.image_digest),
+        safe(image),
         state
     ))
 }
@@ -297,6 +304,22 @@ mod tests {
             inventory_row(&machine).unwrap(),
             "id\\n\tsha256:\\u{1b}x\trunning"
         );
+    }
+
+    #[test]
+    fn inventory_shows_the_requested_reference_else_a_short_digest() {
+        let row = |reference: &str| {
+            inventory_row(&wire::Machine {
+                machine_id: "m".into(),
+                image_reference: reference.into(),
+                image_digest: format!("sha256:{}", "ab".repeat(32)),
+                state: wire::MachineState::Running as i32,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(row("alpine:3.20"), "m\talpine:3.20\trunning");
+        assert_eq!(row(""), "m\tsha256:abababababab\trunning");
     }
 
     #[test]

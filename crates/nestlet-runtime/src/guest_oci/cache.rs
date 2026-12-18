@@ -184,8 +184,9 @@ impl CacheEntry {
             Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
             Err(error) => return Err(error.into()),
         };
-        if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
-            return Err(invalid("cache directory is not read-only"));
+        // 0555 is the legacy mode; new entries are 0700 so the owner can remove them.
+        if !matches!(dir.metadata()?.permissions().mode() & 0o7777, 0o555 | 0o700) {
+            return Err(invalid("cache directory has unexpected permissions"));
         }
         let disk = open_file(&dir, &self.disk)?;
         regular(&disk, true)?;
@@ -224,11 +225,11 @@ impl CacheEntry {
         record.set_permissions(fs::Permissions::from_mode(0o444))?;
         regular(&record, true)?;
         drop(record);
-        dir.set_permissions(fs::Permissions::from_mode(0o555))?;
+        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
         let result = (|| {
             dir.sync_all()?;
-            if dir.metadata()?.permissions().mode() & 0o7777 != 0o555 {
-                return Err(invalid("cache directory is not read-only"));
+            if dir.metadata()?.permissions().mode() & 0o7777 != 0o700 {
+                return Err(invalid("cache directory is not owner-private"));
             }
             renameat_with(
                 CWD,

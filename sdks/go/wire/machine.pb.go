@@ -468,8 +468,11 @@ type Machine struct {
 	OwnershipMode OwnershipMode `protobuf:"varint,12,opt,name=ownership_mode,json=ownershipMode,proto3,enum=nestlet.machines.v1.OwnershipMode" json:"ownership_mode,omitempty"`
 	// Milliseconds left on a lease; absent unless the mode is LEASE and the machine has run.
 	LeaseRemainingMs *uint32 `protobuf:"varint,13,opt,name=lease_remaining_ms,json=leaseRemainingMs,proto3,oneof" json:"lease_remaining_ms,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The image reference the machine was started from, as requested (a tag or a digest
+	// reference); empty for a system disk and for a machine derived from one.
+	ImageReference string `protobuf:"bytes,14,opt,name=image_reference,json=imageReference,proto3" json:"image_reference,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Machine) Reset() {
@@ -591,6 +594,13 @@ func (x *Machine) GetLeaseRemainingMs() uint32 {
 		return *x.LeaseRemainingMs
 	}
 	return 0
+}
+
+func (x *Machine) GetImageReference() string {
+	if x != nil {
+		return x.ImageReference
+	}
+	return ""
 }
 
 // Boots a stopped machine again.
@@ -808,7 +818,7 @@ const file_nestlet_machines_v1_machine_proto_rawDesc = "" +
 	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\"s\n" +
 	"\x14DeleteMachineRequest\x12[\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\"\xab\b\n" +
+	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId\"\x91\t\n" +
 	"\aMachine\x12+\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB\f\xa2\xb5\x18\b*\x02 \x01:\x02idR\tmachineId\x12\x1a\n" +
@@ -824,7 +834,8 @@ const file_nestlet_machines_v1_machine_proto_rawDesc = "" +
 	" \x01(\v2 .nestlet.machines.v1.TcpEndpointB\x06\xa2\xb5\x18\x02H\x01H\x01R\aforward\x88\x01\x01\x12r\n" +
 	"\bworkload\x18\v \x01(\v2#.nestlet.machines.v1.WorkloadStatusB,\xa2\xb5\x18(2&read through the generated gRPC clientH\x02R\bworkload\x88\x01\x01\x12w\n" +
 	"\x0eownership_mode\x18\f \x01(\x0e2\".nestlet.machines.v1.OwnershipModeB,\xa2\xb5\x18(2&read through the generated gRPC clientR\rownershipMode\x12_\n" +
-	"\x12lease_remaining_ms\x18\r \x01(\rB,\xa2\xb5\x18(2&read through the generated gRPC clientH\x03R\x10leaseRemainingMs\x88\x01\x01:F\x8a\xb5\x18\x1b\n" +
+	"\x12lease_remaining_ms\x18\r \x01(\rB,\xa2\xb5\x18(2&read through the generated gRPC clientH\x03R\x10leaseRemainingMs\x88\x01\x01\x12d\n" +
+	"\x0fimage_reference\x18\x0e \x01(\tB;\xa2\xb5\x18725used by the CLI inventory; the SDK reports the digestR\x0eimageReference:F\x8a\xb5\x18\x1b\n" +
 	"\amachine\x12\n" +
 	"machine_id\x1a\x04name\xaa\xb5\x18#\n" +
 	"\fMachineReply\x12\amachine\"\n" +

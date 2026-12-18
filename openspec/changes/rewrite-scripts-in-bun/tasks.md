@@ -19,4 +19,4 @@
 
 ## 4. Verification
 
-- [ ] 4.1 `bun test` in `scripts/`, `bun run check`, `bun run check:api`, a real rig run through `bun run test:rig`, and CI green on the pull request.
+- [x] 4.1 `bun test` in `scripts/`, `bun run check`, `bun run check:api`, a real rig run through `bun run test:rig`, and CI green on the pull request. Verified by every PR since #141: `bun test`, `bun run check`, `bun run check:api` and `bun run test:rig` in CI and locally; guest-assets workflow also runs on Bun.
