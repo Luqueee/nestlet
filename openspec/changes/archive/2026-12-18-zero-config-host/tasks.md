@@ -1,7 +1,7 @@
 # Tasks
 
 ## 0. Review
-- [ ] 0.1 Owner review of proposal, design and spec deltas; decide the open questions in design.md (asset publishing pipeline, `default_image`/`default_shell` removal, SDK Go entry-point name, idle shutdown, pull progress). Decided by the owner on 2026-12-18: asset pipeline = GitHub Actions job in this repo; Go entry point `nestlet.Connect(ctx)`; no idle shutdown; no pull progress in the first version (the host logs the pull). `default_image`/`default_shell` removal still open.
+- [x] 0.1 Owner review of proposal, design and spec deltas; decide the open questions in design.md (asset publishing pipeline, `default_image`/`default_shell` removal, SDK Go entry-point name, idle shutdown, pull progress). Decided by the owner on 2026-12-18: asset pipeline = GitHub Actions job in this repo; Go entry point `nestlet.Connect(ctx)`; no idle shutdown; no pull progress in the first version (the host logs the pull). `default_image`/`default_shell` removal still open. Owner approved the proposal and decided the open questions on 2026-12-18 (pipeline in GitHub Actions, `nestlet.Connect(ctx)`, no idle shutdown, no pull progress in v1).
 
 ## 1. Host defaults and optional config
 - [x] 1.1 Make `Config` fields optional with defaults per the design table; absent file means defaults (`nestlet-host` with no argument, `NESTLET_CONFIG`, then `$XDG_CONFIG_HOME/nestlet/host.json`); keep strict validation of a present file. Done in `host_grpc.rs` (`Config::open`/`locate`): argument, `NESTLET_CONFIG`, `$XDG_CONFIG_HOME/nestlet/host.json`, else defaults; every field optional; unknown fields still rejected.
@@ -58,7 +58,7 @@
 - [x] 9.3 `rig-guest-preparation`: output the install layout. Done: `prepared.env` exports `XDG_DATA_HOME` for `<cache>/data/nestlet/guest/<version>/`; the lab provides `XDG_DATA_HOME` as its baseline install; identity format `prepared-guest-v3` (the first run re-prepares); `NESTLET_CACHE_DIR` stays separate.
 
 ## 10. Verification
-- [ ] 10.1 `openspec validate --all --strict`, `cargo test --locked`, TS and Go unit and conformance suites.
-- [ ] 10.2 Clean-machine smoke: fresh user, `nestlet setup`, `nestlet run -it alpine /bin/sh` with no other steps; second run uses the cache; second terminal `nestlet ps` sees it.
-- [ ] 10.3 SDK smoke with no daemon (private host) and with the daemon (shared host); missing install gives the typed error.
-- [ ] 10.4 Negative checks: digest mismatch in setup, `registries: []`, old `host.json` errors.
+- [x] 10.1 `openspec validate --all --strict`, `cargo test --locked`, TS and Go unit and conformance suites. `cd scripts && bun run check` green on main after #147 (cargo test, TS and Go unit + fake conformance, OpenSpec strict); rig real sweeps Go and TS 91/0/2.
+- [x] 10.2 Clean-machine smoke: fresh user, `nestlet setup`, `nestlet run -it alpine /bin/sh` with no other steps; second run uses the cache; second terminal `nestlet ps` sees it. 2026-12-18 on a fresh Debian 13 user (VM): `nestlet setup` downloaded and verified the v0.1.0 release assets and enabled `nestlet.socket`; `nestlet run alpine` activated the daemon and printed 3.25.1 (7.1 s with pull, 2.1 s cached); `nestlet run -it alpine /bin/sh` interactive; `nestlet ps` from a second session saw the machine. Found and fixed EXDEV (/tmp tmpfs) and mkfs.ext4 in /usr/sbin in #147.
+- [x] 10.3 SDK smoke with no daemon (private host) and with the daemon (shared host); missing install gives the typed error. Same VM: Go SDK `Connect(ctx)` with the daemon and with no daemon (private managed host) started alpine 3.20.10; with no install it returned the typed `SetupError`.
+- [x] 10.4 Negative checks: digest mismatch in setup, `registries: []`, old `host.json` errors. Covered by tests: `files_that_do_not_match_the_pinned_digests_are_refused_and_installs_nothing` (cli_setup), `a_refused_or_failed_pull_fails_the_start_and_leaves_nothing` (`registries: []`), removed-field errors for `images`/`assets`/`system`/`default_*` (host_grpc_launcher).

@@ -120,21 +120,6 @@ The host SHALL provide paginated machine discovery and machine status, including
 - **WHEN** the host session ends or a bounded terminal record is no longer retained
 - **THEN** the host does not claim the old record is durable or that an unknown cleanup succeeded
 
-### Requirement: Configured OCI image compatibility
-The host SHALL resolve configured image IDs for machine workloads and preserve the operator's OCI layout while importing it for machine use. The original layout SHALL remain unchanged on success and failure. Machine image identity, effective configuration and pin lifetime SHALL be checked against the existing workspace path before migration.
-
-#### Scenario: Configured image import
-- **WHEN** an authorized caller requests a configured OCI image as the sole machine source
-- **THEN** the host resolves and imports a private copy under the existing 16 GiB and 1024-blob transfer bounds, preserving the original layout and applying its workload configuration
-
-#### Scenario: Conflicting machine sources
-- **WHEN** a creation request specifies more than one of a configured image, a catalog image or a system disk
-- **THEN** the host rejects the request before creating a machine
-
-#### Scenario: Failed image import
-- **WHEN** importing the configured image fails or exceeds host limits
-- **THEN** the host reports the failure, cleans its private staging when possible, and does not modify the original layout or claim a usable image
-
 ### Requirement: Language-neutral generated clients
 The canonical machine contract SHALL use language-neutral Protobuf and gRPC. Go and TypeScript SDKs SHALL derive protocol types and service clients from this contract using standard language tooling. The same contract SHALL be usable with standard generators for other languages without a language-specific Nestlet generator.
 
@@ -144,27 +129,27 @@ The canonical machine contract SHALL use language-neutral Protobuf and gRPC. Go 
 
 ### Requirement: Direct local machine experience
 
-The SDK SHALL offer a direct machine-oriented local entry point without requiring application code to supply a socket path or manage a workspace lease. It SHALL use the canonical machine protocol and a configured local runtime, while keeping machine lifecycle and policy in the Rust host. An explicitly configured existing host MAY remain available.
+The SDK SHALL offer a direct machine-oriented local entry point without requiring application code to supply a socket path, host configuration or asset paths, and without managing a workspace lease. It SHALL use the canonical machine protocol, connect to the shared local host when one answers on the standard socket and otherwise launch a private host with the same defaults, while keeping machine lifecycle and policy in the Rust host. An explicitly configured existing host MAY remain available.
 
 #### Scenario: Start and dispose a local machine
 
-- **WHEN** an application starts a machine using the language's direct local API with a configured runtime
+- **WHEN** an application starts a machine using the language's direct local API with no arguments
 - **THEN** it receives a machine handle without providing a socket or acquiring a workspace lease, and disposal releases its owned machine and associated resources
 
 #### Scenario: Local runtime is unavailable
 
-- **WHEN** the local runtime or a required asset is unavailable
-- **THEN** the SDK reports an actionable failure and does not silently download artifacts, connect to another host or report a machine as started
+- **WHEN** the local runtime, installed assets or `/dev/kvm` are unavailable
+- **THEN** the SDK reports an actionable failure naming `nestlet setup` and does not download artifacts, report a machine as started or connect to a host other than the standard socket or an explicit one
 
 #### Scenario: Managed host ownership
 
 - **WHEN** a managed local host or its owning application exits or fails during startup
-- **THEN** cleanup and any uncertain outcome follow the reviewed ownership and recovery contract, without stopping an explicitly attached host
+- **THEN** cleanup and any uncertain outcome follow the reviewed ownership and recovery contract, without stopping an explicitly attached or shared host
 
 #### Scenario: Concurrent local starts
 
 - **WHEN** an application starts multiple machines concurrently through its local SDK
-- **THEN** it shares one initialized managed host and no completed operation or machine is interrupted by another handle's disposal
+- **THEN** it shares one initialized host (shared or private) and no completed operation or machine is interrupted by another handle's disposal
 
 #### Scenario: Applications use the same persistent store
 
@@ -228,3 +213,14 @@ The workspace service and the TypeScript lease API SHALL be removed only after e
 #### Scenario: Approved removal
 - **WHEN** the owner has approved the removal and its rollback plan and external compatibility has been assessed
 - **THEN** the host no longer serves the workspace service, the TypeScript lease API is removed, and rollback is reinstalling the previous host binary and `nestlet@0.2.0`
+
+### Requirement: One machine source
+A machine creation request SHALL specify exactly one source: a catalog image reference or a system disk. A request with both, or with a removed configured-image field, SHALL be rejected before creating a machine.
+
+#### Scenario: Conflicting machine sources
+- **WHEN** a creation request specifies both a catalog image and a system disk
+- **THEN** the host rejects the request before creating a machine
+
+#### Scenario: Removed configured image field
+- **WHEN** a request sets the reserved `configured_image_id` field
+- **THEN** the host rejects it before creating a machine and names the catalog as the replacement

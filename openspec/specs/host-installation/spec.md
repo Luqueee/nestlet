@@ -1,0 +1,93 @@
+# host-installation Specification
+
+## Purpose
+
+Install and run Nestlet on a Linux user account with one command and no configuration: guest assets verified against digests pinned in the binary, standard paths, and a socket-activated user daemon that the CLI and SDKs reach without knowing how it was started.
+
+## Requirements
+
+### Requirement: Socket-activated user daemon
+The host SHALL run as a systemd user service started by socket activation on `$XDG_RUNTIME_DIR/nestlet/host.sock`, without root. Given a socket by systemd (`LISTEN_PID` equals its process ID, one descriptor in `LISTEN_FDS`), it SHALL serve on it, reject a descriptor that is not a Unix stream socket, and keep refusing peers that are not the host's user.
+
+#### Scenario: First connection starts the host
+- **WHEN** the socket unit is active, the service is stopped and a client connects to the standard socket
+- **THEN** systemd starts the service, the host serves the queued connection and no other process was started by the client
+
+#### Scenario: Another user through the activated socket
+- **WHEN** a process of another user reaches the activated socket
+- **THEN** the host closes the connection without serving a request
+
+#### Scenario: Invalid inherited descriptor
+- **WHEN** the passed descriptor is not a Unix stream socket or `LISTEN_PID` is not the host's process ID
+- **THEN** the host does not serve it and reports the reason on its log
+
+### Requirement: Foreground host remains
+The foreground `nestlet-host` SHALL remain available for debugging and systems without systemd. It SHALL bind the standard or configured socket with the existing directory and socket modes and SHALL refuse to bind over a socket that systemd holds.
+
+#### Scenario: Foreground host
+- **WHEN** a user runs `nestlet-host` in a terminal without systemd
+- **THEN** it binds the standard socket (or the configured one) with the existing directory and socket modes and serves until stopped
+
+#### Scenario: Socket held by systemd
+- **WHEN** the socket unit is active and a user runs a foreground host on the same path
+- **THEN** the foreground host refuses to bind and says systemd holds the socket
+
+### Requirement: Standard locations
+Host, CLI and SDKs SHALL agree without configuration on: socket `$XDG_RUNTIME_DIR/nestlet/host.sock`; guest assets `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `share/nestlet/guest/<version>/` next to the binary; state under `$XDG_STATE_HOME/nestlet/`; optional configuration `$XDG_CONFIG_HOME/nestlet/host.json`. `<version>` is the host binary's version; XDG fallbacks are the usual `$HOME` subdirectories.
+
+#### Scenario: Defaults resolve without configuration
+- **WHEN** a host starts with no configuration file and no overrides
+- **THEN** it uses the locations above and creates the state directory with mode 0700
+
+#### Scenario: Assets of another version
+- **WHEN** only assets for a different version are installed
+- **THEN** the host does not use them and reports that assets for its own version are missing and that `nestlet setup` installs them
+
+### Requirement: One-command setup
+`nestlet setup` SHALL, without root, check `/dev/kvm` access, find OVMF firmware, download the guest assets (kernel, initramfs, boot image, blank disk) for its own version into the standard location, install and enable the user units, and report what is missing. It SHALL be safe to rerun and the only place that downloads assets. Each file SHALL match the SHA-256 compiled into the binary before it is moved into place.
+
+#### Scenario: Fresh user
+- **WHEN** a user without any Nestlet files runs `nestlet setup` on a host with `/dev/kvm`, QEMU and OVMF installed
+- **THEN** the assets and units are installed, the socket unit is active and `nestlet run -it alpine /bin/sh` works with no other step
+
+#### Scenario: Digest mismatch
+- **WHEN** a downloaded file does not match its pinned SHA-256
+- **THEN** setup installs nothing, removes its temporary files, leaves a previous installation unchanged and exits nonzero naming the file
+
+#### Scenario: Repeated setup
+- **WHEN** setup runs on a host where it already completed
+- **THEN** verified assets are not downloaded again, the units are brought to the current definition and the command succeeds
+
+#### Scenario: Missing prerequisite
+- **WHEN** `/dev/kvm` is not accessible, OVMF is not found or QEMU is not on `PATH`
+- **THEN** setup names each missing prerequisite and the usual remedy, and does not claim success
+
+#### Scenario: Lingering
+- **WHEN** the user's systemd instance would stop at logout
+- **THEN** setup says so and names `loginctl enable-linger` without running it
+
+### Requirement: Guest assets have one source
+Guest asset paths SHALL NOT be named by CLI flags, SDK options or the host configuration. The host SHALL resolve them only from the standard locations.
+
+#### Scenario: Former assets section
+- **WHEN** a host configuration contains an `assets` section
+- **THEN** the host rejects it, starts nothing and names `nestlet setup` as the replacement
+
+### Requirement: Optional host configuration
+The host SHALL start with no configuration file, applying a default to every field. The file is for the operator of a shared host: limits, bridges, NAT, registries, build, tool and firmware overrides and the store location. Machines SHALL always be served; the former `system` fields are top-level. A present file SHALL be validated strictly: unknown, removed and former fields SHALL be rejected naming the replacement, and no resource created. The CLI and SDKs SHALL NOT read it.
+
+#### Scenario: No file
+- **WHEN** the host starts with no configuration file
+- **THEN** it serves machines with the documented defaults, pulling allowed from Docker Hub only, no bridges, NAT off and no build
+
+#### Scenario: Operator limits
+- **WHEN** the file sets `max_machines` and `registries`
+- **THEN** those values apply and every other field keeps its default
+
+#### Scenario: Removed fields
+- **WHEN** the file contains `images`, `default_image`, `default_shell` or a `system` section
+- **THEN** the host rejects it, names the replacement for each and starts nothing
+
+#### Scenario: Invalid present file
+- **WHEN** the file exists but is not valid
+- **THEN** the host fails to start instead of falling back to defaults
