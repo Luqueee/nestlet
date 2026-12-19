@@ -14,7 +14,8 @@ mkdir -p "$sources"
 sources=$(cd "$sources" && pwd)
 
 fetch() { # url sha256
-  local file="$sources/$(basename "$1")"
+  local file
+  file="$sources/$(basename "$1")"
   [ -f "$file" ] || curl -fsSL --retry 3 -o "$file" "$1"
   echo "$2  $file" | sha256sum -c --quiet - || { echo "$file does not match its pinned SHA-256" >&2; rm -f "$file"; exit 1; }
 }
