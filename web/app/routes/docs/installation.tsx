@@ -9,8 +9,8 @@ export default function Installation() {
     <>
       <PageHeader title="Installation">
         Install the <code>nestlet</code> CLI and its host on Linux x86-64, then run{" "}
-        <code>nestlet setup</code> to check your system and download the guest kernel. Setup needs
-        no configuration file; you add one later only to turn on networking.
+        <code>nestlet setup</code> to check your system and download the guest kernel. You don't
+        need a configuration file.
       </PageHeader>
       <Lesson
         aside={
@@ -24,6 +24,7 @@ export default function Installation() {
                 "QEMU, qemu-img and OVMF firmware",
                 "mkfs.ext4, from e2fsprogs",
                 "A systemd user session",
+                "passt, for machines with network access",
               ]}
             />
             <Note title="No systemd?">
@@ -51,7 +52,7 @@ export default function Installation() {
           lang="Shell"
           label="Terminal"
           code={`$ curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
-downloading nestlet 0.2.4
+downloading nestlet 0.3.0
 installed nestlet and nestlet-host in /home/you/.local/bin
 run: nestlet setup`}
         />
@@ -81,8 +82,8 @@ $ gh attestation verify $f --repo Luqueee/nestlet`}
 
         <h2>Set up the host</h2>
         <p>
-          Run setup as your normal user; it doesn't use sudo. It checks KVM, QEMU, the OVMF firmware
-          and mkfs.ext4, downloads the guest kernel and disks (about 16 MB) into{" "}
+          Run setup as your normal user; it doesn't use sudo. It checks KVM, QEMU, the OVMF
+          firmware, mkfs.ext4 and passt, downloads the guest kernel and disks (about 16 MB) into{" "}
           <code>~/.local/share/nestlet/guest/</code>, and installs a systemd user service for the
           host. From then on, systemd starts the host the first time you run a command.
         </p>
@@ -90,15 +91,16 @@ $ gh attestation verify $f --repo Luqueee/nestlet`}
           lang="Shell"
           label="Terminal"
           code={`$ nestlet setup
-nestlet setup (nestlet 0.2.4)
+nestlet setup (nestlet 0.3.0)
 ok       /dev/kvm is readable and writable
 ok       OVMF firmware: /usr/share/edk2/x64/OVMF_CODE.4m.fd
 ok       qemu-system-x86_64: /usr/bin/qemu-system-x86_64
 ok       qemu-img: /usr/bin/qemu-img
 ok       mkfs.ext4: /usr/bin/mkfs.ext4
+ok       passt: /usr/bin/passt
 downloading kernel (13394944 bytes)
 …
-ok       guest assets installed and verified: /home/you/.local/share/nestlet/guest/0.2.4
+ok       guest assets installed and verified: /home/you/.local/share/nestlet/guest/0.3.0
 …
 nestlet setup done: \`nestlet run -it alpine /bin/sh\``}
         />
@@ -128,20 +130,14 @@ nestlet setup done: \`nestlet run -it alpine /bin/sh\``}
         </p>
         <CodeBlock lang="Shell" label="Terminal" code={"$ nestlet run alpine uname -s\nLinux"} />
 
-        <h2>Turn on networking</h2>
+        <h2>Give a machine network access</h2>
         <p>
-          Machines start without network access. To use <code>nestlet run --network</code> or to
-          forward a port from the SDK, turn on user-mode NAT in the host configuration file. Create
-          the file and its directory if they don't exist.
+          Machines start offline. <code>--network</code> connects one to the internet through{" "}
+          <a href="https://passt.top/">passt</a>, which the host starts for that machine and stops
+          with it. Install the <code>passt</code> package from your distribution; setup prints an{" "}
+          <code>ok</code> line for it, or a <code>warning</code> if it is missing.
         </p>
-        <CodeBlock lang="JSON" label="~/.config/nestlet/host.json" code={'{\n  "nat": true\n}'} />
-        <p>The host reads this file when it starts. Restart it:</p>
-        <CodeBlock
-          lang="Shell"
-          label="Terminal"
-          code="$ systemctl --user restart nestlet.service"
-        />
-        <p>Check that a machine can resolve names now:</p>
+        <p>Check that a machine can resolve names:</p>
         <CodeBlock
           lang="Shell"
           label="Terminal"
@@ -155,12 +151,18 @@ Address: 104.20.23.154
 …`}
         />
         <p>
-          <code>10.0.2.3</code> is the DNS server that NAT provides inside the machine. Without{" "}
-          <code>--network</code>, the same command fails with <code>Connection refused</code>.
+          <code>10.0.2.3</code> is the DNS server that passt provides inside the machine. Without{" "}
+          <code>--network</code>, the same command fails with <code>Connection refused</code>. If
+          passt is missing, it fails with{" "}
+          <code>host did not acknowledge networking; update the host and retry</code>; installing
+          passt fixes it.
         </p>
         <p>
-          A machine with network access can connect to services on your computer and on your local
-          network, and so can any code you run in it. Only turn it on for workloads you trust.
+          A machine with network access can't reach services that listen only on your computer's{" "}
+          <code>127.0.0.1</code>. It can reach your local network, including your computer's own
+          address on it, and so can any code you run in it. Only give it to workloads you trust. To
+          forbid networking on a host, set <code>"nat": false</code> in{" "}
+          <code>~/.config/nestlet/host.json</code>.
         </p>
       </Lesson>
     </>
