@@ -1,4 +1,3 @@
-import { Link } from "react-router";
 import { CodeBlock } from "../../features/docs/code";
 import { docMeta } from "../../features/docs/nav";
 import { Checklist, Lesson, Note, PageHeader } from "../../features/docs/parts";
@@ -39,7 +38,7 @@ export default function WebServer() {
                   Node 24 or later, for <code>await using</code>
                 </>,
                 <>
-                  SDK 0.4 with host 0.2. The{" "}
+                  SDK 0.5 with host 0.3. The{" "}
                   <a href="https://github.com/Luqueee/nestlet/blob/main/docs/development/README.md#versioning">
                     compatibility table
                   </a>{" "}
@@ -49,39 +48,30 @@ export default function WebServer() {
                   Nestlet installed and <code>nestlet setup</code> completed
                 </>,
                 <>
-                  <code>"nat": true</code> in <code>~/.config/nestlet/host.json</code>
+                  The <code>passt</code> package, which the forward needs
                 </>,
               ]}
             />
             <Note title="Its own host">
               <code>Machine.start</code> starts a private host for your script, so the machine
               doesn't appear in <code>nestlet ps</code>. The private host reads the same{" "}
-              <code>host.json</code>. To use the shared host instead, set{" "}
-              <code>NESTLET_SOCKET</code> to <code>/run/user/1000/nestlet/host.sock</code>, with
-              your user ID.
+              <code>~/.config/nestlet/host.json</code>, if you have one. To use the shared host
+              instead, set <code>NESTLET_SOCKET</code> to{" "}
+              <code>/run/user/1000/nestlet/host.sock</code>, with your user ID.
             </Note>
             <Note title="unsupported-capability?">
-              <code>Machine start failed: unsupported-capability</code> means NAT is off. Check{" "}
-              <code>"nat": true</code> in <code>host.json</code>.
+              <code>Machine start failed: unsupported-capability</code> means the host can't provide
+              NAT: install <code>passt</code>, or remove <code>"nat": false</code> from{" "}
+              <code>host.json</code>.
             </Note>
             <Note title="Network access">
-              The forwarded port listens on <code>127.0.0.1</code> only. NAT also lets the machine
-              open outbound connections, including to your local network.
+              The forwarded port listens on <code>127.0.0.1</code> only. The machine can open
+              outbound connections, including to your local network, but can't reach services that
+              listen only on your computer's <code>127.0.0.1</code>.
             </Note>
           </>
         }
       >
-        <h2>Turn on networking</h2>
-        <p>
-          Forwarding a port needs user-mode NAT, which is off by default. If you haven't turned it
-          on yet, add this file as described in{" "}
-          <Link to="/docs/installation" viewTransition>
-            Installation
-          </Link>
-          .
-        </p>
-        <CodeBlock lang="JSON" label="~/.config/nestlet/host.json" code={'{\n  "nat": true\n}'} />
-
         <h2>Write the script</h2>
         <p>In a new directory, install the SDK from npm.</p>
         <CodeBlock lang="Shell" label="Terminal 1" code="$ npm install nestlet" />
