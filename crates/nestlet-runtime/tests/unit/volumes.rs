@@ -87,7 +87,7 @@ fn bad_names_sizes_and_duplicates_create_nothing() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     files.sort();
-    assert_eq!(files, [".lock", "data.img", "data.json"]);
+    assert_eq!(files, ["data.img"]);
     assert_eq!(kind(store.open_volume("absent", "")), ErrorKind::NotFound);
 }
 
@@ -193,28 +193,160 @@ fn a_crashed_owner_does_not_keep_the_volume_locked() {
         .expect("the lock outlived its owner");
 }
 
+/// Put a row in the registry as a host that stopped at that point would have left it.
+fn insert(store: &VolumeStore, name: &str, state: &str, creator: Option<(u32, u64)>) {
+    store
+        .db
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO volumes
+                     (name, id, bytes, state, owner_uid, created_at, creator_pid, creator_start)
+                 VALUES (?1, 'id', ?2, ?3, 0, 0, ?4, ?5)",
+                params![
+                    name,
+                    16 * MIB as i64,
+                    state,
+                    creator.map(|c| c.0),
+                    creator.map(|c| c.1 as i64)
+                ],
+            )
+            .map_err(sql)
+            .map(|_| ())
+        })
+        .unwrap();
+}
+
+fn dead_process() -> u32 {
+    let mut child = std::process::Command::new("true").spawn().unwrap();
+    let pid = child.id();
+    child.wait().unwrap();
+    pid
+}
+
+fn row_exists(store: &VolumeStore, name: &str) -> bool {
+    store
+        .db
+        .read(|conn| {
+            conn.query_row("SELECT 1 FROM volumes WHERE name = ?1", [name], |_| Ok(()))
+                .optional()
+                .map_err(sql)
+        })
+        .unwrap()
+        .is_some()
+}
+
 #[test]
 fn opening_a_store_while_another_host_creates_leaves_its_unfinished_files_alone() {
     let dir = Dir::new("shared-open");
     let creating = store(&dir, 256 * MIB);
     creating.create("data", 16 * MIB).unwrap();
-    // A creation in progress holds the lock and has a temporary file.
-    let _guard = creating.guard().unwrap();
+    // A creation in progress: a row owned by a live process, and its temporary file.
+    let me = std::process::id();
+    insert(
+        &creating,
+        "live",
+        "creating",
+        Some((me, process_start(me).unwrap())),
+    );
     fs::write(creating.root.join(".create-live.img"), b"mkfs running").unwrap();
     let other = store(&dir, 256 * MIB);
     assert!(creating.root.join(".create-live.img").is_file());
+    assert!(row_exists(&other, "live"));
     assert_eq!(other.manifest("data").unwrap().bytes, 16 * MIB);
-    drop(_guard);
-    // A concurrent fork may briefly retain the lock after this thread drops it.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while creating.root.join(".create-live.img").exists() {
-        let _ = store(&dir, 256 * MIB);
-        assert!(
-            std::time::Instant::now() < deadline,
-            "stale creation was not swept"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
+}
+
+#[test]
+fn a_creation_whose_host_was_killed_is_removed_and_the_name_can_be_used_again() {
+    let dir = Dir::new("dead-creator");
+    let first = store(&dir, 256 * MIB);
+    // Killed after the row and the temporary file, and another after linking the image.
+    let dead = Some((dead_process(), 1));
+    insert(&first, "half", "creating", dead);
+    fs::write(first.temporary("half"), b"partial").unwrap();
+    insert(&first, "linked", "creating", dead);
+    fs::write(first.image("linked"), b"partial").unwrap();
+    let second = store(&dir, 256 * MIB);
+    for name in ["half", "linked"] {
+        assert!(!row_exists(&second, name), "{name}");
+        assert!(!second.temporary(name).exists() && !second.image(name).exists());
+        assert_eq!(kind(second.open_volume(name, "")), ErrorKind::NotFound);
     }
+    second.create("half", 16 * MIB).unwrap();
+    // The same, found by a create instead of an open.
+    insert(&second, "later", "creating", dead);
+    second.create("later", 16 * MIB).unwrap();
+}
+
+#[test]
+fn a_removal_that_was_interrupted_is_finished_by_the_next_host() {
+    let dir = Dir::new("half-removed");
+    let first = store(&dir, 256 * MIB);
+    first.create("data", 16 * MIB).unwrap();
+    first.create("gone", 16 * MIB).unwrap();
+    first
+        .db
+        .write(|tx| {
+            tx.execute("UPDATE volumes SET state = 'removing'", [])
+                .map_err(sql)
+                .map(|_| ())
+        })
+        .unwrap();
+    // One image was already deleted when the host died; the other still holds a machine.
+    fs::remove_file(first.image("gone")).unwrap();
+    let held = File::open(first.image("data")).unwrap();
+    let lock = try_lock(held).unwrap().unwrap();
+    let second = store(&dir, 256 * MIB);
+    assert!(!row_exists(&second, "gone"));
+    assert!(row_exists(&second, "data") && second.image("data").exists());
+    assert_eq!(kind(second.open_volume("data", "")), ErrorKind::NotFound);
+    drop(lock);
+    let third = store(&dir, 256 * MIB);
+    assert!(!row_exists(&third, "data") && !third.image("data").exists());
+}
+
+#[test]
+fn an_image_without_a_registry_entry_is_never_deleted_or_replaced() {
+    let dir = Dir::new("orphan");
+    let first = store(&dir, 256 * MIB);
+    fs::write(first.image("old"), b"user data").unwrap();
+    let second = store(&dir, 256 * MIB);
+    assert_eq!(
+        kind(second.create("old", 16 * MIB)),
+        ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(second.image("old")).unwrap(), b"user data");
+    assert!(!row_exists(&second, "old"));
+}
+
+#[test]
+fn hosts_filling_the_quota_together_never_exceed_it() {
+    let dir = Dir::new("quota-race");
+    let barrier = std::sync::Barrier::new(2);
+    let results: Vec<io::Result<VolumeManifest>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|name| {
+                let (dir, barrier) = (&dir, &barrier);
+                scope.spawn(move || {
+                    let host = store(dir, 40 * MIB);
+                    barrier.wait();
+                    host.create(name, 32 * MIB)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    assert!(
+        results
+            .iter()
+            .filter_map(|r| r.as_ref().err())
+            .all(|e| e.kind() == ErrorKind::StorageFull)
+    );
 }
 
 #[test]
