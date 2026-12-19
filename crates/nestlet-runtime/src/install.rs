@@ -6,7 +6,8 @@
 use std::{
     env,
     ffi::OsString,
-    io,
+    fs, io,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -84,6 +85,43 @@ pub(crate) fn default_socket() -> io::Result<PathBuf> {
             "cannot locate the host socket: XDG_RUNTIME_DIR is not set; set it, or name the socket (`--host` or NESTLET_HOST for the CLI, `socket` in the host configuration for a host)",
         )),
     }
+}
+
+/// Longest cause a host leaves in [`start_error_file`].
+const START_ERROR_MAX: usize = 4096;
+
+/// Where a socket-activated host leaves the error it exited with: it has no terminal, and the
+/// CLI that activated it only sees the connection close. Next to the socket, in its private dir.
+pub(crate) fn start_error_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("host.error")
+}
+
+/// Record `cause` at `path` (mode 0600, replaced atomically).
+pub(crate) fn write_start_error(path: &Path, cause: &str) -> io::Result<()> {
+    let mut end = cause.len().min(START_ERROR_MAX);
+    while !cause.is_char_boundary(end) {
+        end -= 1;
+    }
+    let temporary = path.with_extension("error.tmp");
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| io::Write::write_all(&mut file, &cause.as_bytes()[..end]))?;
+    fs::rename(&temporary, path)
+}
+
+/// The cause at `path`, if it is a small regular file of this user.
+pub(crate) fn read_start_error(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let mine = meta.uid() == rustix::process::geteuid().as_raw();
+    if !meta.is_file() || !mine || meta.len() > START_ERROR_MAX as u64 {
+        return None;
+    }
+    let cause = fs::read_to_string(path).ok()?;
+    Some(cause.trim().to_owned()).filter(|cause| !cause.is_empty())
 }
 
 /// Where guest assets are looked up, in order: the user data dir, then `share` next to the binary.

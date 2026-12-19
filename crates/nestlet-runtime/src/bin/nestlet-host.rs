@@ -3,7 +3,15 @@ use std::{env, io, path::PathBuf};
 #[path = "nestlet-host/managed.rs"]
 mod managed;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() {
+    // `Display`, not the `Debug` form a returned error would print: this is what the journal shows.
+    if let Err(error) = run() {
+        eprintln!("nestlet-host: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = env::args_os().skip(1);
     let first = args.next();
     if first.as_deref() == Some("--version".as_ref()) {
