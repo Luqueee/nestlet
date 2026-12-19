@@ -158,7 +158,13 @@ fn the_cli_shows_why_an_activated_host_died() {
         "Display, not Debug: {journal}"
     );
     let cause = fs::read_to_string(&record).unwrap();
-    assert!(cause.contains("firmware"), "{cause}");
+    assert!(
+        cause.contains(&format!(
+            "firmware code {} is not a file",
+            dir.path().join("code.fd").display()
+        )),
+        "{cause}"
+    );
     assert!(journal.contains(cause.trim()), "{journal}");
     assert_eq!(
         fs::metadata(&record).unwrap().permissions().mode() & 0o777,
