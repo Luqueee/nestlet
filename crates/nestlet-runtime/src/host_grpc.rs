@@ -771,6 +771,7 @@ async fn serve(
     config_file: Option<&Path>,
     record: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    install::check_engine()?;
     let config = Config::open(config_file)?;
     config.validate_host()?;
     // Under socket activation systemd owns the socket and its modes; `socket` is ignored.

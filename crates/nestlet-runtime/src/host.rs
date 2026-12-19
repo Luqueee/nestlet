@@ -422,6 +422,12 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
+    // An engine is complete or refused (`install::check_engine`): nothing is taken from outside it.
+    if let Some(engine) = crate::install::engine() {
+        let path = engine.join("bin").join(name);
+        expect(name, &path, is_executable, "an executable file")?;
+        return Ok(path);
+    }
     let extra = if SBIN_TOOLS.contains(&name) {
         SBIN
     } else {

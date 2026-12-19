@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: The engine holds everything a host needs
-The engine SHALL be one directory holding the static `nestlet-host`, `qemu-system-x86_64`, `qemu-img`, `passt`, `mke2fs` and `debugfs` in `bin/`, the OVMF firmware in `firmware/`, the guest assets of its version in `guest/`, and `NOTICE` and `SOURCES.txt`. With only the engine and `/dev/kvm`, a host SHALL start machines from images.
+The engine SHALL be one directory holding the static `nestlet-host`, `qemu-system-x86_64`, `qemu-img`, `passt`, `mkfs.ext4` and `debugfs` in `bin/`, the OVMF firmware in `firmware/`, the QEMU option ROMs in `share/qemu/`, the guest assets of its version in `guest/`, and `NOTICE` and `SOURCES.txt`. With only the engine and `/dev/kvm`, a host SHALL start machines from images.
 
 #### Scenario: Empty PATH
 - **WHEN** a host started with `--engine` runs with an empty `PATH` and no installed assets, firmware or QEMU
@@ -9,10 +9,10 @@ The engine SHALL be one directory holding the static `nestlet-host`, `qemu-syste
 
 #### Scenario: Incomplete engine
 - **WHEN** the engine lacks a program or the firmware
-- **THEN** the host exits at start with an error naming the missing file and the engine directory
+- **THEN** the host exits at start with an error naming the missing file and the engine directory, and takes nothing from the system instead
 
 ### Requirement: The host prefers the engine it is given
-`nestlet-host --engine DIR` and `NESTLET_ENGINE=DIR` SHALL make the host look for its programs, firmware and guest assets in `DIR` before `PATH` and the installed locations. A path set in `host.json` SHALL still take precedence. Without either, the host SHALL behave as before.
+`nestlet-host --engine DIR` and `NESTLET_ENGINE=DIR` SHALL make the host take its programs, firmware and guest assets from `DIR` and from nowhere else; an incomplete engine SHALL be refused. A path set in `host.json` SHALL still take precedence for a program. Without either, the host SHALL behave as before.
 
 #### Scenario: Engine and system install
 - **WHEN** QEMU is on `PATH` and a host is also given an engine

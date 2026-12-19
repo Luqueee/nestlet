@@ -14,7 +14,7 @@ use tonic::transport::Endpoint;
 use crate::{host_grpc::machines::wire, install};
 
 mod args;
-mod assets;
+pub(crate) mod assets;
 #[cfg(test)]
 mod boundary;
 mod client;

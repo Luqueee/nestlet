@@ -1,8 +1,10 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { channel } from '../rpc/channel';
 import type { HostConnection } from '../rpc/connection';
@@ -129,13 +131,37 @@ function managedConnection(
     },
   };
 }
+const setupMessage =
+  'nestlet-host was not found on PATH and no engine is available: install Nestlet and run `nestlet setup`';
+
+/** The command and leading arguments that start a host: an installed `nestlet-host` on PATH first (a system install is never shadowed), else the engine package, else undefined. Nothing is downloaded. */
+export function hostCommand(
+  path: string | undefined,
+  resolve: (id: string) => string = createRequire(import.meta.url).resolve,
+): { command: string; args: string[] } | undefined {
+  for (const entry of (path ?? '').split(delimiter)) {
+    if (!entry) continue;
+    try {
+      accessSync(join(entry, 'nestlet-host'), constants.X_OK);
+      return { command: 'nestlet-host', args: [] };
+    } catch {
+      // Not in this entry.
+    }
+  }
+  try {
+    const engine = dirname(resolve('@nestlet/engine-linux-x64/package.json'));
+    const command = join(engine, 'bin', 'nestlet-host');
+    if (existsSync(command)) return { command, args: ['--engine', engine] };
+  } catch {
+    // The engine package is not installed.
+  }
+  return undefined;
+}
+
 /** A missing `nestlet-host`, or a host that says assets or KVM are missing, is a setup problem. */
 function setupProblem(error: unknown): unknown {
   if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-    return new HostSetupError(
-      'nestlet-host was not found on PATH: install Nestlet and run `nestlet setup`',
-      { cause: error },
-    );
+    return new HostSetupError(setupMessage, { cause: error });
   if (error instanceof StartupError && error.message.includes('nestlet setup'))
     return new HostSetupError(error.message, { cause: error });
   return error;
@@ -144,9 +170,11 @@ function setupProblem(error: unknown): unknown {
 /** Start one Rust-managed host. The pipe, rather than a PID, owns its lifetime. */
 export async function launchManaged(signal: AbortSignal): Promise<HostConnection> {
   signal.throwIfAborted();
+  const found = hostCommand(process.env.PATH);
+  if (!found) throw new HostSetupError(setupMessage);
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-'));
   const socket = join(directory, 'host.sock');
-  const child = spawn('nestlet-host', ['--managed', '--socket', socket], {
+  const child = spawn(found.command, [...found.args, '--managed', '--socket', socket], {
     stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
     shell: false,
   });

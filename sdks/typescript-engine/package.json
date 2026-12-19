@@ -1,0 +1,24 @@
+{
+  "name": "@nestlet/engine-linux-x64",
+  "version": "0.0.0",
+  "description": "Nestlet engine for Linux x86-64: the host, QEMU, firmware and guest assets the nestlet package starts when nothing is installed",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Luqueee/nestlet.git",
+    "directory": "sdks/typescript-engine"
+  },
+  "license": "SEE LICENSE IN NOTICE",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "firmware",
+    "guest",
+    "NOTICE",
+    "SOURCES.txt"
+  ]
+}

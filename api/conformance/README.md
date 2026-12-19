@@ -35,8 +35,8 @@ more than one small scenario of the same setup.
 | `id` | Unique, `<area>.<kebab-name>`. |
 | `verifies` | The OpenSpec scenario this makes executable: `#### Scenario: <scenario>` under `### Requirement: <requirement>` in the spec of `<capability>` (`openspec/specs/<capability>` or an open change's `specs/<capability>`). Exactly one; the check fails when it does not resolve. |
 | `requires` | Capabilities (`NegotiateResponse` field names: `volumes`, `images`, `files`, `memory_checkpoint`, `build`, `image_pull`, `bridge_network`, ...) the host must report. A flag counts when true, a limit when nonzero, a list when not empty. |
-| `host` | The host kinds the scenario can pass on, `fake` and/or `real` (below). |
-| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` only. |
+| `host` | The host kinds the scenario can pass on, `fake`, `real` and/or `engine` (below). |
+| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` or `engine` only. |
 | `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`; and `faults`, below). Every scenario starts a fresh host, so none sees what another left. |
 | `steps` | Run in order; the first step that does not hold fails the scenario. |
 
@@ -242,3 +242,7 @@ No scenario verifies, and no run claims conformance for:
   a report says so.
 - **VZ and macOS hosts**: every run uses the QEMU/KVM `nestlet-host` (or its stand-in) on Linux.
 - **Other guests**: only the Linux guests of the lab (busybox images, the sealed system disk).
+
+## The `engine` host kind
+
+`--host engine` runs only the scenarios that name it. The runner does not start a host: the **SDK** does, through its own default resolution, in an environment with no system install. The runner sets `PATH` to an empty directory, `HOME`, `XDG_RUNTIME_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` to empty private directories, and makes the engine in `NESTLET_ENGINE_DIR` (an unpacked engine directory) available where the SDK looks for it: TypeScript through `node_modules/@nestlet/engine-linux-x64`, Go through `$XDG_CACHE_HOME/nestlet/engine/<version>/`. It provides the fixture `oci_archive` from `NESTLET_OCI_ARCHIVE`, and skips the scenarios when either variable is missing. Its client is the SDK's zero-argument client, closed at the end of the scenario.

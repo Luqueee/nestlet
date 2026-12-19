@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { hostConnector } from '../../dist/host/index.js';
+import { hostCommand } from '../../dist/host/managed.js';
 import { HostSetupError, createNestletClient } from '../../dist/index.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
 import { GetMachineRequestSchema, MachineSchema } from '../../dist/generated/machine_pb.js';
@@ -93,6 +94,38 @@ await test('borrowed host probe preserves sanitized RPC codes', async () => {
   } finally {
     server.forceShutdown();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const missing = () => {
+  throw new Error('not installed');
+};
+
+await test('hostCommand prefers PATH, then the engine, else nothing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
+  const bin = join(root, 'bin');
+  const engine = join(root, 'engine');
+  await mkdir(bin);
+  await mkdir(join(engine, 'bin'), { recursive: true });
+  await writeFile(join(engine, 'package.json'), '{}');
+  const resolver = () => join(engine, 'package.json');
+  try {
+    // An engine without its host binary is not an engine.
+    assert.equal(hostCommand(bin, resolver), undefined);
+    await writeFile(join(engine, 'bin/nestlet-host'), '#!/bin/sh\n');
+    await chmod(join(engine, 'bin/nestlet-host'), 0o755);
+    assert.deepEqual(hostCommand(`:${bin}`, resolver), {
+      command: join(engine, 'bin/nestlet-host'),
+      args: ['--engine', engine],
+    });
+    assert.equal(hostCommand(bin, missing), undefined);
+    await writeFile(join(bin, 'nestlet-host'), '#!/bin/sh\n');
+    // A non-executable file on PATH is not a host.
+    assert.equal(hostCommand(bin, resolver)?.args[0], '--engine');
+    await chmod(join(bin, 'nestlet-host'), 0o755);
+    assert.deepEqual(hostCommand(bin, resolver), { command: 'nestlet-host', args: [] });
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 
