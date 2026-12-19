@@ -7,11 +7,11 @@ Publish the TypeScript and Go SDKs together, at one version, only from CI: npm t
 ## Requirements
 
 ### Requirement: SDKs are published from CI
-The TypeScript SDK SHALL be published to npm only by the `sdk-release` workflow, run by hand from `main`, through npm trusted publishing with provenance and no stored token, after both SDK gates pass. After npm accepts the package the workflow SHALL tag `sdks/typescript/v<version>` and `sdks/go/v<version>` at the run's commit and wait until npm and the Go proxy serve the version.
+The TypeScript SDK SHALL be published to npm only by the `sdk-release` workflow, run by hand from `main`, through npm trusted publishing with provenance and no stored token, after both SDK gates pass. After npm accepts the package the workflow SHALL tag `sdks/typescript/v<version>` and `sdks/go/v<version>` at the run's commit.
 
 #### Scenario: Release
 - **WHEN** the workflow runs from `main` with the package version, not yet published, and `dry-run` off
-- **THEN** `nestlet@<version>` is on npm with provenance, both tags point at the commit and the Go proxy resolves `sdks/go@v<version>`
+- **THEN** `nestlet@<version>` is on npm with provenance, both tags point at the commit and the Go module resolves from `sdks/go/v<version>`
 
 #### Scenario: Dry run
 - **WHEN** the workflow runs with `dry-run` on
@@ -34,3 +34,25 @@ The `sdk-release` workflow SHALL fail before building or publishing when the inp
 #### Scenario: Version not greater
 - **WHEN** the owner runs `release:prepare sdk 0.4.0` with the package at 0.4.0
 - **THEN** it exits nonzero and the package is unchanged
+
+### Requirement: A release run waits for what it owns
+After tagging, the `sdk-release` workflow SHALL wait until npm serves the version and the Go module resolves from its tag, and fail when either does not. It SHALL then wait up to 10 minutes for the public Go proxy and, when the proxy does not serve the version, end successfully with a warning.
+
+#### Scenario: Go proxy slow to serve
+- **WHEN** the release was published and tagged but the public Go proxy does not serve the version within the wait
+- **THEN** the run succeeds with a warning naming the version and the command to check it later
+
+#### Scenario: Tag does not resolve
+- **WHEN** the Go module does not resolve from its tag, or npm does not serve the version, within the wait
+- **THEN** the run fails
+
+### Requirement: A release version covers the SDK API changes
+Before an SDK version is written by `release:prepare sdk` or published by the `sdk-release` workflow, the exported Go and TypeScript API SHALL be compared with the last SDK release. A removed or changed export SHALL require a minor or major bump over that release; additions alone or no change accept any greater version.
+
+#### Scenario: Incompatible change with a patch bump
+- **WHEN** an exported function was removed since 0.4.1 and the proposed version is 0.4.2
+- **THEN** the check fails naming the removed export and the minimum version 0.5.0, and nothing is written or published
+
+#### Scenario: Compatible change
+- **WHEN** only exports were added since 0.4.1 and the proposed version is 0.4.2
+- **THEN** the check passes

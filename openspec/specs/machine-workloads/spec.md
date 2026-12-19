@@ -45,7 +45,7 @@ The host SHALL support one explicit, host-owned primary image workload per machi
 - **THEN** the host records the confirmed result, performs any requested workspace-equivalent machine cleanup, and reports unconfirmed cleanup separately from the workload result
 
 ### Requirement: Interactive process streams
-The machine service SHALL support bounded streaming of stdin, stdout, stderr and exit status, optional PTY allocation and resize, cancellation and backpressure. It SHALL report setup and runtime errors without claiming a successful exit.
+The machine service SHALL support bounded streaming of stdin, stdout, stderr and exit status, optional PTY allocation and resize, cancellation and backpressure. It SHALL report setup and runtime errors without claiming a successful exit. A process start SHALL be able to ask for the image's default command, resolved by the host as for the primary workload.
 
 #### Scenario: Interactive terminal
 - **WHEN** a caller starts a PTY workload, sends input and resizes its terminal
@@ -54,6 +54,14 @@ The machine service SHALL support bounded streaming of stdin, stdout, stderr and
 #### Scenario: Disconnect during execution
 - **WHEN** an interactive execution stream is cancelled or the client disconnects
 - **THEN** the host stops that stream's associated process and reports or retains any cleanup failure rather than claiming successful cleanup
+
+#### Scenario: Image default process
+- **WHEN** a caller starts a process on a running image machine with the image default and no argument vector
+- **THEN** the host runs the image's configured entrypoint followed by its command, and the caller receives its output and exit status
+
+#### Scenario: Image default refused
+- **WHEN** a process start has both an argument vector and the image default, asks for it on a system-disk machine, or asks for it on an image without a valid nonempty command
+- **THEN** the host runs nothing and refuses with `INVALID_ARGUMENT`, `FAILED_PRECONDITION` with `UNSUPPORTED_FOR_IMAGE_MACHINES`, or `FAILED_PRECONDITION` respectively
 
 ### Requirement: Explicit loopback forwarding
 The host SHALL support explicitly requested guest TCP forwarding to a host loopback endpoint for eligible machines, without exposing the endpoint on a non-loopback interface by default. A returned endpoint SHALL NOT imply application readiness.
@@ -236,3 +244,18 @@ A machine creation request SHALL specify exactly one source: a catalog image ref
 #### Scenario: Removed configured image field
 - **WHEN** a request sets the reserved `configured_image_id` field
 - **THEN** the host rejects it before creating a machine and names the catalog as the replacement
+
+### Requirement: Detached ownership
+A machine created with detached ownership SHALL live until it is deleted or the host stops, with no owner stream, grace period or lease.
+
+#### Scenario: Detached machine outlives its creator
+- **WHEN** a client creates a detached machine and then closes its connection or exits
+- **THEN** the machine keeps running, other clients can list it, run processes in it, stop, restart and delete it, and the host never reclaims it on a timer
+
+#### Scenario: Detached machine refuses owner and lease calls
+- **WHEN** a caller opens an owner stream for a detached machine or renews its lease
+- **THEN** the host refuses with FAILED_PRECONDITION and the machine's lifetime does not change
+
+#### Scenario: Detached machine and host shutdown
+- **WHEN** the host stops, gracefully or killed, while a detached machine runs
+- **THEN** the machine is ended as any other machine of that host and is not listed by the next host session

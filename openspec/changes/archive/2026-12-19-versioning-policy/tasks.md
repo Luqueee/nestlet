@@ -10,4 +10,4 @@
 
 ## 3. Provenance
 - [x] 3.1 `actions/attest-build-provenance` in the release job of `guest-assets.yml`
-- [ ] 3.2 Next host release: `gh attestation verify` on its tarball
+- [x] 3.2 Next host release: `gh attestation verify` on its tarball
