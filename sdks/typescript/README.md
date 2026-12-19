@@ -147,6 +147,10 @@ What this does not promise: a confirmed address does not mean a service on the m
 
 A machine lives while its owner holds a stream open to the host (`MachinesService.OwnMachine`). The SDK opens it for every machine it returns, keeps it open while the machine is stopped and cancels it when the machine is destroyed or the client closes; there is no timer. When the stream ends (the process exited or was killed, or the connection went silent beyond the host's HTTP/2 keepalive) the host reclaims (destroys) the machine, running or stopped, within `machineLeaseMs` from `negotiate()`, the most it outlives its owner. A new machine has the same bound to get its first owner. A machine the host reclaimed has `state` `'destroyed'` and later calls reject with `MachineError`. A stopped machine retains its disk only while it is owned. The stream is not reopened if its connection drops: a machine whose owner lost its connection is reclaimed.
 
+### Detached machines
+
+`createMachine({ ..., detached: true })` creates a machine with no owner: no stream, no lease and no grace. It lives until `destroy()` (or `deleteMachine(id)` from any client) removes it or the host stops, and it does not survive a host restart. Closing the client or calling `abandon()` leaves it running; `close()` does not destroy it. Combining `detached` with `lease` rejects with `MachineConfigError`. `OwnMachine` and `renewLease` on it fail with `failed-precondition`. Another client finds it with `listMachines()` and enters it with `open(id).spawn(...)`.
+
 ### Observe and abandon
 
 ```ts
@@ -155,7 +159,7 @@ await observer.refresh(); // asks the host again; `not-found` once the machine i
 machine.abandon(); // stop keeping the machine alive, without destroying it
 ```
 
-`open(id)` calls `GetMachine` and returns a `MachineObserver`: `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest` and `refresh()`, with no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream and is not tracked by the client, so neither closing the client nor dropping the observer changes the machine. `abandon()` on an owned machine cancels its owner stream and removes it from what `close()` destroys; the host reclaims it within `machineLeaseMs`. The handle keeps working until the host says otherwise; call `destroy()` to remove the machine now.
+`open(id)` calls `GetMachine` and returns a `MachineObserver`: `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`, `refresh()`, `workload()` and `spawn()` (a process in the machine), with no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream and is not tracked by the client, so neither closing the client nor dropping the observer changes the machine. `abandon()` on an owned machine cancels its owner stream and removes it from what `close()` destroys; the host reclaims it within `machineLeaseMs`. The handle keeps working until the host says otherwise; call `destroy()` to remove the machine now.
 
 ### Restart
 

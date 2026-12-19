@@ -47,7 +47,7 @@ function builder(client, args) {
 
 /** @param {NestletClient} client @param {Args} args */
 function start(client, args) {
-  return args.lease ? created(client, args) : builder(client, args).start();
+  return args.lease || args.detached ? created(client, args) : builder(client, args).start();
 }
 
 /**

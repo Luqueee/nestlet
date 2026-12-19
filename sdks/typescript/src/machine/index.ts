@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { MachinesService, OwnershipMode } from '../generated/machines_pb';
 import { toMachineReply } from '../facade/machine_wire';
 import { attachment, networkPlan } from './network';
-import { mapped, replayed } from './errors';
+import { MachineConfigError, mapped, replayed } from './errors';
 import { workloadCalls } from './workload';
 import type { CreateMachineOptions } from '../model/workload';
 import type { Transport } from './transport';
@@ -68,13 +68,21 @@ function primaryOperations(
           await transport.machines()
         ).call(MachinesService.method.deleteMachine, { machineId: id }, transport.signal, 60_000);
       }),
-    createMachine: (options: CreateMachineOptions) => {
-      const { network, lease, mounts, ...fields } = options;
+    createMachine: async (options: CreateMachineOptions) => {
+      const { network, lease, detached, mounts, ...fields } = options;
+      if (lease && detached) {
+        throw new MachineConfigError('detached', 'cannot be combined with lease');
+      }
+      const mode = detached ? 'detached' : lease ? 'lease' : 'stream';
       const request = {
         ...fields,
         ...attachment(network === undefined ? undefined : networkPlan(network)),
         ...(mounts ? { mounts: mounts.map((mount) => ({ ...mount })) } : {}),
-        ownershipMode: lease ? OwnershipMode.LEASE : OwnershipMode.STREAM,
+        ownershipMode: {
+          stream: OwnershipMode.STREAM,
+          lease: OwnershipMode.LEASE,
+          detached: OwnershipMode.DETACHED,
+        }[mode],
         requestId: options.requestId || randomUUID(),
       };
       const create = () =>
@@ -82,11 +90,7 @@ function primaryOperations(
           const reply = await (
             await transport.machines()
           ).call(MachinesService.method.createMachine, request, transport.signal, 180_000);
-          return owner.adopt(
-            toMachineReply(reply),
-            undefined,
-            request.ownershipMode === OwnershipMode.LEASE,
-          );
+          return owner.adopt(toMachineReply(reply), undefined, mode);
         });
       return lifecycle ? lifecycle.run(create) : create();
     },

@@ -20,6 +20,20 @@ pub(super) enum Command {
         stdin: bool,
         tty: bool,
         network: bool,
+        remove: bool,
+        name: Option<String>,
+    },
+    Exec {
+        machine: String,
+        argv: Vec<String>,
+        stdin: bool,
+        tty: bool,
+    },
+    Stop(String),
+    Start(String),
+    Rm {
+        machine: String,
+        force: bool,
     },
 }
 
@@ -82,26 +96,90 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             Err(invalid())
         };
     }
+    if command == "stop" || command == "start" {
+        let machine = parse_machine(args.by_ref())?;
+        if args.next().is_some() {
+            return Err(invalid());
+        }
+        return Ok(if command == "stop" {
+            Command::Stop(machine)
+        } else {
+            Command::Start(machine)
+        });
+    }
+    if command == "rm" {
+        let mut machine = args.next().ok_or_else(invalid)?;
+        let force = machine == "-f";
+        if force {
+            machine = args.next().ok_or_else(invalid)?;
+        }
+        let machine = reference(machine.into_string().map_err(|_| invalid())?)?;
+        if args.next().is_some() {
+            return Err(invalid());
+        }
+        return Ok(Command::Rm { machine, force });
+    }
+    if command == "exec" {
+        let (mut stdin, mut tty, mut separator) = (false, false, false);
+        let mut machine = None;
+        for arg in args.by_ref() {
+            let arg = arg.into_string().map_err(|_| invalid())?;
+            if !separator && arg == "--" {
+                separator = true;
+            } else if !separator && arg.starts_with('-') {
+                if !interactive(&arg, &mut stdin, &mut tty) {
+                    return Err(invalid());
+                }
+            } else {
+                machine = Some(reference(arg)?);
+                break;
+            }
+        }
+        let argv = args
+            .map(|arg| arg.into_string().map_err(|_| invalid()))
+            .collect::<io::Result<Vec<_>>>()?;
+        let machine = machine.ok_or_else(invalid)?;
+        if argv.is_empty() {
+            return Err(invalid());
+        }
+        return Ok(Command::Exec {
+            machine,
+            argv,
+            stdin,
+            tty,
+        });
+    }
     if command != "run" {
         return Err(invalid());
     }
     let mut stdin = false;
     let mut tty = false;
     let mut network = false;
+    let mut remove = false;
+    let mut name = None;
     let mut separator = false;
     let mut image = None;
-    for arg in args.by_ref() {
+    while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
         if !separator && arg == "--" {
             separator = true;
         } else if !separator && arg == "--network" {
             network = true;
+        } else if !separator && arg == "--rm" {
+            remove = true;
+        } else if !separator && arg == "--name" {
+            name = Some(reference(
+                args.next()
+                    .ok_or_else(invalid)?
+                    .into_string()
+                    .map_err(|_| invalid())?,
+            )?);
+        } else if !separator && let Some(value) = arg.strip_prefix("--name=") {
+            name = Some(reference(value.to_owned())?);
         } else if !separator && arg.starts_with('-') {
-            if arg.len() < 2 || !arg[1..].bytes().all(|c| c == b'i' || c == b't') {
+            if !interactive(&arg, &mut stdin, &mut tty) {
                 return Err(invalid());
             }
-            stdin |= arg.as_bytes().contains(&b'i');
-            tty |= arg.as_bytes().contains(&b't');
         } else {
             image = Some(arg);
             break;
@@ -119,13 +197,43 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         stdin,
         tty,
         network,
+        remove,
+        name,
     })
+}
+
+/// `-i`, `-t` or `-it` (any order); false for anything else.
+fn interactive(arg: &str, stdin: &mut bool, tty: &mut bool) -> bool {
+    if arg.len() < 2 || !arg[1..].bytes().all(|c| c == b'i' || c == b't') {
+        return false;
+    }
+    *stdin |= arg.as_bytes().contains(&b'i');
+    *tty |= arg.as_bytes().contains(&b't');
+    true
+}
+
+fn parse_machine(mut args: impl Iterator<Item = OsString>) -> io::Result<String> {
+    reference(
+        args.next()
+            .ok_or_else(invalid)?
+            .into_string()
+            .map_err(|_| invalid())?,
+    )
+}
+
+/// A machine ID or name, or a name to give: never empty (an empty name means none).
+fn reference(value: String) -> io::Result<String> {
+    if value.is_empty() {
+        Err(invalid())
+    } else {
+        Ok(value)
+    }
 }
 
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | run [--network] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
+        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]] | run [--rm] [--name NAME] [--network] | exec [-i|-t|-it] MACHINE COMMAND [ARG...] | stop MACHINE | start MACHINE | rm [-f] MACHINE | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
     )
 }
 
@@ -184,6 +292,110 @@ mod tests {
         }
     }
     #[test]
+    fn run_rm_and_name() {
+        let run = |remove, name: Option<&str>, image: Option<&str>| Command::Run {
+            image: image.map(Into::into),
+            argv: vec![],
+            stdin: false,
+            tty: false,
+            network: false,
+            remove,
+            name: name.map(Into::into),
+        };
+        assert_eq!(
+            parse_str(&["run", "--rm", "--name", "web", "alpine"]).unwrap(),
+            run(true, Some("web"), Some("alpine"))
+        );
+        assert_eq!(
+            parse_str(&["run", "--name=web", "alpine"]).unwrap(),
+            run(false, Some("web"), Some("alpine"))
+        );
+        assert_eq!(parse_str(&["run", "--rm"]).unwrap(), run(true, None, None));
+        // After the image they belong to the command.
+        assert_eq!(
+            parse_str(&["run", "alpine", "--rm"]).unwrap(),
+            Command::Run {
+                image: Some("alpine".into()),
+                argv: vec!["--rm".into()],
+                stdin: false,
+                tty: false,
+                network: false,
+                remove: false,
+                name: None,
+            }
+        );
+        for args in [
+            &["run", "--name"][..],
+            &["run", "--name", "", "alpine"],
+            &["run", "--name=", "alpine"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn exec_stop_start_rm() {
+        assert_eq!(
+            parse_str(&["exec", "-it", "web", "/bin/sh", "-c", "x"]).unwrap(),
+            Command::Exec {
+                machine: "web".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), "x".into()],
+                stdin: true,
+                tty: true,
+            }
+        );
+        assert_eq!(
+            parse_str(&["exec", "--", "-odd", "ls"]).unwrap(),
+            Command::Exec {
+                machine: "-odd".into(),
+                argv: vec!["ls".into()],
+                stdin: false,
+                tty: false,
+            }
+        );
+        assert_eq!(
+            parse_str(&["stop", "web"]).unwrap(),
+            Command::Stop("web".into())
+        );
+        assert_eq!(
+            parse_str(&["start", "web"]).unwrap(),
+            Command::Start("web".into())
+        );
+        assert_eq!(
+            parse_str(&["rm", "web"]).unwrap(),
+            Command::Rm {
+                machine: "web".into(),
+                force: false
+            }
+        );
+        assert_eq!(
+            parse_str(&["rm", "-f", "web"]).unwrap(),
+            Command::Rm {
+                machine: "web".into(),
+                force: true
+            }
+        );
+        for args in [
+            &["exec"][..],
+            &["exec", "web"],
+            &["exec", "-it", "web"],
+            &["exec", "-d", "web", "ls"],
+            &["exec", "", "ls"],
+            &["stop"],
+            &["stop", "a", "b"],
+            &["stop", ""],
+            &["start"],
+            &["start", "a", "b"],
+            &["rm"],
+            &["rm", "-f"],
+            &["rm", "-f", "a", "b"],
+            &["rm", "a", "-f"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
     fn docker_order_and_flags() {
         assert_eq!(
             parse_str(&["run", "-it", "image", "-p", "--", "x"]).unwrap(),
@@ -192,7 +404,9 @@ mod tests {
                 argv: vec!["-p".into(), "--".into(), "x".into()],
                 stdin: true,
                 tty: true,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
             }
         );
         assert_eq!(
@@ -202,7 +416,9 @@ mod tests {
                 argv: vec![],
                 stdin: false,
                 tty: false,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
             }
         );
         assert_eq!(
@@ -213,6 +429,8 @@ mod tests {
                 stdin: true,
                 tty: true,
                 network: true,
+                remove: false,
+                name: None,
             }
         );
         assert_eq!(
@@ -223,6 +441,8 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: true,
+                remove: false,
+                name: None,
             }
         );
         assert_eq!(
@@ -233,6 +453,8 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: false,
+                remove: false,
+                name: None,
             }
         );
         assert_eq!(
@@ -243,6 +465,8 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: false,
+                remove: false,
+                name: None,
             }
         );
         for args in [
@@ -262,7 +486,9 @@ mod tests {
                 argv: vec![],
                 stdin: false,
                 tty: false,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
             }
         );
     }

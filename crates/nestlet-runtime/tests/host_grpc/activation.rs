@@ -127,7 +127,7 @@ fn the_host_serves_a_socket_passed_as_descriptor_three() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
+    assert_eq!(output.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
     assert!(
         !dir.path().join("no-runtime").exists(),
         "no socket was bound of its own"

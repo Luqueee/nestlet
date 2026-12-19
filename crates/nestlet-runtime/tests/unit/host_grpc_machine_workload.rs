@@ -457,6 +457,57 @@ async fn a_leased_machine_is_not_owned_by_a_stream_and_modes_do_not_mix() {
 }
 
 #[tokio::test]
+async fn a_detached_machine_has_no_owner_and_outlives_every_timer() {
+    // A grace and a lease TTL of 50 ms would reclaim a stream or leased machine within a few sweeps.
+    let f = fixture_with_lease(&[], 3, Duration::from_millis(50));
+    let created = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "d1".into(),
+            ownership_mode: wire::OwnershipMode::Detached as i32,
+            ..request()
+        })
+        .await
+        .unwrap();
+    let id = created.machine_id.clone();
+    assert_eq!(created.ownership_mode, wire::OwnershipMode::Detached as i32);
+    assert!(created.lease_remaining_ms.is_none());
+    let own = MachinesService::own_machine(&f.service, Request::new(machine_ref(&id))).await;
+    assert_eq!(own.err().unwrap().code(), Code::FailedPrecondition);
+    assert_eq!(
+        renew(&f, &id).await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    let stream = f.start("s1", "").await.unwrap();
+    for _ in 0..40 {
+        f.service.expire();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(
+        get(&f, &id).await.state,
+        wire::MachineState::Running as i32,
+        "the sweep left the detached machine alone"
+    );
+    // A stream machine created beside it was reclaimed, which shows the sweep ran.
+    assert_eq!(
+        get(&f, &stream.machine_id).await.state,
+        wire::MachineState::Destroyed as i32
+    );
+    // Stopped, it is still kept and still reports its mode.
+    let stopped = f.stop(&id).await.unwrap();
+    assert_eq!(stopped.ownership_mode, wire::OwnershipMode::Detached as i32);
+    for _ in 0..40 {
+        f.service.expire();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(get(&f, &id).await.state, wire::MachineState::Stopped as i32);
+    f.destroy(&id).await.unwrap();
+    assert_eq!(
+        get(&f, &id).await.state,
+        wire::MachineState::Destroyed as i32
+    );
+}
+
+#[tokio::test]
 async fn the_sweep_reclaims_an_expired_lease_and_renewal_cannot_bring_it_back() {
     let f = fixture_with_lease(&[], 2, Duration::from_millis(50));
     let id = f.start_with(leased("l1")).await.unwrap().machine_id;

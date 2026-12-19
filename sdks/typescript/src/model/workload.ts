@@ -18,6 +18,12 @@ export interface CreateMachineOptions {
   readonly networkTimeoutMs?: number;
   readonly guestTcpPort?: number;
   readonly lease?: boolean;
+  /**
+   * The host keeps the machine until it is deleted (`destroy`, `deleteMachine`) or the host stops; closing the
+   * client or abandoning the handle leaves it running, and it does not survive a host restart. Cannot be
+   * combined with `lease`.
+   */
+  readonly detached?: boolean;
 }
 
 /** The generated protocol carries these workload fields without SDK-side policy. */

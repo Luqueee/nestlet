@@ -762,6 +762,9 @@ struct Slot {
     procs: Arc<Procs>,
     /// The renewable lease, when the machine was created in that ownership mode.
     lease: workload::Lease,
+    /// Created with `OWNERSHIP_MODE_DETACHED`: no owner stream, grace or lease; it lives until
+    /// deleted or until the host stops.
+    detached: AtomicBool,
     /// The primary workload; at most one per machine.
     workload: Mutex<Option<workload::Record>>,
     /// Held for the whole of any blocking operation on the machine.
@@ -823,6 +826,7 @@ impl Slot {
             changes: tokio::sync::watch::channel(()).0,
             procs: Arc::default(),
             lease: workload::Lease::default(),
+            detached: AtomicBool::new(false),
             workload: Mutex::default(),
             resources: Mutex::new(Resources::default()),
         }))
@@ -881,6 +885,7 @@ impl Slot {
     /// Nobody owns the machine and its grace has passed.
     fn unowned_since(&self, now: Instant) -> bool {
         !self.lease.is_set()
+            && !self.detached.load(Ordering::Relaxed)
             && !self.owner.lock().unwrap().attached
             && *self.deadline.lock().unwrap() <= now
     }
@@ -927,6 +932,8 @@ impl Slot {
                 .map(workload::Record::wire),
             ownership_mode: if self.lease.is_set() {
                 wire::OwnershipMode::Lease
+            } else if self.detached.load(Ordering::Relaxed) {
+                wire::OwnershipMode::Detached
             } else {
                 wire::OwnershipMode::Stream
             } as i32,
@@ -2305,6 +2312,9 @@ impl Inner {
         .map_err(status_of)?;
         if ownership == wire::OwnershipMode::Lease {
             slot.lease.enable(self.grace);
+        }
+        if ownership == wire::OwnershipMode::Detached {
+            slot.detached.store(true, Ordering::Relaxed);
         }
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
         let mut owned = slot.resources.lock().unwrap();
@@ -3951,6 +3961,11 @@ impl MachinesService for Service {
         if slot.lease.is_set() {
             return Err(reason::failed_precondition(
                 "a leased machine is kept alive by its lease, not by an owner stream",
+            ));
+        }
+        if slot.detached.load(Ordering::Relaxed) {
+            return Err(reason::failed_precondition(
+                "a detached machine has no owner: it lives until it is deleted",
             ));
         }
         let (sender, receiver) = tokio::sync::mpsc::channel(1);

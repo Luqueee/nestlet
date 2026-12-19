@@ -148,9 +148,13 @@ The grace is the host's `lease_ms` (1,000-300,000 ms). `NegotiateCapabilities` r
 
 **Measured on the lab host** (one machine, `lease_ms` 3000, one configuration, not a guarantee): after the owner process died, the machine was destroyed after 3115-3159 ms and its QEMU process was gone 3128-3175 ms. `[INFERENCE]` A killed process closes its socket at once, so the keepalive terms did not apply and the figures are the grace plus the sweep; a silent but connected peer would take up to the full bound.
 
+### Detached machines
+
+A machine created with ownership mode `DETACHED` (TypeScript `detached: true`; Go `OwnershipMode: OWNERSHIP_MODE_DETACHED` on the request) has no owner stream and no grace. The host keeps it until `DeleteMachine` or until the host stops, and it does not survive a host restart. `OwnMachine` and `RenewMachineLease` on it are `FAILED_PRECONDITION`, `Machine.ownership_mode` reports `DETACHED`, and closing or abandoning the creator's handle leaves it running. It cannot be a lease at the same time.
+
 ### Observe, abandon, close
 
-- `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest` and `refresh()`, no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
+- `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`, `refresh()`, `workload()` and `spawn()` (a process in the machine), no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
 - `machine.abandon()` / `Machine.Abandon()` cancels the owner stream and removes the machine from what `Close` destroys. The host reclaims it within `machineLeaseMs`; it is not a hand-over. The SDKs offer no call to adopt an existing machine by id (none found in `sdks/*/src`); only the wire allows a second `OwnMachine`.
 - **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestlet-host.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
 

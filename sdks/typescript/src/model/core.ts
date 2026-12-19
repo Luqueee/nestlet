@@ -92,6 +92,8 @@ export interface MachineObserver {
   readonly imageDigest?: string;
   /** Reads the primary workload status from the host. */
   workload(): Promise<WorkloadStatus | undefined>;
+  /** Runs a process in the machine, as `Machine.spawn` does; it owns nothing, so another client can enter a machine this way. */
+  spawn(argv: readonly string[], options?: ProcessOptions): Promise<MachineProcess>;
   /** Asks the host again. A machine that is gone fails with `not_found`. */
   refresh(): Promise<void>;
 }

@@ -236,7 +236,7 @@ pub(super) fn success(output: &Output, code: i32) {
 }
 
 async fn two_terminals(socket: &Path) {
-    let mut shell = Terminal::start(socket, &["run"]);
+    let mut shell = Terminal::start(socket, &["run", "--rm"]);
     shell.send(b"printf 'nestlet-shell-%s\\n' ready\n").await;
     shell.read_until(b"nestlet-shell-ready").await;
 
@@ -277,9 +277,9 @@ async fn two_terminals(socket: &Path) {
 
     let empty = capture(socket, &["list"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
 
-    let mut cancelled = Terminal::start(socket, &["run"]);
+    let mut cancelled = Terminal::start(socket, &["run", "--rm"]);
     cancelled.send(b"printf 'nestlet-%s\\n' cancelled\n").await;
     cancelled.read_until(b"nestlet-cancelled").await;
     let pid = i32::try_from(cancelled.child.id()).unwrap();
@@ -287,7 +287,7 @@ async fn two_terminals(socket: &Path) {
     cancelled.finished(1).await;
     let empty = capture(socket, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
 }
 
 async fn controlled_dns(socket: &Path) {
@@ -301,6 +301,7 @@ async fn controlled_dns(socket: &Path) {
             &socket,
             &[
                 "run",
+                "--rm",
                 "--network",
                 "fixture",
                 "/bin/busybox",
@@ -361,6 +362,7 @@ async fn real_qemu_native_cli() {
         &socket,
         &[
             "run",
+            "--rm",
             "fixture",
             "/bin/sh",
             "-ec",
@@ -376,6 +378,7 @@ async fn real_qemu_native_cli() {
         &socket,
         &[
             "run",
+            "--rm",
             "-it",
             "fixture",
             "/bin/busybox",
@@ -389,7 +392,15 @@ async fn real_qemu_native_cli() {
 
     let piped = capture(
         &socket,
-        &["run", "fixture", "/bin/busybox", "sh", "-c", term_probe],
+        &[
+            "run",
+            "--rm",
+            "fixture",
+            "/bin/busybox",
+            "sh",
+            "-c",
+            term_probe,
+        ],
         None,
     )
     .await;
@@ -406,6 +417,7 @@ async fn real_qemu_native_cli() {
             &run_socket,
             &[
                 "run",
+                "--rm",
                 "--network",
                 "fixture",
                 "/bin/busybox",
@@ -455,7 +467,15 @@ async fn real_qemu_native_cli() {
 
     let offline = capture(
         &socket,
-        &["run", "fixture", "/bin/busybox", "wget", "-qO-", &url],
+        &[
+            "run",
+            "--rm",
+            "fixture",
+            "/bin/busybox",
+            "wget",
+            "-qO-",
+            &url,
+        ],
         None,
     )
     .await;
@@ -468,22 +488,22 @@ async fn real_qemu_native_cli() {
         "subsequent offline run reached host listener"
     );
 
-    let defaults = capture(&socket, &["run", "fixture"], None).await;
+    let defaults = capture(&socket, &["run", "--rm", "fixture"], None).await;
     success(&defaults, 17);
     assert_eq!(defaults.stdout, b"oci-default-argv\n");
     let explicit = capture(
         &socket,
-        &["run", "-i", "fixture", "/workload", "stdio-probe"],
+        &["run", "--rm", "-i", "fixture", "/workload", "stdio-probe"],
         Some(b"b"),
     )
     .await;
     success(&explicit, 24);
     assert_eq!(explicit.stdout, b"stdout:b\n");
     assert_eq!(explicit.stderr, b"stderr\n");
-    let tty_only = capture(&socket, &["run", "-t", "fixture"], None).await;
+    let tty_only = capture(&socket, &["run", "--rm", "-t", "fixture"], None).await;
     success(&tty_only, 17);
     assert_eq!(tty_only.stdout, b"oci-default-argv\r\n");
-    let not_tty = capture(&socket, &["run", "-it", "fixture"], None).await;
+    let not_tty = capture(&socket, &["run", "--rm", "-it", "fixture"], None).await;
     assert!(!not_tty.status.success());
     assert!(String::from_utf8_lossy(&not_tty.stderr).contains("requires a terminal"));
 
@@ -531,11 +551,16 @@ async fn real_qemu_guest_statistics() {
                  test -r /proc/stat && test -r /proc/meminfo || { echo 'missing proc metrics' >&2; exit 1; }; \
                  if /bin/busybox readlink /proc/1/root; then echo 'PID 1 root visible' >&2; exit 1; fi; \
                  echo guest-statistics-ok";
-    let output = capture(&socket, &["run", "fixture", "/bin/sh", "-ec", probe], None).await;
+    let output = capture(
+        &socket,
+        &["run", "--rm", "fixture", "/bin/sh", "-ec", probe],
+        None,
+    )
+    .await;
     success(&output, 0);
     assert_eq!(output.stdout, b"guest-statistics-ok\n");
 
-    let mut attached = Terminal::start(&socket, &["run"]);
+    let mut attached = Terminal::start(&socket, &["run", "--rm"]);
     attached.send(b"printf 'stats-%s\\n' attached\n").await;
     attached.read_until(b"stats-attached").await;
     let pid = i32::try_from(attached.child.id()).unwrap();
@@ -544,6 +569,116 @@ async fn real_qemu_guest_statistics() {
 
     let empty = capture(&socket, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert!(!host.has_instance_files());
+}
+
+/// The machine id a detached `run` names on stderr.
+fn kept_machine(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let id = text
+        .strip_prefix("machine ")
+        .and_then(|rest| rest.split_once(" keeps running: nestlet exec -it "))
+        .unwrap_or_else(|| panic!("no keeps-running message: {text}"))
+        .0;
+    assert!(
+        text.contains(&format!("nestlet rm -f {id} to remove")),
+        "{text}"
+    );
+    id.to_owned()
+}
+
+#[tokio::test]
+#[ignore = "requires QEMU/KVM, pinned control fixture, rebuilt static guest agent and static BusyBox shell"]
+async fn real_qemu_detached_cli() {
+    let agent = PathBuf::from(env::var_os("NESTLET_FOREGROUND_AGENT").unwrap());
+    let shell = PathBuf::from(env::var_os("NESTLET_CLI_SMOKE_SHELL").unwrap());
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false);
+    fs::write(&host.gate, b"").unwrap();
+    let socket = root.path().join("host.sock");
+    let observer = timeout(WAIT, channel(socket.clone())).await.unwrap();
+    load_fixtures(&observer, root.path()).await;
+    let table = |output: &Output| String::from_utf8_lossy(&output.stdout).into_owned();
+
+    // `run` leaves the machine running, and its exit code is the command's.
+    let first = capture(
+        &socket,
+        &[
+            "run",
+            "--name",
+            "box",
+            "fixture",
+            "/bin/sh",
+            "-c",
+            "echo detached > /marker; exit 5",
+        ],
+        None,
+    )
+    .await;
+    success(&first, 5);
+    let id = kept_machine(&first.stderr);
+    let ps = capture(&socket, &["ps"], None).await;
+    success(&ps, 0);
+    assert!(
+        table(&ps).contains(&format!("{id}\tbox\tfixture\trunning")),
+        "{}",
+        table(&ps)
+    );
+
+    // `exec` enters the same machine, by id and by name.
+    for reference in [id.as_str(), "box"] {
+        let seen = capture(
+            &socket,
+            &["exec", reference, "/bin/busybox", "cat", "/marker"],
+            None,
+        )
+        .await;
+        success(&seen, 0);
+        assert_eq!(seen.stdout, b"detached\n");
+    }
+    let unknown = capture(&socket, &["exec", "nope", "/bin/busybox", "true"], None).await;
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("nope"));
+
+    // `rm` refuses a running machine; `stop` and `start` change its state.
+    let refused = capture(&socket, &["rm", "box"], None).await;
+    assert!(!refused.status.success());
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("is running: stop it first or use rm -f")
+    );
+    let stopped = capture(&socket, &["stop", "box"], None).await;
+    success(&stopped, 0);
+    assert_eq!(table(&stopped), format!("{id}\n"));
+    let ps = capture(&socket, &["ps"], None).await;
+    assert!(table(&ps).contains(&format!("{id}\tbox\tfixture\tstopped")));
+    let started = capture(&socket, &["start", id.as_str()], None).await;
+    success(&started, 0);
+    assert_eq!(table(&started), format!("{id}\n"));
+    let ps = capture(&socket, &["ps"], None).await;
+    assert!(table(&ps).contains(&format!("{id}\tbox\tfixture\trunning")));
+    let again = capture(&socket, &["start", "box"], None).await;
+    assert!(!again.status.success(), "start of a running machine");
+
+    let removed = capture(&socket, &["rm", "-f", "box"], None).await;
+    success(&removed, 0);
+    assert_eq!(table(&removed), format!("{id}\n"));
+    let ps = capture(&socket, &["ps"], None).await;
+    assert_eq!(ps.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+
+    // `--rm` keeps the machine only as long as the command runs.
+    let temporary = capture(
+        &socket,
+        &["run", "--rm", "fixture", "/bin/busybox", "true"],
+        None,
+    )
+    .await;
+    success(&temporary, 0);
+    assert!(temporary.stderr.is_empty());
+    let ps = capture(&socket, &["ps"], None).await;
+    assert_eq!(ps.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
     assert!(!host.has_instance_files());
 }

@@ -105,19 +105,21 @@ func (c *Client) gate(ctx context.Context, operation string, offered func(*HostC
 
 // adopt makes the handle of a machine the host answered with and starts keeping it alive.
 func (c *Client) adopt(reply *MachineReply, report *RestoreReport) *Machine {
-	return c.adoptMode(reply, report, false)
+	return c.adoptMode(reply, report, wire.OwnershipMode_OWNERSHIP_MODE_UNSPECIFIED)
 }
 
-func (c *Client) adoptMode(reply *MachineReply, report *RestoreReport, lease bool) *Machine {
+// adoptMode makes the handle for the ownership the machine was created with: a lease keeps no owner stream
+// and a detached machine is neither kept alive nor destroyed by Close.
+func (c *Client) adoptMode(reply *MachineReply, report *RestoreReport, mode wire.OwnershipMode) *Machine {
 	m := c.handle(reply, report)
 	if m.state == MachineStateDestroyed {
 		return m
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.done {
+	if !c.done && mode != wire.OwnershipMode_OWNERSHIP_MODE_DETACHED {
 		c.machines[m] = struct{}{}
-		if !lease {
+		if mode != wire.OwnershipMode_OWNERSHIP_MODE_LEASE {
 			m.keepAlive(c.owners)
 		}
 	}

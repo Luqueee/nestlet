@@ -58,12 +58,16 @@ nestlet run                  # enter a new microVM: alpine with /bin/sh
 nestlet run --network        # enable outbound networking and DNS for this run
 nestlet run -it debian /bin/bash
 nestlet run alpine           # pull alpine if missing, run its OCI ENTRYPOINT + CMD
-nestlet ps                   # active microVMs on this host
+nestlet run --rm alpine      # delete the microVM when the command ends
+nestlet run --name box alpine sleep 1000
+nestlet exec -it box /bin/sh # enter a microVM that is already running (ID or name)
+nestlet stop box             # also: nestlet start box, nestlet rm [-f] box
+nestlet ps                   # microVMs on this host: MACHINE ID, NAME, IMAGE, STATE
 nestlet list                 # same inventory
 nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
 ```
 
-The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Like Docker, the microVM keeps running when the command ends: `run` prints `machine <id> keeps running: nestlet exec -it <id> /bin/sh to enter, nestlet rm -f <id> to remove` on stderr. Pass `--rm` to delete it instead when the command ends. A running microVM does not survive a restart of the host (`systemctl --user restart nestlet.service`, a reboot, a crash): the host deletes every machine it holds when it stops. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
 Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables NAT (served by `passt`, which `nestlet setup` checks for) and DNS but no port forwarding. A networked VM reaches the outside, including the host's LAN addresses and the LAN, but not services that listen only on the host's loopback. Use trusted workloads; this is not an egress firewall.
 
