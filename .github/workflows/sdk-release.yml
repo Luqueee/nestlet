@@ -92,6 +92,18 @@ jobs:
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+      # An incompatible API change since the last release needs a minor bump (0.x). A rehearsal of an
+      # already released version has no "next" to check.
+      - name: Install gorelease
+        if: ${{ steps.guard.outputs.released != 'true' }}
+        run: cd scripts && bun run setup:ci gorelease
+      - name: API changes justify the version
+        if: ${{ steps.guard.outputs.released != 'true' }}
+        run: |
+          git fetch --tags --force --quiet origin
+          cd scripts && bun run release:check-sdk "$VERSION"
+        env:
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
       - name: Publish nestlet to npm
         working-directory: sdks/typescript
         env:
