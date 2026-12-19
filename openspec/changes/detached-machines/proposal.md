@@ -17,6 +17,7 @@ Leaving the shell of `nestlet run -it` deletes the machine, with its disk and ev
 
 ### Modified Capabilities
 - `machine-workloads`: detached ownership (a new requirement).
+- `machine-observation`: an observer can run a process.
 - `workspace-cli`: `run` keeps the machine; `exec`, `stop`, `start`, `rm`; `NAME` in `ps`.
 
 ## Impact

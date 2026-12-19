@@ -116,13 +116,14 @@ Operations of a machine handle take `on`.
 | --- | --- | --- |
 | `negotiate` | | capabilities (`volumes`, `maxVolumeBytes`, `machineLeaseMs`, `hostId`, ...) |
 | `openDisk` | `id` | system disk |
-| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat) | machine (`forward`: `address`, `port`, `guestPort`) |
+| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat), `lease?`, `detached?` (the machine outlives its client until deleted; not with `lease`) | machine (`forward`: `address`, `port`, `guestPort`) |
 | `inspect`, `stop`, `destroy` | `destroy` also accepts `id` without a handle | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
 | `restart` | `options?` | machine |
+| `machines.own`, `machines.ownership` | `id` | `code` the host answers an owner stream with (`FailedPrecondition` for a detached machine) / `ownershipMode` it reports (`OWNERSHIP_MODE_DETACHED`); both through the generated gRPC client |
 | `abandon` | | machine (the owner stops keeping it alive; nothing is destroyed) |
 | `client.close`, `client.connect` | | close the current client, then connect a new client to the same host; abandon retained handles before closing if they must survive |
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
-| `refresh` | on an observer | observer, as the host reports it now |
+| `refresh` | on an observer (which also takes `run`) | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
 | `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`, `imageDefault`: with an empty `command`, the image's default), `input?: [{stdin: bytes\|string, after?} \| {resize: {rows, cols}, after?} \| {eof: true, after?}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
 | `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
@@ -193,7 +194,8 @@ Not ported, with the reason; the TypeScript and Rust tests that cover them stay.
   guest that dies mid-command): need to kill or stall the process that holds the owner stream, or
   the QEMU of a guest, and to count the host's processes. The format has no step that acts on a
   process. A client that gives up a machine on purpose is expressible: `abandon` and `open`
-  (`machines.abandon-is-reclaimed`); a lease can also outlive a closed client and be recovered by a
+  (`machines.abandon-is-reclaimed`); a detached machine outlives its creator until deleted
+  (`machines.detached-outlives-its-creator`); a lease can also outlive a closed client and be recovered by a
   newly connected client (`machines.lease-outlives-its-creator-client`).
 - **Cancellation** of a start, a build, a restart or an upload, and closing the client mid-start:
   an abort signal is a language feature and the checks count host processes. Cancelling a process

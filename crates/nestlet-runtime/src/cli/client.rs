@@ -95,6 +95,25 @@ impl Client {
         .await
     }
 
+    pub(super) async fn stop(&mut self, machine_id: String) -> Result<wire::Machine, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/StopMachine",
+            wire::StopMachineRequest { machine_id },
+        )
+        .await
+    }
+
+    pub(super) async fn restart(
+        &mut self,
+        request: wire::RestartMachineRequest,
+    ) -> Result<wire::Machine, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/RestartMachine",
+            request,
+        )
+        .await
+    }
+
     /// The stream that keeps a machine alive: the host reclaims it when this ends.
     pub(super) async fn own(
         &mut self,

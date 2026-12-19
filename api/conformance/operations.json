@@ -19,6 +19,8 @@
   "inspect",
   "loadImage",
   "machines.list",
+  "machines.own",
+  "machines.ownership",
   "machines.renewLease",
   "machines.startWorkload",
   "negotiate",

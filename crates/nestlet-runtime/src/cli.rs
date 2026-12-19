@@ -25,7 +25,7 @@ mod terminal;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]   (alpine, /bin/sh)\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\nFirst use: `nestlet setup` installs the guest assets and the user service.";
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\nFirst use: `nestlet setup` installs the guest assets and the user service.";
 /// What a bare `nestlet run` opens.
 const DEFAULT_IMAGE: &str = "alpine";
 const DEFAULT_SHELL: &str = "/bin/sh";
@@ -149,6 +149,46 @@ fn terminal_env(
     env
 }
 
+/// The machine a command names: an exact ID first, else the one live machine with that exact name.
+fn pick<'a>(machines: &'a [wire::Machine], reference: &str) -> io::Result<&'a wire::Machine> {
+    if let Some(machine) = machines.iter().find(|m| m.machine_id == reference) {
+        return Ok(machine);
+    }
+    let named: Vec<_> = machines
+        .iter()
+        .filter(|m| m.name == reference && m.state != wire::MachineState::Destroyed as i32)
+        .collect();
+    match named[..] {
+        [machine] => Ok(machine),
+        [] => Err(error(format!("no such machine: {}", safe(reference)))),
+        _ => Err(error(format!(
+            "machine name {} is ambiguous, use one of the IDs: {}",
+            safe(reference),
+            named
+                .iter()
+                .map(|m| safe(&m.machine_id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+async fn resolve(
+    client: &mut client::Client,
+    reference: &str,
+) -> Result<wire::Machine, Box<dyn Error>> {
+    let response = tokio::time::timeout(TIMEOUT, client.list())
+        .await
+        .map_err(|_| error("host inventory timed out"))?
+        .map_err(|_| error("host inventory failed"))?;
+    Ok(pick(&response.machines, reference)?.clone())
+}
+
+/// The host owns the policy of a refusal: its message is the error.
+fn refusal(status: &tonic::Status) -> io::Error {
+    error(status.message().to_owned())
+}
+
 /// The inventory line of a machine; a destroyed one is gone, as a released workspace was.
 fn inventory_row(machine: &wire::Machine) -> Option<String> {
     let state = match wire::MachineState::try_from(machine.state) {
@@ -166,8 +206,9 @@ fn inventory_row(machine: &wire::Machine) -> Option<String> {
         &machine.image_reference
     };
     Some(format!(
-        "{}\t{}\t{}",
+        "{}\t{}\t{}\t{}",
         safe(&machine.machine_id),
+        safe(&machine.name),
         safe(image),
         state
     ))
@@ -218,7 +259,7 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 .await
                 .map_err(|_| error("host inventory timed out"))?
                 .map_err(|_| error("host inventory failed"))?;
-            println!("MACHINE ID\tIMAGE\tSTATE");
+            println!("MACHINE ID\tNAME\tIMAGE\tSTATE");
             for row in response.machines.iter().filter_map(inventory_row) {
                 println!("{row}");
             }
@@ -230,6 +271,8 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
             mut stdin,
             mut tty,
             network,
+            remove,
+            name,
         } => {
             let image = match image {
                 Some(image) => image,
@@ -253,6 +296,8 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 client,
                 foreground::Start {
                     request_id,
+                    name: name.unwrap_or_default(),
+                    remove,
                     image,
                     argv,
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
@@ -262,6 +307,59 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 tty,
             )
             .await
+        }
+        args::Command::Exec {
+            machine,
+            argv,
+            stdin,
+            tty,
+        } => {
+            if !valid_argv(&argv) {
+                return Err(error("command must have a valid executable and arguments").into());
+            }
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &machine).await?;
+            let env = terminal_env(tty, if tty { env::var_os("TERM") } else { None });
+            foreground::exec(client, machine.machine_id, argv, env, stdin, tty).await
+        }
+        args::Command::Stop(reference) => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &reference).await?;
+            client
+                .stop(machine.machine_id.clone())
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&machine.machine_id));
+            Ok(0)
+        }
+        args::Command::Start(reference) => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &reference).await?;
+            let request_id = random_uuid().map_err(|_| error("cannot generate request ID"))?;
+            client
+                .restart(wire::RestartMachineRequest {
+                    machine_id: machine.machine_id.clone(),
+                    request_id,
+                    ..Default::default()
+                })
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&machine.machine_id));
+            Ok(0)
+        }
+        args::Command::Rm { machine, force } => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &machine).await?;
+            if !force && machine.state == wire::MachineState::Running as i32 {
+                return Err(error(format!(
+                    "machine {} is running: stop it first or use rm -f",
+                    safe(&machine.machine_id)
+                ))
+                .into());
+            }
+            foreground::cleanup(&mut client, machine.machine_id.clone()).await?;
+            println!("{}", safe(&machine.machine_id));
+            Ok(0)
         }
     }
 }
@@ -322,7 +420,7 @@ mod tests {
         };
         assert_eq!(
             inventory_row(&machine).unwrap(),
-            "id\\n\tsha256:\\u{1b}x\trunning"
+            "id\\n\t\tsha256:\\u{1b}x\trunning"
         );
     }
 
@@ -338,8 +436,58 @@ mod tests {
             })
             .unwrap()
         };
-        assert_eq!(row("alpine:3.20"), "m\talpine:3.20\trunning");
-        assert_eq!(row(""), "m\tsha256:abababababab\trunning");
+        assert_eq!(row("alpine:3.20"), "m\t\talpine:3.20\trunning");
+        assert_eq!(row(""), "m\t\tsha256:abababababab\trunning");
+    }
+
+    fn machine(id: &str, name: &str, state: wire::MachineState) -> wire::Machine {
+        wire::Machine {
+            machine_id: id.into(),
+            name: name.into(),
+            state: state as i32,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_reference_is_an_id_first_then_a_live_unique_name() {
+        use wire::MachineState::{Destroyed, Running, Stopped};
+        let machines = [
+            machine("a1", "web", Running),
+            machine("b2", "a1", Running),
+            machine("c3", "old", Destroyed),
+            machine("d4", "old", Stopped),
+            machine("e5", "twin", Running),
+            machine("f6", "twin", Stopped),
+            machine("g7", "gone", Destroyed),
+        ];
+        let id = |reference| pick(&machines, reference).map(|m| m.machine_id.as_str());
+        assert_eq!(id("a1").unwrap(), "a1", "an ID beats a name");
+        assert_eq!(id("web").unwrap(), "a1");
+        assert_eq!(id("old").unwrap(), "d4", "destroyed machines have no name");
+        let ambiguous = id("twin").unwrap_err().to_string();
+        assert!(ambiguous.contains("twin") && ambiguous.contains("e5") && ambiguous.contains("f6"));
+        for unknown in ["gone", "nope", ""] {
+            assert!(
+                id(unknown)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("no such machine")
+            );
+        }
+    }
+
+    #[test]
+    fn inventory_shows_the_name_and_leaves_an_empty_one_blank() {
+        let row = |name: &str| {
+            inventory_row(&wire::Machine {
+                name: name.into(),
+                ..machine("m", name, wire::MachineState::Running)
+            })
+            .unwrap()
+        };
+        assert_eq!(row("web"), "m\tweb\t\trunning");
+        assert_eq!(row(""), "m\t\t\trunning");
     }
 
     #[test]
@@ -350,12 +498,15 @@ mod tests {
                 ..Default::default()
             })
         };
-        assert_eq!(row(wire::MachineState::Stopped).unwrap(), "\t\tstopped");
+        assert_eq!(row(wire::MachineState::Stopped).unwrap(), "\t\t\tstopped");
         assert_eq!(
             row(wire::MachineState::CleanupFailed).unwrap(),
-            "\t\tcleanup_failed"
+            "\t\t\tcleanup_failed"
         );
-        assert_eq!(row(wire::MachineState::Unspecified).unwrap(), "\t\tunknown");
+        assert_eq!(
+            row(wire::MachineState::Unspecified).unwrap(),
+            "\t\t\tunknown"
+        );
         assert_eq!(row(wire::MachineState::Destroyed), None);
     }
 }

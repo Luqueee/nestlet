@@ -499,10 +499,7 @@ async fn a_detached_machine_has_no_owner_and_outlives_every_timer() {
         f.service.expire();
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert_eq!(
-        get(&f, &id).await.state,
-        wire::MachineState::Stopped as i32
-    );
+    assert_eq!(get(&f, &id).await.state, wire::MachineState::Stopped as i32);
     f.destroy(&id).await.unwrap();
     assert_eq!(
         get(&f, &id).await.state,

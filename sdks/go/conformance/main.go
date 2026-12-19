@@ -408,7 +408,7 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 	}
 	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
 		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }}
-	table := operations()
+	table := operations(host.socket)
 	if err := runSteps(ctx, host.client, table, sc.Steps, cx); err != nil {
 		return o, err
 	}

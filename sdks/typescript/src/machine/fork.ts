@@ -17,11 +17,17 @@ export function owned(
     lifecycle: { adopted(): void; released(): Promise<void> } | undefined;
   },
 ) {
-  const adopt = (reply: MachineReply, restored?: RestoreReport, lease = false): Machine => {
+  const adopt = (
+    reply: MachineReply,
+    restored?: RestoreReport,
+    mode: 'stream' | 'lease' | 'detached' = 'stream',
+  ): Machine => {
+    const detached = mode === 'detached';
     const machine = machineHandle(
       transport,
       { ...reply, ...(restored ? { restored } : {}) },
       (done) => {
+        if (detached) return undefined;
         live.delete(done);
         return live.size === 0 ? options.lifecycle?.released() : undefined;
       },
@@ -30,11 +36,14 @@ export function owned(
         snapshot: options.operations.snapshot,
         commit: options.operations.commitMachine,
         negotiate,
-        lease,
+        lease: mode !== 'stream',
       },
     );
-    live.add(machine);
-    options.lifecycle?.adopted();
+    // A detached machine is the host's to keep: the client neither tracks nor destroys it.
+    if (!detached) {
+      live.add(machine);
+      options.lifecycle?.adopted();
+    }
     return machine;
   };
   return { adopt };
