@@ -7,9 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
-	"regexp"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -21,31 +19,17 @@ const chunkBytes = 1 << 20
 
 const mebibyte = 1 << 20
 
-var patterns sync.Map
-
-// matches reports whether the whole of s matches pattern.
-func matches(pattern, s string) bool {
-	re, ok := patterns.Load(pattern)
-	if !ok {
-		re, _ = patterns.LoadOrStore(pattern, regexp.MustCompile("^(?:"+pattern+")$"))
-	}
-	return re.(*regexp.Regexp).MatchString(s)
-}
-
-// checkText refuses an empty value or one that does not match the pattern ("" for none).
-func checkText(field, value, pattern, reason string) error {
-	if value == "" || (pattern != "" && !matches(pattern, value)) {
-		if reason == "" {
-			reason = "must be a non-empty string"
-		}
-		return &ConfigError{Field: field, Problem: reason}
+// checkText refuses an empty value.
+func checkText(field, value string) error {
+	if value == "" {
+		return &ConfigError{Field: field, Problem: "must be a non-empty string"}
 	}
 	return nil
 }
 
-// checkReference refuses the name of a handle the host owns that is empty or malformed.
-func checkReference(field, what, name, pattern string) error {
-	if name == "" || (pattern != "" && !matches(pattern, name)) {
+// checkReference refuses an empty name of a handle the host owns.
+func checkReference(field, what, name string) error {
+	if name == "" {
 		return &ConfigError{Field: field, Problem: "must be a " + what + " or its name"}
 	}
 	return nil

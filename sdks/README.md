@@ -25,14 +25,14 @@ The SDKs also contain a hand-written runtime and conformance runner. Go wire bin
 
 The opt-in real-host run (QEMU/KVM, the lab variables below) is `npm run conformance:real` for TypeScript and `make conformance-real` for Go; see [`go/README.md`](go/README.md).
 
-The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci-tools.sh go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
+The SDKs use Buf to generate protocol bindings. Go also needs `PROTOC` and `protoc-gen-go`/`protoc-gen-go-grpc` (pinned in `scripts/ci/tools.ts go-plugins`, found on `PATH` or in `NESTLET_GO_BIN`) for the first two commands. Both runners check the exact error `reason` and the `metadata` a scenario lists.
 
 Operating a host for the SDKs (installation, machine ownership, network exposure, sensitive artifacts and rollback): [`../docs/machines/README.md`](../docs/machines/README.md).
 
 ## The host
 
 - **Fake host**: the real `nestlet-host` binary with the QEMU stand-in. Build it with `cargo build -p nestlet-runtime --bin nestlet-host`; an SDK finds it through `NESTLET_HOST_BIN` or `target/debug/nestlet-host`.
-- **Real host**: opt-in, needs QEMU/KVM and the lab environment (`NESTLET_HOST_BIN`, `NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`, `NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`). See [`typescript/README.md`](typescript/README.md#real-host-tests). The image scenarios need an empty image catalog (see `api/conformance/README.md`).
+- **Real host**: opt-in, needs QEMU/KVM and the lab environment (`NESTLET_HOST_BIN`, `XDG_DATA_HOME` as an install-shaped guest directory, `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`). See [`typescript/README.md`](typescript/README.md#real-host-tests). The image scenarios need an empty image catalog (see `api/conformance/README.md`).
 
 ## Adding a language
 

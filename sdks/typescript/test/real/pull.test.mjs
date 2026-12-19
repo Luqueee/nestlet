@@ -60,10 +60,10 @@ test(
     execFileSync('tar', ['-xf', ociArchive, '-C', layout]);
     const good = await registry(layout, false);
     const bad = await registry(layout, true);
-    const client = realClient(1, {
+    const client = await realClient(1, {
       registries: [
-        { name: good.name, insecureHttp: true },
-        { name: bad.name, insecureHttp: true },
+        { name: good.name, insecure_http: true },
+        { name: bad.name, insecure_http: true },
       ],
     });
     try {
@@ -109,19 +109,19 @@ test(
   'pulls a public image through Docker Hub: token host, CDN redirect and platform index',
   { needs: ['realClient'] },
   async ({ realClient }) => {
-    const client = realClient(1, {
+    const client = await realClient(1, {
       registries: [
         {
           name: 'docker.io',
           endpoint: 'registry-1.docker.io',
-          tokenHosts: ['auth.docker.io'],
+          token_hosts: ['auth.docker.io'],
         },
       ],
     });
     try {
       const { machines } = client;
       const image = await machines.pullImage('docker.io/library/alpine:3.20');
-      assert.deepEqual(image.tags, ['docker.io/library/alpine:3.20']);
+      assert.deepEqual(image.tags, ['alpine:3.20']);
       const detail = await machines.inspectImage(image);
       assert.equal(detail.image.os, 'linux');
       assert.ok(detail.layers.length >= 1);

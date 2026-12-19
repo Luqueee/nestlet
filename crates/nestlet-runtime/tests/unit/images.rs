@@ -205,81 +205,6 @@ fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {
     assert_eq!(dir.staged(), 0);
 }
 
-/// A standalone OCI layout of one image, unpacked from an archive.
-fn layout_of(dir: &Dir, catalog: &ImageCatalog, name: &str) -> (PathBuf, String) {
-    let (bytes, digest) = archive(&[rootfs()], CREATED);
-    let path = dir.0.join(name);
-    catalog
-        .unpack(&dir.file(&format!("{name}.tar"), &bytes), &path)
-        .unwrap();
-    (path, digest)
-}
-
-fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn walk(root: &Path, at: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in fs::read_dir(at).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(root, &path, out);
-            } else {
-                out.insert(
-                    path.strip_prefix(root).unwrap().into(),
-                    fs::read(&path).unwrap(),
-                );
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(root, root, &mut out);
-    out
-}
-
-#[test]
-fn a_configured_layout_is_imported_untagged_and_left_intact() {
-    let dir = Dir::new("configured");
-    let catalog = dir.catalog();
-    let (layout, digest) = layout_of(&dir, &catalog, "src");
-    let before = tree(&layout);
-    let info = catalog.import_configured(&layout).unwrap();
-    assert_eq!(info.digest, digest);
-    assert!(info.tags.is_empty());
-    assert_eq!(tree(&layout), before);
-    assert_eq!(dir.staged(), 0);
-    // Importing the same layout again is idempotent.
-    assert_eq!(catalog.import_configured(&layout).unwrap().digest, digest);
-    assert_eq!(tree(&layout), before);
-    assert_eq!(catalog.list().unwrap().len(), 1);
-    assert_eq!(dir.staged(), 0);
-}
-
-#[test]
-fn a_bad_configured_layout_adds_nothing_is_left_intact_and_cleans_staging() {
-    let dir = Dir::new("configured-bad");
-    let catalog = dir.catalog();
-    // Not a layout: stage fails before anything is copied.
-    let empty = dir.0.join("empty");
-    fs::create_dir_all(&empty).unwrap();
-    assert!(catalog.import_configured(&empty).is_err());
-    assert_eq!(tree(&empty), BTreeMap::new());
-    // Staged fine but a blob no longer matches its digest: verification fails after the copy.
-    let (layout, _) = layout_of(&dir, &catalog, "src");
-    let blob = fs::read_dir(layout.join("blobs/sha256"))
-        .unwrap()
-        .flatten()
-        .map(|e| e.path())
-        .max_by_key(|p| fs::metadata(p).unwrap().len())
-        .unwrap();
-    let mut bytes = fs::read(&blob).unwrap();
-    bytes[0] ^= 1;
-    fs::write(&blob, bytes).unwrap();
-    let before = tree(&layout);
-    let error = catalog.import_configured(&layout).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
-    assert_eq!(tree(&layout), before);
-    assert!(catalog.list().unwrap().is_empty());
-    assert_eq!(dir.staged(), 0);
-}
-
 #[test]
 fn a_saved_image_loads_elsewhere_with_the_same_digest() {
     let dir = Dir::new("roundtrip");
@@ -452,6 +377,77 @@ fn tags_move_without_touching_content_and_remove_respects_pins() {
     assert_eq!(catalog.remove(&d1).unwrap_err().kind(), ErrorKind::NotFound);
 }
 
+/// Docker's short form: what a pull stores and what a lookup, load, tag or remove resolves.
+#[test]
+fn references_normalize_to_docker_short_names() {
+    for (given, normalized) in [
+        ("alpine", "alpine:latest"),
+        ("alpine:latest", "alpine:latest"),
+        ("docker.io/alpine", "alpine:latest"),
+        ("docker.io/library/alpine:latest", "alpine:latest"),
+        ("library/alpine:3.20", "alpine:3.20"),
+        ("fixture:1", "fixture:1"),
+        ("acme/app:1.2", "acme/app:1.2"),
+        ("docker.io/acme/app:1.2", "acme/app:1.2"),
+        ("docker.io/library/a/b", "library/a/b:latest"),
+        ("ghcr.io/acme/app", "ghcr.io/acme/app:latest"),
+        ("localhost/app:dev", "localhost/app:dev"),
+        ("localhost:5000/app", "localhost:5000/app:latest"),
+        (
+            "registry.example.com:5000/team/app",
+            "registry.example.com:5000/team/app:latest",
+        ),
+    ] {
+        assert_eq!(normalize_tag(given).unwrap(), normalized, "{given}");
+    }
+}
+
+#[test]
+fn every_spelling_of_a_tag_finds_the_same_image_and_old_catalogs_still_resolve() {
+    let dir = Dir::new("spellings");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let file = dir.file("a.tar", &bytes);
+    // Stored as a pull stores it (fully qualified) and as a local load names it.
+    catalog
+        .load(&file, Some("docker.io/library/alpine:latest"))
+        .unwrap();
+    catalog.tag(&digest, "fixture:1").unwrap();
+    for spelling in [
+        "alpine",
+        "alpine:latest",
+        "docker.io/library/alpine:latest",
+        "fixture:1",
+    ] {
+        assert_eq!(
+            catalog.inspect(spelling).unwrap().info.digest,
+            digest,
+            "{spelling}"
+        );
+        assert!(catalog.contains(spelling).unwrap());
+    }
+    assert!(!catalog.contains("alpine:3").unwrap());
+    assert!(catalog.contains(&format!("alpine@{digest}")).unwrap());
+    assert_eq!(
+        catalog.inspect(&digest).unwrap().info.tags,
+        ["alpine:latest", "fixture:1"]
+    );
+    // A catalog written before the short form kept the qualified name as its key.
+    let legacy = Dir::new("legacy-tags");
+    let old = legacy.catalog();
+    old.load(&legacy.file("a.tar", &bytes), None).unwrap();
+    std::fs::write(
+        legacy.0.join("images").join("tags.json"),
+        serde_json::json!({"tags": {"docker.io/library/alpine:3": digest}}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(old.inspect("alpine:3").unwrap().info.digest, digest);
+    // Removing by another spelling removes that tag only.
+    catalog.remove("docker.io/library/alpine").unwrap();
+    assert!(!catalog.contains("alpine").unwrap());
+    assert!(catalog.contains("fixture:1").unwrap());
+}
+
 #[test]
 fn references_are_validated_and_the_host_identity_is_stable() {
     let dir = Dir::new("refs");
@@ -465,7 +461,7 @@ fn references_are_validated_and_the_host_identity_is_stable() {
         "sha256:abc",
         "x:",
         "x:-y",
-        &"n".repeat(129),
+        &"n".repeat(256),
     ] {
         assert_eq!(
             normalize_tag(tag).unwrap_err().kind(),
@@ -480,6 +476,8 @@ fn references_are_validated_and_the_host_identity_is_stable() {
     ] {
         assert_eq!(normalize_tag(given).unwrap(), normalized);
     }
+    let digest = format!("app@sha256:{}", "0".repeat(64));
+    assert!(normalize_tag(&digest).is_err());
     assert_eq!(
         catalog.inspect("sha256:zz").unwrap_err().kind(),
         ErrorKind::InvalidInput

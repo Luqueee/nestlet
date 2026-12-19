@@ -36,7 +36,7 @@ func (c *workloadClient) StartMachineWorkload(_ context.Context, req *wire.Start
 func TestLeaseWorkloadUsesGeneratedRequestAndReplays(t *testing.T) {
 	w := &workloadClient{}
 	c := &Client{wire: w, machines: make(map[*Machine]struct{}), owners: context.Background()}
-	options := &wire.CreateMachineRequest{ConfiguredImageId: "http", OwnershipMode: wire.OwnershipMode_OWNERSHIP_MODE_LEASE}
+	options := &wire.CreateMachineRequest{Image: &wire.ImageRef{Reference: "http"}, OwnershipMode: wire.OwnershipMode_OWNERSHIP_MODE_LEASE}
 	machine, err := c.CreateMachine(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestLeaseWorkloadUsesGeneratedRequestAndReplays(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].ID != machine.ID() {
 		t.Fatalf("list machines: %v, %v", listed, err)
 	}
-	if machine.stopOwner != nil || w.create.GetConfiguredImageId() != "http" || w.create.GetRequestId() == "" || options.GetRequestId() != "" {
+	if machine.stopOwner != nil || w.create.GetImage().GetReference() != "http" || w.create.GetRequestId() == "" || options.GetRequestId() != "" {
 		t.Fatal("lease creation changed the request or started an owner stream")
 	}
 	request := &wire.StartMachineWorkloadRequest{ImageDefault: true}

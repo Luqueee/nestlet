@@ -229,7 +229,6 @@ pub fn init(command: &[OsString]) -> io::Result<i32> {
     command
         .args(args)
         .env("NESTLET_SYSTEM_DISK_STORE", &runtime_store)
-        .env("NESTLET_IMAGE_DIR", runtime_store.join("images"))
         .env("TMPDIR", scratch.join("ct/tmp"));
     if let Some(cache) = std::env::var_os(CACHE_VAR) {
         let copy = scratch.join("ct/cache");

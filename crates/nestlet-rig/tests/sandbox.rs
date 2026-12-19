@@ -24,7 +24,7 @@ fn a_command_sees_its_own_pid_namespace_and_never_changes_the_store() {
         .arg(
             r#"[ "$(cat /proc/1/comm)" = nestlet-rig ] || exit 3
             touch "$NESTLET_SYSTEM_DISK_STORE/new" && echo changed > "$NESTLET_SYSTEM_DISK_STORE/keep" || exit 4
-            mkdir "$NESTLET_SYSTEM_DISK_STORE/images/made" && [ "$NESTLET_IMAGE_DIR" = "$NESTLET_SYSTEM_DISK_STORE/images" ] || exit 5
+            mkdir "$NESTLET_SYSTEM_DISK_STORE/images/made" || exit 5
             [ "${#TMPDIR}" -lt 70 ] || exit 6
             touch "$TMPDIR/disk" && ln "$TMPDIR/disk" "$NESTLET_CACHE_DIR/disk" || exit 8
             echo "$SBX_SCRATCH"; exit 7"#,

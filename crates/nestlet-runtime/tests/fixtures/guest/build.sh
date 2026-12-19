@@ -16,7 +16,7 @@ builder=catthehacker/ubuntu@sha256:a17ca1ab0676e450e5383024da90a53521edbbcf1e85b
 [ "$(uname -m)" = x86_64 ] || { echo 'x86_64 host required' >&2; exit 1; }
 printf '%s  %s\n' 9502c5ffe4b894383c97abfccf74430a84732f04ee476b9c0d87635b29df7db3 "$archive" | sha256sum -c -
 status=$(xz -dc -- "$archive" | gpgv --status-fd 1 --keyring "$keyring" "$signature" -)
-printf '%s\n' "$status" | grep -Eq '^\[GNUPG:\] VALIDSIG 647F28654894E3BD457199BE38DBBDC86092693E '
+grep -Eq '^\[GNUPG:\] VALIDSIG 647F28654894E3BD457199BE38DBBDC86092693E ' <<<"$status"
 mkdir -- "$out"
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1765756800
 export KBUILD_BUILD_TIMESTAMP='Mon Dec 15 00:00:00 UTC 2025'

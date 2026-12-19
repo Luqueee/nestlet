@@ -8,51 +8,62 @@ use std::{
 };
 
 use hyper_util::rt::TokioIo;
-use nestlet_images::{GuestArch, image_metadata};
 use tokio::net::UnixStream;
 use tonic::transport::Endpoint;
 
-use crate::{
-    host::default_argv,
-    host_grpc::{Config, machines::wire},
-};
+use crate::{host_grpc::machines::wire, install};
 
 mod args;
+mod assets;
 mod client;
 mod foreground;
+mod setup;
 mod terminal;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]\n       nestlet ps | list\n       nestlet help";
+/// A socket-activated host starts on the first connection, so the handshake may wait for it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--network]   (alpine, /bin/sh)\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\nFirst use: `nestlet setup` installs the guest assets and the user service.";
+/// What a bare `nestlet run` opens.
+const DEFAULT_IMAGE: &str = "alpine";
+const DEFAULT_SHELL: &str = "/bin/sh";
 
-fn error(message: &'static str) -> io::Error {
+fn error(message: impl Into<Box<dyn Error + Send + Sync>>) -> io::Error {
     io::Error::other(message)
 }
 
-fn config_path() -> io::Result<PathBuf> {
-    if let Some(path) = env::var_os("NESTLET_CONFIG") {
-        return Ok(path.into());
+/// The host socket: `--host`, else `NESTLET_HOST`, else the standard path.
+fn host_socket(flag: Option<PathBuf>) -> io::Result<PathBuf> {
+    match flag.or_else(|| {
+        env::var_os("NESTLET_HOST")
+            .filter(|v| !v.is_empty())
+            .map(Into::into)
+    }) {
+        Some(path) => Ok(path),
+        None => install::default_socket(),
     }
-    let base = env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty() && Path::new(p).is_absolute())
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .filter(|p| !p.is_empty())
-                .map(|p| PathBuf::from(p).join(".config"))
-        })
-        .ok_or_else(|| error("cannot locate host configuration"))?;
-    Ok(base.join("nestlet/host.json"))
+}
+
+/// Nothing answers at `socket`: say how to get a host.
+fn no_host(socket: &Path) -> io::Error {
+    error(format!(
+        "no host answers at {}: run `nestlet setup` to install the user service, or start `nestlet-host` in a terminal (if the service is installed, see `journalctl --user -u nestlet.service`)",
+        socket.display()
+    ))
+}
+
+fn valid_argv(argv: &[String]) -> bool {
+    argv.first().is_some_and(|s| !s.is_empty()) && argv.iter().all(|s| !s.contains('\0'))
 }
 
 async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     let dir = socket
         .parent()
         .filter(|_| socket.is_absolute() && socket.file_name().is_some())
-        .ok_or_else(|| error("invalid host socket path"))?;
+        .ok_or_else(|| error("invalid host socket path: it must be absolute"))?;
     let owner = rustix::process::geteuid().as_raw();
-    let parent = fs::symlink_metadata(dir).map_err(|_| error("host socket unavailable"))?;
-    let file = fs::symlink_metadata(socket).map_err(|_| error("host socket unavailable"))?;
+    let parent = fs::symlink_metadata(dir).map_err(|_| no_host(socket))?;
+    let file = fs::symlink_metadata(socket).map_err(|_| no_host(socket))?;
     if !parent.is_dir()
         || parent.uid() != owner
         || parent.mode() & 0o7777 != 0o700
@@ -60,11 +71,15 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
         || file.uid() != owner
         || file.mode() & 0o7777 != 0o600
     {
-        return Err(error("host socket must be private and owned by this user").into());
+        return Err(error(format!(
+            "host socket {} must be private and owned by this user (directory mode 0700, socket mode 0600)",
+            socket.display()
+        ))
+        .into());
     }
     let path = socket.to_owned();
     let channel = tokio::time::timeout(
-        TIMEOUT,
+        CONNECT_TIMEOUT,
         Endpoint::from_static("http://[::]:50051").connect_with_connector(tower::service_fn(
             move |_| {
                 let path = path.clone();
@@ -74,7 +89,7 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     )
     .await
     .map_err(|_| error("host connection timed out"))?
-    .map_err(|_| error("host connection failed"))?;
+    .map_err(|_| no_host(socket))?;
     Ok(client::Client::new(channel))
 }
 
@@ -82,8 +97,14 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
 /// system's entropy source.
 fn random_uuid() -> io::Result<String> {
     let mut bytes = [0u8; 16];
+    // The libc crate has no getentropy for musl; getrandom(2) reads 16 bytes atomically.
     // SAFETY: the pointer and length describe `bytes`, which is writable.
-    if unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0 {
+    #[cfg(target_os = "linux")]
+    let failed = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) } != 16;
+    // SAFETY: as above.
+    #[cfg(not(target_os = "linux"))]
+    let failed = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0;
+    if failed {
         return Err(io::Error::last_os_error());
     }
     bytes[6] = bytes[6] & 0x0f | 0x40;
@@ -135,10 +156,17 @@ fn inventory_row(machine: &wire::Machine) -> Option<String> {
         Ok(wire::MachineState::CleanupFailed) => "cleanup_failed",
         _ => "unknown",
     };
+    let image = if machine.image_reference.is_empty() {
+        // `sha256:` and 12 hex digits; shorter or odd values pass through whole.
+        let digest = &machine.image_digest;
+        digest.get(..19).unwrap_or(digest)
+    } else {
+        &machine.image_reference
+    };
     Some(format!(
         "{}\t{}\t{}",
         safe(&machine.machine_id),
-        safe(&machine.image_digest),
+        safe(image),
         state
     ))
 }
@@ -156,19 +184,34 @@ fn safe(value: &str) -> String {
     result
 }
 
-/// Run the local foreground CLI without starting a host.
+/// Run the local foreground CLI. It never spawns a host (systemd may activate one when the CLI
+/// connects) and reads no configuration file.
 pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8, Box<dyn Error>> {
-    let command = args::parse(args)?;
-    if command == args::Command::Help {
-        println!("{USAGE}");
-        return Ok(0);
-    }
-    let config =
-        Config::load(&config_path()?).map_err(|_| error("cannot read valid host configuration"))?;
+    let args::Invocation { host, command } = args::parse(args)?;
+    let socket = match command {
+        args::Command::Help => {
+            println!("{USAGE}");
+            return Ok(0);
+        }
+        args::Command::Setup(options) => return setup::run(options).await,
+        _ => host_socket(host)?,
+    };
+    // A host that died while starting leaves its cause next to the socket.
+    serve(command, socket.clone()).await.map_err(|failure| {
+        match install::read_start_error(&install::start_error_file(&socket)) {
+            Some(cause) => {
+                error(format!("{failure}\nthe host's last start failed: {cause}")).into()
+            }
+            None => failure,
+        }
+    })
+}
+
+async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Error>> {
     match command {
-        args::Command::Help => unreachable!(),
+        args::Command::Help | args::Command::Setup(_) => unreachable!(),
         args::Command::List => {
-            let mut client = connect(&config.socket).await?;
+            let mut client = connect(&socket).await?;
             let response = tokio::time::timeout(TIMEOUT, client.list())
                 .await
                 .map_err(|_| error("host inventory timed out"))?
@@ -191,41 +234,24 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
                 None => {
                     stdin = true;
                     tty = true;
-                    argv = config
-                        .default_shell
-                        .ok_or_else(|| error("default shell is not configured"))?;
-                    if argv.first().is_none_or(|s| s.is_empty()) {
-                        return Err(error("default shell must have an executable").into());
-                    }
-                    config
-                        .default_image
-                        .ok_or_else(|| error("default image is not configured"))?
+                    argv = vec![DEFAULT_SHELL.to_owned()];
+                    DEFAULT_IMAGE.to_owned()
                 }
             };
             if image.is_empty() || image.len() > 128 {
-                return Err(error("invalid image ID").into());
+                return Err(error("invalid image reference").into());
             }
-            let layout = config
-                .images
-                .get(&image)
-                .filter(|path| path.is_absolute())
-                .ok_or_else(|| error("image is not in the local catalog"))?;
-            if argv.is_empty() {
-                let metadata = image_metadata(layout, GuestArch::native())
-                    .map_err(|_| error("cannot read valid local image metadata"))?;
-                argv = default_argv(&metadata.config)
-                    .ok_or_else(|| error("image has no executable default command"))?;
-            }
-            if argv.first().is_none_or(|s| s.is_empty()) || argv.iter().any(|s| s.contains('\0')) {
+            // An empty command is resolved by the run from the image's defaults, once pulled.
+            if !argv.is_empty() && !valid_argv(&argv) {
                 return Err(error("command must have a valid executable and arguments").into());
             }
             let request_id = random_uuid().map_err(|_| error("cannot generate machine ID"))?;
-            let client = connect(&config.socket).await?;
+            let client = connect(&socket).await?;
             foreground::run(
                 client,
                 foreground::Start {
                     request_id,
-                    image_id: image,
+                    image,
                     argv,
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,
@@ -296,6 +322,22 @@ mod tests {
             inventory_row(&machine).unwrap(),
             "id\\n\tsha256:\\u{1b}x\trunning"
         );
+    }
+
+    #[test]
+    fn inventory_shows_the_requested_reference_else_a_short_digest() {
+        let row = |reference: &str| {
+            inventory_row(&wire::Machine {
+                machine_id: "m".into(),
+                image_reference: reference.into(),
+                image_digest: format!("sha256:{}", "ab".repeat(32)),
+                state: wire::MachineState::Running as i32,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        assert_eq!(row("alpine:3.20"), "m\talpine:3.20\trunning");
+        assert_eq!(row(""), "m\tsha256:abababababab\trunning");
     }
 
     #[test]

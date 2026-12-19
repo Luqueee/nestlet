@@ -663,62 +663,23 @@ async fn list_machines_walks_pages_in_id_order_and_rejects_foreign_tokens() {
 }
 
 #[tokio::test]
-async fn a_configured_image_is_one_exclusive_source_the_host_resolves() {
-    let mut f = fixture(&[], 2);
-    let with = |configured: &str, disk: &str| wire::CreateMachineRequest {
+async fn a_machine_has_exactly_one_source_checked_before_anything_is_created() {
+    let f = fixture(&[], 2);
+    let with = |image: Option<&str>, disk: &str| wire::CreateMachineRequest {
         request_id: "c1".into(),
-        configured_image_id: configured.into(),
         disk_id: disk.into(),
+        image: image.map(|reference| wire::ImageRef {
+            host_id: String::new(),
+            reference: reference.into(),
+        }),
         ..request()
     };
-    // More than one source is refused before anything is created.
-    assert_eq!(
-        f.start_with(with("app", "base")).await.unwrap_err().code(),
-        Code::InvalidArgument
-    );
-    let image = wire::CreateMachineRequest {
-        image: Some(wire::ImageRef {
-            host_id: String::new(),
-            reference: "app".into(),
-        }),
-        ..with("app", "")
-    };
-    assert_eq!(
-        f.start_with(image).await.unwrap_err().code(),
-        Code::InvalidArgument
-    );
-    // An ID the configuration does not name is unknown, and its path is never disclosed.
-    let unknown = f.start_with(with("nope", "")).await.unwrap_err();
-    assert_eq!(unknown.code(), Code::NotFound);
-    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
-
-    let (bytes, digest) = crate::images::tests::archive(
-        &[crate::images::tests::rootfs()],
-        crate::images::tests::CREATED,
-    );
-    let layout = f._dir.path().join("configured-layout");
-    fs::create_dir(&layout).unwrap();
-    tar::Archive::new(bytes.as_slice()).unpack(&layout).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    for dir in [layout.join("blobs"), layout.join("blobs/sha256")] {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // Both sources, or none, are refused before anything is created or pulled.
+    for conflicting in [with(Some("app"), "base"), with(None, "")] {
+        let error = f.start_with(conflicting).await.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument, "{error}");
     }
-    let index = fs::read(layout.join("index.json")).unwrap();
-    f.service = f
-        .service
-        .with_configured_images(BTreeMap::from([("app".into(), layout.clone())]));
-
-    let machine = f.start_with(with("app", "")).await.unwrap();
-    assert_eq!(machine.image_digest, digest);
-    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
-    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
-    assert_eq!(
-        catalog.remove(&digest).unwrap_err().to_string(),
-        format!("image in use: {digest}")
-    );
-    f.destroy(&machine.machine_id).await.unwrap();
-    catalog.remove(&digest).unwrap();
-    assert_eq!(fs::read(layout.join("index.json")).unwrap(), index);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

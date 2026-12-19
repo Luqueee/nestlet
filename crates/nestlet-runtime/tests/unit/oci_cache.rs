@@ -166,7 +166,7 @@ fn replace_record(dir: &Path, content: &str) {
     fs::remove_file(&record).unwrap();
     fs::write(&record, content).unwrap();
     fs::set_permissions(&record, fs::Permissions::from_mode(0o444)).unwrap();
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o555)).unwrap();
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn concurrent_publish_uses_one_valid_winner_and_keeps_loser_removable() {
             .permissions()
             .mode()
             & 0o7777,
-        0o555
+        0o700
     );
     let loser = if first.path().exists() {
         first.path()
@@ -223,11 +223,22 @@ fn concurrent_publish_uses_one_valid_winner_and_keeps_loser_removable() {
         0o200
     );
     fs::remove_dir_all(loser).unwrap();
-    fs::set_permissions(
-        results[0].parent().unwrap(),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+}
+
+#[test]
+fn published_entry_is_removable_by_its_owner_and_legacy_read_only_entries_still_verify() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = temp.path().join("base");
+    fs::write(&base, b"base").unwrap();
+    let cache = entry(temp.path(), &base, "manifest", Default::default());
+    let stage = staged(&cache, b"disk");
+    let disk = cache.publish(stage.path()).unwrap();
+    let dir = disk.parent().unwrap().to_owned();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    assert_eq!(cache.lookup().unwrap(), Some(disk));
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(cache.lookup().unwrap(), None);
 }
 
 #[test]
@@ -253,7 +264,6 @@ fn corruption_and_preexisting_entries_are_never_replaced() {
         other.path().metadata().unwrap().permissions().mode() & 0o200,
         0o200
     );
-    fs::set_permissions(disk.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 /// What every host without fs-verity does, forced here where the kernel has it.

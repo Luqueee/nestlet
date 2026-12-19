@@ -13,13 +13,13 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/nestlet-system-disk.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 # An agent that uses AVX-512 outside runtime-dispatched code (typically a static glibc from a
 # CPU-tuned distribution) dies with an invalid opcode on CPUs without it. Static-pie musl has none.
-if command -v objdump >/dev/null && objdump -d "$agent" | grep -qE 'zmm|__memcpy_evex'; then
+if command -v objdump >/dev/null && grep -qE 'zmm|__memcpy_evex' < <(objdump -d "$agent"); then
   echo "$agent contains AVX-512 code: build it with --target x86_64-unknown-linux-musl" >&2; exit 1
 fi
 mkdir "$work/seed"
 cp "$agent" "$work/seed/nestlet-agent"
 cp "$here/nestlet-agent.service" "$work/seed/"
-[ -z "${SEED_EXTRA_DIR:-}" ] || cp -r "$SEED_EXTRA_DIR"/. "$work/seed/"
+[ -z "${SEED_EXTRA_DIR:-}" ] || cp -R "$SEED_EXTRA_DIR"/. "$work/seed/"
 echo "instance-id: nestlet-seal" > "$work/seed/meta-data"
 cat > "$work/seed/user-data" <<'U'
 #cloud-config

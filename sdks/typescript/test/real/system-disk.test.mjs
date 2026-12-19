@@ -11,7 +11,7 @@ test(
   'starts, runs a command, seals and destroys a machine',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       assert.equal((await client.machines.negotiate()).systemDisks, true);
       const disk = await client.machines.openDisk(lab.systemDiskId);
@@ -38,7 +38,7 @@ test(
   'forks a running machine: files survive, processes do not',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(2);
+    const client = await realClient(2);
     try {
       assert.equal((await client.machines.negotiate()).liveDiskCapture, true);
       const disk = await client.machines.openDisk(lab.systemDiskId);
@@ -76,7 +76,7 @@ test(
   'forks three children concurrently: independent disks and identities, parent may go away',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(4);
+    const client = await realClient(4);
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
       const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
@@ -125,7 +125,7 @@ test(
   'a fork whose second boot fails leaves nothing behind and the source untouched',
   { needs: ['lab', 'realClient', 'qemus'] },
   async ({ lab, realClient, qemus }) => {
-    const client = realClient(3, { bridges: ['nst-missing0'] });
+    const client = await realClient(3, { bridges: ['nst-missing0'] });
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
       const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
@@ -153,7 +153,7 @@ test(
   'a volume survives its machine and is owned by one running machine',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(4);
+    const client = await realClient(4);
     try {
       const { machines } = client;
       assert.equal((await machines.negotiate()).volumes, true);

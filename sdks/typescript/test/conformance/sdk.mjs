@@ -2,6 +2,7 @@
 // a call of the public SDK, and each SDK error mapped to the reason the host reported. Nothing
 // here reaches below the public surface (`dist/index.js` and the `machines` entry point).
 import { Image } from '../../dist/entry.js';
+import { capture } from './capture.mjs';
 import { created, workloadOperations } from './workload.mjs';
 import {
   InvalidReferenceError,
@@ -46,16 +47,7 @@ function builder(client, args) {
 
 /** @param {NestletClient} client @param {Args} args */
 function start(client, args) {
-  return args.lease || args.configuredImage !== undefined
-    ? created(client, args)
-    : builder(client, args).start();
-}
-
-/** @param {AsyncIterable<Uint8Array>} stream @returns {Promise<Buffer>} */
-async function collect(stream) {
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
+  return args.lease ? created(client, args) : builder(client, args).start();
 }
 
 /**
@@ -74,8 +66,10 @@ async function runProcess(handle, { command, options = {}, input, killAfterMs })
           killed = true;
           process.kill();
         }, killAfterMs);
+  const out = capture(process.stdout);
   const feed = async () => {
     for (const item of input ?? []) {
+      if (item.after !== undefined) await out.waitFor(item.after);
       if ('stdin' in item) await process.stdin.write(item.stdin);
       else if ('resize' in item) await process.resize(item.resize);
       else await process.stdin.end();
@@ -83,8 +77,8 @@ async function runProcess(handle, { command, options = {}, input, killAfterMs })
   };
   try {
     const [stdout, stderr, exit, fed] = await Promise.allSettled([
-      collect(process.stdout),
-      collect(process.stderr),
+      out.done,
+      capture(process.stderr).done,
       process.exited,
       feed(),
     ]);

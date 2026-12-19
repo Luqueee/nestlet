@@ -84,6 +84,20 @@ impl Client {
         .await
     }
 
+    pub(super) async fn inspect_image(
+        &mut self,
+        reference: String,
+    ) -> Result<wire::InspectImageResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/InspectImage",
+            wire::InspectImageRequest {
+                host_id: String::new(),
+                reference,
+            },
+        )
+        .await
+    }
+
     pub(super) async fn delete(
         &mut self,
         machine_id: String,

@@ -7,7 +7,7 @@ Define the contract between the workspace runtime and the VM backend that runs a
 ## Requirements
 
 ### Requirement: Explicit backend selection
-Host configuration SHALL name the VM backend kind and its tool overrides in a dedicated section. A configuration that omits the section, names an unknown kind, or uses the former top-level QEMU tool keys SHALL be rejected without reinterpretation, and no instance resource SHALL be created.
+Host configuration MAY name the VM backend kind and its tool overrides in a dedicated section. A configuration that omits the section SHALL select QEMU on Linux x86-64 with tools resolved from the search path. A configuration that names an unknown kind, or uses the former top-level QEMU tool keys, SHALL be rejected without reinterpretation, and no instance resource SHALL be created.
 
 #### Scenario: Valid QEMU backend
 - **WHEN** the host configuration names the QEMU backend with absolute tool overrides or none
@@ -18,8 +18,9 @@ Host configuration SHALL name the VM backend kind and its tool overrides in a de
 - **THEN** the host rejects the configuration and starts nothing
 
 #### Scenario: Unknown or missing backend
-- **WHEN** the host configuration omits the backend section or names a kind the host does not provide
+- **WHEN** the host configuration names a kind the host does not provide, or omits the backend section on a platform with no default backend
 - **THEN** the host rejects the configuration and names the problem
+- **AND** when the section is omitted on Linux x86-64 the host uses QEMU
 
 ### Requirement: Declared capabilities gate start
 A backend SHALL declare the guest platforms and the network features it supports. Before creating any instance resource, start SHALL reject a configuration the selected backend does not declare support for, naming the backend and the unsupported item.

@@ -144,7 +144,7 @@ func (c *Client) CommitMachine(ctx context.Context, machine MachineRef, tag stri
 	if err != nil {
 		return nil, err
 	}
-	if err := checkText("tag", tag, "", ""); err != nil {
+	if err := checkText("tag", tag); err != nil {
 		return nil, err
 	}
 	req := &wire.PublishMachineImageRequest{

@@ -55,7 +55,7 @@ if ((check)); then
 fi
 
 rm -rf wire
-cp -r "$scratch/sdks/go/wire" wire
+cp -R "$scratch/sdks/go/wire" wire
 # shellcheck disable=SC2086
 "$protoc" "${include[@]}" --plugin=protoc-gen-nestlet="$codegen" \
   --nestlet_out="$parameter:$sdk" $files

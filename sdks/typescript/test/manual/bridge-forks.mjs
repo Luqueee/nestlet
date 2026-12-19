@@ -18,12 +18,8 @@ const env = (name) => {
 };
 const lab = {
   hostBin: env('NESTLET_HOST_BIN'),
-  kernel: env('NESTLET_KERNEL'),
-  initramfs: env('NESTLET_INITRAMFS'),
-  bootImage: env('NESTLET_BOOT_IMAGE'),
-  blankDisk: env('NESTLET_BLANK_DISK'),
+  dataHome: env('XDG_DATA_HOME'),
   cacheDir: env('NESTLET_CACHE_DIR'),
-  imageDir: env('NESTLET_IMAGE_DIR'),
   systemDiskStore: env('NESTLET_SYSTEM_DISK_STORE'),
   systemDiskId: env('NESTLET_SYSTEM_DISK_ID'),
   ovmfCode: env('NESTLET_OVMF_CODE'),
@@ -58,7 +54,7 @@ const dhcp = () => Network.bridge('br0').dhcp();
 let failed = false;
 // One more place than the source and its three children, so the bridged fork is refused for being
 // bridged, not for the limit.
-const client = realClient(lab, 5, { bridges: ['br0'] });
+const client = await realClient(lab, 5, { bridges: ['br0'] });
 try {
   const disk = await client.machines.openDisk(lab.systemDiskId);
   const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();

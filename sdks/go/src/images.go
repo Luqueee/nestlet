@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"regexp"
 	"time"
 
 	"github.com/Luqueee/nestlet/sdks/go/wire"
@@ -63,7 +64,7 @@ func (c *Client) LoadImage(ctx context.Context, path string, options *LoadImageO
 
 // Writes the image as an OCI layout tar to a new file at `path`, atomically. An existing path is never overwritten and a failed save leaves no file.
 func (c *Client) SaveImage(ctx context.Context, image ImageRef, path string) error {
-	if err := checkText("path", path, "", ""); err != nil {
+	if err := checkText("path", path); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(path); err == nil {
@@ -165,7 +166,7 @@ func (c *Client) TagImage(ctx context.Context, image ImageRef, tag string) (*Ima
 	if err != nil {
 		return nil, err
 	}
-	if err := checkText("tag", tag, "", ""); err != nil {
+	if err := checkText("tag", tag); err != nil {
 		return nil, err
 	}
 	req := &wire.TagImageRequest{
@@ -207,11 +208,14 @@ func (c *Client) RemoveImage(ctx context.Context, image ImageRef) (*RemoveReport
 	return removeReportFromWire(reply)
 }
 
+// pullReference is the shape PullImage accepts before asking the host.
+var pullReference = regexp.MustCompile(`^[^\x00-\x1f\x7f]{1,255}$`)
+
 // Download an image from a registry the host's policy names, verify every digest and add
 // it to the catalog under its reference as a tag (none for a reference by digest).
 func (c *Client) PullImage(ctx context.Context, reference string, options *PullImageOptions) (*Image, error) {
-	if err := checkText("reference", reference, "[^\\x00-\\x1f\\x7f]{1,255}", "must be 1-255 characters without control characters"); err != nil {
-		return nil, err
+	if !pullReference.MatchString(reference) {
+		return nil, &ConfigError{Field: "reference", Problem: "must be 1-255 characters without control characters"}
 	}
 	if options == nil {
 		options = &PullImageOptions{}

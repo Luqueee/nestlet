@@ -1,9 +1,19 @@
-use std::{ffi::OsString, io};
+use std::{ffi::OsString, io, path::PathBuf};
+
+use super::setup;
+
+/// A parsed command line: the host to talk to (`--host`, before the command) and the command.
+#[derive(Debug, PartialEq)]
+pub(super) struct Invocation {
+    pub host: Option<PathBuf>,
+    pub command: Command,
+}
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Help,
     List,
+    Setup(setup::Options),
     Run {
         image: Option<String>,
         argv: Vec<String>,
@@ -13,11 +23,51 @@ pub(super) enum Command {
     },
 }
 
-pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Command> {
-    let mut args = args.into_iter();
+pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invocation> {
+    let mut args = args.into_iter().peekable();
+    let mut host = None;
+    if let Some(first) = args.peek().and_then(|arg| arg.to_str()) {
+        if first == "--host" {
+            args.next();
+            host = Some(args.next().ok_or_else(invalid)?.into());
+        } else if let Some(path) = first.strip_prefix("--host=") {
+            host = Some(path.into());
+            args.next();
+        }
+    }
+    let command = parse_command(args)?;
+    Ok(Invocation { host, command })
+}
+
+fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
+    let mut args = args;
+    let mut options = setup::Options {
+        assets: None,
+        no_units: false,
+        linger: false,
+    };
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--no-units") => options.no_units = true,
+            Some("--linger") => options.linger = true,
+            Some("--assets") => options.assets = Some(args.next().ok_or_else(invalid)?.into()),
+            Some(other) if other.starts_with("--assets=") => {
+                options.assets = Some(other["--assets=".len()..].into());
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(Command::Setup(options))
+}
+
+fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
+    let mut args = args;
     let Some(command) = args.next() else {
         return Ok(Command::Help);
     };
+    if command == "setup" {
+        return parse_setup(args);
+    }
     if command == "help" || command == "--help" || command == "-h" {
         return if args.next().is_none() {
             Ok(Command::Help)
@@ -75,7 +125,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Comm
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | nestlet run [--network] | nestlet ps | nestlet list | nestlet help",
+        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | run [--network] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
     )
 }
 
@@ -83,7 +133,55 @@ fn invalid() -> io::Error {
 mod tests {
     use super::*;
     fn parse_str(args: &[&str]) -> io::Result<Command> {
-        parse(args.iter().map(OsString::from))
+        parse(args.iter().map(OsString::from)).map(|invocation| invocation.command)
+    }
+
+    #[test]
+    fn host_and_setup_options() {
+        let parsed = |args: &[&str]| parse(args.iter().map(OsString::from));
+        assert_eq!(
+            parsed(&["--host", "/s/host.sock", "ps"]).unwrap(),
+            Invocation {
+                host: Some("/s/host.sock".into()),
+                command: Command::List
+            }
+        );
+        assert_eq!(
+            parsed(&["--host=/s/h", "ps"]).unwrap().host,
+            Some("/s/h".into())
+        );
+        assert_eq!(parsed(&["ps"]).unwrap().host, None);
+        assert!(parsed(&["--host"]).is_err());
+        assert!(parsed(&["ps", "--host", "/s"]).is_err());
+        let setup = |args: &[&str]| match parse_str(args).unwrap() {
+            Command::Setup(options) => options,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            setup(&["setup"]),
+            setup::Options {
+                assets: None,
+                no_units: false,
+                linger: false
+            }
+        );
+        assert_eq!(
+            setup(&["setup", "--no-units", "--assets", "/a"]),
+            setup::Options {
+                assets: Some("/a".into()),
+                no_units: true,
+                linger: false
+            }
+        );
+        assert!(setup(&["setup", "--linger"]).linger);
+        assert_eq!(setup(&["setup", "--assets=/b"]).assets, Some("/b".into()));
+        for args in [
+            &["setup", "--assets"][..],
+            &["setup", "x"],
+            &["setup", "--bogus"],
+        ] {
+            assert!(parse_str(args).is_err());
+        }
     }
     #[test]
     fn docker_order_and_flags() {

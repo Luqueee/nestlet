@@ -4,18 +4,18 @@ Go client for a Nestlet host: machines booted from sealed system disks, volumes,
 snapshots and image builds, over the host's gRPC API on a Unix socket.
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src
+go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
 ```
 
 The package is `nestlet`. See [`../README.md`](../README.md) for the contract every SDK meets.
 
 ## Example
 
-Install `nestlet-host` on `PATH` and configure `$NESTLET_CONFIG`, or
-`${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`, with the normal host configuration without
-`socket`. The profile must point to the local assets and system store; load the image into the
-catalog first. Managed local startup is supported on Linux. The SDK starts a host for the
-application and stops it when its last operation, client, machine and snapshot are released.
+Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup`); nothing else is needed.
+An optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`)
+sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local
+startup is supported on Linux. The SDK starts a host for the application and stops it when its last
+operation, client, machine and snapshot are released.
 
 ```go
 package main
@@ -50,6 +50,7 @@ The same code is `src/example_test.go`, which `go vet` compiles, so it cannot dr
 Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for the opt-in real-host test, skipped unless `NESTLET_REAL_MANAGED=1`). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
 
 - `OpenLocal(ctx)` exposes the full client API, including `LoadImage` and `CreateVolume`, on the same managed host without a socket. Close it when finished, and keep it open while using machines started through its builder.
+- `Connect(ctx)` returns a client for the host this user would use: the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there (a borrowed host: closing the client never stops it), else a private `nestlet-host --managed` from `PATH`, stopped by `Close`. When no host can run (`nestlet-host` missing, guest assets not installed, `/dev/kvm` unusable) it returns a `*SetupError` naming `nestlet setup`; nothing is downloaded. The former `Launch(HostConfig)` with its `HostAssets` and `Backend` fields is gone: a host's assets, store, firmware and limits are its own (install location and optional `host.json`), so there is nothing for the SDK to pass.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
@@ -92,7 +93,7 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
 | `make conformance-real` | opt-in, see below |
 
 Tools: `PROTOC` (or `protoc` on `PATH`), `protoc-gen-go` and `protoc-gen-go-grpc` on `PATH` or in
-`NESTLET_GO_BIN` (pinned versions: `scripts/ci-tools.sh go-plugins`), Buf, `cargo` (or
+`NESTLET_GO_BIN` (pinned versions: `scripts/ci/tools.ts go-plugins`), Buf, `cargo` (or
 `NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestlet-host`:
 `NESTLET_HOST_BIN`, or `target/debug/nestlet-host`.
 
@@ -105,8 +106,8 @@ make -C sdks/go verify
 
 `make conformance-real` runs the scenarios marked `real` against a real `nestlet-host` with
 QEMU/KVM. It reads the same variables as the TypeScript runner: `NESTLET_HOST_BIN`,
-`NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`,
-`NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR` (an empty directory), `NESTLET_SYSTEM_DISK_STORE`,
+`XDG_DATA_HOME` (a directory laid out like an install:
+`nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE` (with an empty image catalog),
 `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`; optionally
 `NESTLET_BUILD_DISK_ID` (enables builds) and `NESTLET_OCI_ARCHIVE` (the `oci_archive` fixture).
 The report is `conformance-report.real.json`.

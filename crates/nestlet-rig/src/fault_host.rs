@@ -50,37 +50,18 @@ pub fn snapshot(host: PathBuf, dir: &Path) -> Result<PathBuf, String> {
     Ok(copy)
 }
 
-/// The default host must refuse a configuration holding `system.faults` before it serves: the
-/// guard against shipping the fault build as the default one. `lab` is a lab's `NESTLET_*` variables.
-pub fn check_default_refuses(host: &Path, lab: &[(String, String)]) -> Result<(), String> {
-    let var = |name: &str| {
-        lab.iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.clone())
-            .ok_or_else(|| format!("the lab does not export {name}"))
-    };
+/// The default host must refuse a configuration holding `faults` before it serves: the
+/// guard against shipping the fault build as the default one. The refusal comes before the host
+/// looks for guest assets, so the configuration names none.
+pub fn check_default_refuses(host: &Path) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("nestlet-rig-faults-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let result = (|| {
         let socket = dir.join("host.sock");
         let config = serde_json::json!({
             "socket": socket,
-            "assets": {
-                "kernel": var("NESTLET_KERNEL")?,
-                "initramfs": var("NESTLET_INITRAMFS")?,
-                "boot_image": var("NESTLET_BOOT_IMAGE")?,
-                "blank_disk": var("NESTLET_BLANK_DISK")?,
-                "cache_dir": var("NESTLET_CACHE_DIR")?,
-            },
-            "backend": {"kind": "qemu"},
-            "images": {"image": var("NESTLET_IMAGE_DIR")?},
-            "system": {
-                "store": var("NESTLET_SYSTEM_DISK_STORE")?,
-                "firmware": {"code": var("NESTLET_OVMF_CODE")?, "vars_template": var("NESTLET_OVMF_VARS")?},
-                "max_machines": 1,
-                "faults": {"shutdown_timeout_ms": 1500},
-            },
-            "lease_ms": 3000,
+            "max_machines": 1,
+            "faults": {"shutdown_timeout_ms": 1500},
         });
         let file = dir.join("host.json");
         std::fs::write(&file, config.to_string()).map_err(|e| e.to_string())?;
@@ -119,12 +100,10 @@ pub fn check_default_refuses(host: &Path, lab: &[(String, String)]) -> Result<()
                 Ok(())
             }
             Some(status) => Err(format!(
-                "the default nestlet-host did not refuse a configuration with system.faults ({status}): {}",
+                "the default nestlet-host did not refuse a configuration with faults ({status}): {}",
                 text.trim()
             )),
-            None => {
-                Err("the default nestlet-host kept running with system.faults configured".into())
-            }
+            None => Err("the default nestlet-host kept running with faults configured".into()),
         }
     })();
     let _ = std::fs::remove_dir_all(&dir);

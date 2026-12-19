@@ -12,7 +12,9 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use rustix::fs::{FlockOperation, flock};
+use rustix::fs::FlockOperation;
+
+use crate::flock::{Locked, try_lock};
 use serde::{Deserialize, Serialize};
 
 use crate::system_disks::{is_current, valid_name};
@@ -63,7 +65,7 @@ fn random_id() -> io::Result<String> {
 #[derive(Debug)]
 pub struct VolumeLease {
     path: PathBuf,
-    _lock: File,
+    _lock: Locked,
 }
 
 impl VolumeLease {
@@ -86,15 +88,6 @@ fn busy(name: &str) -> io::Error {
         format!("volume in use: {name}"),
         &[("volume", name)],
     )
-}
-
-/// A non-blocking exclusive lock; `Ok(None)` when another owner holds it.
-fn try_lock(file: &File) -> io::Result<bool> {
-    match flock(file, FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(true),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
 }
 
 impl VolumeStore {
@@ -145,16 +138,14 @@ impl VolumeStore {
     }
 
     /// Serializes creation and removal across threads and processes.
-    fn guard(&self) -> io::Result<File> {
+    fn guard(&self) -> io::Result<Locked> {
         let file = self.lock_file()?;
-        flock(&file, FlockOperation::LockExclusive)?;
-        Ok(file)
+        Locked::new(file, FlockOperation::LockExclusive).map_err(Into::into)
     }
 
     /// The lock, or `None` while another thread or process holds it.
-    fn try_guard(&self) -> io::Result<Option<File>> {
-        let file = self.lock_file()?;
-        Ok(try_lock(&file)?.then_some(file))
+    fn try_guard(&self) -> io::Result<Option<Locked>> {
+        try_lock(self.lock_file()?)
     }
 
     pub fn manifest(&self, name: &str) -> io::Result<VolumeManifest> {
@@ -231,7 +222,7 @@ impl VolumeStore {
             file.set_len(bytes)?;
             file.sync_all()?;
             drop(file);
-            let output = Command::new("mkfs.ext4")
+            let output = Command::new(crate::host::tool("mkfs.ext4", None)?)
                 .args(["-q", "-F", "-m", "0"])
                 .args([
                     "-E",
@@ -295,8 +286,7 @@ impl VolumeStore {
         if !id.is_empty() && manifest.id != id {
             return Err(stale(name));
         }
-        let image = File::open(self.image(name))?;
-        let free = try_lock(&image)?;
+        let free = try_lock(File::open(self.image(name))?)?.is_some();
         Ok((manifest, !free))
     }
 
@@ -308,16 +298,15 @@ impl VolumeStore {
             return Err(stale(name));
         }
         let path = self.image(name);
-        let file = File::open(&path)?;
-        if !try_lock(&file)? {
+        let Some(lock) = try_lock(File::open(&path)?)? else {
             return Err(busy(name));
-        }
+        };
         // A removal that finished after the manifest was read leaves this lock on a file
         // nobody can name, or on the image of a volume created again under the name.
-        if !is_current(&file, &path)? || self.manifest(name)?.id != manifest.id {
+        if !is_current(lock.file(), &path)? || self.manifest(name)?.id != manifest.id {
             return Err(stale(name));
         }
-        Ok(VolumeLease { path, _lock: file })
+        Ok(VolumeLease { path, _lock: lock })
     }
 
     /// Delete an unmounted volume and its data. A non-empty `id` must be the one the volume
@@ -328,10 +317,9 @@ impl VolumeStore {
         if !id.is_empty() && manifest.id != id {
             return Err(stale(name));
         }
-        let image = File::open(self.image(name))?;
-        if !try_lock(&image)? {
+        let Some(_image) = try_lock(File::open(self.image(name))?)? else {
             return Err(busy(name));
-        }
+        };
         fs::remove_file(self.manifest_path(name))?;
         fs::remove_file(self.image(name))?;
         Ok(manifest)

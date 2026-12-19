@@ -1,11 +1,11 @@
 [package]
 name = "nestlet-agent"
-version = "0.1.0"
+version = "0.2.3"
 edition = "2024"
 publish = false
 
 [dependencies]
-nestlet-protocol = { path = "../nestlet-protocol", version = "=0.1.0" }
+nestlet-protocol = { path = "../nestlet-protocol", version = "=0.2.3" }
 libc = "=0.2.191"
 serde_json = "=1.0.157"
 tokio = { version = "=1.54.1", features = ["rt", "macros", "io-util", "net", "time", "sync"] }

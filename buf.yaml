@@ -1,7 +1,7 @@
 # buf 1.76.0 configuration for the API description under api/ (see api/README.md).
 #
 # Every `except`, `ignore` and `ignore_only` entry MUST carry a comment above it with the reason;
-# scripts/check-api-reasons.sh rejects one without. Entries named `pending task 4.x` are fixes that
+# scripts/api/reasons.ts rejects one without. Entries named `pending task 4.x` are fixes that
 # change the wire or the names and are decided one at a time by that task of
 # openspec/changes/lint-api-description/tasks.md; delete the entry when the task lands.
 version: v2

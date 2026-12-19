@@ -124,7 +124,7 @@ Operations of a machine handle take `on`.
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
-| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string} \| {resize: {rows, cols}} \| {eof: true}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
+| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string, after?} \| {resize: {rows, cols}, after?} \| {eof: true, after?}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
 | `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
@@ -140,7 +140,7 @@ Operations of a machine handle take `on`.
 | `buildImage` | `tag`, `plan: {base, steps: [{run} \| {env} \| {workdir} \| {copy: {source, destination}}]}` or `dockerfile`, `context?`, `ignore?`, `network?`, `cache?`, `timeoutMs?` | image |
 
 `run` is the SDK's process API (spawn, stream, wait) driven to its end: the runner reads stdout and
-stderr while it feeds `input`, and `killAfterMs` ends the process through the SDK (kill, `Close`).
+stderr while it feeds `input`. An item with `after` (a string) is sent only once the stdout read so far contains it, as a person types the next command after the answer to the last; the step fails, naming the text and the output so far, when stdout ends or 10 s pass without it. `killAfterMs` ends the process through the SDK (kill, `Close`).
 `killed: true` is then the whole result: an error other than the one that kill causes is a failure.
 A terminal merges stderr into `stdout` (`\r\n` line ends) and `stderr` is empty. `connect` reports a
 refused or silent endpoint as `connected: false`, which is what a released forward looks like.
@@ -152,12 +152,12 @@ refused or silent endpoint as `connected: false`, which is what a released forwa
 A run uses one host kind and says so in its report; a claim of conformance names it.
 Both kinds are the real `nestlet-host` binary, started fresh for each scenario.
 
-- **fake**: placeholder assets and a stand-in for QEMU that exits at once (the same host as
+- **fake**: a placeholder install directory (`XDG_DATA_HOME`) and a stand-in for QEMU that exits at once (the same host as
   `test/support/fake-host.mjs`). No guest boots, so it serves what the host decides alone: the
   catalog, volumes, capability reports and every refusal made before a boot. It approves the bridge
   `br0`, sets no default bridge and limits volumes to 64 MiB; scenarios may rely on that.
 - **real**: QEMU/KVM guests, from the lab of the real-host tests (`NESTLET_HOST_BIN`,
-  `NESTLET_KERNEL`, ..., `NESTLET_SYSTEM_DISK_ID`; `NESTLET_OCI_ARCHIVE` and `NESTLET_BUILD_DISK_ID`
+  `XDG_DATA_HOME` (an install-shaped guest directory), ..., `NESTLET_SYSTEM_DISK_ID`; `NESTLET_OCI_ARCHIVE` and `NESTLET_BUILD_DISK_ID`
   enable the scenarios that need them). Docker Hub is its one registry.
 
 ## Skipping and the report
@@ -179,8 +179,8 @@ npm run check:conformance   # schema, unique ids, every `verifies` resolves to a
                             # operations, capabilities, reasons, variables and fixtures exist
 npm run conformance:fake    # needs the built host: NESTLET_HOST_BIN or target/debug/nestlet-host
 npm run conformance:real    # the lab environment of `npm run test:real`; opt in
-# The image scenarios (images.prune among them) assume an empty image catalog: point
-# NESTLET_IMAGE_DIR at an empty directory, or the prune will also remove what the lab keeps there.
+# The image scenarios (images.prune among them) assume an empty image catalog: use a fresh
+# NESTLET_SYSTEM_DISK_STORE, or the prune will also remove what the lab keeps in its images/.
 ```
 
 `npm run verify` runs the check and the fake run.

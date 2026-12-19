@@ -24,7 +24,7 @@ done
 # Same kernel release, tarball and signing key as the x86-64 readiness fixture.
 printf '%s  %s\n' 9502c5ffe4b894383c97abfccf74430a84732f04ee476b9c0d87635b29df7db3 "$archive" | sha256sum -c -
 status=$(xz -dc -- "$archive" | gpgv --status-fd 1 --keyring "$keyring" "$signature" -)
-printf '%s\n' "$status" | grep -Eq '^\[GNUPG:\] VALIDSIG 647F28654894E3BD457199BE38DBBDC86092693E '
+grep -Eq '^\[GNUPG:\] VALIDSIG 647F28654894E3BD457199BE38DBBDC86092693E ' <<<"$status"
 mkdir -- "$out"
 export LC_ALL=C TZ=UTC SOURCE_DATE_EPOCH=1765756800
 export KBUILD_BUILD_TIMESTAMP='Mon Dec 15 00:00:00 UTC 2025'

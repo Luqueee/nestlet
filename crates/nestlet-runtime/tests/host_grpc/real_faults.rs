@@ -22,7 +22,7 @@ use tokio::time::{sleep, timeout};
 use tonic::{Code, Request, client::Grpc, codec::ProstCodec, transport::Channel};
 
 use super::wire;
-use super::{Launcher, POLL, WAIT, channel, launch_configured};
+use super::{Launcher, POLL, WAIT, channel, launch_configured, load_fixtures};
 
 const SERVICE: &str = "/nestlet.machines.v1.MachinesService/";
 /// A bound for the host's own retry of a failed cleanup: a grace, a sweep and the shutdown timeout.
@@ -77,7 +77,7 @@ impl Fx {
 
     /// Whether the files of a machine are still on the host.
     fn files(&self) -> bool {
-        fs::read_dir(&self.host.runtime).unwrap().next().is_some()
+        self.host.has_instance_files()
     }
 
     async fn files_gone(&self) {
@@ -131,7 +131,10 @@ impl Fx {
                     NEXT.fetch_add(1, Ordering::SeqCst)
                 ),
                 name: name.into(),
-                configured_image_id: "fixture".into(),
+                image: Some(wire::ImageRef {
+                    host_id: String::new(),
+                    reference: "fixture".into(),
+                }),
                 ownership_mode: mode as i32,
                 ..Default::default()
             },
@@ -287,6 +290,7 @@ async fn fault_host(faults: serde_json::Value, max_machines: u32) -> Fx {
     let channel = timeout(WAIT, channel(root.path().join("host.sock")))
         .await
         .unwrap();
+    load_fixtures(&channel, root.path()).await;
     Fx {
         host,
         channel,

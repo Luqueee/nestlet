@@ -61,13 +61,7 @@ takes an `Arc<dyn Backend>`, a `Platform`, and `MachineResources` (1 vCPU and
 backend's disk store instead of the `qemu-img` executable. The host service
 keeps the CPU and memory defaults.
 
-**Migrating an existing launcher:** In `host.json`, add `"backend": {"kind":
-"qemu"}` and move any `assets.qemu` and `assets.qemu_img` overrides into it.
-The host rejects the old keys, a missing backend, and unknown kinds. In
-TypeScript, pass `host.backend: { kind: 'qemu' }` and move any `qemu` and
-`qemuImg` overrides there. Keep `mkfsExt4` in `host.assets`. For low-level
-Rust callers, replace the individual QEMU tool paths in `WorkspaceConfig`
-with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
+**Migrating an existing launcher:** the `host.json` of the version that introduced `backend` is superseded by the optional, flat configuration below: `backend` is optional (default QEMU), `assets` and `system` are removed (see "Removed fields" under the field table). In TypeScript the `host` option of `createNestletClient` is gone; in Go `Launch` and `HostConfig` are replaced by `Connect`. For low-level Rust callers, replace the individual QEMU tool paths in `WorkspaceConfig` with `Arc::new(QemuBackend::new(qemu, qemu_img))`. Neither gRPC wire changes.
 
 ## VZ backend (Linux aarch64 guest on Apple Silicon)
 
@@ -155,20 +149,66 @@ active machines before replacing the host. To roll back, restore the older
 host together with its matching guest assets. Existing cache entries stay
 immutable; changed guest asset bytes select a different cache key.
 
-Launch one host per session with `cargo run --locked -p nestlet-runtime
---bin nestlet-host -- /absolute/path/to/host.json`. Its configuration is a
-JSON object with these fields:
+Run a host with `nestlet-host [CONFIG.json]` (or `cargo run --locked -p nestlet-runtime --bin nestlet-host`). `nestlet-host --version` prints its version, which names its guest assets (below). The configuration is optional: with no argument the host reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json` (`$HOME/.config` when unset), else it runs on the defaults. A file that exists is strict: it is a JSON object of at most 64 KiB, and unknown fields are rejected. Every field is optional:
 
-| Field | Value |
+| Field | Default |
 | --- | --- |
-| `socket` | Absolute socket path in an existing caller-owned `0700` directory. The socket is `0600`; an existing socket is never replaced. |
-| `assets` | Absolute paths: `kernel`, `initramfs`, `boot_image`, `blank_disk`, `cache_dir`; optional `mkfs_ext4` path overrides `PATH`. |
-| `backend` | Required object. `{"kind": "qemu"}` with optional absolute `qemu` and `qemu_img` paths that override `PATH`, or `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md); `guest` defaults to `linux` and a bundle is only valid with `macos`). Unknown fields are rejected. |
-| `images` | Nonempty object mapping image IDs to absolute local OCI layout directories. |
-| `lease_ms` | Optional, default 3000, 1,000–300,000 ms. The grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
-| `foreground_guest_statistics` | Optional boolean, default `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop` to the command of an image machine. Does not enable network access. |
+| `socket` | `$XDG_RUNTIME_DIR/nestlet/host.sock` (the host creates the missing `nestlet/` directory `0700`). An explicit path must be absolute, in an existing caller-owned `0700` directory; the socket is `0600` and an existing socket is never replaced. Ignored under `--managed`, where the supervisor chooses it. |
+| `backend` | `{"kind": "qemu"}`: QEMU from `PATH`, with optional absolute `qemu` and `qemu_img` overrides. `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md)). A VZ host serves no machines. Unknown fields are rejected. |
+| `firmware` | OVMF found in the distribution paths below; `{"code": ..., "vars_template": ...}` (absolute) overrides it for unusual layouts. |
+| `store` | `$XDG_STATE_HOME/nestlet/store` (`$HOME/.local/state` when unset), created `0700`: system disks, volumes, image catalog, snapshots, build cache. |
+| `cache_dir` | `$XDG_STATE_HOME/nestlet/cache`, created `0700`: the shared guest image cache. Image preparation runs in `.run` inside it, so publishing never crosses file systems whatever `TMPDIR` is. |
+| `mkfs_ext4` | `mkfs.ext4` from `PATH`, then `/usr/sbin` and `/sbin` (a Debian user's `PATH` omits them); `debugfs` is searched the same way. |
+| `bridges`, `default_bridge` | none; `default_bridge` must be one of `bridges`. |
+| `nat` | `false`: guests are disconnected unless the operator enables user-mode NAT here (`nestlet run --network` needs it). |
+| `max_machines` | 4 (1–64). |
+| `max_volume_bytes`, `volume_quota_bytes`, `max_archive_bytes` | the library limits (`VolumeLimits`, `ImageLimits`). |
+| `registries` | Docker Hub, anonymous. A list replaces it (list `docker.io` too to keep it); an empty list turns pulling off. |
+| `build` | absent: the host does not build. `{ "disk_id": ..., "networks": [...], ... }` enables builds. |
+| `lease_ms` | 3000, 1,000–300,000 ms. The grace a machine without an owner stream gets (from its creation or last change, and after its owner's stream ends); the host pings idle connections every `lease_ms / 2` and drops one that does not answer within `lease_ms / 2`. `machine_lease_ms` of `Negotiate` reports the resulting bound on how long a machine outlives its owner: both keepalive terms, the grace and one sweep (at most 250 ms). |
+| `foreground_guest_statistics` | `false`. For trusted foreground workloads on a compatible guest, expose read-only guest CPU and memory statistics for tools such as `top` and `htop` to the command of an image machine. Does not enable network access. |
+| `faults` | absent. Test builds only (see below). |
 
-The launcher owns the socket directory: stop the machines before stopping the host process and remove the private directory afterwards. A crash or forced stop of the host itself is not covered by lease expiry.
+The machine service is always on. Removed fields fail the load with the replacement named: `assets` (``removed field `assets`: guest assets are resolved from the install location (`nestlet setup`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field``), `system` (``removed field `system`: move its fields (`store`, `firmware`, `bridges`, ...) to the top level``) `images` (``removed field `images`: use the image catalog``; images are pulled, loaded with `LoadImage` or built into the machine catalog), and `default_image`/`default_shell` (the CLI no longer reads this file: bare `nestlet run` is `alpine` and `/bin/sh`; pass the image and command to use anything else). Nothing is reinterpreted silently.
+
+**Guest assets** are the four files of one directory, for this host's version `<version>`: `kernel`, `initramfs.cpio.gz`, `boot.qcow2` and `blank.qcow2`. The host takes the first directory, in this order, that holds all four: `$XDG_DATA_HOME/nestlet/guest/<version>/` (`$HOME/.local/share` when unset), then `<directory of the binary>/../share/nestlet/guest/<version>/`. There is no option that names an asset path. A host that finds none fails naming `nestlet setup` and every directory it searched. Tests and the rig lay a prepared guest out like an install and point `XDG_DATA_HOME` at it.
+
+**Firmware** is searched, first complete pair wins, in `/usr/share/edk2/x64/OVMF_CODE.4m.fd` + `OVMF_VARS.4m.fd`, `/usr/share/edk2/x64/OVMF_{CODE,VARS}.fd`, `/usr/share/edk2/ovmf/OVMF_{CODE,VARS}.fd`, `/usr/share/OVMF/OVMF_{CODE,VARS}_4M.fd`, `/usr/share/OVMF/OVMF_{CODE,VARS}.fd`, `/usr/share/edk2-ovmf/x64/OVMF_{CODE,VARS}.fd`, `/usr/share/edk2-ovmf/OVMF_{CODE,VARS}.fd`, `/usr/share/qemu/OVMF_{CODE,VARS}.fd` and `/usr/share/qemu/edk2-x86_64-code.fd` + `edk2-i386-vars.fd`. When none exists the host fails naming the paths searched and the `firmware` override.
+
+**Socket activation and setup.** `nestlet setup` (no root, rerunnable) checks `/dev/kvm` read/write access and finds OVMF and the QEMU tools, installs the guest assets for the CLI's version into `$XDG_DATA_HOME/nestlet/guest/<version>/` and writes `nestlet.socket` and `nestlet.service` to `$XDG_CONFIG_HOME/systemd/user/`, then runs `systemctl --user daemon-reload`, `reset-failed` on whichever unit is failed (a host that failed before setup was finished, e.g. without OVMF, leaves the units rate-limited) and `enable --now nestlet.socket`. It is the only command that downloads assets: each file is fetched over HTTPS from `https://github.com/Luqueee/nestlet/releases/download/v<version>/`, must match the size and SHA-256 in `crates/nestlet-runtime/guest-assets.json` (embedded in the binary at build time) and is staged next to the target and renamed into place only when all four match; a mismatch removes the staging directory and leaves a previous installation untouched. `--assets DIR` installs from a local directory instead (verified like a download when the manifest has real digests, accepted and reported `UNVERIFIED` while it holds placeholders); `--no-units` skips systemd; `--linger` runs `loginctl enable-linger` for the current user so the user service survives logout (without privileges; if polkit refuses, setup reports the error and the manual command, and exits nonzero). While the manifest holds placeholders (before the release pipeline publishes assets) setup without `--assets` fails with `no published guest assets for version X; use --assets DIR`. It exits nonzero while a prerequisite (`/dev/kvm`, OVMF, `qemu-system-x86_64`, `qemu-img`, `mkfs.ext4`) is missing, names each with the usual remedy, and prints a `loginctl enable-linger` hint when lingering is off; it never runs `enable-linger`.
+
+```ini
+# nestlet.socket
+[Unit]
+Description=Nestlet host socket
+
+[Socket]
+ListenStream=%t/nestlet/host.sock
+DirectoryMode=0700
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target
+
+# nestlet.service (ExecStart: the nestlet-host next to the nestlet binary, else the first on PATH)
+[Unit]
+Description=Nestlet host
+Requires=nestlet.socket
+After=nestlet.socket
+
+[Service]
+ExecStart="/absolute/path/to/nestlet-host"
+KillMode=mixed
+TimeoutStopSec=60
+```
+
+Given a socket by systemd the host serves on it: it adopts descriptor 3 when `LISTEN_PID` equals its process ID and `LISTEN_FDS` is `1`, requires a listening Unix stream socket (anything else, or a `LISTEN_FDS` other than 0 or 1, fails the start; a `LISTEN_PID` of another process is logged and ignored), sets it close-on-exec and clears the `LISTEN_*` variables so machines' processes never see them. `socket` in the configuration is ignored then, the directory and socket modes are systemd's (`DirectoryMode`, `SocketMode`), and the peer-UID check still closes every other user's connection. A foreground `nestlet-host` (debugging, systems without systemd) binds the configured or standard socket with the directory 0700 and socket 0600 checks; over an existing socket it fails with `already in use` naming systemd's `nestlet.socket` as one possible holder (it never probes with a connect, which would start the service). The service has no idle exit. Remove it with `systemctl --user disable --now nestlet.socket nestlet.service` and delete the two unit files.
+
+`--managed` (the SDKs' private host, `nestlet-host --managed --socket <path>`) uses the same defaults and the same optional configuration; the supervisor sets `socket` whatever the file says and keeps the lifetime-pipe protocol unchanged. A private host and a daemon of the same user share `$XDG_STATE_HOME/nestlet/` unless `store`/`cache_dir` say otherwise; the store already serializes concurrent hosts.
+
+**Stopping the host.** SIGTERM, SIGINT and SIGHUP make the host stop accepting connections and machine starts (a refused start fails with `UNAVAILABLE`), destroy every machine by the paths a destroy and an expiry take (a start in progress is cut short by ending its VM), and exit 0 once no VM of it is left; it logs what it does on stderr. After 40 s, or on a second signal, it kills the processes that remain and exits nonzero; a cleanup it cannot confirm is logged and also exits nonzero. The service unit has `KillMode=mixed` (systemd signals the host alone, and kills the rest of the cgroup only after `TimeoutStopSec`, 60 s). `--managed` still sweeps its process group as a backstop. A crash or SIGKILL of the host itself is not covered: lease expiry needs the host.
+
+The launcher owns the socket directory: remove the private directory after the host has exited.
 
 ### Native CLI smoke
 
@@ -189,12 +229,16 @@ For a Debian smoke against the configured repositories, use `nestlet run --netwo
 
 `nestlet run` and `nestlet ps` (alias `nestlet list`) use `nestlet.machines.v1.MachinesService` on the local socket. The host no longer serves the removed `nestlet.host.v1.WorkspacesService`.
 
-- `nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND...]` creates a machine from the configured (local catalog) image `IMAGE` with `CreateMachine` (stream ownership, offline unless `--network`), keeps it alive with `OwnMachine`, runs the command with `RunMachineProcess` (stdin, EOF, PTY size and resize), and ends with `DeleteMachine` on exit, error, Ctrl-C or `SIGTERM`/`SIGHUP`. The exit code is the process's code, or 128 plus its signal.
+- **Host discovery.** The CLI connects to `--host SOCKET` (a global option before the command), else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`. It reads no configuration file (`host.json` and `NESTLET_CONFIG` belong to the host) and never spawns a host; a socket-activated host starts when the CLI connects, and the connect waits up to 30 s for it. Before connecting it checks that the socket directory is `0700` and the socket `0600`, both owned by the user, and refuses otherwise naming the paths. When nothing answers it exits nonzero with `no host answers at <socket>: run `nestlet setup` ... or start `nestlet-host` in a terminal`. A socket-activated host has no terminal, so when it exits with an error it writes the cause to `host.error` next to its socket (mode `0600`, at most 4 KiB) and to stderr (the journal); a later start that reaches serving removes the file. Any failing CLI command adds `the host's last start failed: <cause>` while that file exists, is a regular file of the user and fits the bound.
+- Bare `nestlet run` (also `nestlet run --network`) is `nestlet run -it alpine /bin/sh`; the image and shell are constants of the CLI.
+- `nestlet setup [--assets DIR] [--no-units] [--linger]` installs the guest assets and the user units (see Socket activation and setup above).
+
+- `nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND...]` creates a machine from the catalog image reference `IMAGE` (`alpine`, `user/app:1`, a digest; the host pulls it first when the catalog lacks it, under its registry policy) with `CreateMachine` (stream ownership, offline unless `--network`), keeps it alive with `OwnMachine`, runs the command (the image's default one, read with `InspectImage`, when none is given) with `RunMachineProcess` (stdin, EOF, PTY size and resize), and ends with `DeleteMachine` on exit, error, Ctrl-C or `SIGTERM`/`SIGHUP`. The exit code is the process's code, or 128 plus its signal.
 - `--network` asks for the `nat` network (QEMU user-mode NIC, no forward). The CLI first reads `NegotiateCapabilities` and refuses to continue unless `nat_network` is set, with `host did not acknowledge networking; update the host and retry`.
-- `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the machine's image digest) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
-- `--network` also needs `"nat": true` in the host's `system` section; without it the machine is refused with `nat network is not available`.
+- `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the reference the machine was started from, such as `alpine:3.20`; a machine without one shows the short image digest, `sha256:` and 12 hex digits) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
+- `--network` also needs `"nat": true` in the host's configuration; without it the machine is refused with `nat network is not available`.
 - With `foreground_guest_statistics` enabled, the command of an image machine runs in an isolated guest PID namespace (the shell is PID 2 and PID 1's root is not visible). A guest agent without `guest_statistics` refuses the run.
-- The host must serve machines (a `system` section in its configuration) and a guest agent with the `machine_process` capability. A host without machines refuses `nestlet run`.
+- The guest agent must have the `machine_process` capability.
 
 Operator steps:
 
@@ -214,7 +258,7 @@ NESTLET_FAULT_HOST_BIN=$PWD/target/debug/nestlet-host   # for the SDK conformanc
 cargo test -p nestlet-runtime --features fault-injection --test host_grpc real_qemu_fault -- --ignored
 ```
 
-The binary behaves as the normal host unless the host configuration has a `system.faults` section; with one it prints a warning to stderr at start. A host built without the feature refuses a configuration that has `system.faults` (`fault injection is not compiled into this host`) and exits before it binds its socket, so a configuration written for the fault host cannot silently run against a normal one. Clients cannot enable, see or select faults: no request field, metadata or capability changes.
+The binary behaves as the normal host unless the host configuration has a `faults` section; with one it prints a warning to stderr at start. A host built without the feature refuses a configuration that has `faults` (`fault injection is not compiled into this host`) and exits before it binds its socket, so a configuration written for the fault host cannot silently run against a normal one. Clients cannot enable, see or select faults: no request field, metadata or capability changes.
 
 ```json
 "faults": {

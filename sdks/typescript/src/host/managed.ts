@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { channel } from '../rpc/channel';
 import type { HostConnection } from '../rpc/connection';
+import { HostSetupError } from './errors';
 
 const timeoutMs = 20_000;
 
@@ -128,6 +129,18 @@ function managedConnection(
     },
   };
 }
+/** A missing `nestlet-host`, or a host that says assets or KVM are missing, is a setup problem. */
+function setupProblem(error: unknown): unknown {
+  if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+    return new HostSetupError(
+      'nestlet-host was not found on PATH: install Nestlet and run `nestlet setup`',
+      { cause: error },
+    );
+  if (error instanceof StartupError && error.message.includes('nestlet setup'))
+    return new HostSetupError(error.message, { cause: error });
+  return error;
+}
+
 /** Start one Rust-managed host. The pipe, rather than a PID, owns its lifetime. */
 export async function launchManaged(signal: AbortSignal): Promise<HostConnection> {
   signal.throwIfAborted();
@@ -154,10 +167,12 @@ export async function launchManaged(signal: AbortSignal): Promise<HostConnection
     try {
       await stop((error instanceof StartupError && error.clean) || child.pid === undefined);
     } catch (cleanupError) {
-      throw new AggregateError([error, cleanupError], 'Nestlet host startup and cleanup failed', {
-        cause: cleanupError,
-      });
+      throw new AggregateError(
+        [setupProblem(error), cleanupError],
+        'Nestlet host startup and cleanup failed',
+        { cause: cleanupError },
+      );
     }
-    throw error;
+    throw setupProblem(error);
   }
 }

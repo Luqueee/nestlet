@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -86,10 +87,10 @@ func networkPlan(v any) (nestlet.NetworkPlan, error) {
 	return nestlet.Bridge(n.str("bridge")).DHCP()
 }
 
-// created starts a machine with `lease: true` or `configuredImage` through the generated request:
-// the builder has neither, and the host alone enforces both.
+// created starts a machine with `lease: true` through the generated request: the builder has no
+// lease, and the host alone enforces it.
 func created(ctx context.Context, c *nestlet.Client, a args) (any, error) {
-	req := &wire.CreateMachineRequest{Name: a.str("name"), ConfiguredImageId: a.str("configuredImage")}
+	req := &wire.CreateMachineRequest{Name: a.str("name")}
 	if a["lease"] == true {
 		req.OwnershipMode = wire.OwnershipMode_OWNERSHIP_MODE_LEASE
 	}
@@ -136,7 +137,7 @@ func listMachines(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 }
 
 func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
-	if a["lease"] == true || a.has("configuredImage") {
+	if a["lease"] == true {
 		return created(ctx, c, a)
 	}
 	b := c.Builder(a.str("name"))
@@ -209,18 +210,19 @@ func runProcess(ctx context.Context, m *nestlet.Machine, a args) (any, error) {
 		})
 		defer timer.Stop()
 	}
-	var stdout, stderr []byte
+	stdout := newOutput()
+	var stderr []byte
 	var outErr, errErr, feedErr error
 	var readers sync.WaitGroup
 	readers.Add(3)
-	go func() { defer readers.Done(); stdout, outErr = io.ReadAll(p.Stdout()) }()
+	go func() { defer readers.Done(); outErr = stdout.readFrom(p.Stdout()) }()
 	go func() {
 		defer readers.Done()
 		if r := p.Stderr(); r != nil {
 			stderr, errErr = io.ReadAll(r)
 		}
 	}()
-	go func() { defer readers.Done(); feedErr = feed(p, a.list("input")) }()
+	go func() { defer readers.Done(); feedErr = feed(p, stdout, a.list("input")) }()
 	exit, err := p.Wait()
 	readers.Wait()
 	if err != nil {
@@ -236,12 +238,77 @@ func runProcess(ctx context.Context, m *nestlet.Machine, a args) (any, error) {
 			}
 		}
 	}
-	return runResult{ExitCode: exit.Code, Signal: exit.Signal, Stdout: stdout, Stderr: stderr}, nil
+	return runResult{ExitCode: exit.Code, Signal: exit.Signal, Stdout: stdout.bytes(), Stderr: stderr}, nil
 }
 
-func feed(p *nestlet.Process, input []any) error {
+// afterBound is how long an input item's `after` text may take to show up in stdout.
+const afterBound = 10 * time.Second
+
+// output is the stdout read so far: appended as it arrives so that `feed` can wait on it.
+type output struct {
+	mu      sync.Mutex
+	data    []byte
+	ended   bool
+	changed chan struct{} // closed and replaced on every append and at the end
+}
+
+func newOutput() *output { return &output{changed: make(chan struct{})} }
+
+func (c *output) readFrom(r io.Reader) error {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(buf)
+		c.mu.Lock()
+		c.data = append(c.data, buf[:n]...)
+		c.ended = err != nil
+		close(c.changed)
+		c.changed = make(chan struct{})
+		c.mu.Unlock()
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+	}
+}
+
+func (c *output) bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.data
+}
+
+// waitFor blocks until the output holds `text`; it fails when the output ends or `bound` passes first.
+func (c *output) waitFor(text string, bound time.Duration) error {
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	for {
+		c.mu.Lock()
+		found, ended, changed, seen := bytes.Contains(c.data, []byte(text)), c.ended, c.changed, string(c.data)
+		c.mu.Unlock()
+		if found {
+			return nil
+		}
+		if ended {
+			return fmt.Errorf("stdout ended without %q; output so far %q", text, seen)
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return fmt.Errorf("stdout did not contain %q within %s; output so far %q", text, bound, seen)
+		}
+	}
+}
+
+func feed(p *nestlet.Process, stdout *output, input []any) error {
 	for _, item := range input {
 		step := args(item.(map[string]any))
+		if step.has("after") {
+			if err := stdout.waitFor(step.str("after"), afterBound); err != nil {
+				return err
+			}
+		}
 		switch {
 		case step.has("stdin"):
 			data, _ := step["stdin"].([]byte)

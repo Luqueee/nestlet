@@ -6,6 +6,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::flock::{Locked, try_lock};
+
 const MIB: u64 = 1 << 20;
 
 /// The private directory of one build; removed when dropped.
@@ -57,7 +59,7 @@ impl Drop for BuildDir {
 /// share a store share the cache, so this is a lock on a file rather than a mutex; the kernel
 /// drops it with the process.
 #[derive(Debug)]
-pub(crate) struct CacheLock(#[allow(dead_code)] File);
+pub(crate) struct CacheLock(#[allow(dead_code)] Locked);
 
 /// The cache's lock, or `None` while another build or host holds it.
 pub(crate) fn try_lock_cache(root: &Path) -> io::Result<Option<CacheLock>> {
@@ -68,11 +70,7 @@ pub(crate) fn try_lock_cache(root: &Path) -> io::Result<Option<CacheLock>> {
         .write(true)
         .mode(0o600)
         .open(root.join("cache.lock"))?;
-    match rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(Some(CacheLock(file))),
-        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => Err(error.into()),
-    }
+    Ok(try_lock(file)?.map(CacheLock))
 }
 
 fn run(command: &mut Command) -> io::Result<()> {
@@ -115,7 +113,7 @@ pub(crate) fn image_of(directory: &Path, image: &Path) -> io::Result<()> {
     let bytes = tree_bytes(directory)?;
     // Room for the file system's own structures and some slack.
     sparse_file(image, (bytes + bytes / 4 + 64 * MIB).next_multiple_of(MIB))?;
-    run(Command::new("mkfs.ext4")
+    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
         .args(["-q", "-F", "-m", "0", "-d"])
         .arg(directory)
         .arg(image))
@@ -123,14 +121,14 @@ pub(crate) fn image_of(directory: &Path, image: &Path) -> io::Result<()> {
 
 pub(crate) fn blank_image(image: &Path, bytes: u64) -> io::Result<()> {
     sparse_file(image, bytes)?;
-    run(Command::new("mkfs.ext4")
+    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
         .args(["-q", "-F", "-m", "0"])
         .arg(image))
 }
 
 /// Copies `/<name>` out of an ext4 image.
 pub(crate) fn extract(image: &Path, name: &str, to: &Path) -> io::Result<()> {
-    run(Command::new("debugfs")
+    run(Command::new(crate::host::tool("debugfs", None)?)
         .arg("-R")
         .arg(format!("dump -p /{name} {}", to.display()))
         .arg(image))?;

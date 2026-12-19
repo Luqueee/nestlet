@@ -639,7 +639,7 @@ checksum = "1d87ecb2933e8aeadb3e3a02b828fed80a7528047e68b4f424523a0981a3a084"
 
 [[package]]
 name = "nestlet-agent"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "libc",
  "nestlet-protocol",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-codegen"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "minijinja",
  "prost",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-images"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "flate2",
  "rustix",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-protocol"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "prost",
  "tonic",
@@ -685,7 +685,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-rig"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "libc",
  "nestlet-runtime",
@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-runtime"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -727,7 +727,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-vmm"
-version = "0.1.0"
+version = "0.2.3"
 dependencies = [
  "libc",
  "rustix",

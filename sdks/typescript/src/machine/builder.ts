@@ -22,7 +22,7 @@ export interface MachineBuilder {
    */
   mount(volume: Volume | string, path: string): MachineBuilder;
   /**
-   * Boot a local image instead of a system disk or configured image. The
+   * Boot a catalog image instead of a system disk. The
    * machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
    * machine cannot be sealed, snapshotted or forked. Image commands are never run.
    */

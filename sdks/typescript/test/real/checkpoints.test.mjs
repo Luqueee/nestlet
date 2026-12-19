@@ -1,6 +1,6 @@
 // Snapshots and restores on a real host.
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
@@ -12,7 +12,7 @@ test(
   'restores a snapshot: memory and processes survive, restores are independent',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(3);
+    const client = await realClient(3);
     try {
       assert.equal((await client.machines.negotiate()).memoryCheckpoint, true);
       const disk = await client.machines.openDisk(lab.systemDiskId);
@@ -51,10 +51,10 @@ test(
   'an interrupted snapshot leaves the source running and nothing behind; removing a snapshot keeps its restores',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const store = lab.systemDiskStore;
     /** @param {string} dir */
-    const files = (dir) => readdirSync(join(store, dir));
-    const client = realClient(3);
+    const files = (dir) =>
+      existsSync(join(client.storePath, dir)) ? readdirSync(join(client.storePath, dir)) : [];
+    const client = await realClient(3);
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
       const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();

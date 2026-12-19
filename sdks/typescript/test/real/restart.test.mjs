@@ -10,7 +10,7 @@ test(
   'a stopped machine keeps its disk and boots it again',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const { machines } = client;
       const disk = await machines.openDisk(lab.systemDiskId);
@@ -38,7 +38,7 @@ test(
   'a machine whose owner goes silent is reclaimed by the host, stopped or not',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(2);
+    const client = await realClient(2);
     try {
       const { machines } = client;
       const disk = await machines.openDisk(lab.systemDiskId);

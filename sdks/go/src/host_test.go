@@ -2,67 +2,65 @@ package nestlet
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
-func TestStartHostSendsOnlyTheLeaseAndCapacityValuesItWasGiven(t *testing.T) {
-	read := func(cfg HostConfig) map[string]any {
-		dir := t.TempDir()
-		cfg.Executable = "/bin/true" // exits at once: startHost fails, the written file remains
-		if _, err := startHost(context.Background(), cfg, dir, filepath.Join(dir, "host.sock")); err == nil {
-			t.Fatal("a host that exited was accepted")
-		}
-		data, err := os.ReadFile(filepath.Join(dir, "host.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var body map[string]any
-		if err := json.Unmarshal(data, &body); err != nil {
-			t.Fatal(err)
-		}
-		return body
-	}
-	body := read(HostConfig{Images: map[string]string{"image": "/image"}})
-	if _, ok := body["lease_ms"]; ok {
-		t.Fatal("lease_ms was sent although it was zero")
-	}
-	body = read(HostConfig{LeaseMs: 5000})
-	if body["lease_ms"] != 5000.0 {
-		t.Fatalf("explicit values lost: %v", body)
-	}
-	if _, ok := body["images"]; ok {
-		t.Fatal("an empty catalog was sent")
-	}
-}
-
-func TestCheckPermissionsRefusesAReachableLauncherDirectory(t *testing.T) {
-	dir := t.TempDir()
-	config, socket := filepath.Join(dir, "host.json"), filepath.Join(dir, "host.sock")
-	if err := os.WriteFile(config, []byte("{}"), 0o600); err != nil {
+// fakeHost puts a `nestlet-host` shell script first on PATH; it follows the managed protocol by
+// answering on fd 4.
+func fakeHost(t *testing.T, body string) {
+	t.Helper()
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "nestlet-host"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	lis, err := net.Listen("unix", socket)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+}
+
+func TestConnectPrefersTheStandardSocketAndNeverStopsIt(t *testing.T) {
+	runtime := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", runtime)
+	t.Setenv("PATH", "") // a private host would fail
+	if err := os.Mkdir(filepath.Join(runtime, "nestlet"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	socket := filepath.Join(runtime, "nestlet/host.sock")
+	listener, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lis.Close()
-	if err := os.Chmod(socket, 0o600); err != nil {
+	defer listener.Close()
+	client, err := Connect(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	if got := client.conn.Target(); got != "unix:"+socket {
+		t.Fatalf("connected to %s", got)
 	}
-	if err := checkPermissions(dir, config, socket); err != nil {
-		t.Fatalf("a private launcher was refused: %v", err)
+	if client.stop != nil {
+		t.Fatal("a borrowed host has a stop function")
 	}
-	if err := os.Chmod(dir, 0o755); err != nil {
-		t.Fatal(err)
+	_ = client.Close()
+}
+
+func TestMissingHostOrAssetsIsASetupErrorNamingSetup(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	var setup *SetupError
+	if _, err := Connect(context.Background()); !errors.As(err, &setup) || !strings.Contains(err.Error(), "nestlet setup") {
+		t.Fatalf("a missing nestlet-host gave %v", err)
 	}
-	if err := checkPermissions(dir, config, socket); err == nil {
-		t.Fatal("a world-readable directory was accepted")
+	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"server_exited\",\"message\":\"guest assets are not installed; run `nestlet setup`\",\"cleanup\":\"confirmed\"}' >&4\n")
+	if _, err := Connect(context.Background()); !errors.As(err, &setup) {
+		t.Fatalf("a host without assets gave %v", err)
+	}
+	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"config_invalid\",\"message\":\"bad\",\"cleanup\":\"none\"}' >&4\n")
+	if _, err := Connect(context.Background()); err == nil || errors.As(err, &setup) {
+		t.Fatalf("another startup failure gave %v", err)
 	}
 }

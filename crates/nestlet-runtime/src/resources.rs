@@ -183,13 +183,14 @@ impl Resources {
         base: &Path,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
-        Self::prepare_with_workspace(disks, base, None, timeout)
+        Self::prepare_with_workspace(disks, base, None, None, timeout)
     }
 
     pub(crate) fn prepare_with_workspace(
         disks: &dyn DiskStore,
         base: &Path,
         workspace_base: Option<&Path>,
+        run_root: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
         let workspace_base = workspace_base
@@ -215,7 +216,7 @@ impl Resources {
             removal: None,
         })?;
         let extension = disks.overlay_format().extension();
-        Self::prepare_in_new_directory(extension, None, timeout, |resources| {
+        Self::prepare_in_new_directory(extension, run_root, timeout, |resources| {
             resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout)
         })
     }
@@ -373,7 +374,15 @@ impl Resources {
             pins: Vec::new(),
             cleaned: false,
         };
-        match populate(&mut resources) {
+        let claimed =
+            nestlet_vmm::orphans::claim(&resources.directory.path).map_err(|source| ImageError {
+                stage: "record instance owner",
+                path: resources.directory.path.clone(),
+                source,
+                child: None,
+                cleanup: None,
+            });
+        match claimed.and_then(|()| populate(&mut resources)) {
             Ok(()) => Ok(resources),
             Err(ImageError {
                 stage,

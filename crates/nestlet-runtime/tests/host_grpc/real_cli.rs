@@ -18,13 +18,14 @@ use tokio::{
 };
 
 use super::wire;
-use super::{POLL, WAIT, channel, launch_with, rpc};
+use super::{POLL, WAIT, channel, launch_with, load_fixtures, load_layout, rpc};
 
 const CLI: &str = env!("CARGO_BIN_EXE_nestlet");
 
-fn command(config: &Path) -> Command {
+fn command(socket: &Path) -> Command {
     let mut command = Command::new(CLI);
-    command.env("NESTLET_CONFIG", config);
+    command.env("NESTLET_HOST", socket);
+    command.env_remove("NESTLET_CONFIG");
     command.env("TERM", "nestlet-test-term");
     command
 }
@@ -46,7 +47,7 @@ struct Terminal {
 }
 
 impl Terminal {
-    fn start(config: &Path, args: &[&str]) -> Self {
+    fn start(socket: &Path, args: &[&str]) -> Self {
         let (mut master, mut slave) = (-1, -1);
         assert_eq!(
             unsafe {
@@ -76,7 +77,7 @@ impl Terminal {
             unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) },
             0
         );
-        let mut command = command(config);
+        let mut command = command(socket);
         command
             .args(args)
             .stdin(slave.try_clone().unwrap())
@@ -198,14 +199,14 @@ fn resize(file: &File, rows: u16, cols: u16) {
     );
 }
 
-pub(super) async fn capture(config: &Path, args: &[&str], input: Option<&[u8]>) -> Output {
-    let config = config.to_owned();
+pub(super) async fn capture(socket: &Path, args: &[&str], input: Option<&[u8]>) -> Output {
+    let socket = socket.to_owned();
     let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let input = input.map(<[u8]>::to_vec);
     timeout(
         WAIT,
         tokio::task::spawn_blocking(move || {
-            let mut command = command(&config);
+            let mut command = command(&socket);
             command.args(args).stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -233,15 +234,19 @@ pub(super) fn success(output: &Output, code: i32) {
     );
 }
 
-async fn two_terminals(config: &Path) {
-    let mut shell = Terminal::start(config, &["run"]);
+async fn two_terminals(socket: &Path) {
+    let mut shell = Terminal::start(socket, &["run"]);
     shell.send(b"printf 'nestlet-shell-%s\\n' ready\n").await;
     shell.read_until(b"nestlet-shell-ready").await;
 
-    let mut observer = Terminal::start(config, &["ps"]);
+    let mut observer = Terminal::start(socket, &["ps"]);
     let rows = observer.read_until(b"running").await;
-    // A machine reports the digest of the image it runs, not the catalog ID the CLI was given.
-    assert!(String::from_utf8_lossy(&rows).contains("sha256:"));
+    // A machine reports the reference it was started from: bare `run` opens `alpine`.
+    assert!(
+        String::from_utf8_lossy(&rows).contains("\talpine\trunning"),
+        "{}",
+        String::from_utf8_lossy(&rows)
+    );
     observer.finished(0).await;
 
     shell.send(b"/workload pty-probe\n").await;
@@ -269,28 +274,28 @@ async fn two_terminals(config: &Path) {
     shell.send(b"exit\nexit 19\n").await;
     shell.finished(19).await;
 
-    let empty = capture(config, &["list"], None).await;
+    let empty = capture(socket, &["list"], None).await;
     success(&empty, 0);
     assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
 
-    let mut cancelled = Terminal::start(config, &["run"]);
+    let mut cancelled = Terminal::start(socket, &["run"]);
     cancelled.send(b"printf 'nestlet-%s\\n' cancelled\n").await;
     cancelled.read_until(b"nestlet-cancelled").await;
     let pid = i32::try_from(cancelled.child.id()).unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
     cancelled.finished(1).await;
-    let empty = capture(config, &["ps"], None).await;
+    let empty = capture(socket, &["ps"], None).await;
     success(&empty, 0);
     assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
 }
 
-async fn controlled_dns(config: &Path) {
+async fn controlled_dns(socket: &Path) {
     let dns = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let resolver = format!("10.0.2.2:{}", dns.local_addr().unwrap().port());
-    let config = config.to_owned();
+    let socket = socket.to_owned();
     let request = tokio::spawn(async move {
         capture(
-            &config,
+            &socket,
             &[
                 "run",
                 "--network",
@@ -340,15 +345,17 @@ async fn real_qemu_native_cli() {
         .permissions(fs::Permissions::from_mode(0o700))
         .tempdir()
         .unwrap();
-    // The CLI runs on the machines API, over the configured `fixture` image.
+    // The CLI runs on the machines API, over the `fixture` image loaded into the catalog.
     let host = launch_with(root.path(), Some(&agent), Some(&shell), false);
     fs::write(&host.gate, b"").unwrap();
     let socket = root.path().join("host.sock");
-    let observer = timeout(WAIT, channel(socket)).await.unwrap();
-    let config = root.path().join("host.json");
-    two_terminals(&config).await;
+    let observer = timeout(WAIT, channel(socket.clone())).await.unwrap();
+    load_fixtures(&observer, root.path()).await;
+    // Bare `nestlet run` opens `alpine`: the fixture stands in for it (no registry here).
+    load_layout(&observer, root.path(), "oci", "alpine").await;
+    two_terminals(&socket).await;
     let restricted = capture(
-        &config,
+        &socket,
         &[
             "run",
             "fixture",
@@ -363,7 +370,7 @@ async fn real_qemu_native_cli() {
 
     let term_probe = "printf 'guest-term=<%s>\\n' \"${TERM-unset}\"";
     let mut tty = Terminal::start(
-        &config,
+        &socket,
         &[
             "run",
             "-it",
@@ -378,7 +385,7 @@ async fn real_qemu_native_cli() {
     tty.finished(0).await;
 
     let piped = capture(
-        &config,
+        &socket,
         &["run", "fixture", "/bin/busybox", "sh", "-c", term_probe],
         None,
     )
@@ -386,17 +393,17 @@ async fn real_qemu_native_cli() {
     success(&piped, 0);
     assert_eq!(piped.stdout, b"guest-term=<unset>\n");
 
-    controlled_dns(&config).await;
+    controlled_dns(&socket).await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!(
         "http://10.0.2.2:{}/nestlet-network",
         listener.local_addr().unwrap().port()
     );
-    let run_config = config.clone();
+    let run_socket = socket.clone();
     let run_url = url.clone();
     let networked = tokio::spawn(async move {
         capture(
-            &run_config,
+            &run_socket,
             &[
                 "run",
                 "--network",
@@ -447,7 +454,7 @@ async fn real_qemu_native_cli() {
     assert!(output.stderr.is_empty());
 
     let offline = capture(
-        &config,
+        &socket,
         &["run", "fixture", "/bin/busybox", "wget", "-qO-", &url],
         None,
     )
@@ -461,11 +468,11 @@ async fn real_qemu_native_cli() {
         "subsequent offline run reached host listener"
     );
 
-    let defaults = capture(&config, &["run", "fixture"], None).await;
+    let defaults = capture(&socket, &["run", "fixture"], None).await;
     success(&defaults, 17);
     assert_eq!(defaults.stdout, b"oci-default-argv\n");
     let explicit = capture(
-        &config,
+        &socket,
         &["run", "-i", "fixture", "/workload", "stdio-probe"],
         Some(b"b"),
     )
@@ -473,25 +480,34 @@ async fn real_qemu_native_cli() {
     success(&explicit, 24);
     assert_eq!(explicit.stdout, b"stdout:b\n");
     assert_eq!(explicit.stderr, b"stderr\n");
-    let tty_only = capture(&config, &["run", "-t", "fixture"], None).await;
+    let tty_only = capture(&socket, &["run", "-t", "fixture"], None).await;
     success(&tty_only, 17);
     assert_eq!(tty_only.stdout, b"oci-default-argv\r\n");
-    let not_tty = capture(&config, &["run", "-it", "fixture"], None).await;
+    let not_tty = capture(&socket, &["run", "-it", "fixture"], None).await;
     assert!(!not_tty.status.success());
     assert!(String::from_utf8_lossy(&not_tty.stderr).contains("requires a terminal"));
 
-    let mut settings: serde_json::Value =
-        serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    // No host at the socket: nothing is spawned or created, and the message says how to get one.
     let missing = root.path().join("missing.sock");
-    settings["socket"] = serde_json::json!(missing);
-    let unavailable = root.path().join("unavailable.json");
-    fs::write(&unavailable, serde_json::to_vec(&settings).unwrap()).unwrap();
-    let result = capture(&unavailable, &["ps"], None).await;
+    let result = capture(&missing, &["ps"], None).await;
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("host"));
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        message.contains("nestlet setup") && message.contains("nestlet-host"),
+        "{message}"
+    );
     assert!(!missing.exists());
-    assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
+    // `--host` beats NESTLET_HOST.
+    let flag = Command::new(CLI)
+        .arg("--host")
+        .arg(&socket)
+        .arg("ps")
+        .env("NESTLET_HOST", &missing)
+        .output()
+        .unwrap();
+    success(&flag, 0);
+    assert!(!host.has_instance_files());
 }
 
 #[tokio::test]
@@ -505,27 +521,29 @@ async fn real_qemu_guest_statistics() {
         .unwrap();
     let host = launch_with(root.path(), Some(&agent), Some(&shell), true);
     fs::write(&host.gate, b"").unwrap();
-    timeout(WAIT, channel(root.path().join("host.sock")))
+    let observer = timeout(WAIT, channel(root.path().join("host.sock")))
         .await
         .unwrap();
-    let config = root.path().join("host.json");
+    load_fixtures(&observer, root.path()).await;
+    load_layout(&observer, root.path(), "oci", "alpine").await;
+    let socket = root.path().join("host.sock");
     let probe = "test \"$$\" -eq 2 || { echo \"unexpected namespace PID: $$\" >&2; exit 1; }; \
                  test -r /proc/stat && test -r /proc/meminfo || { echo 'missing proc metrics' >&2; exit 1; }; \
                  if /bin/busybox readlink /proc/1/root; then echo 'PID 1 root visible' >&2; exit 1; fi; \
                  echo guest-statistics-ok";
-    let output = capture(&config, &["run", "fixture", "/bin/sh", "-ec", probe], None).await;
+    let output = capture(&socket, &["run", "fixture", "/bin/sh", "-ec", probe], None).await;
     success(&output, 0);
     assert_eq!(output.stdout, b"guest-statistics-ok\n");
 
-    let mut attached = Terminal::start(&config, &["run"]);
+    let mut attached = Terminal::start(&socket, &["run"]);
     attached.send(b"printf 'stats-%s\\n' attached\n").await;
     attached.read_until(b"stats-attached").await;
     let pid = i32::try_from(attached.child.id()).unwrap();
     assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
     attached.finished(1).await;
 
-    let empty = capture(&config, &["ps"], None).await;
+    let empty = capture(&socket, &["ps"], None).await;
     success(&empty, 0);
     assert_eq!(empty.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
-    assert!(fs::read_dir(&host.runtime).unwrap().next().is_none());
+    assert!(!host.has_instance_files());
 }

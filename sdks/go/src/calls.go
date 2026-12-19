@@ -89,7 +89,7 @@ func (m *Machine) Stop(ctx context.Context) error {
 // Gracefully shuts down and publishes the machine's overlay as a new generation.
 func (m *Machine) Seal(ctx context.Context, diskID string) (*SystemDisk, error) {
 	c := m.client
-	if err := checkText("diskId", diskID, "", ""); err != nil {
+	if err := checkText("diskId", diskID); err != nil {
 		return nil, err
 	}
 	req := &wire.SealMachineRequest{

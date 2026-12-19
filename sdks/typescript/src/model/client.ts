@@ -7,7 +7,7 @@ import type { CreateMachineOptions } from './workload';
 export type { MachineBuilder };
 
 export interface MachineClient extends MachineClientOps<Machine, MachineBuilder>, BuildClient {
-  /** Starts a machine, including a configured image or lease ownership. */
+  /** Starts a machine from a system disk or a catalog image, with optional lease ownership. */
   createMachine(options: CreateMachineOptions): Promise<Machine>;
   /** Renews a lease by ID, including one created by another client. */
   renewMachineLease(id: string): Promise<number | undefined>;

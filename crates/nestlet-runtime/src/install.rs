@@ -1,0 +1,283 @@
+//! Where a host finds its guest assets and state: the standard paths of the install layout.
+//!
+//! No option names an asset path; the rig and tests lay a prepared guest out like an install and
+//! point `XDG_DATA_HOME` at it.
+
+use std::{
+    env,
+    ffi::OsString,
+    fs, io,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+};
+
+/// The guest assets are versioned with the host that uses them.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Linux kernel image of the controlled guest.
+pub const KERNEL: &str = "kernel";
+/// Controlled guest initramfs holding the agent and the preparation helper.
+pub const INITRAMFS: &str = "initramfs.cpio.gz";
+/// Read-only qcow2 backing image the guest boots from.
+pub const BOOT_IMAGE: &str = "boot.qcow2";
+/// Standalone qcow2 image holding an empty ext4 filesystem.
+pub const BLANK_DISK: &str = "blank.qcow2";
+/// The four files of one `guest/<version>/` directory.
+pub const GUEST_FILES: [&str; 4] = [KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK];
+
+/// `<data_home>/nestlet/guest/<VERSION>`: the user install location under `data_home`.
+pub fn guest_dir(data_home: &Path) -> PathBuf {
+    data_home.join("nestlet/guest").join(VERSION)
+}
+
+/// Resolved guest asset files.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct GuestAssets {
+    pub kernel: PathBuf,
+    pub initramfs: PathBuf,
+    pub boot_image: PathBuf,
+    pub blank_disk: PathBuf,
+}
+
+fn non_empty(value: Option<OsString>) -> Option<OsString> {
+    value.filter(|value| !value.is_empty())
+}
+
+/// `$VAR` when it is set and absolute, else `$HOME/<home_suffix>`.
+fn base(
+    var: Option<OsString>,
+    home: Option<OsString>,
+    name: &str,
+    home_suffix: &str,
+) -> io::Result<PathBuf> {
+    match (non_empty(var), non_empty(home)) {
+        (Some(var), _) if Path::new(&var).is_absolute() => Ok(var.into()),
+        (_, Some(home)) => Ok(PathBuf::from(home).join(home_suffix)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("cannot locate {name}: set it to an absolute path or set HOME"),
+        )),
+    }
+}
+
+fn xdg(name: &str, home_suffix: &str) -> io::Result<PathBuf> {
+    base(env::var_os(name), env::var_os("HOME"), name, home_suffix)
+}
+
+pub(crate) fn data_home() -> io::Result<PathBuf> {
+    xdg("XDG_DATA_HOME", ".local/share")
+}
+
+pub(crate) fn config_home() -> io::Result<PathBuf> {
+    xdg("XDG_CONFIG_HOME", ".config")
+}
+
+/// `$XDG_STATE_HOME/nestlet`, where the store and the cache live by default.
+pub(crate) fn state_dir() -> io::Result<PathBuf> {
+    Ok(xdg("XDG_STATE_HOME", ".local/state")?.join("nestlet"))
+}
+
+/// `$XDG_RUNTIME_DIR/nestlet/host.sock`.
+pub(crate) fn default_socket() -> io::Result<PathBuf> {
+    match non_empty(env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => Ok(dir.join("nestlet/host.sock")),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "cannot locate the host socket: XDG_RUNTIME_DIR is not set; set it, or name the socket (`--host` or NESTLET_HOST for the CLI, `socket` in the host configuration for a host)",
+        )),
+    }
+}
+
+/// Longest cause a host leaves in [`start_error_file`].
+const START_ERROR_MAX: usize = 4096;
+
+/// Where a socket-activated host leaves the error it exited with: it has no terminal, and the
+/// CLI that activated it only sees the connection close. Next to the socket, in its private dir.
+pub(crate) fn start_error_file(socket: &Path) -> PathBuf {
+    socket.with_file_name("host.error")
+}
+
+/// Record `cause` at `path` (mode 0600, replaced atomically).
+pub(crate) fn write_start_error(path: &Path, cause: &str) -> io::Result<()> {
+    let mut end = cause.len().min(START_ERROR_MAX);
+    while !cause.is_char_boundary(end) {
+        end -= 1;
+    }
+    let temporary = path.with_extension("error.tmp");
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&temporary)
+        .and_then(|mut file| io::Write::write_all(&mut file, &cause.as_bytes()[..end]))?;
+    fs::rename(&temporary, path)
+}
+
+/// The cause at `path`, if it is a small regular file of this user.
+pub(crate) fn read_start_error(path: &Path) -> Option<String> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    let mine = meta.uid() == rustix::process::geteuid().as_raw();
+    if !meta.is_file() || !mine || meta.len() > START_ERROR_MAX as u64 {
+        return None;
+    }
+    let cause = fs::read_to_string(path).ok()?;
+    Some(cause.trim().to_owned()).filter(|cause| !cause.is_empty())
+}
+
+/// Where guest assets are looked up, in order: the user data dir, then `share` next to the binary.
+fn guest_dirs(data_home: io::Result<PathBuf>, exe: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = data_home.iter().map(|home| guest_dir(home)).collect();
+    if let Some(prefix) = exe.and_then(Path::parent).and_then(Path::parent) {
+        dirs.push(prefix.join("share/nestlet/guest").join(VERSION));
+    }
+    dirs
+}
+
+fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
+    for dir in dirs {
+        if GUEST_FILES.iter().all(|name| dir.join(name).is_file()) {
+            return Ok(GuestAssets {
+                kernel: dir.join(KERNEL),
+                initramfs: dir.join(INITRAMFS),
+                boot_image: dir.join(BOOT_IMAGE),
+                blank_disk: dir.join(BLANK_DISK),
+            });
+        }
+    }
+    let searched: Vec<_> = dirs.iter().map(|dir| dir.display().to_string()).collect();
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!(
+            "guest assets for nestlet {VERSION} are not installed (need {} in one directory); run `nestlet setup`. searched: {}",
+            GUEST_FILES.join(", "),
+            searched.join(", ")
+        ),
+    ))
+}
+
+/// The guest assets of this version, from the user data dir or next to the running binary.
+pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
+    pick_assets(&guest_dirs(data_home(), env::current_exe().ok().as_deref()))
+}
+
+/// Known OVMF locations of the distributions: code and variable template of one build.
+const FIRMWARE: [(&str, &str); 9] = [
+    (
+        "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
+        "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+    ),
+    (
+        "/usr/share/edk2/x64/OVMF_CODE.fd",
+        "/usr/share/edk2/x64/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/edk2/ovmf/OVMF_CODE.fd",
+        "/usr/share/edk2/ovmf/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/OVMF/OVMF_CODE_4M.fd",
+        "/usr/share/OVMF/OVMF_VARS_4M.fd",
+    ),
+    (
+        "/usr/share/OVMF/OVMF_CODE.fd",
+        "/usr/share/OVMF/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/edk2-ovmf/x64/OVMF_CODE.fd",
+        "/usr/share/edk2-ovmf/x64/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/edk2-ovmf/OVMF_CODE.fd",
+        "/usr/share/edk2-ovmf/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/qemu/OVMF_CODE.fd",
+        "/usr/share/qemu/OVMF_VARS.fd",
+    ),
+    (
+        "/usr/share/qemu/edk2-x86_64-code.fd",
+        "/usr/share/qemu/edk2-i386-vars.fd",
+    ),
+];
+
+fn pick_firmware(candidates: &[(&str, &str)]) -> io::Result<(PathBuf, PathBuf)> {
+    candidates
+        .iter()
+        .find(|(code, vars)| Path::new(code).is_file() && Path::new(vars).is_file())
+        .map(|(code, vars)| (code.into(), vars.into()))
+        .ok_or_else(|| {
+            let searched: Vec<_> = candidates.iter().map(|(code, _)| *code).collect();
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "OVMF firmware not found; install your distribution's OVMF/edk2 package or set `firmware` {{ code, vars_template }} in the host configuration. searched: {}",
+                    searched.join(", ")
+                ),
+            )
+        })
+}
+
+pub(crate) fn find_firmware() -> io::Result<(PathBuf, PathBuf)> {
+    pick_firmware(&FIRMWARE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn xdg_values_fall_back_to_home_and_must_be_absolute() {
+        let os = |value: &str| Some(OsString::from(value));
+        let path = |var, home| base(var, home, "X", ".local/state").unwrap();
+        assert_eq!(path(os("/x"), os("/h")), Path::new("/x"));
+        assert_eq!(path(None, os("/h")), Path::new("/h/.local/state"));
+        assert_eq!(path(os(""), os("/h")), Path::new("/h/.local/state"));
+        assert_eq!(path(os("rel"), os("/h")), Path::new("/h/.local/state"));
+        assert!(base(None, None, "X", "s").is_err());
+    }
+
+    #[test]
+    fn assets_come_from_the_first_complete_directory_and_the_error_names_setup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let user = tmp.path().join("user");
+        let shared = tmp.path().join("prefix/bin/nestlet-host");
+        let dirs = guest_dirs(Ok(user.clone()), Some(&shared));
+        assert_eq!(dirs[0], guest_dir(&user));
+        assert_eq!(
+            dirs[1],
+            tmp.path().join("prefix/share/nestlet/guest").join(VERSION)
+        );
+        let error = pick_assets(&dirs).unwrap_err().to_string();
+        assert!(error.contains("nestlet setup"), "{error}");
+        assert!(error.contains(&dirs[0].display().to_string()), "{error}");
+        assert!(error.contains(&dirs[1].display().to_string()), "{error}");
+
+        // An incomplete directory is skipped; the complete one after it wins.
+        fs::create_dir_all(&dirs[0]).unwrap();
+        fs::write(dirs[0].join(KERNEL), b"").unwrap();
+        fs::create_dir_all(&dirs[1]).unwrap();
+        for name in GUEST_FILES {
+            fs::write(dirs[1].join(name), b"").unwrap();
+        }
+        let found = pick_assets(&dirs).unwrap();
+        assert_eq!(found.kernel, dirs[1].join(KERNEL));
+        assert_eq!(found.blank_disk, dirs[1].join(BLANK_DISK));
+    }
+
+    #[test]
+    fn firmware_needs_both_files_and_the_error_lists_the_search() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (code, vars) = (tmp.path().join("c.fd"), tmp.path().join("v.fd"));
+        let (code_text, vars_text) = (code.to_str().unwrap(), vars.to_str().unwrap());
+        fs::write(&code, b"").unwrap();
+        let error = pick_firmware(&[(code_text, vars_text)]).unwrap_err();
+        assert!(error.to_string().contains(code_text), "{error}");
+        assert!(error.to_string().contains("firmware"), "{error}");
+        fs::write(&vars, b"").unwrap();
+        assert_eq!(
+            pick_firmware(&[("/none", "/none"), (code_text, vars_text)]).unwrap(),
+            (code, vars)
+        );
+    }
+}

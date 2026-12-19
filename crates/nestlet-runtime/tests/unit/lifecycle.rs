@@ -274,6 +274,7 @@ impl Fixture {
     }
     fn config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
+            run_root: None,
             backend: std::sync::Arc::new(crate::QemuBackend::new(
                 self.0.join("qemu"),
                 self.0.join("img"),

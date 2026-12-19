@@ -17,7 +17,7 @@ test(
   'commands keep argv literal, report status and streams, and honour their bounds',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
       const machine = await client.machines.builder().system(disk).start();
@@ -56,7 +56,7 @@ test(
   'files round trip binary data and refuse every way out of the root',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     const scratch = mkdtempSync(join(tmpdir(), 'nestlet-files-'));
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
@@ -121,7 +121,7 @@ test(
   'files of a machine booted from an image live in the image root, not in the guest',
   { needs: ['realClient', 'ociArchive'] },
   async ({ realClient, ociArchive }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const image = await client.machines.loadImage(ociArchive);
       const machine = await client.machines.builder().image(image).start();

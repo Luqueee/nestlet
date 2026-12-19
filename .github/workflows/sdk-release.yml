@@ -1,0 +1,126 @@
+name: sdk-release
+
+# Publishes the SDKs at the version of sdks/typescript/package.json, run by hand from main:
+# `nestlet` to npm through trusted publishing (OIDC: no token is stored, npm adds provenance), then
+# the tags `sdks/typescript/v<version>` and `sdks/go/v<version>` (the Go module is published by its tag).
+# npm must trust this repository and this file (npmjs.com, package settings, Trusted publisher).
+# Procedure: docs/development/README.md ("Guest assets", SDK releases).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: SDK version, equal to sdks/typescript/package.json
+        required: true
+        type: string
+      dry-run:
+        description: Verify and pack only; publish and tag nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: sdk-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # the two tags
+      id-token: write # npm trusted publishing
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # A version already released is fatal for a release and only a warning for a dry run, which
+      # publishes nothing and can so rehearse the pipeline on the current version.
+      - name: From main, at the package version, not yet published
+        id: guard
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "run it from main, not $GITHUB_REF" >&2; exit 1; }
+          package=$(jq -r .version sdks/typescript/package.json)
+          [ "$VERSION" = "$package" ] || { echo "input $VERSION is not the package version $package" >&2; exit 1; }
+          released=false
+          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION"; do
+            if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+              echo "tag $tag already exists"; released=true
+            fi
+          done
+          if npm view "nestlet@$VERSION" version >/dev/null 2>&1; then
+            echo "nestlet@$VERSION is already on npm"; released=true
+          fi
+          if [ "$released" = true ]; then
+            [ "$DRY_RUN" = true ] || { echo "::error::$VERSION is already released"; exit 1; }
+            echo "::warning::$VERSION is already released: rehearsing with npm pack instead of npm publish"
+          fi
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+      # No dependency cache in a publishing job: what is published is built from a clean install.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11.21.3
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: sdks/go/go.mod
+          cache: false
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc go-plugins buf
+      # Both SDK gates, as in verify.yml: generated code, unit tests and the conformance scenarios
+      # against a fake host (the built `nestlet-host` with placeholder assets, no VM).
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
+      - run: npm --prefix sdks/typescript run verify
+        env:
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+      - run: make -C sdks/go verify
+        env:
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+      - name: Publish nestlet to npm
+        working-directory: sdks/typescript
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          RELEASED: ${{ steps.guard.outputs.released }}
+        # npm refuses even a dry-run publish of a version it has; `pack` builds and checks the same tarball.
+        run: |
+          if [ "$DRY_RUN" != true ]; then npm publish
+          elif [ "$RELEASED" = true ]; then npm pack --dry-run
+          else npm publish --dry-run
+          fi
+      - name: Tag the TypeScript and Go SDKs
+        if: ${{ !inputs.dry-run }}
+        run: |
+          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION"; do
+            gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
+            echo "tagged $tag at $GITHUB_SHA"
+          done
+      - name: Both registries serve the release
+        if: ${{ !inputs.dry-run }}
+        # Outside the checkout, so `go list` resolves through the proxy and not a local module.
+        working-directory: ${{ runner.temp }}
+        run: |
+          for _ in $(seq 1 30); do
+            npm view "nestlet@$VERSION" version >/dev/null 2>&1 \
+              && GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod \
+                go list -m "github.com/$GH_REPO/sdks/go@v$VERSION" >/dev/null 2>&1 \
+              && { echo "nestlet@$VERSION on npm, sdks/go v$VERSION on the Go proxy"; exit 0; }
+            sleep 20
+          done
+          echo "nestlet@$VERSION or sdks/go v$VERSION is not served after 10 minutes" >&2
+          exit 1

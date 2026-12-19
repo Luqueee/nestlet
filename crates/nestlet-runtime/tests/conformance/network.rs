@@ -85,6 +85,7 @@ pub(crate) fn workspace_network_offline(harness: &Harness) {
     let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
     let endpoint: SocketAddrV4 = reserved.local_addr().unwrap().to_string().parse().unwrap();
     let config = |network| WorkspaceConfig {
+        run_root: None,
         network,
         ..harness.workspace(&fixture)
     };
@@ -384,6 +385,7 @@ pub(crate) fn workspace_default_dns(harness: &Harness) {
     let invalid = make_disk("invalid");
     let original = sha256(&empty);
     let config = |network| WorkspaceConfig {
+        run_root: None,
         initramfs: initramfs.clone(),
         network,
         ..harness.workspace(&fixture)
@@ -598,6 +600,7 @@ fn network_test(harness: &Harness, default_dns: bool) {
     assert_eq!(fields[0], "READY");
     let proxy = format!("http://{}:{}", harness.host_ipv4(), fields[4]);
     let mut workspace = Workspace::start(WorkspaceConfig {
+        run_root: None,
         network: Some(NetworkConfig {
             forwards: vec![],
             ..Default::default()
@@ -711,6 +714,7 @@ pub(crate) fn forwarding_collision_and_isolation(harness: &Harness) {
     let occupied = TcpListener::bind("127.0.0.1:0").expect("cannot bind collision listener");
     let collision: SocketAddrV4 = occupied.local_addr().unwrap().to_string().parse().unwrap();
     let config = |host| WorkspaceConfig {
+        run_root: None,
         network: Some(NetworkConfig {
             forwards: vec![TcpForward {
                 host,

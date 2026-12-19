@@ -729,13 +729,10 @@ async fn a_loose_password_file_is_not_accepted() {
 #[test]
 fn references_resolve_like_a_registry_client_expects() {
     let parsed = |text: &str| Reference::parse(text).unwrap();
-    assert_eq!(
-        parsed("debian:12").tag_name().as_deref(),
-        Some("docker.io/library/debian:12")
-    );
+    assert_eq!(parsed("debian:12").tag_name().as_deref(), Some("debian:12"));
     assert_eq!(
         parsed("debian").tag_name().as_deref(),
-        Some("docker.io/library/debian:latest")
+        Some("debian:latest")
     );
     assert_eq!(parsed("ghcr.io/org/app:v1").repository, "org/app");
     assert_eq!(parsed("localhost:5000/app").registry, "localhost:5000");

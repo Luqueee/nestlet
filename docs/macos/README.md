@@ -32,12 +32,15 @@ From the repository root, on the Mac:
 bash helpers/vz/build.sh                                  # builds and signs nestlet-vz-helper
 cargo build --release -p nestlet-agent                    # the Darwin agent
 printf '%s\n' 'choose-a-password' > /path/to/password && chmod 600 /path/to/password
-bash scripts/macos-bundle/build-bundle.sh \
+repo=$PWD
+(cd scripts && bun run macos:install-agent && bun run macos:build \
   --restore-image /path/to/UniversalMac.ipsw \
-  --agent target/release/nestlet-agent \
+  --agent "$repo/target/release/nestlet-agent" \
   --output /path/to/bundle \
-  --user builder --password-file /path/to/password
+  --user builder --password-file /path/to/password)
 ```
+
+Bun 1.4.2 is needed on the Mac; the guest needs none (the installer is compiled into an executable).
 
 The script does four things, each of which you can also run by hand:
 
@@ -45,8 +48,8 @@ The script does four things, each of which you can also run by hand:
 | --- | --- | --- | --- |
 | Install | `nestlet-vz-helper install --restore-image F --output DIR` | the restore image | prints `installed macOS <build> into DIR`; DIR holds `disk.img`, `auxiliary.bin`, `hardware-model.bin` |
 | First boot | `nestlet-vz-helper provision --bundle DIR --user U --password-file P` | account name and a password file | prints the guest's MAC; a DHCP lease and SSH for `U` appear; it needs a graphics device (no window) and a NAT network, only for this step |
-| Agent | `scp` and `ssh` with `install-agent.sh` and `dev.nestlet.agent.plist` | the agent binary | the digest `install-agent.sh` prints equals the binary's SHA-256 |
-| Seal | `seal.sh DIR --guest-build B --agent-sha256 H`, after `shutdown -h now` in the guest | none | `cargo run -p nestlet-vmm --example verify-bundle -- DIR` prints the bundle digest |
+| Agent | `scp` and `ssh` with the `install-agent` executable and `dev.nestlet.agent.plist` | the agent binary | the digest `install-agent` prints equals the binary's SHA-256 |
+| Seal | `bun run macos:seal DIR --guest-build B --agent-sha256 H`, after `shutdown -h now` in the guest | none | `cargo run -p nestlet-vmm --example verify-bundle -- DIR` prints the bundle digest |
 
 On any failure the script removes the output directory. The password is read from the file, never
 passed as an argument; SSH to the build guest uses a throwaway host key on the private NAT of that
@@ -125,7 +128,7 @@ One host: Apple M5, macOS 27.2.1, Swift 6.4.2, Rust 1.99.1. One guest: macOS 27.
 | `nestlet-vz-helper --boot macos` with a stand-in control socket | bytes reached it, its reply reached the guest, `shutdown` ended the VM and the helper exited 0; a missing socket exits 1 naming it; killing the helper left no VM |
 | Darwin agent as LaunchDaemon, driven by a throwaway host-side driver | READY 11.4 s after the helper started; negotiated `macos`/`arm64` with no capabilities; `uname -sm` = `Darwin arm64`; exit code and stderr reported; workspace root refused; `Stop` confirmed |
 | `cargo test -p nestlet-vmm`, `-p nestlet-agent` on the Mac | pass (29 and 12 tests) |
-| `build-bundle.sh` from scratch following this document (user `builder`, password file, the helper and the release agent built on the Mac) | ran unattended to a sealed bundle in about 9 minutes (install, first boot with SSH, agent install, shutdown, seal) with no manual step; the installed agent digest matched the binary; a fresh instance of it reached `NESTLET_READY_V1` 6.9 s after the helper connected to a stand-in control socket |
+| `build-bundle.sh` (now `bun run macos:build`) from scratch following this document (user `builder`, password file, the helper and the release agent built on the Mac) | ran unattended to a sealed bundle in about 9 minutes (install, first boot with SSH, agent install, shutdown, seal) with no manual step; the installed agent digest matched the binary; a fresh instance of it reached `NESTLET_READY_V1` 6.9 s after the helper connected to a stand-in control socket |
 | `Workspace::start_macos` through the shared conformance suite (`NESTLET_TEST_BACKEND=vz`, `NESTLET_VZ_MACOS_BUNDLE`, release build; bundle digest `a67f35b7…0ed5`, agent `9b4527b6…520d`) | `guest_conformance` passed in 786 s, five bundle verifications included. The three `macos_*` cases passed: ready and owned cleanup with the bundle's files unchanged; `uname -sm` = `Darwin arm64`, uid 0, an exit code with its stdout and stderr, env and cwd, a workspace-root command refused before it reached the guest, `Stop` of `sleep 120` confirmed (SIGTERM); two concurrent instances with separate disks and different `IOPlatformUUID`, a third start refused with the framework's reason, no directory left and the first two still running, then both stopped. The other eleven cases were skipped, each naming a missing capability (`LinuxGuest`, `WorkspaceDisk`, `UserNetwork`) |
 | `verify-bundle` (release build) on that 64 GiB sealed bundle | passed, 120 s: the manifest check reads every byte of the disk, so each start pays this unless the disk is smaller (`--disk-gib`) |
 

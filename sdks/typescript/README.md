@@ -2,6 +2,13 @@
 
 TypeScript client for Nestlet machines. Importing the package does not start a host. This package is experimental.
 
+## Breaking changes in 0.4.0
+
+- `createNestletClient()` takes no host configuration. The `host: { executable, assets, backend, system, leaseMs }` option is removed (a JavaScript caller that still passes it gets a `TypeError`), and so are the `HostAssets`, `HostBackend`, `SystemOptions`, `BuildHostOptions` and `RegistryPolicy` types. Guest assets, store, firmware, limits, registries and the backend are the host's own business: it finds the assets in its install location and reads an optional `host.json` (see the [runtime guide](../../docs/runtime/README.md)).
+- Resolution order with no arguments: `socketPath` (never launches), then the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when it accepts a connection, then a private `nestlet-host --managed` from `PATH`. When no host can run (`nestlet-host` missing, or the host reports missing guest assets or `/dev/kvm`) the call fails with `HostSetupError`, whose message names `nestlet setup`. The SDK downloads nothing.
+- Migration: delete the `host` option; callers that pass `socketPath` are unchanged. Move limits you passed in `host.system` (for example `maxMachines`, `bridges`, `registries`) into the host's `host.json` with snake_case names, at the top level.
+- Rollback: reinstall `nestlet@0.3.0` together with a host that still reads `assets`.
+
 ## Breaking changes in 0.3.0
 
 - The workspace lease API is removed: `client.acquire`, `WorkspaceLease`, `WorkspaceOptions`, `WorkspaceState`, `WorkspaceFailure` and `WorkspaceStatus`. The host no longer serves `nestlet.host.v1.WorkspacesService`, so 0.3.0 needs a host of the same release and `nestlet@0.2.0` needs a host that still serves it. Use machines: see [Machines from system disks](#machines-from-system-disks). `Machine.start('base', { network: Network.nat(), forward: 8080 })` then `machine.spawn(argv)` replaces `acquire({ imageId, argv, guestTcpPort })` and `machine.destroy()` (or `await using`) replaces `lease.release()`; `machine.forward` is the forwarded loopback endpoint.
@@ -24,24 +31,13 @@ Install the resulting tarball into the consumer. It contains ESM JavaScript and 
 
 ## Publishing
 
-The package is published as `nestlet`. `@nestlet/client` (`alias-client/`) is a one-release alias that depends on `nestlet` at the same version and re-exports each entry point (`.`, `./machines`, `./grpc`), so old imports keep working. Publish `nestlet` first, because the alias depends on it:
+The package is published as `nestlet` by the `sdk-release` workflow, through npm trusted publishing, together with the Go SDK's tag: `bun run release:prepare sdk <version>` from `scripts/`, merge, then run the workflow from `main` (see `docs/development/README.md`, "Guest assets", SDK releases). Nobody publishes from a workstation.
 
-```sh
-npm run verify
-npm publish                         # nestlet 0.3.0, from this directory
-npm view nestlet@0.3.0 version
-(cd alias-client && npm publish --access public)   # @nestlet/client 0.3.0
-npm view @nestlet/client@0.3.0 dependencies
-```
-
-After the release, deprecate the alias (`npm deprecate @nestlet/client "renamed to nestlet"`). `test/unit/alias.test.mjs` packs both packages, installs them offline and checks that every entry point of the alias exports the same values as `nestlet`; keep `alias-client/package.json` exports in step with this package's.
+`@nestlet/client` was the one-release alias of the rename. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"); its sources were removed from this repository.
 
 ## Start a machine
 
-Install `nestlet-host` on `PATH` and configure its runtime profile at `$NESTLET_CONFIG`, or at
-`${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`. The profile uses the normal host
-configuration without `socket`; it must point to the required local assets and system store.
-Load the image into the local catalog first. Managed local startup is supported on Linux.
+Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup` installs them). Nothing else is required; an optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`) sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local startup is supported on Linux.
 
 ```ts
 import { Machine } from 'nestlet';
@@ -68,7 +64,7 @@ try {
 }
 ```
 
-For a private launcher, replace `socketPath` with `host: { executable, assets, backend, images }`, optionally with `leaseMs` (a positive integer; absent, it is not written, so the host's default of 3000 ms applies and its range is checked at start). Use a matching `nestlet-host` binary, absolute paths and a writable cache. The TypeScript `assets` keys are `kernel`, `initramfs`, `bootImage`, `blankDisk`, `cacheDir`, plus optional `mkfsExt4`. Set `backend` to `{ kind: 'qemu' }`, optionally with `qemu` and `qemuImg` executable overrides (Linux x64 with an accessible `/dev/kvm`), or to `{ kind: 'vz', helper }` with the absolute path of the signed `nestlet-vz-helper` (macOS arm64 only; see the [runtime guide](../../docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), where the backend is documented as run on one Mac only). A backend the host cannot run fails before any process starts, naming the missing requirement. `images` maps IDs to local OCI layout directories. Follow the [runtime fixture instructions](../../docs/runtime/README.md#host-grpc-wire-contract) for guest assets, tools and image requirements. Use a short `TMPDIR` for the Unix socket. No implicit downloads or provisioning.
+Without `socketPath`, `createNestletClient()` uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something answers there (a borrowed host), else starts a private `nestlet-host --managed` found on `PATH`. Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestlet-host` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet setup`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
 
 Closing a client destroys the machines it still owns and stops its private host only after confirmed shutdown; it never stops a borrowed host. If shutdown is unconfirmed, the error names the retained directory: do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
 
@@ -255,14 +251,14 @@ An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `s
 
 ### Pulling
 
-`pullImage(reference, { platform?, signal? })` fetches an OCI image from a registry into the catalog and resolves with the same `Image` handle `loadImage` returns. It works only against registries the host's policy lists: the launcher's `system.registries` (a host started another way configures the same `registries` section in its own config). `negotiate()` reports `imagePull` and the permitted `registries`.
+`pullImage(reference, { platform?, signal? })` fetches an OCI image from a registry into the catalog and resolves with the same `Image` handle `loadImage` returns. It works only against registries the host's policy permits: Docker Hub (anonymous) unless the launcher's `system.registries` (a host started another way configures the same `registries` section in its own config). `negotiate()` reports `imagePull` and the permitted `registries`.
 
 ```ts
 const system = {
   store: '/var/lib/nestlet/disks',
   firmware: { code: '/usr/share/OVMF/OVMF_CODE.fd', varsTemplate: '/usr/share/OVMF/OVMF_VARS.fd' },
   registries: [
-    { name: 'docker.io' }, // anonymous
+    { name: 'docker.io', endpoint: 'registry-1.docker.io', tokenHosts: ['auth.docker.io'] }, // the default, anonymous
     {
       name: 'registry.example.com',
       username: 'ci',
@@ -272,9 +268,9 @@ const system = {
     },
   ],
 };
-// createNestletClient({ host: { executable, assets, backend, images, system } })
+// the policy above is the `registries` field of the host's host.json (snake_case: token_hosts, password_file, ca_file)
 const image = await client.machines.pullImage('docker.io/library/debian:12');
-image.tags; // ['docker.io/library/debian:12']; a reference by digest gets no tag
+image.tags; // ['debian:12'], Docker's short form; a reference by digest gets no tag
 ```
 
 Registry rules: a reference's registry is its first path component when that contains `.` or `:` or is `localhost`, otherwise `docker.io`. A reference or platform the SDK can reject (empty, over 255 characters, control characters, a `platform` other than `linux/<arch>`), no `imagePull` (`kind: 'failed-precondition'`, no registries configured) and a registry outside `negotiate().registries` (`kind: 'registry-not-permitted'`) are refused before any request. `platform` must be this host's architecture, which is also the default. A pull can take minutes (the SDK waits up to 35 minutes) and takes `{ signal }` to cancel; it is not retried.
@@ -285,7 +281,7 @@ Credentials live only in the host policy: `username` and `passwordFile` are read
 
 ### Machines from an image
 
-`builder().image(imageOrReference)` boots a machine from the local catalog instead of a system disk; it takes an `Image` handle (its digest is sent, so the machine pins exactly that digest) or a tag or digest string the host resolves. It shares the defaults (1 CPU, 512 MiB) and validation of the system form.
+`builder().image(imageOrReference)` boots a machine from the local catalog instead of a system disk; it takes an `Image` handle (its digest is sent, so the machine pins exactly that digest) or a tag or digest string the host resolves; a tag or digest the catalog lacks is pulled first when the host permits a registry for it (Docker Hub by default), so `.image('alpine')` works on a fresh host. It shares the defaults (1 CPU, 512 MiB) and validation of the system form.
 
 ```ts
 const machine = await client.machines.builder('app').image('app:1').cpus(2).start();
@@ -384,7 +380,7 @@ Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: 
 
 A host with `negotiate().build` builds images from a Dockerfile inside a throwaway build VM that is separate from every machine: no host path is visible but the build context, a fresh boot per build, and no network unless you name one the host approved. Builds never pull: every `FROM` must already be in the local catalog (an `Image` handle, a tag or a digest; load or pull it first). Nothing is tagged unless the whole build succeeds. `client.machines.buildImage` is the low-level call used by the high-level statics.
 
-A host you start through this package enables builds with `system.build: { diskId, networks?, cacheBytes?, maxContextBytes?, outputBytes?, cpus?, memoryMib? }`. `diskId` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. The same build VM computes the layer of `machine.commit` (`negotiate().commit`); the build disk must come from the current `build-builder.sh` (it installs `nestlet-commit`) and the boot assets need an agent that knows `agent sync`.
+A host enables builds with the `build` section of its `host.json`: `{ disk_id, networks?, cache_bytes?, max_context_bytes?, output_bytes?, cpus?, memory_mib? }`. `disk_id` names a system disk generation sealed with `crates/nestlet-runtime/tests/fixtures/system-disk/build-builder.sh` (the usual system disk plus pinned BuildKit and runc binaries). Builds run one at a time and share one persistent cache that `pruneImages` frees. The same build VM computes the layer of `machine.commit` (`negotiate().commit`); the build disk must come from the current `build-builder.sh` (it installs `nestlet-commit`) and the boot assets need an agent that knows `agent sync`.
 
 ```ts
 import { Image } from 'nestlet/machines';
@@ -477,16 +473,16 @@ Effect manages asynchronous lifetimes internally. The public entry point only ex
 `api/conformance` holds language-neutral scenarios (JSON, validated by a schema) that name the OpenSpec scenario they verify; every SDK runs them with a runner of its own. This package's runner is in `test/conformance` and uses only the public API:
 
 - `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
-- `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with placeholder assets and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
+- `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
 - `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT]`) go after `--`.
 
 Both write `conformance-report.<host>.json` and print a summary: per scenario passed, failed or skipped, and the host kind. A scenario is skipped, never silently, when it is for the other host kind, when a fixture is missing, or when the host does not report a capability it needs (named). Run `npm run build` first. The format and what it cannot express: `api/conformance/README.md`.
 
 ## Real-host tests
 
-The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness and `files` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, ...); a test that leaves a QEMU process behind fails.
+The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness, `files` and `env` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, ...); a test that leaves a QEMU process behind fails.
 
-Every file needs `NESTLET_HOST_BIN` (the built `nestlet-host`), `NESTLET_KERNEL`, `NESTLET_INITRAMFS`, `NESTLET_BOOT_IMAGE`, `NESTLET_BLANK_DISK`, `NESTLET_CACHE_DIR`, `NESTLET_IMAGE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`; a run without them fails with one error naming every missing variable. Two more are needed only by some files:
+Every file needs `NESTLET_HOST_BIN` (the built `nestlet-host`), `XDG_DATA_HOME` (a directory laid out like an install: `nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`, `<version>` being the host crate's version), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`; a run without them fails with one error naming every missing variable. Two more are needed only by some files:
 
 - `NESTLET_BUILD_DISK_ID`: a disk generated by `build-builder.sh` in the system disk store, and the guest-oci assets. `build.test.mjs` and `commit.test.mjs` (the build VM; the boot assets need an agent that knows `agent sync`); they pull `busybox` from Docker Hub.
 - `NESTLET_OCI_ARCHIVE`: the OCI fixture archive. `image-start.test.mjs`, `pull.test.mjs` and the image case of `commands.test.mjs`. `pull.test.mjs` also pulls `alpine` from Docker Hub.

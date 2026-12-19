@@ -32,9 +32,11 @@ message CreateMachineRequest {
   // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
   // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
   repeated Mount mounts = 8;
-  // Boot a local image instead of a system disk or configured image. The
-  // machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
-  // machine cannot be sealed, snapshotted or forked. Image commands are never run.
+  // Boot a catalog image instead of a system disk. Exactly one of `disk_id` and `image` is
+  // required (INVALID_ARGUMENT otherwise). A reference that is not in the catalog is pulled first
+  // under the host's registry policy. The machine pins the image's digest until it is destroyed.
+  // No bridge network or mounts (`nat` is allowed), and the machine cannot be sealed,
+  // snapshotted or forked. Image commands are never run.
   optional ImageRef image = 9;
   // How long start waits for the guest to confirm its network when one was requested.
   // Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED
@@ -49,10 +51,10 @@ message CreateMachineRequest {
   // start fails with the VM's diagnostic, the machine is torn down and no endpoint is reported.
   // More forwards can be added later as further fields.
   uint32 guest_tcp_port = 12;
-  // Boot the image the host configuration names by this ID, imported as a private copy; the
-  // operator's layout is never modified. Exclusive with disk_id and image (INVALID_ARGUMENT);
-  // an unknown ID is NOT_FOUND. The machine is an image machine.
-  string configured_image_id = 13 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
+  // Field 13 was `configured_image_id`, removed with the host `images` map: the catalog is the
+  // only image source.
+  reserved 13;
+  reserved "configured_image_id";
   // Who keeps the machine alive; unspecified is STREAM, the owner stream and grace period.
   OwnershipMode ownership_mode = 14 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
 }
@@ -120,6 +122,9 @@ message Machine {
   OwnershipMode ownership_mode = 12 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
   // Milliseconds left on a lease; absent unless the mode is LEASE and the machine has run.
   optional uint32 lease_remaining_ms = 13 [(nestlet.field) = {internal: "read through the generated gRPC client"}];
+  // The image reference the machine was started from, as requested (a tag or a digest
+  // reference); empty for a system disk and for a machine derived from one.
+  string image_reference = 14 [(nestlet.field) = {internal: "used by the CLI inventory; the SDK reports the digest"}];
 }
 // Boots a stopped machine again.
 message RestartMachineRequest {

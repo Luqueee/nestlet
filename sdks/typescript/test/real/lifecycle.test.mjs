@@ -18,7 +18,7 @@ test(
   'a guest that powers off on its own leaves a machine that stops, restarts and keeps its disk',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const { machines } = client;
       const disk = await machines.openDisk(lab.systemDiskId);
@@ -45,7 +45,7 @@ test(
   'a guest that dies during a command fails that command and can be restarted',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const { machines } = client;
       const disk = await machines.openDisk(lab.systemDiskId);
@@ -65,7 +65,7 @@ test(
   'cancelling a restart leaves a machine that can still be stopped and restarted',
   { needs: ['lab', 'realClient', 'qemus'] },
   async ({ lab, realClient, qemus }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const { machines } = client;
       const disk = await machines.openDisk(lab.systemDiskId);
@@ -94,7 +94,7 @@ test(
   'closing the client during start leaves no VM behind',
   { needs: ['lab', 'realClient', 'qemus'] },
   async ({ lab, realClient, qemus }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     const { machines } = client;
     const disk = await machines.openDisk(lab.systemDiskId);
     const outcome = machines
@@ -106,7 +106,8 @@ test(
         (/** @type {unknown} */ error) => error,
       );
     await sleep(1500);
-    await client.close();
+    // The host stays up: it is the one that must destroy the VM it was starting.
+    await client.disconnect();
     assert.ok(await outcome, 'the start was cancelled');
     await until(() => qemus.count() === 0, 20000);
   },

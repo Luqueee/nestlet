@@ -16,7 +16,7 @@ test(
   'runs a terminal as a guest user and reaps a cancelled process before sealing',
   { needs: ['lab', 'realClient'] },
   async ({ lab, realClient }) => {
-    const client = realClient(1);
+    const client = await realClient(1);
     try {
       const disk = await client.machines.openDisk(lab.systemDiskId);
       await using machine = await client.machines

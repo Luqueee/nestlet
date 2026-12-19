@@ -5,7 +5,7 @@
 // tonic's `Status` is the error type of every handler here.
 #![allow(clippy::result_large_err)]
 use std::{
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     io,
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
@@ -727,6 +727,8 @@ struct Slot {
     disk_id: String,
     /// Digest of the image it booted; empty for a system disk.
     image_digest: String,
+    /// The reference the machine was started from; empty for a system disk.
+    image_reference: String,
     mac: String,
     /// Attached to user-mode NAT, which a memory snapshot cannot restore.
     nat: bool,
@@ -779,7 +781,7 @@ impl Slot {
     fn new(
         name: String,
         disk_id: String,
-        image_digest: String,
+        (image_digest, image_reference): (String, String),
         planned: Option<&Planned>,
         shape: MachineResources,
         frozen: bool,
@@ -793,6 +795,7 @@ impl Slot {
             name,
             disk_id,
             image_digest,
+            image_reference,
             mac: bridge
                 .map(crate::BridgeAttachment::mac_string)
                 .unwrap_or_default(),
@@ -898,6 +901,7 @@ impl Slot {
             name: self.name.clone(),
             disk_id: self.disk_id.clone(),
             image_digest: self.image_digest.clone(),
+            image_reference: self.image_reference.clone(),
             state: info.state as i32,
             mac: self.mac.clone(),
             cleanup_failure: if info.cleanup_failure.is_empty() {
@@ -1145,14 +1149,14 @@ struct Inner {
     scratch: PathBuf,
     scratch_owner: crate::system_disks::HostScratch,
     registries: Registries,
-    /// The OCI layouts the host configuration names by ID; never modified.
-    configured: BTreeMap<String, PathBuf>,
     /// Present when the host can build images.
     build: Option<BuildSettings>,
     /// Builds share one cache and each takes the whole build VM, so they take turns.
     build_turn: Mutex<()>,
     /// Pulls in progress; a few at once bound bandwidth and staging disk.
     pulls: AtomicUsize,
+    /// One lock per reference being pulled for a machine start.
+    pull_turns: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     bridges: Vec<String>,
     /// What `network { dhcp }` and an empty bridge name resolve to; one of `bridges`.
     default_bridge: Option<String>,
@@ -1169,6 +1173,58 @@ struct Inner {
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
+    /// Whether the host is shutting down, and how many operations that boot a VM are running.
+    gate: Mutex<Gate>,
+}
+
+#[derive(Default)]
+struct Gate {
+    closing: bool,
+    boots: usize,
+}
+
+/// An operation that boots a VM, counted until it ends so that a shutdown waits for it.
+struct Boot(Arc<Inner>);
+
+impl Drop for Boot {
+    fn drop(&mut self) {
+        self.0.gate.lock().unwrap().boots -= 1;
+    }
+}
+
+/// How long a shutdown lets an operation that holds a machine run before it ends the host's
+/// processes under it.
+const BUSY_GRACE: Duration = Duration::from_secs(2);
+
+/// SIGKILL every process this one spawned (the machines' QEMU, helpers), and return how many.
+fn kill_children() -> usize {
+    let me = std::process::id();
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return 0;
+    };
+    let mut killed = 0;
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| n.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        // The fields after the command name, which may itself contain spaces and parentheses.
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        let parent = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
+            .and_then(|ppid| ppid.parse::<u32>().ok());
+        // SAFETY: a plain signal to a child of this process; a reaped pid only yields ESRCH.
+        if parent == Some(me) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+            killed += 1;
+        }
+    }
+    killed
 }
 
 impl Drop for Inner {
@@ -1359,14 +1415,6 @@ impl Service {
         self
     }
 
-    /// Let `CreateMachine` boot the layouts the host configuration names by ID.
-    pub(super) fn with_configured_images(mut self, images: BTreeMap<String, PathBuf>) -> Self {
-        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
-            inner.configured = images;
-        }
-        self
-    }
-
     /// Serve `BuildImage` with `settings`.
     pub(super) fn with_build(mut self, settings: BuildSettings) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1380,6 +1428,17 @@ impl Service {
         if let Some(inner) = &self.inner {
             inner.expire();
         }
+    }
+
+    /// Refuse new boots and destroy every machine, those in the middle of a start included, by
+    /// the paths a destroy and an expiry take. Returns once every machine is destroyed and no
+    /// boot is running. Once `abort` is set the host's child processes are killed instead of
+    /// waited for, and the result is an error however the machines end up. A machine whose
+    /// cleanup keeps failing is retried until `abort`.
+    pub(super) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+        self.inner
+            .as_ref()
+            .map_or(Ok(()), |inner| inner.shutdown(abort))
     }
 
     pub(super) fn unconfigured() -> Self {
@@ -1420,10 +1479,10 @@ impl Service {
                 scratch,
                 scratch_owner: owner,
                 registries: Registries::new(&[])?,
-                configured: BTreeMap::new(),
                 build: None,
                 build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
+                pull_turns: Mutex::default(),
                 bridges,
                 default_bridge: None,
                 nat: false,
@@ -1434,6 +1493,7 @@ impl Service {
                 max_machines,
                 grace,
                 registry: Mutex::default(),
+                gate: Mutex::default(),
             })),
         })
     }
@@ -1591,6 +1651,126 @@ impl Inner {
             return Err(reason::not_found("unknown image"));
         }
         Ok(image.reference)
+    }
+
+    /// Pull `reference` into the catalog under the registry policy and the pull limits. A tag
+    /// reference is stored under its canonical tag, a digest reference untagged.
+    async fn fetch(
+        self: &Arc<Self>,
+        reference: &Reference,
+        platform: Option<&str>,
+    ) -> Result<ImageInfo, Status> {
+        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
+        struct Staging(PathBuf);
+        impl Drop for Staging {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+        /// One of the few pulls allowed at once.
+        struct PullSlot(Arc<Inner>);
+        impl Drop for PullSlot {
+            fn drop(&mut self) {
+                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        const MAX_PULLS: usize = 2;
+        if self.registries.names().is_empty() {
+            return Err(reason::failed_precondition(
+                "this host has no registries configured",
+            ));
+        }
+        if self.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
+            self.pulls.fetch_sub(1, Ordering::SeqCst);
+            return Err(reason::resource_exhausted("too many pulls in progress"));
+        }
+        let _slot = PullSlot(self.clone());
+        let staging = Staging(self.images.staging_layout().map_err(status_of)?);
+        let limits = PullLimits {
+            max_bytes: self.images.limits().max_archive_bytes,
+        };
+        let name = format!(
+            "{}/{}:{}",
+            reference.registry,
+            reference.repository,
+            reference.target_text()
+        );
+        eprintln!("nestlet-host: pulling {name}");
+        let pulled = pull_layout(&self.registries, reference, platform, &staging.0, limits)
+            .await
+            .map_err(|error| pull_status(error, &reference.registry));
+        if let Err(status) = &pulled {
+            eprintln!("nestlet-host: pull of {name} failed: {}", status.message());
+        }
+        pulled?;
+        let (inner, path, tag) = (self.clone(), staging.0.clone(), reference.tag_name());
+        let info = blocking(move || {
+            inner
+                .images
+                .import_layout(&path, tag.as_deref())
+                .map_err(status_of)
+        })
+        .await?
+        .into_inner();
+        eprintln!("nestlet-host: pulled {name} as {}", info.digest);
+        Ok(info)
+    }
+
+    /// Make sure the catalog holds a reference a machine is about to start from, pulling it when
+    /// it is missing and the host permits. Concurrent starts of one reference share one pull: they
+    /// take turns on its lock and the later ones find the image the first pulled.
+    async fn ensure_image(self: &Arc<Self>, text: &str) -> Result<(), Status> {
+        // An image ID names catalog content only; with pulling off the catalog is all there is.
+        if text.starts_with("sha256:") || self.registries.names().is_empty() {
+            return Ok(());
+        }
+        let reference = Reference::parse(text).map_err(status_of)?;
+        let present = || {
+            let (inner, text) = (self.clone(), text.to_owned());
+            blocking(move || inner.images.contains(&text).map_err(status_of))
+        };
+        if present().await?.into_inner() {
+            return Ok(());
+        }
+        let key = reference.tag_name().unwrap_or_else(|| {
+            format!(
+                "{}/{}@{}",
+                reference.registry,
+                reference.repository,
+                reference.target_text()
+            )
+        });
+        // The entry goes when the last holder leaves, so the map holds only references in flight.
+        struct Turn {
+            inner: Arc<Inner>,
+            key: String,
+            lock: Arc<tokio::sync::Mutex<()>>,
+        }
+        impl Drop for Turn {
+            fn drop(&mut self) {
+                let mut turns = self.inner.pull_turns.lock().unwrap();
+                if Arc::strong_count(&self.lock) == 2 {
+                    turns.remove(&self.key);
+                }
+            }
+        }
+        let lock = self
+            .pull_turns
+            .lock()
+            .unwrap()
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let turn = Turn {
+            inner: self.clone(),
+            key,
+            lock,
+        };
+        let _held = turn.lock.clone().lock_owned().await;
+        if present().await?.into_inner() {
+            return Ok(());
+        }
+        self.fetch(&reference, None).await.map(|_| ())
     }
 
     fn image_message(&self, info: &ImageInfo) -> wire::Image {
@@ -1993,27 +2173,24 @@ impl Inner {
         Ok(Some(port))
     }
 
-    fn start(&self, request: wire::CreateMachineRequest) -> Result<wire::Machine, Status> {
+    fn start(
+        self: &Arc<Self>,
+        request: wire::CreateMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
             return Err(reason::invalid_argument("invalid machine name"));
         }
-        let configured = !request.configured_image_id.is_empty();
-        let sources = usize::from(!request.disk_id.is_empty())
-            + usize::from(request.image.is_some())
-            + usize::from(configured);
-        if sources != 1 {
-            return Err(reason::invalid_argument(if configured {
-                "exactly one of disk_id, image and configured_image_id is required"
-            } else {
-                "exactly one of disk_id and image is required"
-            }));
+        if request.disk_id.is_empty() == request.image.is_none() {
+            return Err(reason::invalid_argument(
+                "exactly one of disk_id and image (a catalog reference) is required",
+            ));
         }
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
-        let imaged = request.image.is_some() || configured;
+        let imaged = request.image.is_some();
         if imaged && (request.network.is_some() || !request.mounts.is_empty()) {
             return Err(reason::status(
                 Code::FailedPrecondition,
@@ -2026,11 +2203,6 @@ impl Inner {
         let image = match &request.image {
             Some(image) => Some(self.image_reference(Some(image.clone()))?),
             None => None,
-        };
-        let layout = if configured {
-            Some(self.configured_layout(&request.configured_image_id)?)
-        } else {
-            None
         };
         // Absent selects the documented default; an explicit zero reaches validate and is rejected.
         let resources = MachineResources {
@@ -2082,24 +2254,25 @@ impl Inner {
             return replayed(&original);
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
-        let pin = match (image, layout) {
-            (Some(reference), _) => Some(self.images.pin(&reference).map_err(status_of)?),
-            // A private bounded copy enters the catalog; the operator's layout is never given to it.
-            (None, Some(layout)) => {
-                let info = self
-                    .images
-                    .import_configured(&layout)
-                    .map_err(workload::import_status)?;
-                Some(self.images.pin(&info.digest).map_err(status_of)?)
+        let image_reference = image.clone().unwrap_or_default();
+        let pin = match image {
+            Some(reference) => {
+                // A missing image is pulled here, after every check the request can fail and a
+                // replay can return; this thread is a blocking one, so it may wait on the pull.
+                tokio::runtime::Handle::current().block_on(self.ensure_image(&reference))?;
+                Some(self.images.pin(&reference).map_err(status_of)?)
             }
-            (None, None) => None,
+            None => None,
         };
         let slot = Slot::new(
             request.name.clone(),
             request.disk_id.clone(),
-            pin.as_ref()
-                .map(|pin| pin.digest().to_owned())
-                .unwrap_or_default(),
+            (
+                pin.as_ref()
+                    .map(|pin| pin.digest().to_owned())
+                    .unwrap_or_default(),
+                image_reference,
+            ),
             Some(&planned),
             resources,
             false,
@@ -2280,7 +2453,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             source.disk_id.clone(),
-            String::new(),
+            Default::default(),
             Some(&planned),
             shape,
             true,
@@ -2657,7 +2830,7 @@ impl Inner {
         let slot = Slot::new(
             request.name.clone(),
             saved.base_disk.clone(),
-            String::new(),
+            Default::default(),
             None,
             saved.shape,
             true,
@@ -2963,6 +3136,81 @@ impl Inner {
         }
     }
 
+    /// Take part in a boot, unless the host is shutting down.
+    fn enter(self: &Arc<Self>) -> Result<Boot, Status> {
+        let mut gate = self.gate.lock().unwrap();
+        if gate.closing {
+            return Err(reason::unavailable("the host is shutting down"));
+        }
+        gate.boots += 1;
+        Ok(Boot(self.clone()))
+    }
+
+    fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+        self.gate.lock().unwrap().closing = true;
+        let mut busy_since: Option<Instant> = None;
+        let mut forced = false;
+        loop {
+            let aborted = abort.load(Ordering::SeqCst);
+            let slots: Vec<_> = self
+                .registry
+                .lock()
+                .unwrap()
+                .machines
+                .values()
+                .cloned()
+                .collect();
+            let (mut pending, mut busy) = (0, 0);
+            for slot in slots {
+                match slot.resources.try_lock() {
+                    Ok(mut owned) => {
+                        if matches!(
+                            slot.state(),
+                            MachineState::Unspecified | MachineState::Destroyed
+                        ) {
+                            continue;
+                        }
+                        self.destroy_locked(&slot, &mut owned);
+                        if slot.state() != MachineState::Destroyed {
+                            eprintln!(
+                                "nestlet-host: machine {} is not destroyed ({:?}), retrying",
+                                slot.id,
+                                slot.state()
+                            );
+                            pending += 1;
+                        }
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => busy += 1,
+                    Err(std::sync::TryLockError::Poisoned(_)) => pending += 1,
+                }
+            }
+            let boots = self.gate.lock().unwrap().boots;
+            if pending + busy == 0 && boots == 0 {
+                return if forced {
+                    Err("processes were killed after the bound or a second signal".into())
+                } else {
+                    Ok(())
+                };
+            }
+            // Machines that could be locked are done by now. A boot is cut short at once; what
+            // else holds a machine (a command) gets a moment. Either is ended by ending its VM,
+            // which its own failure path then cleans up.
+            let stuck = boots > 0
+                || busy > 0 && busy_since.get_or_insert_with(Instant::now).elapsed() >= BUSY_GRACE;
+            if busy == 0 {
+                busy_since = None;
+            }
+            if stuck || aborted {
+                let killed = kill_children();
+                if killed > 0 {
+                    eprintln!("nestlet-host: killed {killed} process(es) of busy machines");
+                }
+                forced |= aborted;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
         let slot = self.slot(id)?;
         // Seen before the machine's lock is waited for, so a renewal cannot outlast a release.
@@ -3243,57 +3491,13 @@ impl MachinesService for Service {
         &self,
         request: Request<wire::PullImageRequest>,
     ) -> Result<Response<wire::Image>, Status> {
-        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
-        struct Staging(PathBuf);
-        impl Drop for Staging {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        /// One of the few pulls allowed at once.
-        struct PullSlot(Arc<Inner>);
-        impl Drop for PullSlot {
-            fn drop(&mut self) {
-                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        const MAX_PULLS: usize = 2;
         let inner = self.inner()?;
         let request = request.into_inner();
         // Everything that can be refused is refused before any network access.
         let reference = Reference::parse(&request.reference).map_err(status_of)?;
-        let tag = reference
-            .tag_name()
-            .map(|tag| crate::images::normalize_tag(&tag))
-            .transpose()
-            .map_err(status_of)?;
-        if inner.registries.names().is_empty() {
-            return Err(reason::failed_precondition(
-                "this host has no registries configured",
-            ));
-        }
-        if inner.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
-            inner.pulls.fetch_sub(1, Ordering::SeqCst);
-            return Err(reason::resource_exhausted("too many pulls in progress"));
-        }
-        let _slot = PullSlot(inner.clone());
-        let staging = Staging(inner.images.staging_layout().map_err(status_of)?);
         let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
-        let limits = PullLimits {
-            max_bytes: inner.images.limits().max_archive_bytes,
-        };
-        pull_layout(&inner.registries, &reference, platform, &staging.0, limits)
-            .await
-            .map_err(|error| pull_status(error, &reference.registry))?;
-        let path = staging.0.clone();
-        blocking(move || {
-            let info = inner
-                .images
-                .import_layout(&path, tag.as_deref())
-                .map_err(status_of)?;
-            Ok(inner.image_message(&info))
-        })
-        .await
+        let info = inner.fetch(&reference, platform).await?;
+        Ok(Response::new(inner.image_message(&info)))
     }
 
     async fn tag_image(
@@ -3411,7 +3615,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.start(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.start(request)
+        })
+        .await
     }
 
     async fn fork_machine(
@@ -3420,7 +3629,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.fork(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.fork(request)
+        })
+        .await
     }
 
     async fn get_machine(
@@ -3469,6 +3683,7 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::BuildImageResponse>, Status> {
         use wire::build_image_request::Part;
         let inner = self.inner()?;
+        let _boot = inner.enter()?;
         let settings = inner.build_settings()?.clone();
         let mut stream = request.into_inner();
         let header = match stream
@@ -3652,7 +3867,12 @@ impl MachinesService for Service {
         request: Request<wire::RestartMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        blocking(move || inner.restart(request.into_inner())).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restart(request.into_inner())
+        })
+        .await
     }
 
     type RunMachineProcessStream =
@@ -3789,7 +4009,12 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
         let inner = self.inner()?;
         let request = request.into_inner();
-        blocking(move || inner.restore(request)).await
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restore(request)
+        })
+        .await
     }
 }
 

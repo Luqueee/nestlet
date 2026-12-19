@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The Rust crates and experimental [TypeScript](sdks/typescript/README.md) and [Go](sdks/go/README.md) SDKs are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet` (0.4.0); the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v0.4.0`; the guest assets `nestlet setup` downloads are in the [v0.1.0 release](https://github.com/Luqueee/nestlet/releases/tag/v0.1.0); the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -39,23 +39,31 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Build the native CLI and host with `cargo build --locked -p nestlet-runtime --bins`. Use the [local host configuration](docs/runtime/README.md#host-grpc-wire-contract) with a matching foreground-capable guest agent. Add `"default_image": "alpine"` (an image ID in your local catalog) and `"default_shell": ["/bin/sh"]` for bare `run`. Neither command downloads an image.
-
-In one terminal, start the shared host with `nestlet-host /absolute/path/to/host.json`. In another, with both binaries on `PATH`:
+Install the static Linux x86-64 `nestlet` and `nestlet-host` from the latest release (into `~/.local/bin`, or `NESTLET_INSTALL_DIR`; `NESTLET_VERSION=0.2.0` picks a release; the download is checked against the release's SHA-256), then:
 
 ```sh
-export NESTLET_CONFIG=/absolute/path/to/host.json
-nestlet run                  # enter a new microVM with the configured shell
-nestlet run --network        # enable outbound networking and DNS for this run
+curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
+nestlet setup                # once: checks /dev/kvm, OVMF and QEMU, installs the guest assets and the systemd user units
 nestlet run -it alpine /bin/sh
-nestlet run alpine           # run the local image's OCI ENTRYPOINT + CMD
-nestlet ps                   # active microVMs on this host
-nestlet list                 # same inventory
 ```
 
-If `NESTLET_CONFIG` is unset, the CLI reads `nestlet/host.json` in `$XDG_CONFIG_HOME` or `$HOME/.config`. Commands connect to the configured host; they never start one implicitly. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only.
+To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`.
 
-For a local Debian image with Bash installed, set `"default_image": "debian"` and `"default_shell": ["/bin/bash", "-i"]` in the host configuration to use interactive Bash for bare `nestlet run`. Explicit commands and other image defaults are unchanged. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+`nestlet setup` needs no root. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestlet.socket` and `nestlet.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`; nobody starts a second terminal. It reports what is still missing (`/dev/kvm` access, OVMF, QEMU, `loginctl enable-linger` so the service survives logout; `nestlet setup --linger` runs it for you) and exits nonzero until nothing is. `nestlet setup --assets DIR` installs the four files from a local directory (offline, lab or development; verified against the digests when the build has published ones, otherwise accepted and reported as unverified) and `--no-units` skips systemd (then run `nestlet-host` in a terminal). Until a release publishes its assets, `nestlet setup` without `--assets` stops with `no published guest assets for version X; use --assets DIR`.
+
+The host needs no configuration file and keeps its state under `$XDG_STATE_HOME/nestlet/`. An optional `host.json` sets limits and the like for the operator of a shared host (see the [host configuration](docs/runtime/README.md#host-grpc-wire-contract)). `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it (Docker Hub, anonymously, by default; see the registry policy there).
+
+```sh
+nestlet run                  # enter a new microVM: alpine with /bin/sh
+nestlet run --network        # enable outbound networking and DNS for this run
+nestlet run -it debian /bin/bash
+nestlet run alpine           # pull alpine if missing, run its OCI ENTRYPOINT + CMD
+nestlet ps                   # active microVMs on this host
+nestlet list                 # same inventory
+nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
+```
+
+The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
 Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables QEMU user-mode networking and DNS but no port forwarding. A networked VM may reach host or LAN services. Use trusted workloads; this is not an egress firewall.
 
@@ -96,7 +104,7 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 | Run machines from system disks with the Go or TypeScript SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback |
 | Handle output, timeouts and termination | [Processes and logs](docs/runtime/README.md#boot-guest-processes-and-logs) |
 
-Nestlet does not pull images from registries, evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.
+Nestlet does not evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.
 
 ## Contributing
 
@@ -106,7 +114,7 @@ Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/c
 
 ```sh
 npm --prefix sdks/typescript ci --ignore-scripts
-bash scripts/test-verify.sh && bash scripts/verify.sh local
+cd scripts && bun test && bun run check
 ```
 
 These checks do not run the opt-in QEMU tests or replace human review. The manual [real-VM verification](docs/development/README.md#real-vm-verification) runs them on a dedicated runner; none is currently registered.

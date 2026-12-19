@@ -4,12 +4,12 @@
 
 ## Checks
 
-One command runs them all: `bash scripts/check-api.sh`.
+One command runs them all: `cd scripts && bun run check:api`.
 
 | Check | Config | Rule |
 |---|---|---|
-| Reasons | `scripts/check-api-reasons.sh` | every disabled rule or exception in `buf.yaml`, `api-linter.yaml` and in-proto `api-linter:` directives has a written reason |
-| `buf format` | none | a file under `api/` is in `buf format` style; the files listed in `scripts/check-api.sh` are exempt, with the reason |
+| Reasons | `scripts/api/reasons.ts` | every disabled rule or exception in `buf.yaml`, `api-linter.yaml` and in-proto `api-linter:` directives has a written reason |
+| `buf format` | none | a file under `api/` is in `buf format` style; the files listed in `scripts/api/check.ts` are exempt, with the reason |
 | `buf lint` | `buf.yaml` | STANDARD, minus the written exceptions |
 | `api-linter` | `api-linter.yaml` | AIP design rules; zero findings, every exception written down |
 | `buf breaking` | `buf.yaml` | `WIRE_JSON` and no deleted or renamed service or method, against the base branch |
@@ -20,10 +20,10 @@ Tools are pinned: `buf` 1.76.0 and `api-linter` 2.4.1. Install them with Go 1.25
 GOBIN=$HOME/nestlet-tools/bin bash -c 'go install github.com/bufbuild/buf/cmd/buf@v1.76.0 &&
   go install github.com/googleapis/api-linter/v2/cmd/api-linter@v2.4.1'
 export PATH=$HOME/nestlet-tools/bin:$PATH
-bash scripts/check-api.sh
+cd scripts && bun run check:api
 ```
 
-CI installs the same versions with `scripts/ci-tools.sh buf api-linter`. Single checks: `buf format -d --exit-code`, `buf lint`, and `api-linter` from `api/`:
+CI installs the same versions with `cd scripts && bun run setup:ci buf api-linter`. Single checks: `buf format -d --exit-code`, `buf lint`, and `api-linter` from `api/`:
 
 ```sh
 cd api && api-linter --config ../api-linter.yaml --set-exit-status -I . nestlet/*.proto nestlet/*/v1/*.proto
