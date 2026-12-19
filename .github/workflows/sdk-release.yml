@@ -124,15 +124,24 @@ jobs:
           done
       - name: Both registries serve the release
         if: ${{ !inputs.dry-run }}
-        # Outside the checkout, so `go list` resolves through the proxy and not a local module.
+        # Outside the checkout, so `go list` resolves through a proxy or the tag and not a local module.
         working-directory: ${{ runner.temp }}
         run: |
+          mod="github.com/$GH_REPO/sdks/go@v$VERSION"
+          # What this run owns: npm, and the tag it just pushed (GOPROXY=direct reads it from git).
           for _ in $(seq 1 30); do
             npm view "nestlet@$VERSION" version >/dev/null 2>&1 \
-              && GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod \
-                go list -m "github.com/$GH_REPO/sdks/go@v$VERSION" >/dev/null 2>&1 \
-              && { echo "nestlet@$VERSION on npm, sdks/go v$VERSION on the Go proxy"; exit 0; }
+              && GOPROXY=direct GOFLAGS=-mod=mod go list -m "$mod" >/dev/null 2>&1 \
+              && break
             sleep 20
           done
-          echo "nestlet@$VERSION or sdks/go v$VERSION is not served after 10 minutes" >&2
-          exit 1
+          npm view "nestlet@$VERSION" version >/dev/null || { echo "nestlet@$VERSION is not served by npm" >&2; exit 1; }
+          GOPROXY=direct GOFLAGS=-mod=mod go list -m "$mod" >/dev/null || { echo "$mod does not resolve from its tag" >&2; exit 1; }
+          # The public proxy caches a miss for up to an hour; that is not this run's failure. A fresh module
+          # cache per try, or the direct check above would answer instead of the proxy.
+          for _ in $(seq 1 30); do
+            GOMODCACHE="$(mktemp -d)" GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$mod" >/dev/null 2>&1 \
+              && { echo "nestlet@$VERSION on npm, $mod on the Go proxy"; exit 0; }
+            sleep 20
+          done
+          echo "::warning::proxy.golang.org does not serve $mod yet; check later with: GOPROXY=https://proxy.golang.org go list -m $mod"
