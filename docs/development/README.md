@@ -31,6 +31,8 @@ JSON output is a versioned object with `format_version: 1`, `outcome` (`success`
 
 These commands exercise the local host and default feature selection only; they do not establish a supported platform matrix, portability, isolation or runtime behavior. The initial local environment is Linux. `--all-targets` refers to Cargo target types, not all platform triples. Missing tools, metadata, or locked dependencies are failures, not passes.
 
+The policy file is per Cargo package. Module boundaries are tests: the CLI is a client of the machines API, so `cargo test -p nestlet-runtime --lib cli::boundary` fails when `cli.rs`, `cli/{args,client,foreground,terminal}.rs` use a `crate::` path other than `host_grpc::machines::wire` and `install`. Only `nestlet setup` (`cli/setup.rs`, `cli/assets.rs`) may use host internals. Anything else the CLI needs from the host is a field of the API.
+
 ## Dependency policy
 
 `cargo-deny` 0.22.3 is the selected pinned tool for the initial dependency bans check; `deny.toml` denies wildcard dependencies and warns about multiple versions. It does not impose a complete dependency policy. Install the exact release into a new isolated directory, not globally (requires network and build prerequisites):

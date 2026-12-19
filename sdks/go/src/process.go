@@ -23,6 +23,10 @@ type TerminalSize struct{ Rows, Cols uint32 }
 
 // ProcessOptions are the optional parts of Machine.Spawn.
 type ProcessOptions struct {
+	// ImageDefault runs the image's Entrypoint followed by its Cmd, as StartMachineWorkloadRequest
+	// does; pass no argv to Spawn with it. The host refuses it together with an argv, for a
+	// system-disk machine, and for an image without a valid nonempty command.
+	ImageDefault bool
 	// Env is added to the machine's base environment: the image config's Env for an image machine,
 	// only a default PATH for a system-disk machine. A name given here replaces the base value.
 	// Nothing is inherited from the agent or from the caller.
@@ -160,7 +164,7 @@ func checkTerminal(size *TerminalSize) error {
 }
 
 func processStart(id string, argv []string, o *ProcessOptions) *wire.RunMachineProcessRequest {
-	start := &wire.ProcessStart{MachineId: id, Argv: argv, Cwd: o.Cwd, User: o.User, Stdin: o.Stdin}
+	start := &wire.ProcessStart{MachineId: id, Argv: argv, ImageDefault: o.ImageDefault, Cwd: o.Cwd, User: o.User, Stdin: o.Stdin}
 	for key, value := range o.Env {
 		start.Env = append(start.Env, &wire.ProcessEnv{Key: key, Value: value})
 	}

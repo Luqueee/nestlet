@@ -322,6 +322,33 @@ pub(super) fn validate(start: &wire::ProcessStart) -> Result<(), Status> {
     Ok(())
 }
 
+/// The image's `Entrypoint` and `Cmd` as the argv of `probe`, a start that is otherwise shaped;
+/// shared by a process start and the primary workload's.
+pub(super) async fn image_default_argv(
+    inner: &Arc<Inner>,
+    digest: &str,
+    probe: &wire::ProcessStart,
+) -> Result<Vec<String>, Status> {
+    let (catalog, digest) = (inner.clone(), digest.to_owned());
+    let detail = tokio::task::spawn_blocking(move || catalog.images.inspect(&digest))
+        .await
+        .map_err(|_| reason::internal("image default task failed"))?
+        .map_err(status_of)?;
+    let argv = serde_json::from_str(&detail.config_json)
+        .ok()
+        .and_then(|config| crate::host::default_argv(&config))
+        .ok_or_else(|| {
+            reason::failed_precondition("the image has no valid nonempty default command")
+        })?;
+    let resolved = wire::ProcessStart {
+        argv: argv.clone(),
+        ..probe.clone()
+    };
+    validate(&resolved)
+        .map_err(|_| reason::failed_precondition("the image's default command is not valid"))?;
+    Ok(argv)
+}
+
 fn valid_size(size: &wire::TerminalSize) -> bool {
     (1..=65535).contains(&size.rows) && (1..=65535).contains(&size.cols)
 }
@@ -552,13 +579,34 @@ where
             )
         })?;
     let Some(Ok(wire::RunMachineProcessRequest {
-        message: Some(Message::Start(start)),
+        message: Some(Message::Start(mut start)),
     })) = first
     else {
         return Err(invalid("the first message must start the process"));
     };
-    validate(&start)?;
+    if start.image_default == !start.argv.is_empty() {
+        return Err(invalid("exactly one of image_default and argv is required"));
+    }
+    if start.image_default {
+        validate(&wire::ProcessStart {
+            argv: vec!["/".to_owned()],
+            ..start.clone()
+        })?;
+    } else {
+        validate(&start)?;
+    }
     let slot = inner.slot(&start.machine_id)?;
+    if start.image_default {
+        if slot.image_digest.is_empty() {
+            return Err(reason::status(
+                Code::FailedPrecondition,
+                ErrorReason::UnsupportedForImageMachines,
+                "unsupported for system disk machines: the image's default command needs an image machine",
+                &[("action", "ran the image's default command")],
+            ));
+        }
+        start.argv = image_default_argv(&inner, &slot.image_digest, &start).await?;
+    }
     let (host, mut live) = begin(&slot).await?;
     let (stdin, terminal) = (start.stdin, start.terminal.is_some());
     let (tx, rx) = mpsc::channel(QUEUE);

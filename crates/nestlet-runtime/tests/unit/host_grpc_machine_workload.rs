@@ -597,6 +597,100 @@ async fn an_image_without_a_valid_default_command_is_refused_and_leaves_nothing_
     assert!(f.probe.guest_processes.lock().unwrap().is_empty());
 }
 
+/// The result of a process start by `start`, whose guest answers it at once.
+async fn run_process(f: &Fixture, start: wire::ProcessStart) -> Result<(), Status> {
+    let (feed, receiver) = tokio::sync::mpsc::channel(1);
+    feed.send(Ok(wire::RunMachineProcessRequest {
+        message: Some(wire::run_machine_process_request::Message::Start(start)),
+    }))
+    .await
+    .unwrap();
+    let call = tokio::spawn(process::run(
+        f.service.inner().unwrap(),
+        tokio_stream::wrappers::ReceiverStream::new(receiver),
+    ));
+    let guest = loop {
+        if call.is_finished() {
+            return call.await.unwrap().map(|_| ());
+        }
+        if let Some(process) = f.probe.guest_processes.lock().unwrap().pop() {
+            break process;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    };
+    guest
+        .events
+        .send(Ok(guest::ProcessEvent {
+            event: Some(guest::process_event::Event::Started(guest::Started {
+                id: 1,
+            })),
+        }))
+        .await
+        .unwrap();
+    call.await.unwrap().map(|_| ())?;
+    f.probe.guest_processes.lock().unwrap().push(guest);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_process_started_with_the_image_default_runs_it_and_refuses_what_cannot() {
+    let f = fixture(&[], 2);
+    let (machine, digest) = image_machine(&f).await;
+    let id = machine.machine_id;
+    let default = wire::ProcessStart {
+        machine_id: id.clone(),
+        image_default: true,
+        ..Default::default()
+    };
+    // Both an argv and the image default, and neither, are refused before the machine is looked at.
+    for start in [
+        wire::ProcessStart {
+            argv: vec!["/bin/x".into()],
+            ..default.clone()
+        },
+        wire::ProcessStart {
+            image_default: false,
+            ..default.clone()
+        },
+    ] {
+        assert_eq!(
+            run_process(&f, start).await.unwrap_err().code(),
+            Code::InvalidArgument
+        );
+    }
+    set_image_config(&f, &digest, serde_json::json!({"config": {}}));
+    assert_eq!(
+        run_process(&f, default.clone()).await.unwrap_err().code(),
+        Code::FailedPrecondition
+    );
+    set_image_config(
+        &f,
+        &digest,
+        serde_json::json!({"config": {"Entrypoint": ["/bin/app", "--x"], "Cmd": ["serve"]}}),
+    );
+    run_process(&f, default).await.unwrap();
+    let mut guest = f.probe.guest_processes.lock().unwrap().pop().unwrap();
+    let guest::run_input::Input::Start(run) = guest.input.recv().await.unwrap().input.unwrap()
+    else {
+        panic!("the guest is asked to start");
+    };
+    assert_eq!(run.process.unwrap().argv, ["/bin/app", "--x", "serve"]);
+
+    // A system disk has no image.
+    let disk = f.start("sys", "").await.unwrap().machine_id;
+    let error = run_process(
+        &f,
+        wire::ProcessStart {
+            machine_id: disk,
+            image_default: true,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+}
+
 #[tokio::test]
 async fn request_id_must_be_a_uuid_version_4() {
     let f = fixture(&[], 2);

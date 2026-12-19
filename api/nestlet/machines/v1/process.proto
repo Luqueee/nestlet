@@ -24,6 +24,7 @@ message ProcessStart {
   // ID of the machine to run the process in. It must be running.
   string machine_id = 1 [(nestlet.field) = {internal: "hand-written streaming operation"}];
   // Literal arguments, no shell; not empty, at most 1024 of at most 16384 bytes, none with a NUL.
+  // Empty only with `image_default`, which is exclusive with it.
   repeated string argv = 2 [(nestlet.field) = {internal: "hand-written streaming operation"}];
   // Environment added to the base of the machine: an image machine's image config `Env`, a
   // system-disk machine's `PATH` default. A name given here replaces the base value. Nothing is
@@ -43,6 +44,11 @@ message ProcessStart {
   bool stdin = 6 [(nestlet.field) = {internal: "hand-written streaming operation"}];
   // Runs the process on a pseudo-terminal of this size. Its output, and its stderr, come as stdout.
   TerminalSize terminal = 7 [(nestlet.field) = {internal: "hand-written streaming operation"}];
+  // Run the image's `Entrypoint` followed by its `Cmd`, as `StartMachineWorkloadRequest.image_default`
+  // does. Exactly one of this and `argv` (INVALID_ARGUMENT otherwise); the machine must be an image
+  // machine (FAILED_PRECONDITION, `UNSUPPORTED_FOR_IMAGE_MACHINES`, for a system disk) and the image
+  // must have a valid nonempty command (FAILED_PRECONDITION).
+  bool image_default = 8 [(nestlet.field) = {internal: "hand-written streaming operation"}];
 }
 
 // One message of the client of RunMachineProcess: `start` first, then any of the others.
