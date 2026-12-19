@@ -358,8 +358,16 @@ impl Config {
             code,
             vars_template,
         };
-        if !firmware.code.is_file() || !firmware.vars_template.is_file() {
-            return Err(invalid("firmware files must exist"));
+        for (field, path) in [
+            ("code", &firmware.code),
+            ("vars_template", &firmware.vars_template),
+        ] {
+            if !path.is_file() {
+                return Err(invalid(format!(
+                    "firmware {field} {} is not a file: install your distribution's OVMF/edk2 package or fix `firmware` in the host configuration",
+                    path.display()
+                )));
+            }
         }
         let store = SystemDiskStore::open(&store_dir)?;
         let backend = QemuBackend::new(
@@ -514,8 +522,8 @@ pub fn host_store(config_file: &Path) -> io::Result<PathBuf> {
     Config::load(config_file)?.store_path()
 }
 
-fn invalid(message: &'static str) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidInput, message)
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
 fn bind(socket: &Path) -> io::Result<UnixListener> {
