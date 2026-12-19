@@ -1,22 +1,27 @@
 //! Durable data volumes: named raw ext4 images that outlive machines and belong to at most
 //! one running machine at a time.
 //!
-//! Layout under `<store>/volumes`: `<name>.img` (the data), `<name>.json` (written last, so a
-//! manifest means the volume exists) and a `.lock` file that serializes creation and removal.
-//! Ownership is an exclusive `flock` on the image held by a [`VolumeLease`]; the kernel drops
-//! it when the host process ends, so a crashed owner never leaves a volume locked.
+//! The registry is the `volumes` table of the store's database ([`crate::state`]); the data is
+//! `<store>/volumes/<name>.img`. A volume exists when its row is `ready`. Creation and removal
+//! are two-phase, with the middle state in the row (`creating` carries the creator's pid and
+//! start time, `removing` is finished by whoever opens the store next), so a host killed
+//! half-way leaves something the next host can resolve. An image without a row may be user
+//! data: it is logged and never deleted. Ownership is an exclusive `flock` on the image held by
+//! a [`VolumeLease`]; the kernel drops it when the host process ends, so a crashed owner never
+//! leaves a volume locked.
 use crate::host_grpc::reason::{self, ErrorReason};
+use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustix::fs::FlockOperation;
+use rusqlite::{OptionalExtension, params};
 
 use crate::flock::{Locked, try_lock};
-use serde::{Deserialize, Serialize};
-
+use crate::state::{Database, process_start, sql};
 use crate::system_disks::{is_current, valid_name};
 
 /// Smallest volume `mkfs.ext4` formats with a journal.
@@ -39,7 +44,7 @@ impl Default for VolumeLimits {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VolumeManifest {
     pub name: String,
     pub bytes: u64,
@@ -79,6 +84,7 @@ impl VolumeLease {
 pub struct VolumeStore {
     root: PathBuf,
     limits: VolumeLimits,
+    db: Database,
 }
 
 fn busy(name: &str) -> io::Error {
@@ -90,11 +96,47 @@ fn busy(name: &str) -> io::Error {
     )
 }
 
+fn not_found(name: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, format!("no volume named {name}"))
+}
+
+/// Whether the process that began a creation is still the one running.
+fn creator_alive(pid: Option<i64>, start: Option<i64>) -> bool {
+    match (pid, start) {
+        (Some(pid), Some(start)) => {
+            u32::try_from(pid).is_ok_and(|pid| process_start(pid) == u64::try_from(start).ok())
+        }
+        _ => false,
+    }
+}
+
+/// The volume whose row is `ready`.
+fn ready_row(conn: &rusqlite::Connection, name: &str) -> io::Result<Option<VolumeManifest>> {
+    conn.query_row(
+        "SELECT bytes, id FROM volumes WHERE name = ?1 AND state = 'ready'",
+        [name],
+        |row| {
+            Ok(VolumeManifest {
+                name: name.to_owned(),
+                bytes: row.get::<_, i64>(0)? as u64,
+                id: row.get(1)?,
+            })
+        },
+    )
+    .optional()
+    .map_err(sql)
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
 impl VolumeStore {
-    /// Open or create the volume directory under a system disk store root, removing what a
-    /// creation that did not finish left behind. A creation by another host holds the lock for
-    /// as long as it runs, so while the lock is taken there is nothing to sweep and nothing
-    /// is touched.
+    /// Open or create the volume directory and the registry under a system disk store root,
+    /// finishing what a creation or removal that did not finish left behind.
     pub fn open(store_root: &Path, limits: VolumeLimits) -> io::Result<Self> {
         let root = store_root.join("volumes");
         fs::DirBuilder::new()
@@ -104,15 +146,10 @@ impl VolumeStore {
         let store = Self {
             root: fs::canonicalize(root)?,
             limits,
+            db: Database::open(store_root)?,
         };
-        if let Some(_guard) = store.try_guard()? {
-            for entry in fs::read_dir(&store.root)? {
-                let entry = entry?;
-                if entry.file_name().to_string_lossy().starts_with(".create-") {
-                    fs::remove_file(entry.path())?;
-                }
-            }
-        }
+        store.reconcile_rows()?;
+        store.sweep_files()?;
         Ok(store)
     }
 
@@ -124,59 +161,111 @@ impl VolumeStore {
         self.root.join(format!("{name}.img"))
     }
 
-    fn manifest_path(&self, name: &str) -> PathBuf {
-        self.root.join(format!("{name}.json"))
+    fn temporary(&self, name: &str) -> PathBuf {
+        self.root.join(format!(".create-{name}.img"))
     }
 
-    fn lock_file(&self) -> io::Result<File> {
-        fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(self.root.join(".lock"))
+    /// Finish the creations whose creator died and the removals that were interrupted. Each
+    /// row is re-read inside the transaction that resolves it, so a creation that is alive,
+    /// or a name already created again, is never disturbed.
+    fn reconcile_rows(&self) -> io::Result<()> {
+        let pending: Vec<String> = self.db.read(|conn| {
+            let mut statement = conn
+                .prepare("SELECT name FROM volumes WHERE state != 'ready'")
+                .map_err(sql)?;
+            statement
+                .query_map([], |row| row.get(0))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)
+        })?;
+        for name in pending {
+            self.db.write(|tx| {
+                let row: Option<(String, Option<i64>, Option<i64>)> = tx
+                    .query_row(
+                        "SELECT state, creator_pid, creator_start FROM volumes WHERE name = ?1",
+                        [&name],
+                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                    )
+                    .optional()
+                    .map_err(sql)?;
+                let finished = match row {
+                    Some((state, pid, start)) if state == "creating" => {
+                        if creator_alive(pid, start) {
+                            return Ok(());
+                        }
+                        remove_if_present(&self.temporary(&name))?;
+                        remove_if_present(&self.image(&name))?;
+                        true
+                    }
+                    Some((state, _, _)) if state == "removing" => {
+                        match File::open(self.image(&name)) {
+                            Ok(file) => {
+                                // A machine that still holds the image keeps the row for later.
+                                let Some(_lock) = try_lock(file)? else {
+                                    return Ok(());
+                                };
+                                remove_if_present(&self.image(&name))?;
+                                true
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    // Ready by now, or gone: nothing to finish.
+                    _ => false,
+                };
+                if finished {
+                    tx.execute("DELETE FROM volumes WHERE name = ?1", [&name])
+                        .map_err(sql)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
-    /// Serializes creation and removal across threads and processes.
-    fn guard(&self) -> io::Result<Locked> {
-        let file = self.lock_file()?;
-        Locked::new(file, FlockOperation::LockExclusive).map_err(Into::into)
-    }
-
-    /// The lock, or `None` while another thread or process holds it.
-    fn try_guard(&self) -> io::Result<Option<Locked>> {
-        try_lock(self.lock_file()?)
+    /// Delete the temporary files of creations that no longer exist, and log the images the
+    /// registry does not know without touching them.
+    fn sweep_files(&self) -> io::Result<()> {
+        // Listing before reading the rows: a file seen here had its row committed first.
+        let mut files = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            files.push(entry?.file_name().to_string_lossy().into_owned());
+        }
+        let known: HashSet<String> = self.db.read(|conn| {
+            let mut statement = conn.prepare("SELECT name FROM volumes").map_err(sql)?;
+            statement
+                .query_map([], |row| row.get(0))
+                .map_err(sql)?
+                .collect::<Result<_, _>>()
+                .map_err(sql)
+        })?;
+        for file in files {
+            if let Some(name) = file
+                .strip_prefix(".create-")
+                .and_then(|rest| rest.strip_suffix(".img"))
+            {
+                if !known.contains(name) {
+                    remove_if_present(&self.root.join(&file))?;
+                }
+            } else if let Some(name) = file.strip_suffix(".img").filter(|_| !file.starts_with('.'))
+                && !known.contains(name)
+            {
+                eprintln!(
+                    "nestlet-host: {} has no entry in the volume registry; it is kept untouched",
+                    self.root.join(&file).display()
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn manifest(&self, name: &str) -> io::Result<VolumeManifest> {
         valid_name(name)?;
-        let bytes = fs::read(self.manifest_path(name)).map_err(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                io::Error::new(io::ErrorKind::NotFound, format!("no volume named {name}"))
-            } else {
-                error
-            }
-        })?;
-        serde_json::from_slice(&bytes).map_err(|error| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("manifest of volume {name}: {error}"),
-            )
-        })
-    }
-
-    fn total(&self) -> io::Result<u64> {
-        let mut total = 0;
-        for entry in fs::read_dir(&self.root)? {
-            let file = entry?.file_name().to_string_lossy().into_owned();
-            if let Some(name) = file
-                .strip_suffix(".json")
-                .filter(|_| !file.starts_with('.'))
-            {
-                total += self.manifest(name)?.bytes;
-            }
-        }
-        Ok(total)
+        self.db
+            .read(|conn| ready_row(conn, name))?
+            .ok_or_else(|| not_found(name))
     }
 
     /// Create an empty ext4 volume of `bytes`. Nothing is visible until it is complete.
@@ -197,86 +286,118 @@ impl VolumeStore {
                 ),
             ));
         }
-        let _guard = self.guard()?;
-        if self.manifest_path(name).exists() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("volume {name} already exists"),
-            ));
-        }
-        if self.total()?.saturating_add(bytes) > self.limits.total_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                "the host's volume quota is exhausted",
-            ));
-        }
-        let temporary = self.root.join(format!(".create-{name}.img"));
-        let image = self.image(name);
-        let built = (|| {
-            let file = fs::OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(&temporary)?;
-            file.set_len(bytes)?;
-            file.sync_all()?;
-            drop(file);
-            let output = Command::new(crate::host::tool("mkfs.ext4", None)?)
-                .args(["-q", "-F", "-m", "0"])
-                .args([
-                    "-E",
-                    "root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1",
-                ])
-                .arg(&temporary)
-                .output()
-                .map_err(|error| io::Error::new(error.kind(), format!("run mkfs.ext4: {error}")))?;
-            if !output.status.success() {
-                return Err(io::Error::other(format!(
-                    "mkfs.ext4 failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )));
+        let stored = i64::try_from(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "volume size too large"))?;
+        // A creation that died under this name would otherwise keep it taken.
+        self.reconcile_rows()?;
+        let manifest = VolumeManifest {
+            name: name.to_owned(),
+            bytes,
+            id: random_id()?,
+        };
+        let pid = std::process::id();
+        self.db.write(|tx| {
+            let exists = tx
+                .query_row("SELECT 1 FROM volumes WHERE name = ?1", [name], |_| Ok(()))
+                .optional()
+                .map_err(sql)?
+                .is_some();
+            // A file here that no row explains is not ours to replace.
+            if exists || self.image(name).exists() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("volume {name} already exists"),
+                ));
             }
-            File::open(&temporary)?.sync_all()?;
-            // An image without a manifest is what a creation that died before publishing
-            // left; nothing can own it, and a live creation holds the lock we hold now.
-            match fs::remove_file(&image) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
+            let used: i64 = tx
+                .query_row("SELECT COALESCE(SUM(bytes), 0) FROM volumes", [], |row| {
+                    row.get(0)
+                })
+                .map_err(sql)?;
+            if used.saturating_add(stored) as u64 > self.limits.total_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    "the host's volume quota is exhausted",
+                ));
             }
-            // hard_link never overwrites.
-            fs::hard_link(&temporary, &image)?;
-            fs::remove_file(&temporary)?;
-            let manifest = VolumeManifest {
-                name: name.to_owned(),
-                bytes,
-                id: random_id()?,
-            };
-            self.publish(&manifest).inspect_err(|_| {
-                let _ = fs::remove_file(&image);
-            })?;
-            Ok(manifest)
-        })();
-        if built.is_err() {
-            let _ = fs::remove_file(&temporary);
+            let created = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_secs());
+            tx.execute(
+                "INSERT INTO volumes
+                     (name, id, bytes, state, owner_uid, created_at, creator_pid, creator_start)
+                 VALUES (?1, ?2, ?3, 'creating', ?4, ?5, ?6, ?7)",
+                params![
+                    name,
+                    manifest.id,
+                    stored,
+                    rustix::process::geteuid().as_raw(),
+                    created as i64,
+                    pid,
+                    process_start(pid).unwrap_or(0) as i64,
+                ],
+            )
+            .map_err(sql)?;
+            Ok(())
+        })?;
+        let built = self.build(name, bytes).and_then(|()| {
+            self.db.write(|tx| {
+                tx.execute(
+                    "UPDATE volumes SET state = 'ready', creator_pid = NULL, creator_start = NULL
+                     WHERE name = ?1 AND state = 'creating'",
+                    [name],
+                )
+                .map_err(sql)
+                .map(|_| ())
+            })
+        });
+        match built {
+            Ok(()) => Ok(manifest),
+            Err(error) => {
+                let _ = remove_if_present(&self.temporary(name));
+                let _ = remove_if_present(&self.image(name));
+                let _ = self.db.write(|tx| {
+                    tx.execute("DELETE FROM volumes WHERE name = ?1", [name])
+                        .map_err(sql)
+                        .map(|_| ())
+                });
+                Err(error)
+            }
         }
-        built
     }
 
-    fn publish(&self, manifest: &VolumeManifest) -> io::Result<()> {
-        let path = self.manifest_path(&manifest.name);
-        let temporary = self.root.join(format!(".create-{}.json", manifest.name));
-        let mut file = fs::OpenOptions::new()
+    /// Format the image and link it into place.
+    fn build(&self, name: &str, bytes: u64) -> io::Result<()> {
+        let temporary = self.temporary(name);
+        let file = fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
             .mode(0o600)
             .open(&temporary)?;
-        file.write_all(&serde_json::to_vec_pretty(manifest).map_err(io::Error::other)?)?;
+        file.set_len(bytes)?;
         file.sync_all()?;
-        let linked = fs::hard_link(&temporary, path);
-        let _ = fs::remove_file(&temporary);
-        linked
+        drop(file);
+        let output = Command::new(crate::host::tool("mkfs.ext4", None)?)
+            .args(["-q", "-F", "-m", "0"])
+            .args([
+                "-E",
+                "root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1",
+            ])
+            .arg(&temporary)
+            .output()
+            .map_err(|error| io::Error::new(error.kind(), format!("run mkfs.ext4: {error}")))?;
+        if !output.status.success() {
+            return Err(io::Error::other(format!(
+                "mkfs.ext4 failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        File::open(&temporary)?.sync_all()?;
+        // hard_link never overwrites.
+        fs::hard_link(&temporary, self.image(name))?;
+        fs::remove_file(&temporary)?;
+        File::open(&self.root)?.sync_all()
     }
 
     /// The volume and whether a machine currently owns it. A non-empty `id` must be the one
@@ -301,8 +422,8 @@ impl VolumeStore {
         let Some(lock) = try_lock(File::open(&path)?)? else {
             return Err(busy(name));
         };
-        // A removal that finished after the manifest was read leaves this lock on a file
-        // nobody can name, or on the image of a volume created again under the name.
+        // A removal that finished after the row was read leaves this lock on a file nobody
+        // can name, or on the image of a volume created again under the name.
         if !is_current(lock.file(), &path)? || self.manifest(name)?.id != manifest.id {
             return Err(stale(name));
         }
@@ -312,16 +433,34 @@ impl VolumeStore {
     /// Delete an unmounted volume and its data. A non-empty `id` must be the one the volume
     /// was created with.
     pub fn remove(&self, name: &str, id: &str) -> io::Result<VolumeManifest> {
-        let _guard = self.guard()?;
-        let manifest = self.manifest(name)?;
-        if !id.is_empty() && manifest.id != id {
-            return Err(stale(name));
-        }
-        let Some(_image) = try_lock(File::open(self.image(name))?)? else {
-            return Err(busy(name));
-        };
-        fs::remove_file(self.manifest_path(name))?;
-        fs::remove_file(self.image(name))?;
+        valid_name(name)?;
+        // The image stays locked until the row is gone, so no machine can take it meanwhile.
+        let (manifest, _image) = self.db.write(|tx| {
+            let manifest = ready_row(tx, name)?.ok_or_else(|| not_found(name))?;
+            if !id.is_empty() && manifest.id != id {
+                return Err(stale(name));
+            }
+            let image = match File::open(self.image(name)) {
+                Ok(file) => Some(try_lock(file)?.ok_or_else(|| busy(name))?),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error),
+            };
+            tx.execute(
+                "UPDATE volumes SET state = 'removing' WHERE name = ?1",
+                [name],
+            )
+            .map_err(sql)?;
+            Ok((manifest, image))
+        })?;
+        remove_if_present(&self.image(name))?;
+        self.db.write(|tx| {
+            tx.execute(
+                "DELETE FROM volumes WHERE name = ?1 AND state = 'removing'",
+                [name],
+            )
+            .map_err(sql)
+            .map(|_| ())
+        })?;
         Ok(manifest)
     }
 }

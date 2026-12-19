@@ -1,0 +1,145 @@
+//! The host's durable metadata: one SQLite database per store, `<store>/nestlet.db`.
+//!
+//! Every host process that uses a store opens the same file. Writes are immediate transactions
+//! in WAL mode with `synchronous=FULL`, so a reported success is on disk and a killed host
+//! leaves either the old state or the new one. The schema version is `PRAGMA user_version`;
+//! migrations only go forward and a database newer than the host is refused untouched. Heavy
+//! data (disks, images, volume contents) stays in files. WAL needs a local file system.
+use std::fs;
+use std::io;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+/// Statement lists indexed by the version they migrate to, minus one.
+const MIGRATIONS: [&str; 1] = ["CREATE TABLE volumes (
+        name TEXT PRIMARY KEY,
+        id TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'removing')),
+        owner_uid INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        creator_pid INTEGER,
+        creator_start INTEGER
+    ) STRICT"];
+
+const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+
+pub(crate) fn sql(error: rusqlite::Error) -> io::Error {
+    io::Error::other(format!("state database: {error}"))
+}
+
+#[derive(Debug)]
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+fn version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+}
+
+impl Database {
+    /// Open or create `<store_root>/nestlet.db`, migrating it forward. A file that is not a
+    /// database, or one written by a newer host, is an error and is left as it was.
+    pub fn open(store_root: &Path) -> io::Result<Self> {
+        let path = store_root.join("nestlet.db");
+        let bad = |detail: String| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("state database {}: {detail}", path.display()),
+            )
+        };
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        let mut conn = Connection::open(&path).map_err(|e| bad(e.to_string()))?;
+        let configure = |conn: &mut Connection| -> rusqlite::Result<()> {
+            conn.busy_timeout(Duration::from_secs(30))?;
+            let found = version(conn)?;
+            if found > SCHEMA_VERSION {
+                return Err(rusqlite::Error::InvalidParameterName(format!(
+                    "schema version {found} is newer than the {SCHEMA_VERSION} this host knows"
+                )));
+            }
+            conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
+            conn.pragma_update(None, "synchronous", "FULL")?;
+            conn.pragma_update(None, "foreign_keys", "ON")?;
+            if found < SCHEMA_VERSION {
+                let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // Another host may have migrated while this one waited for the lock.
+                let current = version(&tx)?;
+                if current > SCHEMA_VERSION {
+                    return Err(rusqlite::Error::InvalidParameterName(format!(
+                        "schema version {current} is newer than the {SCHEMA_VERSION} this host knows"
+                    )));
+                }
+                for migration in &MIGRATIONS[current as usize..] {
+                    tx.execute_batch(migration)?;
+                }
+                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                tx.commit()?;
+            }
+            Ok(())
+        };
+        // Switching to WAL and reading the first page do not always wait for the busy timeout
+        // when another host is opening the same new store, so a busy answer is retried here.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            match configure(&mut conn) {
+                Ok(()) => break,
+                Err(rusqlite::Error::InvalidParameterName(text)) => return Err(bad(text)),
+                Err(rusqlite::Error::SqliteFailure(failure, _))
+                    if matches!(
+                        failure.code,
+                        rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                    ) && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(other) => return Err(bad(other.to_string())),
+            }
+        }
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn read<T>(&self, f: impl FnOnce(&Connection) -> io::Result<T>) -> io::Result<T> {
+        f(&self.conn())
+    }
+
+    /// Run `f` in an immediate transaction: it commits when `f` returns `Ok` and rolls back
+    /// otherwise.
+    pub fn write<T>(&self, f: impl FnOnce(&Transaction<'_>) -> io::Result<T>) -> io::Result<T> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        let value = f(&tx)?;
+        tx.commit().map_err(sql)?;
+        Ok(value)
+    }
+}
+
+/// The start time of a process in clock ticks since boot, from `/proc/<pid>/stat`. Together
+/// with the pid it tells a live process from a new one that reused the pid.
+pub fn process_start(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name may contain spaces and parentheses; the fields follow the last `)`.
+    let after = &stat[stat.rfind(')')? + 1..];
+    after.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/state.rs"]
+mod tests;

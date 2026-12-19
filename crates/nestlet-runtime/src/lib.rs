@@ -18,6 +18,7 @@ mod readiness;
 mod registry;
 mod resources;
 mod run;
+mod state;
 mod system_disks;
 mod volumes;
 
