@@ -7,6 +7,7 @@
   "scripts": {
     "check": "bun check/index.ts",
     "check:api": "bun api/check.ts",
+    "check:shell": "cd .. && git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning",
     "test:vm": "bun vm/tests.ts",
     "test:rig": "bun rig/run.ts",
     "setup:ci": "bun ci/tools.ts",

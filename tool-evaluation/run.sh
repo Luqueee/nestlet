@@ -22,7 +22,8 @@ cp -R -- "$root/fixtures" "$tmp/fixtures"
 mkdir "$tmp/cargo-home"
 export CARGO_HOME="$tmp/cargo-home" CARGO_NET_OFFLINE=true CARGO_TARGET_DIR="$tmp/target"
 unset CARGO
-export PATH="$(dirname -- "$cargo"):$PATH"
+cargo_dir=$(dirname -- "$cargo")
+export PATH="$cargo_dir:$PATH"
 
 run() {
   local expected=$1; shift
