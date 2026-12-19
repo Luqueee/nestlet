@@ -11,11 +11,15 @@ The TypeScript SDK SHALL be published to npm only by the `sdk-release` workflow,
 - **WHEN** the workflow runs with `dry-run` on
 - **THEN** both gates and `npm publish --dry-run` run, and nothing is published or tagged
 
+#### Scenario: Dry run of a released version
+- **WHEN** the workflow runs with `dry-run` on and a version that npm already has or that is already tagged
+- **THEN** it warns, runs both gates and `npm pack --dry-run`, and succeeds without publishing or tagging
+
 ### Requirement: A release run refuses a used version
-The `sdk-release` workflow SHALL fail before building or publishing when the input version differs from `sdks/typescript/package.json`, is already on npm or is already tagged.
+The `sdk-release` workflow SHALL fail before building or publishing when the input version differs from `sdks/typescript/package.json`, and, unless it is a dry run, when the version is already on npm or already tagged.
 
 #### Scenario: Version already published
-- **WHEN** the workflow runs with a version that npm already has or that is already tagged
+- **WHEN** the workflow runs with `dry-run` off and a version that npm already has or that is already tagged
 - **THEN** it fails before building or publishing anything
 
 ### Requirement: One command prepares an SDK release
