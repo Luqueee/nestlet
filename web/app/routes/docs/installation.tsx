@@ -60,6 +60,25 @@ run: nestlet setup`}
           <code>export</code> line to add to your shell profile.
         </p>
 
+        <h2>Optional: check who built the release</h2>
+        <p>
+          The SHA-256 check catches a damaged download. To also confirm that GitHub Actions built
+          the release from the Nestlet repository, check its build provenance, signed with Sigstore.
+          Releases from 0.2.4 on have it. The installer deletes the archive it downloads, so fetch
+          it again and verify it with the GitHub CLI, signed in:
+        </p>
+        <CodeBlock
+          lang="Shell"
+          label="Terminal"
+          code={`$ f=nestlet-0.2.4-x86_64-linux-musl.tar.gz
+$ curl -fsSLO https://github.com/Luqueee/nestlet/releases/download/v0.2.4/$f
+$ gh attestation verify $f --repo Luqueee/nestlet`}
+        />
+        <p>
+          Replace both <code>0.2.4</code> with the version the installer printed. <code>gh</code>{" "}
+          exits with a nonzero status if the archive has no valid provenance from that repository.
+        </p>
+
         <h2>Set up the host</h2>
         <p>
           Run setup as your normal user; it doesn't use sudo. It checks KVM, QEMU, the OVMF firmware

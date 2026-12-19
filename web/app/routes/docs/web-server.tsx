@@ -39,6 +39,13 @@ export default function WebServer() {
                   Node 24 or later, for <code>await using</code>
                 </>,
                 <>
+                  SDK 0.4 with host 0.2. The{" "}
+                  <a href="https://github.com/Luqueee/nestlet/blob/main/docs/development/README.md#versioning">
+                    compatibility table
+                  </a>{" "}
+                  lists the pairs checked together.
+                </>,
+                <>
                   Nestlet installed and <code>nestlet setup</code> completed
                 </>,
                 <>
