@@ -111,18 +111,6 @@ async fn execute(
         stdin,
         network,
     } = start;
-    if network {
-        let nat = match tokio::time::timeout(ATTACH_TIMEOUT, client.negotiate())
-            .await
-            .map_err(|_| error("host attachment timed out"))?
-        {
-            Ok(capabilities) => capabilities.nat_network,
-            // A host that predates machines cannot have acknowledged networking.
-            Err(status) if status.code() == tonic::Code::Unimplemented => false,
-            Err(_) => return Err(error("attachment failed")),
-        };
-        check_network_ack(true, nat)?;
-    }
     let machine = client
         .create(wire::CreateMachineRequest {
             request_id,
@@ -135,13 +123,7 @@ async fn execute(
             ..Default::default()
         })
         .await
-        .map_err(|_| {
-            error(if network {
-                "network-enabled machine failed to start"
-            } else {
-                "machine failed to start"
-            })
-        })?;
+        .map_err(|status| start_failure(&status, network))?;
     let id = machine.machine_id;
     session.id = Some(id.clone());
     session.owner = Some(
@@ -275,13 +257,16 @@ async fn process(
     exit_code(exit).ok_or_else(|| error("invalid guest exit status"))
 }
 
-fn check_network_ack(requested: bool, enabled: bool) -> Result<(), Error> {
-    if requested && !enabled {
-        return Err(error(
-            "host did not acknowledge networking; update the host and retry",
-        ));
+/// The host owns validation, so its reason for refusing a machine (NAT forbidden, passt missing,
+/// a refused image) is the message; anything else stays generic.
+fn start_failure(status: &tonic::Status, network: bool) -> Error {
+    match status.code() {
+        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => {
+            io::Error::other(status.message().to_owned()).into()
+        }
+        _ if network => error("network-enabled machine failed to start"),
+        _ => error("machine failed to start"),
     }
-    Ok(())
 }
 
 fn exit_code(exit: wire::ProcessExit) -> Option<u8> {
@@ -322,14 +307,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn networking_requires_host_acknowledgement() {
-        assert!(check_network_ack(false, false).is_ok());
-        assert!(check_network_ack(true, true).is_ok());
-        assert!(
-            check_network_ack(true, false)
-                .unwrap_err()
-                .to_string()
-                .contains("update the host")
+    fn a_refused_start_shows_the_host_reason() {
+        let passt =
+            "nat network needs passt, which this host does not have: install the passt package";
+        let refused = tonic::Status::failed_precondition(passt);
+        assert_eq!(start_failure(&refused, true).to_string(), passt);
+        let lost = tonic::Status::unavailable("connection reset");
+        assert_eq!(
+            start_failure(&lost, true).to_string(),
+            "network-enabled machine failed to start"
+        );
+        assert_eq!(
+            start_failure(&lost, false).to_string(),
+            "machine failed to start"
         );
     }
 
