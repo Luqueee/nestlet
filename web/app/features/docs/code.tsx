@@ -11,7 +11,7 @@ export function CodeBlock({ lang, label, code }: { lang: Lang; label: string; co
   const text = shell ? commands(code) : code;
   return (
     <figure className="relative my-4 rounded-lg bg-fog">
-      <figcaption className="flex items-center gap-2 pt-[13px] pr-24 pl-[18px] text-xs text-smoke">
+      <figcaption className="flex items-center gap-2 pt-[13px] pr-24 pl-4 text-xs text-smoke sm:pl-[18px]">
         <span className="font-[550] text-pine">{lang}</span>
         <span className="text-pewter" aria-hidden="true">
           /
@@ -19,7 +19,7 @@ export function CodeBlock({ lang, label, code }: { lang: Lang; label: string; co
         <span>{label}</span>
       </figcaption>
       {text && <CopyButton text={text} />}
-      <pre className="overflow-x-auto px-[18px] pt-2.5 pb-4 font-mono text-sm leading-[1.62] tracking-[-0.02em] [scrollbar-width:thin]">
+      <pre className="overflow-x-auto px-4 pt-2.5 pb-4 font-mono text-[13px] leading-[1.62] tracking-[-0.02em] [scrollbar-width:thin] sm:px-[18px] sm:text-sm">
         <code>{shell ? shellLines(code) : highlight(code)}</code>
       </pre>
     </figure>

@@ -10,25 +10,36 @@ export default function DocsLayout() {
   const next = pages[index + 1];
 
   return (
-    <div data-docs className="border-t border-silver lg:grid lg:grid-cols-[276px_minmax(0,1fr)]">
-      <aside className="hidden border-r border-stone-light bg-fog px-10 pt-8 pb-12 lg:block">
-        <DocsNav current={page.path} />
+    <div data-docs className="border-t border-silver lg:grid lg:grid-cols-[232px_minmax(0,1fr)]">
+      <aside className="hidden border-r border-stone-light bg-fog lg:block">
+        {/* The rail's background fills the column; the list itself stays in view while the page scrolls. */}
+        <div className="sticky top-0 max-h-svh overflow-y-auto px-7 pt-7 pb-10">
+          <DocsNav current={page.path} />
+        </div>
       </aside>
+      {/* Small screens: the page list folds into a bar that stays at the top. Keyed by page so it closes after a link is followed. */}
+      <details
+        key={page.path}
+        className="group sticky top-0 z-10 border-b border-stone-light bg-chalk/95 px-5 backdrop-blur open:shadow-[0_16px_24px_-16px_rgb(0_0_0/0.25)] sm:px-[4.5%] lg:hidden"
+      >
+        <summary className="flex min-h-12 cursor-pointer list-none items-center gap-2 text-sm [&::-webkit-details-marker]:hidden">
+          <span className="text-smoke">{page.group} /</span>
+          <b className="truncate font-medium">{page.title}</b>
+          <span className="ml-auto flex items-center gap-1.5 text-smoke">
+            Menu
+            <span className="inline-block group-open:rotate-180" aria-hidden="true">
+              ▾
+            </span>
+          </span>
+        </summary>
+        <div className="max-h-[70svh] overflow-y-auto pt-1 pb-5">
+          <DocsNav current={page.path} touch />
+        </div>
+      </details>
       <main className="min-w-0 bg-chalk px-5 pt-6 pb-14 sm:px-[4.5%] lg:px-14 lg:pt-8">
         <div className="mx-auto max-w-[1060px] 2xl:max-w-[1200px]">
-          <details className="group mb-6 border-b border-stone-light pb-4 lg:hidden">
-            <summary className="cursor-pointer list-none text-sm font-medium">
-              Docs menu{" "}
-              <span className="inline-block group-open:rotate-180" aria-hidden="true">
-                ▾
-              </span>
-            </summary>
-            <div className="mt-5">
-              <DocsNav current={page.path} />
-            </div>
-          </details>
           <div className="[view-transition-name:doc-page]">
-            <div className="flex items-center gap-2 text-sm text-smoke">
+            <div className="hidden items-center gap-2 text-sm text-smoke lg:flex">
               <Link to="/docs" viewTransition className="hover:text-basalt">
                 Docs
               </Link>
@@ -42,7 +53,7 @@ export default function DocsLayout() {
               </span>
             </div>
             <Outlet />
-            <nav aria-label="Pages" className="mt-12 grid gap-6 sm:grid-cols-2 sm:gap-12">
+            <nav aria-label="Pages" className="mt-12 grid grid-cols-2 gap-5 sm:gap-12">
               {previous ? <Pager page={previous} label="Previous" /> : <div />}
               {next && <Pager page={next} label="Next" end />}
             </nav>
@@ -53,13 +64,13 @@ export default function DocsLayout() {
   );
 }
 
-function DocsNav({ current }: { current: string }) {
+function DocsNav({ current, touch }: { current: string; touch?: boolean }) {
   return groups.map((group) => (
     <section
       key={group}
-      className="mt-[18px] border-t border-stone-light pt-[21px] first:mt-0 first:border-0 first:pt-0"
+      className="mt-3 border-t border-stone-light pt-3 first:mt-0 first:border-0 first:pt-0"
     >
-      <h2 className="mb-1.5 text-[15px] font-semibold tracking-[-0.02em] text-basalt">{group}</h2>
+      <h2 className="mb-1 text-sm font-semibold tracking-[-0.02em] text-basalt">{group}</h2>
       <ul>
         {pages
           .filter((page) => page.group === group)
@@ -69,7 +80,7 @@ function DocsNav({ current }: { current: string }) {
                 to={page.path}
                 viewTransition
                 aria-current={page.path === current ? "page" : undefined}
-                className="block py-1.5 text-[15px] text-smoke hover:text-basalt aria-[current=page]:font-[650] aria-[current=page]:text-shadow"
+                className={`block text-smoke hover:text-basalt aria-[current=page]:font-[650] aria-[current=page]:text-shadow ${touch ? "py-2 text-[15px]" : "py-1 text-sm"}`}
               >
                 {page.title}
               </Link>
@@ -96,7 +107,7 @@ function Pager({
       className={`group border-t border-silver pt-4 ${end ? "text-right" : ""}`}
     >
       <small className="doc-tag block">{label}</small>
-      <strong className="mt-2 block font-display text-[1.875rem] font-normal tracking-[-0.03em] group-hover:underline group-hover:decoration-1 group-hover:underline-offset-4">
+      <strong className="mt-2 block font-display text-[1.375rem] leading-tight font-normal sm:text-[1.875rem] tracking-[-0.03em] group-hover:underline group-hover:decoration-1 group-hover:underline-offset-4">
         {page.title}
       </strong>
     </Link>
