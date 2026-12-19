@@ -713,8 +713,31 @@ impl Terminations {
 /// process of a machine is left. A second signal, or [`SHUTDOWN_BOUND`] passing, kills what is
 /// left instead and returns an error.
 pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
-    let mut signals = Terminations::new()?;
+    let signals = Terminations::new()?;
     let inherited = inherited_listener()?;
+    // Only an activated host records its cause: a host started by hand prints it to its terminal.
+    let record = inherited
+        .as_ref()
+        .and_then(|listener| listener.local_addr().ok())
+        .and_then(|address| address.as_pathname().map(install::start_error_file));
+    let result = serve(signals, inherited, config_file, record.as_deref()).await;
+    if let (Err(error), Some(path)) = (&result, &record)
+        && let Err(write) = install::write_start_error(path, &error.to_string())
+    {
+        eprintln!(
+            "nestlet-host: cannot record the error in {}: {write}",
+            path.display()
+        );
+    }
+    result
+}
+
+async fn serve(
+    mut signals: Terminations,
+    inherited: Option<UnixListener>,
+    config_file: Option<&Path>,
+    record: Option<&Path>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::open(config_file)?;
     config.validate_host()?;
     // Under socket activation systemd owns the socket and its modes; `socket` is ignored.
@@ -740,6 +763,13 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         (Some(listener), _) => listener,
         (None, socket) => bind(&socket.expect("a host without an inherited socket has a path"))?,
     };
+    // This start succeeded: a cause left by an earlier one no longer applies.
+    if let Some(path) = record
+        && let Err(error) = fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("nestlet-host: cannot remove {}: {error}", path.display());
+    }
     // A connection that goes silent is dropped, which ends its owner streams.
     let (closing, closed) = tokio::sync::watch::channel(false);
     let (interval, timeout) = machines::keepalive(ttl);

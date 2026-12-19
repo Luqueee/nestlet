@@ -196,6 +196,18 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
         args::Command::Setup(options) => return setup::run(options).await,
         _ => host_socket(host)?,
     };
+    // A host that died while starting leaves its cause next to the socket.
+    serve(command, socket.clone()).await.map_err(|failure| {
+        match install::read_start_error(&install::start_error_file(&socket)) {
+            Some(cause) => {
+                error(format!("{failure}\nthe host's last start failed: {cause}")).into()
+            }
+            None => failure,
+        }
+    })
+}
+
+async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Error>> {
     match command {
         args::Command::Help | args::Command::Setup(_) => unreachable!(),
         args::Command::List => {
