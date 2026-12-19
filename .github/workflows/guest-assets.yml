@@ -158,7 +158,7 @@ jobs:
           sha256sum --check ./*.sha256
           mkdir unpacked && tar -xzf nestlet-engine-*-x86_64-linux.tar.gz -C unpacked
           for b in nestlet-host qemu-system-x86_64 qemu-img passt mkfs.ext4 debugfs; do
-            file "unpacked/bin/$b" | grep -q 'statically linked'
+            file "unpacked/bin/$b" | grep -Eq 'statically linked|static-pie linked'
           done
           unpacked/bin/nestlet-host --version
           unpacked/bin/qemu-system-x86_64 -device help | grep -q virtio-blk-pci
