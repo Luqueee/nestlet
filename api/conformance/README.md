@@ -124,7 +124,7 @@ Operations of a machine handle take `on`.
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
-| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`), `input?: [{stdin: bytes\|string, after?} \| {resize: {rows, cols}, after?} \| {eof: true, after?}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
+| `run` | `command` (argv list), `options?` (`env`, `cwd`, `user`, `terminal: {rows, cols}`, `imageDefault`: with an empty `command`, the image's default), `input?: [{stdin: bytes\|string, after?} \| {resize: {rows, cols}, after?} \| {eof: true, after?}]` fed in order (stdin is open only with `input`), `killAfterMs?` | `exitCode`, `signal` (one of them, absent when killed), `stdout`, `stderr`, `killed` |
 | `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |

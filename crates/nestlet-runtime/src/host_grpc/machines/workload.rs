@@ -335,25 +335,13 @@ pub(super) async fn start(
         )));
     }
     let argv = if request.image_default {
-        let (catalog, digest) = (inner.clone(), slot.image_digest.clone());
-        let detail = tokio::task::spawn_blocking(move || catalog.images.inspect(&digest))
-            .await
-            .map_err(|_| abandon(reason::internal("workload task failed")))?
-            .map_err(|error| abandon(status_of(error)))?;
-        let argv = serde_json::from_str(&detail.config_json)
-            .ok()
-            .and_then(|config| crate::host::default_argv(&config))
-            .ok_or_else(|| {
-                abandon(reason::failed_precondition(
-                    "the image has no valid nonempty default command",
-                ))
-            })?;
-        process::validate(&process_start(&request, argv.clone())).map_err(|_| {
-            abandon(reason::failed_precondition(
-                "the image's default command is not valid",
-            ))
-        })?;
-        argv
+        process::image_default_argv(
+            &inner,
+            &slot.image_digest,
+            &process_start(&request, Vec::new()),
+        )
+        .await
+        .map_err(abandon)?
     } else {
         request.argv.clone()
     };

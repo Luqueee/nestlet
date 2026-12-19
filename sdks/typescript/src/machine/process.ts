@@ -195,6 +195,7 @@ export async function spawnProcess(
       value: {
         machineId: target.id,
         argv: [...argv],
+        imageDefault: Boolean(options.imageDefault),
         env: Object.entries(options.env ?? {}).map(([key, value]) => ({ key, value })),
         cwd: options.cwd ?? '',
         user: options.user ?? '',

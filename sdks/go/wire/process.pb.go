@@ -138,6 +138,7 @@ type ProcessStart struct {
 	// ID of the machine to run the process in. It must be running.
 	MachineId string `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
 	// Literal arguments, no shell; not empty, at most 1024 of at most 16384 bytes, none with a NUL.
+	// Empty only with `image_default`, which is exclusive with it.
 	Argv []string `protobuf:"bytes,2,rep,name=argv,proto3" json:"argv,omitempty"`
 	// Environment added to the base of the machine: an image machine's image config `Env`, a
 	// system-disk machine's `PATH` default. A name given here replaces the base value. Nothing is
@@ -156,7 +157,12 @@ type ProcessStart struct {
 	// Whether the client sends input. Without it, stdin is closed at once.
 	Stdin bool `protobuf:"varint,6,opt,name=stdin,proto3" json:"stdin,omitempty"`
 	// Runs the process on a pseudo-terminal of this size. Its output, and its stderr, come as stdout.
-	Terminal      *TerminalSize `protobuf:"bytes,7,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	Terminal *TerminalSize `protobuf:"bytes,7,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	// Run the image's `Entrypoint` followed by its `Cmd`, as `StartMachineWorkloadRequest.image_default`
+	// does. Exactly one of this and `argv` (INVALID_ARGUMENT otherwise); the machine must be an image
+	// machine (FAILED_PRECONDITION, `UNSUPPORTED_FOR_IMAGE_MACHINES`, for a system disk) and the image
+	// must have a valid nonempty command (FAILED_PRECONDITION).
+	ImageDefault  bool `protobuf:"varint,8,opt,name=image_default,json=imageDefault,proto3" json:"image_default,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -238,6 +244,13 @@ func (x *ProcessStart) GetTerminal() *TerminalSize {
 		return x.Terminal
 	}
 	return nil
+}
+
+func (x *ProcessStart) GetImageDefault() bool {
+	if x != nil {
+		return x.ImageDefault
+	}
+	return false
 }
 
 // One message of the client of RunMachineProcess: `start` first, then any of the others.
@@ -574,7 +587,7 @@ const file_nestlet_machines_v1_process_proto_rawDesc = "" +
 	"\n" +
 	"ProcessEnv\x128\n" +
 	"\x03key\x18\x01 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\x03key\x12<\n" +
-	"\x05value\x18\x02 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\x05value\"\x87\x04\n" +
+	"\x05value\x18\x02 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\x05value\"\xd4\x04\n" +
 	"\fProcessStart\x12E\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\tmachineId\x12:\n" +
@@ -583,7 +596,8 @@ const file_nestlet_machines_v1_process_proto_rawDesc = "" +
 	"\x03cwd\x18\x04 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\x03cwd\x12:\n" +
 	"\x04user\x18\x05 \x01(\tB&\xa2\xb5\x18\"2 hand-written streaming operationR\x04user\x12<\n" +
 	"\x05stdin\x18\x06 \x01(\bB&\xa2\xb5\x18\"2 hand-written streaming operationR\x05stdin\x12e\n" +
-	"\bterminal\x18\a \x01(\v2!.nestlet.machines.v1.TerminalSizeB&\xa2\xb5\x18\"2 hand-written streaming operationR\bterminal\"\xe9\x02\n" +
+	"\bterminal\x18\a \x01(\v2!.nestlet.machines.v1.TerminalSizeB&\xa2\xb5\x18\"2 hand-written streaming operationR\bterminal\x12K\n" +
+	"\rimage_default\x18\b \x01(\bB&\xa2\xb5\x18\"2 hand-written streaming operationR\fimageDefault\"\xe9\x02\n" +
 	"\x18RunMachineProcessRequest\x12a\n" +
 	"\x05start\x18\x01 \x01(\v2!.nestlet.machines.v1.ProcessStartB&\xa2\xb5\x18\"2 hand-written streaming operationH\x00R\x05start\x12>\n" +
 	"\x05stdin\x18\x02 \x01(\fB&\xa2\xb5\x18\"2 hand-written streaming operationH\x00R\x05stdin\x12:\n" +

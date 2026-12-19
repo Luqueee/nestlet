@@ -6,6 +6,12 @@ export interface TerminalSize {
 
 export interface ProcessOptions {
   /**
+   * Runs the image's `Entrypoint` followed by its `Cmd`, as `imageDefault` does for the primary
+   * workload. Pass an empty `argv` to `spawn` with it: the host refuses both together, a system-disk
+   * machine, and an image without a valid nonempty command.
+   */
+  readonly imageDefault?: boolean;
+  /**
    * Environment variables added to the machine's base: the image config's `Env` for an image
    * machine, only a default `PATH` for a system-disk machine. A name given here replaces the base
    * value. Nothing is inherited from the agent or the caller.

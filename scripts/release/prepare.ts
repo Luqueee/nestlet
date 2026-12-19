@@ -5,7 +5,7 @@
 //   bun run release:prepare sdk <version>    sdks/typescript/package.json and its lock (after the merge,
 //                                            run the sdk-release workflow, which also tags the Go module)
 import { root } from '../lib/root';
-import { Steps } from '../lib/run';
+import { Steps, exec } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
 import { bumpCargoToml, bumpManifest, checkNewer, parseVersion } from './version';
 
@@ -31,6 +31,9 @@ if (kind === 'sdk') {
   requireTools(['npm']);
   const pkg = JSON.parse(await Bun.file('sdks/typescript/package.json').text()) as { version: string };
   check(pkg.version);
+  // The API changes since the last release must justify the bump; nothing is written otherwise.
+  if ((await exec(['bun', 'release/sdk-api.ts', version], { cwd: 'scripts', stdout: 'inherit', stderr: 'inherit' })).status)
+    fail(`release:prepare sdk ${version}: refused by release:check-sdk`, 2);
   await steps.run('npm version', ['npm', 'version', version, '--no-git-tag-version'], { cwd: 'sdks/typescript' });
   console.log(`nestlet ${pkg.version} -> ${version}: commit, merge, then run the sdk-release workflow`);
 } else {

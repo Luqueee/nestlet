@@ -31,6 +31,8 @@ JSON output is a versioned object with `format_version: 1`, `outcome` (`success`
 
 These commands exercise the local host and default feature selection only; they do not establish a supported platform matrix, portability, isolation or runtime behavior. The initial local environment is Linux. `--all-targets` refers to Cargo target types, not all platform triples. Missing tools, metadata, or locked dependencies are failures, not passes.
 
+The policy file is per Cargo package. Module boundaries are tests: the CLI is a client of the machines API, so `cargo test -p nestlet-runtime --lib cli::boundary` fails when `cli.rs`, `cli/{args,client,foreground,terminal}.rs` use a `crate::` path other than `host_grpc::machines::wire` and `install`. Only `nestlet setup` (`cli/setup.rs`, `cli/assets.rs`) may use host internals. Anything else the CLI needs from the host is a field of the API.
+
 ## Dependency policy
 
 `cargo-deny` 0.22.3 is the selected pinned tool for the initial dependency bans check; `deny.toml` denies wildcard dependencies and warns about multiple versions. It does not impose a complete dependency policy. Install the exact release into a new isolated directory, not globally (requires network and build prerequisites):
@@ -103,7 +105,29 @@ SDK releases: `bun run release:prepare sdk <version>` (bumps `sdks/typescript/pa
 
 `install/install.sh` (POSIX `sh`) is what the release publishes as `install.sh`: it refuses anything but Linux x86-64, downloads the tarball and its `.sha256` for `NESTLET_VERSION` (default: the release `/releases/latest` points to), installs nothing unless the digest matches, copies both binaries into `${NESTLET_INSTALL_DIR:-$HOME/.local/bin}` and warns when that directory is not on `PATH`. `NESTLET_DOWNLOAD_BASE` (with `NESTLET_VERSION`) replaces the release URL for tests: serve `dist/release/<version>/` with any static HTTP server and install into a temporary directory.
 
-On a tag `v*` the workflow's `release` job attaches the four guest assets, their `SHA256SUMS`, the tarball, its `.sha256` and `install.sh`; pull requests that touch the binaries' inputs build the tarball as an artifact only.
+On a tag `v*` the workflow's `release` job attaches the four guest assets, their `SHA256SUMS`, the tarball, its `.sha256` and `install.sh`; pull requests that touch the binaries' inputs build the tarball as an artifact only. Before uploading, the job records SLSA build provenance for the guest assets, the tarball and `install.sh` (`actions/attest-build-provenance`, signed through Sigstore); anyone can check a downloaded file with `gh attestation verify FILE --repo Luqueee/nestlet`. Releases up to v0.2.3 have no attestations.
+
+## Versioning
+
+Two version lines, both [SemVer](https://semver.org) and still in 0.x:
+
+| Line | What carries it | Released as |
+| --- | --- | --- |
+| Host | every crate in `crates/` (one version, `=` pins between them), the `nestlet` CLI, `nestlet-host` and the guest assets (`guest/<version>/`, bound to the host that verifies them) | tag `v<version>`: GitHub release with binaries and `install.sh` |
+| SDK | the TypeScript package `nestlet` and the Go module `sdks/go`, always at the same version (`sdks/typescript/package.json`) | `sdk-release` workflow: npm, tags `sdks/typescript/v<version>` and `sdks/go/v<version>` |
+
+The lines are independent: a host fix does not release the SDKs and the reverse. What binds them is the gRPC API, versioned by package name (`nestlet.machines.v1`), and the capabilities the host reports.
+
+- **While in 0.x** a minor bump (0.4.x → 0.5.0) marks an incompatible change, a patch bump everything else, additions included; `^0.4.1` in npm and Cargo accepts 0.4.x only.
+- **Incompatible for the host:** removing or changing a CLI command, flag or output that scripts read, a `host.json` field, or a behaviour callers rely on. **For the SDKs:** any change to the exported TypeScript or Go API other than an addition; `bun run release:check-sdk <version>` compares both against the last SDK release, and `release:prepare sdk` and the `sdk-release` workflow refuse a version too small for the changes found.
+- **The API** changes only compatibly inside `v1` (new fields and methods; never a removed or renumbered field), enforced by `buf breaking` in `check:api`. An incompatible API would be a new `nestlet.machines.v2`, served next to `v1` while SDKs need it.
+- **1.0** is a decision of the owner, once the SDK API and the CLI are declared stable; Go's `/v2` module path rule applies from 2.0.
+
+Compatibility, checked by running both SDKs' fake-host conformance against the published host binaries:
+
+| SDK | Host |
+| --- | --- |
+| 0.4.0, 0.4.1 | 0.2.0 – 0.2.3 (the API is unchanged across them; 0.2.0 is the first release with binaries) |
 
 ## Real-VM verification
 

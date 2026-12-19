@@ -15,6 +15,8 @@ use crate::{host_grpc::machines::wire, install};
 
 mod args;
 mod assets;
+#[cfg(test)]
+mod boundary;
 mod client;
 mod foreground;
 mod setup;
