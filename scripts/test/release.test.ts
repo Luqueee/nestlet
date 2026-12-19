@@ -1,0 +1,45 @@
+// `release:prepare` must move every crate together and never reuse or skip back a version.
+import { expect, test } from 'bun:test';
+import { root } from '../lib/root';
+import { bumpCargoToml, bumpManifest, checkNewer, parseVersion } from '../release/version';
+
+const crate = `[package]
+name = "nestlet-runtime"
+version = "0.2.3"
+edition = "2024"
+
+[dependencies]
+nestlet-protocol = { path = "../nestlet-protocol", version = "=0.2.3" }
+prost = { version = "0.2.3" }
+`;
+
+test('a crate moves its own version and its workspace pins, nothing else', () => {
+  const out = bumpCargoToml(crate, '0.2.3', '0.2.4');
+  expect(out).toContain('\nversion = "0.2.4"\n');
+  expect(out).toContain('version = "=0.2.4" }');
+  // A registry dependency that happens to share the number is not a workspace pin.
+  expect(out).toContain('prost = { version = "0.2.3" }');
+  expect(() => bumpCargoToml(crate, '0.2.2', '0.2.4')).toThrow('package version is 0.2.3, expected 0.2.2');
+});
+
+test('every checked-in crate is at the runtime version, so a bump moves them all', async () => {
+  const runtime = await Bun.file(`${root}/crates/nestlet-runtime/Cargo.toml`).text();
+  const current = /^version = "([^"]+)"/m.exec(runtime)![1];
+  for (const path of new Bun.Glob('crates/*/Cargo.toml').scanSync(root)) {
+    const out = bumpCargoToml(await Bun.file(`${root}/${path}`).text(), current, '99.0.0');
+    expect(out).not.toContain(`"=${current}"`);
+  }
+  const manifest = await Bun.file(`${root}/crates/nestlet-runtime/guest-assets.json`).text();
+  expect(bumpManifest(manifest, current, '99.0.0')).toContain('"version": "99.0.0"');
+});
+
+test('versions are X.Y.Z and only move forward', () => {
+  expect(parseVersion('0.10.2')).toEqual([0, 10, 2]);
+  for (const bad of ['v0.2.4', '0.2', '0.2.4-rc.1', '01.2.3', ''])
+    expect(() => parseVersion(bad)).toThrow('is not a version');
+  expect(() => checkNewer('0.2.3', '0.2.4')).not.toThrow();
+  expect(() => checkNewer('0.2.3', '0.10.0')).not.toThrow();
+  expect(() => checkNewer('0.2.3', '0.2.3')).toThrow('not greater');
+  expect(() => checkNewer('0.10.0', '0.9.9')).toThrow('not greater');
+  expect(() => bumpManifest('{"version": "0.2.2"}', '0.2.3', '0.2.4')).toThrow('not at 0.2.3');
+});

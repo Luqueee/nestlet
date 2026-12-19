@@ -31,13 +31,7 @@ Install the resulting tarball into the consumer. It contains ESM JavaScript and 
 
 ## Publishing
 
-The package is published as `nestlet`:
-
-```sh
-npm run verify
-npm publish                         # nestlet <version>, from this directory
-npm view nestlet@<version> version
-```
+The package is published as `nestlet` by the `sdk-release` workflow, through npm trusted publishing, together with the Go SDK's tag: `bun run release:prepare sdk <version>` from `scripts/`, merge, then run the workflow from `main` (see `docs/development/README.md`, "Guest assets", SDK releases). Nobody publishes from a workstation.
 
 `@nestlet/client` was the one-release alias of the rename. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"); its sources were removed from this repository.
 
