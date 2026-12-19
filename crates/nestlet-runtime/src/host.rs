@@ -108,10 +108,17 @@ pub struct Host {
 /// `std::env::consts`), failing before anything is created.
 fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<Arc<dyn Backend>> {
     Ok(match backend {
-        BackendConfig::Qemu { qemu, qemu_img } => Arc::new(QemuBackend::new(
-            tool("qemu-system-x86_64", qemu)?,
-            tool("qemu-img", qemu_img)?,
-        )),
+        BackendConfig::Qemu { qemu, qemu_img } => {
+            let backend = QemuBackend::new(
+                tool("qemu-system-x86_64", qemu)?,
+                tool("qemu-img", qemu_img)?,
+            );
+            // passt is optional: without it a machine has no user-mode network.
+            Arc::new(match tool("passt", None) {
+                Ok(passt) => backend.with_passt(passt),
+                Err(_) => backend,
+            })
+        }
         BackendConfig::Vz { helper, guest } => {
             if (os, arch) != ("macos", "aarch64") {
                 return Err(io::Error::new(
@@ -395,8 +402,8 @@ fn is_executable(m: &fs::Metadata) -> bool {
 }
 
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
-/// The tools of `e2fsprogs`, which distributions install in sbin.
-const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs"];
+/// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
+const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
 
 /// The first executable `name` in the `path` directories, then in `extra`.
 fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
@@ -407,8 +414,8 @@ fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -
         .find(|candidate| fs::metadata(candidate).is_ok_and(|m| is_executable(&m)))
 }
 
-/// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4` and
-/// `debugfs` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
+/// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4`, `debugfs`
+/// and `passt` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
 /// `PATH` (Debian's) omits.
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
@@ -425,7 +432,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*; run `nestlet setup` to check) or set its path in host.json"
+                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`; run `nestlet setup` to check) or set its path in host.json"
                 ),
             )
         })

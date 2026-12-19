@@ -413,6 +413,8 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
                 host: endpoint,
                 guest: SocketAddrV4::new(harness.guest_ipv4(), 8080),
             }],
+            // The guest talks to lab services on the host's 127.0.0.1 through 10.0.2.2.
+            host_loopback: true,
             ..Default::default()
         });
         forwarded

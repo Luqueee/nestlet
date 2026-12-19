@@ -95,6 +95,8 @@ pub(crate) fn workspace_network_offline(harness: &Harness) {
                 host: endpoint,
                 guest: SocketAddrV4::new(harness.guest_ipv4(), 8080),
             }],
+            // The guest talks to lab services on the host's 127.0.0.1 through 10.0.2.2.
+            host_loopback: true,
             ..Default::default()
         })
     };
@@ -393,6 +395,8 @@ pub(crate) fn workspace_default_dns(harness: &Harness) {
     let network = || {
         Some(NetworkConfig {
             forwards: vec![],
+            // The guest talks to lab services on the host's 127.0.0.1 through 10.0.2.2.
+            host_loopback: true,
             ..Default::default()
         })
     };
@@ -603,6 +607,8 @@ fn network_test(harness: &Harness, default_dns: bool) {
         run_root: None,
         network: Some(NetworkConfig {
             forwards: vec![],
+            // The guest talks to lab services on the host's 127.0.0.1 through 10.0.2.2.
+            host_loopback: true,
             ..Default::default()
         }),
         proxy: Some(ProxyConfig {

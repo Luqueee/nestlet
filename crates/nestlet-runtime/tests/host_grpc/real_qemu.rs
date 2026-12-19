@@ -25,6 +25,8 @@ mod cli;
 #[cfg(feature = "fault-injection")]
 #[path = "real_faults.rs"]
 mod faults;
+#[path = "real_nat.rs"]
+mod nat;
 #[path = "real_shutdown.rs"]
 mod shutdown;
 
@@ -252,7 +254,6 @@ exec mkfs.ext4 "$@"
     settings["store"] = json!(store);
     settings["firmware"] = json!({ "code": code, "vars_template": vars });
     settings["max_machines"] = json!(2);
-    settings["nat"] = json!(true);
     if let Some(extra) = extra {
         settings
             .as_object_mut()

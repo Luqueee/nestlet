@@ -145,6 +145,7 @@ fn check_network(
         if bridge.mac[0] & 1 != 0 {
             return Err(invalid("bridge MAC must be unicast".to_owned()));
         }
+        return Ok(None);
     }
     let user_network = capabilities.user_network.ok_or_else(|| {
         invalid(format!(
@@ -165,7 +166,7 @@ fn check_network(
             )));
         }
     }
-    Ok((wants_resolver && network.bridge.is_none()).then_some(user_network.dns))
+    Ok(wants_resolver.then_some(user_network.dns))
 }
 
 /// A failed start, including any cleanup failure and retained owned state.

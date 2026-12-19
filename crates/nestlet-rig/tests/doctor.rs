@@ -37,6 +37,7 @@ const GOOD: &[(&str, &str)] = &[
     ("tool_sha256sum", "yes"),
     ("tool_timeout", "yes"),
     ("tool_flock", "yes"),
+    ("tool_passt", "yes"),
     ("userns", "yes"),
     ("overlay", "yes"),
     ("env_file", "yes"),
@@ -115,6 +116,7 @@ fn each_missing_node_tool_is_a_named_diagnostic() {
         "sha256sum",
         "timeout",
         "flock",
+        "passt",
     ];
     for tool in tools {
         assert_eq!(failed_without(&[tool], true), [format!("tool-{tool}")]);

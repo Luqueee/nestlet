@@ -17,6 +17,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
+use super::nat::host_address;
 use super::wire;
 use super::{POLL, WAIT, channel, launch_with, load_fixtures, load_layout, rpc};
 
@@ -290,8 +291,10 @@ async fn two_terminals(socket: &Path) {
 }
 
 async fn controlled_dns(socket: &Path) {
-    let dns = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let resolver = format!("10.0.2.2:{}", dns.local_addr().unwrap().port());
+    // The host's loopback is not reachable from a NAT guest: the resolver listens on the host's
+    // own address.
+    let dns = UdpSocket::bind((host_address(), 0)).await.unwrap();
+    let resolver = dns.local_addr().unwrap().to_string();
     let socket = socket.to_owned();
     let request = tokio::spawn(async move {
         capture(
@@ -394,11 +397,8 @@ async fn real_qemu_native_cli() {
     assert_eq!(piped.stdout, b"guest-term=<unset>\n");
 
     controlled_dns(&socket).await;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!(
-        "http://10.0.2.2:{}/nestlet-network",
-        listener.local_addr().unwrap().port()
-    );
+    let listener = TcpListener::bind((host_address(), 0)).await.unwrap();
+    let url = format!("http://{}/nestlet-network", listener.local_addr().unwrap());
     let run_socket = socket.clone();
     let run_url = url.clone();
     let networked = tokio::spawn(async move {

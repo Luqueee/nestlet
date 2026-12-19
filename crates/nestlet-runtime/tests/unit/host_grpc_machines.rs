@@ -964,7 +964,11 @@ fn networked(bridges: &[&str], default: Option<&str>, nat: bool) -> Fixture {
     Fixture {
         service: f
             .service
-            .with_networks(default.map(str::to_owned), nat, true)
+            .with_networks(
+                default.map(str::to_owned),
+                if nat { Nat::Available } else { Nat::Forbidden },
+                true,
+            )
             .with_tap_source(fake_tap),
         ..f
     }
@@ -4245,7 +4249,7 @@ async fn a_forward_needs_nat_a_valid_port_and_a_backend_that_can_forward() {
     }
     let plain = fixture(&["br0"], 8);
     let unsupported = Fixture {
-        service: plain.service.with_networks(None, true, false),
+        service: plain.service.with_networks(None, Nat::Available, false),
         ..plain
     };
     let error = unsupported.start_with(forwarding(80)).await.unwrap_err();
@@ -4301,8 +4305,40 @@ async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bri
         .await
         .unwrap_err();
     assert_eq!(error.code(), Code::FailedPrecondition);
-    assert_eq!(error.message(), "nat network is not available");
+    assert_eq!(
+        error.message(),
+        "nat network is forbidden by this host: remove \"nat\": false from host.json"
+    );
     assert_reason(&error, "network_unavailable", &[]);
+    // Allowed but without passt: the message names the package, and no NAT is advertised.
+    let plain = fixture(&["br0"], 8);
+    let no_passt = Fixture {
+        service: plain
+            .service
+            .with_networks(Some("br0".into()), Nat::NoPasst, true),
+        ..plain
+    };
+    let error = no_passt
+        .start_with(wire::CreateMachineRequest {
+            nat: Some(wire::NatNetwork {}),
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert_eq!(
+        error.message(),
+        "nat network needs passt, which this host does not have: install the passt package"
+    );
+    assert_reason(&error, "network_unavailable", &[]);
+    let report = MachinesService::negotiate_capabilities(
+        &no_passt.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(!report.nat_network);
     let both = wire::CreateMachineRequest {
         nat: Some(wire::NatNetwork {}),
         ..on(dhcp("br0"))
@@ -4562,7 +4598,7 @@ async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
     let f = Fixture {
         service: f
             .service
-            .with_networks(Some("br0".into()), false, false)
+            .with_networks(Some("br0".into()), Nat::Forbidden, false)
             .with_tap_source(refusing_tap),
         ..f
     };

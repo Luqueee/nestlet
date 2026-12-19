@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// File of an instance directory: `<host pid> <host start>`, plus ` <machine pid> <machine start>`
-/// once a machine runs in it.
+/// once a machine runs in it, and the same pair again for its `passt`, if it has one.
 const RECORD: &str = "machine.owner";
 const GONE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -79,35 +79,40 @@ pub fn claim(dir: &Path) -> io::Result<()> {
     write_record(dir, format!("{}\n", host_record()?))
 }
 
-/// Record `child`, a machine of this host, in the instance directory `dir`.
-pub(crate) fn record(child: &Child, dir: &Path) -> io::Result<()> {
+/// Record `child`, a machine of this host, and its `passt` in the instance directory `dir`.
+pub(crate) fn record(child: &Child, passt: Option<&Child>, dir: &Path) -> io::Result<()> {
     if !cfg!(target_os = "linux") {
         return Ok(());
     }
-    let (machine, start) = identity(child.id())?;
-    write_record(dir, format!("{} {machine} {start}\n", host_record()?))
+    let mut text = host_record()?;
+    for child in std::iter::once(child).chain(passt) {
+        let (pid, start) = identity(child.id())?;
+        text.push_str(&format!(" {pid} {start}"));
+    }
+    text.push('\n');
+    write_record(dir, text)
 }
 
-fn read_record(dir: &Path) -> Option<(Identity, Option<Identity>)> {
+/// The recorded host and the processes it started in the directory.
+fn read_record(dir: &Path) -> Option<(Identity, Vec<Identity>)> {
     let text = fs::read_to_string(dir.join(RECORD)).ok()?;
     let numbers = text
         .split_whitespace()
         .map(|number| number.parse::<u64>().ok())
         .collect::<Option<Vec<_>>>()?;
     let id = |pid: u64, start| Some((u32::try_from(pid).ok()?, start));
-    match numbers[..] {
-        [host, host_start] => Some((id(host, host_start)?, None)),
-        [host, host_start, machine, machine_start] => {
-            Some((id(host, host_start)?, Some(id(machine, machine_start)?)))
-        }
-        _ => None,
+    if numbers.len() < 2 || numbers.len() % 2 != 0 {
+        return None;
     }
+    let mut pairs = numbers.chunks(2).map(|pair| id(pair[0], pair[1]));
+    let host = pairs.next()??;
+    Some((host, pairs.collect::<Option<Vec<_>>>()?))
 }
 
 /// For every instance directory in `root` whose recorded host is gone: kill the recorded
-/// machine if it is still that process, then remove the directory. A directory with no record,
-/// of a live host, or whose machine cannot be confirmed ended is left alone. Returns how many
-/// machines it killed.
+/// machine and its passt if they are still those processes, then remove the directory. A
+/// directory with no record, of a live host, or whose processes cannot be confirmed ended is left
+/// alone. Returns how many processes it killed.
 pub fn reap_dead_hosts(root: &Path) -> io::Result<usize> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
@@ -124,30 +129,29 @@ pub fn reap_dead_hosts(root: &Path) -> io::Result<usize> {
     let mut killed = 0;
     for entry in entries {
         let dir = entry?.path();
-        let Some((host, machine)) = read_record(&dir) else {
+        let Some((host, children)) = read_record(&dir) else {
             continue;
         };
         // Unknown counts as alive: only a proven-gone host loses its machines.
         if running(host).unwrap_or(true) {
             continue;
         }
-        if let Some(machine) = machine
-            && running(machine).unwrap_or(true)
-        {
-            // SAFETY: plain signal to a process just verified by pid and start time.
-            if unsafe { libc::kill(machine.0 as libc::pid_t, libc::SIGKILL) } == 0 {
-                killed += 1;
-            }
-            let started = Instant::now();
-            while running(machine).unwrap_or(true) {
-                if started.elapsed() > GONE_TIMEOUT {
-                    break;
+        let mut ended = true;
+        for child in children {
+            if running(child).unwrap_or(true) {
+                // SAFETY: plain signal to a process just verified by pid and start time.
+                if unsafe { libc::kill(child.0 as libc::pid_t, libc::SIGKILL) } == 0 {
+                    killed += 1;
                 }
-                thread::sleep(Duration::from_millis(10));
+                let started = Instant::now();
+                while running(child).unwrap_or(true) && started.elapsed() <= GONE_TIMEOUT {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                ended &= !running(child).unwrap_or(true);
             }
-            if running(machine).unwrap_or(true) {
-                continue;
-            }
+        }
+        if !ended {
+            continue;
         }
         match fs::remove_dir_all(&dir) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -213,6 +217,40 @@ mod tests {
         assert!(!killed.exists());
         // The recorded machine is no longer that process, so there is nothing left to kill.
         assert!(!kept.exists());
+        recycled.kill().unwrap();
+        recycled.wait().unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_passt_of_a_dead_host_dies_with_its_machine_and_only_when_its_start_time_matches() {
+        let root = scratch("passt");
+        let (mut machine, mut passt, mut recycled) = (sleeper(), sleeper(), sleeper());
+        let (m, p, r) = (
+            identity(machine.id()).unwrap(),
+            identity(passt.id()).unwrap(),
+            identity(recycled.id()).unwrap(),
+        );
+        let host = dead_host();
+        let dir = root.join("m");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(RECORD),
+            format!("{} {} {} {} {} {}\n", host.0, host.1, m.0, m.1, p.0, p.1),
+        )
+        .unwrap();
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(
+            other.join(RECORD),
+            format!("{} {} {} {}\n", host.0, host.1, r.0, r.1 + 1),
+        )
+        .unwrap();
+        assert_eq!(reap_dead_hosts(&root).unwrap(), 2);
+        assert!(machine.wait().is_ok_and(|status| !status.success()));
+        assert!(passt.wait().is_ok_and(|status| !status.success()));
+        assert!(recycled.try_wait().unwrap().is_none());
+        assert!(!dir.exists() && !other.exists());
         recycled.kill().unwrap();
         recycled.wait().unwrap();
         fs::remove_dir_all(&root).unwrap();

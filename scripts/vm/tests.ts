@@ -122,6 +122,7 @@ async function verify(): Promise<void> {
     'git',
     'qemu-system-x86_64',
     'qemu-img',
+    'passt',
     'sha256sum',
     'unshare',
     'mount',

@@ -264,21 +264,28 @@ impl Fixture {
         );
         let executable = std::env::current_exe().unwrap();
         let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do\n if [ \"$1\" = '-chardev' ]; then shift; socket=${{1#*path=}}; fi\n if [ \"$1\" = '-netdev' ]; then shift; host=${{1#*hostfwd=tcp:}}; host=${{host%%-*}}; fi\n shift\ndone\nexport NESTLET_CHILD_MODE='{mode}' NESTLET_CHILD_SOCKET=\"$socket\" NESTLET_CHILD_FORWARD=\"$host\" NESTLET_FORWARD_DIR='{}'\nexec '{}' --exact lifecycle_tests::controlled_child --nocapture\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do\n if [ \"$1\" = '-chardev' ]; then shift; socket=${{1#*path=}}; fi\n shift\ndone\nexport NESTLET_CHILD_MODE='{mode}' NESTLET_CHILD_SOCKET=\"$socket\"\nexec '{}' --exact lifecycle_tests::controlled_child --nocapture\n",
             dir.join("args").display(),
-            dir.display(),
             executable.display()
         );
         super::test_support::write_executable(&dir.join("qemu"), &script);
+        // A passt stand-in: serves its socket and, in `forward` mode, the host side of its rules.
+        let passt = format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile [ $# -gt 0 ]; do\n if [ \"$1\" = '--socket' ]; then shift; socket=$1; fi\n if [ \"$1\" = '--pid' ]; then shift; pidfile=$1; fi\n if [ \"$1\" = '--tcp-ports' ]; then shift; case $1 in */*) rest=${{1#*/}}; host=${{1%%/*}}:${{rest%%:*}};; esac; fi\n shift\ndone\nexport NESTLET_CHILD_MODE='{mode}' NESTLET_CHILD_SOCKET=\"$socket\" NESTLET_CHILD_PID=\"$pidfile\" NESTLET_CHILD_FORWARD=\"$host\" NESTLET_FORWARD_DIR='{}'\nexec '{}' --exact lifecycle_tests::controlled_passt --nocapture\n",
+            dir.join("passt-args").display(),
+            dir.display(),
+            executable.display()
+        );
+        super::test_support::write_executable(&dir.join("passt"), &passt);
         Self(dir)
     }
     fn config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
             run_root: None,
-            backend: std::sync::Arc::new(crate::QemuBackend::new(
-                self.0.join("qemu"),
-                self.0.join("img"),
-            )),
+            backend: std::sync::Arc::new(
+                crate::QemuBackend::new(self.0.join("qemu"), self.0.join("img"))
+                    .with_passt(self.0.join("passt")),
+            ),
             platform: crate::Platform::LINUX_X86_64,
             resources: crate::MachineResources::default(),
             kernel: self.0.join("kernel"),
@@ -323,13 +330,6 @@ fn controlled_child() {
             std::thread::park();
         }
     }
-    let listener = if mode == "forward" {
-        let path = PathBuf::from(std::env::var("NESTLET_FORWARD_DIR").unwrap())
-            .join(std::env::var("NESTLET_CHILD_FORWARD").unwrap());
-        Some(UnixListener::bind(path).unwrap())
-    } else {
-        None
-    };
     let mut socket = UnixStream::connect(std::env::var("NESTLET_CHILD_SOCKET").unwrap()).unwrap();
     if mode == "invalid_cleanup" {
         let directory = PathBuf::from(std::env::var("NESTLET_CHILD_SOCKET").unwrap())
@@ -355,8 +355,29 @@ fn controlled_child() {
         "timeout" => (),
         _ => panic!("unknown mode"),
     }
-    if let Some(listener) = listener {
-        for mut connection in listener.incoming().flatten() {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// The passt stand-in: its socket exists while it runs, and in `forward` mode so does the
+/// host side of its forward rule, which answers `owned`.
+#[test]
+fn controlled_passt() {
+    let Ok(mode) = std::env::var("NESTLET_CHILD_MODE") else {
+        return;
+    };
+    let _socket = UnixListener::bind(std::env::var("NESTLET_CHILD_SOCKET").unwrap()).unwrap();
+    // Like passt, ready once the pid file says so.
+    fs::write(
+        std::env::var("NESTLET_CHILD_PID").unwrap(),
+        format!("{}\n", std::process::id()),
+    )
+    .unwrap();
+    if mode == "forward" {
+        let path = PathBuf::from(std::env::var("NESTLET_FORWARD_DIR").unwrap())
+            .join(std::env::var("NESTLET_CHILD_FORWARD").unwrap());
+        for mut connection in UnixListener::bind(path).unwrap().incoming().flatten() {
             connection.write_all(b"owned").unwrap();
         }
     }
@@ -548,10 +569,14 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
             "-display",
             "none",
         ];
-        if let Some(netdev) = network {
+        let netdev = format!(
+            "stream,id=net0,server=off,addr.type=unix,addr.path={}",
+            directory.join("passt.sock").display()
+        );
+        if network.is_some() {
             expected.extend([
                 "-netdev",
-                netdev,
+                &netdev,
                 "-device",
                 "virtio-net-pci,netdev=net0",
                 "-serial",
@@ -688,6 +713,7 @@ fn invalid_bridge_requests_fail_before_launch() {
         config.network = Some(NetworkConfig {
             forwards,
             bridge: Some(bridge),
+            ..Default::default()
         });
         let error = Workspace::start(config).err().unwrap();
         assert!(error.to_string().contains(text), "{error}");
@@ -852,7 +878,13 @@ fn networking_is_opt_in_and_rules_reach_qemu() {
     });
     let mut online = Workspace::start(config).unwrap();
     let args = fs::read_to_string(fixture.0.join("args")).unwrap();
-    assert!(args.contains("-netdev\nuser,id=net0,hostfwd=tcp:127.0.0.2:31234-10.0.2.15:8080\n"));
+    assert!(args.contains("-netdev\nstream,id=net0,server=off,addr.type=unix,addr.path="));
+    let passt = fs::read_to_string(fixture.0.join("passt-args")).unwrap();
+    assert!(
+        passt.contains("--tcp-ports\n127.0.0.2/31234:8080\n"),
+        "{passt}"
+    );
+    assert!(passt.contains("--no-map-gw\n"), "{passt}");
     assert!(args.contains("-device\nvirtio-net-pci,netdev=net0\n"));
     assert_eq!(
         online.forwarded_endpoints(),
@@ -944,10 +976,10 @@ fn invalid_forwards_fail_before_preparation() {
         ("127.0.0.1:1234", "10.0.2.15:0"),
     ] {
         let mut config = fixture.config();
-        config.backend = std::sync::Arc::new(crate::QemuBackend::new(
-            fixture.0.join("qemu"),
-            fixture.0.join("missing"),
-        ));
+        config.backend = std::sync::Arc::new(
+            crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("missing"))
+                .with_passt(fixture.0.join("passt")),
+        );
         config.network = Some(NetworkConfig {
             forwards: vec![TcpForward {
                 host: host.parse().unwrap(),

@@ -65,7 +65,7 @@ nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
 
 The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
-Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables QEMU user-mode networking and DNS but no port forwarding. A networked VM may reach host or LAN services. Use trusted workloads; this is not an egress firewall.
+Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables NAT (served by `passt`, which `nestlet setup` checks for) and DNS but no port forwarding. A networked VM reaches the outside, including the host's LAN addresses and the LAN, but not services that listen only on the host's loopback. Use trusted workloads; this is not an egress firewall.
 
 ### Rust API
 

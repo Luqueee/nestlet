@@ -61,7 +61,11 @@ impl Harness {
                 let system = qemu.clone().expect("resolved QEMU executable");
                 let images = qemu_img.clone().expect("resolved QEMU image utility");
                 Self {
-                    backend: Arc::new(QemuBackend::new(system, images.clone())),
+                    // passt serves the user-mode network: required, so no network case skips.
+                    backend: Arc::new(
+                        QemuBackend::new(system, images.clone())
+                            .with_passt(crate::registry::executable("passt")),
+                    ),
                     platform: Platform::LINUX_X86_64,
                     fixture: Some(RealFixture {
                         images: Some(images),
@@ -235,7 +239,7 @@ impl Harness {
     }
 
     pub(crate) fn assert_forward_collision_diagnostic(&self, cause: &str, collision: SocketAddrV4) {
-        crate::qemu_specific::assert_forward_collision(cause, collision, self.guest_ipv4());
+        crate::qemu_specific::assert_forward_collision(cause, collision);
     }
 
     pub(crate) fn disk_from_raw(&self, raw: &Path, disk: &Path) {

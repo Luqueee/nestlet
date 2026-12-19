@@ -8,6 +8,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::QemuMachine;
+use super::passt::{self, Passt};
 use crate::diagnostics::Diagnostics;
 use crate::tap::Tap;
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
@@ -37,6 +38,7 @@ fn command(
     spec: &MachineSpec<'_>,
     socket: &Path,
     tap: Option<&Tap>,
+    passt_socket: Option<&Path>,
 ) -> io::Result<Command> {
     let mut command = Command::new(executable);
     command
@@ -50,17 +52,20 @@ fn command(
     }
     if let Some(network) = spec.network {
         use std::fmt::Write;
-        let mut netdev = String::from("user,id=net0");
         let mut device = String::from("virtio-net-pci,netdev=net0");
-        if let Some(bridge) = &network.bridge {
+        let netdev = if let Some(bridge) = &network.bridge {
             let tap = tap.ok_or_else(|| io::Error::other("a bridge attachment needs its TAP"))?;
-            netdev = format!("tap,id=net0,fd={}", tap.fd().as_raw_fd());
             write!(device, ",mac={}", bridge.mac_string()).unwrap();
-        }
-        for forward in &network.forwards {
-            write!(netdev, ",hostfwd=tcp:{}-{}", forward.host, forward.guest).unwrap();
-        }
-        command.args(["-netdev", &netdev, "-device", &device, "-serial", "stdio"]);
+            OsString::from(format!("tap,id=net0,fd={}", tap.fd().as_raw_fd()))
+        } else {
+            let socket = passt_socket
+                .ok_or_else(|| io::Error::other("user-mode networking needs its passt socket"))?;
+            passt::netdev(socket)
+        };
+        command
+            .arg("-netdev")
+            .arg(netdev)
+            .args(["-device", &device, "-serial", "stdio"]);
     } else {
         command.args(["-net", "none"]);
     }
@@ -155,8 +160,10 @@ fn command(
     Ok(command)
 }
 
+/// `passt` serves the NIC of a user-mode network; the machine owns the process it starts.
 pub(super) fn launch(
     executable: &Path,
+    passt: Option<&Path>,
     spec: &MachineSpec<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
@@ -165,7 +172,32 @@ pub(super) fn launch(
         Some(bridge) => Some((bridge.tap_source)(&bridge.bridge)?),
         None => None,
     };
-    let mut command = command(executable, spec, socket, tap.as_ref())?;
+    // Dropped with the machine, or here if the launch fails: a passt never outlives its QEMU.
+    let passt = match (spec.network, passt, socket.parent()) {
+        (Some(network), passt, dir) if network.bridge.is_none() => {
+            let passt =
+                passt.ok_or_else(|| io::Error::other("user-mode networking needs passt"))?;
+            let dir = dir.ok_or_else(|| io::Error::other("the control socket has no directory"))?;
+            Some(Passt::start(
+                passt,
+                dir,
+                &network.forwards,
+                network.host_loopback,
+            )?)
+        }
+        _ => None,
+    };
+    let passt_socket = passt
+        .as_ref()
+        .and_then(|_| socket.parent())
+        .map(passt::socket);
+    let mut command = command(
+        executable,
+        spec,
+        socket,
+        tap.as_ref(),
+        passt_socket.as_deref(),
+    )?;
     if let Some(tap) = &tap {
         let fd = tap.fd().as_raw_fd();
         // SAFETY: only fcntl runs between fork and exec; it is async-signal-safe.
@@ -196,7 +228,8 @@ pub(super) fn launch(
     let mut child = crate::spawner::spawn(command)?;
     // The record is how a later host finds this machine if the kernel did not kill it with us.
     if let Some(dir) = socket.parent()
-        && let Err(error) = crate::orphans::record(&child, dir)
+        && let Err(error) =
+            crate::orphans::record(&child, passt.as_ref().map(|passt| &passt.child), dir)
     {
         let _ = child.kill();
         let _ = child.wait();
@@ -204,6 +237,7 @@ pub(super) fn launch(
     }
     Ok(QemuMachine {
         child,
+        passt,
         stderr,
         network,
         qmp: monitored(spec).then(|| socket.with_extension("qmp")),
@@ -238,7 +272,7 @@ mod tests {
             restore: false,
         };
         let tap = (network.bridge.as_ref().unwrap().tap_source)("br0").unwrap();
-        command(path, &spec, path, Some(&tap))
+        command(path, &spec, path, Some(&tap), None)
             .unwrap()
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())

@@ -1,9 +1,12 @@
-use std::net::{Ipv4Addr, SocketAddrV4};
+use std::net::SocketAddrV4;
 
-pub(crate) fn assert_forward_collision(cause: &str, collision: SocketAddrV4, guest: Ipv4Addr) {
+/// The backend's own diagnostic for a forward whose host port is taken (passt's wording).
+pub(crate) fn assert_forward_collision(cause: &str, collision: SocketAddrV4) {
     assert!(
         cause.contains(&format!(
-            "Could not set up host forwarding rule 'tcp:{collision}-{guest}:8080'"
+            "Listen failed for HOST TCP port {}/{}",
+            collision.ip(),
+            collision.port()
         )),
         "{cause}"
     );

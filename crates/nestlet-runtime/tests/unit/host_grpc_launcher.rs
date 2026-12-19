@@ -92,8 +92,10 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
     ));
     assert_eq!(defaults.max_machines, 4);
     assert_eq!(defaults.lease_ms, 3000);
-    assert!(defaults.store.is_none() && defaults.registries.is_none() && !defaults.nat);
+    assert!(defaults.store.is_none() && defaults.registries.is_none() && defaults.nat);
     defaults.validate_host().unwrap();
+    assert!(!Config::parse(br#"{"nat": false}"#).unwrap().nat);
+    assert!(defaults.passt.is_none());
     let base = serde_json::json!({
         "socket": "/tmp/host.sock",
         "store": "/store",
