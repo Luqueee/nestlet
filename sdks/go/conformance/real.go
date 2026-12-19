@@ -50,7 +50,8 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 	}
 	// The lease and capacity values are left to the host's defaults on purpose: this run is the
 	// end-to-end check that a host with none of them starts.
-	client, socket, terminate, err := launchHost(ctx, hostSpec{executable: executable, config: config, dataHome: env("XDG_DATA_HOME")})
+	spec := hostSpec{executable: executable, config: config, dataHome: env("XDG_DATA_HOME")}
+	client, socket, terminate, err := launchHost(ctx, spec)
 	if err != nil {
 		return nil, fmt.Errorf("starting nestlet-host: %w", err)
 	}
@@ -61,5 +62,5 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 	if bin := env("NESTLET_FAULT_HOST_BIN"); bin != "" {
 		fixtures["fault_host"] = bin
 	}
-	return &runningHost{client: client, socket: socket, terminate: terminate, fixtures: fixtures}, nil
+	return &runningHost{client: client, socket: socket, terminate: terminate, spec: &spec, fixtures: fixtures}, nil
 }

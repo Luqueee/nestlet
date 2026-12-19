@@ -350,6 +350,7 @@ impl Runtime for FakeRuntime {
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        _: Option<&Path>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);

@@ -12,6 +12,7 @@ mod host_grpc;
 mod images;
 #[doc(hidden)]
 pub mod install;
+mod kept;
 mod lifecycle;
 mod process;
 mod readiness;

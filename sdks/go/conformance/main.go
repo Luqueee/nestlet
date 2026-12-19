@@ -366,6 +366,13 @@ func runSteps(ctx context.Context, c *nestlet.Client, table map[string]operation
 			}
 			dialed = append(dialed, next)
 			c = next
+		case s.Call == "host.restart":
+			next, err := cx.restart(ctx)
+			if err != nil {
+				return fail(where, "%v", err)
+			}
+			dialed = append(dialed, next)
+			c = next
 		default:
 			if err := attempt(ctx, c, table, s, cx, where); err != nil {
 				return err
@@ -407,7 +414,7 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 		}
 	}
 	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
-		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }}
+		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }, restart: host.restart}
 	table := operations(host.socket)
 	if err := runSteps(ctx, host.client, table, sc.Steps, cx); err != nil {
 		return o, err

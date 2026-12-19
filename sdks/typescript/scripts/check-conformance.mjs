@@ -98,6 +98,7 @@ const localCalls = new Set([
   'connect',
   'client.close',
   'client.connect',
+  'host.restart',
   'machines.workload',
 ]);
 

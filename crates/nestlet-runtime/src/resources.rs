@@ -281,6 +281,56 @@ impl Resources {
         })
     }
 
+    /// Take over the instance directory of a machine a previous host kept: its overlays are
+    /// already there. Binds a fresh control socket (the old file is stale) and marks the
+    /// directory as this host's.
+    pub(crate) fn adopt(directory: &Path, disk_extension: &'static str) -> io::Result<Self> {
+        let handle = File::open(directory)?;
+        let mut resources = Self {
+            directory: OwnedDirectory {
+                path: directory.to_owned(),
+                handle: Arc::new(handle),
+            },
+            listener: None,
+            workspace_overlay: None,
+            disk_extension,
+            macos: None,
+            firmware_vars: None,
+            top: None,
+            pins: Vec::new(),
+            cleaned: true,
+        };
+        let missing = |what: &str, path: &Path| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "the {what} of a kept machine is missing: {}",
+                    path.display()
+                ),
+            )
+        };
+        let overlay = resources.overlay_path();
+        if !overlay.is_file() {
+            return Err(missing("root disk", &overlay));
+        }
+        let workspace = directory.join(format!("workspace.{disk_extension}"));
+        if !workspace.is_file() {
+            return Err(missing("workspace disk", &workspace));
+        }
+        resources.workspace_overlay = Some(workspace);
+        match fs::remove_file(resources.socket_path()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        nestlet_vmm::orphans::claim(directory)?;
+        resources
+            .bind_control_socket()
+            .map_err(|error| error.source)?;
+        // From here the directory is this value's to remove, as after a preparation.
+        resources.cleaned = false;
+        Ok(resources)
+    }
+
     pub(crate) fn firmware_vars(&self) -> Option<&Path> {
         self.firmware_vars.as_deref()
     }

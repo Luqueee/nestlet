@@ -61,6 +61,7 @@ async function execute(scenario, kind, start) {
       unique: new Map(),
       scratch,
       fixtures: host.fixtures,
+      restart: () => host.restart(),
       connect: () => {
         const another = createNestletClient({ socketPath: host.socket });
         opened.push(another);
