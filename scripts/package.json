@@ -15,6 +15,7 @@
     "guest:pin": "bun guest/pin.ts",
     "guest:check": "bun guest/pin.ts --check",
     "release:binaries": "bun release/binaries.ts",
+    "release:prepare": "bun release/prepare.ts",
     "macos:build": "bun macos/build.ts",
     "macos:seal": "bun macos/seal.ts",
     "macos:install-agent": "bun build --compile --target=bun-darwin-arm64 macos/install-agent.ts --outfile macos/dist/install-agent"
