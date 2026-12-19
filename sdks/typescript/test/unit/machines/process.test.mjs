@@ -49,6 +49,7 @@ await test('spawn sends the start, relays output and input, and settles with the
         value: {
           machineId: 'm-1',
           argv: ['/bin/cat', 'x'],
+          imageDefault: false,
           env: [{ key: 'A', value: 'b' }],
           cwd: '/tmp',
           user: 'app:web',
@@ -82,6 +83,21 @@ await test('spawn sends the start, relays output and input, and settles with the
     assert.equal(await err, 'oops');
     // Once it has ended nothing more can be sent.
     await assert.rejects(process.stdin.write('late'), kind('failed-precondition'));
+  } finally {
+    await host.close();
+  }
+});
+
+await test('spawn passes the image default to the host, which owns its validation', async () => {
+  const host = await processHost();
+  try {
+    const pending = host.machine.spawn([], { imageDefault: true });
+    const session = await opened(host.sessions);
+    const [start] = plain(await received(session, 1));
+    assert.equal(start.value.imageDefault, true);
+    assert.deepEqual(start.value.argv, []);
+    session.reply(started);
+    (await pending).kill();
   } finally {
     await host.close();
   }

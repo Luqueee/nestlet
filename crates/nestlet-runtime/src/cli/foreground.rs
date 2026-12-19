@@ -128,7 +128,7 @@ async fn execute(
             request_id,
             image: Some(wire::ImageRef {
                 host_id: String::new(),
-                reference: image.clone(),
+                reference: image,
             }),
             nat: network.then_some(wire::NatNetwork {}),
             ownership_mode: wire::OwnershipMode::Stream as i32,
@@ -144,19 +144,6 @@ async fn execute(
         })?;
     let id = machine.machine_id;
     session.id = Some(id.clone());
-    let argv = if argv.is_empty() {
-        let detail = client
-            .inspect_image(image)
-            .await
-            .map_err(|_| error("cannot read the image's metadata"))?;
-        serde_json::from_str(&detail.config_json)
-            .ok()
-            .and_then(|config| crate::host::default_argv(&config))
-            .filter(|argv| super::valid_argv(argv))
-            .ok_or_else(|| error("image has no executable default command"))?
-    } else {
-        argv
-    };
     session.owner = Some(
         tokio::time::timeout(ATTACH_TIMEOUT, client.own(id.clone()))
             .await
@@ -167,6 +154,7 @@ async fn execute(
         client,
         wire::ProcessStart {
             machine_id: id,
+            image_default: argv.is_empty(),
             argv,
             env: env
                 .into_iter()
@@ -203,7 +191,13 @@ async fn process(
     )
     .await
     .map_err(|_| error("host attachment timed out"))?
-    .map_err(|_| error("attachment failed"))?;
+    .map_err(|status| match status.code() {
+        // The host owns validation: its reason (e.g. an image with no default command) is the message.
+        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => {
+            io::Error::other(status.message().to_owned()).into()
+        }
+        _ => error("attachment failed"),
+    })?;
     let (input_tx, mut input_rx) = mpsc::channel(QUEUE);
     if stdin {
         std::thread::spawn(move || {

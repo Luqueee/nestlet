@@ -187,7 +187,7 @@ type runResult struct {
 // its end. `killAfterMs` closes the process through the SDK; any other failure stays a failure.
 func runProcess(ctx context.Context, m *nestlet.Machine, a args) (any, error) {
 	o := a.obj("options")
-	options := &nestlet.ProcessOptions{Cwd: o.str("cwd"), User: o.str("user"), Stdin: a.has("input")}
+	options := &nestlet.ProcessOptions{ImageDefault: o["imageDefault"] == true, Cwd: o.str("cwd"), User: o.str("user"), Stdin: a.has("input")}
 	if t := o.obj("terminal"); t != nil {
 		options.Terminal = &nestlet.TerminalSize{Rows: t.u32("rows"), Cols: t.u32("cols")}
 	}

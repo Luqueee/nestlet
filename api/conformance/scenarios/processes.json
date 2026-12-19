@@ -1047,6 +1047,223 @@
           "on": "m"
         }
       ]
+    },
+    {
+      "id": "processes.image-default-command",
+      "title": "A process started with the image default runs its Entrypoint followed by its Cmd",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Image default process"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": ["/workload", "check-no-entrypoint"]
+          },
+          "expect": {
+            "exitCode": 0
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [],
+            "options": {
+              "imageDefault": true
+            }
+          },
+          "expect": {
+            "exitCode": 0,
+            "stdout": {
+              "$length": 0
+            }
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": ["/workload", "check-no-entrypoint"]
+          },
+          "expect": {
+            "exitCode": 1
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.image-default-excludes-argv",
+      "title": "A process start with both an argv and the image default is refused and runs nothing",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Image default refused"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "fixture:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "default-args"
+            ],
+            "options": {
+              "imageDefault": true
+            }
+          },
+          "error": {
+            "reason": "invalid_argument"
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    },
+    {
+      "id": "processes.image-default-needs-an-image-machine",
+      "title": "The image default of a system-disk machine is refused",
+      "verifies": {
+        "capability": "machine-workloads",
+        "requirement": "Interactive process streams",
+        "scenario": "Image default refused"
+      },
+      "requires": [
+        "system_disks",
+        "machine_process"
+      ],
+      "host": [
+        "real"
+      ],
+      "fixtures": [
+        "system_disk"
+      ],
+      "setup": {
+        "system": {
+          "max_machines": 2
+        }
+      },
+      "steps": [
+        {
+          "call": "start",
+          "args": {
+            "system": {
+              "$fixture": "system_disk"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [],
+            "options": {
+              "imageDefault": true
+            }
+          },
+          "error": {
+            "reason": "unsupported_for_image_machines"
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
     }
   ]
 }

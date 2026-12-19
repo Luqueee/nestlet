@@ -99,14 +99,14 @@ func TestSpawnRelaysInputAndOutputAndEndsWithTheExit(t *testing.T) {
 		}
 	})
 	p, err := m.Spawn(context.Background(), []string{"/bin/cat", "x"}, &ProcessOptions{
-		Env: map[string]string{"A": "b"}, Cwd: "/tmp", User: "app:web", Stdin: true,
+		Env: map[string]string{"A": "b"}, Cwd: "/tmp", User: "app:web", Stdin: true, ImageDefault: true,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := (<-received).GetStart()
 	if start.GetMachineId() != "m1" || len(start.GetArgv()) != 2 || start.GetCwd() != "/tmp" || start.GetUser() != "app:web" ||
-		!start.GetStdin() || len(start.GetEnv()) != 1 || start.GetEnv()[0].GetKey() != "A" || start.GetEnv()[0].GetValue() != "b" {
+		!start.GetStdin() || !start.GetImageDefault() || len(start.GetEnv()) != 1 || start.GetEnv()[0].GetKey() != "A" || start.GetEnv()[0].GetValue() != "b" {
 		t.Fatalf("start: %v", start)
 	}
 	stdout, stderr := make(chan string, 1), make(chan string, 1)
