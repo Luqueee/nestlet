@@ -65,6 +65,8 @@ cd scripts && bun test && bun run check
 
 `bun test` tests the verification scripts in an isolated temporary directory using simulated tools; it is not evidence that real tools ran. `bun run check` runs real formatting, locked compilation, Clippy, workspace tests (including architecture fixtures), dependency bans, `openspec validate --all --strict --no-interactive`, and the real architecture checker in JSON mode. It checks pinned versions and fails on missing prerequisites, failures or interruption. The checker may locally succeed with a visible pending-review warning; this is not approval. OpenSpec validation checks artifact validity, not implementation conformance. The supported analysis scope and exclusions are described above. These commands do not run the ignored real-VM smoke or verify isolation, license, advisory, other platforms or other feature configurations.
 
+`bun run check:shell` runs ShellCheck 0.12.0 (`bun run setup:ci shellcheck` installs it in CI) over every tracked `*.sh`, `install/install.sh` included, failing on warnings and errors; CI runs it as the `shell` job.
+
 The TypeScript client gate also runs its build, unit tests, the conformance scenario check and the scenarios against a fake host (it needs the built `nestlet-host`: `NESTLET_HOST_BIN`, or `target/debug/nestlet-host`), Oxfmt, type-aware Oxlint and package architecture checker. The lint and format rules match Luqu's OXC configuration, with paths adapted for generated code and the client's test files. The client checker validates its explicit import allowlist and public declaration surface separately from the Cargo policy.
 
 For a future integration job, pass `--integration` to the check:

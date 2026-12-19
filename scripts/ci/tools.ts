@@ -1,5 +1,5 @@
 // Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [zig] [zigbuild]
+// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [zig] [zigbuild] [shellcheck]
 import { append, mkdirp, mkdtemp } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
@@ -95,6 +95,15 @@ for (const tool of Bun.argv.slice(2)) {
       );
       await must(['tar', 'xJf', `${tools}/zig.txz`, '-C', tools]);
       await exposeBin(`${tools}/zig-x86_64-linux-0.14.1`);
+      break;
+    case 'shellcheck': // 0.12.0
+      await fetchTo(
+        'https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.x86_64.tar.xz',
+        '28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754',
+        `${tools}/shellcheck.txz`,
+      );
+      await must(['tar', 'xJf', `${tools}/shellcheck.txz`, '-C', tools]);
+      await exposeBin(`${tools}/shellcheck-v0.12.0`);
       break;
     case 'zigbuild': // cargo-zigbuild 0.24.0 (needs `cargo`)
       await must(['cargo', 'install', '--locked', '--root', tools, 'cargo-zigbuild@0.24.0']);
