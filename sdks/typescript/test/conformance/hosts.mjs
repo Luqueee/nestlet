@@ -14,7 +14,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { startFakeHost } from '../support/fake-host.mjs';
 import { hostConfig } from '../support/real-support.mjs';
 
-/** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void> }} RunningHost */
+/** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void>, restart(): Promise<void> }} RunningHost */
 
 const MiB = 1024 * 1024;
 
@@ -43,7 +43,14 @@ export async function startFake(bin, limits = {}) {
     max_volume_bytes: 64 * MiB,
     ...limits,
   });
-  return { socket: host.socket, fixtures: {}, stop: () => host.stop() };
+  return {
+    socket: host.socket,
+    fixtures: {},
+    stop: () => host.stop(),
+    restart: async () => {
+      throw new Error('host.restart needs a real host');
+    },
+  };
 }
 
 /** The lab of the real tests, read once. @returns {import('../support/real-support.mjs').Lab} */
@@ -92,6 +99,26 @@ async function stopHost(child) {
   if (child.pid) killGroup(child.pid);
 }
 
+/**
+ * Ends a host with SIGTERM and requires a clean exit (status 0) within 10 s.
+ * @param {import('node:child_process').ChildProcess} child
+ */
+async function terminateHost(child) {
+  if (child.exitCode === null && child.signalCode === null) {
+    if (child.pid) process.kill(-child.pid, 'SIGTERM');
+    const grace = new AbortController();
+    const timeout = sleep(10_000, 'timeout', { signal: grace.signal }).catch(() => {});
+    await Promise.race([once(child, 'exit'), timeout]);
+    grace.abort();
+  }
+  const { exitCode, signalCode } = child;
+  if (child.pid) killGroup(child.pid); // whatever the host left behind
+  if (exitCode !== 0)
+    throw new Error(
+      `nestlet-host did not exit with status 0 after SIGTERM (status ${exitCode ?? 'none'}, signal ${signalCode ?? 'none'})`,
+    );
+}
+
 /** @param {import('node:child_process').ChildProcess} child @param {string} socket */
 async function listening(child, socket) {
   for (let waited = 0; waited < 20_000; waited += 50) {
@@ -106,6 +133,22 @@ async function listening(child, socket) {
     await sleep(50);
   }
   throw new Error('nestlet-host did not create its socket');
+}
+
+/** Starts the host on the `host.json` of `dir` and waits for its socket. @param {string} hostBin @param {string} dir @param {string} socket @param {string} dataHome */
+async function launchHost(hostBin, dir, socket, dataHome) {
+  const started = spawn(hostBin, [join(dir, 'host.json')], {
+    stdio: 'inherit',
+    detached: true,
+    env: { ...process.env, XDG_DATA_HOME: dataHome },
+  });
+  try {
+    await listening(started, socket);
+  } catch (error) {
+    if (started.pid) killGroup(started.pid);
+    throw error;
+  }
+  return started;
 }
 
 /**
@@ -129,15 +172,11 @@ export async function startReal(limits = {}) {
     throw error;
   }
   const hostBin = (limits.faults && faultHostBinary()) || lab.hostBin;
-  const child = spawn(hostBin, [join(dir, 'host.json')], {
-    stdio: 'inherit',
-    detached: true,
-    env: { ...process.env, XDG_DATA_HOME: lab.dataHome },
-  });
+  const launch = () => launchHost(hostBin, dir, socket, lab.dataHome);
+  let child;
   try {
-    await listening(child, socket);
+    child = await launch();
   } catch (error) {
-    if (child.pid) killGroup(child.pid);
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
@@ -151,6 +190,11 @@ export async function startReal(limits = {}) {
     async stop() {
       await stopHost(child);
       await rm(dir, { recursive: true, force: true });
+    },
+    async restart() {
+      await terminateHost(child);
+      await rm(socket, { force: true }); // else the new host's socket looks ready at once
+      child = await launch();
     },
   };
 }

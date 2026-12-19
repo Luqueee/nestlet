@@ -6,7 +6,7 @@
 #![allow(clippy::result_large_err)]
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
-    io,
+    fs, io,
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::{
@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+use prost::Message as _;
 use sha2::{Digest, Sha256};
 use tonic::{Code, Request, Response, Status};
 
@@ -23,6 +24,7 @@ use super::faults;
 use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
 use crate::build::context::{ContextError, ContextWriter};
+use crate::kept::{Adoptable, KeptMachine, MachineStore};
 use crate::pull_layout;
 use crate::volumes::check_mount_paths;
 use crate::{
@@ -58,6 +60,8 @@ const DEFAULT_SEAL: Duration = Duration::from_secs(120);
 const MAX_SEAL: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a host that is stopping gives a kept machine's guest to power off.
+const KEEP_TIMEOUT: Duration = Duration::from_secs(20);
 const DEFAULT_SNAPSHOT: Duration = Duration::from_secs(120);
 const MAX_SNAPSHOT: Duration = Duration::from_secs(600);
 const CLOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -133,14 +137,30 @@ pub(super) trait Runtime: Send + Sync + 'static {
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Boot the prepared root filesystem of the local OCI image at `layout`, offline unless
     /// `network` asks for user-mode networking, and return once the guest accepts control,
-    /// within `timeout`. Commands run inside the image.
+    /// within `timeout`. Commands run inside the image. With `kept`, the machine's disks
+    /// live in that directory, with their base disks linked into it, so that the machine
+    /// can outlive the host (see [`Instance::keep`]).
     fn boot_image(
         &self,
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        kept: Option<&Path>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
+    /// Take over a machine a previous host kept in `kept`, as a stopped machine that can
+    /// restart. `NotFound` or `InvalidData` mean the files are damaged.
+    fn adopt(
+        &self,
+        _kept: &Path,
+        _resources: MachineResources,
+        _network: Option<NetworkConfig>,
+    ) -> io::Result<Box<dyn Instance>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this runtime cannot keep machines",
+        ))
+    }
     /// Writes the files system of the image at `layout` and the files system of a machine
     /// that booted it (`overlay`, as [`Instance::copy_image_disk`] copied it) as raw disk
     /// images at `base` and `top`, which must not exist.
@@ -217,6 +237,13 @@ pub(super) trait Instance: Send {
     fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint>;
     /// After `shutdown`, keep the final disk as a view.
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>>;
+    /// After `shutdown`, release the instance but leave its disks for [`Runtime::adopt`].
+    fn keep(&mut self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this instance cannot be kept",
+        ))
+    }
     /// Whether a stopped instance can boot its disks again.
     fn restartable(&self) -> bool;
     /// After `shutdown`, cold-boot the retained disks and return once the guest accepts
@@ -373,11 +400,41 @@ impl Runtime for QemuRuntime {
         self.session = dir.to_owned();
     }
 
+    fn adopt(
+        &self,
+        kept: &Path,
+        resources: MachineResources,
+        network: Option<NetworkConfig>,
+    ) -> io::Result<Box<dyn Instance>> {
+        let instance = fs::read_dir(kept)?
+            .filter_map(Result::ok)
+            .find(|entry| entry.file_name().to_string_lossy().starts_with("nestlet-"))
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "a kept machine has no instance directory",
+                )
+            })?;
+        let config = crate::WorkspaceConfig {
+            resources,
+            network,
+            ..self.host.workspace_config()
+        };
+        let config = crate::WorkspaceConfig {
+            backend: faults::backend(config.backend.clone()),
+            shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
+            ..config
+        };
+        Workspace::adopt_stopped(config, &instance.path())
+            .map(|w| Box::new(Guest(w, self.session.clone(), true)) as Box<dyn Instance>)
+    }
+
     fn boot_image(
         &self,
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        kept: Option<&Path>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let gone = |message: String| BootFailure {
@@ -390,12 +447,27 @@ impl Runtime for QemuRuntime {
             .host
             .prepare(layout)
             .map_err(|error| gone(format!("prepare image: {error}")))?;
-        let config = crate::WorkspaceConfig {
+        let mut config = crate::WorkspaceConfig {
             resources,
             network,
             startup_timeout: timeout,
             ..self.host.workspace_config()
         };
+        let mut disk = prepared.disk().to_owned();
+        if let Some(dir) = kept {
+            // The overlays back onto links inside the machine's directory, so that neither a
+            // cleared cache nor an upgraded guest takes their bases away.
+            let link = |from: &Path, label: &str| -> io::Result<PathBuf> {
+                let to = dir.join(format!("base-{label}"));
+                fs::hard_link(from, &to).or_else(|_| fs::copy(from, &to).map(|_| ()))?;
+                Ok(to)
+            };
+            config.base_image = link(&config.base_image, "root")
+                .map_err(|error| gone(format!("keep the root disk: {error}")))?;
+            disk = link(prepared.disk(), "image")
+                .map_err(|error| gone(format!("keep the image disk: {error}")))?;
+            config.run_root = Some(dir.to_owned());
+        }
         let config = crate::WorkspaceConfig {
             backend: faults::backend(config.backend.clone()),
             shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
@@ -408,7 +480,7 @@ impl Runtime for QemuRuntime {
                 .pending
                 .map(|w| Box::new(Guest(*w, self.session.clone(), true)) as Box<dyn Instance>),
         };
-        crate::host::start_workspace(config, prepared.disk())
+        crate::host::start_workspace(config, &disk)
             .map(|w| Box::new(Guest(w, self.session.clone(), true)) as Box<dyn Instance>)
             .map_err(retain)
     }
@@ -664,6 +736,10 @@ impl Instance for Guest {
         self.0.freeze_stopped_disk(&self.1)
     }
 
+    fn keep(&mut self) -> io::Result<()> {
+        self.0.keep()
+    }
+
     fn restartable(&self) -> bool {
         self.0.can_restart()
     }
@@ -763,8 +839,10 @@ struct Slot {
     /// The renewable lease, when the machine was created in that ownership mode.
     lease: workload::Lease,
     /// Created with `OWNERSHIP_MODE_DETACHED`: no owner stream, grace or lease; it lives until
-    /// deleted or until the host stops.
+    /// deleted or until the host stops without being able to keep it.
     detached: AtomicBool,
+    /// Registry entry and directory of a machine that outlives the host; see [`crate::kept`].
+    kept: Mutex<Option<KeptMachine>>,
     /// The primary workload; at most one per machine.
     workload: Mutex<Option<workload::Record>>,
     /// Held for the whole of any blocking operation on the machine.
@@ -827,6 +905,7 @@ impl Slot {
             procs: Arc::default(),
             lease: workload::Lease::default(),
             detached: AtomicBool::new(false),
+            kept: Mutex::new(None),
             workload: Mutex::default(),
             resources: Mutex::new(Resources::default()),
         }))
@@ -978,10 +1057,20 @@ impl Slot {
 
     /// End the machine's ownership of its volumes and address. Only after its VM has exited.
     fn release_stopped(&self, owned: &mut Resources) {
+        self.mark_clean(true);
         self.net.lock().unwrap().detach();
         owned.volumes.clear();
         owned.address = None;
         self.mounts.lock().unwrap().clear();
+    }
+
+    /// Record whether no VM of a kept machine runs, so that a host that dies now knows.
+    fn mark_clean(&self, clean: bool) {
+        if let Some(kept) = self.kept.lock().unwrap().as_ref()
+            && let Err(error) = kept.set_clean(clean)
+        {
+            eprintln!("nestlet-host: machine {}: {error}", self.id);
+        }
     }
 
     /// Seals, checkpoints and clones work on a sealed system disk, which an image machine lacks.
@@ -1180,6 +1269,8 @@ struct Inner {
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
+    /// Where detached image machines that survive a host stop are registered.
+    kept: Option<Arc<MachineStore>>,
     /// Whether the host is shutting down, and how many operations that boot a VM are running.
     gate: Mutex<Gate>,
 }
@@ -1446,6 +1537,18 @@ impl Service {
         self
     }
 
+    /// Keep detached image machines across a host stop in `store`, and list again the ones an
+    /// earlier host kept. Call last: it needs the network policy to be set.
+    pub(super) fn with_kept(mut self, store: Arc<MachineStore>) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.kept = Some(store);
+        }
+        if let Some(inner) = &self.inner {
+            inner.adopt_kept();
+        }
+        self
+    }
+
     /// Serve `BuildImage` with `settings`.
     pub(super) fn with_build(mut self, settings: BuildSettings) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1524,6 +1627,7 @@ impl Service {
                 max_machines,
                 grace,
                 registry: Mutex::default(),
+                kept: None,
                 gate: Mutex::default(),
             })),
         })
@@ -2392,12 +2496,42 @@ impl Inner {
             },
             None => None,
         };
+        // A detached image machine is registered before it boots, with its disks in a directory
+        // of its own, so that it survives the host being stopped.
+        let record = match self
+            .kept
+            .as_ref()
+            .filter(|_| imaged && slot.detached.load(Ordering::Relaxed))
+        {
+            Some(store) => match store.create(
+                &slot.id,
+                &slot.name,
+                request.encode_to_vec(),
+                &slot.image_reference,
+                &slot.image_digest,
+            ) {
+                Ok(record) => Some(record),
+                Err(error) => {
+                    discard();
+                    return Err(status_of(error));
+                }
+            },
+            None => None,
+        };
+        let forget = |record: &Option<KeptMachine>| {
+            if let Some(Err(error)) = record.as_ref().map(KeptMachine::remove) {
+                eprintln!("nestlet-host: machine {}: {error}", slot.id);
+            }
+        };
         let _faults = slot.faults.scope();
         let booted = match (&pin, &lease) {
-            (Some(pin), _) => {
-                self.runtime
-                    .boot_image(pin.layout(), resources, planned.config, timeout)
-            }
+            (Some(pin), _) => self.runtime.boot_image(
+                pin.layout(),
+                resources,
+                planned.config,
+                record.as_ref().map(KeptMachine::dir),
+                timeout,
+            ),
             (None, Some(lease)) => {
                 self.runtime
                     .boot(lease.path(), resources, planned.config, &attach, timeout)
@@ -2411,13 +2545,20 @@ impl Inner {
         .and_then(|instance| settled(&slot, instance, settle));
         match booted {
             Ok(instance) => {
+                if let Some(record) = &record
+                    && let Err(error) = record.publish()
+                {
+                    eprintln!("nestlet-host: machine {}: {error}", slot.id);
+                }
                 *owned = Resources {
                     instance: Some(instance),
                     volumes,
                     address,
                     _lease: lease,
-                    _image: pin,
+                    // A kept machine has its own copy of the image disk.
+                    _image: pin.filter(|_| record.is_none()),
                 };
+                *slot.kept.lock().unwrap() = record;
                 *slot.mounts.lock().unwrap() = request.mounts.clone();
                 *slot.forward.lock().unwrap() = endpoint;
                 slot.set(MachineState::Running, String::new());
@@ -2429,6 +2570,7 @@ impl Inner {
                 status,
                 retained: None,
             }) => {
+                forget(&record);
                 discard();
                 Err(status)
             }
@@ -2443,6 +2585,7 @@ impl Inner {
                     _lease: lease,
                     _image: pin,
                 };
+                *slot.kept.lock().unwrap() = record;
                 let message = status.message().to_owned();
                 slot.set(MachineState::CleanupFailed, message.clone());
                 Err(reason::internal(format!(
@@ -3136,6 +3279,7 @@ impl Inner {
         slot.close_processes(true)?;
         // The address was released when the machine stopped; another may hold it now.
         let address = self.reserve(slot.lan.as_ref().and_then(|lan| lan.address.clone()))?;
+        slot.mark_clean(false);
         let restarted = instance.restart(timeout).map_err(status_of);
         // A network that does not come up ends the new VM again, leaving the disks.
         let restarted = restarted.and_then(|()| {
@@ -3164,6 +3308,8 @@ impl Inner {
                 if instance.running() {
                     owned.address = address;
                     slot.set(MachineState::CleanupFailed, status.message().to_owned());
+                } else {
+                    slot.mark_clean(true);
                 }
                 Err(status)
             }
@@ -3184,6 +3330,8 @@ impl Inner {
         self.gate.lock().unwrap().closing = true;
         let mut busy_since: Option<Instant> = None;
         let mut forced = false;
+        // A machine that should have been kept was destroyed instead.
+        let mut unkept = false;
         loop {
             let aborted = abort.load(Ordering::SeqCst);
             let slots: Vec<_> = self
@@ -3204,6 +3352,10 @@ impl Inner {
                         ) {
                             continue;
                         }
+                        if self.keep_locked(&slot, &mut owned) {
+                            continue;
+                        }
+                        unkept |= slot.kept.lock().unwrap().is_some();
                         self.destroy_locked(&slot, &mut owned);
                         if slot.state() != MachineState::Destroyed {
                             eprintln!(
@@ -3222,6 +3374,11 @@ impl Inner {
             if pending + busy == 0 && boots == 0 {
                 return if forced {
                     Err("processes were killed after the bound or a second signal".into())
+                } else if unkept {
+                    Err(
+                        "a machine that should be kept did not power off in time and was destroyed"
+                            .into(),
+                    )
                 } else {
                     Ok(())
                 };
@@ -3243,6 +3400,168 @@ impl Inner {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// Hand a registered machine to the next host: power its guest off, release its VM and
+    /// leave its disks. `false` when it cannot be kept (the caller destroys it), which includes
+    /// a guest that does not power off within [`KEEP_TIMEOUT`].
+    fn keep_locked(&self, slot: &Slot, owned: &mut Resources) -> bool {
+        if slot.kept.lock().unwrap().is_none() {
+            return false;
+        }
+        let state = slot.state();
+        if state == MachineState::Running {
+            let Some(instance) = owned.instance.as_mut() else {
+                return false;
+            };
+            let gone = instance.exited();
+            if slot.close_processes(gone).is_err() {
+                return false;
+            }
+            if !gone && let Err(error) = instance.shutdown(KEEP_TIMEOUT) {
+                eprintln!(
+                    "nestlet-host: machine {} did not power off: {error}",
+                    slot.id
+                );
+                return false;
+            }
+            slot.release_stopped(owned);
+            slot.set(MachineState::Stopped, String::new());
+        } else if state != MachineState::Stopped {
+            return false;
+        }
+        let Some(instance) = owned.instance.as_mut() else {
+            return false;
+        };
+        if let Err(error) = instance.keep() {
+            eprintln!("nestlet-host: machine {} cannot be kept: {error}", slot.id);
+            return false;
+        }
+        // The files are the next host's now: dropping the record releases its lock.
+        slot.kept.lock().unwrap().take();
+        slot.set(MachineState::Destroyed, String::new());
+        true
+    }
+
+    /// List again the machines an earlier host kept, as stopped machines. One whose files are
+    /// damaged is removed; one this host cannot offer (its network is no longer allowed) is
+    /// left where it is. Neither stops the host.
+    fn adopt_kept(self: &Arc<Self>) {
+        let Some(store) = &self.kept else { return };
+        let found = match store.recover() {
+            Ok(found) => found,
+            Err(error) => {
+                eprintln!("nestlet-host: cannot read the kept machines: {error}");
+                return;
+            }
+        };
+        for machine in found {
+            let id = machine.machine.id().to_owned();
+            match self.adopt_one(machine) {
+                Ok(()) => {}
+                Err((reason, damaged, machine)) => {
+                    eprintln!("nestlet-host: machine {id} is not restored: {reason}");
+                    if damaged && let Err(error) = machine.remove() {
+                        eprintln!("nestlet-host: machine {id}: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn adopt_one(self: &Arc<Self>, found: Adoptable) -> Result<(), (String, bool, KeptMachine)> {
+        let Adoptable {
+            machine,
+            name,
+            request,
+            image_reference,
+            image_digest,
+        } = found;
+        let request = match wire::CreateMachineRequest::decode(request.as_slice()) {
+            Ok(request) => request,
+            Err(error) => {
+                return Err((
+                    format!("its definition is unreadable: {error}"),
+                    true,
+                    machine,
+                ));
+            }
+        };
+        let resources = MachineResources {
+            cpus: request.cpus.unwrap_or(1),
+            memory_mib: request.memory_mib.unwrap_or(512),
+        };
+        let mut planned = match self.network(request.network.as_ref(), request.nat.as_ref()) {
+            Ok(planned) => planned,
+            Err(status) => return Err((status.message().to_owned(), false, machine)),
+        };
+        planned.lan = None;
+        // The loopback port of a forward is chosen again: the old one may be taken.
+        let mut endpoint = None;
+        if request.guest_tcp_port != 0 {
+            let chosen = loopback_port().ok().zip(planned.config.as_mut());
+            let Some((port, config)) = chosen else {
+                return Err((
+                    "no loopback port for its forward".to_owned(),
+                    false,
+                    machine,
+                ));
+            };
+            config.forwards = vec![TcpForward {
+                host: SocketAddrV4::new(Ipv4Addr::LOCALHOST, port),
+                guest: SocketAddrV4::new(NAT_GUEST, request.guest_tcp_port as u16),
+            }];
+            endpoint = Some(wire::TcpEndpoint {
+                address: Ipv4Addr::LOCALHOST.to_string(),
+                port: port.into(),
+                guest_tcp_port: request.guest_tcp_port,
+            });
+        }
+        let instance = match self
+            .runtime
+            .adopt(machine.dir(), resources, planned.config.clone())
+        {
+            Ok(instance) => instance,
+            Err(error) => {
+                let damaged = matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::InvalidData
+                );
+                return Err((error.to_string(), damaged, machine));
+            }
+        };
+        let slot = match Slot::new(
+            name,
+            String::new(),
+            (image_digest, image_reference),
+            Some(&planned),
+            resources,
+            false,
+            self.grace,
+        ) {
+            Ok(slot) => slot,
+            Err(error) => return Err((error.to_string(), false, machine)),
+        };
+        // The machine keeps the identity it had.
+        let mut slot = slot;
+        Arc::get_mut(&mut slot)
+            .expect("a new slot is not shared")
+            .id = machine.id().to_owned();
+        slot.detached.store(true, Ordering::Relaxed);
+        *slot.resources.lock().unwrap() = Resources {
+            instance: Some(instance),
+            ..Resources::default()
+        };
+        *slot.forward.lock().unwrap() = endpoint;
+        *slot.kept.lock().unwrap() = Some(machine);
+        slot.set(MachineState::Stopped, String::new());
+        self.registry
+            .lock()
+            .unwrap()
+            .machines
+            .insert(slot.id.clone(), slot);
+        Ok(())
     }
 
     fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
@@ -3306,6 +3625,15 @@ impl Inner {
             return slot.machine();
         }
         slot.procs.vm_ended();
+        // The instance is gone: a machine that was kept goes too, directory and row.
+        let kept = slot.kept.lock().unwrap().take();
+        if let Some(kept) = kept
+            && let Err(error) = kept.remove()
+        {
+            *slot.kept.lock().unwrap() = Some(kept);
+            slot.set(MachineState::CleanupFailed, error.to_string());
+            return slot.machine();
+        }
         *owned = Resources::default();
         slot.net.lock().unwrap().detach();
         slot.mounts.lock().unwrap().clear();

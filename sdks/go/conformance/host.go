@@ -25,19 +25,44 @@ type runningHost struct {
 	client *nestlet.Client
 	// socket is the host's Unix socket: a second client of the scenario dials it.
 	socket string
-	// terminate ends the host this runner started and removes its directory.
-	terminate func()
-	dir       string
+	// terminate ends the host this runner started; its error is a host that did not exit by
+	// itself on SIGTERM with status 0. The directory of its socket and host.json outlives it.
+	terminate func() error
+	// spec starts the host again (host.restart); nil on a fake host.
+	spec *hostSpec
+	dir  string
 	// fixtures are the values the host provides to `$fixture` (none on a fake host).
 	fixtures map[string]string
 }
 
 func (h *runningHost) stop() {
 	_ = h.client.Close()
-	h.terminate()
+	_ = h.terminate()
+	_ = os.RemoveAll(filepath.Dir(h.socket))
 	if h.dir != "" {
 		_ = os.RemoveAll(h.dir)
 	}
+}
+
+// restart ends the host with SIGTERM, requires a clean exit, and starts a new one on the same
+// configuration, store, data directory and cache. The first client stays the caller's to close.
+func (h *runningHost) restart(ctx context.Context) (*nestlet.Client, error) {
+	if h.spec == nil {
+		return nil, errors.New("host.restart needs a real host")
+	}
+	if err := h.terminate(); err != nil {
+		return nil, err
+	}
+	spec := *h.spec
+	spec.dir = filepath.Dir(h.socket)
+	_ = os.Remove(h.socket) // a host that exited cleanly removes it; a stale one would fool the wait
+	client, _, terminate, err := launchHost(ctx, spec)
+	if err != nil {
+		h.terminate = func() error { return nil }
+		return nil, fmt.Errorf("restarting nestlet-host: %w", err)
+	}
+	h.terminate = terminate
+	return client, nil
 }
 
 func startFake(ctx context.Context, bin string, limits map[string]any) (*runningHost, error) {
@@ -123,15 +148,26 @@ type hostSpec struct {
 	executable string
 	config     map[string]any
 	dataHome   string
+	// dir is an existing directory holding the socket and host.json (a restart); empty makes one.
+	dir string
 }
 
 // launchHost starts a nestlet-host with a per-scenario host.json and keeps the socket and the host
 // apart from the client: a scenario with two clients closes one and dials the other while the host
 // stays. The SDK's private host has no such seam, and it may not grow a public API for tests.
-func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, func(), error) {
-	dir, err := os.MkdirTemp("", "nestlet-")
-	if err != nil {
-		return nil, "", nil, err
+func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, func() error, error) {
+	dir := spec.dir
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "nestlet-"); err != nil {
+			return nil, "", nil, err
+		}
+	}
+	// A failed start leaves a directory it did not make to the host that owns it.
+	discard := func() {
+		if spec.dir == "" {
+			_ = os.RemoveAll(dir)
+		}
 	}
 	socket := filepath.Join(dir, "host.sock")
 	body := map[string]any{"socket": socket}
@@ -140,36 +176,42 @@ func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, fu
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	config := filepath.Join(dir, "host.json")
 	if err := os.WriteFile(config, data, 0o600); err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	cmd := exec.Command(spec.executable, config)
 	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+spec.dataHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a guest runner the host starts goes with it
 	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	terminate := func() {
+	var waited error
+	go func() { waited = cmd.Wait(); close(exited) }()
+	terminate := func() (err error) {
 		select {
 		case <-exited:
+			err = fmt.Errorf("nestlet-host had already exited: %v", waited)
 		default:
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) // the host stops its machines and exits
 			select {
 			case <-exited:
+				if waited != nil {
+					err = fmt.Errorf("nestlet-host did not exit with status 0: %v", waited)
+				}
 			case <-time.After(10 * time.Second):
+				err = errors.New("nestlet-host did not exit within 10 s of SIGTERM")
 			}
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the host left running
 		<-exited
-		_ = os.RemoveAll(dir)
+		return err
 	}
 	deadline := time.After(20 * time.Second)
 	for {
@@ -179,20 +221,24 @@ func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, fu
 		}
 		select {
 		case <-exited:
-			terminate()
+			_ = terminate()
+			discard()
 			return nil, "", nil, errors.New("nestlet-host exited during startup")
 		case <-deadline:
-			terminate()
+			_ = terminate()
+			discard()
 			return nil, "", nil, errors.New("nestlet-host did not create its socket")
 		case <-ctx.Done():
-			terminate()
+			_ = terminate()
+			discard()
 			return nil, "", nil, ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	client, err := nestlet.Dial(socket)
 	if err != nil {
-		terminate()
+		_ = terminate()
+		discard()
 		return nil, "", nil, err
 	}
 	return client, socket, terminate, nil

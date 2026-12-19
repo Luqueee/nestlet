@@ -149,7 +149,7 @@ A machine lives while its owner holds a stream open to the host (`MachinesServic
 
 ### Detached machines
 
-`createMachine({ ..., detached: true })` creates a machine with no owner: no stream, no lease and no grace. It lives until `destroy()` (or `deleteMachine(id)` from any client) removes it or the host stops, and it does not survive a host restart. Closing the client or calling `abandon()` leaves it running; `close()` does not destroy it. Combining `detached` with `lease` rejects with `MachineConfigError`. `OwnMachine` and `renewLease` on it fail with `failed-precondition`. Another client finds it with `listMachines()` and enters it with `open(id).spawn(...)`.
+`createMachine({ ..., detached: true })` creates a machine with no owner: no stream, no lease and no grace. It lives until `destroy()` (or `deleteMachine(id)` from any client) removes it. A detached machine booted from an image is kept when the host stops and listed `stopped` by the next host, where `restart()` boots it again with its files (see the machines guide for what is not kept). Closing the client or calling `abandon()` leaves it running; `close()` does not destroy it. Combining `detached` with `lease` rejects with `MachineConfigError`. `OwnMachine` and `renewLease` on it fail with `failed-precondition`. Another client finds it with `listMachines()` and enters it with `open(id).spawn(...)`.
 
 ### Observe and abandon
 

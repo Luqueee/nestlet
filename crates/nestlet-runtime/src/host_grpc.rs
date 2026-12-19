@@ -464,6 +464,7 @@ impl Config {
                 })
             })
             .transpose()?;
+        let kept = crate::kept::MachineStore::open(store.root())?;
         machines::Service::new(
             Box::new(runtime),
             store,
@@ -483,6 +484,7 @@ impl Config {
                 Some(settings) => service.with_build(settings),
                 None => service,
             }
+            .with_kept(kept)
         })
     }
 }
@@ -837,7 +839,7 @@ async fn serve(
             }
         }
     };
-    eprintln!("nestlet-host: {signal}: refusing new work and destroying the machines");
+    eprintln!("nestlet-host: {signal}: refusing new work and ending the machines");
     // Stops accepting connections; the server keeps answering the ones it has until we leave,
     // so owners see their machines end.
     closing.send_replace(true);
@@ -875,7 +877,7 @@ async fn serve(
     drop(machines);
     match (outcome, forced) {
         (Ok(()), None) => {
-            eprintln!("nestlet-host: every machine is destroyed");
+            eprintln!("nestlet-host: every machine is destroyed or kept");
             Ok(())
         }
         (outcome, forced) => {

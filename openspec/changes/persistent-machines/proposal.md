@@ -13,7 +13,7 @@ A detached machine (`nestlet run` without `--rm`) outlives its CLI but not its h
 - **One owner per machine.** A kept machine's directory holds an exclusive `flock` for as long as a host has adopted it, so two hosts on one store never start the same disk and a host does not touch a machine another live host owns.
 - **Which machines.** Detached, booted from an image, no volumes, never a fork or snapshot restore, offline or on the NAT network. Everything else is destroyed at host stop as today. Volumes stay out of this change: they are durable already, but a stopped machine releases them; recording mounts in the definition belongs to `shared-volumes`.
 - **Never auto-started.** A kept machine stays `stopped` after a host restart even if it was running.
-- **`clean`.** False from the moment a machine starts, true after its guest powered off gracefully. A machine whose host died (SIGKILL, crash, OOM) is `clean = false`: its disk may be inconsistent, so the next host removes it. A stopped machine of a dead host is restored.
+- **`clean`.** False from the moment a machine starts, true once its VM has exited (a stop or a guest that powered off). A machine whose host died (SIGKILL, crash, OOM) is `clean = false`: its disk may be inconsistent, so the next host removes it. A stopped machine of a dead host is restored.
 - **A guest that does not power off** within the shutdown bound is killed and its machine destroyed, never kept with a disk written by a killed guest.
 - **Unreadable or incomplete machine** (missing disk file, damaged row): removed and logged; it never stops the host.
 

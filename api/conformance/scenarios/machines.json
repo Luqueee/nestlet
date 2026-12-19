@@ -412,6 +412,40 @@
       ]
     },
     {
+      "id": "machines.detached-survives-a-host-restart",
+      "title": "A detached image machine is listed stopped, with its ID and name, by the host that replaces the one it was created on, and is gone after it is deleted and the host restarts again",
+      "verifies": {"capability": "machine-workloads", "requirement": "Keepable machines survive a host stop", "scenario": "Restart of the host"},
+      "requires": ["images"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "kept:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "name": {"$unique": "kept"}, "cpus": 1, "memoryMiB": 512, "detached": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "host.restart", "note": "SIGTERM, then a new host on the same store; the current client connects to it"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "capture": "o", "expect": {"id": {"$var": "m.id"}, "name": {"$var": "m.name"}, "state": "stopped"}, "note": "never started by itself, though it was running"},
+        {"call": "machines.list", "args": {"id": {"$var": "m.id"}}, "expect": {"total": 1, "entry.state": "stopped"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}, "note": "the delete, by id, removes its disks"},
+        {"call": "host.restart"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "error": {"reason": "not_found"}, "note": "a deleted machine is not kept"}
+      ]
+    },
+    {
+      "id": "machines.stream-machine-is-not-kept-by-a-host-restart",
+      "title": "A machine that does not outlive its client is destroyed when its host stops and is not listed by the next one",
+      "verifies": {"capability": "machine-workloads", "requirement": "Keepable machines survive a host stop", "scenario": "Machine that cannot be kept"},
+      "requires": ["images"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "unkept:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "host.restart"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
       "id": "machines.detached-refuses-owner-and-lease",
       "title": "A detached machine reports its ownership mode and refuses an owner stream and a lease renewal",
       "verifies": {"capability": "machine-workloads", "requirement": "Detached ownership", "scenario": "Detached machine refuses owner and lease calls"},

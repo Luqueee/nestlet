@@ -122,6 +122,7 @@ Operations of a machine handle take `on`.
 | `machines.own`, `machines.ownership` | `id` | `code` the host answers an owner stream with (`FailedPrecondition` for a detached machine) / `ownershipMode` it reports (`OWNERSHIP_MODE_DETACHED`); both through the generated gRPC client |
 | `abandon` | | machine (the owner stops keeping it alive; nothing is destroyed) |
 | `client.close`, `client.connect` | | close the current client, then connect a new client to the same host; abandon retained handles before closing if they must survive |
+| `host.restart` | | end the scenario's real `nestlet-host` with SIGTERM and require exit status 0, start a new host on the same configuration, store, data directory and cache, and replace the current client with a fresh connection to it; other variables are kept, handles of the old client are obtained again with `open`; real hosts only |
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer (which also takes `run`) | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |

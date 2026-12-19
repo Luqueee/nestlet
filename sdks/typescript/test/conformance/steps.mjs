@@ -125,6 +125,12 @@ export async function runSteps(scenario, client, context) {
       table = operations(current);
       return [];
     }
+    if (step.call === 'host.restart') {
+      await context.restart();
+      current = context.connect();
+      table = operations(current);
+      return [];
+    }
     if (!step.background) return attempt(step, context, table, where);
     const ended = launch(step, context, table, where);
     background.set(step.background.name, { ended, awaited: false });

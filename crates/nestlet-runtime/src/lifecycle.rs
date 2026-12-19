@@ -373,7 +373,11 @@ impl Workspace {
             proxy: config.proxy,
             platform: config.platform,
             initialize_dns: resolver,
-            plan: (config.network.is_none() && input_disk.is_none()).then(|| Plan {
+            // A user-mode NAT is plain data (forwards) and a new passt each boot; a bridge
+            // holds a TAP that belongs to one VM.
+            plan: (config.network.as_ref().is_none_or(|n| n.bridge.is_none())
+                && input_disk.is_none())
+            .then(|| Plan {
                 resources: config.resources,
                 boot: PlanBoot::Direct {
                     kernel: config.kernel.clone(),
@@ -381,7 +385,7 @@ impl Workspace {
                     cmdline: cmdline.clone(),
                 },
                 volumes: Vec::new(),
-                network: None,
+                network: config.network.clone(),
             }),
         };
         let resources = workspace.resources.as_ref().unwrap();
@@ -425,6 +429,81 @@ impl Workspace {
             restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
+    }
+
+    /// Take over the instance directory of a machine a previous host kept with [`Self::keep`].
+    /// It comes up stopped, with the plan an image machine of `config` would have, and
+    /// [`Self::restart`] boots it.
+    pub(crate) fn adopt_stopped(
+        config: WorkspaceConfig,
+        instance_directory: &Path,
+    ) -> io::Result<Self> {
+        let capabilities = config.backend.capabilities();
+        let console = capabilities.console.ok_or_else(|| {
+            io::Error::other(format!(
+                "backend {} declares no console",
+                config.backend.name()
+            ))
+        })?;
+        config
+            .resources
+            .validate()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+        let resolver = match &config.network {
+            Some(network) => check_network(config.backend.name(), &capabilities, network, true)
+                .map_err(|error| io::Error::other(error.cause))?,
+            None => None,
+        };
+        let resources = Resources::adopt(
+            instance_directory,
+            config.backend.disks().overlay_format().extension(),
+        )?;
+        let directory = resources.directory().to_owned();
+        Ok(Self {
+            machine: None,
+            machine_stopped: true,
+            control: None,
+            guest_control: None,
+            resources: Some(resources),
+            cleanup: None,
+            conversion: None,
+            backend: config.backend,
+            directory,
+            timeout: config.shutdown_timeout,
+            cleaned: false,
+            endpoints: config
+                .network
+                .iter()
+                .flat_map(|network| network.forwards.iter().map(|rule| rule.host))
+                .collect(),
+            proxy: config.proxy,
+            platform: config.platform,
+            initialize_dns: resolver,
+            plan: Some(Plan {
+                resources: config.resources,
+                boot: PlanBoot::Direct {
+                    kernel: config.kernel,
+                    initramfs: config.initramfs,
+                    cmdline: format!("console={console} panic=-1"),
+                },
+                volumes: Vec::new(),
+                network: config.network,
+            }),
+        })
+    }
+
+    /// Release a gracefully stopped machine without removing its instance directory, which
+    /// the caller keeps and a later [`Self::adopt_stopped`] takes over.
+    pub(crate) fn keep(&mut self) -> io::Result<()> {
+        if !self.machine_stopped || self.cleaned {
+            return Err(io::Error::other("only a stopped machine can be kept"));
+        }
+        self.stop_child()?;
+        if let Some(mut resources) = self.resources.take() {
+            resources.retain_directory();
+        }
+        self.cleaned = true;
+        Ok(())
     }
 
     /// Launch the machine, wait for the readiness message and record the forwarded endpoints.
@@ -1080,6 +1159,8 @@ impl Workspace {
             .guest_control
             .as_ref()
             .ok_or_else(|| io::Error::other("guest control is not enabled"))?;
+        // A guest that powers off at once drops the connection before it answers: the start is
+        // then uncertain, and only whether the VM exits tells.
         let process = crate::process::start_with_proxy(
             control,
             crate::process::ProcessRequest {
@@ -1098,7 +1179,7 @@ impl Workspace {
                 stderr: Box::new(|_| Ok(())),
             },
             timeout,
-        )?;
+        );
         let machine = self
             .machine
             .as_mut()
@@ -1110,10 +1191,13 @@ impl Workspace {
                 break;
             }
             if started.elapsed() >= timeout {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the guest did not power off in time; it was not force-stopped",
-                ));
+                return Err(match process {
+                    Err(error) => error,
+                    Ok(_) => io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "the guest did not power off in time; it was not force-stopped",
+                    ),
+                });
             }
             thread::sleep(Duration::from_millis(20));
         }

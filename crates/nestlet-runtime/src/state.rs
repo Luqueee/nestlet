@@ -15,7 +15,8 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Statement lists indexed by the version they migrate to, minus one.
-const MIGRATIONS: [&str; 1] = ["CREATE TABLE volumes (
+const MIGRATIONS: [&str; 2] = [
+    "CREATE TABLE volumes (
         name TEXT PRIMARY KEY,
         id TEXT NOT NULL,
         bytes INTEGER NOT NULL,
@@ -24,7 +25,21 @@ const MIGRATIONS: [&str; 1] = ["CREATE TABLE volumes (
         created_at INTEGER NOT NULL,
         creator_pid INTEGER,
         creator_start INTEGER
-    ) STRICT"];
+    ) STRICT",
+    // Machines a host keeps across a restart; `request` is the CreateMachineRequest as protobuf.
+    "CREATE TABLE machines (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('creating', 'kept', 'removing')),
+        clean INTEGER NOT NULL,
+        request BLOB NOT NULL,
+        image_reference TEXT NOT NULL,
+        image_digest TEXT NOT NULL,
+        owner_uid INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE UNIQUE INDEX machines_name ON machines (name) WHERE name != ''",
+];
 
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 

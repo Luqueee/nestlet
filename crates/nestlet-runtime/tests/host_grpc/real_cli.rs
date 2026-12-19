@@ -574,7 +574,7 @@ async fn real_qemu_guest_statistics() {
 }
 
 /// The machine id a detached `run` names on stderr.
-fn kept_machine(stderr: &[u8]) -> String {
+pub(super) fn kept_machine(stderr: &[u8]) -> String {
     let text = String::from_utf8_lossy(stderr);
     let id = text
         .strip_prefix("machine ")

@@ -63,7 +63,8 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
   it within `MachineLeaseMs`; calls on the handle keep working until the host says otherwise.
 - A `CreateMachineRequest` with `OwnershipMode: wire.OwnershipMode_OWNERSHIP_MODE_DETACHED` creates a detached
   machine: no owner stream and no lease, and `Close` does not destroy it. It lives until `DeleteMachine` (or
-  `Machine.Destroy`) or the host stops, and it does not survive a host restart. `OwnMachine` and `RenewMachineLease`
+  `Machine.Destroy`). A detached machine booted from an image is kept when the host stops and the next host lists it
+  `STOPPED`, where `RestartMachine` boots it again with its files. `OwnMachine` and `RenewMachineLease`
   on it are `FailedPrecondition`. Another client finds it with `ListMachines` and enters it with
   `OpenMachine(...).Spawn`.
 - Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
