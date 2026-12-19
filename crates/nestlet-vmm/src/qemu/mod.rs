@@ -1,9 +1,9 @@
 mod image;
 mod launch;
+mod passt;
 mod qmp;
 
 use std::io;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
 use std::time::Duration;
@@ -19,6 +19,8 @@ pub struct QemuBackend {
     executable: PathBuf,
     image_tool: PathBuf,
     firmware: Option<Firmware>,
+    /// `passt`, which serves user-mode networking; without it the backend offers none.
+    passt: Option<PathBuf>,
 }
 
 impl QemuBackend {
@@ -27,7 +29,14 @@ impl QemuBackend {
             executable,
             image_tool,
             firmware: None,
+            passt: None,
         }
+    }
+
+    /// Offer user-mode networking, served by the `passt` at `executable`.
+    pub fn with_passt(mut self, executable: PathBuf) -> Self {
+        self.passt = Some(executable);
+        self
     }
 
     /// Declare system disk boot through UEFI `firmware`.
@@ -51,8 +60,8 @@ impl Backend for QemuBackend {
                 &[BootKind::Direct]
             },
             console: Some("ttyS0"),
-            user_network: Some(UserNetwork {
-                dns: Ipv4Addr::new(10, 0, 2, 3),
+            user_network: self.passt.is_some().then_some(UserNetwork {
+                dns: passt::RESOLVER,
                 host_forwards: true,
             }),
             bridge_network: true,
@@ -118,7 +127,13 @@ impl Backend for QemuBackend {
         spec: &MachineSpec<'_>,
         control_socket: &Path,
     ) -> io::Result<Box<dyn Machine>> {
-        let machine = launch::launch(&self.executable, spec, control_socket).map_err(|error| {
+        let machine = launch::launch(
+            &self.executable,
+            self.passt.as_deref(),
+            spec,
+            control_socket,
+        )
+        .map_err(|error| {
             // A TAP the host could not attach keeps its type: callers tell it by that, not by text.
             if crate::tap::is_attach_error(&error) {
                 return error;
@@ -168,6 +183,8 @@ impl QemuMachine {
 #[derive(Debug)]
 struct QemuMachine {
     child: Child,
+    /// Declared after `child`: it ends with the machine.
+    passt: Option<passt::Passt>,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
     qmp: Option<PathBuf>,
@@ -179,7 +196,9 @@ impl Machine for QemuMachine {
         self.child.try_wait()
     }
     fn terminate(&mut self) -> io::Result<()> {
-        self.child.kill()
+        let result = self.child.kill();
+        self.passt = None;
+        result
     }
     fn diagnostics(&self, exited: bool) -> String {
         self.stderr.text(exited)
@@ -259,14 +278,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn qemu_declares_only_linux_x86_64_and_its_user_network() {
+    fn qemu_declares_only_linux_x86_64_and_user_network_only_with_passt() {
         let backend = QemuBackend::new("qemu".into(), "qemu-img".into());
+        assert!(backend.capabilities().user_network.is_none());
+        let backend = backend.with_passt("passt".into());
         let caps = backend.capabilities();
         assert_eq!(caps.platforms, &[Platform::LINUX_X86_64]);
         assert_eq!(caps.console, Some("ttyS0"));
         assert_eq!(caps.boots, &[BootKind::Direct]);
         let network = caps.user_network.unwrap();
-        assert_eq!(network.dns, Ipv4Addr::new(10, 0, 2, 3));
+        assert_eq!(network.dns, std::net::Ipv4Addr::new(10, 0, 2, 3));
         assert!(network.host_forwards);
     }
 }

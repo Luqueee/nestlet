@@ -160,7 +160,7 @@ Run a host with `nestlet-host [CONFIG.json]` (or `cargo run --locked -p nestlet-
 | `cache_dir` | `$XDG_STATE_HOME/nestlet/cache`, created `0700`: the shared guest image cache. Image preparation runs in `.run` inside it, so publishing never crosses file systems whatever `TMPDIR` is. |
 | `mkfs_ext4` | `mkfs.ext4` from `PATH`, then `/usr/sbin` and `/sbin` (a Debian user's `PATH` omits them); `debugfs` is searched the same way. |
 | `bridges`, `default_bridge` | none; `default_bridge` must be one of `bridges`. |
-| `nat` | `false`: guests are disconnected unless the operator enables user-mode NAT here (`nestlet run --network` needs it). |
+| `nat` | `true`: a machine that asks for user-mode NAT (`nestlet run --network`) gets it; `"nat": false` forbids it. It also needs `passt` (`passt` overrides its path). Machines start offline unless their plan asks for NAT. |
 | `max_machines` | 4 (1–64). |
 | `max_volume_bytes`, `volume_quota_bytes`, `max_archive_bytes` | the library limits (`VolumeLimits`, `ImageLimits`). |
 | `registries` | Docker Hub, anonymous. A list replaces it (list `docker.io` too to keep it); an empty list turns pulling off. |
@@ -234,9 +234,9 @@ For a Debian smoke against the configured repositories, use `nestlet run --netwo
 - `nestlet setup [--assets DIR] [--no-units] [--linger]` installs the guest assets and the user units (see Socket activation and setup above).
 
 - `nestlet run [-i|-t|-it] [--network] IMAGE [COMMAND...]` creates a machine from the catalog image reference `IMAGE` (`alpine`, `user/app:1`, a digest; the host pulls it first when the catalog lacks it, under its registry policy) with `CreateMachine` (stream ownership, offline unless `--network`), keeps it alive with `OwnMachine`, runs the command (the image's default one, asked of the host with `ProcessStart.image_default`, when none is given) with `RunMachineProcess` (stdin, EOF, PTY size and resize), and ends with `DeleteMachine` on exit, error, Ctrl-C or `SIGTERM`/`SIGHUP`. The exit code is the process's code, or 128 plus its signal.
-- `--network` asks for the `nat` network (QEMU user-mode NIC, no forward). The CLI first reads `NegotiateCapabilities` and refuses to continue unless `nat_network` is set, with `host did not acknowledge networking; update the host and retry`.
+- `--network` asks for the `nat` network (user-mode NIC served by passt, no forward). The CLI first reads `NegotiateCapabilities` and refuses to continue unless `nat_network` is set, with `host did not acknowledge networking; update the host and retry`.
 - `nestlet ps` lists machines with `ListMachines`, following `next_page_token`. Columns are `MACHINE ID`, `IMAGE` (the reference the machine was started from, such as `alpine:3.20`; a machine without one shows the short image digest, `sha256:` and 12 hex digits) and `STATE` (`running`, `stopped`, `cleanup_failed`, or `unknown`). Destroyed machines are omitted. `ps` therefore also shows machines created by other clients of the host, not only CLI runs.
-- `--network` also needs `"nat": true` in the host's configuration; without it the machine is refused with `nat network is not available`.
+- `--network` is refused unless the host allows NAT and has passt: `nat network is forbidden by this host: remove "nat": false from host.json` or `nat network needs passt, which this host does not have: install the passt package`. NAT needs no setup otherwise and no service restart.
 - With `foreground_guest_statistics` enabled, the command of an image machine runs in an isolated guest PID namespace (the shell is PID 2 and PID 1's root is not visible). A guest agent without `guest_statistics` refuses the run.
 - The guest agent must have the `machine_process` capability.
 
@@ -668,7 +668,7 @@ persist after exit.
 
 For a workspace disk with networking enabled, `enable_control` prepares DNS
 once, before allowing any Nestlet processes: if `/etc/resolv.conf` is absent,
-it creates a fallback pointing to QEMU's `10.0.2.3` forwarder. Existing files
+it creates a fallback pointing to the `10.0.2.3` forwarder of the NAT network. Existing files
 and symlinks, including dangling symlinks, are left unchanged; a contained
 `/etc` symlink is supported. A preparation failure prevents control and
 process spawning. A workload that deletes the file does not cause it to be
@@ -754,7 +754,7 @@ security boundary.
 
 Networking is opt-in in the unstable Rust runtime API. Set `WorkspaceConfig::network`
 to `None` for the default disconnected guest, or to `Some(NetworkConfig { forwards })`
-to attach QEMU user-mode networking and a virtio NIC. `forwards` may be empty.
+to attach user-mode networking (a passt process of the machine, joined by a virtio NIC; needs `passt` on `PATH`). `forwards` may be empty.
 Each `TcpForward { host, guest }` uses `std::net::SocketAddrV4`: `host` must
 be an IPv4 loopback address, and both ports must be nonzero. `guest` is the
 guest's configured IPv4 address and TCP service port. Rules are fixed before
@@ -782,11 +782,13 @@ not live listener health after QEMU exits, nor guest network or application
 readiness. Callers must check their own service separately. `stop()` terminates
 the owned QEMU and releases its listeners; an unconfirmed cleanup is an error.
 
-The guest must configure the NIC, address, route and resolver itself. The
-controlled network fixture uses `10.0.2.15/24`, gateway `10.0.2.2` and resolver
-`10.0.2.3`; other images need their own configuration. User-mode networking
-provides connectivity, not a firewall or enforced proxy, and the guest-visible
-host may expose host services. IPv6 forwarding, wildcard host binds, automatic
+The guest must configure the NIC, address, route and resolver itself, or ask
+passt's DHCP. The controlled network fixture uses `10.0.2.15/24`, gateway
+`10.0.2.2` and resolver `10.0.2.3` (passt answers there with the host's resolvers;
+a host whose only resolver is a loopback stub such as systemd-resolved's works too).
+User-mode networking provides connectivity, not a firewall or enforced proxy:
+the guest reaches the outside, including the host's own LAN addresses, but not the
+host's loopback (`localhost`) services. IPv6 forwarding, wildcard host binds, automatic
 port allocation, Docker and other host platforms are not established here.
 
 Machines booted from system disks (the `nestlet.machines.v1` service; see the [machines guide](../machines/README.md) for installation, ownership, exposure, sensitive artifacts, rollback and migration from leases) can instead attach a
@@ -842,8 +844,9 @@ Set `WorkspaceConfig::proxy` to `Some(ProxyConfig { http, https, no_proxy })`,
 where each field is `Option<String>`, and set `ProcessRequest::use_proxy` to
 `true` for each process that should receive them. For example, a proxy bound
 on a guest-reachable host interface may be configured as
-`http: Some("http://10.0.2.2:3128".into())`; guest `127.0.0.1` refers to
-the guest, not the host. Configure host binding and access separately.
+`http: Some("http://192.0.2.7:3128".into())` (the host's own address, which passt
+reaches; the gateway `10.0.2.2` and guest `127.0.0.1` do not refer to the host's
+loopback). Configure host binding and access separately.
 
 For each configured field the runtime adds both conventional uppercase and
 lowercase names (`HTTP_PROXY`/`http_proxy`, `HTTPS_PROXY`/`https_proxy`,

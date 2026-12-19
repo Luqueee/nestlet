@@ -27,6 +27,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 | `qemu-system-x86_64` and `qemu-img` on `PATH`, or `backend.qemu` / `backend.qemu_img` | boot, overlays, disk checks | `host.rs` (`tool`) |
 | `mkfs.ext4` on `PATH`, `/usr/sbin` or `/sbin` | volumes and the build VM. `mkfs_ext4` is the workspace override; `volumes.rs` runs the bare name `mkfs.ext4` (`TO CONFIRM`: that the override does not reach volumes, `volumes.rs:221`) | `volumes.rs`, `build/stage.rs` |
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |
+| `passt` on `PATH`, `/usr/sbin` or `/sbin` (optional) | user-mode NAT (`Network.nat()`, `nestlet run --network`): one passt per NAT machine, started by the host; without it NAT is refused with `install the passt package`. `passt` is the override | `nestlet-vmm/src/qemu/passt.rs` |
 | OVMF firmware: a code file and a variables template | UEFI boot of system disks; the template is copied per machine | searched in the distribution paths; `firmware` overrides |
 | The guest assets: `kernel`, `initramfs.cpio.gz`, `boot.qcow2`, `blank.qcow2` in `guest/<version>/` | the host's control guest | `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `<binary dir>/../share/nestlet/guest/<version>/` |
 | A writable state directory | system disks, volumes, images, snapshots, build cache and the image cache | `$XDG_STATE_HOME/nestlet/` (`store`, `cache_dir` override) |
@@ -48,7 +49,7 @@ A complete file for an operator who wants a bridge and non-default limits (every
 
 ```json
 {
-  "bridges": ["br0"], "default_bridge": "br0", "nat": false, "max_machines": 4,
+  "bridges": ["br0"], "default_bridge": "br0", "max_machines": 4,
   "store": "/var/lib/nestlet/store"
 }
 ```
@@ -64,7 +65,8 @@ Keys (all from `host_grpc.rs`, `struct Config`; every path absolute):
 | `firmware.code`, `firmware.vars_template` | OVMF files; must exist | found in the distribution paths |
 | `bridges` | The approved bridge names; unique interface names (1-15 characters) | none: no bridge machine can start |
 | `default_bridge` | What a request without a bridge name attaches to; must be in `bridges` | none |
-| `nat` | Offer user-mode NAT; effective only when the backend provides it | `false` |
+| `nat` | Allow user-mode NAT for machines that ask for it; `false` forbids it. Effective only when the backend provides it, which needs `passt` | `true` |
+| `passt` | Path of `passt`; searched on `PATH`, `/usr/sbin` and `/sbin` when absent | absent |
 | `max_machines` | Concurrent machines | 4; 1-64 |
 | `max_volume_bytes`, `volume_quota_bytes` | Largest volume; sum of all volumes | 64 GiB; 256 GiB (`volumes.rs`) |
 | `max_archive_bytes` | Largest image archive `loadImage` accepts | 16 GiB (`images.rs`) |
@@ -168,7 +170,7 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 | --- | --- | --- |
 | none (default) | no NIC | nothing to approve |
 | `Network.bridge(name).dhcp()` / `.static(...)` | one TAP per running machine, named `nst` + 8 hex digits, enslaved to the bridge and brought up; the guest holds an address on that bridge's network and is reachable from whatever the bridge connects. A static plan reserves the address on that bridge for the machine (another machine asking for it gets `address-in-use`) | only names in `system.bridges` (`bridge-not-approved` otherwise); an empty name uses `default_bridge` |
-| `Network.nat()` | user-mode NAT: the guest reaches the outside, nothing reaches it; there is no egress or DNS policy, so it may reach host and LAN services | only when `system.nat` is true and the backend offers it (`negotiate().natNetwork`) |
+| `Network.nat()` | user-mode NAT through passt: the guest reaches the outside, nothing reaches it; the host's loopback (`localhost` services) is not mapped into the guest, but there is no egress or DNS policy, so it still reaches the host's own LAN addresses and the LAN | unless `"nat": false`, and when `passt` is installed (`negotiate().natNetwork`) |
 
 - Plans are explicit: no fallback from one to another, no default addressing, and a fork never inherits its source's network. A restore has no network. An image machine accepts `nat` (its guest configures its own user-mode NIC; the host sends no `ConfigureLan` and waits for no address) but no bridge plan and no volumes (`unsupported-for-image-machines`).
 - A snapshot of a bridge or NAT machine is refused (`failed-precondition`), as is restarting a machine that had volumes.
@@ -177,7 +179,7 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 - The only listening endpoint of the host is its Unix socket. A machine forward (`guest_tcp_port`) publishes one guest TCP port on `127.0.0.1` only, and `nestlet run --network` gives a machine `Network.nat()` with no forward (it needs `system.nat`). The SDKs include `DialTCP` in Go; the host never listens on TCP, so using it means you put your own forwarder in front of the socket, which removes the permission boundary above.
 - Guest firewalls, VPNs and routes are the guest's. The agent controls the guest over virtio-serial, independent of the guest's network.
 
-**Not verified.** NAT of an image machine has real-guest proof only through `nestlet run --network` (`real_qemu_native_cli`: DNS and HTTP from the guest to a listener on the host); NAT of a system disk has none. Bridge networking was exercised only by the manual `lan-lab.sh` in a rootless user and network namespace on a disposable bridge with no uplink (19 checks on one host). Not covered: IPv6, a bridge with an uplink or a real LAN, other DHCP servers and guest images, other distributions ([fixture README](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)). The whole bridge path as run by `npm run test:real` has no proof.
+**Not verified.** NAT of an image machine has real-guest proof only through `nestlet run --network` (`real_qemu_native_cli`: DNS and HTTP from the guest to a listener on the host's own address, not its loopback; `real_qemu_nat_*`: no reach of the loopback, the forward, no passt left); NAT of a system disk has none. Bridge networking was exercised only by the manual `lan-lab.sh` in a rootless user and network namespace on a disposable bridge with no uplink (19 checks on one host). Not covered: IPv6, a bridge with an uplink or a real LAN, other DHCP servers and guest images, other distributions ([fixture README](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md#lan-networking)). The whole bridge path as run by `npm run test:real` has no proof.
 
 ## Sensitive artifacts
 
@@ -291,7 +293,7 @@ How the convergence resolved the points of task 1.3, checked against the code. P
 
 | Machine | `nat` | bridge plan | volumes | forwarded port |
 | --- | --- | --- | --- | --- |
-| image | yes if `nat` and the backend offers a user NIC; the guest configures itself | no | no | `guest_tcp_port` with `nat` and `tcp_forward` |
+| image | yes unless `"nat": false`, with passt; the guest configures itself | no | no | `guest_tcp_port` with `nat` and `tcp_forward` |
 | system disk | yes | yes, only approved bridges, DHCP or static, confirmed by the guest within `network_timeout_ms` | yes | with `nat` |
 
 Refusals: `unsupported-for-image-machines` (bridge or volumes on an image machine), `network-unavailable` ("nat network is not available" without `system.nat`), `bridge-not-approved`. `NegotiateCapabilities` reports `nat_network`, `tcp_forward`, `bridge_network`, `bridges`, `default_bridge`, `machine_process` and `machine_lease_ms`; the CLI refuses `--network` unless `nat_network` is set. The loopback port of a forward is reserved without atomicity.

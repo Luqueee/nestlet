@@ -59,9 +59,13 @@ pub(crate) struct Config {
     bridges: Vec<String>,
     /// What a DHCP or empty-bridge request attaches to; must be one of `bridges`.
     default_bridge: Option<String>,
-    /// Offer user-mode NAT to machines; only where the backend provides it.
-    #[serde(default)]
+    /// Allow user-mode NAT for machines that ask for it (`false` forbids it); it also needs
+    /// `passt`.
+    #[serde(default = "default_nat")]
     nat: bool,
+    /// `passt`, which serves user-mode NAT; searched on `PATH`, `/usr/sbin` and `/sbin` when
+    /// absent.
+    passt: Option<PathBuf>,
     #[serde(default = "default_max_machines")]
     max_machines: usize,
     /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
@@ -102,6 +106,10 @@ fn default_build_cpus() -> u32 {
 
 fn default_build_memory_mib() -> u32 {
     2048
+}
+
+fn default_nat() -> bool {
+    true
 }
 
 fn default_max_machines() -> usize {
@@ -370,15 +378,30 @@ impl Config {
             }
         }
         let store = SystemDiskStore::open(&store_dir)?;
-        let backend = QemuBackend::new(
+        let mut backend = QemuBackend::new(
             tool("qemu-system-x86_64", qemu.clone())?,
             tool("qemu-img", qemu_img.clone())?,
         )
         .with_firmware(firmware);
-        let nat = self.nat
-            && nestlet_vmm::Backend::capabilities(&backend)
-                .user_network
-                .is_some();
+        // A passt the operator names must work; one that is merely absent only turns NAT off.
+        let passt = match self.passt {
+            Some(path) if !path.is_absolute() => {
+                return Err(invalid("the passt override must be an absolute path"));
+            }
+            Some(path) => Some(tool("passt", Some(path))?),
+            None => tool("passt", None).ok(),
+        };
+        if let Some(passt) = passt {
+            backend = backend.with_passt(passt);
+        }
+        let nat = match (
+            self.nat,
+            nestlet_vmm::Backend::capabilities(&backend).user_network,
+        ) {
+            (false, _) => machines::Nat::Forbidden,
+            (true, None) => machines::Nat::NoPasst,
+            (true, Some(_)) => machines::Nat::Available,
+        };
         let forwards = nestlet_vmm::Backend::capabilities(&backend)
             .user_network
             .is_some_and(|network| network.host_forwards);

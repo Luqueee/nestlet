@@ -1,0 +1,255 @@
+//! User-mode NAT through `passt`, one process per machine.
+//!
+//! The host starts passt on a Unix socket in the instance directory and QEMU connects to it
+//! (`-netdev stream`, QEMU >= 7.2). The guest keeps the addresses of QEMU's old user network
+//! (`10.0.2.15/24`, gateway `10.0.2.2`, resolver `10.0.2.3`); passt maps the resolver to the
+//! host's. Mapping the gateway to the host's loopback is switched off: a guest reaches the
+//! outside, not the services that listen only on the user's `localhost`.
+
+use std::ffi::OsString;
+use std::io;
+use std::net::Ipv4Addr;
+use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStringExt;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::TcpForward;
+use crate::diagnostics::Diagnostics;
+
+/// The guest address the NIC configuration of the guest image expects.
+pub const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+pub const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+pub const RESOLVER: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
+const SOCKET: &str = "passt.sock";
+/// passt writes its pid here once its forward ports are bound; the socket exists sooner.
+const PID_FILE: &str = "passt.pid";
+const READY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The socket of a machine whose instance directory is `dir`.
+pub(super) fn socket(dir: &Path) -> PathBuf {
+    dir.join(SOCKET)
+}
+
+/// The arguments for a passt serving `socket`, with `forwards` as the only way in. Both
+/// supported passt generations (Debian 13's 2025-05 and current) accept exactly these.
+fn arguments(
+    socket: &Path,
+    pid_file: &Path,
+    forwards: &[TcpForward],
+    host_loopback: bool,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "--foreground",
+        "--quiet",
+        // passt ends with the one client (QEMU) it serves.
+        "--one-off",
+        "--ipv4-only",
+    ]
+    .map(OsString::from)
+    .into();
+    if host_loopback {
+        args.extend(["--map-host-loopback".into(), GATEWAY.to_string().into()]);
+    } else {
+        args.push("--no-map-gw".into());
+    }
+    args.push("--socket".into());
+    args.push(socket.as_os_str().to_owned());
+    args.extend(["--pid".into(), pid_file.as_os_str().to_owned()]);
+    // Naming the resolver for DHCP makes passt stop looking for the host's, so name that too.
+    if let Some(host) = host_resolver() {
+        args.extend(["--dns-host".into(), host.to_string().into()]);
+    }
+    for (option, value) in [
+        ("--address", GUEST.to_string()),
+        ("--netmask", "24".to_owned()),
+        ("--gateway", GATEWAY.to_string()),
+        // Static guests are configured with the resolver; DHCP guests are told about it.
+        ("--dns", RESOLVER.to_string()),
+        ("--dns-forward", RESOLVER.to_string()),
+        ("--udp-ports", "none".to_owned()),
+    ] {
+        args.extend([option.into(), value.into()]);
+    }
+    if forwards.is_empty() {
+        args.extend(["--tcp-ports".into(), "none".into()]);
+    }
+    for forward in forwards {
+        args.extend([
+            "--tcp-ports".into(),
+            format!(
+                "{}/{}:{}",
+                forward.host.ip(),
+                forward.host.port(),
+                forward.guest.port()
+            )
+            .into(),
+        ]);
+    }
+    args
+}
+
+/// The first IPv4 nameserver of the host (a loopback stub such as systemd-resolved's included).
+fn host_resolver() -> Option<Ipv4Addr> {
+    std::fs::read_to_string("/etc/resolv.conf")
+        .ok()?
+        .lines()
+        .find_map(|line| line.strip_prefix("nameserver")?.trim().parse().ok())
+}
+
+/// A running passt; killed and reaped when dropped, on every exit path of a machine.
+#[derive(Debug)]
+pub(super) struct Passt {
+    pub(super) child: Child,
+    stderr: Diagnostics,
+}
+
+impl Passt {
+    /// Start `executable` for the machine of instance directory `dir` and wait until its socket
+    /// accepts QEMU.
+    pub(super) fn start(
+        executable: &Path,
+        dir: &Path,
+        forwards: &[TcpForward],
+        host_loopback: bool,
+    ) -> io::Result<Self> {
+        let socket = socket(dir);
+        let pid_file = dir.join(PID_FILE);
+        let _ = std::fs::remove_file(&socket);
+        let _ = std::fs::remove_file(&pid_file);
+        let (reader, writer) = UnixStream::pair()?;
+        let mut command = Command::new(executable);
+        command
+            .args(arguments(&socket, &pid_file, forwards, host_loopback))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(OwnedFd::from(writer)));
+        let child = crate::spawner::spawn(command)?;
+        let mut passt = Self {
+            child,
+            stderr: Diagnostics::start(reader)?,
+        };
+        let started = Instant::now();
+        loop {
+            if let Some(status) = passt.child.try_wait()? {
+                // passt writes addresses as ip/port; name the requested forwards as callers do.
+                let requested: Vec<_> = forwards
+                    .iter()
+                    .map(|forward| format!("{} -> guest {}", forward.host, forward.guest.port()))
+                    .collect();
+                return Err(io::Error::other(format!(
+                    "passt ended before it served the guest network ({status}; forwards: {}): {}",
+                    if requested.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        requested.join(", ")
+                    },
+                    passt.stderr.text(true)
+                )));
+            }
+            // Connecting to probe would spend the one client `--one-off` serves.
+            if socket.exists() && std::fs::metadata(&pid_file).is_ok_and(|file| file.len() > 0) {
+                return Ok(passt);
+            }
+            if started.elapsed() > READY_TIMEOUT {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("passt did not open {} in time", socket.display()),
+                ));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+impl Drop for Passt {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The QEMU `-netdev` option that joins passt's socket.
+pub(super) fn netdev(socket: &Path) -> OsString {
+    let mut bytes = b"stream,id=net0,server=off,addr.type=unix,addr.path=".to_vec();
+    for &byte in std::os::unix::ffi::OsStrExt::as_bytes(socket.as_os_str()) {
+        bytes.push(byte);
+        if byte == b',' {
+            bytes.push(byte);
+        }
+    }
+    OsString::from_vec(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_forwards_nothing_is_forwarded_and_the_host_loopback_is_not_mapped() {
+        let args: Vec<_> = arguments(
+            Path::new("/run/m/passt.sock"),
+            Path::new("/run/m/passt.pid"),
+            &[],
+            false,
+        )
+        .into_iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+        let joined = args.join(" ");
+        assert!(args.contains(&"--no-map-gw".to_owned()), "{joined}");
+        assert!(!joined.contains("--map-host-loopback"), "{joined}");
+        assert!(joined.contains("--socket /run/m/passt.sock"), "{joined}");
+        assert!(joined.contains("--tcp-ports none"), "{joined}");
+        assert!(joined.contains("--udp-ports none"), "{joined}");
+        assert!(
+            joined.contains("--address 10.0.2.15 --netmask 24"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains("--dns 10.0.2.3 --dns-forward 10.0.2.3"),
+            "{joined}"
+        );
+    }
+
+    #[test]
+    fn a_forward_binds_its_host_address_and_targets_the_guest_port() {
+        let forward = TcpForward {
+            host: "127.0.0.2:31234".parse().unwrap(),
+            guest: "10.0.2.15:8080".parse().unwrap(),
+        };
+        let joined = arguments(Path::new("/s"), Path::new("/p"), &[forward], false)
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            joined.contains("--tcp-ports 127.0.0.2/31234:8080"),
+            "{joined}"
+        );
+        assert!(!joined.contains("--tcp-ports none"), "{joined}");
+    }
+
+    #[test]
+    fn only_an_explicit_request_maps_the_gateway_to_the_host_loopback() {
+        let joined = arguments(Path::new("/s"), Path::new("/p"), &[], true)
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("--map-host-loopback 10.0.2.2"), "{joined}");
+        assert!(!joined.contains("--no-map-gw"), "{joined}");
+    }
+
+    #[test]
+    fn the_netdev_escapes_commas_of_the_socket_path() {
+        let option = netdev(Path::new("/a,b/passt.sock"));
+        assert_eq!(
+            option,
+            "stream,id=net0,server=off,addr.type=unix,addr.path=/a,,b/passt.sock"
+        );
+    }
+}

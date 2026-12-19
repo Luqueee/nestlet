@@ -124,6 +124,10 @@ pub struct UserNetwork {
 pub struct NetworkConfig {
     /// Fixed TCP forwards owned by the instance.
     pub forwards: Vec<TcpForward>,
+    /// Let the guest reach the host's loopback services through the gateway address. Off unless
+    /// a caller of this crate asks; the host's machines never do (only lab tests that serve DNS,
+    /// HTTP or a proxy on the host's 127.0.0.1).
+    pub host_loopback: bool,
     /// Attach to an existing host bridge instead of user-mode networking.
     /// Mutually exclusive with `forwards`; the guest owns its address.
     pub bridge: Option<BridgeAttachment>,

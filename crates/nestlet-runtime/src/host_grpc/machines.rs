@@ -1160,8 +1160,8 @@ struct Inner {
     bridges: Vec<String>,
     /// What `network { dhcp }` and an empty bridge name resolve to; one of `bridges`.
     default_bridge: Option<String>,
-    /// User-mode NAT is offered.
-    nat: bool,
+    /// Whether user-mode NAT is offered.
+    nat: Nat,
     /// The backend can forward a host loopback port to a NAT guest.
     tcp_forward: bool,
     /// Image machines run processes in the isolated PID namespace of a workspace.
@@ -1367,6 +1367,30 @@ fn reclaim_bound(grace: Duration) -> Duration {
     interval + timeout + grace + sweep(grace)
 }
 
+/// Whether the host offers user-mode NAT, and why not when it does not.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Nat {
+    Available,
+    /// `"nat": false` in the host configuration.
+    Forbidden,
+    /// Allowed, but the `passt` that serves it is not installed.
+    NoPasst,
+}
+
+impl Nat {
+    fn refusal(self) -> &'static str {
+        match self {
+            Nat::Available => unreachable!("an available NAT refuses nothing"),
+            Nat::Forbidden => {
+                "nat network is forbidden by this host: remove \"nat\": false from host.json"
+            }
+            Nat::NoPasst => {
+                "nat network needs passt, which this host does not have: install the passt package"
+            }
+        }
+    }
+}
+
 /// A host without a `system` section answers every call with UNIMPLEMENTED.
 #[derive(Clone)]
 pub(super) struct Service {
@@ -1379,13 +1403,13 @@ impl Service {
     pub(super) fn with_networks(
         mut self,
         default_bridge: Option<String>,
-        nat: bool,
+        nat: Nat,
         tcp_forward: bool,
     ) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
             inner.default_bridge = default_bridge;
             inner.nat = nat;
-            inner.tcp_forward = nat && tcp_forward;
+            inner.tcp_forward = nat == Nat::Available && tcp_forward;
         }
         self
     }
@@ -1485,7 +1509,7 @@ impl Service {
                 pull_turns: Mutex::default(),
                 bridges,
                 default_bridge: None,
-                nat: false,
+                nat: Nat::Forbidden,
                 tcp_forward: false,
                 guest_statistics: false,
                 tap_source: nestlet_vmm::tap::create,
@@ -1962,7 +1986,7 @@ impl Inner {
                     "network and nat are mutually exclusive",
                 ));
             }
-            (None, Some(_)) if self.nat => {
+            (None, Some(_)) if self.nat == Nat::Available => {
                 return Ok(Planned {
                     config: Some(NetworkConfig::default()),
                     address: None,
@@ -1980,7 +2004,7 @@ impl Inner {
                 return Err(reason::status(
                     Code::FailedPrecondition,
                     ErrorReason::NetworkUnavailable,
-                    "nat network is not available",
+                    self.nat.refusal(),
                     &[],
                 ));
             }
@@ -3314,7 +3338,7 @@ impl MachinesService for Service {
             bridge_network: !inner.bridges.is_empty(),
             bridges: inner.bridges.clone(),
             default_bridge: inner.default_bridge.clone().unwrap_or_default(),
-            nat_network: inner.nat,
+            nat_network: inner.nat == Nat::Available,
             tcp_forward: inner.tcp_forward,
             live_disk_capture: inner.runtime.live_disk_capture(),
             memory_checkpoint: inner.checkpoints_available().is_ok(),

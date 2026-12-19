@@ -224,6 +224,14 @@ pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
         }
     }
 
+    // Optional: only a machine that asks for NAT (`nestlet run --network`) needs it.
+    match tool("passt", None) {
+        Ok(path) => println!("ok       passt: {}", path.display()),
+        Err(_) => println!(
+            "warning  passt is not on PATH (or /usr/sbin, /sbin): `--network` machines are refused until you install the `passt` package"
+        ),
+    }
+
     let data_home = install::data_home()?;
     let source = match &options.assets {
         Some(dir) => Source::Directory(dir),
