@@ -1,3 +1,4 @@
 import type { Config } from "@react-router/dev/config";
 
-export default { ssr: false, prerender: ["/"] } satisfies Config;
+// `true` prerenders every route without URL parameters: the home page and the docs.
+export default { ssr: false, prerender: true } satisfies Config;

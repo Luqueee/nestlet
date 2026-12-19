@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
 import { links } from "../../links";
 import { mountHardware } from "./hardware";
 import "./playground.css";
@@ -94,9 +95,13 @@ function Terminal({ onExit }: { onExit: () => void }) {
                     </a>
                   )}
                   {terminalUrl && " or "}
-                  <a className="underline underline-offset-4" href={links.quickstart}>
+                  <Link
+                    className="underline underline-offset-4"
+                    to={links.quickstart}
+                    viewTransition
+                  >
                     Try Nestlet locally
-                  </a>
+                  </Link>
                 </>
               )}
             </div>

@@ -1,5 +1,6 @@
 import { gsap } from "gsap";
 import { useLayoutEffect, useRef } from "react";
+import { Link } from "react-router";
 import { Cube } from "../features/cube/cube";
 import { links } from "../links";
 import { Inside } from "../features/inside/inside";
@@ -39,9 +40,10 @@ export default function Home() {
           <p className="mt-3 max-w-[32ch] text-base text-basalt/80 sm:max-w-none sm:text-lg">
             Run commands in disposable Linux microVMs on your own computer.
           </p>
-          <a
+          <Link
             className="group mt-6 border-b pb-1 font-medium hover:text-black"
-            href={links.quickstart}
+            to={links.quickstart}
+            viewTransition
           >
             Try Nestlet locally{" "}
             <span
@@ -50,7 +52,7 @@ export default function Home() {
             >
               ↗
             </span>
-          </a>
+          </Link>
         </section>
         <Why />
         <Inside />

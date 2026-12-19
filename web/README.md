@@ -1,8 +1,10 @@
 # Nestlet landing
 
-Use Node.js 24 and npm inside `landing/`. Run `npm ci`, then `npm run dev` and open the local URL printed by Vite. No Nestlet host or Doop connection is needed.
+Use Node.js 24 and npm inside `web/`. Run `npm ci`, then `npm run dev` and open the local URL printed by Vite. No Nestlet host or Doop connection is needed.
 
 The shared shell lives in `app/root.tsx` and `app/components/`. Register pages in `app/routes.ts` and edit the homepage in `app/routes/home.tsx`.
+
+The documentation lives under `/docs`. Each page is a route in `app/routes/docs/`; `layout.tsx` adds the side navigation, breadcrumb and previous/next links. Add a page to `app/routes.ts` and to the reading order in `app/features/docs/nav.ts`. Write code with `CodeBlock` from `app/features/docs/code.tsx`: in shell blocks, start commands with `$ ` (or `/ # ` inside a guest); other lines are output, and the copy button leaves them out. Write and review pages with the `nestlet-docs` skill in `.agents/skills/nestlet-docs/`.
 
 The viewer lives in `app/features/cube/`: `model.ts` builds the enclosure, `mini-pc.ts` defines the stack, `surfaces.ts` holds materials and colors, `scene.ts` handles lighting and framing, and `cube.tsx` fades in the first rendered frame. Update `public/cube.webp` when changing the model: it is displayed with reduced motion or when WebGL is unavailable.
 
