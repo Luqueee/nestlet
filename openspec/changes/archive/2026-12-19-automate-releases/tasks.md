@@ -14,5 +14,5 @@
 
 ## 4. Verification
 - [x] 4.1 `release:prepare sdk` and `host` on the tree, refusals, then reverted
-- [ ] 4.2 After merge: dry run of `sdk-release` from `main` (on the released 0.4.0 it rehearses with `npm pack`)
-- [ ] 4.3 After the owner configures the trusted publisher: first real SDK release
+- [x] 4.2 After merge: dry run of `sdk-release` from `main` (on the released 0.4.0 it rehearses with `npm pack`): run 50481128187, green
+- [x] 4.3 After the owner configures the trusted publisher: first real SDK release: nestlet 0.4.1 with provenance, run 50483137849

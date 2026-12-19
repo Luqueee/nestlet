@@ -1,5 +1,5 @@
 // Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [zig] [zigbuild] [shellcheck]
+// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [gorelease] [zig] [zigbuild] [shellcheck]
 import { append, mkdirp, mkdtemp } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
@@ -68,6 +68,10 @@ for (const tool of Bun.argv.slice(2)) {
       break;
     case 'api-linter': // 2.4.1 (needs `go`; its go.mod asks for Go 1.26, which the go command downloads)
       await goInstall('github.com/googleapis/api-linter/v2/cmd/api-linter@v2.4.1');
+      await exposeBin(`${tools}/bin`);
+      break;
+    case 'gorelease': // golang.org/x/exp pseudo-version of 2026-12-18 (needs `go`), the Go API check of release:check-sdk
+      await goInstall('golang.org/x/exp/cmd/gorelease@v0.0.0-20261218190411-d2ce13eaf1d9');
       await exposeBin(`${tools}/bin`);
       break;
     case 'openspec': // 2.3.0

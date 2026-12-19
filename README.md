@@ -47,7 +47,7 @@ nestlet setup                # once: checks /dev/kvm, OVMF and QEMU, installs th
 nestlet run -it alpine /bin/sh
 ```
 
-To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`.
+To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 
 `nestlet setup` needs no root. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestlet.socket` and `nestlet.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`; nobody starts a second terminal. It reports what is still missing (`/dev/kvm` access, OVMF, QEMU, `loginctl enable-linger` so the service survives logout; `nestlet setup --linger` runs it for you) and exits nonzero until nothing is. `nestlet setup --assets DIR` installs the four files from a local directory (offline, lab or development; verified against the digests when the build has published ones, otherwise accepted and reported as unverified) and `--no-units` skips systemd (then run `nestlet-host` in a terminal). Until a release publishes its assets, `nestlet setup` without `--assets` stops with `no published guest assets for version X; use --assets DIR`.
 
