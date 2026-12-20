@@ -797,8 +797,39 @@ struct LanSlot {
     address: Option<(String, Ipv4Addr)>,
 }
 
+/// The user a request acts for: the peer of its connection on a socket, the host's own user
+/// for a call made inside the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Caller(pub u32);
+
+impl Caller {
+    pub(super) fn of<T>(request: &Request<T>) -> Self {
+        let uid = request
+            .extensions()
+            .get::<Self>()
+            .map(|caller| caller.0)
+            .or_else(|| {
+                request
+                    .extensions()
+                    .get::<tonic::transport::server::UdsConnectInfo>()
+                    .and_then(|info| info.peer_cred)
+                    .map(|credentials| credentials.uid())
+            })
+            .unwrap_or_else(|| rustix::process::geteuid().as_raw());
+        Self(uid)
+    }
+}
+
+/// The key of something a user names (a request ID, a snapshot) in a map every user shares: two
+/// users' `a` are two things. `\0` is not a name character.
+fn scoped(caller: Caller, name: &str) -> String {
+    format!("{}\0{name}", caller.0)
+}
+
 struct Slot {
     id: String,
+    /// The user who created it; every call that names the machine must come from that user.
+    uid: u32,
     name: String,
     disk_id: String,
     /// Digest of the image it booted; empty for a system disk.
@@ -859,7 +890,9 @@ struct Owner {
 }
 
 impl Slot {
+    #[allow(clippy::too_many_arguments)]
     fn new(
+        uid: u32,
         name: String,
         disk_id: String,
         (image_digest, image_reference): (String, String),
@@ -872,6 +905,7 @@ impl Slot {
         let bridge = network.and_then(|network| network.bridge.as_ref());
         Ok(Arc::new(Self {
             id: new_id()?,
+            uid,
             faults: faults::Machine::new(&name),
             name,
             disk_id,
@@ -1266,6 +1300,10 @@ struct Inner {
     /// Static addresses held per bridge, from admission until the machine has stopped.
     addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
     max_machines: usize,
+    /// The most machines one user may hold at once; none by default.
+    max_per_user: Option<usize>,
+    /// A system host: image tags have owners.
+    system: bool,
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
@@ -1529,6 +1567,22 @@ impl Service {
         self
     }
 
+    /// Serve every local user, each with what is theirs.
+    pub(super) fn with_system(mut self, system: bool) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.system = system;
+        }
+        self
+    }
+
+    /// Let one user hold at most `limit` machines.
+    pub(super) fn with_user_machine_limit(mut self, limit: Option<usize>) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.max_per_user = limit;
+        }
+        self
+    }
+
     /// Allow pulls from the registries the host's policy names.
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -1625,6 +1679,8 @@ impl Service {
                 tap_source: nestlet_vmm::tap::create,
                 addresses: Arc::default(),
                 max_machines,
+                max_per_user: None,
+                system: false,
                 grace,
                 registry: Mutex::default(),
                 kept: None,
@@ -1842,7 +1898,7 @@ impl Inner {
         let info = blocking(move || {
             inner
                 .images
-                .import_layout(&path, tag.as_deref())
+                .import_layout(&path, tag.as_deref(), crate::Actor::Registry)
                 .map_err(status_of)
         })
         .await?
@@ -2017,16 +2073,15 @@ fn guest_succeeds(instance: &dyn Instance, argv: &[&str]) -> Result<(), Status> 
 }
 
 /// The live machine a fork names by ID or by name; a string that is both is ambiguous.
-fn resolve(registry: &Registry, source: &str) -> Result<Arc<Slot>, Status> {
+fn resolve(registry: &Registry, source: &str, caller: Caller) -> Result<Arc<Slot>, Status> {
     // A destroyed machine's ID is stale: its name may belong to another machine by now.
     let by_id = registry
         .machines
         .get(source)
-        .filter(|slot| slot.state() != MachineState::Destroyed);
-    let by_name = registry
-        .machines
-        .values()
-        .find(|slot| slot.name == source && slot.state() != MachineState::Destroyed);
+        .filter(|slot| slot.uid == caller.0 && slot.state() != MachineState::Destroyed);
+    let by_name = registry.machines.values().find(|slot| {
+        slot.uid == caller.0 && slot.name == source && slot.state() != MachineState::Destroyed
+    });
     match (by_id, by_name) {
         (Some(id), Some(name)) if id.id != name.id => Err(reason::invalid_argument(
             "source is the ID of one machine and the name of another",
@@ -2057,14 +2112,26 @@ async fn blocking<T: Send + 'static>(
 }
 
 impl Inner {
-    fn slot(&self, id: &str) -> Result<Arc<Slot>, Status> {
+    /// The machine `caller` created; another user's is as unknown as one that never existed.
+    fn slot(&self, id: &str, caller: Caller) -> Result<Arc<Slot>, Status> {
         self.registry
             .lock()
             .unwrap()
             .machines
             .get(id)
+            .filter(|slot| slot.uid == caller.0)
             .cloned()
             .ok_or_else(|| reason::not_found("unknown machine"))
+    }
+
+    /// Who a call changes the image catalog as: a user host has one user and no rules, a system
+    /// host gives every user what is theirs.
+    fn actor(&self, caller: Caller) -> crate::Actor {
+        if self.system {
+            crate::Actor::User(caller.0)
+        } else {
+            crate::Actor::Unrestricted
+        }
     }
 
     /// A NIC on `bridge` with a fresh MAC and this host's TAP source.
@@ -2221,17 +2288,25 @@ impl Inner {
                 reason::failed_precondition("the machine of this request is not retained")
             });
         }
-        let mut live = 0;
+        let (mut live, mut mine) = (0, 0);
         for other in registry.machines.values() {
             if other.state() != MachineState::Destroyed {
                 live += 1;
-                if !slot.name.is_empty() && other.name == slot.name {
-                    return Err(reason::already_exists("machine name is in use"));
+                if other.uid == slot.uid {
+                    mine += 1;
+                    if !slot.name.is_empty() && other.name == slot.name {
+                        return Err(reason::already_exists("machine name is in use"));
+                    }
                 }
             }
         }
         if live >= self.max_machines {
             return Err(reason::resource_exhausted("machine capacity exhausted"));
+        }
+        if self.max_per_user.is_some_and(|limit| mine >= limit) {
+            return Err(reason::resource_exhausted(
+                "your machine limit is reached: delete one first",
+            ));
         }
         registry.machines.insert(slot.id.clone(), slot.clone());
         registry
@@ -2248,11 +2323,22 @@ impl Inner {
     /// The recorded outcome of a Seal or Restart seen before, or ALREADY_EXISTS when the
     /// request_id came with different input. Call with the machine locked, so a concurrent
     /// retry waits for the first run instead of repeating it.
-    fn recorded(&self, request_id: &str, fingerprint: &str) -> Result<Option<Outcome>, Status> {
+    fn recorded(
+        &self,
+        caller: Caller,
+        request_id: &str,
+        fingerprint: &str,
+    ) -> Result<Option<Outcome>, Status> {
         if request_id.is_empty() || request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
-        match self.registry.lock().unwrap().outcomes.get(request_id) {
+        match self
+            .registry
+            .lock()
+            .unwrap()
+            .outcomes
+            .get(&scoped(caller, request_id))
+        {
             Some((previous, _)) if previous != fingerprint => Err(reason::already_exists(
                 "request_id was used with different input",
             )),
@@ -2262,12 +2348,13 @@ impl Inner {
     }
 
     /// Remember a successful outcome, within the same bound as creations.
-    fn record(&self, request_id: &str, fingerprint: String, outcome: Outcome) {
+    fn record(&self, caller: Caller, request_id: &str, fingerprint: String, outcome: Outcome) {
+        let request_id = scoped(caller, request_id);
         let mut registry = self.registry.lock().unwrap();
         registry
             .outcomes
-            .insert(request_id.to_owned(), (fingerprint, outcome));
-        registry.outcome_order.push_back(request_id.to_owned());
+            .insert(request_id.clone(), (fingerprint, outcome));
+        registry.outcome_order.push_back(request_id);
         if registry.outcome_order.len() > RETAINED {
             let oldest = registry.outcome_order.pop_front().unwrap();
             registry.outcomes.remove(&oldest);
@@ -2310,6 +2397,7 @@ impl Inner {
 
     fn start(
         self: &Arc<Self>,
+        caller: Caller,
         request: wire::CreateMachineRequest,
     ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
@@ -2372,20 +2460,15 @@ impl Inner {
         // A request seen before returns its machine even if the tag, the disk or the volume it
         // named has changed or gone since: the replay pins what the first run resolved.
         let fingerprint = format!("start {request:?}");
-        let seen = self
-            .registry
-            .lock()
-            .unwrap()
-            .replays
-            .get(&request.request_id)
-            .cloned();
+        let key = scoped(caller, &request.request_id);
+        let seen = self.registry.lock().unwrap().replays.get(&key).cloned();
         if let Some((previous, id)) = seen {
             if previous != fingerprint {
                 return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
-            let original = self.slot(&id)?;
+            let original = self.slot(&id, caller)?;
             return replayed(&original);
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
@@ -2400,6 +2483,7 @@ impl Inner {
             None => None,
         };
         let slot = Slot::new(
+            caller.0,
             request.name.clone(),
             request.disk_id.clone(),
             (
@@ -2422,17 +2506,12 @@ impl Inner {
         }
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
         let mut owned = slot.resources.lock().unwrap();
-        let admitted = self.admit(
-            &mut self.registry.lock().unwrap(),
-            &slot,
-            &request.request_id,
-            fingerprint,
-        )?;
+        let admitted = self.admit(&mut self.registry.lock().unwrap(), &slot, &key, fingerprint)?;
         if let Some(original) = admitted {
             drop(owned);
             return replayed(&original);
         }
-        let discard = || self.discard(&slot, &request.request_id);
+        let discard = || self.discard(&slot, &key);
         // Held until the machine has stopped; any failure below drops it with this frame.
         let address = match self.reserve(planned.address) {
             Ok(address) => address,
@@ -2444,7 +2523,11 @@ impl Inner {
         let lease = if pin.is_some() {
             None
         } else {
-            match self.store.lease(&request.disk_id) {
+            match self
+                .store
+                .visible_to(&request.disk_id, caller.0)
+                .and_then(|()| self.store.lease(&request.disk_id))
+            {
                 Ok(lease) => Some(lease),
                 Err(error) => {
                     discard();
@@ -2455,7 +2538,10 @@ impl Inner {
         // All or nothing: a lease that fails drops the ones already taken.
         let mut volumes = Vec::with_capacity(request.mounts.len());
         for mount in &request.mounts {
-            match self.volumes.lease(&mount.volume, &mount.volume_id) {
+            match self
+                .volumes
+                .lease(caller.0, &mount.volume, &mount.volume_id)
+            {
                 Ok(volume) => volumes.push(volume),
                 Err(error) => {
                     discard();
@@ -2505,6 +2591,7 @@ impl Inner {
         {
             Some(store) => match store.create(
                 &slot.id,
+                caller.0,
                 &slot.name,
                 request.encode_to_vec(),
                 &slot.image_reference,
@@ -2596,7 +2683,11 @@ impl Inner {
         }
     }
 
-    fn fork(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
+    fn fork(
+        &self,
+        caller: Caller,
+        request: wire::ForkMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2614,7 +2705,7 @@ impl Inner {
         )?;
         let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
-        let source = resolve(&registry, &request.source)?;
+        let source = resolve(&registry, &request.source, caller)?;
         source.require_system_disk("forked")?;
         let shape = MachineResources {
             cpus: match request.cpus {
@@ -2628,6 +2719,7 @@ impl Inner {
         };
         shape.validate().map_err(status_of)?;
         let slot = Slot::new(
+            caller.0,
             request.name.clone(),
             source.disk_id.clone(),
             Default::default(),
@@ -2648,13 +2740,14 @@ impl Inner {
                 ..request.clone()
             }
         );
-        let admitted = self.admit(&mut registry, &slot, &request.request_id, fingerprint)?;
+        let key = scoped(caller, &request.request_id);
+        let admitted = self.admit(&mut registry, &slot, &key, fingerprint)?;
         drop(registry);
         if let Some(original) = admitted {
             drop(owned);
             return replayed(&original);
         }
-        let discard = || self.discard(&slot, &request.request_id);
+        let discard = || self.discard(&slot, &key);
         let address = match self.reserve(planned.address) {
             Ok(address) => address,
             Err(status) => {
@@ -2782,13 +2875,13 @@ impl Inner {
     }
 
     /// The finished snapshot called `name`; a non-empty `id` must be the one it was issued for.
-    fn snapshot_ready(&self, name: &str, id: &str) -> Result<Arc<Saved>, Status> {
+    fn snapshot_ready(&self, caller: Caller, name: &str, id: &str) -> Result<Arc<Saved>, Status> {
         let saved = self
             .registry
             .lock()
             .unwrap()
             .snapshots
-            .get(name)
+            .get(&scoped(caller, name))
             .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
             .ok_or_else(|| reason::not_found("unknown snapshot"))?;
         if !id.is_empty() && saved.id != id {
@@ -2842,7 +2935,11 @@ impl Inner {
         registry.snapshot_replay_order.retain(|id| id != request_id);
     }
 
-    fn snapshot(&self, request: wire::CreateSnapshotRequest) -> Result<wire::Snapshot, Status> {
+    fn snapshot(
+        &self,
+        caller: Caller,
+        request: wire::CreateSnapshotRequest,
+    ) -> Result<wire::Snapshot, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2858,7 +2955,7 @@ impl Inner {
         )?;
         self.checkpoints_available()?;
         let mut registry = self.registry.lock().unwrap();
-        let source = resolve(&registry, &request.source)?;
+        let source = resolve(&registry, &request.source, caller)?;
         source.require_system_disk("snapshotted")?;
         let slot = Arc::new(SnapshotSlot::default());
         // Held from reservation to the end of the checkpoint, so a replay waits for it.
@@ -2875,8 +2972,8 @@ impl Inner {
         let admitted = self.admit_snapshot(
             &mut registry,
             &slot,
-            &request.name,
-            &request.request_id,
+            &scoped(caller, &request.name),
+            &scoped(caller, &request.request_id),
             fingerprint,
         )?;
         drop(registry);
@@ -2896,7 +2993,10 @@ impl Inner {
             }
             Err(status) => {
                 drop(saved);
-                self.discard_snapshot(&request.name, &request.request_id);
+                self.discard_snapshot(
+                    &scoped(caller, &request.name),
+                    &scoped(caller, &request.request_id),
+                );
                 Err(status)
             }
         }
@@ -2924,7 +3024,11 @@ impl Inner {
         }
         source.require_no_volumes("snapshotted")?;
         let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
-        let directory = self.scratch.join("snapshots").join(&request.name);
+        // `+` is not a name character: no two users' snapshots share a directory.
+        let directory = self
+            .scratch
+            .join("snapshots")
+            .join(format!("{}+{}", source.uid, request.name));
         let instance = owned
             .instance
             .as_mut()
@@ -2963,19 +3067,21 @@ impl Inner {
 
     fn remove_snapshot(
         &self,
+        caller: Caller,
         reference: wire::DeleteSnapshotRequest,
     ) -> Result<wire::Snapshot, Status> {
-        let saved = self.snapshot_ready(&reference.name, &reference.id)?;
+        let saved = self.snapshot_ready(caller, &reference.name, &reference.id)?;
         self.registry
             .lock()
             .unwrap()
             .snapshots
-            .remove(&reference.name);
+            .remove(&scoped(caller, &reference.name));
         Ok(saved.wire())
     }
 
     fn restore(
         &self,
+        caller: Caller,
         request: wire::RestoreSnapshotRequest,
     ) -> Result<wire::RestoreSnapshotResponse, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
@@ -2994,7 +3100,7 @@ impl Inner {
             "start_timeout_ms",
         )?;
         self.checkpoints_available()?;
-        let saved = self.snapshot_ready(&request.snapshot, &request.snapshot_id)?;
+        let saved = self.snapshot_ready(caller, &request.snapshot, &request.snapshot_id)?;
         let current = self.runtime.compatibility().map_err(status_of)?;
         if let Some(property) = incompatibility(&saved.compatibility, &current) {
             return Err(reason::status(
@@ -3005,6 +3111,7 @@ impl Inner {
             ));
         }
         let slot = Slot::new(
+            caller.0,
             request.name.clone(),
             saved.base_disk.clone(),
             Default::default(),
@@ -3024,12 +3131,8 @@ impl Inner {
                 ..request.clone()
             }
         );
-        let admitted = self.admit(
-            &mut self.registry.lock().unwrap(),
-            &slot,
-            &request.request_id,
-            fingerprint,
-        )?;
+        let key = scoped(caller, &request.request_id);
+        let admitted = self.admit(&mut self.registry.lock().unwrap(), &slot, &key, fingerprint)?;
         let result = |slot: &Slot| wire::RestoreSnapshotResponse {
             machine: Some(slot.machine()),
             clock_refreshed: slot.clock_refreshed.load(Ordering::SeqCst),
@@ -3040,7 +3143,7 @@ impl Inner {
             replayed(&original)?;
             return Ok(result(&original));
         }
-        let discard = || self.discard(&slot, &request.request_id);
+        let discard = || self.discard(&slot, &key);
         let lease = match self.store.lease(&saved.base_disk) {
             Ok(lease) => lease,
             Err(error) => {
@@ -3096,6 +3199,7 @@ impl Inner {
 
     fn exec(
         &self,
+        caller: Caller,
         request: wire::ExecMachineCommandRequest,
         cancel: &AtomicBool,
     ) -> Result<wire::ExecMachineCommandResponse, Status> {
@@ -3118,7 +3222,7 @@ impl Inner {
             }
             n => n,
         };
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         slot.reconcile(&mut owned)?;
         let instance = owned
@@ -3166,8 +3270,8 @@ impl Inner {
         })
     }
 
-    fn stop(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
+    fn stop(&self, caller: Caller, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         match slot.state() {
             MachineState::Stopped => {}
@@ -3197,16 +3301,22 @@ impl Inner {
         Ok(slot.machine())
     }
 
-    fn seal(&self, request: wire::SealMachineRequest) -> Result<wire::Disk, Status> {
+    fn seal(
+        &self,
+        caller: Caller,
+        request: wire::SealMachineRequest,
+    ) -> Result<wire::Disk, Status> {
         crate::system_disks::valid_name(&request.disk_id).map_err(status_of)?;
         let timeout = bounded(request.timeout_ms, DEFAULT_SEAL, MAX_SEAL, "timeout_ms")?;
         let fingerprint = format!(
             "seal\0{}\0{}\0{}",
             request.machine_id, request.disk_id, request.timeout_ms
         );
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
-        if let Some(Outcome::Disk(done)) = self.recorded(&request.request_id, &fingerprint)? {
+        if let Some(Outcome::Disk(done)) =
+            self.recorded(caller, &request.request_id, &fingerprint)?
+        {
             return Ok(done);
         }
         slot.reconcile(&mut owned)?;
@@ -3233,8 +3343,12 @@ impl Inner {
             slot.procs.reopen();
         }
         let manifest = sealed.map_err(status_of)?;
+        self.store
+            .set_owner(&manifest.id, caller.0)
+            .map_err(status_of)?;
         let done = disk(&self.store, &manifest.id).map_err(status_of)?;
         self.record(
+            caller,
             &request.request_id,
             fingerprint,
             Outcome::Disk(done.clone()),
@@ -3242,7 +3356,11 @@ impl Inner {
         Ok(done)
     }
 
-    fn restart(&self, request: wire::RestartMachineRequest) -> Result<wire::Machine, Status> {
+    fn restart(
+        &self,
+        caller: Caller,
+        request: wire::RestartMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         let timeout = bounded(
             request.start_timeout_ms,
             DEFAULT_START,
@@ -3253,9 +3371,11 @@ impl Inner {
             "restart\0{}\0{}",
             request.machine_id, request.start_timeout_ms
         );
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
-        if let Some(Outcome::Machine(done)) = self.recorded(&request.request_id, &fingerprint)? {
+        if let Some(Outcome::Machine(done)) =
+            self.recorded(caller, &request.request_id, &fingerprint)?
+        {
             // The network is what the guest says now, not what it said then.
             return Ok(wire::Machine {
                 network: slot.machine().network,
@@ -3297,6 +3417,7 @@ impl Inner {
                 Slot::watch(&slot);
                 let done = slot.machine();
                 self.record(
+                    caller,
                     &request.request_id,
                     fingerprint,
                     Outcome::Machine(Box::new(done.clone())),
@@ -3477,6 +3598,7 @@ impl Inner {
             request,
             image_reference,
             image_digest,
+            owner,
         } = found;
         let request = match wire::CreateMachineRequest::decode(request.as_slice()) {
             Ok(request) => request,
@@ -3532,6 +3654,7 @@ impl Inner {
             }
         };
         let slot = match Slot::new(
+            owner,
             name,
             String::new(),
             (image_digest, image_reference),
@@ -3564,8 +3687,8 @@ impl Inner {
         Ok(())
     }
 
-    fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
+    fn destroy(&self, caller: Caller, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id, caller)?;
         // Seen before the machine's lock is waited for, so a renewal cannot outlast a release.
         slot.lease.end(Instant::now());
         let mut owned = slot.resources.lock().unwrap();
@@ -3711,6 +3834,7 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::Image>, Status> {
         use wire::load_image_request::Part;
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let mut stream = request.into_inner();
         let tag = match stream
             .message()
@@ -3757,7 +3881,7 @@ impl MachinesService for Service {
             let tag = (!tag.is_empty()).then_some(tag);
             let info = inner
                 .images
-                .load(&path, tag.as_deref())
+                .load(&path, tag.as_deref(), inner.actor(caller))
                 .map_err(status_of)?;
             Ok(inner.image_message(&info))
         })
@@ -3867,12 +3991,13 @@ impl MachinesService for Service {
         request: Request<wire::TagImageRequest>,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         let reference = inner.image_reference(request.image)?;
         blocking(move || {
             let info = inner
                 .images
-                .tag(&reference, &request.tag)
+                .tag(&reference, &request.tag, inner.actor(caller))
                 .map_err(status_of)?;
             Ok(inner.image_message(&info))
         })
@@ -3884,9 +4009,13 @@ impl MachinesService for Service {
         request: Request<wire::RemoveImageRequest>,
     ) -> Result<Response<wire::RemoveImageResponse>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let reference = inner.image_reference(Some(request.into_inner().into()))?;
         blocking(move || {
-            let (info, content_deleted) = inner.images.remove(&reference).map_err(status_of)?;
+            let (info, content_deleted) = inner
+                .images
+                .remove(&reference, inner.actor(caller))
+                .map_err(status_of)?;
             Ok(wire::RemoveImageResponse {
                 image: Some(inner.image_message(&info)),
                 content_deleted,
@@ -3897,11 +4026,12 @@ impl MachinesService for Service {
 
     async fn prune_images(
         &self,
-        _: Request<wire::PruneImagesRequest>,
+        request: Request<wire::PruneImagesRequest>,
     ) -> Result<Response<wire::PruneImagesResponse>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         blocking(move || {
-            let pruned = inner.images.prune().map_err(status_of)?;
+            let pruned = inner.images.prune(inner.actor(caller)).map_err(status_of)?;
             Ok(wire::PruneImagesResponse {
                 removed_digests: pruned.removed,
                 reclaimed_bytes: pruned.reclaimed_bytes + inner.prune_build_cache(),
@@ -3915,11 +4045,12 @@ impl MachinesService for Service {
         request: Request<wire::CreateVolumeRequest>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         blocking(move || {
             let manifest = inner
                 .volumes
-                .create(&request.name, request.size_bytes)
+                .create(caller.0, &request.name, request.size_bytes)
                 .map_err(status_of)?;
             Ok(volume(&manifest, false))
         })
@@ -3931,11 +4062,12 @@ impl MachinesService for Service {
         request: Request<wire::GetVolumeRequest>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         blocking(move || {
             let (manifest, mounted) = inner
                 .volumes
-                .open_volume(&request.name, &request.id)
+                .open_volume(caller.0, &request.name, &request.id)
                 .map_err(status_of)?;
             Ok(volume(&manifest, mounted))
         })
@@ -3947,11 +4079,12 @@ impl MachinesService for Service {
         request: Request<wire::DeleteVolumeRequest>,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         blocking(move || {
             let manifest = inner
                 .volumes
-                .remove(&request.name, &request.id)
+                .remove(caller.0, &request.name, &request.id)
                 .map_err(status_of)?;
             Ok(volume(&manifest, false))
         })
@@ -3963,8 +4096,10 @@ impl MachinesService for Service {
         request: Request<wire::GetDiskRequest>,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let id = request.into_inner().disk_id;
         blocking(move || {
+            inner.store.visible_to(&id, caller.0).map_err(status_of)?;
             inner.store.verify(&id).map_err(status_of)?;
             disk(&inner.store, &id).map_err(status_of)
         })
@@ -3976,11 +4111,12 @@ impl MachinesService for Service {
         request: Request<wire::CreateMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
-            inner.start(request)
+            inner.start(caller, request)
         })
         .await
     }
@@ -3990,11 +4126,12 @@ impl MachinesService for Service {
         request: Request<wire::ForkMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
-            inner.fork(request)
+            inner.fork(caller, request)
         })
         .await
     }
@@ -4004,7 +4141,8 @@ impl MachinesService for Service {
         request: Request<wire::GetMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        let slot = inner.slot(&request.into_inner().machine_id)?;
+        let caller = Caller::of(&request);
+        let slot = inner.slot(&request.into_inner().machine_id, caller)?;
         // A machine busy with an operation is judged by that operation.
         blocking(move || {
             if let Ok(mut owned) = slot.resources.try_lock() {
@@ -4021,6 +4159,7 @@ impl MachinesService for Service {
         request: Request<wire::ExecMachineCommandRequest>,
     ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         // A caller that goes away drops this future; the command is then stopped and the
         // machine freed instead of staying busy until the command's own timeout.
@@ -4034,7 +4173,7 @@ impl MachinesService for Service {
         }
         let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
         let flag = cancel.0.clone();
-        let result = blocking(move || inner.exec(request, &flag)).await;
+        let result = blocking(move || inner.exec(caller, request, &flag)).await;
         cancel.1 = true;
         result
     }
@@ -4045,6 +4184,7 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::BuildImageResponse>, Status> {
         use wire::build_image_request::Part;
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let _boot = inner.enter()?;
         let settings = inner.build_settings()?.clone();
         let mut stream = request.into_inner();
@@ -4114,7 +4254,7 @@ impl MachinesService for Service {
         }
         let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
         let flag = cancel.0.clone();
-        let result = blocking(move || inner.build(header, &dir, &flag)).await;
+        let result = blocking(move || inner.build(caller, header, &dir, &flag)).await;
         cancel.1 = true;
         result
     }
@@ -4124,6 +4264,7 @@ impl MachinesService for Service {
         request: Request<wire::PublishMachineImageRequest>,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         // A caller that goes away drops this future; the commit is then stopped.
         struct Cancel(Arc<AtomicBool>, bool);
@@ -4136,7 +4277,7 @@ impl MachinesService for Service {
         }
         let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
         let flag = cancel.0.clone();
-        let result = blocking(move || inner.commit(request, &flag)).await;
+        let result = blocking(move || inner.commit(caller, request, &flag)).await;
         cancel.1 = true;
         result
     }
@@ -4149,8 +4290,9 @@ impl MachinesService for Service {
         request: Request<wire::DownloadMachineFileRequest>,
     ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
-        let data = blocking(move || inner.read_file(request))
+        let data = blocking(move || inner.read_file(caller, request))
             .await?
             .into_inner();
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
@@ -4175,6 +4317,7 @@ impl MachinesService for Service {
     ) -> Result<Response<wire::UploadMachineFileResponse>, Status> {
         use wire::upload_machine_file_request::Part;
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let mut stream = request.into_inner();
         let header = match stream
             .message()
@@ -4203,7 +4346,7 @@ impl MachinesService for Service {
             }
             data.extend_from_slice(&bytes);
         }
-        blocking(move || inner.write_file(header, data)).await
+        blocking(move || inner.write_file(caller, header, data)).await
     }
 
     async fn stop_machine(
@@ -4211,8 +4354,9 @@ impl MachinesService for Service {
         request: Request<wire::StopMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let id = request.into_inner().machine_id;
-        blocking(move || inner.stop(&id)).await
+        blocking(move || inner.stop(caller, &id)).await
     }
 
     async fn seal_machine(
@@ -4220,8 +4364,9 @@ impl MachinesService for Service {
         request: Request<wire::SealMachineRequest>,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
-        blocking(move || inner.seal(request)).await
+        blocking(move || inner.seal(caller, request)).await
     }
 
     async fn restart_machine(
@@ -4229,10 +4374,11 @@ impl MachinesService for Service {
         request: Request<wire::RestartMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
-            inner.restart(request.into_inner())
+            inner.restart(caller, request.into_inner())
         })
         .await
     }
@@ -4244,7 +4390,8 @@ impl MachinesService for Service {
         &self,
         request: Request<tonic::Streaming<wire::RunMachineProcessRequest>>,
     ) -> Result<Response<Self::RunMachineProcessStream>, Status> {
-        self.run_machine_process_stream(request.into_inner())
+        let caller = Caller::of(&request);
+        self.run_machine_process_stream(caller, request.into_inner())
             .await
             .map(Response::new)
     }
@@ -4254,8 +4401,9 @@ impl MachinesService for Service {
         request: Request<wire::StartMachineWorkloadRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         // On a task of its own: a caller that goes away leaves the start to the host.
-        tokio::spawn(workload::start(inner, request.into_inner()))
+        tokio::spawn(workload::start(inner, caller, request.into_inner()))
             .await
             .map_err(|_| reason::internal("workload task failed"))?
             .map(Response::new)
@@ -4266,8 +4414,9 @@ impl MachinesService for Service {
         request: Request<wire::RenewMachineLeaseRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let id = request.into_inner().machine_id;
-        blocking(move || inner.renew_lease(&id)).await
+        blocking(move || inner.renew_lease(caller, &id)).await
     }
 
     async fn list_machines(
@@ -4275,7 +4424,8 @@ impl MachinesService for Service {
         request: Request<wire::ListMachinesRequest>,
     ) -> Result<Response<wire::ListMachinesResponse>, Status> {
         let inner = self.inner()?;
-        blocking(move || inner.list_machines(request.into_inner())).await
+        let caller = Caller::of(&request);
+        blocking(move || inner.list_machines(caller, request.into_inner())).await
     }
 
     type OwnMachineStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
@@ -4284,7 +4434,10 @@ impl MachinesService for Service {
         &self,
         request: Request<wire::OwnMachineRequest>,
     ) -> Result<Response<Self::OwnMachineStream>, Status> {
-        let slot = self.inner()?.slot(&request.into_inner().machine_id)?;
+        let caller = Caller::of(&request);
+        let slot = self
+            .inner()?
+            .slot(&request.into_inner().machine_id, caller)?;
         // A lease is the host's own deadline: a stream cannot stand in for it or extend it.
         if slot.lease.is_set() {
             return Err(reason::failed_precondition(
@@ -4338,8 +4491,9 @@ impl MachinesService for Service {
         request: Request<wire::DeleteMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let id = request.into_inner().machine_id;
-        blocking(move || inner.destroy(&id)).await
+        blocking(move || inner.destroy(caller, &id)).await
     }
 
     async fn create_snapshot(
@@ -4347,8 +4501,9 @@ impl MachinesService for Service {
         request: Request<wire::CreateSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
-        blocking(move || inner.snapshot(request)).await
+        blocking(move || inner.snapshot(caller, request)).await
     }
 
     async fn get_snapshot(
@@ -4356,8 +4511,9 @@ impl MachinesService for Service {
         request: Request<wire::GetSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
-        let saved = inner.snapshot_ready(&request.name, &request.id)?;
+        let saved = inner.snapshot_ready(caller, &request.name, &request.id)?;
         Ok(Response::new(saved.wire()))
     }
 
@@ -4366,8 +4522,9 @@ impl MachinesService for Service {
         request: Request<wire::DeleteSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
-        blocking(move || inner.remove_snapshot(request)).await
+        blocking(move || inner.remove_snapshot(caller, request)).await
     }
 
     async fn restore_snapshot(
@@ -4375,11 +4532,12 @@ impl MachinesService for Service {
         request: Request<wire::RestoreSnapshotRequest>,
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
         let inner = self.inner()?;
+        let caller = Caller::of(&request);
         let request = request.into_inner();
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
-            inner.restore(request)
+            inner.restore(caller, request)
         })
         .await
     }

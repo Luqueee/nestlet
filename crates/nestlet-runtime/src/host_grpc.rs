@@ -68,10 +68,14 @@ pub(crate) struct Config {
     passt: Option<PathBuf>,
     #[serde(default = "default_max_machines")]
     max_machines: usize,
+    /// The most machines one user may hold at once; no limit besides `max_machines` when absent.
+    max_machines_per_user: Option<usize>,
     /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
     max_volume_bytes: Option<u64>,
     /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
     volume_quota_bytes: Option<u64>,
+    /// Sum of one user's volume sizes in bytes; no limit besides `volume_quota_bytes` when absent.
+    volume_quota_bytes_per_user: Option<u64>,
     /// Largest image archive in bytes; the default of `ImageLimits` when absent.
     max_archive_bytes: Option<u64>,
     /// The registries a pull may contact; replaces the default (Docker Hub, anonymous). An empty
@@ -178,6 +182,23 @@ impl Backend {
     }
 }
 
+/// The configuration of a system host, when the file exists: a system host runs as root, so the
+/// file must be root's and out of reach of other users.
+fn trusted_system_config(path: &Path) -> io::Result<Option<PathBuf>> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err(invalid(format!(
+            "{} must be a regular file owned by root that no one else can write",
+            path.display()
+        )));
+    }
+    Ok(Some(path.to_owned()))
+}
+
 /// The `0700` directory a default path lives in; an existing directory is left as it is.
 fn create_private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new()
@@ -190,6 +211,9 @@ impl Config {
     /// The configuration file to read: the argument, else `NESTLET_CONFIG`, else
     /// `$XDG_CONFIG_HOME/nestlet/host.json` when it exists. `None` means all defaults.
     fn locate(argument: Option<&Path>) -> io::Result<Option<PathBuf>> {
+        if install::is_system() {
+            return trusted_system_config(Path::new(install::SYSTEM_CONFIG));
+        }
         if let Some(path) = argument {
             return Ok(Some(path.to_owned()));
         }
@@ -308,6 +332,9 @@ impl Config {
         if !(1..=64).contains(&self.max_machines) {
             return Err(invalid("max_machines out of range"));
         }
+        if self.max_machines_per_user == Some(0) {
+            return Err(invalid("max_machines_per_user must be at least 1"));
+        }
         let mut seen = std::collections::HashSet::new();
         if !self
             .bridges
@@ -393,6 +420,9 @@ impl Config {
         };
         if let Some(passt) = passt {
             backend = backend.with_passt(passt);
+            if install::is_system() {
+                backend = backend.with_passt_dir(install::private_passt_dir()?);
+            }
         }
         let nat = match (
             self.nat,
@@ -417,6 +447,7 @@ impl Config {
             crate::VolumeLimits {
                 max_volume_bytes: self.max_volume_bytes.unwrap_or(defaults.max_volume_bytes),
                 total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
+                per_owner_bytes: self.volume_quota_bytes_per_user,
             },
         )?;
         let image_defaults = crate::ImageLimits::default();
@@ -475,11 +506,11 @@ impl Config {
             ttl,
         )
         .map(|service| {
-            let service = service.with_registries(registries).with_networks(
-                self.default_bridge,
-                nat,
-                forwards,
-            );
+            let service = service
+                .with_system(install::is_system())
+                .with_user_machine_limit(self.max_machines_per_user)
+                .with_registries(registries)
+                .with_networks(self.default_bridge, nat, forwards);
             match build {
                 Some(settings) => service.with_build(settings),
                 None => service,
@@ -552,18 +583,27 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn bind(socket: &Path) -> io::Result<UnixListener> {
+    if install::is_system() {
+        return bind_with(socket, 0o755, 0o666);
+    }
+    bind_with(socket, 0o700, 0o600)
+}
+
+/// Bind `socket` in a directory that already has `dir_mode` and is the host's own, and give the
+/// socket `socket_mode`.
+fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixListener> {
     let dir = socket
         .parent()
         .filter(|_| socket.is_absolute() && socket.file_name().is_some())
         .ok_or_else(|| invalid("socket must have an absolute path"))?;
     let metadata = fs::symlink_metadata(dir)?;
     if !metadata.is_dir()
-        || metadata.mode() & 0o7777 != 0o700
+        || metadata.mode() & 0o7777 != dir_mode
         || metadata.uid() != rustix::process::geteuid().as_raw()
     {
-        return Err(invalid(
-            "socket directory must be owned by this user with mode 0700",
-        ));
+        return Err(invalid(format!(
+            "socket directory must be owned by this user with mode {dir_mode:04o}"
+        )));
     }
     let listener = UnixListener::bind(socket).map_err(|error| {
         if error.kind() != io::ErrorKind::AddrInUse {
@@ -578,7 +618,7 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
             ),
         )
     })?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(socket_mode))?;
     Ok(listener)
 }
 
@@ -677,23 +717,46 @@ fn inherited_listener() -> io::Result<Option<UnixListener>> {
         .transpose()
 }
 
-/// Whether a peer may use the socket: only the user the host runs as. A peer whose credentials
-/// cannot be read (`None`) is refused, and root is not special.
-fn peer_allowed(peer_uid: Option<u32>, host_uid: u32) -> bool {
-    peer_uid == Some(host_uid)
+/// Who may use the socket: a user host serves only its own user, a system host every user whose
+/// credentials it can read (the caller of each request is that user).
+#[derive(Clone, Copy)]
+enum Admission {
+    User(u32),
+    Anyone,
 }
 
-/// Keeps the connections of `host_uid` and closes every other one before a request is read: the
-/// check behind the directory and socket modes, for a mode relaxed after start or a descriptor
-/// handed to another user's process. Processes of the same user are not told apart.
-fn only_host_user(
+impl Admission {
+    fn of_this_host() -> Self {
+        if install::is_system() {
+            Self::Anyone
+        } else {
+            Self::User(rustix::process::geteuid().as_raw())
+        }
+    }
+}
+
+/// Whether a peer may use the socket. A peer whose credentials cannot be read (`None`) is
+/// refused, and in a user host root is not special.
+fn peer_allowed(peer_uid: Option<u32>, admission: Admission) -> bool {
+    match (peer_uid, admission) {
+        (None, _) => false,
+        (Some(uid), Admission::User(host)) => uid == host,
+        (Some(_), Admission::Anyone) => true,
+    }
+}
+
+/// Keeps the connections `admission` allows and closes every other one before a request is read:
+/// the check behind the directory and socket modes, for a mode relaxed after start or a
+/// descriptor handed to another user's process. In a user host, processes of its user are not
+/// told apart.
+fn admit(
     incoming: impl Stream<Item = io::Result<UnixStream>>,
-    host_uid: u32,
+    admission: Admission,
 ) -> impl Stream<Item = io::Result<UnixStream>> {
     incoming.filter(move |accepted| {
         let Ok(stream) = accepted else { return true };
         let uid = stream.peer_cred().ok().map(|credentials| credentials.uid());
-        let allowed = peer_allowed(uid, host_uid);
+        let allowed = peer_allowed(uid, admission);
         if !allowed {
             match uid {
                 Some(uid) => eprintln!("nestlet-host: refused a connection from uid {uid}"),
@@ -780,7 +843,16 @@ async fn serve(
         None => {
             let socket = config.socket()?;
             if config.socket.is_none() {
-                create_private_dir(socket.parent().expect("a default socket has a directory"))?;
+                let dir = socket.parent().expect("a default socket has a directory");
+                if install::is_system() {
+                    // Clients check that root owns it; everyone must be able to reach the socket.
+                    fs::DirBuilder::new()
+                        .recursive(true)
+                        .mode(0o755)
+                        .create(dir)?;
+                } else {
+                    create_private_dir(dir)?;
+                }
             }
             Some(socket)
         }
@@ -815,10 +887,7 @@ async fn serve(
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
         .serve_with_incoming_shutdown(
-            only_host_user(
-                UnixListenerStream::new(listener),
-                rustix::process::geteuid().as_raw(),
-            ),
+            admit(UnixListenerStream::new(listener), Admission::of_this_host()),
             async move {
                 let _ = closed.clone().wait_for(|closing| *closing).await;
             },

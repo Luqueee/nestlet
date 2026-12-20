@@ -29,9 +29,20 @@ const SOCKET: &str = "passt.sock";
 const PID_FILE: &str = "passt.pid";
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The socket of a machine whose instance directory is `dir`.
-pub(super) fn socket(dir: &Path) -> PathBuf {
-    dir.join(SOCKET)
+/// The socket and pid file of the passt of a machine whose instance directory is `dir`: in it, or,
+/// when `shared` names a directory (a system host, see `with_passt_dir`), in `shared` under a name
+/// of the instance directory's.
+pub(super) fn files(dir: &Path, shared: Option<&Path>) -> (PathBuf, PathBuf) {
+    match shared {
+        Some(shared) => {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            (
+                shared.join(format!("{name}-{SOCKET}")),
+                shared.join(format!("{name}-{PID_FILE}")),
+            )
+        }
+        None => (dir.join(SOCKET), dir.join(PID_FILE)),
+    }
 }
 
 /// The arguments for a passt serving `socket`, with `forwards` as the only way in. Both
@@ -105,6 +116,8 @@ fn host_resolver() -> Option<Ipv4Addr> {
 pub(super) struct Passt {
     pub(super) child: Child,
     stderr: Diagnostics,
+    /// What it leaves behind outside the instance directory, removed with it.
+    files: Option<[PathBuf; 2]>,
 }
 
 impl Passt {
@@ -113,11 +126,11 @@ impl Passt {
     pub(super) fn start(
         executable: &Path,
         dir: &Path,
+        shared: Option<&Path>,
         forwards: &[TcpForward],
         host_loopback: bool,
     ) -> io::Result<Self> {
-        let socket = socket(dir);
-        let pid_file = dir.join(PID_FILE);
+        let (socket, pid_file) = files(dir, shared);
         let _ = std::fs::remove_file(&socket);
         let _ = std::fs::remove_file(&pid_file);
         let (reader, writer) = UnixStream::pair()?;
@@ -131,6 +144,7 @@ impl Passt {
         let mut passt = Self {
             child,
             stderr: Diagnostics::start(reader)?,
+            files: shared.map(|_| [socket.clone(), pid_file.clone()]),
         };
         let started = Instant::now();
         loop {
@@ -169,6 +183,9 @@ impl Drop for Passt {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for file in self.files.iter().flatten() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 

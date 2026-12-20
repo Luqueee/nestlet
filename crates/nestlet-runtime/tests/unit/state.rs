@@ -71,6 +71,16 @@ fn a_database_at_an_older_version_is_migrated_and_keeps_its_rows() {
         })
         .unwrap();
     assert_eq!((volumes, machines, found), (1, 0, SCHEMA_VERSION));
+    // A volume of an older host keeps the file it already has.
+    let stem: String = db
+        .read(|conn| {
+            conn.query_row("SELECT stem FROM volumes WHERE name = 'data'", [], |row| {
+                row.get(0)
+            })
+            .map_err(sql)
+        })
+        .unwrap();
+    assert_eq!(stem, "data");
 }
 
 #[test]

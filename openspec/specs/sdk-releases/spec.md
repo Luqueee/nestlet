@@ -56,3 +56,14 @@ Before an SDK version is written by `release:prepare sdk` or published by the `s
 #### Scenario: Compatible change
 - **WHEN** only exports were added since 0.4.1 and the proposed version is 0.4.2
 - **THEN** the check passes
+
+### Requirement: An SDK release requires its engine
+An SDK release SHALL refuse to run unless the engine release it pins (the TypeScript optional dependency, the Go digest) is published and its checksum matches the pinned one. `release:prepare sdk` SHALL write the engine version and digest it pins.
+
+#### Scenario: Engine missing
+- **WHEN** an SDK release pins an engine version that has no published engine
+- **THEN** the run fails before publishing anything
+
+#### Scenario: Digest differs
+- **WHEN** the pinned digest differs from the published engine's checksum
+- **THEN** the run fails before publishing anything

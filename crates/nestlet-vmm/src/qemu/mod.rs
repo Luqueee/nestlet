@@ -21,6 +21,7 @@ pub struct QemuBackend {
     firmware: Option<Firmware>,
     /// `passt`, which serves user-mode networking; without it the backend offers none.
     passt: Option<PathBuf>,
+    passt_dir: Option<PathBuf>,
 }
 
 impl QemuBackend {
@@ -30,12 +31,20 @@ impl QemuBackend {
             image_tool,
             firmware: None,
             passt: None,
+            passt_dir: None,
         }
     }
 
     /// Offer user-mode networking, served by the `passt` at `executable`.
     pub fn with_passt(mut self, executable: PathBuf) -> Self {
         self.passt = Some(executable);
+        self
+    }
+
+    /// Keep the socket and pid file of every passt in `dir` (private to the host, and a place
+    /// passt's confinement allows, such as under `/tmp`) instead of in the machine's directory.
+    pub fn with_passt_dir(mut self, dir: PathBuf) -> Self {
+        self.passt_dir = Some(dir);
         self
     }
 
@@ -130,6 +139,7 @@ impl Backend for QemuBackend {
         let machine = launch::launch(
             &self.executable,
             self.passt.as_deref(),
+            self.passt_dir.as_deref(),
             spec,
             control_socket,
         )

@@ -56,6 +56,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invo
 fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args;
     let mut options = setup::Options {
+        user: false,
         assets: None,
         no_units: false,
         linger: false,
@@ -63,6 +64,7 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--no-units") => options.no_units = true,
+            Some("--user") => options.user = true,
             Some("--linger") => options.linger = true,
             Some("--assets") => options.assets = Some(args.next().ok_or_else(invalid)?.into()),
             Some(other) if other.starts_with("--assets=") => {
@@ -268,6 +270,7 @@ mod tests {
         assert_eq!(
             setup(&["setup"]),
             setup::Options {
+                user: false,
                 assets: None,
                 no_units: false,
                 linger: false
@@ -276,12 +279,14 @@ mod tests {
         assert_eq!(
             setup(&["setup", "--no-units", "--assets", "/a"]),
             setup::Options {
+                user: false,
                 assets: Some("/a".into()),
                 no_units: true,
                 linger: false
             }
         );
-        assert!(setup(&["setup", "--linger"]).linger);
+        assert!(setup(&["setup", "--user", "--linger"]).linger);
+        assert!(setup(&["setup", "--user"]).user);
         assert_eq!(setup(&["setup", "--assets=/b"]).assets, Some("/b".into()));
         for args in [
             &["setup", "--assets"][..],

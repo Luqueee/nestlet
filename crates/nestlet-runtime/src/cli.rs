@@ -25,7 +25,7 @@ mod terminal;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet ps | list\n       nestlet setup [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\nFirst use: `nestlet setup` installs the guest assets and the user service.";
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet ps | list\n       nestlet setup [--user] [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else the system host at /run/nestlet/host.sock, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\nFirst use: `sudo nestlet setup` installs the guest assets and a system host; `nestlet setup --user` a host for your user only (--linger keeps it running after logout).";
 /// What a bare `nestlet run` opens.
 const DEFAULT_IMAGE: &str = "alpine";
 const DEFAULT_SHELL: &str = "/bin/sh";
@@ -42,14 +42,47 @@ fn host_socket(flag: Option<PathBuf>) -> io::Result<PathBuf> {
             .map(Into::into)
     }) {
         Some(path) => Ok(path),
-        None => install::default_socket(),
+        None => match system_socket(Path::new(install::SYSTEM_SOCKET), 0)? {
+            Some(path) => Ok(path),
+            None => install::default_socket(),
+        },
     }
+}
+
+/// Whether `socket` and its directory may be trusted as a host of `root`: the system socket is
+/// mode 0666 by design, so only its owner counts; its directory must not be writable by others.
+fn check_system_socket(dir: &fs::Metadata, file: &fs::Metadata, root: u32) -> Result<(), String> {
+    if !dir.is_dir() || dir.uid() != root || dir.mode() & 0o022 != 0 {
+        return Err("its directory must be owned by root and not writable by others".into());
+    }
+    if !file.file_type().is_socket() || file.uid() != root {
+        return Err("it must be a socket owned by root".into());
+    }
+    Ok(())
+}
+
+/// The system socket when a trusted host answers there; `None` when there is none (or nothing
+/// listens on it). A socket that exists but is not trusted is refused with the reason.
+fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
+    let (Some(dir), Ok(file)) = (socket.parent(), fs::symlink_metadata(socket)) else {
+        return Ok(None);
+    };
+    let dir = fs::symlink_metadata(dir)?;
+    check_system_socket(&dir, &file, root).map_err(|why| {
+        error(format!(
+            "refusing the system host socket {}: {why} (use `--host` to name another host, or `nestlet setup --user`)",
+            socket.display()
+        ))
+    })?;
+    Ok(std::os::unix::net::UnixStream::connect(socket)
+        .is_ok()
+        .then(|| socket.to_owned()))
 }
 
 /// Nothing answers at `socket`: say how to get a host.
 fn no_host(socket: &Path) -> io::Error {
     error(format!(
-        "no host answers at {}: run `nestlet setup` to install the user service, or start `nestlet-host` in a terminal (if the service is installed, see `journalctl --user -u nestlet.service`)",
+        "no host answers at {}: run `sudo nestlet setup` (system host) or `nestlet setup --user`, or start `nestlet-host` in a terminal (if the service is installed, see `journalctl --user -u nestlet.service`)",
         socket.display()
     ))
 }
@@ -66,7 +99,10 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
     let owner = rustix::process::geteuid().as_raw();
     let parent = fs::symlink_metadata(dir).map_err(|_| no_host(socket))?;
     let file = fs::symlink_metadata(socket).map_err(|_| no_host(socket))?;
-    if !parent.is_dir()
+    if socket == Path::new(install::SYSTEM_SOCKET) {
+        check_system_socket(&parent, &file, 0)
+            .map_err(|why| error(format!("host socket {} refused: {why}", socket.display())))?;
+    } else if !parent.is_dir()
         || parent.uid() != owner
         || parent.mode() & 0o7777 != 0o700
         || !file.file_type().is_socket()
@@ -367,6 +403,31 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_socket_is_used_only_when_root_owns_it() {
+        use std::os::unix::{fs::PermissionsExt, net::UnixListener};
+
+        let me = rustix::process::geteuid().as_raw();
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("host.sock");
+        assert_eq!(system_socket(&socket, me).unwrap(), None);
+        let listener = UnixListener::bind(&socket).unwrap();
+        // 0666 is how the system unit creates it.
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o666)).unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(system_socket(&socket, me).unwrap(), Some(socket.clone()));
+        // Planted: owned by someone else than the trusted root.
+        let planted = system_socket(&socket, me + 1).unwrap_err().to_string();
+        assert!(planted.contains("owned by root"), "{planted}");
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o775)).unwrap();
+        let writable = system_socket(&socket, me).unwrap_err().to_string();
+        assert!(writable.contains("not writable"), "{writable}");
+        drop(listener);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        // Stale socket: nothing answers, the user host is next.
+        assert_eq!(system_socket(&socket, me).unwrap(), None);
+    }
 
     #[test]
     fn terminal_environment_is_limited_to_pty_and_valid_term() {

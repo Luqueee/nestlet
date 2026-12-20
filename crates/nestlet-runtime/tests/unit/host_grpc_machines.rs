@@ -1,9 +1,14 @@
 use super::*;
-use crate::VolumeLimits;
+use crate::{Actor, VolumeLimits};
 use nestlet_protocol::v3::{ConfigureLanRequest, LanObservation, lan_observation::State as Guest};
 use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
+
+/// The user the tests call as: the one running them, like a call made inside the host.
+fn me() -> Caller {
+    Caller(rustix::process::geteuid().as_raw())
+}
 
 /// Stand-in TAP devices: the peer end of a socket pair reads end of file once the machine
 /// has dropped its end, as a real TAP disappears with its last descriptor.
@@ -1399,14 +1404,17 @@ async fn files_are_bounded_and_need_a_running_machine() {
         mode,
     };
     let read = |machine_id: &str, path: &str, max_bytes: u64| {
-        inner.read_file(wire::DownloadMachineFileRequest {
-            machine_id: machine_id.into(),
-            path: path.into(),
-            max_bytes,
-        })
+        inner.read_file(
+            me(),
+            wire::DownloadMachineFileRequest {
+                machine_id: machine_id.into(),
+                path: path.into(),
+                max_bytes,
+            },
+        )
     };
     let blob: Vec<u8> = (0..=255).collect();
-    let written = inner.write_file(header(&id, "/tmp/blob", 0o600), blob.clone());
+    let written = inner.write_file(me(), header(&id, "/tmp/blob", 0o600), blob.clone());
     assert_eq!(written.unwrap().size_bytes, 256);
     assert_eq!(read(&id, "/tmp/blob", 0).unwrap(), blob);
     assert_eq!(
@@ -1434,7 +1442,7 @@ async fn files_are_bounded_and_need_a_running_machine() {
     );
     assert_eq!(
         inner
-            .write_file(header(&id, "/tmp/blob", 0o40000), Vec::new())
+            .write_file(me(), header(&id, "/tmp/blob", 0o40000), Vec::new())
             .unwrap_err()
             .code(),
         Code::InvalidArgument
@@ -1446,7 +1454,7 @@ async fn files_are_bounded_and_need_a_running_machine() {
     );
     assert_eq!(
         inner
-            .write_file(header(&id, "/tmp/blob", 0), Vec::new())
+            .write_file(me(), header(&id, "/tmp/blob", 0), Vec::new())
             .unwrap_err()
             .code(),
         Code::FailedPrecondition
@@ -2121,7 +2129,12 @@ async fn a_snapshot_records_the_machine_and_keeps_it_running() {
         .collect();
     assert_eq!(recorded, [("cpu", "host"), ("qemu", "11.0")]);
     assert_eq!(f.open_snapshot("snap").await.unwrap(), snap);
-    assert!(f.scratch().join("snapshots/snap/memory.img").is_file());
+    let uid = me().0;
+    assert!(
+        f.scratch()
+            .join(format!("snapshots/{uid}+snap/memory.img"))
+            .is_file()
+    );
     assert_eq!(f.probe.commands.lock().unwrap()[0], "sync");
     assert_eq!(f.state(&web.machine_id).await, MachineState::Running as i32);
     // The machine moved onto a new layer, so it can no longer be sealed.
@@ -2647,7 +2660,7 @@ async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
     );
     assert_eq!(
         f.probe.mounts.lock().unwrap().last().unwrap(),
-        &[("data.img".to_owned(), "/data".to_owned())]
+        &[(format!("{}+data.img", me().0), "/data".to_owned())]
     );
     assert!(f.volume("data").await.unwrap().mounted);
     // A second owner and a removal are refused, naming the volume and nothing else.
@@ -2819,7 +2832,9 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let image = |reference: &str| wire::ImageRef {
         host_id: String::new(),
         reference: reference.into(),
@@ -2839,7 +2854,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     assert_eq!(f.probe.image_boots.lock().unwrap()[0].1.cpus, 2);
     let second = started("r2", &digest).await.unwrap();
     assert_eq!(second.image_digest, digest);
-    let error = catalog.remove(&digest).unwrap_err();
+    let error = catalog.remove(&digest, Actor::Unrestricted).unwrap_err();
     assert_eq!(error.to_string(), format!("image in use: {digest}"));
     assert_reason(
         &reason::from_io(Code::FailedPrecondition, &error),
@@ -2917,11 +2932,11 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     MachinesService::delete_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
         .await
         .unwrap();
-    assert!(catalog.remove(&digest).is_err());
+    assert!(catalog.remove(&digest, Actor::Unrestricted).is_err());
     MachinesService::delete_machine(&f.service, Request::new(machine_ref(&second.machine_id)))
         .await
         .unwrap();
-    catalog.remove(&digest).unwrap();
+    catalog.remove(&digest, Actor::Unrestricted).unwrap();
 }
 
 #[tokio::test]
@@ -3618,7 +3633,9 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let request = wire::CreateMachineRequest {
         request_id: "image".into(),
         disk_id: String::new(),
@@ -3630,7 +3647,7 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     };
     let original = f.start_with(request.clone()).await.unwrap();
     assert_eq!(original.image_digest, digest);
-    catalog.remove("app").unwrap();
+    catalog.remove("app", Actor::Unrestricted).unwrap();
     let boots = f.probe.boots.load(Ordering::SeqCst);
     let replay = f.start_with(request).await.unwrap();
     assert_eq!(replay.machine_id, original.machine_id);
@@ -3673,7 +3690,7 @@ fn run_build(
     let inner = f.service.inner().unwrap();
     let dir = inner.begin_build()?;
     fs::write(dir.input().join("context.tar"), [0u8; 1024]).unwrap();
-    inner.build(header, &dir, cancel)
+    inner.build(me(), header, &dir, cancel)
 }
 
 #[tokio::test]
@@ -3864,7 +3881,9 @@ async fn list_images_walks_pages_by_digest_even_when_a_returned_image_is_removed
         );
         let file = f._dir.path().join(format!("{i}.tar"));
         fs::write(&file, bytes).unwrap();
-        catalog.load(&file, Some(&format!("t{i}"))).unwrap();
+        catalog
+            .load(&file, Some(&format!("t{i}")), Actor::Unrestricted)
+            .unwrap();
         digests.push(digest);
     }
     digests.sort();
@@ -3893,7 +3912,7 @@ async fn list_images_walks_pages_by_digest_even_when_a_returned_image_is_removed
     let first = page(2, "").await.unwrap().into_inner();
     assert_eq!(digests_of(&first), digests[..2]);
     // The image the token names is removed before the next page.
-    catalog.remove(&digests[1]).unwrap();
+    catalog.remove(&digests[1], Actor::Unrestricted).unwrap();
     let second = page(2, &first.next_page_token).await.unwrap().into_inner();
     assert_eq!(digests_of(&second), digests[2..4]);
     let third = page(2, &second.next_page_token).await.unwrap().into_inner();
@@ -3920,7 +3939,9 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let machine = f
         .start_with(wire::CreateMachineRequest {
             request_id: "img".into(),
@@ -3938,6 +3959,7 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
 
 fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> {
     f.service.inner().unwrap().commit(
+        me(),
         wire::PublishMachineImageRequest {
             machine_id: machine.into(),
             tag: tag.into(),
@@ -4131,7 +4153,9 @@ fn with_image(f: &Fixture) {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
 }
 
 async fn get(f: &Fixture, id: &str) -> wire::Machine {
@@ -5223,3 +5247,160 @@ mod workload_tests;
 
 #[path = "host_grpc_autopull.rs"]
 mod autopull;
+
+/// A request made by the user `uid`, as the host sees one from its socket.
+fn by<T>(uid: u32, message: T) -> Request<T> {
+    let mut request = Request::new(message);
+    request.extensions_mut().insert(Caller(uid));
+    request
+}
+
+impl Fixture {
+    async fn start_as(
+        &self,
+        uid: u32,
+        request_id: &str,
+        name: &str,
+    ) -> Result<wire::Machine, Status> {
+        self.service
+            .create_machine(by(
+                uid,
+                wire::CreateMachineRequest {
+                    request_id: request_id.into(),
+                    name: name.into(),
+                    ..request()
+                },
+            ))
+            .await
+            .map(Response::into_inner)
+    }
+
+    async fn machines_of(&self, uid: u32) -> Vec<String> {
+        self.service
+            .list_machines(by(uid, wire::ListMachinesRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .machines
+            .into_iter()
+            .map(|machine| machine.machine_id)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn a_machine_is_unknown_to_every_user_but_its_creator() {
+    let f = fixture(&[], 4);
+    let mine = f.start_as(1000, "r1", "web").await.unwrap();
+    let id = mine.machine_id.clone();
+    assert_eq!(f.machines_of(1000).await, std::slice::from_ref(&id));
+    assert!(f.machines_of(1001).await.is_empty());
+
+    // The same answer as for an ID that never existed, from every call that names a machine.
+    let never = f
+        .service
+        .get_machine(by(
+            1000,
+            wire::GetMachineRequest {
+                machine_id: "nope".into(),
+            },
+        ))
+        .await
+        .unwrap_err();
+    let other = by(
+        1001,
+        wire::GetMachineRequest {
+            machine_id: id.clone(),
+        },
+    );
+    let error = f.service.get_machine(other).await.unwrap_err();
+    assert_eq!(
+        (error.code(), error.message()),
+        (never.code(), never.message())
+    );
+    for result in [
+        f.service
+            .stop_machine(by(
+                1001,
+                wire::StopMachineRequest {
+                    machine_id: id.clone(),
+                },
+            ))
+            .await
+            .map(|_| ()),
+        f.service
+            .delete_machine(by(
+                1001,
+                wire::DeleteMachineRequest {
+                    machine_id: id.clone(),
+                },
+            ))
+            .await
+            .map(|_| ()),
+        f.service
+            .exec_machine_command(by(
+                1001,
+                wire::ExecMachineCommandRequest {
+                    machine_id: id.clone(),
+                    ..argv(&["true"])
+                },
+            ))
+            .await
+            .map(|_| ()),
+    ] {
+        assert_eq!(result.unwrap_err().code(), Code::NotFound);
+    }
+    assert_eq!(f.machines_of(1000).await, std::slice::from_ref(&id));
+
+    // Names and request IDs are the user's own: the same ones create a second machine.
+    let theirs = f.start_as(1001, "r1", "web").await.unwrap();
+    assert_ne!(theirs.machine_id, id);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 2);
+    assert_eq!(f.machines_of(1001).await, [theirs.machine_id]);
+    assert_eq!(
+        f.start_as(1001, "r2", "web").await.unwrap_err().code(),
+        Code::AlreadyExists
+    );
+}
+
+#[tokio::test]
+async fn a_user_cannot_hold_more_machines_than_the_per_user_limit() {
+    let f = fixture(&[], 4);
+    let f = Fixture {
+        service: f.service.with_user_machine_limit(Some(1)),
+        ..f
+    };
+    f.start_as(1000, "r1", "").await.unwrap();
+    let error = f.start_as(1000, "r2", "").await.unwrap_err();
+    assert_eq!(error.code(), Code::ResourceExhausted, "{error}");
+    f.start_as(1001, "r1", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_disk_a_user_sealed_is_unknown_to_others() {
+    let f = fixture(&[], 4);
+    f.service
+        .inner()
+        .unwrap()
+        .store
+        .set_owner("base", 1000)
+        .unwrap();
+    let get = |uid| {
+        by(
+            uid,
+            wire::GetDiskRequest {
+                disk_id: "base".into(),
+            },
+        )
+    };
+    assert!(f.service.get_disk(get(1000)).await.is_ok());
+    assert_eq!(
+        f.service.get_disk(get(1001)).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        f.start_as(1001, "r1", "").await.unwrap_err().code(),
+        Code::NotFound
+    );
+    f.start_as(1000, "r1", "").await.unwrap();
+}

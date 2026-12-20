@@ -555,6 +555,8 @@ impl DiskLease {
 pub struct SystemDiskStore {
     root: PathBuf,
     staging: StagingArea,
+    /// Who sealed which disk; see [`SystemDiskStore::visible_to`].
+    owners: crate::state::Database,
 }
 
 fn hash_file(path: &Path) -> io::Result<(String, u64)> {
@@ -627,8 +629,42 @@ impl SystemDiskStore {
         let root = fs::canonicalize(root)?;
         Ok(Self {
             staging: StagingArea::open(&root.join("staging"))?,
+            owners: crate::state::Database::open(&root)?,
             root,
         })
+    }
+
+    /// Record that the user `owner` sealed disk `id`.
+    pub(crate) fn set_owner(&self, id: &str, owner: u32) -> io::Result<()> {
+        self.owners.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO disk_owners (id, owner_uid) VALUES (?1, ?2)",
+                rusqlite::params![id, owner],
+            )
+            .map_err(crate::state::sql)
+            .map(|_| ())
+        })
+    }
+
+    /// Whether `user` may see disk `id`: one a user sealed is that user's alone, and one without
+    /// an owner (the operator's base disks) is everyone's. Another user's disk is as unknown as
+    /// a disk that does not exist.
+    pub(crate) fn visible_to(&self, id: &str, user: u32) -> io::Result<()> {
+        let owner: Option<u32> = self.owners.read(|conn| {
+            rusqlite::OptionalExtension::optional(conn.query_row(
+                "SELECT owner_uid FROM disk_owners WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            ))
+            .map_err(crate::state::sql)
+        })?;
+        match owner {
+            Some(owner) if owner != user => Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("no disk {id}"),
+            )),
+            _ => Ok(()),
+        }
     }
 
     pub fn root(&self) -> &Path {

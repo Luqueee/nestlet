@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -131,6 +131,41 @@ function managedConnection(
     },
   };
 }
+/** The system host's socket and the only user id allowed to own it and its directory. */
+export interface SystemSocket {
+  path: string;
+  uid: number;
+}
+export const systemHost: SystemSocket = { path: '/run/nestlet/host.sock', uid: 0 };
+
+/** `undefined` when nothing is at the system socket, `true` when root owns it, else why it is refused. */
+export async function systemTrust(system: SystemSocket): Promise<string | true | undefined> {
+  let directory, file;
+  try {
+    [directory, file] = await Promise.all([lstat(dirname(system.path)), lstat(system.path)]);
+  } catch {
+    return undefined;
+  }
+  // The socket itself is mode 0666 by design: only its owner counts.
+  if (!directory.isDirectory() || directory.uid !== system.uid || (directory.mode & 0o022) !== 0)
+    return 'its directory must be owned by root and not writable by others';
+  if (!file.isSocket() || file.uid !== system.uid) return 'it must be a socket owned by root';
+  return true;
+}
+
+/** A setup error, with the refusal of the system socket when that is why no host was found. */
+export function refusalNoted(
+  error: unknown,
+  system: SystemSocket,
+  trust: string | true | undefined,
+) {
+  if (typeof trust !== 'string' || !(error instanceof HostSetupError)) return error;
+  return new HostSetupError(
+    `${error.message} (refused the system host socket ${system.path}: ${trust})`,
+    { cause: error },
+  );
+}
+
 const setupMessage =
   'nestlet-host was not found on PATH and no engine is available: install Nestlet and run `nestlet setup`';
 

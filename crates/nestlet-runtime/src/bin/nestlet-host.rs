@@ -24,6 +24,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         // SAFETY: set before any thread starts, in the only thread of the process.
         unsafe { env::set_var("NESTLET_ENGINE", dir) };
     }
+    let system = args
+        .iter()
+        .position(|arg| arg == "--system")
+        .map(|at| args.remove(at))
+        .is_some();
+    if system {
+        // A system host takes nothing from its caller: no configuration file argument, no
+        // managed mode and no environment (it ignores `XDG_*` and `HOME`).
+        if !args.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "usage: nestlet-host --system (a system host takes no other argument)",
+            )
+            .into());
+        }
+        nestlet_runtime::install::enter_system_mode()?;
+    }
     let mut args = args.into_iter();
     let first = args.next();
     if first.as_deref() == Some("--version".as_ref()) {
@@ -38,7 +55,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: nestlet-host [--engine DIR] [CONFIG.json] | nestlet-host [--engine DIR] --managed --socket <path> | nestlet-host --version",
+                "usage: nestlet-host [--engine DIR] [CONFIG.json] | nestlet-host [--engine DIR] --managed --socket <path> | nestlet-host [--engine DIR] --system | nestlet-host --version",
             )
             .into());
         }

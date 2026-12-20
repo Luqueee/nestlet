@@ -15,7 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Statement lists indexed by the version they migrate to, minus one.
-const MIGRATIONS: [&str; 2] = [
+const MIGRATIONS: [&str; 3] = [
     "CREATE TABLE volumes (
         name TEXT PRIMARY KEY,
         id TEXT NOT NULL,
@@ -39,6 +39,26 @@ const MIGRATIONS: [&str; 2] = [
         created_at INTEGER NOT NULL
     ) STRICT;
     CREATE UNIQUE INDEX machines_name ON machines (name) WHERE name != ''",
+    // A system host: names belong to their owner, and a sealed disk to the user who sealed it.
+    "CREATE TABLE volumes_by_owner (
+        name TEXT NOT NULL,
+        id TEXT NOT NULL,
+        bytes INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'removing')),
+        owner_uid INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        creator_pid INTEGER,
+        creator_start INTEGER,
+        stem TEXT NOT NULL UNIQUE,
+        PRIMARY KEY (owner_uid, name)
+    ) STRICT;
+    INSERT INTO volumes_by_owner SELECT name, id, bytes, state, owner_uid, created_at,
+        creator_pid, creator_start, name FROM volumes;
+    DROP TABLE volumes;
+    ALTER TABLE volumes_by_owner RENAME TO volumes;
+    DROP INDEX machines_name;
+    CREATE UNIQUE INDEX machines_name ON machines (owner_uid, name) WHERE name != '';
+    CREATE TABLE disk_owners (id TEXT PRIMARY KEY, owner_uid INTEGER NOT NULL) STRICT",
 ];
 
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

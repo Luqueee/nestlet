@@ -109,6 +109,54 @@ struct MetaLayer {
 #[derive(Default, Serialize, Deserialize)]
 struct Tags {
     tags: BTreeMap<String, String>,
+    /// The user who made each tag in `tags` on a system host; a tag without an entry is root's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    owners: BTreeMap<String, u32>,
+}
+
+/// Who changes the catalog. A tag may be moved or removed by the user who made it and by root;
+/// a tag a registry pull made is root's, and a pull may move any tag (the registry is the
+/// authority). Removing an image's content and pruning are root's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    /// A user host: one user, nothing to protect from anyone.
+    Unrestricted,
+    /// A pull from a registry.
+    Registry,
+    /// A user of a system host.
+    User(u32),
+}
+
+impl Actor {
+    fn is_root(self) -> bool {
+        matches!(self, Self::Unrestricted | Self::Registry | Self::User(0))
+    }
+}
+
+impl Tags {
+    /// Whether `actor` may move or remove `tag`.
+    fn check(&self, tag: &str, actor: Actor) -> io::Result<()> {
+        let owner = self.owners.get(tag).copied();
+        if actor.is_root()
+            || !self.tags.contains_key(tag)
+            || matches!(actor, Actor::User(uid) if owner == Some(uid))
+        {
+            return Ok(());
+        }
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("tag {tag} belongs to another user"),
+        ))
+    }
+
+    /// Point `tag` at `digest`, owned by `actor`.
+    fn set(&mut self, tag: &str, digest: String, actor: Actor) {
+        self.tags.insert(tag.to_owned(), digest);
+        match actor {
+            Actor::User(uid) if uid != 0 => self.owners.insert(tag.to_owned(), uid),
+            _ => self.owners.remove(tag),
+        };
+    }
 }
 
 #[derive(Debug)]
@@ -439,10 +487,10 @@ impl ImageCatalog {
 
     /// Verify `archive` (an OCI layout tar) and add it to the catalog, tagging it when `tag` is
     /// given. Nothing is added unless every digest, size and layer entry checks out.
-    pub fn load(&self, archive: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+    pub fn load(&self, archive: &Path, tag: Option<&str>, actor: Actor) -> io::Result<ImageInfo> {
         let tag = tag.map(normalize_tag).transpose()?;
         let staging = self.staging_file()?.with_extension("layout");
-        let result = self.load_staged(archive, &staging, tag.as_deref());
+        let result = self.load_staged(archive, &staging, tag.as_deref(), actor);
         let _ = fs::remove_dir_all(&staging);
         result
     }
@@ -452,9 +500,10 @@ impl ImageCatalog {
         archive: &Path,
         staging: &Path,
         tag: Option<&str>,
+        actor: Actor,
     ) -> io::Result<ImageInfo> {
         self.unpack(archive, staging)?;
-        self.publish(staging, tag)
+        self.publish(staging, tag, actor)
     }
 
     /// A fresh path under this host's staging area of the catalog, not yet created, for a layout
@@ -465,16 +514,21 @@ impl ImageCatalog {
 
     /// Verify an OCI layout directory the caller assembled under `staging_layout` and add it
     /// like `load` does. The staging directory is removed whatever the outcome.
-    pub fn import_layout(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+    pub fn import_layout(
+        &self,
+        staging: &Path,
+        tag: Option<&str>,
+        actor: Actor,
+    ) -> io::Result<ImageInfo> {
         let result = tag
             .map(normalize_tag)
             .transpose()
-            .and_then(|tag| self.publish(staging, tag.as_deref()));
+            .and_then(|tag| self.publish(staging, tag.as_deref(), actor));
         let _ = fs::remove_dir_all(staging);
         result
     }
 
-    fn publish(&self, staging: &Path, tag: Option<&str>) -> io::Result<ImageInfo> {
+    fn publish(&self, staging: &Path, tag: Option<&str>, actor: Actor) -> io::Result<ImageInfo> {
         let arch = GuestArch::native();
         let described =
             describe_oci_layout(staging, arch, OciLimits::default()).map_err(verification)?;
@@ -489,6 +543,10 @@ impl ImageCatalog {
             .ok_or_else(|| invalid("the manifest digest is malformed"))?
             .to_owned();
         let _guard = self.guard()?;
+        // Before anything is published: a refused tag leaves no image behind.
+        if let Some(tag) = tag {
+            self.tags()?.check(tag, actor)?;
+        }
         if !self.meta_path(&hex).is_file() {
             let published = self.layout(&hex);
             // A layout without metadata is left over from a crash after the rename.
@@ -542,7 +600,7 @@ impl ImageCatalog {
         }
         let mut tags = self.tags()?;
         if let Some(tag) = tag {
-            tags.tags.insert(tag.to_owned(), described.manifest_digest);
+            tags.set(tag, described.manifest_digest, actor);
             self.save_tags(&tags)?;
         }
         Ok(self.info(&self.meta(&hex)?, &tags))
@@ -557,6 +615,7 @@ impl ImageCatalog {
         layer: &Path,
         tag: &str,
         created: &str,
+        actor: Actor,
     ) -> io::Result<ImageInfo> {
         let tag = normalize_tag(tag)?;
         let pin = self.pin(source)?;
@@ -649,7 +708,7 @@ impl ImageCatalog {
             )
         })();
         match built {
-            Ok(()) => self.import_layout(&staging, Some(&tag)),
+            Ok(()) => self.import_layout(&staging, Some(&tag), actor),
             Err(error) => {
                 let _ = fs::remove_dir_all(&staging);
                 Err(error)
@@ -693,13 +752,19 @@ impl ImageCatalog {
         })
     }
 
-    pub fn tag(&self, reference: &str, tag: &str) -> io::Result<ImageInfo> {
+    /// Whether `actor` may point `tag` at something now; a build or commit asks before it works.
+    pub fn may_tag(&self, tag: &str, actor: Actor) -> io::Result<()> {
+        self.tags()?.check(tag, actor)
+    }
+
+    pub fn tag(&self, reference: &str, tag: &str, actor: Actor) -> io::Result<ImageInfo> {
         let tag = normalize_tag(tag)?;
         let _guard = self.guard()?;
         let mut tags = self.tags()?;
         let hex = self.resolve(reference, &tags)?;
         let meta = self.meta(&hex)?;
-        tags.tags.insert(tag, meta.digest.clone());
+        tags.check(&tag, actor)?;
+        tags.set(&tag, meta.digest.clone(), actor);
         self.save_tags(&tags)?;
         Ok(self.info(&meta, &tags))
     }
@@ -745,12 +810,18 @@ impl ImageCatalog {
 
     /// A tag reference removes the tag only. A digest reference deletes the image and its tags
     /// unless it is pinned. Returns the image as it was and whether its content is gone.
-    pub fn remove(&self, reference: &str) -> io::Result<(ImageInfo, bool)> {
+    pub fn remove(&self, reference: &str, actor: Actor) -> io::Result<(ImageInfo, bool)> {
         let _guard = self.guard()?;
         let mut tags = self.tags()?;
         let hex = self.resolve(reference, &tags)?;
         let info = self.info(&self.meta(&hex)?, &tags);
         if reference.starts_with("sha256:") {
+            if !actor.is_root() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "removing an image's content needs root; remove a tag you own instead",
+                ));
+            }
             if self.pinned(&hex)? {
                 return Err(reason::io_error(
                     io::ErrorKind::ResourceBusy,
@@ -760,18 +831,28 @@ impl ImageCatalog {
                 ));
             }
             tags.tags.retain(|_, digest| *digest != info.digest);
+            tags.owners.retain(|tag, _| tags.tags.contains_key(tag));
             self.save_tags(&tags)?;
             self.delete(&hex)?;
             Ok((info, true))
         } else {
-            tags.tags.remove(&normalize_tag(reference)?);
+            let tag = normalize_tag(reference)?;
+            tags.check(&tag, actor)?;
+            tags.tags.remove(&tag);
+            tags.owners.remove(&tag);
             self.save_tags(&tags)?;
             Ok((info, false))
         }
     }
 
     /// Delete untagged images nothing holds.
-    pub fn prune(&self) -> io::Result<Pruned> {
+    pub fn prune(&self, actor: Actor) -> io::Result<Pruned> {
+        if !actor.is_root() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "pruning images needs root",
+            ));
+        }
         let _guard = self.guard()?;
         let mut pruned = Pruned::default();
         for info in self.list()? {
