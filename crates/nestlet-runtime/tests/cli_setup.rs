@@ -364,7 +364,15 @@ fn system_setup(rig: &Rig, real_digests: bool) -> Output {
     if !real_digests {
         command.env("NESTLET_TEST_GUEST_MANIFEST", rig.path("placeholder.json"));
     }
-    command.output().unwrap()
+    // A parallel test's fork can still hold the copy's write descriptor for a moment (ETXTBSY).
+    loop {
+        match command.output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
 }
 
 fn stand_in_host(rig: &Rig, body: &str) {
