@@ -54,7 +54,7 @@ await test('an invalid explicit NESTLET_SOCKET is rejected', async () => {
       await assert.rejects(SystemDisk.open('base'), field('NESTLET_SOCKET'));
       await assert.rejects(Snapshot.open('s'), field('NESTLET_SOCKET'));
       await assert.rejects(Snapshot.remove('s'), field('NESTLET_SOCKET'));
-      await assert.rejects(Volume.create('v', 1), field('NESTLET_SOCKET'));
+      await assert.rejects(Volume.create('v'), field('NESTLET_SOCKET'));
       await assert.rejects(Volume.open('v'), field('NESTLET_SOCKET'));
       await assert.rejects(Volume.remove('v'), field('NESTLET_SOCKET'));
       await assert.rejects(Image.load('/x.tar'), field('NESTLET_SOCKET'));
@@ -107,13 +107,16 @@ await test('a disk handle and its id string select the same disk', async () => {
 
 await test('start options reach the request through the builder', async () => {
   await withHost({}, async (host) => {
-    const volume = await Volume.create('data', '64MiB');
+    const volume = await Volume.create('data');
     const machine = await Machine.start('base', {
       name: 'web',
       cpus: 2,
       memory: '2GB',
       network: Network.bridge('br0').dhcp(),
-      mounts: [{ volume, path: '/data' }],
+      mounts: [
+        { volume, path: '/data' },
+        { volume, path: '/ro', readOnly: true, guestUid: 7 },
+      ],
     });
     const [request] = host.requests.start;
     assert.equal(request?.name, 'web');
@@ -121,8 +124,11 @@ await test('start options reach the request through the builder', async () => {
     assert.equal(request?.memoryMib, 1908);
     assert.equal(request?.network?.bridge, 'br0');
     assert.deepEqual(
-      request?.mounts.map((m) => [m.volume, m.path]),
-      [['data', '/data']],
+      request?.mounts.map((m) => [m.volume, m.path, m.readOnly, m.guestUid, m.guestGid]),
+      [
+        ['data', '/data', false, undefined, undefined],
+        ['data', '/ro', true, 7, undefined],
+      ],
     );
     await stopAfter(machine);
     const built = await Machine.builder().system('base').memory(2).start();
@@ -173,7 +179,7 @@ await test('wrong kinds are rejected before any request', async () => {
     const machine = await Machine.start('base');
     const disk = await SystemDisk.open('base');
     const snapshot = await machine.snapshot('s');
-    const volume = await Volume.create('v', 1);
+    const volume = await Volume.create('v');
     const sent = () =>
       Object.entries(host.requests)
         .filter(([name]) => name !== 'negotiate')
@@ -232,19 +238,16 @@ await test('omitted machine resources stay absent and explicit zero is rejected 
   );
 });
 
-await test('sizes reach the host in bytes and whole MiB', async () => {
+await test('a volume path reaches the host as given, and is absent when not given', async () => {
   await withHost({}, async (host) => {
-    await Volume.create('a', '64MiB');
-    await Volume.create('b', '1GB');
-    await Volume.create('c', 5n);
+    await Volume.create('a');
+    await Volume.create('b', { path: '/srv/b' });
     assert.deepEqual(
-      host.requests.createVolume.map((r) => r.sizeBytes),
-      [67_108_864n, 1_000_000_000n, 5n],
+      host.requests.createVolume.map((r) => r.path),
+      [undefined, '/srv/b'],
     );
     await Machine.start('base', { memory: '2GB' });
     assert.equal(host.requests.start[0]?.memoryMib, 1908);
-    await assert.rejects(Volume.create('d', '0'), field('sizeBytes'));
-    assert.equal(host.requests.createVolume.length, 3);
   });
 });
 

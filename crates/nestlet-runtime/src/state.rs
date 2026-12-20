@@ -15,7 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Statement lists indexed by the version they migrate to, minus one.
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     "CREATE TABLE volumes (
         name TEXT PRIMARY KEY,
         id TEXT NOT NULL,
@@ -59,6 +59,27 @@ const MIGRATIONS: [&str; 3] = [
     DROP INDEX machines_name;
     CREATE UNIQUE INDEX machines_name ON machines (owner_uid, name) WHERE name != '';
     CREATE TABLE disk_owners (id TEXT PRIMARY KEY, owner_uid INTEGER NOT NULL) STRICT",
+    // Old image-backed volumes must be resolved by the operator before this migration.
+    "DROP TABLE volumes;
+    CREATE TABLE volumes (
+        name TEXT NOT NULL,
+        id TEXT NOT NULL UNIQUE,
+        path TEXT NOT NULL,
+        managed INTEGER NOT NULL CHECK (managed IN (0, 1)),
+        state TEXT NOT NULL CHECK (state IN ('creating', 'ready', 'removing')),
+        owner_uid INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        creator_pid INTEGER,
+        creator_start INTEGER,
+        PRIMARY KEY (owner_uid, name)
+    ) STRICT;
+    CREATE TABLE volume_copies (
+        id TEXT PRIMARY KEY,
+        owner_uid INTEGER NOT NULL,
+        boot_id TEXT NOT NULL,
+        creator_pid INTEGER NOT NULL,
+        creator_start INTEGER NOT NULL
+    ) STRICT",
 ];
 
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -102,7 +123,6 @@ impl Database {
                     "schema version {found} is newer than the {SCHEMA_VERSION} this host knows"
                 )));
             }
-            conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
             conn.pragma_update(None, "synchronous", "FULL")?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
             if found < SCHEMA_VERSION {
@@ -114,12 +134,23 @@ impl Database {
                         "schema version {current} is newer than the {SCHEMA_VERSION} this host knows"
                     )));
                 }
+                if (1..4).contains(&current) {
+                    let legacy: i64 =
+                        tx.query_row("SELECT COUNT(*) FROM volumes", [], |row| row.get(0))?;
+                    if legacy != 0 {
+                        return Err(rusqlite::Error::InvalidParameterName(
+                            "legacy image volumes exist; resolve them before upgrading (data is preserved)"
+                                .to_owned(),
+                        ));
+                    }
+                }
                 for migration in &MIGRATIONS[current as usize..] {
                     tx.execute_batch(migration)?;
                 }
                 tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
                 tx.commit()?;
             }
+            conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
             Ok(())
         };
         // Switching to WAL and reading the first page do not always wait for the busy timeout

@@ -92,11 +92,11 @@ await steps.run('kernel, initramfs and disks (builder image)', [
   'docker', 'run', '--rm', '--pull=missing',
   '-v', `${tarball}:/in/linux.tar.xz:ro`,
   '-v', `${workDir}/root:/in/root:ro`,
-  '-v', `${import.meta.dir}/container.sh:/container.sh:ro`,
+  '-v', `${import.meta.dir}/container.ts:/container.ts:ro`,
   '-v', `${workDir}/out:/out`,
   '-e', `KERNEL_VERSION=${kernelVersion}`, '-e', `BUILDER=${builder}`, '-e', `BLANK_MIB=${blankMiB}`,
   '-e', `HOST_UID=${process.getuid!()}`, '-e', `HOST_GID=${process.getgid!()}`,
-  builder, 'bash', '/container.sh',
+  builder, 'node', '/container.ts',
 ]);
 
 steps.begin('result');

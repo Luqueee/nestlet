@@ -1,16 +1,15 @@
-import type { ByteSize } from './options';
-import { parseSize } from './size';
+import type { VolumeOptions } from './options';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { Volume } from '../facade/volume';
 import { toVolume } from '../facade/volume_wire';
 import { MachinesService } from '../generated/machines_pb';
-import { MachineConfigError, mapped } from './errors';
-import { namedRef, nonEmpty } from './references';
+import { mapped } from './errors';
+import { namedRef, nonEmpty, optionalString } from './references';
 import type { Transport } from './transport';
 
 type Gate = (operation: string, capability: keyof HostCapabilities) => Promise<unknown>;
 
-/** The durable volumes of the host; the host validates names and sizes. */
+/** The directory volumes of the host; the host validates names and paths. */
 export function volumeOperations(t: Transport, gate: Gate) {
   const call = async (
     operation: string,
@@ -23,16 +22,15 @@ export function volumeOperations(t: Transport, gate: Gate) {
   };
   return {
     /**
-     * Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
-     * the size is above the host's per-volume limit or the total quota.
+     * Registers a host directory under `name`, or creates a managed one when no `path` is given;
+     * the returned volume reports the directory's path. ALREADY_EXISTS for a taken name; the host
+     * rejects paths the caller cannot access.
      */
-    async createVolume(name: string, sizeBytes: ByteSize): Promise<Volume> {
+    async createVolume(name: string, options: VolumeOptions = {}): Promise<Volume> {
       nonEmpty('name', name);
-      const size = parseSize('sizeBytes', sizeBytes);
-      if (size > 0xffff_ffff_ffff_ffffn)
-        throw new MachineConfigError('sizeBytes', 'must fit in 64 bits');
+      const path = options.path === undefined ? {} : { path: optionalString('path', options.path) };
       return call('createVolume', (m) =>
-        m.call(MachinesService.method.createVolume, { name, sizeBytes: size }, t.signal, 60000),
+        m.call(MachinesService.method.createVolume, { name, ...path }, t.signal, 60000),
       );
     },
     /** Resolves a volume by name, optionally pinned to the id it was issued for. */
@@ -42,7 +40,7 @@ export function volumeOperations(t: Transport, gate: Gate) {
         m.call(MachinesService.method.getVolume, request, t.signal, 5000),
       );
     },
-    /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
+    /** Removes the registration. The directory and its contents are never deleted. FAILED_PRECONDITION "volume in use" while mounted. */
     async removeVolume(volume: Volume | string): Promise<Volume> {
       const request = namedRef('volume', 'volume', volume);
       return call('removeVolume', (m) =>

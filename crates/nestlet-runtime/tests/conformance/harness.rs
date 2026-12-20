@@ -120,6 +120,7 @@ impl Harness {
 
     pub(crate) fn workspace(&self, fixture: &Path) -> WorkspaceConfig {
         WorkspaceConfig {
+            filesystems: Vec::new(),
             run_root: None,
             backend: self.backend(),
             platform: self.platform(),

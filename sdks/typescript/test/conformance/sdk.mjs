@@ -39,7 +39,8 @@ function builder(client, args) {
   });
   for (const [field, set] of Object.entries(apply))
     if (args[field] !== undefined) next = /** @type {typeof next} */ (set(args[field]));
-  for (const { volume, path } of args.mounts ?? []) next = next.mount(volume, path);
+  for (const { volume, path, ...options } of args.mounts ?? [])
+    next = next.mount(volume, path, options);
   // After the network: a forward needs a NAT plan.
   if (args.forward !== undefined) next = next.forward(args.forward);
   return next;
@@ -175,7 +176,8 @@ export function operations(client) {
     openSnapshot: ({ snapshot }) => machines.openSnapshot(snapshot),
     removeSnapshot: ({ snapshot }) => machines.removeSnapshot(snapshot),
     restore: ({ snapshot, options }) => machines.restore(snapshot, options),
-    createVolume: ({ name, sizeBytes }) => machines.createVolume(name, sizeBytes),
+    createVolume: ({ name, path }) =>
+      machines.createVolume(name, path === undefined ? {} : { path }),
     openVolume: ({ volume }) => machines.openVolume(volume),
     removeVolume: ({ volume }) => machines.removeVolume(volume),
     'images.load': ({ path, tag }) =>

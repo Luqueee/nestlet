@@ -4,6 +4,7 @@ import type { Image } from '../facade/image';
 import type { MachineReply } from '../facade/machine';
 import { toMachineReply } from '../facade/machine_wire';
 import type { MachineBuilder } from './builder';
+import type { MountOptions } from './options';
 import { attachment, networkPlan } from './network';
 import type { NetworkPlan } from './plans';
 import type { RestoreReport } from '../facade/snapshot';
@@ -25,6 +26,9 @@ interface MountSpec {
   readonly volume: string;
   readonly volumeId: string;
   readonly path: string;
+  readonly readOnly: boolean;
+  readonly guestUid?: number;
+  readonly guestGid?: number;
 }
 
 interface StartSpec {
@@ -60,10 +64,24 @@ function addMount(
   existing: readonly MountSpec[],
   volume: Parameters<MachineBuilder['mount']>[0],
   path: unknown,
+  options: MountOptions = {},
 ): readonly MountSpec[] {
   const { name, id } = namedRef('volume', 'mount', volume);
   if (typeof path !== 'string') throw new MachineConfigError('mount', 'path must be a string');
-  return [...existing, { volume: name, volumeId: id, path }];
+  const { readOnly = false, guestUid, guestGid } = options;
+  if (typeof readOnly !== 'boolean')
+    throw new MachineConfigError('mount', 'readOnly must be a boolean');
+  return [
+    ...existing,
+    {
+      volume: name,
+      volumeId: id,
+      path,
+      readOnly,
+      ...(guestUid === undefined ? {} : { guestUid: integer('guestUid', guestUid, unsigned) }),
+      ...(guestGid === undefined ? {} : { guestGid: integer('guestGid', guestGid, unsigned) }),
+    },
+  ];
 }
 
 /** One immutable setter per field; each returns a builder with the change applied. */
@@ -74,7 +92,8 @@ function setters(spec: StartSpec, next: Next): Omit<MachineBuilder, 'start'> {
     memoryMiB: (memoryMiB) => next({ memoryMiB: integer('memoryMiB', memoryMiB, sized) }),
     memory: (size) => next({ memoryMiB: mebibytes('memory', size) }),
     network: (plan) => next({ network: networkPlan(plan) }),
-    mount: (volume, path) => next({ mounts: addMount(spec.mounts, volume, path) }),
+    mount: (volume, path, options) =>
+      next({ mounts: addMount(spec.mounts, volume, path, options) }),
     image(image) {
       imageTarget('image', image);
       return next({ image });

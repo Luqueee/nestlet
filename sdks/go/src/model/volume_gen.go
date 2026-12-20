@@ -6,30 +6,48 @@ import (
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
-// A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
+// How a snapshot or fork treats the directories its machine has mounted.
+type VolumeCheckpointMode string
+
+const (
+	VolumeCheckpointModeShared VolumeCheckpointMode = "shared"
+	VolumeCheckpointModeCopy   VolumeCheckpointMode = "copy"
+)
+
+func VolumeCheckpointModeFromWire(v wire.VolumeCheckpointMode) (VolumeCheckpointMode, bool) {
+	switch v {
+	case wire.VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_SHARED:
+		return VolumeCheckpointModeShared, true
+	case wire.VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_COPY:
+		return VolumeCheckpointModeCopy, true
+	}
+	return "", false
+}
+
+// A named host directory registered by its owner, which any number of machines can mount.
 type Volume struct {
 	// Unique name on the host, as given to CreateVolume.
 	Name string `json:"name"`
-	// Capacity in bytes.
-	SizeBytes uint64 `json:"sizeBytes"`
-	// Some running machine currently owns the volume.
+	// Some running machine currently mounts the volume.
 	Mounted bool `json:"mounted"`
 	// Issued by the host when the volume is created; never reused.
 	ID string `json:"id"`
+	// Directory on the host that the volume serves: the supplied path, or the managed one.
+	Path string `json:"path"`
 }
 
 func VolumeFromWire(v *wire.Volume) (*Volume, error) {
 	if v == nil ||
 		v.GetName() == "" ||
-		v.GetSizeBytes() == 0 ||
-		v.GetId() == "" {
+		v.GetId() == "" ||
+		v.GetPath() == "" {
 		return nil, InvalidReply("volume")
 	}
 	return &Volume{
-		Name:      v.GetName(),
-		SizeBytes: v.GetSizeBytes(),
-		Mounted:   v.GetMounted(),
-		ID:        v.GetId(),
+		Name:    v.GetName(),
+		Mounted: v.GetMounted(),
+		ID:      v.GetId(),
+		Path:    v.GetPath(),
 	}, nil
 }
 
@@ -62,11 +80,20 @@ type MachineMount struct {
 	Volume string `json:"volume"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
 	Path string `json:"path"`
+	// Presence is required: false mounts read-write, true read-only. The host always reports it.
+	ReadOnly bool `json:"readOnly"`
+	// Owner the guest sees on the mounted files. Absent is 0; the host always reports it.
+	GuestUid uint32 `json:"guestUid"`
+	// Group the guest sees on the mounted files. Absent is 0; the host always reports it.
+	GuestGid uint32 `json:"guestGid"`
 }
 
 func MachineMountFromWire(v *wire.Mount) (*MachineMount, error) {
 	return &MachineMount{
-		Volume: v.GetVolume(),
-		Path:   v.GetPath(),
+		Volume:   v.GetVolume(),
+		Path:     v.GetPath(),
+		ReadOnly: v.GetReadOnly(),
+		GuestUid: v.GetGuestUid(),
+		GuestGid: v.GetGuestGid(),
 	}, nil
 }

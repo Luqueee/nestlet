@@ -129,10 +129,6 @@
               "minimum": 1,
               "maximum": 64
             },
-            "max_volume_bytes": {
-              "type": "integer",
-              "minimum": 1
-            },
             "max_archive_bytes": {
               "type": "integer",
               "minimum": 1

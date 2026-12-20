@@ -81,7 +81,7 @@ fn agent_config(
         Runner::Ts,
         RunnerCommand {
             program: "node".into(),
-            args: vec!["test/conformance/run.mjs".into()],
+            args: vec!["test/conformance/run.ts".into()],
             cwd: ts_dir.map(Path::to_path_buf),
         },
     );

@@ -18,6 +18,10 @@ type ForkOptions struct {
 	// combinable with it.
 	Memory  uint64
 	Network *NetworkPlan
+	// VolumeMode is what the child does with the source's directory mounts:
+	// VolumeCheckpointModeShared mounts the same live directories, VolumeCheckpointModeCopy gives
+	// it independent copies. Required when the source has mounts.
+	VolumeMode VolumeCheckpointMode
 }
 
 // Reports what this host can do. Must be called before CreateMachine.
@@ -94,14 +98,19 @@ func (c *Client) Fork(ctx context.Context, source MachineRef, options *ForkOptio
 		planValue = &checked
 	}
 	network, nat := plan.Attachment(planValue)
+	volumeMode, err := volumeModeToWire(options.VolumeMode)
+	if err != nil {
+		return nil, err
+	}
 	req := &wire.ForkMachineRequest{
-		RequestId: newRequestID(),
-		Source:    sourceID,
-		Name:      options.Name,
-		Cpus:      options.Cpus,
-		MemoryMib: memoryMiBValue,
-		Network:   network,
-		Nat:       nat,
+		RequestId:  newRequestID(),
+		Source:     sourceID,
+		Name:       options.Name,
+		Cpus:       options.Cpus,
+		MemoryMib:  memoryMiBValue,
+		Network:    network,
+		Nat:        nat,
+		VolumeMode: volumeMode,
 	}
 	if _, err := c.gate(ctx, "fork", func(h *HostCapabilities) bool { return h.LiveDiskCapture }, ""); err != nil {
 		return nil, err

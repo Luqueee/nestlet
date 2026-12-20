@@ -1,7 +1,8 @@
 use super::*;
-use crate::{Actor, VolumeLimits};
+use crate::Actor;
 use nestlet_protocol::v3::{ConfigureLanRequest, LanObservation, lan_observation::State as Guest};
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
 
@@ -139,6 +140,13 @@ struct Probe {
     parents: Mutex<Vec<String>>,
     /// The volume mounts of each boot as (image file name, guest path).
     mounts: Mutex<Vec<Vec<(String, String)>>>,
+    /// The directories each boot, image boot, view boot and restore was asked to serve, with the
+    /// kind of boot.
+    directories: Mutex<Vec<(&'static str, Vec<DirectoryMount>)>>,
+    /// Directory mounts are unavailable on this host.
+    no_directories: AtomicBool,
+    /// Copying a directory fails.
+    copy_directory_fails: AtomicBool,
     /// Guest commands run so far, joined by spaces.
     commands: Mutex<Vec<String>>,
     /// Guest commands containing this text exit with code 1.
@@ -298,15 +306,51 @@ impl Runtime for FakeRuntime {
         self.1 = dir.to_owned();
     }
 
-    fn boot(
+    fn directories(&self) -> io::Result<()> {
+        if self.0.no_directories.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "directory mounts are unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    fn copy_directory(&self, _: u32, source: &Path, destination: &Path) -> io::Result<()> {
+        fn tree(from: &Path, to: &Path) -> io::Result<()> {
+            for entry in fs::read_dir(from)? {
+                let entry = entry?;
+                let target = to.join(entry.file_name());
+                if entry.file_type()?.is_dir() {
+                    fs::create_dir(&target)?;
+                    tree(&entry.path(), &target)?;
+                } else {
+                    fs::copy(entry.path(), target)?;
+                }
+            }
+            Ok(())
+        }
+        if self.0.copy_directory_fails.load(Ordering::SeqCst) {
+            return Err(io::Error::other("no space left"));
+        }
+        tree(source, destination)
+    }
+
+    fn boot_system(
         &self,
         disk: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("boot", directories.to_vec()));
         self.0.boot_shapes.lock().unwrap().push(resources);
         // The VM creates its TAP when it launches, before it can fail for any other reason.
         let tap = match network.as_ref().and_then(|network| network.bridge.as_ref()) {
@@ -355,10 +399,16 @@ impl Runtime for FakeRuntime {
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         _: Option<&Path>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("image", directories.to_vec()));
         self.0.networks.lock().unwrap().push(network);
         self.0
             .image_boots
@@ -396,9 +446,15 @@ impl Runtime for FakeRuntime {
         view: Arc<FrozenDisk>,
         image: MemoryImage,
         resources: MachineResources,
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("restore", directories.to_vec()));
         self.0.restores.fetch_add(1, Ordering::SeqCst);
         self.0.restore_args.lock().unwrap().push(resources);
         let path = view.path().to_owned();
@@ -425,9 +481,15 @@ impl Runtime for FakeRuntime {
         view: Arc<FrozenDisk>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("view", directories.to_vec()));
         self.0
             .view_boot_args
             .lock()
@@ -691,7 +753,7 @@ fn fixture_with_lease(bridges: &[&str], max_machines: usize, lease: Duration) ->
     let service = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&root).unwrap(),
-        VolumeStore::open(&root, VolumeLimits::default()).unwrap(),
+        VolumeStore::open(&root).unwrap(),
         ImageCatalog::open(&root, crate::ImageLimits::default()).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
@@ -752,6 +814,22 @@ impl Fixture {
         source: &str,
         name: &str,
     ) -> Result<wire::Snapshot, Status> {
+        self.snapshot_mode(
+            request_id,
+            source,
+            name,
+            wire::VolumeCheckpointMode::Unspecified,
+        )
+        .await
+    }
+
+    async fn snapshot_mode(
+        &self,
+        request_id: &str,
+        source: &str,
+        name: &str,
+        volume_mode: wire::VolumeCheckpointMode,
+    ) -> Result<wire::Snapshot, Status> {
         MachinesService::create_snapshot(
             &self.service,
             Request::new(wire::CreateSnapshotRequest {
@@ -759,6 +837,7 @@ impl Fixture {
                 source: source.into(),
                 name: name.into(),
                 timeout_ms: 0,
+                volume_mode: volume_mode as i32,
             }),
         )
         .await
@@ -2545,7 +2624,7 @@ async fn a_second_host_on_the_same_store_keeps_its_own_private_scratch_and_touch
     let second = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&f.store).unwrap(),
-        VolumeStore::open(&f.store, VolumeLimits::default()).unwrap(),
+        VolumeStore::open(&f.store).unwrap(),
         ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap(),
         vec![],
         1,
@@ -2585,15 +2664,26 @@ fn a_runtime_session_must_be_an_absolute_existing_directory() {
     assert!(session_from(Some(dir.path().join("..").join("x").into())).is_err());
 }
 
-const MIB: u64 = 1 << 20;
+/// A read-write mount owned by the default guest owner, as the host reports it.
+fn mount(volume: &str, path: &str) -> wire::Mount {
+    wire::Mount {
+        volume: volume.into(),
+        volume_id: String::new(),
+        path: path.into(),
+        read_only: Some(false),
+        guest_uid: Some(0),
+        guest_gid: Some(0),
+    }
+}
 
 impl Fixture {
-    async fn create_volume(&self, name: &str, size: u64) -> Result<wire::Volume, Status> {
+    /// A volume over `path`, or a managed directory without one.
+    async fn create_volume(&self, name: &str, path: Option<&str>) -> Result<wire::Volume, Status> {
         MachinesService::create_volume(
             &self.service,
             Request::new(wire::CreateVolumeRequest {
                 name: name.into(),
-                size_bytes: size,
+                path: path.map(Into::into),
             }),
         )
         .await
@@ -2628,16 +2718,24 @@ impl Fixture {
         request_id: &str,
         mounts: &[(&str, &str)],
     ) -> Result<wire::Machine, Status> {
+        self.start_mounts(
+            request_id,
+            mounts
+                .iter()
+                .map(|(volume, path)| mount(volume, path))
+                .collect(),
+        )
+        .await
+    }
+
+    async fn start_mounts(
+        &self,
+        request_id: &str,
+        mounts: Vec<wire::Mount>,
+    ) -> Result<wire::Machine, Status> {
         self.start_with(wire::CreateMachineRequest {
             request_id: request_id.into(),
-            mounts: mounts
-                .iter()
-                .map(|(volume, path)| wire::Mount {
-                    volume: (*volume).into(),
-                    volume_id: String::new(),
-                    path: (*path).into(),
-                })
-                .collect(),
+            mounts,
             ..request()
         })
         .await
@@ -2645,53 +2743,169 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
-    let f = fixture(&[], 4);
-    let created = f.create_volume("data", 32 * MIB).await.unwrap();
-    assert_eq!((created.size_bytes, created.mounted), (32 * MIB, false));
-    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+async fn volumes_register_a_supplied_directory_or_create_a_managed_one_and_removal_keeps_both() {
+    let f = fixture(&[], 1);
+    let managed = f.create_volume("managed", None).await.unwrap();
+    assert!(!managed.mounted);
+    assert!(Path::new(&managed.path).is_absolute());
+    assert!(Path::new(&managed.path).is_dir());
+    assert_eq!(fs::read_dir(&managed.path).unwrap().count(), 0);
+    assert_eq!(f.volume("managed").await.unwrap(), managed);
+
+    let external = f._dir.path().join("external");
+    fs::create_dir(&external).unwrap();
+    fs::write(external.join("keep"), b"mine").unwrap();
+    let supplied = f
+        .create_volume("supplied", Some(external.to_str().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(Path::new(&supplied.path), external);
+    assert_eq!(f.volume("supplied").await.unwrap().path, supplied.path);
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
+
+    // Removal reports the registration it ended and touches neither directory.
+    fs::write(Path::new(&managed.path).join("data"), b"kept").unwrap();
+    for removed in [&managed, &supplied] {
+        let reply = f.remove_volume(&removed.name).await.unwrap();
+        assert_eq!(
+            (reply.id, reply.path),
+            (removed.id.clone(), removed.path.clone())
+        );
+        assert_eq!(
+            f.volume(&removed.name).await.unwrap_err().code(),
+            Code::NotFound
+        );
+    }
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
     assert_eq!(
-        a.mounts,
-        [wire::Mount {
-            volume: "data".into(),
-            volume_id: String::new(),
-            path: "/data".into()
-        }]
+        fs::read(Path::new(&managed.path).join("data")).unwrap(),
+        b"kept"
     );
+
+    // The name is free again, and is a new volume over a new directory.
+    let again = f.create_volume("managed", None).await.unwrap();
+    assert_ne!(again.id, managed.id);
+    assert_ne!(again.path, managed.path);
+    assert_eq!(fs::read_dir(&again.path).unwrap().count(), 0);
+    assert!(Path::new(&managed.path).is_dir());
+}
+
+#[tokio::test]
+async fn volume_creation_reports_duplicates_and_bad_input_and_the_host_offers_volumes() {
+    let f = fixture(&[], 1);
+    let first = f.create_volume("data", None).await.unwrap();
+    let external = f._dir.path().join("other");
+    fs::create_dir(&external).unwrap();
+    for path in [None, Some(external.to_str().unwrap())] {
+        assert_eq!(
+            f.create_volume("data", path).await.unwrap_err().code(),
+            Code::AlreadyExists
+        );
+    }
+    assert_eq!(f.volume("data").await.unwrap(), first);
     assert_eq!(
-        f.probe.mounts.lock().unwrap().last().unwrap(),
-        &[(format!("{}+data.img", me().0), "/data".to_owned())]
+        f.create_volume(".x", None).await.unwrap_err().code(),
+        Code::InvalidArgument
     );
-    assert!(f.volume("data").await.unwrap().mounted);
-    // A second owner and a removal are refused, naming the volume and nothing else.
-    for refused in [
-        f.start_mounting("b", &[("data", "/mnt")])
-            .await
-            .unwrap_err(),
-        f.remove_volume("data").await.unwrap_err(),
+    let file = f._dir.path().join("file");
+    fs::write(&file, b"x").unwrap();
+    let missing = f._dir.path().join("missing");
+    for (path, code) in [
+        ("", Code::InvalidArgument),
+        ("relative/dir", Code::InvalidArgument),
+        ("/a/../b", Code::InvalidArgument),
+        (file.to_str().unwrap(), Code::InvalidArgument),
+        (missing.to_str().unwrap(), Code::NotFound),
     ] {
-        assert_eq!(refused.code(), Code::FailedPrecondition);
-        assert_eq!(refused.message(), "volume in use: data");
-        assert_reason(&refused, "volume_in_use", &[("volume", "data")]);
+        let error = f.create_volume("bad", Some(path)).await.unwrap_err();
+        assert_eq!(error.code(), code, "{path:?}");
+        assert_eq!(
+            f.volume("bad").await.unwrap_err().code(),
+            Code::NotFound,
+            "{path:?}"
+        );
     }
-    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
-    // The failed start left no machine and no reservation: capacity is intact.
-    for n in 0..2 {
-        f.start(&format!("plain{n}"), "").await.unwrap();
-    }
-    let stopped = f.stop(&a.machine_id).await.unwrap();
-    assert!(stopped.mounts.is_empty());
-    assert!(f.unmounted("data").await);
-    // The stopped machine still exists, and a new one takes over the volume.
-    let b = f.start_mounting("b", &[("data", "/srv")]).await.unwrap();
-    assert_eq!(b.mounts.len(), 1);
+    let negotiated = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(negotiated.volumes);
+}
+
+#[tokio::test]
+async fn machines_share_a_volume_and_its_removal_waits_for_the_last_of_them() {
+    let f = fixture(&[], 4);
+    let created = f.create_volume("data", None).await.unwrap();
+    assert!(!created.mounted);
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    assert_eq!(a.mounts, [mount("data", "/data")]);
     assert!(f.volume("data").await.unwrap().mounted);
+    // A second machine mounts it at once; only the removal is refused, naming the volume.
+    let b = f.start_mounting("b", &[("data", "/mnt")]).await.unwrap();
+    assert_eq!(b.mounts, [mount("data", "/mnt")]);
+    let refused = f.remove_volume("data").await.unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    assert_eq!(refused.message(), "volume in use: data");
+    assert_reason(&refused, "volume_in_use", &[("volume", "data")]);
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+    assert_eq!(f.state(&b.machine_id).await, MachineState::Running as i32);
+
+    assert!(f.stop(&a.machine_id).await.unwrap().mounts.is_empty());
+    assert!(f.volume("data").await.unwrap().mounted, "b still has it");
+    assert_eq!(
+        f.remove_volume("data").await.unwrap_err().message(),
+        "volume in use: data"
+    );
+    f.stop(&b.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+    // A stopped machine still exists, and a new one mounts the volume.
+    let c = f.start_mounting("c", &[("data", "/srv")]).await.unwrap();
+    assert_eq!(c.mounts.len(), 1);
+    f.destroy(&c.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+    let removed = f.remove_volume("data").await.unwrap();
+    assert!(
+        Path::new(&removed.path).is_dir(),
+        "removal kept the directory"
+    );
+}
+
+#[tokio::test]
+async fn a_mount_states_its_access_and_the_selected_guest_owner_is_reported() {
+    let f = fixture(&[], 4);
+    f.create_volume("a", None).await.unwrap();
+    f.create_volume("b", None).await.unwrap();
+    let read_only = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: Some(1002),
+        ..mount("a", "/ro")
+    };
+    let machine = f
+        .start_mounts("owners", vec![read_only.clone(), mount("b", "/rw")])
+        .await
+        .unwrap();
+    assert_eq!(machine.mounts, [read_only, mount("b", "/rw")]);
+    // Whether a mount is read-only must be stated: absence is not read-write.
+    let unstated = wire::Mount {
+        read_only: None,
+        ..mount("a", "/other")
+    };
+    let error = f
+        .start_mounts("unstated", vec![unstated])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
     let f = fixture(&[], 2);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
     f.destroy(&a.machine_id).await.unwrap();
     assert!(f.unmounted("data").await);
@@ -2709,8 +2923,8 @@ async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
 #[tokio::test]
 async fn a_failed_boot_or_mount_set_releases_every_volume() {
     let f = fixture(&[], 2);
-    f.create_volume("one", 16 * MIB).await.unwrap();
-    f.create_volume("two", 16 * MIB).await.unwrap();
+    f.create_volume("one", None).await.unwrap();
+    f.create_volume("two", None).await.unwrap();
     // The second volume is missing: the first lease taken is dropped again.
     let missing = f
         .start_mounting("a", &[("one", "/one"), ("absent", "/absent")])
@@ -2739,14 +2953,13 @@ async fn a_failed_boot_or_mount_set_releases_every_volume() {
 #[tokio::test]
 async fn mount_lists_are_validated_before_anything_is_reserved() {
     let f = fixture(&[], 2);
-    f.create_volume("a", 16 * MIB).await.unwrap();
-    f.create_volume("b", 16 * MIB).await.unwrap();
-    let bad: [&[(&str, &str)]; 6] = [
+    f.create_volume("a", None).await.unwrap();
+    f.create_volume("b", None).await.unwrap();
+    let bad: [&[(&str, &str)]; 5] = [
         &[("a", "data")],
         &[("a", "/data/../x")],
         &[("a", "/data"), ("b", "/data")],
         &[("a", "/data"), ("b", "/data/sub")],
-        &[("a", "/x"), ("a", "/y")],
         &[("a", "/")],
     ];
     for (n, mounts) in bad.iter().enumerate() {
@@ -2763,20 +2976,14 @@ async fn mount_lists_are_validated_before_anything_is_reserved() {
 }
 
 #[tokio::test]
-async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
+async fn a_checkpoint_of_a_machine_with_mounts_needs_an_explicit_volume_mode() {
     let f = fixture(&[], 4);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
     let fork = f.fork("f1", &a.machine_id, "child").await.unwrap_err();
     let snapshot = f.snapshot("s1", &a.machine_id, "snap").await.unwrap_err();
     for error in [fork, snapshot] {
-        assert_eq!(error.code(), Code::FailedPrecondition);
-        assert_eq!(reason_of(&error), "unsupported_with_volumes");
-        assert!(
-            error.message().starts_with("unsupported with volumes"),
-            "{}",
-            error.message()
-        );
+        assert_eq!(error.code(), Code::InvalidArgument);
     }
     // Nothing was captured or created, and the machine keeps running with its volume.
     assert_eq!(f.probe.captures.load(Ordering::SeqCst), 0);
@@ -2787,39 +2994,312 @@ async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
 }
 
 #[tokio::test]
-async fn volume_creation_reports_duplicates_quota_and_bad_input() {
-    let f = fixture(&[], 1);
-    f.create_volume("data", 16 * MIB).await.unwrap();
-    assert_eq!(
-        f.create_volume("data", 16 * MIB).await.unwrap_err().code(),
-        Code::AlreadyExists
+async fn shared_and_copy_checkpoints_keep_the_mounts_and_their_access_modes() {
+    let f = fixture(&[], 4);
+    f.create_volume("data", None).await.unwrap();
+    let source = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: Some(1001),
+        ..mount("data", "/data")
+    };
+    let a = f.start_mounts("a", vec![source.clone()]).await.unwrap();
+    for (n, mode) in [
+        wire::VolumeCheckpointMode::Shared,
+        wire::VolumeCheckpointMode::Copy,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.snapshot_mode(&format!("s{n}"), &a.machine_id, &format!("snap{n}"), mode)
+            .await
+            .unwrap();
+        let child = f
+            .fork_with(wire::ForkMachineRequest {
+                request_id: format!("f{n}"),
+                source: a.machine_id.clone(),
+                volume_mode: mode as i32,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(child.mounts.len(), 1, "{mode:?}");
+        assert_eq!(child.mounts[0].read_only, Some(true), "{mode:?}");
+        assert_eq!(child.mounts[0].guest_uid, Some(1001), "{mode:?}");
+    }
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+}
+
+impl Fixture {
+    /// The directories served to the boots of `kind`, one list per boot, oldest first.
+    fn served(&self, kind: &str) -> Vec<Vec<DirectoryMount>> {
+        self.probe
+            .directories
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(boot, _)| *boot == kind)
+            .map(|(_, directories)| directories.clone())
+            .collect()
+    }
+
+    async fn delete_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
+        MachinesService::delete_snapshot(
+            &self.service,
+            Request::new(wire::DeleteSnapshotRequest {
+                name: name.into(),
+                id: String::new(),
+            }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+}
+
+#[tokio::test]
+async fn the_directories_a_machine_mounts_reach_the_runtime_with_their_access_and_owner() {
+    let f = fixture(&[], 4);
+    let data = f.create_volume("data", None).await.unwrap();
+    let read_only = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: None,
+        ..mount("data", "/data")
+    };
+    let machine = f.start_mounts("a", vec![read_only]).await.unwrap();
+    // The host reports the default group it applies.
+    assert_eq!(machine.mounts[0].guest_gid, Some(0));
+    let served = f.served("boot");
+    let [directory] = served[0].as_slice() else {
+        panic!("one directory: {served:?}");
+    };
+    assert_eq!(directory.source, Path::new(&data.path));
+    assert_eq!(directory.guest_path, "/data");
+    assert!(directory.read_only);
+    assert_eq!((directory.guest_uid, directory.guest_gid), (1001, 0));
+    // The daemons end with the VM: the registration is only locked while it lives.
+    f.stop(&machine.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+}
+
+#[tokio::test]
+async fn a_host_that_cannot_serve_directories_refuses_the_mount_without_taking_the_volume() {
+    let f = fixture(&[], 2);
+    f.create_volume("data", None).await.unwrap();
+    f.probe.no_directories.store(true, Ordering::SeqCst);
+    let error = f
+        .start_mounting("a", &[("data", "/data")])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("directory mounts"), "{error}");
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    assert!(!f.volume("data").await.unwrap().mounted);
+    // A machine without mounts is not affected.
+    f.start("plain", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn an_image_machine_mounts_directories() {
+    let f = fixture(&[], 2);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, _) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
     );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
+    let data = f.create_volume("data", None).await.unwrap();
+    let machine = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "img".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            mounts: vec![mount("data", "/data")],
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert_eq!(machine.mounts, [mount("data", "/data")]);
+    let served = f.served("image");
+    assert_eq!(served[0][0].source, Path::new(&data.path));
+    assert!(f.volume("data").await.unwrap().mounted);
+    // A host that cannot serve directories refuses an image's mount too.
+    f.probe.no_directories.store(true, Ordering::SeqCst);
+    let refused = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "img2".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            mounts: vec![mount("data", "/data")],
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+}
+
+#[tokio::test]
+async fn a_shared_snapshot_keeps_the_live_directory_registered_and_restores_onto_it() {
+    let f = fixture(&[], 4);
+    let data = f.create_volume("data", None).await.unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    f.snapshot_mode(
+        "s",
+        &a.machine_id,
+        "snap",
+        wire::VolumeCheckpointMode::Shared,
+    )
+    .await
+    .unwrap();
+    f.destroy(&a.machine_id).await.unwrap();
+    // Only the snapshot depends on the registration now.
     assert_eq!(
-        f.create_volume(".x", 16 * MIB).await.unwrap_err().code(),
-        Code::InvalidArgument
+        f.remove_volume("data").await.unwrap_err().message(),
+        "volume in use: data"
     );
+    fs::write(Path::new(&data.path).join("later"), b"x").unwrap();
+    let restored = f
+        .restore("r", "snap", "back")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    assert_eq!(restored.mounts, [mount("data", "/data")]);
+    let served = f.served("restore");
+    assert_eq!(served[0][0].source, Path::new(&data.path));
+    assert!(Path::new(&data.path).join("later").is_file(), "no rollback");
+    f.destroy(&restored.machine_id).await.unwrap();
+    f.delete_snapshot("snap").await.unwrap();
+    assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
+    assert!(Path::new(&data.path).is_dir(), "the directory is kept");
+}
+
+#[tokio::test]
+async fn each_restore_of_a_copy_snapshot_gets_its_own_copy_and_the_source_is_untouched() {
+    let f = fixture(&[], 6);
+    let data = f.create_volume("data", None).await.unwrap();
+    let live = Path::new(&data.path);
+    fs::write(live.join("seed"), b"one").unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    f.snapshot_mode("s", &a.machine_id, "snap", wire::VolumeCheckpointMode::Copy)
+        .await
+        .unwrap();
+    // Later writes to the live directory do not reach the snapshot.
+    fs::write(live.join("seed"), b"two").unwrap();
+    let first = f
+        .restore("r1", "snap", "one")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    let second = f
+        .restore("r2", "snap", "two")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    assert_eq!(first.mounts, a.mounts);
+    let served = f.served("restore");
+    let (one, two) = (&served[0][0].source, &served[1][0].source);
+    assert_ne!(one, two);
+    for copy in [one, two] {
+        assert_ne!(copy.as_path(), live);
+        assert_eq!(fs::read(copy.join("seed")).unwrap(), b"one");
+    }
+    fs::write(one.join("seed"), b"changed").unwrap();
+    fs::write(one.join("new"), b"x").unwrap();
+    assert_eq!(fs::read(two.join("seed")).unwrap(), b"one");
+    assert!(!two.join("new").exists());
+    assert_eq!(fs::read(live.join("seed")).unwrap(), b"two");
+    assert!(!live.join("new").exists());
+    // Copies depend on nothing registered: the volume can go while the snapshot lives.
+    f.destroy(&a.machine_id).await.unwrap();
+    assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
+    // A restore's copy goes with its machine; the live directory never does.
+    f.destroy(&first.machine_id).await.unwrap();
+    assert!(!one.exists());
+    assert!(two.exists());
+    f.destroy(&second.machine_id).await.unwrap();
+    assert!(!two.exists());
+    // The baseline stays for more restores until the snapshot is deleted.
+    let third = f
+        .restore("r3", "snap", "three")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
     assert_eq!(
-        f.create_volume("tiny", 10).await.unwrap_err().code(),
-        Code::InvalidArgument
+        fs::read(f.served("restore")[2][0].source.join("seed")).unwrap(),
+        b"one"
     );
-    let limits = VolumeLimits::default();
+    f.destroy(&third.machine_id).await.unwrap();
+    f.delete_snapshot("snap").await.unwrap();
+    assert!(live.join("seed").is_file());
+}
+
+#[tokio::test]
+async fn fork_children_in_copy_mode_each_get_independent_data_and_a_failed_copy_publishes_nothing()
+{
+    let f = fixture(&[], 6);
+    let data = f.create_volume("data", None).await.unwrap();
+    let live = Path::new(&data.path);
+    fs::write(live.join("seed"), b"one").unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    let fork = |id: &str, mode: wire::VolumeCheckpointMode| {
+        f.fork_with(wire::ForkMachineRequest {
+            request_id: id.into(),
+            source: a.machine_id.clone(),
+            volume_mode: mode as i32,
+            ..Default::default()
+        })
+    };
+    // A copy that fails creates no child and freezes nothing.
+    f.probe.copy_directory_fails.store(true, Ordering::SeqCst);
     assert_eq!(
-        f.create_volume("huge", limits.max_volume_bytes + 1)
+        fork("bad", wire::VolumeCheckpointMode::Copy)
             .await
             .unwrap_err()
             .code(),
-        Code::ResourceExhausted
+        Code::Internal
     );
-    assert_eq!(f.volume("data").await.unwrap().size_bytes, 16 * MIB);
-    let negotiated = MachinesService::negotiate_capabilities(
-        &f.service,
-        Request::new(wire::NegotiateCapabilitiesRequest {}),
-    )
-    .await
-    .unwrap()
-    .into_inner();
-    assert!(negotiated.volumes);
-    assert_eq!(negotiated.max_volume_bytes, limits.max_volume_bytes);
+    assert_eq!(f.probe.captures.load(Ordering::SeqCst), 0);
+    f.probe.copy_directory_fails.store(false, Ordering::SeqCst);
+    let c1 = fork("f1", wire::VolumeCheckpointMode::Copy).await.unwrap();
+    let c2 = fork("f2", wire::VolumeCheckpointMode::Copy).await.unwrap();
+    let served = f.served("view");
+    // Each child boots twice from its view, always on the same directory.
+    let [(a1, a2), (b1, b2)] = [(&served[0], &served[1]), (&served[2], &served[3])];
+    assert_eq!(a1[0].source, a2[0].source);
+    assert_eq!(b1[0].source, b2[0].source);
+    assert_ne!(a1[0].source, b1[0].source);
+    for directory in [&a1[0], &b1[0]] {
+        assert_ne!(directory.source, live);
+        assert_eq!(fs::read(directory.source.join("seed")).unwrap(), b"one");
+    }
+    fs::write(a1[0].source.join("seed"), b"child").unwrap();
+    assert_eq!(fs::read(b1[0].source.join("seed")).unwrap(), b"one");
+    assert_eq!(fs::read(live.join("seed")).unwrap(), b"one");
+    // A shared fork refers to the live directory itself.
+    let shared = fork("f3", wire::VolumeCheckpointMode::Shared)
+        .await
+        .unwrap();
+    assert_eq!(f.served("view")[4][0].source, live);
+    for child in [&c1, &c2, &shared] {
+        f.destroy(&child.machine_id).await.unwrap();
+    }
+    assert!(!a1[0].source.exists());
+    assert!(!b1[0].source.exists());
+    assert!(live.join("seed").is_file());
 }
 
 #[tokio::test]
@@ -2878,17 +3358,13 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
             .unwrap_err();
         assert_eq!(error.code(), code, "{disk:?} {reference:?}");
     }
-    // An image machine has no network, volumes, seal, snapshot or fork.
+    // An image machine has no bridge network, seal, snapshot or fork.
     let error = f
         .start_with(wire::CreateMachineRequest {
             request_id: "net".into(),
             disk_id: String::new(),
             image: Some(image("app")),
-            mounts: vec![wire::Mount {
-                volume: "v".into(),
-                volume_id: String::new(),
-                path: "/data".into(),
-            }],
+            network: Some(dhcp("br0")),
             ..request()
         })
         .await
@@ -3150,7 +3626,7 @@ async fn a_new_machine_has_one_lease_to_get_its_first_owner() {
 #[tokio::test]
 async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() {
     let f = fixture_with_lease(&[], 4, Duration::from_millis(200));
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let machine = f.start_mounting("v1", &[("data", "/data")]).await.unwrap();
     let owner = f.own(&machine.machine_id).await;
     f.probe.stop_fails.store(true, Ordering::SeqCst);
@@ -3524,10 +4000,10 @@ async fn a_source_that_is_one_machines_id_and_anothers_name_is_ambiguous() {
 #[tokio::test]
 async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
     let f = fixture(&[], 4);
-    let first = f.create_volume("data", 16 * MIB).await.unwrap();
+    let first = f.create_volume("data", None).await.unwrap();
     assert!(!first.id.is_empty());
     f.remove_volume("data").await.unwrap();
-    let second = f.create_volume("data", 16 * MIB).await.unwrap();
+    let second = f.create_volume("data", None).await.unwrap();
     assert_ne!(first.id, second.id);
     let open =
         |id: &str| MachinesService::get_volume(&f.service, Request::new(volume_key("data", id)));
@@ -3535,9 +4011,8 @@ async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
     assert_eq!(open(&second.id).await.unwrap().into_inner().id, second.id);
     assert_eq!(open("").await.unwrap().into_inner().id, second.id);
     let mount = |id: &str| wire::Mount {
-        volume: "data".into(),
         volume_id: id.into(),
-        path: "/data".into(),
+        ..mount("data", "/data")
     };
     let stale = f
         .start_with(wire::CreateMachineRequest {
@@ -3611,7 +4086,7 @@ async fn a_snapshot_handle_goes_stale_when_its_name_is_taken_again() {
 #[tokio::test]
 async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     let f = fixture(&[], 4);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let first = f
         .start_mounting("with-volume", &[("data", "/data")])
         .await

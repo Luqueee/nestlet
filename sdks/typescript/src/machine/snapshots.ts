@@ -8,7 +8,7 @@ import { toRestoreReport, toSnapshot } from '../facade/snapshot_wire';
 import { MachinesService } from '../generated/machines_pb';
 import type { Machine } from '../model/core';
 import { mapped, replayed } from './errors';
-import { namedRef, nonEmpty, optionalString, sourceId, u32 } from './references';
+import { namedRef, nonEmpty, optionalString, sourceId, u32, volumeMode } from './references';
 import type { Transport } from './transport';
 
 type Gate = (operation: string, capability: keyof HostCapabilities) => Promise<unknown>;
@@ -31,6 +31,7 @@ async function createSnapshot(
     source: sourceId(source),
     name: nonEmpty('name', name),
     timeoutMs: u32('timeoutMs', options.timeoutMs),
+    volumeMode: volumeMode(options.volumeMode),
   };
   await gate('snapshot', 'memoryCheckpoint');
   const deadline = Math.max(300000, request.timeoutMs + 30000);

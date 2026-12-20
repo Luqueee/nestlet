@@ -28,6 +28,7 @@ func (a args) u64(k string) uint64 { f, _ := a[k].(float64); return uint64(f) }
 func (a args) u32(k string) uint32 { return uint32(a.u64(k)) }
 func (a args) obj(k string) args   { m, _ := a[k].(map[string]any); return m }
 func (a args) has(k string) bool   { _, ok := a[k]; return ok }
+func (a args) flag(k string) bool  { b, _ := a[k].(bool); return b }
 func (a args) list(k string) []any { l, _ := a[k].([]any); return l }
 
 func volumeRef(v any) nestlet.VolumeRef {
@@ -172,7 +173,9 @@ func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 	}
 	for _, m := range a.list("mounts") {
 		mount := args(m.(map[string]any))
-		b.Mount(volumeRef(mount["volume"]), mount.str("path"))
+		b.Mount(volumeRef(mount["volume"]), mount.str("path"), &nestlet.MountOptions{
+			ReadOnly: mount.flag("readOnly"), GuestUID: mount.u32("guestUid"), GuestGID: mount.u32("guestGid"),
+		})
 	}
 	if a.has("forward") { // after the network: a forward needs a NAT plan
 		b.Forward(a.u32("forward"))
@@ -437,7 +440,7 @@ func settled(run func(ctx context.Context, m *nestlet.Machine, a args) error) op
 
 func forkOptions(a args) (*nestlet.ForkOptions, error) {
 	o := a.obj("options")
-	options := &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB")}
+	options := &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB"), VolumeMode: nestlet.VolumeCheckpointMode(o.str("volumeMode"))}
 	if o.has("network") {
 		plan, err := networkPlan(o["network"])
 		if err != nil {
@@ -592,7 +595,7 @@ func operations(socket string) map[string]operation {
 			return c.Fork(ctx, machineRef(a["source"]), options)
 		},
 		"snapshot": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
-			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs")})
+			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs"), VolumeMode: nestlet.VolumeCheckpointMode(a.obj("options").str("volumeMode"))})
 		},
 		"commit": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			return on.(*nestlet.Machine).Commit(ctx, a.str("tag"))
@@ -607,7 +610,7 @@ func operations(socket string) map[string]operation {
 			return c.Restore(ctx, snapshotRef(a["snapshot"]), &nestlet.RestoreOptions{Name: a.obj("options").str("name"), StartTimeoutMs: a.obj("options").u32("startTimeoutMs")})
 		},
 		"createVolume": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
-			return c.CreateVolume(ctx, a.str("name"), a.u64("sizeBytes"))
+			return c.CreateVolume(ctx, a.str("name"), &nestlet.VolumeOptions{Path: a.str("path")})
 		},
 		"openVolume": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
 			return c.OpenVolume(ctx, volumeRef(a["volume"]))

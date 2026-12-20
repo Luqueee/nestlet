@@ -72,6 +72,7 @@ fn spec<'a>(cmdline: &'a str, disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
         }),
         disks,
         network: None,
+        filesystems: &[],
         restore: false,
     }
 }
@@ -207,6 +208,28 @@ fn launch_passes_the_arguments_to_the_helper() {
         recorded.lines().collect::<Vec<_>>(),
         helper_args_for_strings(&spec("console=hvc0", &disks))
     );
+}
+
+#[test]
+fn directory_mounts_are_refused_before_the_helper_runs() {
+    let dir = Dir::new();
+    let record = dir.0.join("ran");
+    let helper = dir.script("helper", &format!("touch '{}'", record.display()));
+    let backend = VzBackend::new(helper);
+    let disks = [disk("/d/root.raw", false)];
+    let filesystems = [crate::FilesystemAttach {
+        socket: "/run/fs.sock".into(),
+        tag: "data".into(),
+    }];
+    let mut with = spec("console=hvc0", &disks);
+    with.filesystems = &filesystems;
+    let error = backend
+        .launch(&with, Path::new("/run/control.sock"))
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("directory mounts"), "{error}");
+    assert!(!record.exists(), "the helper was started");
 }
 
 fn helper_args_for_strings(spec: &MachineSpec<'_>) -> Vec<String> {

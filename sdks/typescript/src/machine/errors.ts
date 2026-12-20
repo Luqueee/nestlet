@@ -38,7 +38,6 @@ export type MachineFailureKind =
   | 'network-timeout'
   | 'address-in-use'
   | 'bridge-not-approved'
-  | 'unsupported-with-volumes'
   | 'unsupported-for-image-machines'
   | 'restart-unsupported'
   | 'image-verification-failed'

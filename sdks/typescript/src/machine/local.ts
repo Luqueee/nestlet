@@ -116,7 +116,7 @@ function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
     memoryMiB: (memory) => next((plan) => plan.memoryMiB(memory)),
     memory: (memory) => next((plan) => plan.memory(memory)),
     network: (network) => next((plan) => plan.network(network)),
-    mount: (volume, path) => next((plan) => plan.mount(volume, path)),
+    mount: (volume, path, options) => next((plan) => plan.mount(volume, path, options)),
     image: (image) => next((plan) => plan.image(image)),
     networkTimeoutMs: (timeout) => next((plan) => plan.networkTimeoutMs(timeout)),
     forward: (port) => next((plan) => plan.forward(port)),

@@ -1,6 +1,6 @@
 // Runs the language-neutral scenarios of api/conformance against a fake or a real host with this
 // SDK, and writes the report: per scenario passed, failed or skipped, and the host kind.
-//   node test/conformance/run.mjs --host fake|real|engine [--report FILE] [--only TEXT] [--id ID] [--shard I/N]
+//   node test/conformance/run.ts --host fake|real|engine [--report FILE] [--only TEXT] [--id ID] [--shard I/N]
 // --shard I/N runs every Nth scenario (of those --only selects) starting at the I-th, so N runs
 // with I = 1..N cover the suite exactly once.
 // The exit status is nonzero when a scenario failed or the run could not start.
@@ -17,15 +17,35 @@ import {
   startEngine,
   startFake,
   startReal,
-} from './hosts.mjs';
+} from './hosts.ts';
+import type { RunningHost, SystemLimits } from './hosts.ts';
 import { runSteps } from './steps.mjs';
 import { summary } from './report.mjs';
 
-/** @typedef {{ id: string, title: string, verifies: object, requires: string[], host: string[], fixtures?: string[], setup?: { system?: Record<string, any> }, steps: any[] }} Scenario */
-/** @typedef {{ id: string, title: string, verifies: object, host: string, status: 'passed' | 'failed' | 'skipped', cause?: string, reason?: string, notes: string[], durationMs: number }} Outcome */
+type Scenario = {
+  id: string;
+  title: string;
+  verifies: object;
+  requires: string[];
+  host: string[];
+  fixtures?: string[];
+  setup?: { system?: SystemLimits };
+  steps: unknown[];
+};
+type Outcome = {
+  id: string;
+  title: string;
+  verifies: object;
+  host: string;
+  status: 'passed' | 'failed' | 'skipped';
+  cause?: string;
+  reason?: string;
+  notes: string[];
+  durationMs: number;
+};
 
 /** @returns {Scenario[]} */
-function loadScenarios() {
+function loadScenarios(): Scenario[] {
   const directory = join(conformanceDir, 'scenarios');
   return readdirSync(directory)
     .filter((name) => name.endsWith('.json'))
@@ -34,13 +54,20 @@ function loadScenarios() {
 }
 
 /** A capability the host reports: a true flag, a nonzero limit or a non-empty list. @param {any} capabilities @param {string} name */
-function reports(capabilities, name) {
-  const value = capabilities[name.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())];
+function reports(capabilities: object, name: string) {
+  const value = Reflect.get(
+    capabilities,
+    name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase()),
+  );
   return Array.isArray(value) ? value.length > 0 : Boolean(value);
 }
 
-/** Starts the host of this scenario and runs it, or says why it is skipped. @param {Scenario} scenario @param {string} kind @param {(limits?: Record<string, any>) => Promise<import('./hosts.mjs').RunningHost>} start @returns {Promise<Partial<Outcome>>} */
-async function execute(scenario, kind, start) {
+/** Starts the host of this scenario and runs it, or says why it is skipped. */
+async function execute(
+  scenario: Scenario,
+  kind: string,
+  start: (limits?: SystemLimits) => Promise<RunningHost>,
+): Promise<Partial<Outcome>> {
   const host = await start(scenario.setup?.system);
   const scratch = mkdtempSync(join(tmpdir(), 'nc-scratch-'));
   // The engine kind has no socket: the zero-argument client has to find the host itself.
@@ -87,10 +114,13 @@ async function execute(scenario, kind, start) {
 }
 
 /** @param {Scenario} scenario @param {string} kind @param {Parameters<typeof execute>[2]} start @returns {Promise<Outcome>} */
-async function outcomeOf(scenario, kind, start) {
+async function outcomeOf(
+  scenario: Scenario,
+  kind: string,
+  start: Parameters<typeof execute>[2],
+): Promise<Outcome> {
   const began = performance.now();
-  /** @type {Partial<Outcome>} */
-  let result;
+  let result: Partial<Outcome>;
   if (scenario.fixtures?.includes('fault_host') && !(kind === 'real' && faultHostBinary()))
     result = {
       status: 'skipped',
@@ -128,9 +158,16 @@ async function outcomeOf(scenario, kind, start) {
 }
 
 /** The scenarios whose id contains `only` (and equals `id` when given), then every Nth of them starting at the I-th (`I/N`). */
-function selectScenarios(only, shard, id) {
+function selectScenarios(only: string, shard: string, id?: string): Scenario[] {
   const [index, count] = shard.split('/').map(Number);
-  if (!Number.isInteger(index) || !Number.isInteger(count) || index < 1 || index > count)
+  if (
+    index === undefined ||
+    count === undefined ||
+    !Number.isInteger(index) ||
+    !Number.isInteger(count) ||
+    index < 1 ||
+    index > count
+  )
     throw new Error('--shard I/N needs 1 <= I <= N');
   return loadScenarios()
     .filter((one) => one.id.includes(only) && (id === undefined || one.id === id))
@@ -138,12 +175,12 @@ function selectScenarios(only, shard, id) {
 }
 
 /** The engine kind runs no binary of this repository: the SDK finds the engine itself. @param {string | undefined} kind */
-function starter(kind) {
+function starter(kind: string) {
   if (kind === 'engine') return startEngine;
   if (kind === 'real') return startReal;
   if (kind !== 'fake') throw new Error('--host fake|real|engine is required');
   const bin = hostBinary();
-  return (/** @type {any} */ limits) => startFake(bin, limits);
+  return (limits?: SystemLimits) => startFake(bin, limits);
 }
 
 async function main() {
@@ -157,6 +194,7 @@ async function main() {
     },
   });
   const kind = values.host;
+  if (!kind) throw new Error('--host fake|real|engine is required');
   const start = starter(kind);
   const outcomes = [];
   const selected = selectScenarios(values.only ?? '', values.shard ?? '1/1', values.id);

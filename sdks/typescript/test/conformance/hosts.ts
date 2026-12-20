@@ -1,10 +1,6 @@
-// The two host kinds a run can use. Both are the real `nestlet-host` binary and both start fresh
-// for every scenario, so a scenario never sees what another left:
-//   fake: a placeholder install and a stand-in for QEMU that exits at once. Nothing boots, so only
-//         what the host decides on its own (catalog, volumes, refusals) is served; it approves
-//         the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
-//   real: the lab of `npm run test:real` (same NESTLET_* variables, and XDG_DATA_HOME as the install-shaped guest directory); guests boot under QEMU/KVM.
+// Both host kinds start fresh for each scenario: fake uses a QEMU stand-in, real uses the VM lab.
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -13,17 +9,21 @@ import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { startFakeHost } from '../support/fake-host.mjs';
 import { hostConfig } from '../support/real-support.mjs';
+import type { Lab } from '../support/real-support.mjs';
 
-/** @typedef {{ socket: string, fixtures: Record<string, string | undefined>, stop(): Promise<void>, restart(): Promise<void> }} RunningHost */
+export type SystemLimits = { max_machines?: number; faults?: unknown } & Record<string, unknown>;
 
-const MiB = 1024 * 1024;
+export type RunningHost = {
+  socket: string;
+  fixtures: Record<string, string | undefined>;
+  stop(): Promise<void>;
+  restart(): Promise<void>;
+};
 
-/** The host built with `--features fault-injection`, when NESTLET_FAULT_HOST_BIN names it; only a scenario with `setup.system.faults` runs it (`outcomeOf` skips one when unset). @returns {string | undefined} */
 export function faultHostBinary() {
   return process.env.NESTLET_FAULT_HOST_BIN || undefined;
 }
 
-/** The built host: NESTLET_HOST_BIN, or the debug build of this repository. @returns {string} */
 export function hostBinary() {
   const bin =
     process.env.NESTLET_HOST_BIN ||
@@ -35,12 +35,10 @@ export function hostBinary() {
   return bin;
 }
 
-/** @param {string} bin @param {Record<string, any>} [limits] the scenario's `setup.system` @returns {Promise<RunningHost>} */
-export async function startFake(bin, limits = {}) {
+export async function startFake(bin: string, limits: SystemLimits = {}): Promise<RunningHost> {
   const host = await startFakeHost(bin, 'exit 1', {
     bridges: ['br0'],
     nat: true,
-    max_volume_bytes: 64 * MiB,
     ...limits,
   });
   return {
@@ -53,17 +51,14 @@ export async function startFake(bin, limits = {}) {
   };
 }
 
-/** Whether the engine kind has what it needs; else the runner skips its scenarios. @returns {boolean} */
 export function engineAvailable() {
   return Boolean(process.env.NESTLET_ENGINE_DIR && process.env.NESTLET_OCI_ARCHIVE);
 }
 
-/**
- * No host is started: the SDK's own client must find the engine. PATH and the XDG directories
- * become empty private directories and the engine is linked where the SDK resolves it.
- * @returns {Promise<RunningHost>} `socket` is empty: clients are created without `socketPath`
- */
-export async function startEngine() {
+// The engine client resolves its own host, with isolated PATH and XDG directories.
+export async function startEngine(): Promise<RunningHost> {
+  const engine = process.env.NESTLET_ENGINE_DIR;
+  if (!engine) throw new Error('NESTLET_ENGINE_DIR is required');
   const saved = { ...process.env };
   const dir = await mkdtemp(join(tmpdir(), 'nc-engine-'));
   const link = resolve(import.meta.dirname, '../../node_modules/@nestlet/engine-linux-x64');
@@ -80,7 +75,7 @@ export async function startEngine() {
         '{"name":"@nestlet/engine-linux-x64","version":"0.0.0"}\n',
       );
       for (const name of ['bin', 'firmware', 'guest', 'share'])
-        symlinkSync(join(process.env.NESTLET_ENGINE_DIR, name), join(link, name));
+        symlinkSync(join(engine, name), join(link, name));
     }
     Object.assign(process.env, {
       PATH: join(dir, 'bin'),
@@ -112,8 +107,7 @@ export async function startEngine() {
   };
 }
 
-/** The lab of the real tests, read once. @returns {import('../support/real-support.mjs').Lab} */
-function readLab() {
+function readLab(): Lab {
   const names = /** @type {const} */ ({
     hostBin: 'NESTLET_HOST_BIN',
     dataHome: 'XDG_DATA_HOME',
@@ -126,13 +120,23 @@ function readLab() {
   const missing = Object.values(names).filter((name) => !process.env[name]);
   if (missing.length > 0)
     throw new Error(`the real host needs ${missing.join(', ')} (README, "Real-host tests")`);
-  return /** @type {any} */ (
-    Object.fromEntries(Object.entries(names).map(([key, name]) => [key, process.env[name]]))
-  );
+  const required = (key: keyof typeof names): string => {
+    const value = process.env[names[key]];
+    if (!value) throw new Error(`${names[key]} is required`);
+    return value;
+  };
+  return {
+    hostBin: required('hostBin'),
+    dataHome: required('dataHome'),
+    cacheDir: required('cacheDir'),
+    systemDiskStore: required('systemDiskStore'),
+    systemDiskId: required('systemDiskId'),
+    ovmfCode: required('ovmfCode'),
+    ovmfVars: required('ovmfVars'),
+  };
 }
 
-/** Whatever the host left running (its QEMU stand-ins or guests). @param {number} pid */
-function killGroup(pid) {
+function killGroup(pid: number) {
   try {
     process.kill(-pid, 'SIGKILL');
   } catch {
@@ -140,11 +144,7 @@ function killGroup(pid) {
   }
 }
 
-/**
- * Asks a host to stop its machines and exit, waits up to 10 s, then kills what is left.
- * @param {import('node:child_process').ChildProcess} child
- */
-async function stopHost(child) {
+async function stopHost(child: ChildProcess) {
   if (child.pid && child.exitCode === null) {
     process.kill(-child.pid, 'SIGTERM'); // the host stops its machines and exits
     // A pending timer keeps Node alive after the scenario ends: cancel it once the host exits.
@@ -158,11 +158,7 @@ async function stopHost(child) {
   if (child.pid) killGroup(child.pid);
 }
 
-/**
- * Ends a host with SIGTERM and requires a clean exit (status 0) within 10 s.
- * @param {import('node:child_process').ChildProcess} child
- */
-async function terminateHost(child) {
+async function terminateHost(child: ChildProcess) {
   if (child.exitCode === null && child.signalCode === null) {
     if (child.pid) process.kill(-child.pid, 'SIGTERM');
     const grace = new AbortController();
@@ -178,8 +174,7 @@ async function terminateHost(child) {
     );
 }
 
-/** @param {import('node:child_process').ChildProcess} child @param {string} socket */
-async function listening(child, socket) {
+async function listening(child: ChildProcess, socket: string) {
   for (let waited = 0; waited < 20_000; waited += 50) {
     if (
       await access(socket).then(
@@ -194,8 +189,7 @@ async function listening(child, socket) {
   throw new Error('nestlet-host did not create its socket');
 }
 
-/** Starts the host on the `host.json` of `dir` and waits for its socket. @param {string} hostBin @param {string} dir @param {string} socket @param {string} dataHome */
-async function launchHost(hostBin, dir, socket, dataHome) {
+async function launchHost(hostBin: string, dir: string, socket: string, dataHome: string) {
   const started = spawn(hostBin, [join(dir, 'host.json')], {
     stdio: 'inherit',
     detached: true,
@@ -210,12 +204,7 @@ async function launchHost(hostBin, dir, socket, dataHome) {
   return started;
 }
 
-/**
- * A real host with the default registry policy, and a build VM when NESTLET_BUILD_DISK_ID names its disk.
- * @param {Record<string, any>} [limits] the scenario's `setup.system`
- * @returns {Promise<RunningHost>}
- */
-export async function startReal(limits = {}) {
+export async function startReal(limits: SystemLimits = {}): Promise<RunningHost> {
   const lab = readLab();
   const dir = await mkdtemp(join(tmpdir(), 'nc-'));
   const socket = join(dir, 'host.sock');
@@ -230,9 +219,9 @@ export async function startReal(limits = {}) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
-  const hostBin = (limits.faults && faultHostBinary()) || lab.hostBin;
+  const hostBin = (limits.faults ? faultHostBinary() : undefined) || lab.hostBin;
   const launch = () => launchHost(hostBin, dir, socket, lab.dataHome);
-  let child;
+  let child: ChildProcess;
   try {
     child = await launch();
   } catch (error) {

@@ -26,6 +26,7 @@ use crate::build::BuildSettings;
 use crate::build::context::{ContextError, ContextWriter};
 use crate::kept::{Adoptable, KeptMachine, MachineStore};
 use crate::pull_layout;
+use crate::shared_volume::{Share, copy_as_owner};
 use crate::volumes::check_mount_paths;
 use crate::{
     Backend, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host, ImageCatalog,
@@ -106,6 +107,138 @@ pub(super) struct VolumeMount {
     pub(super) guest_path: String,
 }
 
+/// A host directory the guest mounts over virtio-fs, served by one daemon for as long as the
+/// machine's VM runs.
+#[derive(Clone, Debug)]
+pub(super) struct DirectoryMount {
+    /// The user whose access bounds what the guest can reach.
+    pub(super) owner: u32,
+    pub(super) source: PathBuf,
+    pub(super) guest_path: String,
+    pub(super) read_only: bool,
+    pub(super) guest_uid: u32,
+    pub(super) guest_gid: u32,
+}
+
+/// The tag the guest mounts the `index`th directory by.
+fn tag(index: usize) -> String {
+    format!("nstdir{index}")
+}
+
+/// The commands, run one by one as guest root, that mount each directory by its tag. A restored
+/// guest still holds the mounts of the machine that was saved, whose daemon is gone, so those
+/// are detached first.
+fn directory_commands(directories: &[DirectoryMount], remount: bool) -> Vec<Vec<String>> {
+    let argv = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+    let mut commands = Vec::new();
+    for (index, directory) in directories.iter().enumerate() {
+        let path = directory.guest_path.as_str();
+        if remount {
+            commands.push(argv(&["umount", "-l", path]));
+        }
+        commands.push(argv(&["mkdir", "-p", path]));
+        let mut mount = argv(&["mount", "-t", "virtiofs"]);
+        if directory.read_only {
+            mount.extend(argv(&["-o", "ro"]));
+        }
+        mount.extend([tag(index), path.to_owned()]);
+        commands.push(mount);
+    }
+    commands
+}
+
+/// What a machine mounts besides its disk.
+#[derive(Clone, Copy, Default)]
+struct Mounts<'a> {
+    volumes: &'a [VolumeMount],
+    directories: &'a [DirectoryMount],
+}
+
+/// A host directory a machine is using, kept until the machine's VM has exited.
+#[derive(Clone)]
+enum MountSource {
+    /// A registered volume; its registration cannot be removed meanwhile.
+    Volume(Arc<VolumeLease>),
+    /// Host-managed data of a snapshot, fork or restore.
+    Copy(Arc<CopyDir>),
+}
+
+impl MountSource {
+    fn path(&self) -> &Path {
+        match self {
+            Self::Volume(lease) => lease.path(),
+            Self::Copy(copy) => &copy.path,
+        }
+    }
+}
+
+/// A host-managed independent copy of a directory, removed (and only it) with its last holder.
+struct CopyDir {
+    store: Arc<VolumeStore>,
+    owner: u32,
+    path: PathBuf,
+}
+
+impl Drop for CopyDir {
+    fn drop(&mut self) {
+        if let Err(error) = self.store.remove_copy(self.owner, &self.path) {
+            eprintln!(
+                "nestlet-host: cannot remove the copy {}: {error}",
+                self.path.display()
+            );
+        }
+    }
+}
+
+/// The mounts a machine reports and the host directories behind them, in the same order.
+#[derive(Default)]
+struct Mounted {
+    mounts: Vec<wire::Mount>,
+    sources: Vec<MountSource>,
+}
+
+/// The directories the guest mounts: `mounts` as normalized by [`normalize_mounts`], backed by
+/// `sources`.
+fn directories_of(
+    owner: u32,
+    mounts: &[wire::Mount],
+    sources: &[MountSource],
+) -> Vec<DirectoryMount> {
+    mounts
+        .iter()
+        .zip(sources)
+        .map(|(mount, source)| DirectoryMount {
+            owner,
+            source: source.path().to_owned(),
+            guest_path: mount.path.clone(),
+            // Absent never reaches here; if it did, the safe choice is read-only.
+            read_only: mount.read_only.unwrap_or(true),
+            guest_uid: mount.guest_uid.unwrap_or(0),
+            guest_gid: mount.guest_gid.unwrap_or(0),
+        })
+        .collect()
+}
+
+/// Require an explicit access mode on every mount and fill in the guest owner the host reports.
+fn normalize_mounts(mounts: &[wire::Mount]) -> Result<Vec<wire::Mount>, Status> {
+    mounts
+        .iter()
+        .map(|mount| {
+            if mount.read_only.is_none() {
+                return Err(reason::invalid_argument(format!(
+                    "read_only is required for the mount at {}",
+                    mount.path
+                )));
+            }
+            Ok(wire::Mount {
+                guest_uid: Some(mount.guest_uid.unwrap_or(0)),
+                guest_gid: Some(mount.guest_gid.unwrap_or(0)),
+                ..mount.clone()
+            })
+        })
+        .collect()
+}
+
 /// Wait for each volume's device (udev names it after the disk serial) and mount it.
 /// Paths were validated to the characters `[A-Za-z0-9_./-]`, so single quotes are safe.
 fn mount_script(volumes: &[VolumeMount]) -> String {
@@ -125,6 +258,11 @@ fn mount_script(volumes: &[VolumeMount]) -> String {
 pub(super) trait Runtime: Send + Sync + 'static {
     /// Keep run files and captured views under `dir`, this host's private scratch directory.
     fn use_scratch(&mut self, _dir: &Path) {}
+    /// Whether this host can serve directory mounts, or why not.
+    fn directories(&self) -> io::Result<()>;
+    /// Copy the contents of `source` into the existing, empty `destination` with no more
+    /// authority than `owner`. Nothing in `source` is changed.
+    fn copy_directory(&self, owner: u32, source: &Path, destination: &Path) -> io::Result<()>;
     /// Boot `disk` with `volumes` mounted and return once the guest accepts control, within
     /// `timeout`.
     fn boot(
@@ -133,6 +271,18 @@ pub(super) trait Runtime: Send + Sync + 'static {
         resources: MachineResources,
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        self.boot_system(disk, resources, network, volumes, &[], timeout)
+    }
+    /// As [`Self::boot`], also mounting `directories` over virtio-fs.
+    fn boot_system(
+        &self,
+        disk: &Path,
+        resources: MachineResources,
+        network: Option<NetworkConfig>,
+        volumes: &[VolumeMount],
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Boot the prepared root filesystem of the local OCI image at `layout`, offline unless
@@ -145,6 +295,7 @@ pub(super) trait Runtime: Send + Sync + 'static {
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         kept: Option<&Path>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
@@ -179,6 +330,7 @@ pub(super) trait Runtime: Send + Sync + 'static {
         view: Arc<FrozenDisk>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Whether instances can save and restore their memory (see [`Instance::checkpoint`]).
@@ -186,12 +338,14 @@ pub(super) trait Runtime: Send + Sync + 'static {
     /// What a restore must find unchanged on this host, as sorted property and value pairs.
     fn compatibility(&self) -> io::Result<Vec<(String, String)>>;
     /// Boot a machine that continues from `view` and the memory in `image`, with the
-    /// `resources` of the snapshot and no network. Never a cold boot.
+    /// `resources` of the snapshot and no network. Never a cold boot. The `directories` are the
+    /// ones of the saved machine, in the same order; the guest mounts them again.
     fn restore(
         &self,
         view: Arc<FrozenDisk>,
         image: MemoryImage,
         resources: MachineResources,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
 }
@@ -332,25 +486,91 @@ struct Origin {
     restore: Option<MemoryImage>,
 }
 
+/// Start one daemon per directory, and describe the devices that connect a VM to them.
+fn serve(
+    directories: &[DirectoryMount],
+) -> Result<(Vec<Share>, Vec<nestlet_vmm::FilesystemAttach>), BootFailure> {
+    let refused = |error: io::Error| BootFailure {
+        message: format!("serve directories: {error}"),
+        retained: None,
+        network_unavailable: false,
+    };
+    if directories.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let virtiofsd = crate::host::tool("virtiofsd", None).map_err(refused)?;
+    let system = crate::install::is_system();
+    let mut shares = Vec::with_capacity(directories.len());
+    let mut attach = Vec::with_capacity(directories.len());
+    for (index, directory) in directories.iter().enumerate() {
+        let share = Share::start(
+            directory.owner,
+            &directory.source,
+            directory.read_only,
+            directory.guest_uid,
+            directory.guest_gid,
+            &virtiofsd,
+            system,
+        )
+        .map_err(refused)?;
+        attach.push(nestlet_vmm::FilesystemAttach {
+            socket: share.socket().to_owned(),
+            tag: tag(index),
+        });
+        shares.push(share);
+    }
+    Ok((shares, attach))
+}
+
+/// `guest` once its volumes and directories are mounted; one that cannot be is stopped, and kept
+/// only when that cannot be confirmed.
+fn mounted(
+    mut guest: Guest,
+    volumes: &[VolumeMount],
+    directories: &[DirectoryMount],
+    remount: bool,
+) -> Result<Box<dyn Instance>, BootFailure> {
+    let mounting = (|| {
+        if !volumes.is_empty() {
+            guest_succeeds(&guest, &["/bin/sh", "-c", &mount_script(volumes)])
+                .map_err(|status| format!("mount volumes: {}", status.message()))?;
+        }
+        guest
+            .mount_directories(directories, remount)
+            .map_err(|error| format!("mount directories: {error}"))
+    })();
+    let Err(message) = mounting else {
+        return Ok(Box::new(guest));
+    };
+    Err(match guest.stop() {
+        Ok(()) => BootFailure {
+            message,
+            retained: None,
+            network_unavailable: false,
+        },
+        Err(cleanup) => BootFailure {
+            message: format!("{message}; cleanup failed: {cleanup}"),
+            retained: Some(Box::new(guest)),
+            network_unavailable: false,
+        },
+    })
+}
+
 impl QemuRuntime {
+    /// A restore resumes a guest that has its directories mounted already.
     fn launch(
         &self,
         disk: &Path,
         Origin { pin, restore }: Origin,
         resources: MachineResources,
         network: Option<NetworkConfig>,
-        volumes: &[VolumeMount],
+        mounts: Mounts<'_>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
-        let guest = |workspace| {
-            Box::new(Guest(workspace, self.session.clone(), false)) as Box<dyn Instance>
-        };
-        let failure = |message: String, retained: Option<Workspace>| BootFailure {
-            message,
-            retained: retained.map(guest),
-            network_unavailable: false,
-        };
-        let mut workspace = Workspace::start_system(SystemWorkspaceConfig {
+        let remount = restore.is_some();
+        let (shares, filesystems) = serve(mounts.directories)?;
+        let guest = |workspace, shares| Guest(workspace, self.session.clone(), false, shares);
+        let started = Workspace::start_system(SystemWorkspaceConfig {
             backend: faults::backend(self.backend.clone()),
             resources,
             system_disk: disk.to_owned(),
@@ -359,39 +579,48 @@ impl QemuRuntime {
             pin,
             restore,
             network,
-            volumes: volumes.iter().map(|volume| volume.image.clone()).collect(),
+            volumes: mounts
+                .volumes
+                .iter()
+                .map(|volume| volume.image.clone())
+                .collect(),
+            filesystems,
             startup_timeout: timeout,
             shutdown_timeout: faults::shutdown_timeout(SHUTDOWN_TIMEOUT),
-        })
-        .map_err(|error| BootFailure {
-            network_unavailable: error.network_unavailable,
-            ..failure(error.to_string(), error.pending.map(|pending| *pending))
-        })?;
+        });
+        let mut workspace = match started {
+            Ok(workspace) => workspace,
+            Err(error) => {
+                return Err(BootFailure {
+                    network_unavailable: error.network_unavailable,
+                    message: error.to_string(),
+                    retained: error
+                        .pending
+                        .map(|pending| Box::new(guest(*pending, shares)) as Box<dyn Instance>),
+                });
+            }
+        };
         if let Err(error) = workspace.enable_control(timeout) {
+            let message = format!("guest control: {error}");
             return Err(match workspace.stop() {
-                Ok(()) => failure(format!("guest control: {error}"), None),
-                Err(cleanup) => failure(
-                    format!("guest control: {error}; cleanup failed: {cleanup}"),
-                    Some(workspace),
-                ),
-            });
-        }
-        let mut instance = guest(workspace);
-        if !volumes.is_empty()
-            && let Err(status) =
-                guest_succeeds(&*instance, &["/bin/sh", "-c", &mount_script(volumes)])
-        {
-            let message = format!("mount volumes: {}", status.message());
-            return Err(match instance.stop() {
-                Ok(()) => failure(message, None),
+                Ok(()) => BootFailure {
+                    message,
+                    retained: None,
+                    network_unavailable: false,
+                },
                 Err(cleanup) => BootFailure {
                     message: format!("{message}; cleanup failed: {cleanup}"),
-                    retained: Some(instance),
+                    retained: Some(Box::new(guest(workspace, shares))),
                     network_unavailable: false,
                 },
             });
         }
-        Ok(instance)
+        mounted(
+            guest(workspace, shares),
+            mounts.volumes,
+            mounts.directories,
+            remount,
+        )
     }
 }
 
@@ -425,8 +654,30 @@ impl Runtime for QemuRuntime {
             shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
             ..config
         };
-        Workspace::adopt_stopped(config, &instance.path())
-            .map(|w| Box::new(Guest(w, self.session.clone(), true)) as Box<dyn Instance>)
+        Workspace::adopt_stopped(config, &instance.path()).map(|w| {
+            Box::new(Guest(w, self.session.clone(), true, Vec::new())) as Box<dyn Instance>
+        })
+    }
+
+    fn copy_directory(&self, owner: u32, source: &Path, destination: &Path) -> io::Result<()> {
+        copy_as_owner(owner, source, destination, crate::install::is_system())
+    }
+
+    fn directories(&self) -> io::Result<()> {
+        if !cfg!(target_os = "linux") {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "directory mounts need a Linux QEMU host",
+            ));
+        }
+        crate::host::tool("virtiofsd", None)
+            .map(|_| ())
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::Unsupported,
+                    format!("directory mounts need virtiofsd: {error}"),
+                )
+            })
     }
 
     fn boot_image(
@@ -434,6 +685,7 @@ impl Runtime for QemuRuntime {
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         kept: Option<&Path>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
@@ -447,9 +699,11 @@ impl Runtime for QemuRuntime {
             .host
             .prepare(layout)
             .map_err(|error| gone(format!("prepare image: {error}")))?;
+        let (shares, filesystems) = serve(directories)?;
         let mut config = crate::WorkspaceConfig {
             resources,
             network,
+            filesystems,
             startup_timeout: timeout,
             ..self.host.workspace_config()
         };
@@ -473,24 +727,30 @@ impl Runtime for QemuRuntime {
             shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
             ..config
         };
-        let retain = |error: crate::StartError| BootFailure {
-            network_unavailable: error.network_unavailable,
-            message: error.to_string(),
-            retained: error
-                .pending
-                .map(|w| Box::new(Guest(*w, self.session.clone(), true)) as Box<dyn Instance>),
-        };
-        crate::host::start_workspace(config, &disk)
-            .map(|w| Box::new(Guest(w, self.session.clone(), true)) as Box<dyn Instance>)
-            .map_err(retain)
+        match crate::host::start_workspace(config, &disk) {
+            Ok(workspace) => mounted(
+                Guest(workspace, self.session.clone(), true, shares),
+                &[],
+                directories,
+                false,
+            ),
+            Err(error) => Err(BootFailure {
+                network_unavailable: error.network_unavailable,
+                message: error.to_string(),
+                retained: error.pending.map(|w| {
+                    Box::new(Guest(*w, self.session.clone(), true, shares)) as Box<dyn Instance>
+                }),
+            }),
+        }
     }
 
-    fn boot(
+    fn boot_system(
         &self,
         disk: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.launch(
@@ -498,7 +758,10 @@ impl Runtime for QemuRuntime {
             Origin::default(),
             resources,
             network,
-            volumes,
+            Mounts {
+                volumes,
+                directories,
+            },
             timeout,
         )
     }
@@ -539,6 +802,7 @@ impl Runtime for QemuRuntime {
         view: Arc<FrozenDisk>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
@@ -546,7 +810,11 @@ impl Runtime for QemuRuntime {
             pin: Some(view),
             restore: None,
         };
-        self.launch(&path, origin, resources, network, &[], timeout)
+        let mounts = Mounts {
+            directories,
+            ..Mounts::default()
+        };
+        self.launch(&path, origin, resources, network, mounts, timeout)
     }
 
     fn memory_checkpoint(&self) -> bool {
@@ -562,6 +830,7 @@ impl Runtime for QemuRuntime {
         view: Arc<FrozenDisk>,
         image: MemoryImage,
         resources: MachineResources,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let path = view.path().to_owned();
@@ -569,17 +838,78 @@ impl Runtime for QemuRuntime {
             pin: Some(view),
             restore: Some(image),
         };
-        self.launch(&path, origin, resources, None, &[], timeout)
+        let mounts = Mounts {
+            directories,
+            ..Mounts::default()
+        };
+        self.launch(&path, origin, resources, None, mounts, timeout)
     }
 }
 
-/// A booted workspace and the store root its frozen views live in.
-/// A booted workspace, the store root its frozen views live in, and whether it runs an image.
-struct Guest(Workspace, PathBuf, bool);
+/// A booted workspace, the store root its frozen views live in, whether it runs an image, and
+/// the daemons that serve its directories. The daemons are the last thing dropped, after the
+/// VM, and are released as soon as the VM has exited.
+struct Guest(Workspace, PathBuf, bool, Vec<Share>);
 
-impl Instance for Guest {
-    fn exec(
+impl Guest {
+    /// Mount `directories` by tag. They must all be served; a guest that was restored mounts
+    /// them again over the daemons of this run.
+    fn mount_directories(
+        &mut self,
+        directories: &[DirectoryMount],
+        remount: bool,
+    ) -> Result<(), String> {
+        if directories.is_empty() {
+            return Ok(());
+        }
+        for (share, directory) in self.3.iter_mut().zip(directories) {
+            if !share.is_alive().map_err(|error| error.to_string())? {
+                return Err(format!(
+                    "the daemon serving {} is not running",
+                    directory.guest_path
+                ));
+            }
+        }
+        // An image's file root belongs to the agent, which mounts beneath it itself: a guest
+        // path is resolved confined to that root, and nothing of the image is run.
+        if self.2 {
+            let session = self
+                .0
+                .foreground_session()
+                .map_err(|error| error.to_string())?;
+            for (index, directory) in directories.iter().enumerate() {
+                session
+                    .mount_filesystem(
+                        true,
+                        &directory.guest_path,
+                        &tag(index),
+                        directory.read_only,
+                        remount,
+                    )
+                    .map_err(|error| format!("{}: {error}", directory.guest_path))?;
+            }
+            return Ok(());
+        }
+        for command in directory_commands(directories, remount) {
+            let run = self
+                .run(false, command.clone(), DEFAULT_EXEC, DEFAULT_OUTPUT, &NEVER)
+                .map_err(|error| format!("`{}`: {error}", command.join(" ")))?;
+            if !matches!(run.status, ExitStatus::Code(0)) {
+                return Err(format!(
+                    "`{}` failed: {:?}: {}",
+                    command.join(" "),
+                    run.status,
+                    String::from_utf8_lossy(&run.stderr.bytes).trim()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs `argv` in the image's file root when `workspace`, else as guest root.
+    fn run(
         &self,
+        workspace: bool,
         argv: Vec<String>,
         timeout: Duration,
         max_output: usize,
@@ -599,7 +929,7 @@ impl Instance for Guest {
             stdout: sink(&stdout),
             stderr: sink(&stderr),
         };
-        let mut process = if self.2 {
+        let mut process = if workspace {
             // The image's own environment, directory and user apply.
             self.0.spawn_workspace(
                 WorkspaceProcessRequest {
@@ -670,6 +1000,18 @@ impl Instance for Guest {
             stderr: take(stderr),
         })
     }
+}
+
+impl Instance for Guest {
+    fn exec(
+        &self,
+        argv: Vec<String>,
+        timeout: Duration,
+        max_output: usize,
+        cancel: &AtomicBool,
+    ) -> io::Result<Execution> {
+        self.run(self.2, argv, timeout, max_output, cancel)
+    }
 
     fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
         let session = self.0.foreground_session()?;
@@ -711,7 +1053,9 @@ impl Instance for Guest {
     }
 
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
-        self.0.shutdown_graceful(timeout)
+        self.0.shutdown_graceful(timeout)?;
+        self.3.clear();
+        Ok(())
     }
 
     fn seal(
@@ -749,15 +1093,25 @@ impl Instance for Guest {
     }
 
     fn stop(&mut self) -> io::Result<()> {
-        self.0.stop()
+        self.0.stop()?;
+        self.3.clear();
+        Ok(())
     }
 
     fn running(&mut self) -> bool {
-        self.0.is_running().unwrap_or(true)
+        let running = self.0.is_running().unwrap_or(true);
+        if !running {
+            self.3.clear();
+        }
+        running
     }
 
     fn exited(&mut self) -> bool {
-        matches!(self.0.is_running(), Ok(false))
+        let exited = matches!(self.0.is_running(), Ok(false));
+        if exited {
+            self.3.clear();
+        }
+        exited
     }
 
     fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
@@ -781,8 +1135,9 @@ struct Info {
 #[derive(Default)]
 struct Resources {
     instance: Option<Box<dyn Instance>>,
-    /// Owned until the machine has stopped; after the instance, which must be gone first.
-    volumes: Vec<VolumeLease>,
+    /// The host directories behind its mounts, in order. Held until the machine has stopped;
+    /// after the instance, whose VM and daemons must be gone first.
+    mounts: Vec<MountSource>,
     /// The static address held on a bridge, released with the volumes.
     address: Option<Reservation>,
     _lease: Option<DiskLease>,
@@ -1093,7 +1448,7 @@ impl Slot {
     fn release_stopped(&self, owned: &mut Resources) {
         self.mark_clean(true);
         self.net.lock().unwrap().detach();
-        owned.volumes.clear();
+        owned.mounts.clear();
         owned.address = None;
         self.mounts.lock().unwrap().clear();
     }
@@ -1122,20 +1477,6 @@ impl Slot {
         ))
     }
 
-    /// Checkpoints and clones copy the disk and memory but not volumes, and sharing or
-    /// copying one implicitly would be wrong, so a machine that has one is refused.
-    fn require_no_volumes(&self, action: &str) -> Result<(), Status> {
-        if self.mounts.lock().unwrap().is_empty() {
-            return Ok(());
-        }
-        Err(reason::status(
-            Code::FailedPrecondition,
-            ErrorReason::UnsupportedWithVolumes,
-            format!("unsupported with volumes: a machine with a mounted volume cannot be {action}"),
-            &[("action", action)],
-        ))
-    }
-
     fn require(&self, wanted: MachineState) -> Result<(), Status> {
         let state = self.state();
         (state == wanted).then_some(()).ok_or_else(|| {
@@ -1160,6 +1501,12 @@ struct Saved {
     directory: PathBuf,
     image: MemoryImage,
     view: Arc<FrozenDisk>,
+    /// The mounts of the source, as its machine reported them, and what they referred to: the
+    /// live directories when `copied` is false, else this snapshot's own copies, which are only
+    /// ever copied again.
+    mounts: Vec<wire::Mount>,
+    copied: bool,
+    sources: Vec<MountSource>,
     _lease: DiskLease,
 }
 
@@ -1272,7 +1619,7 @@ struct Registry {
 struct Inner {
     runtime: Box<dyn Runtime>,
     store: SystemDiskStore,
-    volumes: VolumeStore,
+    volumes: Arc<VolumeStore>,
     images: ImageCatalog,
     /// This host's large transient files (snapshots, run files, build work), in a directory of
     /// its own on the store's file system. Never shared with another host.
@@ -1662,7 +2009,7 @@ impl Service {
             inner: Some(Arc::new(Inner {
                 runtime,
                 store,
-                volumes,
+                volumes: Arc::new(volumes),
                 images,
                 scratch,
                 scratch_owner: owner,
@@ -1972,7 +2319,7 @@ impl Inner {
 fn volume(manifest: &crate::VolumeManifest, mounted: bool) -> wire::Volume {
     wire::Volume {
         name: manifest.name.clone(),
-        size_bytes: manifest.bytes,
+        path: manifest.path.clone(),
         mounted,
         id: manifest.id.clone(),
     }
@@ -2414,12 +2761,12 @@ impl Inner {
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
         let imaged = request.image.is_some();
-        if imaged && (request.network.is_some() || !request.mounts.is_empty()) {
+        if imaged && request.network.is_some() {
             return Err(reason::status(
                 Code::FailedPrecondition,
                 ErrorReason::UnsupportedForImageMachines,
-                "unsupported for image machines: bridge network and volumes",
-                &[("action", "started with a bridge network or volumes")],
+                "unsupported for image machines: bridge network",
+                &[("action", "started with a bridge network")],
             ));
         }
         let forward = self.forward_request(&request)?;
@@ -2452,6 +2799,10 @@ impl Inner {
         }
         check_mount_paths(request.mounts.iter().map(|mount| mount.path.as_str()))
             .map_err(status_of)?;
+        let mounts = normalize_mounts(&request.mounts)?;
+        if !mounts.is_empty() {
+            self.runtime.directories().map_err(status_of)?;
+        }
         let mut names: Vec<&str> = request.mounts.iter().map(|m| m.volume.as_str()).collect();
         names.sort_unstable();
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -2536,27 +2887,20 @@ impl Inner {
             }
         };
         // All or nothing: a lease that fails drops the ones already taken.
-        let mut volumes = Vec::with_capacity(request.mounts.len());
-        for mount in &request.mounts {
+        let mut sources = Vec::with_capacity(mounts.len());
+        for mount in &mounts {
             match self
                 .volumes
                 .lease(caller.0, &mount.volume, &mount.volume_id)
             {
-                Ok(volume) => volumes.push(volume),
+                Ok(volume) => sources.push(MountSource::Volume(Arc::new(volume))),
                 Err(error) => {
                     discard();
                     return Err(status_of(error));
                 }
             }
         }
-        let attach: Vec<VolumeMount> = volumes
-            .iter()
-            .zip(&request.mounts)
-            .map(|(lease, mount)| VolumeMount {
-                image: lease.path().to_owned(),
-                guest_path: mount.path.clone(),
-            })
-            .collect();
+        let directories = directories_of(caller.0, &mounts, &sources);
         // The port is only chosen here: the listener closes before the VM binds it, so another
         // process can take it meanwhile. The VM then fails to start and no endpoint is
         // reported; the reservation is not atomic.
@@ -2616,13 +2960,18 @@ impl Inner {
                 pin.layout(),
                 resources,
                 planned.config,
+                &directories,
                 record.as_ref().map(KeptMachine::dir),
                 timeout,
             ),
-            (None, Some(lease)) => {
-                self.runtime
-                    .boot(lease.path(), resources, planned.config, &attach, timeout)
-            }
+            (None, Some(lease)) => self.runtime.boot_system(
+                lease.path(),
+                resources,
+                planned.config,
+                &[],
+                &directories,
+                timeout,
+            ),
             (None, None) => unreachable!("a start has an image or a disk"),
         }
         .map_err(|failure| Failed {
@@ -2639,14 +2988,14 @@ impl Inner {
                 }
                 *owned = Resources {
                     instance: Some(instance),
-                    volumes,
+                    mounts: sources,
                     address,
                     _lease: lease,
                     // A kept machine has its own copy of the image disk.
                     _image: pin.filter(|_| record.is_none()),
                 };
                 *slot.kept.lock().unwrap() = record;
-                *slot.mounts.lock().unwrap() = request.mounts.clone();
+                *slot.mounts.lock().unwrap() = mounts;
                 *slot.forward.lock().unwrap() = endpoint;
                 slot.set(MachineState::Running, String::new());
                 slot.lease.begin(Instant::now());
@@ -2667,7 +3016,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
-                    volumes,
+                    mounts: sources,
                     address,
                     _lease: lease,
                     _image: pin,
@@ -2763,17 +3112,29 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
+        // What the child mounts is held from here on, whatever becomes of the boot.
+        let mut mounted = Mounted::default();
         let forked = self
-            .fork_child(&source, shape, planned.config, timeout)
+            .fork_child(
+                caller,
+                &source,
+                shape,
+                planned.config,
+                request.volume_mode,
+                &mut mounted,
+                timeout,
+            )
             .and_then(|instance| settled(&slot, instance, DEFAULT_NETWORK));
         match forked {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     address,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
+                *slot.mounts.lock().unwrap() = mounted.mounts;
                 slot.set(MachineState::Running, String::new());
                 Slot::watch(&slot);
                 Ok(slot.machine())
@@ -2791,6 +3152,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     address,
                     _lease: Some(lease),
                     ..Resources::default()
@@ -2807,11 +3169,67 @@ impl Inner {
 
     /// Freeze the source's disk, then boot a child from it twice: first without a network to
     /// give it a new identity, then for real. The source is locked only while it is frozen.
+    /// What a checkpoint of a machine with `mounts` (backed by `sources`) refers to, as asked
+    /// by `mode`: the same live directories, or independent copies of their contents now.
+    /// A machine without mounts needs no mode.
+    fn derive_mounts(
+        &self,
+        owner: u32,
+        mounts: &[wire::Mount],
+        sources: &[MountSource],
+        mode: i32,
+    ) -> Result<Mounted, Status> {
+        if mounts.is_empty() {
+            return Ok(Mounted::default());
+        }
+        let sources = match wire::VolumeCheckpointMode::try_from(mode) {
+            Ok(wire::VolumeCheckpointMode::Shared) => sources.to_vec(),
+            Ok(wire::VolumeCheckpointMode::Copy) => self.copy_sources(owner, sources)?,
+            _ => {
+                return Err(reason::invalid_argument(
+                    "volume_mode is required: the machine has directory mounts, which a checkpoint shares live or copies",
+                ));
+            }
+        };
+        Ok(Mounted {
+            mounts: mounts.to_vec(),
+            sources,
+        })
+    }
+
+    /// Independent copies of `sources`, made as `owner`: a physical traversal that is neither
+    /// atomic nor synchronized with the guest. A failure leaves no copy behind.
+    fn copy_sources(
+        &self,
+        owner: u32,
+        sources: &[MountSource],
+    ) -> Result<Vec<MountSource>, Status> {
+        let mut copies = Vec::with_capacity(sources.len());
+        for source in sources {
+            let path = self.volumes.allocate_copy(owner).map_err(status_of)?;
+            // Dropping it on a failed copy removes it.
+            let copy = CopyDir {
+                store: self.volumes.clone(),
+                owner,
+                path,
+            };
+            self.runtime
+                .copy_directory(owner, source.path(), &copy.path)
+                .map_err(status_of)?;
+            copies.push(MountSource::Copy(Arc::new(copy)));
+        }
+        Ok(copies)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn fork_child(
         &self,
+        caller: Caller,
         source: &Slot,
         shape: MachineResources,
         network: Option<NetworkConfig>,
+        volume_mode: i32,
+        mounted: &mut Mounted,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, Failed> {
         let view = {
@@ -2823,7 +3241,6 @@ impl Inner {
                 )
                 .into());
             }
-            source.require_no_volumes("forked")?;
             if !self.runtime.live_disk_capture() {
                 return Err(reason::failed_precondition(
                     "live disk capture is unavailable on this host",
@@ -2835,6 +3252,13 @@ impl Inner {
                 .as_mut()
                 .expect("a running machine has its instance");
             guest_succeeds(&**instance, &["sync"])?;
+            // Before anything is frozen: a missing mode or a failed copy ends the fork here.
+            let source_mounts = source.mounts.lock().unwrap().clone();
+            *mounted = self.derive_mounts(caller.0, &source_mounts, &owned.mounts, volume_mode)?;
+            let instance = owned
+                .instance
+                .as_mut()
+                .expect("a running machine has its instance");
             let view = instance.capture(timeout).map_err(status_of)?;
             source.frozen.store(true, Ordering::SeqCst);
             view
@@ -2843,9 +3267,10 @@ impl Inner {
             status: boot_status(failure.message, failure.network_unavailable),
             retained: failure.retained,
         };
+        let directories = directories_of(caller.0, &mounted.mounts, &mounted.sources);
         let mut first = self
             .runtime
-            .boot_view(view, shape, None, timeout)
+            .boot_view(view, shape, None, &directories, timeout)
             .map_err(boot)?;
         let reset = guest_succeeds(&*first, &["/bin/sh", "-c", RESET_IDENTITY])
             .and_then(|()| first.shutdown(STOP_TIMEOUT).map_err(status_of))
@@ -2862,7 +3287,7 @@ impl Inner {
         }
         drop(first);
         self.runtime
-            .boot_view(reset, shape, network, timeout)
+            .boot_view(reset, shape, network, &directories, timeout)
             .map_err(boot)
     }
 
@@ -3022,7 +3447,6 @@ impl Inner {
                 "a machine with NAT networking cannot be snapshotted",
             ));
         }
-        source.require_no_volumes("snapshotted")?;
         let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
         // `+` is not a name character: no two users' snapshots share a directory.
         let directory = self
@@ -3034,6 +3458,18 @@ impl Inner {
             .as_mut()
             .expect("a running machine has its instance");
         guest_succeeds(&**instance, &["sync"])?;
+        // Before anything is saved: a missing mode or a failed copy publishes no snapshot.
+        let source_mounts = source.mounts.lock().unwrap().clone();
+        let kept = self.derive_mounts(
+            source.uid,
+            &source_mounts,
+            &owned.mounts,
+            request.volume_mode,
+        )?;
+        let instance = owned
+            .instance
+            .as_mut()
+            .expect("a running machine has its instance");
         // The capture moves the machine onto a new layer even when the save fails after it,
         // and a seal would publish that layer without its backing view.
         source.frozen.store(true, Ordering::SeqCst);
@@ -3061,6 +3497,9 @@ impl Inner {
                 vars: checkpoint.vars,
             },
             view: checkpoint.view,
+            copied: request.volume_mode == wire::VolumeCheckpointMode::Copy as i32,
+            mounts: kept.mounts,
+            sources: kept.sources,
             _lease: lease,
         })
     }
@@ -3151,19 +3590,37 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
+        // Each restore of a snapshot that copied its directories takes copies of its own.
+        let mode = if saved.copied {
+            wire::VolumeCheckpointMode::Copy
+        } else {
+            wire::VolumeCheckpointMode::Shared
+        };
+        let mounted = match self.derive_mounts(caller.0, &saved.mounts, &saved.sources, mode as i32)
+        {
+            Ok(mounted) => mounted,
+            Err(status) => {
+                discard();
+                return Err(status);
+            }
+        };
+        let directories = directories_of(caller.0, &mounted.mounts, &mounted.sources);
         let _faults = slot.faults.scope();
         match self.runtime.restore(
             saved.view.clone(),
             saved.image.clone(),
             saved.shape,
+            &directories,
             timeout,
         ) {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
+                *slot.mounts.lock().unwrap() = mounted.mounts;
                 slot.set(MachineState::Running, String::new());
                 let instance = owned.instance.as_deref().expect("just stored");
                 slot.clock_refreshed
@@ -3185,6 +3642,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
@@ -3804,7 +4262,6 @@ impl MachinesService for Service {
             live_disk_capture: inner.runtime.live_disk_capture(),
             memory_checkpoint: inner.checkpoints_available().is_ok(),
             volumes: true,
-            max_volume_bytes: inner.volumes.limits().max_volume_bytes,
             images: true,
             host_id: inner.images.host_id().to_owned(),
             max_archive_bytes: inner.images.limits().max_archive_bytes,
@@ -4050,7 +4507,7 @@ impl MachinesService for Service {
         blocking(move || {
             let manifest = inner
                 .volumes
-                .create(caller.0, &request.name, request.size_bytes)
+                .create(caller.0, &request.name, request.path.as_deref())
                 .map_err(status_of)?;
             Ok(volume(&manifest, false))
         })

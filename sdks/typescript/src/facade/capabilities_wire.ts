@@ -11,7 +11,6 @@ export function toHostCapabilities(value: WireNegotiateCapabilitiesResponse): Ho
     liveDiskCapture: value.liveDiskCapture,
     memoryCheckpoint: value.memoryCheckpoint,
     volumes: value.volumes,
-    maxVolumeBytes: value.maxVolumeBytes,
     images: value.images,
     hostId: value.hostId,
     maxArchiveBytes: value.maxArchiveBytes,

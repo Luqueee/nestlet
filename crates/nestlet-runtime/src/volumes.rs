@@ -1,59 +1,25 @@
-//! Durable data volumes: named raw ext4 images that outlive machines and belong to at most
-//! one running machine at a time.
-//!
-//! The registry is the `volumes` table of the store's database ([`crate::state`]); the data is
-//! `<store>/volumes/<name>.img`. A volume exists when its row is `ready`; it belongs to the user who created it, and the image is `<stem>.img` where the `stem` column is the name for volumes older than system hosts and `<uid>+<name>` after. Creation and removal
-//! are two-phase, with the middle state in the row (`creating` carries the creator's pid and
-//! start time, `removing` is finished by whoever opens the store next), so a host killed
-//! half-way leaves something the next host can resolve. An image without a row may be user
-//! data: it is logged and never deleted. Ownership is an exclusive `flock` on the image held by
-//! a [`VolumeLease`]; the kernel drops it when the host process ends, so a crashed owner never
-//! leaves a volume locked.
-use crate::host_grpc::reason::{self, ErrorReason};
-use std::collections::HashSet;
-use std::fs::{self, File};
+//! Durable directory registrations. The host owns the registry and lock files, never the
+//! contents of a registered directory. A shared lock pins a registration while it is in use.
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, params};
+use rustix::fs::FlockOperation;
 
 use crate::flock::{Locked, try_lock};
+use crate::host_grpc::reason::{self, ErrorReason};
 use crate::state::{Database, process_start, sql};
 use crate::system_disks::{is_current, valid_name};
-
-/// Smallest volume `mkfs.ext4` formats with a journal.
-pub const MIN_VOLUME_BYTES: u64 = 16 << 20;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct VolumeLimits {
-    /// Largest single volume.
-    pub max_volume_bytes: u64,
-    /// Sum of the sizes of all volumes on the host.
-    pub total_bytes: u64,
-    /// Sum of the sizes of one user's volumes; none by default.
-    pub per_owner_bytes: Option<u64>,
-}
-
-impl Default for VolumeLimits {
-    fn default() -> Self {
-        Self {
-            max_volume_bytes: 64 << 30,
-            total_bytes: 256 << 30,
-            per_owner_bytes: None,
-        }
-    }
-}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VolumeManifest {
     pub name: String,
-    pub bytes: u64,
-    /// Issued at creation and never reused, so a volume created again under the same name is
-    /// told apart from the one a handle was issued for.
     pub id: String,
+    pub path: String,
 }
 
 fn stale(name: &str) -> io::Error {
@@ -61,33 +27,6 @@ fn stale(name: &str) -> io::Error {
         io::ErrorKind::NotFound,
         format!("the handle of volume {name} is stale: it was removed and created again"),
     )
-}
-
-fn random_id() -> io::Result<String> {
-    let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-/// Exclusive ownership of one volume's image. Dropping it releases the volume.
-#[derive(Debug)]
-pub struct VolumeLease {
-    path: PathBuf,
-    _lock: Locked,
-}
-
-impl VolumeLease {
-    /// The image to attach as a raw writable disk.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-#[derive(Debug)]
-pub struct VolumeStore {
-    root: PathBuf,
-    limits: VolumeLimits,
-    db: Database,
 }
 
 fn busy(name: &str) -> io::Error {
@@ -103,418 +42,425 @@ fn not_found(name: &str) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, format!("no volume named {name}"))
 }
 
-/// Whether the process that began a creation is still the one running.
-fn creator_alive(pid: Option<i64>, start: Option<i64>) -> bool {
-    match (pid, start) {
-        (Some(pid), Some(start)) => {
-            u32::try_from(pid).is_ok_and(|pid| process_start(pid) == u64::try_from(start).ok())
-        }
-        _ => false,
+fn creator_alive(pid: u32, started: i64) -> bool {
+    if let Some(current) = process_start(pid) {
+        return u64::try_from(started) == Ok(current);
     }
+    let Ok(pid) = i32::try_from(pid) else {
+        return true;
+    };
+    if pid == 0 {
+        return true;
+    }
+    // An unreadable /proc entry is not proof of death: retain the copy unless ESRCH confirms it.
+    (unsafe { libc::kill(pid, 0) }) == 0
+        || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
-/// The volume `owner` calls `name` when its row is `ready`, and the file stem of its image.
+fn random_id() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 fn ready_row(
     conn: &rusqlite::Connection,
     owner: u32,
     name: &str,
-) -> io::Result<Option<(VolumeManifest, String)>> {
+) -> io::Result<Option<VolumeManifest>> {
     conn.query_row(
-        "SELECT bytes, id, stem FROM volumes
-         WHERE owner_uid = ?1 AND name = ?2 AND state = 'ready'",
+        "SELECT id, path FROM volumes WHERE owner_uid = ?1 AND name = ?2 AND state = 'ready'",
         params![owner, name],
         |row| {
-            Ok((
-                VolumeManifest {
-                    name: name.to_owned(),
-                    bytes: row.get::<_, i64>(0)? as u64,
-                    id: row.get(1)?,
-                },
-                row.get(2)?,
-            ))
+            Ok(VolumeManifest {
+                name: name.to_owned(),
+                id: row.get(0)?,
+                path: row.get(1)?,
+            })
         },
     )
     .optional()
     .map_err(sql)
 }
 
-/// The file stem of a new volume's image: the owner tells two users' volumes of one name apart,
-/// and `+` is not a name character, so no two volumes share a stem.
-fn new_stem(owner: u32, name: &str) -> String {
-    format!("{owner}+{name}")
+/// One live use of a registration. Different machines may hold it simultaneously.
+#[derive(Debug)]
+pub struct VolumeLease {
+    path: PathBuf,
+    _lock: Locked,
 }
 
-fn remove_if_present(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+impl VolumeLease {
+    pub fn path(&self) -> &Path {
+        &self.path
     }
+}
+
+#[derive(Debug)]
+pub struct VolumeStore {
+    locks: PathBuf,
+    data: PathBuf,
+    db: Database,
+    boot_id: String,
+    process_start: u64,
 }
 
 impl VolumeStore {
-    /// Open or create the volume directory and the registry under a system disk store root,
-    /// finishing what a creation or removal that did not finish left behind.
-    pub fn open(store_root: &Path, limits: VolumeLimits) -> io::Result<Self> {
-        let root = store_root.join("volumes");
+    pub fn open(store_root: &Path) -> io::Result<Self> {
+        let db = Database::open(store_root)?;
+        let locks = store_root.join("volume-locks");
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
-            .create(&root)?;
-        let store = Self {
-            root: fs::canonicalize(root)?,
-            limits,
-            db: Database::open(store_root)?,
+            .create(&locks)?;
+        let data = if crate::install::is_system() {
+            PathBuf::from("/var/lib/nestlet-shared-volumes")
+        } else {
+            store_root.join("volume-data")
         };
-        store.reconcile_rows()?;
-        store.sweep_files()?;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o711)
+            .create(&data)?;
+        if crate::install::is_system() {
+            protect_parent(&data)?;
+        }
+        let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+            .trim()
+            .to_owned();
+        if boot_id.is_empty() {
+            return Err(io::Error::other(
+                "cannot determine the current boot identity",
+            ));
+        }
+        let process_start = process_start(std::process::id())
+            .ok_or_else(|| io::Error::other("cannot determine host process identity"))?;
+        let store = Self {
+            locks,
+            data,
+            db,
+            boot_id,
+            process_start,
+        };
+        store.recover_copies()?;
         Ok(store)
     }
 
-    pub fn limits(&self) -> VolumeLimits {
-        self.limits
+    fn lock_path(&self, id: &str) -> PathBuf {
+        self.locks.join(id)
     }
 
-    /// `stem` is the `stem` column of the volume's row.
-    fn image(&self, stem: &str) -> PathBuf {
-        self.root.join(format!("{stem}.img"))
-    }
-
-    fn temporary(&self, stem: &str) -> PathBuf {
-        self.root.join(format!(".create-{stem}.img"))
-    }
-
-    /// Finish the creations whose creator died and the removals that were interrupted. Each
-    /// row is re-read inside the transaction that resolves it, so a creation that is alive,
-    /// or a name already created again, is never disturbed.
-    fn reconcile_rows(&self) -> io::Result<()> {
-        let pending: Vec<String> = self.db.read(|conn| {
-            let mut statement = conn
-                .prepare("SELECT stem FROM volumes WHERE state != 'ready'")
-                .map_err(sql)?;
-            statement
-                .query_map([], |row| row.get(0))
-                .map_err(sql)?
-                .collect::<Result<_, _>>()
-                .map_err(sql)
-        })?;
-        for stem in pending {
-            self.db.write(|tx| {
-                let row: Option<(String, Option<i64>, Option<i64>)> = tx
-                    .query_row(
-                        "SELECT state, creator_pid, creator_start FROM volumes WHERE stem = ?1",
-                        [&stem],
-                        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-                    )
-                    .optional()
-                    .map_err(sql)?;
-                let finished = match row {
-                    Some((state, pid, start)) if state == "creating" => {
-                        if creator_alive(pid, start) {
-                            return Ok(());
-                        }
-                        remove_if_present(&self.temporary(&stem))?;
-                        remove_if_present(&self.image(&stem))?;
-                        true
-                    }
-                    Some((state, _, _)) if state == "removing" => {
-                        match File::open(self.image(&stem)) {
-                            Ok(file) => {
-                                // A machine that still holds the image keeps the row for later.
-                                let Some(_lock) = try_lock(file)? else {
-                                    return Ok(());
-                                };
-                                remove_if_present(&self.image(&stem))?;
-                                true
-                            }
-                            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    // Ready by now, or gone: nothing to finish.
-                    _ => false,
-                };
-                if finished {
-                    tx.execute("DELETE FROM volumes WHERE stem = ?1", [&stem])
-                        .map_err(sql)?;
+    fn owner_dir(&self, owner: u32) -> io::Result<PathBuf> {
+        let parent = self.data.join(owner.to_string());
+        fs::DirBuilder::new()
+            .mode(0o711)
+            .create(&parent)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    Ok(())
+                } else {
+                    Err(error)
                 }
-                Ok(())
             })?;
+        if crate::install::is_system() {
+            protect_parent(&parent)?;
         }
-        Ok(())
+        Ok(parent)
     }
 
-    /// Delete the temporary files of creations that no longer exist, and log the images the
-    /// registry does not know without touching them.
-    fn sweep_files(&self) -> io::Result<()> {
-        // Listing before reading the rows: a file seen here had its row committed first.
-        let mut files = Vec::new();
-        for entry in fs::read_dir(&self.root)? {
-            files.push(entry?.file_name().to_string_lossy().into_owned());
+    fn copy_path(&self, owner: u32, id: &str) -> io::Result<PathBuf> {
+        if id.len() != 32 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid copy identifier",
+            ));
         }
-        let known: HashSet<String> = self.db.read(|conn| {
-            let mut statement = conn.prepare("SELECT stem FROM volumes").map_err(sql)?;
-            statement
-                .query_map([], |row| row.get(0))
-                .map_err(sql)?
-                .collect::<Result<_, _>>()
-                .map_err(sql)
-        })?;
-        for file in files {
-            if let Some(stem) = file
-                .strip_prefix(".create-")
-                .and_then(|rest| rest.strip_suffix(".img"))
-            {
-                if !known.contains(stem) {
-                    remove_if_present(&self.root.join(&file))?;
+        let parent = self.owner_dir(owner)?.join("copies");
+        fs::DirBuilder::new()
+            .mode(0o711)
+            .create(&parent)
+            .or_else(|error| {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    Ok(())
+                } else {
+                    Err(error)
                 }
-            } else if let Some(stem) = file.strip_suffix(".img").filter(|_| !file.starts_with('.'))
-                && !known.contains(stem)
-            {
-                eprintln!(
-                    "nestlet-host: {} has no entry in the volume registry; it is kept untouched",
-                    self.root.join(&file).display()
-                );
-            }
+            })?;
+        if crate::install::is_system() {
+            protect_parent(&parent)?;
         }
-        Ok(())
+        Ok(parent.join(id))
     }
 
-    /// The volume `owner` calls `name`, and the stem of its image.
-    fn find(&self, owner: u32, name: &str) -> io::Result<(VolumeManifest, String)> {
-        valid_name(name)?;
-        self.db
-            .read(|conn| ready_row(conn, owner, name))?
-            .ok_or_else(|| not_found(name))
+    /// Allocate a copy whose root its owner cannot replace in a system host.
+    pub(crate) fn allocate_copy(&self, owner: u32) -> io::Result<PathBuf> {
+        let id = random_id()?;
+        let path = self.copy_path(owner, &id)?;
+        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        if crate::install::is_system()
+            && let Err(error) = chown(&path, Some(owner), None)
+        {
+            let _ = fs::remove_dir(&path);
+            return Err(error);
+        }
+        if let Err(error) = self.db.write(|tx| {
+            tx.execute(
+                "INSERT INTO volume_copies (id, owner_uid, boot_id, creator_pid, creator_start) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, owner, self.boot_id, std::process::id(), self.process_start as i64],
+            ).map_err(sql)?;
+            Ok(())
+        }) {
+            let _ = fs::remove_dir(&path);
+            return Err(error);
+        }
+        Ok(path)
+    }
+
+    /// Remove only a registered copy owned by this host process.
+    pub(crate) fn remove_copy(&self, owner: u32, path: &Path) -> io::Result<()> {
+        let id = path
+            .file_name()
+            .and_then(|id| id.to_str())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "invalid copy path"))?;
+        if self.copy_path(owner, id)? != path {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "copy path is outside managed storage",
+            ));
+        }
+        self.db.write(|tx| {
+            let registered: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM volume_copies WHERE id = ?1 AND owner_uid = ?2 AND boot_id = ?3 AND creator_pid = ?4 AND creator_start = ?5)",
+                params![id, owner, self.boot_id, std::process::id(), self.process_start as i64],
+                |row| row.get(0),
+            ).map_err(sql)?;
+            if !registered {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "copy is not owned by this host"));
+            }
+            remove_copy_directory(path)?;
+            tx.execute("DELETE FROM volume_copies WHERE id = ?1", [id]).map_err(sql)?;
+            Ok(())
+        })
+    }
+
+    fn recover_copies(&self) -> io::Result<()> {
+        self.db.write(|tx| {
+            let entries: Vec<(String, u32, String, u32, i64)> = {
+                let mut statement = tx.prepare(
+                    "SELECT id, owner_uid, boot_id, creator_pid, creator_start FROM volume_copies"
+                ).map_err(sql)?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    })
+                    .map_err(sql)?;
+                rows.collect::<Result<_, _>>().map_err(sql)?
+            };
+            for (id, owner, boot_id, pid, started) in entries {
+                if boot_id == self.boot_id && creator_alive(pid, started) {
+                    continue;
+                }
+                remove_copy_directory(&self.copy_path(owner, &id)?)?;
+                tx.execute("DELETE FROM volume_copies WHERE id = ?1", [&id])
+                    .map_err(sql)?;
+            }
+            Ok(())
+        })
     }
 
     pub fn manifest(&self, owner: u32, name: &str) -> io::Result<VolumeManifest> {
-        self.find(owner, name).map(|(manifest, _)| manifest)
+        valid_name(name)?;
+        self.db
+            .read(|conn| ready_row(conn, owner, name)?.ok_or_else(|| not_found(name)))
     }
 
-    /// Create an empty ext4 volume of `bytes` for `owner`. Nothing is visible until it is
-    /// complete.
-    pub fn create(&self, owner: u32, name: &str, bytes: u64) -> io::Result<VolumeManifest> {
+    /// Register an existing directory or create a fresh, owner-accessible managed directory.
+    pub fn create(&self, owner: u32, name: &str, path: Option<&str>) -> io::Result<VolumeManifest> {
         valid_name(name)?;
-        if bytes < MIN_VOLUME_BYTES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("a volume is at least {MIN_VOLUME_BYTES} bytes"),
-            ));
-        }
-        if bytes > self.limits.max_volume_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::StorageFull,
-                format!(
-                    "{bytes} bytes exceeds the {} byte volume limit",
-                    self.limits.max_volume_bytes
-                ),
-            ));
-        }
-        let stored = i64::try_from(bytes)
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "volume size too large"))?;
-        // A creation that died under this name would otherwise keep it taken.
-        self.reconcile_rows()?;
-        let manifest = VolumeManifest {
-            name: name.to_owned(),
-            bytes,
-            id: random_id()?,
-        };
-        let stem = new_stem(owner, name);
-        let pid = std::process::id();
-        self.db.write(|tx| {
-            let exists = tx
-                .query_row(
-                    "SELECT 1 FROM volumes WHERE owner_uid = ?1 AND name = ?2",
-                    params![owner, name],
-                    |_| Ok(()),
-                )
-                .optional()
-                .map_err(sql)?
-                .is_some();
-            // A file here that no row explains is not ours to replace.
-            if exists || self.image(&stem).exists() {
-                return Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!("volume {name} already exists"),
-                ));
-            }
-            let sum = |owner: Option<u32>| -> io::Result<i64> {
-                tx.query_row(
-                    "SELECT COALESCE(SUM(bytes), 0) FROM volumes
-                     WHERE ?1 IS NULL OR owner_uid = ?1",
-                    [owner],
-                    |row| row.get(0),
-                )
-                .map_err(sql)
-            };
-            if sum(None)?.saturating_add(stored) as u64 > self.limits.total_bytes {
-                return Err(io::Error::new(
-                    io::ErrorKind::StorageFull,
-                    "the host's volume quota is exhausted",
-                ));
-            }
-            if let Some(limit) = self.limits.per_owner_bytes
-                && sum(Some(owner))?.saturating_add(stored) as u64 > limit
+        let id = random_id()?;
+        let managed = path.is_none();
+        let directory = if let Some(path) = path {
+            let path = Path::new(path);
+            if !path.is_absolute()
+                || path
+                    .components()
+                    .any(|part| matches!(part, Component::ParentDir))
             {
                 return Err(io::Error::new(
-                    io::ErrorKind::StorageFull,
-                    "your volume quota is exhausted",
+                    io::ErrorKind::InvalidInput,
+                    "volume path must be absolute and contain no parent traversal",
                 ));
             }
-            let created = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_secs());
-            tx.execute(
-                "INSERT INTO volumes
-                     (name, id, bytes, state, owner_uid, created_at, creator_pid, creator_start,
-                      stem)
-                 VALUES (?1, ?2, ?3, 'creating', ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    name,
-                    manifest.id,
-                    stored,
-                    owner,
-                    created as i64,
-                    pid,
-                    process_start(pid).unwrap_or(0) as i64,
-                    stem,
-                ],
-            )
-            .map_err(sql)?;
-            Ok(())
-        })?;
-        let built = self.build(&stem, bytes).and_then(|()| {
+            path.to_path_buf()
+        } else {
+            let parent = self.owner_dir(owner)?;
+            let path = parent.join(&id);
+            fs::DirBuilder::new().mode(0o700).create(&path)?;
+            if crate::install::is_system() {
+                chown(&path, Some(owner), None)?;
+            }
+            path
+        };
+        let result = (|| {
+            validate_as_owner(owner, &directory)?;
+            let path = directory
+                .to_str()
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "volume path is not UTF-8")
+                })?
+                .to_owned();
+            let manifest = VolumeManifest {
+                name: name.to_owned(),
+                id: id.clone(),
+                path,
+            };
             self.db.write(|tx| {
+                if ready_row(tx, owner, name)?.is_some() {
+                    return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("volume {name} already exists")));
+                }
+                OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.lock_path(&id))?;
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_secs();
                 tx.execute(
-                    "UPDATE volumes SET state = 'ready', creator_pid = NULL, creator_start = NULL
-                     WHERE stem = ?1 AND state = 'creating'",
-                    [&stem],
-                )
-                .map_err(sql)
-                .map(|_| ())
+                    "INSERT INTO volumes (name, id, path, managed, state, owner_uid, created_at) VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6)",
+                    params![name, id, manifest.path, managed, owner, now as i64],
+                ).map_err(sql)?;
+                Ok(manifest)
             })
-        });
-        match built {
-            Ok(()) => Ok(manifest),
-            Err(error) => {
-                let _ = remove_if_present(&self.temporary(&stem));
-                let _ = remove_if_present(&self.image(&stem));
-                let _ = self.db.write(|tx| {
-                    tx.execute("DELETE FROM volumes WHERE stem = ?1", [&stem])
-                        .map_err(sql)
-                        .map(|_| ())
-                });
-                Err(error)
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(self.lock_path(&id));
+            if managed {
+                let _ = fs::remove_dir(&directory);
             }
         }
+        result
     }
 
-    /// Format the image and link it into place.
-    fn build(&self, stem: &str, bytes: u64) -> io::Result<()> {
-        let temporary = self.temporary(stem);
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.set_len(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        let output = Command::new(crate::host::tool("mkfs.ext4", None)?)
-            .args(["-q", "-F", "-m", "0"])
-            .args([
-                "-E",
-                "root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1",
-            ])
-            .arg(&temporary)
-            .output()
-            .map_err(|error| io::Error::new(error.kind(), format!("run mkfs.ext4: {error}")))?;
-        if !output.status.success() {
-            return Err(io::Error::other(format!(
-                "mkfs.ext4 failed: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            )));
-        }
-        File::open(&temporary)?.sync_all()?;
-        // hard_link never overwrites.
-        fs::hard_link(&temporary, self.image(stem))?;
-        fs::remove_file(&temporary)?;
-        File::open(&self.root)?.sync_all()
-    }
-
-    /// The volume `owner` calls `name` and whether a machine currently owns it. A non-empty
-    /// `id` must be the one the volume was created with.
     pub fn open_volume(
         &self,
         owner: u32,
         name: &str,
         id: &str,
     ) -> io::Result<(VolumeManifest, bool)> {
-        let (manifest, stem) = self.find(owner, name)?;
-        if !id.is_empty() && manifest.id != id {
-            return Err(stale(name));
-        }
-        let free = try_lock(File::open(self.image(&stem))?)?.is_some();
-        Ok((manifest, !free))
-    }
-
-    /// Take exclusive ownership of `owner`'s volume for a machine. A non-empty `id` must be the
-    /// one the volume was created with.
-    pub fn lease(&self, owner: u32, name: &str, id: &str) -> io::Result<VolumeLease> {
-        let (manifest, stem) = self.find(owner, name)?;
-        if !id.is_empty() && manifest.id != id {
-            return Err(stale(name));
-        }
-        let path = self.image(&stem);
-        let Some(lock) = try_lock(File::open(&path)?)? else {
-            return Err(busy(name));
-        };
-        // A removal that finished after the row was read leaves this lock on a file nobody
-        // can name, or on the image of a volume created again under the name.
-        if !is_current(lock.file(), &path)? || self.manifest(owner, name)?.id != manifest.id {
-            return Err(stale(name));
-        }
-        Ok(VolumeLease { path, _lock: lock })
-    }
-
-    /// Delete an unmounted volume of `owner` and its data. A non-empty `id` must be the one the
-    /// volume was created with.
-    pub fn remove(&self, owner: u32, name: &str, id: &str) -> io::Result<VolumeManifest> {
         valid_name(name)?;
-        // The image stays locked until the row is gone, so no machine can take it meanwhile.
-        let (manifest, stem, _image) = self.db.write(|tx| {
-            let (manifest, stem) = ready_row(tx, owner, name)?.ok_or_else(|| not_found(name))?;
+        self.db.write(|tx| {
+            let manifest = ready_row(tx, owner, name)?.ok_or_else(|| not_found(name))?;
             if !id.is_empty() && manifest.id != id {
                 return Err(stale(name));
             }
-            let image = match File::open(self.image(&stem)) {
-                Ok(file) => Some(try_lock(file)?.ok_or_else(|| busy(name))?),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(error),
-            };
+            let file = File::open(self.lock_path(&manifest.id))?;
+            let mounted = try_lock(file)?.is_none();
+            Ok((manifest, mounted))
+        })
+    }
+
+    pub fn lease(&self, owner: u32, name: &str, id: &str) -> io::Result<VolumeLease> {
+        let manifest = self.manifest(owner, name)?;
+        if !id.is_empty() && manifest.id != id {
+            return Err(stale(name));
+        }
+        let lock_path = self.lock_path(&manifest.id);
+        let lock =
+            Locked::new(File::open(&lock_path)?, FlockOperation::LockShared).map_err(|error| {
+                if error == rustix::io::Errno::WOULDBLOCK {
+                    busy(name)
+                } else {
+                    error.into()
+                }
+            })?;
+        if !is_current(lock.file(), &lock_path)? || self.manifest(owner, name)?.id != manifest.id {
+            return Err(stale(name));
+        }
+        Ok(VolumeLease {
+            path: manifest.path.into(),
+            _lock: lock,
+        })
+    }
+
+    /// Remove only the registration; both managed and caller-supplied contents are retained.
+    pub fn remove(&self, owner: u32, name: &str, id: &str) -> io::Result<VolumeManifest> {
+        valid_name(name)?;
+        let (manifest, _lock) = self.db.write(|tx| {
+            let manifest = ready_row(tx, owner, name)?.ok_or_else(|| not_found(name))?;
+            if !id.is_empty() && manifest.id != id {
+                return Err(stale(name));
+            }
+            let lock =
+                try_lock(File::open(self.lock_path(&manifest.id))?)?.ok_or_else(|| busy(name))?;
             tx.execute(
-                "UPDATE volumes SET state = 'removing' WHERE stem = ?1",
-                [&stem],
+                "DELETE FROM volumes WHERE owner_uid = ?1 AND name = ?2 AND id = ?3",
+                params![owner, name, manifest.id],
             )
             .map_err(sql)?;
-            Ok((manifest, stem, image))
+            Ok((manifest, lock))
         })?;
-        remove_if_present(&self.image(&stem))?;
-        self.db.write(|tx| {
-            tx.execute(
-                "DELETE FROM volumes WHERE stem = ?1 AND state = 'removing'",
-                [&stem],
-            )
-            .map_err(sql)
-            .map(|_| ())
-        })?;
+        fs::remove_file(self.lock_path(&manifest.id))?;
         Ok(manifest)
     }
 }
 
-/// Validate the guest paths of one machine's mounts: absolute, normalized, never `/`, no
-/// traversal, and none equal to or inside another.
+fn protect_parent(path: &Path) -> io::Result<()> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.uid() != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} must be a root-owned directory", path.display()),
+        ));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o711))
+}
+
+fn remove_copy_directory(path: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn validate_as_owner(owner: u32, path: &Path) -> io::Result<()> {
+    if !crate::install::is_system() {
+        if owner != rustix::process::geteuid().as_raw() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "volume owner differs from host user",
+            ));
+        }
+        return crate::volume_path::validate(path);
+    }
+    let output = Command::new("/usr/bin/systemd-run")
+        .args([
+            "--quiet",
+            "--wait",
+            "--pipe",
+            "--collect",
+            "--property=NoNewPrivileges=yes",
+        ])
+        .arg(format!("--uid={owner}"))
+        .arg(std::env::current_exe()?)
+        .arg("--volume-validate")
+        .arg(path)
+        .output()?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "cannot access volume as uid {owner}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        ))
+    }
+}
+
+/// Validate absolute, distinct, non-overlapping guest mount paths.
 pub fn check_mount_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> io::Result<()> {
     let invalid = |text: String| io::Error::new(io::ErrorKind::InvalidInput, text);
     let paths: Vec<&str> = paths.into_iter().collect();

@@ -1,15 +1,13 @@
+use std::collections::BTreeSet;
 use std::io::ErrorKind;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
+use std::sync::{Arc, Barrier};
 
 use super::*;
 
 fn uid() -> u32 {
     rustix::process::geteuid().as_raw()
-}
-
-/// The file stem of a volume `uid()` created.
-fn stem(name: &str) -> String {
-    new_stem(uid(), name)
 }
 
 struct Dir(PathBuf);
@@ -22,6 +20,14 @@ impl Dir {
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
+
+    /// A directory a caller would register, holding one file.
+    fn external(&self, name: &str) -> PathBuf {
+        let path = self.0.join("external").join(name);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("keep"), b"mine").unwrap();
+        path
+    }
 }
 
 impl Drop for Dir {
@@ -30,142 +36,373 @@ impl Drop for Dir {
     }
 }
 
-const MIB: u64 = 1 << 20;
-
-fn store(dir: &Dir, total: u64) -> VolumeStore {
-    VolumeStore::open(
-        &dir.0,
-        VolumeLimits {
-            max_volume_bytes: 64 * MIB,
-            total_bytes: total,
-            per_owner_bytes: None,
-        },
-    )
-    .unwrap()
+fn store(dir: &Dir) -> VolumeStore {
+    VolumeStore::open(&dir.0).unwrap()
 }
 
 fn kind<T: std::fmt::Debug>(result: io::Result<T>) -> ErrorKind {
     result.unwrap_err().kind()
 }
 
-#[test]
-fn a_volume_is_created_formatted_and_reported() {
-    let dir = Dir::new("create");
-    let store = store(&dir, 256 * MIB);
-    let manifest = store.create(uid(), "data", 32 * MIB).unwrap();
-    assert_eq!((manifest.name.as_str(), manifest.bytes), ("data", 32 * MIB));
-    let (opened, mounted) = store.open_volume(uid(), "data", "").unwrap();
-    assert_eq!(opened, manifest);
-    assert!(!mounted);
-    // The image is a sparse ext4 file of the requested size.
-    let image = store.image(&stem("data"));
-    assert_eq!(fs::metadata(&image).unwrap().len(), 32 * MIB);
-    let magic = {
-        use std::os::unix::fs::FileExt;
-        let mut bytes = [0u8; 2];
-        File::open(&image)
-            .unwrap()
-            .read_exact_at(&mut bytes, 1024 + 56)
-            .unwrap();
-        bytes
-    };
-    assert_eq!(magic, [0x53, 0xEF], "no ext4 superblock");
+fn text(path: &str) -> &Path {
+    Path::new(path)
+}
+
+/// The managed directories of `owner`, by name.
+fn managed(store: &VolumeStore, owner: u32) -> BTreeSet<String> {
+    match fs::read_dir(store.data.join(owner.to_string())) {
+        Ok(entries) => entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect(),
+        Err(error) if error.kind() == ErrorKind::NotFound => BTreeSet::new(),
+        Err(error) => panic!("{error}"),
+    }
 }
 
 #[test]
-fn bad_names_sizes_and_duplicates_create_nothing() {
-    let dir = Dir::new("rejects");
-    let store = store(&dir, 40 * MIB);
-    store.create(uid(), "data", 32 * MIB).unwrap();
+fn recovery_identifies_the_live_creator_without_guessing_from_pid_alone() {
+    let pid = std::process::id();
+    let started = process_start(pid).unwrap() as i64;
+    assert!(creator_alive(pid, started));
+    assert!(!creator_alive(pid, started + 1));
+    assert!(creator_alive(0, 0));
+}
+
+#[test]
+fn independent_copy_directories_are_private_and_not_reused() {
+    let dir = Dir::new("copies");
+    let store = store(&dir);
+    let first = store.allocate_copy(uid()).unwrap();
+    let second = store.allocate_copy(uid()).unwrap();
+    assert_ne!(first, second);
     assert_eq!(
-        kind(store.create(uid(), "data", 16 * MIB)),
+        fs::metadata(&first).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    fs::write(first.join("data"), b"first").unwrap();
+    assert_eq!(fs::read_dir(&second).unwrap().count(), 0);
+}
+
+#[test]
+fn recovery_cleans_only_copies_of_dead_hosts() {
+    let dir = Dir::new("recover-copies");
+    let store = store(&dir);
+    let live = store.allocate_copy(uid()).unwrap();
+    let dead = store.allocate_copy(uid()).unwrap();
+    fs::write(dead.join("contents"), b"copy").unwrap();
+    let outside = dir.0.join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep"), b"outside").unwrap();
+    std::os::unix::fs::symlink(&outside, dead.join("link")).unwrap();
+    let unrelated = dead.parent().unwrap().join("unregistered");
+    fs::create_dir(&unrelated).unwrap();
+    fs::write(unrelated.join("keep"), b"mine").unwrap();
+    let id = dead.file_name().unwrap().to_str().unwrap();
+    store
+        .db
+        .write(|tx| {
+            tx.execute(
+                "UPDATE volume_copies SET boot_id = 'old-boot' WHERE id = ?1",
+                [id],
+            )
+            .map_err(sql)?;
+            Ok(())
+        })
+        .unwrap();
+
+    let other = VolumeStore::open(&dir.0).unwrap();
+    assert!(live.is_dir());
+    assert!(!dead.exists());
+    assert_eq!(fs::read(outside.join("keep")).unwrap(), b"outside");
+    assert_eq!(fs::read(unrelated.join("keep")).unwrap(), b"mine");
+    assert_eq!(
+        other.remove_copy(uid(), &unrelated).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    store.remove_copy(uid(), &live).unwrap();
+    assert!(!live.exists());
+}
+
+#[test]
+fn a_volume_without_a_path_gets_an_empty_managed_directory_the_owner_can_use() {
+    let dir = Dir::new("managed");
+    let store = store(&dir);
+    let manifest = store.create(uid(), "data", None).unwrap();
+    assert_eq!(manifest.name, "data");
+    let path = text(&manifest.path);
+    assert!(path.is_absolute());
+    assert!(path.starts_with(store.data.join(uid().to_string())));
+    assert_eq!(fs::read_dir(path).unwrap().count(), 0, "not empty");
+    // Owner-accessible and private to the owner.
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    fs::write(path.join("probe"), b"x").unwrap();
+    let (opened, mounted) = store.open_volume(uid(), "data", "").unwrap();
+    assert_eq!(opened, manifest);
+    assert!(!mounted);
+    assert_eq!(store.manifest(uid(), "data").unwrap(), manifest);
+}
+
+#[test]
+fn a_supplied_directory_is_registered_in_place_without_touching_its_contents() {
+    let dir = Dir::new("external");
+    let store = store(&dir);
+    let path = dir.external("shared");
+    let before = fs::metadata(&path).unwrap().permissions().mode();
+    let manifest = store
+        .create(uid(), "shared", Some(path.to_str().unwrap()))
+        .unwrap();
+    assert_eq!(text(&manifest.path), path);
+    assert_eq!(fs::read(path.join("keep")).unwrap(), b"mine");
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+    assert_eq!(fs::metadata(&path).unwrap().permissions().mode(), before);
+    // The host made nothing for it in its managed storage.
+    assert!(managed(&store, uid()).is_empty());
+    // Two names may refer to one directory; each has its own identity.
+    let again = store
+        .create(uid(), "twin", Some(path.to_str().unwrap()))
+        .unwrap();
+    assert_ne!(again.id, manifest.id);
+    assert_eq!(again.path, manifest.path);
+}
+
+#[test]
+fn removing_a_registration_keeps_both_kinds_of_directory_and_their_data() {
+    let dir = Dir::new("keep");
+    let store = store(&dir);
+    let external = dir.external("shared");
+    let outside = store
+        .create(uid(), "shared", Some(external.to_str().unwrap()))
+        .unwrap();
+    let inside = store.create(uid(), "managed", None).unwrap();
+    fs::write(text(&inside.path).join("data"), b"kept").unwrap();
+
+    assert_eq!(store.remove(uid(), "shared", "").unwrap(), outside);
+    assert_eq!(store.remove(uid(), "managed", &inside.id).unwrap(), inside);
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
+    assert_eq!(fs::read(text(&inside.path).join("data")).unwrap(), b"kept");
+    for name in ["shared", "managed"] {
+        assert_eq!(kind(store.manifest(uid(), name)), ErrorKind::NotFound);
+        assert_eq!(
+            kind(store.open_volume(uid(), name, "")),
+            ErrorKind::NotFound
+        );
+        assert_eq!(kind(store.remove(uid(), name, "")), ErrorKind::NotFound);
+    }
+    // Its lock file went with the registration; nothing else of the host's is left behind.
+    assert_eq!(fs::read_dir(&store.locks).unwrap().count(), 0);
+}
+
+#[test]
+fn a_reused_name_is_a_new_volume_with_another_directory_and_the_old_handle_is_stale() {
+    let dir = Dir::new("reuse");
+    let store = store(&dir);
+    let old = store.create(uid(), "data", None).unwrap();
+    fs::write(text(&old.path).join("old"), b"old").unwrap();
+    store.remove(uid(), "data", &old.id).unwrap();
+    let new = store.create(uid(), "data", None).unwrap();
+
+    assert_ne!(new.id, old.id);
+    assert_ne!(new.path, old.path);
+    assert_eq!(fs::read_dir(text(&new.path)).unwrap().count(), 0);
+    assert_eq!(fs::read(text(&old.path).join("old")).unwrap(), b"old");
+    // A handle of the removed volume resolves to nothing, whatever the operation, and the
+    // volume that took its name is untouched.
+    assert_eq!(
+        kind(store.open_volume(uid(), "data", &old.id)),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        kind(store.lease(uid(), "data", &old.id)),
+        ErrorKind::NotFound
+    );
+    assert_eq!(
+        kind(store.remove(uid(), "data", &old.id)),
+        ErrorKind::NotFound
+    );
+    assert_eq!(store.open_volume(uid(), "data", &new.id).unwrap().0, new);
+    drop(store.lease(uid(), "data", &new.id).unwrap());
+    // An empty id means any generation.
+    assert_eq!(store.remove(uid(), "data", "").unwrap(), new);
+}
+
+#[test]
+fn a_registration_can_be_replaced_only_by_naming_it_again_after_its_removal() {
+    let dir = Dir::new("duplicate");
+    let store = store(&dir);
+    let first = store.create(uid(), "data", None).unwrap();
+    assert_eq!(
+        kind(store.create(uid(), "data", None)),
         ErrorKind::AlreadyExists
     );
-    for name in ["", ".hidden", "a/b", "../x", &"n".repeat(65)] {
+    let external = dir.external("other");
+    assert_eq!(
+        kind(store.create(uid(), "data", Some(external.to_str().unwrap()))),
+        ErrorKind::AlreadyExists
+    );
+    // The refusals changed nothing and left no managed directory behind.
+    assert_eq!(store.manifest(uid(), "data").unwrap(), first);
+    assert_eq!(managed(&store, uid()).len(), 1);
+    assert_eq!(fs::read_dir(&store.locks).unwrap().count(), 1);
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
+}
+
+#[test]
+fn names_that_are_not_valid_create_nothing() {
+    let dir = Dir::new("names");
+    let store = store(&dir);
+    for name in ["", ".hidden", "a/b", "../x", "a b", &"n".repeat(65)] {
         assert_eq!(
-            kind(store.create(uid(), name, 16 * MIB)),
+            kind(store.create(uid(), name, None)),
+            ErrorKind::InvalidInput,
+            "{name:?}"
+        );
+        assert_eq!(
+            kind(store.manifest(uid(), name)),
+            ErrorKind::InvalidInput,
+            "{name:?}"
+        );
+        assert_eq!(
+            kind(store.open_volume(uid(), name, "")),
+            ErrorKind::InvalidInput,
+            "{name:?}"
+        );
+        assert_eq!(
+            kind(store.remove(uid(), name, "")),
             ErrorKind::InvalidInput,
             "{name:?}"
         );
     }
-    assert_eq!(
-        kind(store.create(uid(), "tiny", 1024)),
-        ErrorKind::InvalidInput
-    );
-    // Above the per-volume limit, and above the total quota (32 + 16 > 40).
-    assert_eq!(
-        kind(store.create(uid(), "big", 65 * MIB)),
-        ErrorKind::StorageFull
-    );
-    assert_eq!(
-        kind(store.create(uid(), "more", 16 * MIB)),
-        ErrorKind::StorageFull
-    );
-    let mut files: Vec<_> = fs::read_dir(&store.root)
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    files.sort();
-    assert_eq!(files, [format!("{}.img", stem("data"))]);
-    assert_eq!(
-        kind(store.open_volume(uid(), "absent", "")),
-        ErrorKind::NotFound
-    );
+    assert!(managed(&store, uid()).is_empty());
+    assert_eq!(fs::read_dir(&store.locks).unwrap().count(), 0);
+    assert_eq!(kind(store.manifest(uid(), "absent")), ErrorKind::NotFound);
 }
 
 #[test]
-fn a_volume_has_one_owner_until_it_is_released() {
-    let dir = Dir::new("owner");
-    let store = store(&dir, 256 * MIB);
-    store.create(uid(), "data", 16 * MIB).unwrap();
-    let owner = store.lease(uid(), "data", "").unwrap();
+fn paths_that_are_not_usable_directories_are_refused_without_a_registration() {
+    let dir = Dir::new("paths");
+    let store = store(&dir);
+    let file = dir.0.join("file");
+    fs::write(&file, b"x").unwrap();
+    let locked = dir.external("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let missing = dir.0.join("missing");
+    let traversal = format!("{}/../external", dir.0.display());
+    let unreadable = locked.to_str().unwrap().to_owned();
+    let mut cases: Vec<(&str, ErrorKind)> = vec![
+        ("", ErrorKind::InvalidInput),
+        ("relative/dir", ErrorKind::InvalidInput),
+        ("./here", ErrorKind::InvalidInput),
+        (&traversal, ErrorKind::InvalidInput),
+        ("/..", ErrorKind::InvalidInput),
+        (file.to_str().unwrap(), ErrorKind::InvalidInput),
+        ("/dir\0nul", ErrorKind::InvalidInput),
+        (missing.to_str().unwrap(), ErrorKind::NotFound),
+    ];
+    // Root passes the permission check, as the host's own checks do for it.
+    if uid() != 0 {
+        cases.push((&unreadable, ErrorKind::PermissionDenied));
+    }
+    for (path, expected) in cases {
+        assert_eq!(
+            kind(store.create(uid(), "data", Some(path))),
+            expected,
+            "{path:?}"
+        );
+        assert_eq!(
+            kind(store.manifest(uid(), "data")),
+            ErrorKind::NotFound,
+            "{path:?}"
+        );
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(fs::read_dir(&store.locks).unwrap().count(), 0);
+    assert!(managed(&store, uid()).is_empty());
+    assert_eq!(fs::read(&file).unwrap(), b"x");
+}
+
+#[test]
+fn a_volume_of_another_user_is_refused_and_leaves_nothing_behind() {
+    let dir = Dir::new("other-user");
+    let store = store(&dir);
+    let other = uid() + 1;
     assert_eq!(
-        kind(store.lease(uid(), "data", "")),
-        ErrorKind::ResourceBusy
+        kind(store.create(other, "data", None)),
+        ErrorKind::PermissionDenied
     );
+    let external = dir.external("theirs");
+    assert_eq!(
+        kind(store.create(other, "data", Some(external.to_str().unwrap()))),
+        ErrorKind::PermissionDenied
+    );
+    assert!(managed(&store, other).is_empty());
+    assert_eq!(kind(store.manifest(other, "data")), ErrorKind::NotFound);
+    // A name of one user is invisible to another.
+    store.create(uid(), "data", None).unwrap();
+    assert_eq!(kind(store.manifest(other, "data")), ErrorKind::NotFound);
+    assert_eq!(kind(store.lease(other, "data", "")), ErrorKind::NotFound);
+    assert_eq!(kind(store.remove(other, "data", "")), ErrorKind::NotFound);
+    assert!(store.manifest(uid(), "data").is_ok());
+}
+
+#[test]
+fn machines_share_one_volume_and_removal_waits_for_the_last_of_them() {
+    let dir = Dir::new("readers");
+    let store = store(&dir);
+    let manifest = store.create(uid(), "data", None).unwrap();
+    let first = store.lease(uid(), "data", &manifest.id).unwrap();
+    let second = store.lease(uid(), "data", "").unwrap();
+    let third = store.lease(uid(), "data", &manifest.id).unwrap();
+    assert_eq!(first.path(), text(&manifest.path));
+    assert_eq!(second.path(), first.path());
     assert!(
         store.open_volume(uid(), "data", "").unwrap().1,
         "mounted is not reported"
     );
+
     let error = store.remove(uid(), "data", "").unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ResourceBusy);
-    assert_eq!(error.to_string(), "volume in use: data");
-    let (reason, metadata) = crate::host_grpc::reason::details(&crate::host_grpc::reason::from_io(
-        tonic::Code::FailedPrecondition,
-        &error,
-    ))
-    .unwrap();
-    assert_eq!(reason, "volume_in_use");
-    assert_eq!(metadata["volume"], "data");
-    assert!(
-        store.image(&stem("data")).exists(),
-        "data removed while owned"
-    );
-    drop(owner);
-    assert!(!store.open_volume(uid(), "data", "").unwrap().1);
-    let again = store.lease(uid(), "data", "").unwrap();
-    drop(again);
-    store.remove(uid(), "data", "").unwrap();
+    assert!(error.to_string().contains("volume in use: data"), "{error}");
+    drop(first);
+    drop(second);
     assert_eq!(
-        kind(store.open_volume(uid(), "data", "")),
-        ErrorKind::NotFound
+        kind(store.remove(uid(), "data", "")),
+        ErrorKind::ResourceBusy
     );
-    assert_eq!(kind(store.lease(uid(), "data", "")), ErrorKind::NotFound);
-    assert_eq!(kind(store.remove(uid(), "data", "")), ErrorKind::NotFound);
-    // The space is free again.
-    store.create(uid(), "next", 64 * MIB).unwrap();
+    // Still registered, unchanged, and usable by one more machine.
+    assert_eq!(store.manifest(uid(), "data").unwrap(), manifest);
+    drop(store.lease(uid(), "data", "").unwrap());
+    drop(third);
+    assert!(!store.open_volume(uid(), "data", "").unwrap().1);
+    store.remove(uid(), "data", "").unwrap();
+    assert!(text(&manifest.path).is_dir());
 }
 
 #[test]
-fn data_survives_a_new_store_and_unfinished_creations_are_swept() {
-    let dir = Dir::new("reopen");
-    let store = store(&dir, 256 * MIB);
-    store.create(uid(), "data", 16 * MIB).unwrap();
-    fs::write(store.root.join(".create-half.img"), b"partial").unwrap();
-    drop(store);
-    let store = self::store(&dir, 256 * MIB);
-    assert!(store.open_volume(uid(), "data", "").is_ok());
-    assert!(!store.root.join(".create-half.img").exists());
+fn looking_a_volume_up_never_makes_a_machine_start_fail() {
+    let dir = Dir::new("lookup-race");
+    let store = Arc::new(store(&dir));
+    store.create(uid(), "data", None).unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let looker = {
+        let (store, stop) = (store.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                store.open_volume(uid(), "data", "").unwrap();
+            }
+        })
+    };
+    for _ in 0..2000 {
+        drop(
+            store
+                .lease(uid(), "data", "")
+                .expect("a status lookup held the volume exclusively"),
+        );
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    looker.join().unwrap();
 }
 
 #[test]
@@ -200,294 +437,194 @@ fn mount_paths_are_absolute_normalized_and_disjoint() {
 }
 
 #[test]
-fn a_crashed_owner_does_not_keep_the_volume_locked() {
+fn a_crashed_user_does_not_keep_the_volume_in_use() {
     let dir = Dir::new("crash");
-    let store = store(&dir, 256 * MIB);
-    store.create(uid(), "data", 16 * MIB).unwrap();
-    // Another process owns it, as a host that died holding a machine would have.
-    let mut owner = std::process::Command::new("sh")
-        .args(["-c", "exec 3<\"$1\"; flock -x 3; exec sleep 60", "sh"])
-        .arg(store.image(&stem("data")))
+    let store = store(&dir);
+    let manifest = store.create(uid(), "data", None).unwrap();
+    // Another process uses it, as a host that died holding a machine would have.
+    let mut user = std::process::Command::new("sh")
+        .args(["-c", "exec 3<\"$1\"; flock -s 3; exec sleep 60", "sh"])
+        .arg(store.lock_path(&manifest.id))
         .spawn()
         .unwrap();
     let held = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(50));
         store
-            .lease(uid(), "data", "")
-            .is_err_and(|e| e.kind() == ErrorKind::ResourceBusy)
+            .open_volume(uid(), "data", "")
+            .is_ok_and(|(_, mounted)| mounted)
     });
     assert!(held, "the other process never took the lock");
-    owner.kill().unwrap();
-    owner.wait().unwrap();
-    store
-        .lease(uid(), "data", "")
-        .expect("the lock outlived its owner");
-}
-
-/// Put a row in the registry as a host that stopped at that point would have left it.
-fn insert(store: &VolumeStore, name: &str, state: &str, creator: Option<(u32, u64)>) {
-    store
-        .db
-        .write(|tx| {
-            tx.execute(
-                "INSERT INTO volumes
-                     (name, id, bytes, state, owner_uid, created_at, creator_pid, creator_start,
-                      stem)
-                 VALUES (?1, 'id', ?2, ?3, 0, 0, ?4, ?5, ?1)",
-                params![
-                    name,
-                    16 * MIB as i64,
-                    state,
-                    creator.map(|c| c.0),
-                    creator.map(|c| c.1 as i64)
-                ],
-            )
-            .map_err(sql)
-            .map(|_| ())
-        })
-        .unwrap();
-}
-
-fn dead_process() -> u32 {
-    let mut child = std::process::Command::new("true").spawn().unwrap();
-    let pid = child.id();
-    child.wait().unwrap();
-    pid
-}
-
-fn row_exists(store: &VolumeStore, name: &str) -> bool {
-    store
-        .db
-        .read(|conn| {
-            conn.query_row("SELECT 1 FROM volumes WHERE name = ?1", [name], |_| Ok(()))
-                .optional()
-                .map_err(sql)
-        })
-        .unwrap()
-        .is_some()
-}
-
-#[test]
-fn opening_a_store_while_another_host_creates_leaves_its_unfinished_files_alone() {
-    let dir = Dir::new("shared-open");
-    let creating = store(&dir, 256 * MIB);
-    creating.create(uid(), "data", 16 * MIB).unwrap();
-    // A creation in progress: a row owned by a live process, and its temporary file.
-    let me = std::process::id();
-    insert(
-        &creating,
-        "live",
-        "creating",
-        Some((me, process_start(me).unwrap())),
-    );
-    fs::write(creating.root.join(".create-live.img"), b"mkfs running").unwrap();
-    let other = store(&dir, 256 * MIB);
-    assert!(creating.root.join(".create-live.img").is_file());
-    assert!(row_exists(&other, "live"));
-    assert_eq!(other.manifest(uid(), "data").unwrap().bytes, 16 * MIB);
-}
-
-#[test]
-fn a_creation_whose_host_was_killed_is_removed_and_the_name_can_be_used_again() {
-    let dir = Dir::new("dead-creator");
-    let first = store(&dir, 256 * MIB);
-    // Killed after the row and the temporary file, and another after linking the image.
-    let dead = Some((dead_process(), 1));
-    insert(&first, "half", "creating", dead);
-    fs::write(first.temporary("half"), b"partial").unwrap();
-    insert(&first, "linked", "creating", dead);
-    fs::write(first.image("linked"), b"partial").unwrap();
-    let second = store(&dir, 256 * MIB);
-    for name in ["half", "linked"] {
-        assert!(!row_exists(&second, name), "{name}");
-        assert!(!second.temporary(name).exists() && !second.image(name).exists());
-        assert_eq!(
-            kind(second.open_volume(uid(), name, "")),
-            ErrorKind::NotFound
-        );
-    }
-    second.create(uid(), "half", 16 * MIB).unwrap();
-    // The same, found by a create instead of an open.
-    insert(&second, "later", "creating", dead);
-    second.create(uid(), "later", 16 * MIB).unwrap();
-}
-
-#[test]
-fn a_removal_that_was_interrupted_is_finished_by_the_next_host() {
-    let dir = Dir::new("half-removed");
-    let first = store(&dir, 256 * MIB);
-    first.create(uid(), "data", 16 * MIB).unwrap();
-    first.create(uid(), "gone", 16 * MIB).unwrap();
-    first
-        .db
-        .write(|tx| {
-            tx.execute("UPDATE volumes SET state = 'removing'", [])
-                .map_err(sql)
-                .map(|_| ())
-        })
-        .unwrap();
-    // One image was already deleted when the host died; the other still holds a machine.
-    fs::remove_file(first.image(&stem("gone"))).unwrap();
-    let held = File::open(first.image(&stem("data"))).unwrap();
-    let lock = try_lock(held).unwrap().unwrap();
-    let second = store(&dir, 256 * MIB);
-    assert!(!row_exists(&second, "gone"));
-    assert!(row_exists(&second, "data") && second.image(&stem("data")).exists());
+    // Used by it and by us at once.
+    drop(store.lease(uid(), "data", "").unwrap());
     assert_eq!(
-        kind(second.open_volume(uid(), "data", "")),
-        ErrorKind::NotFound
+        kind(store.remove(uid(), "data", "")),
+        ErrorKind::ResourceBusy
     );
-    drop(lock);
-    let third = store(&dir, 256 * MIB);
-    assert!(!row_exists(&third, "data") && !third.image(&stem("data")).exists());
+    user.kill().unwrap();
+    user.wait().unwrap();
+    store
+        .remove(uid(), "data", "")
+        .expect("the lock outlived its user");
+    assert!(text(&manifest.path).is_dir());
 }
 
 #[test]
-fn an_image_without_a_registry_entry_is_never_deleted_or_replaced() {
-    let dir = Dir::new("orphan");
-    let first = store(&dir, 256 * MIB);
-    fs::write(first.image(&stem("old")), b"user data").unwrap();
-    let second = store(&dir, 256 * MIB);
-    assert_eq!(
-        kind(second.create(uid(), "old", 16 * MIB)),
-        ErrorKind::AlreadyExists
-    );
-    assert_eq!(fs::read(second.image(&stem("old"))).unwrap(), b"user data");
-    assert!(!row_exists(&second, "old"));
-}
-
-#[test]
-fn hosts_filling_the_quota_together_never_exceed_it() {
-    let dir = Dir::new("quota-race");
-    let barrier = std::sync::Barrier::new(2);
-    let results: Vec<io::Result<VolumeManifest>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = ["a", "b"]
-            .into_iter()
-            .map(|name| {
-                let (dir, barrier) = (&dir, &barrier);
-                scope.spawn(move || {
-                    let host = store(dir, 40 * MIB);
-                    barrier.wait();
-                    host.create(uid(), name, 32 * MIB)
-                })
-            })
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    assert_eq!(
-        results.iter().filter(|r| r.is_ok()).count(),
-        1,
-        "{results:?}"
-    );
-    assert!(
-        results
-            .iter()
-            .filter_map(|r| r.as_ref().err())
-            .all(|e| e.kind() == ErrorKind::StorageFull)
-    );
+fn data_and_registrations_survive_a_new_store() {
+    let dir = Dir::new("restart");
+    let external = dir.external("shared");
+    let (managed_one, external_one) = {
+        let store = store(&dir);
+        (
+            store.create(uid(), "managed", None).unwrap(),
+            store
+                .create(uid(), "shared", Some(external.to_str().unwrap()))
+                .unwrap(),
+        )
+    };
+    let store = store(&dir);
+    assert_eq!(store.manifest(uid(), "managed").unwrap(), managed_one);
+    assert_eq!(store.manifest(uid(), "shared").unwrap(), external_one);
+    drop(store.lease(uid(), "managed", &managed_one.id).unwrap());
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
 }
 
 #[test]
 fn two_hosts_creating_the_same_volume_get_one_volume_and_one_refusal() {
-    let dir = Dir::new("shared-create");
-    let barrier = std::sync::Barrier::new(2);
-    let results: Vec<io::Result<VolumeManifest>> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..2)
-            .map(|_| {
-                scope.spawn(|| {
-                    let host = store(&dir, 256 * MIB);
+    let dir = Dir::new("create-race");
+    let hosts = [Arc::new(store(&dir)), Arc::new(store(&dir))];
+    let rounds = 8;
+    let mut winners = 0;
+    for round in 0..rounds {
+        let name = format!("data{round}");
+        let barrier = Arc::new(Barrier::new(2));
+        let handles: Vec<_> = hosts
+            .iter()
+            .map(|host| {
+                let (host, barrier, name) = (host.clone(), barrier.clone(), name.clone());
+                std::thread::spawn(move || {
                     barrier.wait();
-                    host.create(uid(), "data", 16 * MIB)
+                    host.create(uid(), &name, None)
                 })
             })
             .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    let created: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
-    assert_eq!(created.len(), 1, "{results:?}");
-    assert!(
-        results
-            .iter()
-            .filter_map(|r| r.as_ref().err())
-            .all(|e| e.kind() == ErrorKind::AlreadyExists)
-    );
-    let host = store(&dir, 256 * MIB);
-    assert_eq!(host.manifest(uid(), "data").unwrap(), *created[0]);
-    assert_eq!(
-        fs::metadata(host.image(&stem("data"))).unwrap().len(),
-        16 * MIB
-    );
-    let leftovers = fs::read_dir(&host.root)
-        .unwrap()
-        .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with(".create-"))
-        .count();
-    assert_eq!(leftovers, 0);
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let created: Vec<_> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+        assert_eq!(created.len(), 1, "{name}: {results:?}");
+        winners += 1;
+        let loser = results.iter().find_map(|r| r.as_ref().err()).unwrap();
+        assert_eq!(loser.kind(), ErrorKind::AlreadyExists, "{name}");
+        // Both hosts see the winner, and only its directory exists.
+        for host in &hosts {
+            assert_eq!(&host.manifest(uid(), &name).unwrap(), created[0]);
+        }
+    }
+    assert_eq!(managed(&hosts[0], uid()).len(), winners);
+    assert_eq!(fs::read_dir(&hosts[0].locks).unwrap().count(), winners);
 }
 
 #[test]
-fn a_volume_owned_through_one_store_cannot_be_leased_or_removed_through_another() {
-    let dir = Dir::new("shared-owner");
-    let (first, second) = (store(&dir, 256 * MIB), store(&dir, 256 * MIB));
-    let manifest = first.create(uid(), "data", 16 * MIB).unwrap();
-    let lease = first.lease(uid(), "data", &manifest.id).unwrap();
-    assert_eq!(
-        kind(second.lease(uid(), "data", "")),
-        ErrorKind::ResourceBusy
-    );
-    assert_eq!(
-        kind(second.remove(uid(), "data", "")),
-        ErrorKind::ResourceBusy
-    );
-    assert!(second.open_volume(uid(), "data", "").unwrap().1);
+fn a_machine_of_one_host_blocks_the_removal_by_another_and_its_handle_goes_stale() {
+    let dir = Dir::new("two-hosts");
+    let (a, b) = (store(&dir), store(&dir));
+    let manifest = a.create(uid(), "data", None).unwrap();
+    let lease = a.lease(uid(), "data", "").unwrap();
+    assert_eq!(kind(b.remove(uid(), "data", "")), ErrorKind::ResourceBusy);
+    assert!(b.open_volume(uid(), "data", "").unwrap().1);
+    // Both hosts may use it together.
+    drop(b.lease(uid(), "data", &manifest.id).unwrap());
     drop(lease);
-    // Removed and created again through the other store: the old handle is stale.
-    second.remove(uid(), "data", &manifest.id).unwrap();
-    let again = second.create(uid(), "data", 16 * MIB).unwrap();
-    assert_ne!(again.id, manifest.id);
+    assert_eq!(b.remove(uid(), "data", &manifest.id).unwrap(), manifest);
+    // The other host sees it gone, and a volume created again under the name is another one.
+    assert_eq!(kind(a.lease(uid(), "data", "")), ErrorKind::NotFound);
+    let again = a.create(uid(), "data", None).unwrap();
     assert_eq!(
-        kind(first.lease(uid(), "data", &manifest.id)),
+        kind(b.lease(uid(), "data", &manifest.id)),
         ErrorKind::NotFound
     );
-    first.lease(uid(), "data", &again.id).unwrap();
+    assert_eq!(b.manifest(uid(), "data").unwrap(), again);
 }
 
 #[test]
-fn users_have_volumes_of_their_own_under_one_name() {
-    let dir = Dir::new("owners");
-    let store = store(&dir, 256 * MIB);
-    let first = store.create(1000, "data", 16 * MIB).unwrap();
-    let second = store.create(1001, "data", 16 * MIB).unwrap();
-    assert_ne!(first.id, second.id);
-    assert_eq!(store.manifest(1000, "data").unwrap().id, first.id);
-    // Another user's volume is as unknown as one that was never created.
-    assert_eq!(kind(store.manifest(1002, "data")), ErrorKind::NotFound);
-    assert_eq!(
-        kind(store.open_volume(1002, "data", "")),
-        ErrorKind::NotFound
-    );
-    assert_eq!(kind(store.lease(1002, "data", "")), ErrorKind::NotFound);
-    assert_eq!(kind(store.remove(1002, "data", "")), ErrorKind::NotFound);
-    store.remove(1000, "data", "").unwrap();
-    assert_eq!(store.manifest(1001, "data").unwrap().id, second.id);
+fn removal_racing_with_a_start_leaves_either_a_use_or_a_removal_never_both() {
+    let dir = Dir::new("remove-race");
+    let hosts = [Arc::new(store(&dir)), Arc::new(store(&dir))];
+    for round in 0..8 {
+        let name = format!("data{round}");
+        hosts[0].create(uid(), &name, None).unwrap();
+        let barrier = Arc::new(Barrier::new(2));
+        let user = {
+            let (host, barrier, name) = (hosts[0].clone(), barrier.clone(), name.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                host.lease(uid(), &name, "").map(|lease| {
+                    // While held, the registration cannot go.
+                    let removed = host.remove(uid(), &name, "");
+                    drop(lease);
+                    removed
+                })
+            })
+        };
+        let remover = {
+            let (host, barrier, name) = (hosts[1].clone(), barrier.clone(), name.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                host.remove(uid(), &name, "")
+            })
+        };
+        let (used, removed) = (user.join().unwrap(), remover.join().unwrap());
+        match (used, removed) {
+            // The start won: removal during it was refused, and the remover either lost too
+            // or ran after the lease was gone.
+            (Ok(inner), removed) => {
+                assert_eq!(inner.unwrap_err().kind(), ErrorKind::ResourceBusy, "{name}");
+                if let Err(error) = removed {
+                    assert_eq!(error.kind(), ErrorKind::ResourceBusy, "{name}");
+                }
+            }
+            // The removal won: the start found nothing.
+            // (or was refused while the removal held it).
+            (Err(error), Ok(_)) => assert!(
+                matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ResourceBusy),
+                "{name}: {error}"
+            ),
+            (Err(error), Err(other)) => panic!("{name}: both failed: {error}, {other}"),
+        }
+    }
 }
 
 #[test]
-fn a_per_user_quota_counts_only_that_users_volumes() {
-    let dir = Dir::new("per-owner");
-    let store = VolumeStore::open(
-        &dir.0,
-        VolumeLimits {
-            max_volume_bytes: 64 * MIB,
-            total_bytes: 256 * MIB,
-            per_owner_bytes: Some(32 * MIB),
-        },
-    )
-    .unwrap();
-    store.create(1000, "a", 32 * MIB).unwrap();
-    assert_eq!(
-        kind(store.create(1000, "b", 16 * MIB)),
-        ErrorKind::StorageFull
+fn an_old_image_registry_is_refused_and_its_data_is_kept() {
+    let dir = Dir::new("legacy");
+    let db = dir.0.join("nestlet.db");
+    let image = dir.0.join("legacy-volume.img");
+    fs::write(&image, b"ext4 image").unwrap();
+    {
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE volumes (name TEXT PRIMARY KEY, id TEXT NOT NULL, bytes INTEGER NOT NULL,
+                state TEXT NOT NULL, owner_uid INTEGER NOT NULL, created_at INTEGER NOT NULL);
+             INSERT INTO volumes VALUES ('data', 'old-id', 1048576, 'ready', 0, 0);
+             PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    }
+    let before = fs::read(&db).unwrap();
+    let error = VolumeStore::open(&dir.0).unwrap_err();
+    assert!(
+        error.to_string().contains("legacy image volumes"),
+        "{error}"
     );
-    store.create(1001, "a", 32 * MIB).unwrap();
+    assert_eq!(fs::read(&db).unwrap(), before, "the registry was modified");
+    assert_eq!(fs::read(&image).unwrap(), b"ext4 image");
+    // Not retried into a half-migrated state.
+    assert!(VolumeStore::open(&dir.0).is_err());
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    let rows: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM volumes WHERE id = 'old-id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(rows, 1);
 }

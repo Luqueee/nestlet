@@ -59,7 +59,8 @@ export type {
 export type { CreateMachineOptions, WorkloadOptions, WorkloadStatus } from './model/workload';
 
 export type { ExecResult } from './facade/exec';
-export type { ExecOptions, RestartOptions } from './machine/options';
+export type { ExecOptions, MountOptions, RestartOptions, VolumeOptions } from './machine/options';
+export type { VolumeCheckpointMode } from './facade/volume';
 
 export type { MachineBuilder, MachineClient, NestletClient } from './model/client';
 export type {

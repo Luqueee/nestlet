@@ -55,7 +55,7 @@ export async function install(script) {
     await mkdir(dirname(link), { recursive: true });
     await symlink(join(root, 'node_modules', name), link);
   }
-  const file = join(dir, 'run.mjs');
+  const file = join(dir, 'run.ts');
   await writeFile(file, script);
   return { dir, file, files: packed.files };
 }

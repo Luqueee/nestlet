@@ -11,6 +11,10 @@ import (
 // selects its default.
 type SnapshotOptions struct {
 	TimeoutMs uint32
+	// VolumeMode is what the snapshot does with the machine's directory mounts:
+	// VolumeCheckpointModeShared keeps referring to the same live directories,
+	// VolumeCheckpointModeCopy takes independent copies. Required when the machine has mounts.
+	VolumeMode VolumeCheckpointMode
 }
 
 // RestoreOptions are the optional arguments of an operation; the zero value of a member
@@ -33,11 +37,16 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	if options == nil {
 		options = &SnapshotOptions{}
 	}
+	volumeMode, err := volumeModeToWire(options.VolumeMode)
+	if err != nil {
+		return nil, err
+	}
 	req := &wire.CreateSnapshotRequest{
-		RequestId: newRequestID(),
-		Source:    sourceID,
-		Name:      name,
-		TimeoutMs: options.TimeoutMs,
+		RequestId:  newRequestID(),
+		Source:     sourceID,
+		Name:       name,
+		TimeoutMs:  options.TimeoutMs,
+		VolumeMode: volumeMode,
 	}
 	if _, err := c.gate(ctx, "snapshot", func(h *HostCapabilities) bool { return h.MemoryCheckpoint }, ""); err != nil {
 		return nil, err

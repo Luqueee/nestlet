@@ -15,7 +15,7 @@
     "guest:pin": "bun guest/pin.ts",
     "guest:check": "bun guest/pin.ts --check",
     "release:binaries": "bun release/binaries.ts",
-    "engine:third-party": "bash engine/build.sh",
+    "engine:third-party": "bun engine/build.ts",
     "engine:pack": "bun engine/pack.ts",
     "release:prepare": "bun release/prepare.ts",
     "release:check-sdk": "bun release/sdk-api.ts",

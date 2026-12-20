@@ -27,6 +27,7 @@ type mountSpec struct {
 	volume   string
 	volumeID string
 	path     string
+	options  MountOptions
 }
 
 // Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
@@ -84,8 +85,11 @@ func (b *MachineBuilder) Network(plan NetworkPlan) *MachineBuilder {
 	return b
 }
 
-func (b *MachineBuilder) Mount(volume VolumeRef, path string) *MachineBuilder {
-	mounts, err := addMount(b.mounts, volume, path)
+// Mount mounts a directory volume at a guest path; any number of machines can mount one volume at
+// once. A nil options is a read-write mount owned by 0:0 in the guest. The host validates the
+// path, overlaps and access.
+func (b *MachineBuilder) Mount(volume VolumeRef, path string, options *MountOptions) *MachineBuilder {
+	mounts, err := addMount(b.mounts, volume, path, options)
 	if err != nil {
 		return b.fail(err)
 	}
@@ -119,7 +123,7 @@ type (
 )
 
 // addMount adds one more mount to those already given; the host validates paths and overlaps.
-func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec, error) {
+func addMount(existing []mountSpec, volume VolumeRef, path string, options *MountOptions) ([]mountSpec, error) {
 	var name, id string
 	if volume != nil {
 		name, id = volumeTarget(volume)
@@ -127,7 +131,11 @@ func addMount(existing []mountSpec, volume VolumeRef, path string) ([]mountSpec,
 	if err := checkReference("mount", "Volume", name); err != nil {
 		return nil, err
 	}
-	return append(existing[:len(existing):len(existing)], mountSpec{volume: name, volumeID: id, path: path}), nil
+	spec := mountSpec{volume: name, volumeID: id, path: path}
+	if options != nil {
+		spec.options = *options
+	}
+	return append(existing[:len(existing):len(existing)], spec), nil
 }
 
 // Start retries once after a lost connection; the host replays the original machine.
@@ -138,7 +146,15 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 	network, nat := plan.Attachment(b.network)
 	mounts := make([]*wire.Mount, 0, len(b.mounts))
 	for _, mount := range b.mounts {
-		mounts = append(mounts, &wire.Mount{Volume: mount.volume, VolumeId: mount.volumeID, Path: mount.path})
+		readOnly := mount.options.ReadOnly
+		wired := &wire.Mount{Volume: mount.volume, VolumeId: mount.volumeID, Path: mount.path, ReadOnly: &readOnly}
+		if mount.options.GuestUID != 0 {
+			wired.GuestUid = &mount.options.GuestUID
+		}
+		if mount.options.GuestGID != 0 {
+			wired.GuestGid = &mount.options.GuestGID
+		}
+		mounts = append(mounts, wired)
 	}
 	req := &wire.CreateMachineRequest{
 		RequestId:        newRequestID(),

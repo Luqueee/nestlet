@@ -25,7 +25,7 @@ mod terminal;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet ps | list\n       nestlet setup [--user] [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else the system host at /run/nestlet/host.sock, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\nFirst use: `sudo nestlet setup` installs the guest assets and a system host; `nestlet setup --user` a host for your user only (--linger keeps it running after logout).";
+const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet volume create NAME [--path DIR] | volume open NAME | volume rm NAME\n       nestlet snapshot MACHINE NAME [--volume-mode shared|copy]\n       nestlet fork MACHINE [--name NAME] [--volume-mode shared|copy]\n       nestlet ps | list\n       nestlet setup [--user] [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else the system host at /run/nestlet/host.sock, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\n`volume create` registers the host directory DIR under NAME, or creates a managed directory without --path; `volume create` and `volume open` print the name, the directory's host path and whether a machine has it mounted; `volume rm` only unregisters it and never deletes the directory. `--volume` mounts a volume read-write (or `ro`) with the guest-visible owner `uid=N,gid=N` (default 0:0), and many machines may mount one. A machine with mounts needs `--volume-mode shared` (the same live directories) or `copy` (independent copies) to `snapshot` or `fork`.\nFirst use: `sudo nestlet setup` installs the guest assets and a system host; `nestlet setup --user` a host for your user only (--linger keeps it running after logout).";
 /// What a bare `nestlet run` opens.
 const DEFAULT_IMAGE: &str = "alpine";
 const DEFAULT_SHELL: &str = "/bin/sh";
@@ -225,6 +225,41 @@ fn refusal(status: &tonic::Status) -> io::Error {
     error(status.message().to_owned())
 }
 
+/// `NAME<TAB>HOST PATH<TAB>mounted|unmounted`.
+fn volume_row(volume: &wire::Volume) -> String {
+    format!(
+        "{}\t{}\t{}",
+        safe(&volume.name),
+        safe(&volume.path),
+        if volume.mounted {
+            "mounted"
+        } else {
+            "unmounted"
+        }
+    )
+}
+
+/// An absent mode is sent as unspecified; the host refuses it for a machine with mounts.
+fn wire_mode(mode: Option<args::VolumeMode>) -> i32 {
+    (match mode {
+        None => wire::VolumeCheckpointMode::Unspecified,
+        Some(args::VolumeMode::Shared) => wire::VolumeCheckpointMode::Shared,
+        Some(args::VolumeMode::Copy) => wire::VolumeCheckpointMode::Copy,
+    }) as i32
+}
+
+/// A mount always states its access explicitly; the guest owner only when given.
+fn mount(mount: args::Mount) -> wire::Mount {
+    wire::Mount {
+        volume: mount.volume,
+        path: mount.path,
+        read_only: Some(mount.read_only),
+        guest_uid: mount.guest_uid,
+        guest_gid: mount.guest_gid,
+        ..Default::default()
+    }
+}
+
 /// The inventory line of a machine; a destroyed one is gone, as a released workspace was.
 fn inventory_row(machine: &wire::Machine) -> Option<String> {
     let state = match wire::MachineState::try_from(machine.state) {
@@ -309,6 +344,7 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
             network,
             remove,
             name,
+            mounts,
         } => {
             let image = match image {
                 Some(image) => image,
@@ -339,6 +375,7 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,
                     network,
+                    mounts: mounts.into_iter().map(mount).collect(),
                 },
                 tty,
             )
@@ -381,6 +418,75 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 .await
                 .map_err(|status| refusal(&status))?;
             println!("{}", safe(&machine.machine_id));
+            Ok(0)
+        }
+        args::Command::VolumeCreate { name, path } => {
+            let mut client = connect(&socket).await?;
+            let volume = client
+                .create_volume(wire::CreateVolumeRequest { name, path })
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", volume_row(&volume));
+            Ok(0)
+        }
+        args::Command::VolumeOpen(name) => {
+            let mut client = connect(&socket).await?;
+            let volume = client
+                .get_volume(name)
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", volume_row(&volume));
+            Ok(0)
+        }
+        args::Command::VolumeRm(name) => {
+            let mut client = connect(&socket).await?;
+            let volume = client
+                .delete_volume(name)
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&volume.name));
+            Ok(0)
+        }
+        args::Command::Snapshot {
+            machine,
+            name,
+            volume_mode,
+        } => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &machine).await?;
+            let request_id = random_uuid().map_err(|_| error("cannot generate request ID"))?;
+            let snapshot = client
+                .snapshot(wire::CreateSnapshotRequest {
+                    request_id,
+                    source: machine.machine_id,
+                    name,
+                    volume_mode: wire_mode(volume_mode),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&snapshot.name));
+            Ok(0)
+        }
+        args::Command::Fork {
+            machine,
+            name,
+            volume_mode,
+        } => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &machine).await?;
+            let request_id = random_uuid().map_err(|_| error("cannot generate request ID"))?;
+            let child = client
+                .fork(wire::ForkMachineRequest {
+                    request_id,
+                    source: machine.machine_id,
+                    name: name.unwrap_or_default(),
+                    volume_mode: wire_mode(volume_mode),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&child.machine_id));
             Ok(0)
         }
         args::Command::Rm { machine, force } => {

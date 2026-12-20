@@ -13,6 +13,9 @@ export interface CreateMachineOptions {
     readonly volume?: string;
     readonly volumeId?: string;
     readonly path: string;
+    readonly readOnly?: boolean;
+    readonly guestUid?: number;
+    readonly guestGid?: number;
   }[];
   readonly startTimeoutMs?: number;
   readonly networkTimeoutMs?: number;

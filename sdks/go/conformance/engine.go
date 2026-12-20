@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 
 	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 )
@@ -21,10 +23,20 @@ func startEngine(ctx context.Context, _ map[string]any) (*runningHost, error) {
 	if err != nil {
 		return nil, err
 	}
-	version, err := hostVersion(filepath.Join(engine, "bin", "nestlet-host"))
+	// The SDK selects its pinned version, which may differ from the host under test.
+	_, source, _, ok := runtime.Caller(0)
+	if !ok {
+		return nil, errors.New("cannot locate the Go SDK engine pin")
+	}
+	pin, err := os.ReadFile(filepath.Join(filepath.Dir(source), "../src/engine_pin.go"))
 	if err != nil {
 		return nil, err
 	}
+	match := regexp.MustCompile(`(?m)^const engineVersion = "([^"]+)"$`).FindSubmatch(pin)
+	if len(match) != 2 {
+		return nil, errors.New("cannot read the Go SDK engine pin")
+	}
+	version := string(match[1])
 	lab, err := os.MkdirTemp("", "ne-")
 	if err != nil {
 		return nil, err
@@ -52,6 +64,8 @@ func startEngine(ctx context.Context, _ map[string]any) (*runningHost, error) {
 		return fail(err)
 	}
 	// stop removes the directory of the socket: a placeholder inside the lab.
-	return &runningHost{client: client, socket: filepath.Join(lab, "none.sock"), terminate: func() error { return nil },
-		fixtures: map[string]string{"oci_archive": archive}}, nil
+	return &runningHost{
+		client: client, socket: filepath.Join(lab, "none.sock"), terminate: func() error { return nil },
+		fixtures: map[string]string{"oci_archive": archive},
+	}, nil
 }

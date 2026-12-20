@@ -34,6 +34,7 @@ pub(super) struct Start {
     pub(super) env: HashMap<String, String>,
     pub(super) stdin: bool,
     pub(super) network: bool,
+    pub(super) mounts: Vec<wire::Mount>,
 }
 
 /// The machine of a run, as far as it got: with `--rm` it is destroyed at the end, and it lives
@@ -187,6 +188,7 @@ async fn execute(
         env,
         stdin,
         network,
+        mounts,
     } = start;
     if network {
         let nat = match tokio::time::timeout(ATTACH_TIMEOUT, client.negotiate())
@@ -208,6 +210,7 @@ async fn execute(
                 reference: image,
             }),
             name,
+            mounts: mounts.clone(),
             nat: network.then_some(wire::NatNetwork {}),
             ownership_mode: if remove {
                 wire::OwnershipMode::Stream
@@ -217,7 +220,11 @@ async fn execute(
             ..Default::default()
         })
         .await
-        .map_err(|_| {
+        .map_err(|status| {
+            if !mounts.is_empty() {
+                // A refused mount names its volume or path; the host's message says which.
+                return Error::from(format!("machine failed to start: {}", status.message()));
+            }
             error(if network {
                 "network-enabled machine failed to start"
             } else {

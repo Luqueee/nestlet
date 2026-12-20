@@ -479,15 +479,14 @@
     },
     {
       "id": "machines.start-sources-are-checked-by-host",
-      "title": "A start that names both or neither of a disk and an image, or gives an image machine a bridge or volumes, is sent as given and refused with the host's reason",
+      "title": "A start that names both or neither of a disk and an image, or gives an image machine a bridge, is sent as given and refused with the host's reason",
       "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
       "requires": ["images", "bridge_network", "volumes"],
       "host": ["fake", "real"],
       "steps": [
         {"call": "start", "args": {"system": "no-such-disk", "image": "app:1", "cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
         {"call": "start", "args": {"cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
-        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "br0"}}, "error": {"reason": "unsupported_for_image_machines"}},
-        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "data", "path": "/data"}]}, "error": {"reason": "unsupported_for_image_machines"}}
+        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "br0"}}, "error": {"reason": "unsupported_for_image_machines"}}
       ]
     },
     {

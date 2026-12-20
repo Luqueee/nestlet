@@ -1,3 +1,5 @@
+import type { VolumeCheckpointMode } from '../facade/volume';
+import { VolumeCheckpointMode as WireVolumeCheckpointMode } from '../generated/volume_pb';
 import type { ByteSize } from './options';
 import { parseSize } from './size';
 import type { Machine } from '../model/core';
@@ -75,4 +77,12 @@ export function sourceId(source: Machine | string): string {
   if (typeof id !== 'string' || !id || (typeof source !== 'string' && !source.fork))
     throw new InvalidReferenceError('source', 'must be a Machine or a machine ID or name');
   return id;
+}
+
+/** The wire value of a snapshot or fork volume mode; absent is UNSPECIFIED, which the host rejects when it matters. */
+export function volumeMode(value: VolumeCheckpointMode | undefined): WireVolumeCheckpointMode {
+  if (value === undefined) return WireVolumeCheckpointMode.UNSPECIFIED;
+  if (value === 'shared') return WireVolumeCheckpointMode.SHARED;
+  if (value === 'copy') return WireVolumeCheckpointMode.COPY;
+  throw new MachineConfigError('volumeMode', "must be 'shared' or 'copy'");
 }

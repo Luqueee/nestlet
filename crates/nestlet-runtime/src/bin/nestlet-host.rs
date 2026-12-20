@@ -2,6 +2,8 @@ use std::{env, io, path::PathBuf};
 
 #[path = "nestlet-host/managed.rs"]
 mod managed;
+#[path = "../volume_path.rs"]
+mod volume_path;
 
 fn main() {
     // `Display`, not the `Debug` form a returned error would print: this is what the journal shows.
@@ -13,6 +15,24 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--volume-validate") {
+        if args.len() != 2 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "volume validation needs one path",
+            )
+            .into());
+        }
+        volume_path::validate(std::path::Path::new(&args[1]))?;
+        return Ok(());
+    }
+    // Workers run by `shared_volume` under the volume owner's identity; they take nothing else.
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--share-worker" || arg == "--copy-worker")
+    {
+        std::process::exit(nestlet_runtime::shared_volume::worker(&args));
+    }
     // `--engine DIR` is `NESTLET_ENGINE=DIR`, which the processes of a managed host inherit.
     if let Some(at) = args.iter().position(|arg| arg == "--engine") {
         let Some(dir) = args.get(at + 1).cloned() else {

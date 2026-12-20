@@ -47,8 +47,23 @@ fn command(
         .arg("-smp")
         .arg(spec.resources.cpus.to_string())
         .args(["-nodefaults", "-no-reboot", "-display", "none"]);
-    if matches!(spec.boot, Boot::SystemDisk(_)) {
-        command.args(["-machine", "q35"]);
+    // The daemons map guest memory, so it must be shared: a memfd-backed RAM block that every
+    // launch of the machine, restored ones included, declares alike.
+    let shared = !spec.filesystems.is_empty();
+    if shared {
+        command.arg("-object").arg(format!(
+            "memory-backend-memfd,id=mem,size={}M,share=on",
+            spec.resources.memory_mib
+        ));
+    }
+    let machine = match (matches!(spec.boot, Boot::SystemDisk(_)), shared) {
+        (true, true) => Some("q35,memory-backend=mem"),
+        (true, false) => Some("q35"),
+        (false, true) => Some("memory-backend=mem"),
+        (false, false) => None,
+    };
+    if let Some(machine) = machine {
+        command.args(["-machine", machine]);
     }
     if let Some(network) = spec.network {
         use std::fmt::Write;
@@ -148,6 +163,22 @@ fn command(
         command
             .arg("-drive")
             .arg(path_option("file=", disk.path, &format!("{suffix}{name}")));
+    }
+    // One vhost-user filesystem per daemon; the daemon, not QEMU, decides how it caches.
+    for (index, filesystem) in spec.filesystems.iter().enumerate() {
+        filesystem.validate()?;
+        command
+            .arg("-chardev")
+            .arg(path_option(
+                &format!("socket,id=nstfs{index},path="),
+                &filesystem.socket,
+                "",
+            ))
+            .arg("-device")
+            .arg(format!(
+                "vhost-user-fs-pci,chardev=nstfs{index},tag={}",
+                filesystem.tag
+            ));
     }
     command
         .args(["-device", "virtio-serial-pci"])
@@ -271,6 +302,7 @@ mod tests {
             }),
             disks: &[],
             network: Some(network),
+            filesystems: &[],
             restore: false,
         };
         let tap = (network.bridge.as_ref().unwrap().tap_source)("br0").unwrap();
@@ -279,6 +311,147 @@ mod tests {
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    fn args_with(
+        boot: Boot<'_>,
+        filesystems: &[crate::FilesystemAttach],
+        restore: bool,
+    ) -> io::Result<Vec<String>> {
+        let path = Path::new("/x");
+        let spec = MachineSpec {
+            platform: Platform::LINUX_X86_64,
+            resources: MachineResources {
+                cpus: 2,
+                memory_mib: 768,
+            },
+            boot,
+            disks: &[],
+            network: None,
+            filesystems,
+            restore,
+        };
+        command(path, &spec, Path::new("/run/control.sock"), None, None).map(|command| {
+            command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    fn direct() -> Boot<'static> {
+        let path = Path::new("/x");
+        Boot::Direct(DirectBoot {
+            kernel: path,
+            initramfs: path,
+            cmdline: "",
+        })
+    }
+
+    fn fs(socket: &str, tag: &str) -> crate::FilesystemAttach {
+        crate::FilesystemAttach {
+            socket: socket.into(),
+            tag: tag.into(),
+        }
+    }
+
+    fn pairs(args: &[String], flag: &str) -> Vec<String> {
+        args.windows(2)
+            .filter(|pair| pair[0] == flag)
+            .map(|pair| pair[1].clone())
+            .collect()
+    }
+
+    #[test]
+    fn directory_mounts_add_shared_memory_and_one_vhost_user_device_each_in_order() {
+        let list = [
+            fs("/run/a/fs.sock", "nstvol0"),
+            fs("/run/b/fs,odd.sock", "nstvol1"),
+        ];
+        let args = args_with(direct(), &list, false).unwrap();
+        assert_eq!(
+            pairs(&args, "-object"),
+            ["memory-backend-memfd,id=mem,size=768M,share=on"]
+        );
+        assert_eq!(pairs(&args, "-machine"), ["memory-backend=mem"]);
+        assert_eq!(pairs(&args, "-m"), ["768"]);
+        let chardevs: Vec<_> = pairs(&args, "-chardev")
+            .into_iter()
+            .filter(|c| c.starts_with("socket,id=nstfs"))
+            .collect();
+        // A comma in a path is doubled, so it stays inside the option.
+        assert_eq!(
+            chardevs,
+            [
+                "socket,id=nstfs0,path=/run/a/fs.sock",
+                "socket,id=nstfs1,path=/run/b/fs,,odd.sock",
+            ]
+        );
+        let devices: Vec<_> = pairs(&args, "-device")
+            .into_iter()
+            .filter(|d| d.starts_with("vhost-user-fs-pci"))
+            .collect();
+        assert_eq!(
+            devices,
+            [
+                "vhost-user-fs-pci,chardev=nstfs0,tag=nstvol0",
+                "vhost-user-fs-pci,chardev=nstfs1,tag=nstvol1",
+            ]
+        );
+        // The control channel keeps its own chardev.
+        assert!(
+            chardevs_of(&args).contains(&"socket,id=control,path=/run/control.sock".to_owned())
+        );
+        // Restoring declares exactly the same devices.
+        let restored = args_with(direct(), &list, true).unwrap();
+        let without = |args: &[String]| -> Vec<String> {
+            args.iter()
+                .filter(|a| *a != "-incoming" && *a != "defer")
+                .cloned()
+                .collect()
+        };
+        assert_eq!(without(&restored), args);
+        assert!(restored.iter().any(|a| a == "-incoming"));
+    }
+
+    fn chardevs_of(args: &[String]) -> Vec<String> {
+        pairs(args, "-chardev")
+    }
+
+    #[test]
+    fn a_system_disk_machine_shares_its_memory_through_its_machine_type() {
+        let path = Path::new("/x");
+        let boot = || {
+            Boot::SystemDisk(crate::SystemDiskBoot {
+                code: path,
+                vars: path,
+            })
+        };
+        let with = args_with(boot(), &[fs("/s", "t")], false).unwrap();
+        assert_eq!(pairs(&with, "-machine"), ["q35,memory-backend=mem"]);
+        let without = args_with(boot(), &[], false).unwrap();
+        assert_eq!(pairs(&without, "-machine"), ["q35"]);
+    }
+
+    #[test]
+    fn a_machine_without_directory_mounts_has_no_shared_memory_or_filesystem_devices() {
+        let args = args_with(direct(), &[], false).unwrap();
+        assert!(pairs(&args, "-object").is_empty());
+        assert!(pairs(&args, "-machine").is_empty());
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("vhost-user") || a.contains("nstfs") || a.contains("memfd"))
+        );
+    }
+
+    #[test]
+    fn a_tag_that_could_add_device_options_is_refused() {
+        for tag in ["", "a,b", "has space", &"t".repeat(37), "caf\u{e9}"] {
+            let error = args_with(direct(), &[fs("/s", tag)], false).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{tag:?}");
+        }
+        assert!(args_with(direct(), &[fs("/s", &"t".repeat(36))], false).is_ok());
     }
 
     #[test]
