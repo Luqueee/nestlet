@@ -63,16 +63,6 @@ message Volume {
     validate: {required: true}
   }];
 }
-// How a snapshot or fork treats the directories its machine has mounted.
-enum VolumeCheckpointMode {
-  option (nestlet.enum_model) = {};
-  // Not chosen. Rejected when the machine has directory mounts.
-  VOLUME_CHECKPOINT_MODE_UNSPECIFIED = 0;
-  // The checkpoint keeps referring to the same live directories; restoring does not revert their contents.
-  VOLUME_CHECKPOINT_MODE_SHARED = 1;
-  // The checkpoint takes independent copies of the directories' contents.
-  VOLUME_CHECKPOINT_MODE_COPY = 2;
-}
 // A volume mounted in a machine at a guest path.
 message Mount {
   option (nestlet.model) = {name: "MachineMount"};
@@ -92,4 +82,14 @@ message Mount {
   optional uint32 guest_uid = 5;
   // Group the guest sees on the mounted files. Absent is 0; the host always reports it.
   optional uint32 guest_gid = 6;
+}
+// How a snapshot or fork treats the directories its machine has mounted.
+enum VolumeCheckpointMode {
+  option (nestlet.enum_model) = {};
+  // Not chosen. Rejected when the machine has directory mounts.
+  VOLUME_CHECKPOINT_MODE_UNSPECIFIED = 0;
+  // The checkpoint keeps referring to the same live directories; restoring does not revert their contents.
+  VOLUME_CHECKPOINT_MODE_SHARED = 1;
+  // The checkpoint takes independent copies of the directories' contents.
+  VOLUME_CHECKPOINT_MODE_COPY = 2;
 }
