@@ -562,6 +562,7 @@ fn reply(message: wire::run_machine_process_response::Message) -> wire::RunMachi
 /// Starts the process the first message of `input` asks for, and relays it until it ends.
 pub(super) async fn run<S>(
     inner: Arc<Inner>,
+    caller: Caller,
     mut input: S,
 ) -> Result<ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>, Status>
 where
@@ -595,7 +596,7 @@ where
     } else {
         validate(&start)?;
     }
-    let slot = inner.slot(&start.machine_id)?;
+    let slot = inner.slot(&start.machine_id, caller)?;
     if start.image_default {
         if slot.image_digest.is_empty() {
             return Err(reason::status(
@@ -770,8 +771,9 @@ async fn relay(
 impl Service {
     pub(super) async fn run_machine_process_stream(
         &self,
+        caller: Caller,
         input: tonic::Streaming<wire::RunMachineProcessRequest>,
     ) -> Result<ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>, Status> {
-        run(self.inner()?, input).await
+        run(self.inner()?, caller, input).await
     }
 }

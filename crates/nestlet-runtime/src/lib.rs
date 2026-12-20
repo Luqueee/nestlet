@@ -32,7 +32,7 @@ pub use guest_oci::{
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
 #[doc(hidden)]
 pub use host_grpc::{host_store, locate_host_config, serve_host};
-pub use images::{ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
+pub use images::{Actor, ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
 pub use lifecycle::{
     MacOsWorkspaceConfig, ProxyConfig, StartError, SystemWorkspaceConfig, Workspace,
     WorkspaceConfig,

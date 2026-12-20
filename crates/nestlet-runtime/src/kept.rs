@@ -46,6 +46,8 @@ pub struct Adoptable {
     pub request: Vec<u8>,
     pub image_reference: String,
     pub image_digest: String,
+    /// The user who created it.
+    pub owner: u32,
 }
 
 struct Row {
@@ -56,6 +58,7 @@ struct Row {
     request: Vec<u8>,
     image_reference: String,
     image_digest: String,
+    owner: u32,
 }
 
 impl MachineStore {
@@ -77,6 +80,7 @@ impl MachineStore {
     pub fn create(
         self: &Arc<Self>,
         id: &str,
+        owner: u32,
         name: &str,
         request: Vec<u8>,
         image_reference: &str,
@@ -105,7 +109,11 @@ impl MachineStore {
         let inserted = self.db.write(|tx| {
             if !name.is_empty()
                 && tx
-                    .query_row("SELECT 1 FROM machines WHERE name = ?1", [name], |_| Ok(()))
+                    .query_row(
+                        "SELECT 1 FROM machines WHERE owner_uid = ?1 AND name = ?2",
+                        params![owner, name],
+                        |_| Ok(()),
+                    )
                     .map(|()| true)
                     .or_else(|error| match error {
                         rusqlite::Error::QueryReturnedNoRows => Ok(false),
@@ -128,7 +136,7 @@ impl MachineStore {
                     request,
                     image_reference,
                     image_digest,
-                    rustix::process::geteuid().as_raw(),
+                    owner,
                     created as i64
                 ],
             )
@@ -151,7 +159,7 @@ impl MachineStore {
         self.db.read(|conn| {
             let mut statement = conn
                 .prepare(
-                    "SELECT id, name, state, clean, request, image_reference, image_digest
+                    "SELECT id, name, state, clean, request, image_reference, image_digest, owner_uid
                      FROM machines ORDER BY created_at, id",
                 )
                 .map_err(sql)?;
@@ -165,6 +173,7 @@ impl MachineStore {
                         request: row.get(4)?,
                         image_reference: row.get(5)?,
                         image_digest: row.get(6)?,
+                        owner: row.get(7)?,
                     })
                 })
                 .map_err(sql)?
@@ -231,6 +240,7 @@ impl MachineStore {
                 request: row.request.clone(),
                 image_reference: row.image_reference.clone(),
                 image_digest: row.image_digest.clone(),
+                owner: row.owner,
             });
         }
         for name in dirs.iter().filter(|name| !known.contains(name.as_str())) {

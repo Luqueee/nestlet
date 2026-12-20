@@ -9,8 +9,8 @@ use std::time::Duration;
 use tonic::{Code, Status};
 
 use super::{
-    DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded, reason,
-    status_of, wire,
+    Caller, DEFAULT_START, Inner, Instance, MAX_OUTPUT, MachineResources, VolumeMount, bounded,
+    reason, status_of, wire,
 };
 use crate::build::context::{ContextError, Entry, Kind};
 use crate::build::{BuildSettings, dockerfile, stage, stage::BuildDir};
@@ -243,12 +243,17 @@ impl Inner {
     /// Runs the build whose context is already in `dir`; nothing is tagged unless it succeeds.
     pub(super) fn build(
         &self,
+        caller: Caller,
         header: wire::BuildHeader,
         dir: &BuildDir,
         cancel: &AtomicBool,
     ) -> Result<wire::BuildImageResponse, Status> {
         let settings = self.build_settings()?;
         let tag = crate::images::normalize_tag(&header.tag).map_err(status_of)?;
+        // Refused before the work, not after it.
+        self.images
+            .may_tag(&tag, self.actor(caller))
+            .map_err(status_of)?;
         let timeout = bounded(header.timeout_ms, DEFAULT_BUILD, MAX_BUILD, "timeout_ms")?;
         let network = match header.network.as_str() {
             "" => "none",
@@ -343,7 +348,7 @@ impl Inner {
         stage::extract(&dir.output_image(), "image.tar", &dir.result()).map_err(status_of)?;
         let info = self
             .images
-            .load(&dir.result(), Some(&tag))
+            .load(&dir.result(), Some(&tag), self.actor(caller))
             .map_err(status_of)?;
         Ok(wire::BuildImageResponse {
             image: Some(self.image_message(&info)),

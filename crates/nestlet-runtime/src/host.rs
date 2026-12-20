@@ -115,6 +115,9 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
             );
             // passt is optional: without it a machine has no user-mode network.
             Arc::new(match tool("passt", None) {
+                Ok(passt) if crate::install::is_system() => backend
+                    .with_passt(passt)
+                    .with_passt_dir(crate::install::private_passt_dir()?),
                 Ok(passt) => backend.with_passt(passt),
                 Err(_) => backend,
             })

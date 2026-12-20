@@ -22,7 +22,7 @@ impl Drop for Dir {
 
 fn kept(store: &Arc<MachineStore>, id: &str, name: &str, clean: bool) -> KeptMachine {
     let machine = store
-        .create(id, name, id.as_bytes().to_vec(), "alpine", "sha256:1")
+        .create(id, 1000, name, id.as_bytes().to_vec(), "alpine", "sha256:1")
         .unwrap();
     machine.publish().unwrap();
     machine.set_clean(clean).unwrap();
@@ -78,7 +78,7 @@ fn a_creation_or_removal_that_was_interrupted_is_finished() {
     let first = MachineStore::open(&dir.0).unwrap();
     // Killed after the row and before the machine was published.
     let creating = first
-        .create("c", "x", vec![], "alpine", "sha256:1")
+        .create("c", 1000, "x", vec![], "alpine", "sha256:1")
         .unwrap();
     // Killed after marking the removal.
     let removing = kept(&first, "r", "y", true);
@@ -96,7 +96,7 @@ fn a_creation_or_removal_that_was_interrupted_is_finished() {
     }
     // The name can be used again.
     second
-        .create("n", "x", vec![], "alpine", "sha256:1")
+        .create("n", 1000, "x", vec![], "alpine", "sha256:1")
         .unwrap();
 }
 
@@ -118,26 +118,32 @@ fn a_name_is_taken_once_across_hosts_and_unnamed_machines_do_not_clash() {
         MachineStore::open(&dir.0).unwrap(),
     );
     let web = first
-        .create("a", "web", vec![], "alpine", "sha256:1")
+        .create("a", 1000, "web", vec![], "alpine", "sha256:1")
         .unwrap();
     let error = second
-        .create("b", "web", vec![], "alpine", "sha256:1")
+        .create("b", 1000, "web", vec![], "alpine", "sha256:1")
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::AlreadyExists);
     assert!(
         !second.root.join("b").exists(),
         "a refused creation left a directory"
     );
+    // Another user may take the same name.
     second
-        .create("c", "", vec![], "alpine", "sha256:1")
+        .create("f", 1001, "web", vec![], "alpine", "sha256:1")
+        .unwrap()
+        .remove()
         .unwrap();
     second
-        .create("d", "", vec![], "alpine", "sha256:1")
+        .create("c", 1000, "", vec![], "alpine", "sha256:1")
+        .unwrap();
+    second
+        .create("d", 1000, "", vec![], "alpine", "sha256:1")
         .unwrap();
     web.remove().unwrap();
     assert!(!row_exists(&first, "a") && !first.root.join("a").exists());
     second
-        .create("e", "web", vec![], "alpine", "sha256:1")
+        .create("e", 1000, "web", vec![], "alpine", "sha256:1")
         .unwrap();
 }
 

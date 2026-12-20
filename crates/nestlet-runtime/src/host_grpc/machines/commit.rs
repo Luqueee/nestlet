@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tonic::{Code, Status};
 
-use super::{Inner, VolumeMount, reason, status_of, wire};
+use super::{Caller, Inner, VolumeMount, reason, status_of, wire};
 use crate::build::stage::{self, BuildDir};
 use reason::ErrorReason;
 
@@ -38,6 +38,7 @@ pub(super) fn rfc3339(secs: u64) -> String {
 impl Inner {
     pub(super) fn commit(
         &self,
+        caller: Caller,
         request: wire::PublishMachineImageRequest,
         cancel: &AtomicBool,
     ) -> Result<wire::Image, Status> {
@@ -50,7 +51,11 @@ impl Inner {
             )
         })?;
         let tag = crate::images::normalize_tag(&request.tag).map_err(status_of)?;
-        let slot = self.slot(&request.machine_id)?;
+        // Refused before the work, not after it.
+        self.images
+            .may_tag(&tag, self.actor(caller))
+            .map_err(status_of)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         if slot.image_digest.is_empty() {
             return Err(reason::failed_precondition(
                 "only a machine that runs an image can be committed; seal a system disk machine instead",
@@ -115,7 +120,13 @@ impl Inner {
             .map_or(0, |elapsed| elapsed.as_secs());
         let info = self
             .images
-            .commit_layer(&slot.image_digest, &layer, &tag, &rfc3339(now))
+            .commit_layer(
+                &slot.image_digest,
+                &layer,
+                &tag,
+                &rfc3339(now),
+                self.actor(caller),
+            )
             .map_err(status_of)?;
         Ok(self.image_message(&info))
     }

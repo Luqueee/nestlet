@@ -42,7 +42,11 @@ async fn open_with(
 ) -> Result<(Feed, Out), Status> {
     let (feed, receiver) = mpsc::channel(8);
     feed.send(up(Up::Start(start))).await.unwrap();
-    let run = process::run(f.service.inner().unwrap(), ReceiverStream::new(receiver));
+    let run = process::run(
+        f.service.inner().unwrap(),
+        me(),
+        ReceiverStream::new(receiver),
+    );
     tokio::pin!(run);
     let mut announced = false;
     loop {
@@ -338,10 +342,14 @@ async fn a_malformed_start_is_invalid_and_opens_nothing() {
     // The first message must be the start.
     let (feed, receiver) = mpsc::channel(1);
     feed.send(up(Up::Eof(true))).await.unwrap();
-    let error = process::run(f.service.inner().unwrap(), ReceiverStream::new(receiver))
-        .await
-        .err()
-        .unwrap();
+    let error = process::run(
+        f.service.inner().unwrap(),
+        me(),
+        ReceiverStream::new(receiver),
+    )
+    .await
+    .err()
+    .unwrap();
     assert_eq!(error.code(), Code::InvalidArgument);
     assert!(f.probe.guest_processes.lock().unwrap().is_empty());
 }
@@ -376,7 +384,7 @@ async fn cancelling_ends_the_guest_process_and_frees_the_machine() {
     guest_stream_ended(&guest).await;
     drop(feed);
     // Nothing is left to wait for.
-    let slot = f.service.inner().unwrap().slot(&id).unwrap();
+    let slot = f.service.inner().unwrap().slot(&id, me()).unwrap();
     slot.procs.close_and_join(WAIT).unwrap();
 }
 
@@ -435,7 +443,7 @@ async fn a_restarted_machine_takes_processes_again() {
 async fn a_process_that_will_not_end_leaves_the_machine_cleanup_failed_until_it_does() {
     let f = fixture(&[], 1);
     let id = f.start("r1", "").await.unwrap().machine_id;
-    let slot = f.service.inner().unwrap().slot(&id).unwrap();
+    let slot = f.service.inner().unwrap().slot(&id, me()).unwrap();
     // A registration the machine cannot cancel: nothing relays it.
     let stuck = slot.procs.register().unwrap();
     let error = f.stop(&id).await.unwrap_err();
@@ -524,7 +532,13 @@ async fn processes_close_open_and_count() {
 }
 
 fn state_of(f: &Fixture, id: &str) -> i32 {
-    f.service.inner().unwrap().slot(id).unwrap().machine().state
+    f.service
+        .inner()
+        .unwrap()
+        .slot(id, me())
+        .unwrap()
+        .machine()
+        .state
 }
 
 #[test]

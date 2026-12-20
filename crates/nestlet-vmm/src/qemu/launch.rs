@@ -164,6 +164,7 @@ fn command(
 pub(super) fn launch(
     executable: &Path,
     passt: Option<&Path>,
+    passt_dir: Option<&Path>,
     spec: &MachineSpec<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
@@ -181,6 +182,7 @@ pub(super) fn launch(
             Some(Passt::start(
                 passt,
                 dir,
+                passt_dir,
                 &network.forwards,
                 network.host_loopback,
             )?)
@@ -190,7 +192,7 @@ pub(super) fn launch(
     let passt_socket = passt
         .as_ref()
         .and_then(|_| socket.parent())
-        .map(passt::socket);
+        .map(|dir| passt::files(dir, passt_dir).0);
     let mut command = command(
         executable,
         spec,

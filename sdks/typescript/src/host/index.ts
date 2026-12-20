@@ -3,7 +3,7 @@ import { isAbsolute, join } from 'node:path';
 import type { HostConnector } from '../rpc/connection';
 import type { NestletClientOptions } from '../model/core';
 import { channel } from '../rpc/channel';
-import { launchManaged } from './managed';
+import { launchManaged, refusalNoted, systemHost, systemTrust, type SystemSocket } from './managed';
 
 /** `$XDG_RUNTIME_DIR/nestlet/host.sock`, where a systemd-held or foreground host listens. */
 function standardSocket(): string | undefined {
@@ -24,10 +24,14 @@ function accepts(path: string, signal: AbortSignal): Promise<boolean> {
 }
 
 /**
- * Explicit `socketPath`, else the standard socket when it accepts a connection, else a private
- * `nestlet-host --managed` from `PATH`.
+ * Explicit `socketPath`, else the standard socket when it accepts a connection (the system host's
+ * when root owns it, then the user's), else a private user `nestlet-host --managed` from `PATH`.
+ * `system` is the system host's socket; only tests change it.
  */
-export function hostConnector(options: NestletClientOptions = {}): HostConnector {
+export function hostConnector(
+  options: NestletClientOptions = {},
+  system: SystemSocket = systemHost,
+): HostConnector {
   return async (signal) => {
     signal.throwIfAborted();
     if (options.socketPath !== undefined) {
@@ -39,9 +43,13 @@ export function hostConnector(options: NestletClientOptions = {}): HostConnector
         throw new Error('Invalid Nestlet socket path');
       return channel(options.socketPath);
     }
+    const trust = await systemTrust(system);
+    if (trust === true && (await accepts(system.path, signal))) return channel(system.path);
     const standard = standardSocket();
     if (standard !== undefined && (await accepts(standard, signal))) return channel(standard);
     signal.throwIfAborted();
-    return launchManaged(signal);
+    return launchManaged(signal).catch((error: unknown) => {
+      throw refusalNoted(error, system, trust);
+    });
   };
 }

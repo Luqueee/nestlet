@@ -658,6 +658,7 @@ async fn run_process(f: &Fixture, start: wire::ProcessStart) -> Result<(), Statu
     .unwrap();
     let call = tokio::spawn(process::run(
         f.service.inner().unwrap(),
+        me(),
         tokio_stream::wrappers::ReceiverStream::new(receiver),
     ));
     let guest = loop {

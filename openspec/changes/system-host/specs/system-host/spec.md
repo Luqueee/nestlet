@@ -42,11 +42,22 @@ The socket of a system host SHALL have mode 0666. The host SHALL read the user i
 - **THEN** a user outside that group cannot connect and members are served as themselves
 
 ### Requirement: Resources belong to their creator
-A system host SHALL record the caller's user id on every machine, snapshot and volume it creates. A call that names one of these resources SHALL resolve it among the caller's own and otherwise fail as not found, exactly as for a resource that does not exist. List calls SHALL return only the caller's resources and names SHALL be scoped per owner. Root SHALL NOT be treated differently from another user. An owner SHALL survive a host restart.
+A system host SHALL record the caller's user id on every machine, snapshot, volume and sealed disk it creates, and the owner SHALL survive a host restart. A disk the operator imported belongs to no one and is everyone's. A call that names one of these resources SHALL resolve it among the caller's own and otherwise fail as not found, exactly as for a resource that does not exist. Root SHALL NOT be treated differently from another user.
 
 #### Scenario: Another user's machine by ID
 - **WHEN** a user addresses the ID of a machine another user created
 - **THEN** the call fails as not found, identically to an ID that never existed
+
+#### Scenario: Kept machine after a restart
+- **WHEN** the host restarts and adopts a kept machine
+- **THEN** only the user who created it can list, start or delete it
+
+#### Scenario: Sealed disk
+- **WHEN** a user seals a disk and another user opens it or starts a machine from it
+- **THEN** the call fails as not found and the owner's own calls succeed
+
+### Requirement: Lists and names are per user
+List calls SHALL return only the caller's resources. Names of machines, volumes and snapshots, and request IDs, SHALL be scoped per owner, so two users may use the same one.
 
 #### Scenario: Listing
 - **WHEN** two users have machines and one of them lists machines
@@ -55,10 +66,6 @@ A system host SHALL record the caller's user id on every machine, snapshot and v
 #### Scenario: Same name, two users
 - **WHEN** two users create a machine or a volume with the same name
 - **THEN** both succeed and each name resolves to its creator's resource
-
-#### Scenario: Kept machine after a restart
-- **WHEN** the host restarts and adopts a kept machine
-- **THEN** only the user who created it can list, start or delete it
 
 #### Scenario: Name that is not a name
 - **WHEN** a user creates a volume or machine whose name contains a path separator or `..`

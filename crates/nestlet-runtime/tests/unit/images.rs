@@ -5,6 +5,7 @@ use nestlet_images::GuestArch;
 use sha2::{Digest, Sha256};
 
 use super::*;
+use crate::Actor;
 
 struct Dir(PathBuf);
 
@@ -167,13 +168,13 @@ fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {
     let catalog = dir.catalog();
     let (bytes, digest) = archive(&[rootfs()], CREATED);
     let info = catalog
-        .load(&dir.file("a.tar", &bytes), Some("App"))
+        .load(&dir.file("a.tar", &bytes), Some("App"), Actor::Unrestricted)
         .unwrap_err();
     // Tags are lower case: the failure leaves nothing behind.
     assert_eq!(info.kind(), ErrorKind::InvalidInput);
     assert!(catalog.list().unwrap().is_empty());
     let info = catalog
-        .load(&dir.file("a.tar", &bytes), Some("app"))
+        .load(&dir.file("a.tar", &bytes), Some("app"), Actor::Unrestricted)
         .unwrap();
     assert_eq!(info.digest, digest);
     assert_eq!(info.tags, ["app:latest"]);
@@ -196,7 +197,7 @@ fn an_archive_is_verified_loaded_tagged_listed_and_inspected() {
     // The same archive again changes nothing.
     assert_eq!(
         catalog
-            .load(&dir.file("a.tar", &bytes), None)
+            .load(&dir.file("a.tar", &bytes), None, Actor::Unrestricted)
             .unwrap()
             .digest,
         digest
@@ -214,7 +215,11 @@ fn a_saved_image_loads_elsewhere_with_the_same_digest() {
         CREATED,
     );
     catalog
-        .load(&dir.file("a.tar", &bytes), Some("app:1"))
+        .load(
+            &dir.file("a.tar", &bytes),
+            Some("app:1"),
+            Actor::Unrestricted,
+        )
         .unwrap();
     let mut saved = Vec::new();
     catalog.save("app:1", &mut saved).unwrap();
@@ -225,7 +230,7 @@ fn a_saved_image_loads_elsewhere_with_the_same_digest() {
     let other = Dir::new("roundtrip-other");
     let loaded = other
         .catalog()
-        .load(&other.file("s.tar", &saved), None)
+        .load(&other.file("s.tar", &saved), None, Actor::Unrestricted)
         .unwrap();
     assert_eq!(loaded.digest, digest);
     assert_eq!(other.catalog().inspect(&digest).unwrap().layers.len(), 2);
@@ -237,7 +242,11 @@ fn a_digest_mismatch_adds_nothing_and_leaves_earlier_images_alone() {
     let catalog = dir.catalog();
     let (good, digest) = archive(&[rootfs()], CREATED);
     catalog
-        .load(&dir.file("good.tar", &good), Some("keep"))
+        .load(
+            &dir.file("good.tar", &good),
+            Some("keep"),
+            Actor::Unrestricted,
+        )
         .unwrap();
     // Flip one byte of the layer inside the archive.
     let layer = rootfs();
@@ -251,7 +260,11 @@ fn a_digest_mismatch_adds_nothing_and_leaves_earlier_images_alone() {
     let (other, _) = archive(&[tar_bytes(&[Entry::File("x", b"y")])], CREATED);
     for corrupt in [bad, other[..other.len() / 2].to_vec()] {
         let error = catalog
-            .load(&dir.file("bad.tar", &corrupt), Some("new"))
+            .load(
+                &dir.file("bad.tar", &corrupt),
+                Some("new"),
+                Actor::Unrestricted,
+            )
             .unwrap_err();
         assert!(
             error.to_string().contains("verification failed")
@@ -284,7 +297,11 @@ fn unsafe_layer_entries_and_foreign_archives_are_rejected() {
     for entry in escapes {
         let (bytes, _) = archive(&[tar_bytes(&[entry])], CREATED);
         let error = catalog
-            .load(&dir.file("u.tar", &bytes), Some("evil"))
+            .load(
+                &dir.file("u.tar", &bytes),
+                Some("evil"),
+                Actor::Unrestricted,
+            )
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         assert!(
@@ -308,7 +325,7 @@ fn unsafe_layer_entries_and_foreign_archives_are_rejected() {
         tar_bytes(&[Entry::File("blobs/sha256/../../x", b"{}")]),
     ] {
         let error = catalog
-            .load(&dir.file("f.tar", &foreign), None)
+            .load(&dir.file("f.tar", &foreign), None, Actor::Unrestricted)
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::InvalidInput, "{error}");
     }
@@ -329,7 +346,7 @@ fn an_archive_over_the_limit_is_refused() {
     .unwrap();
     let (bytes, _) = archive(&[rootfs()], CREATED);
     let error = catalog
-        .load(&dir.file("big.tar", &bytes), None)
+        .load(&dir.file("big.tar", &bytes), None, Actor::Unrestricted)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::StorageFull);
     assert!(catalog.list().unwrap().is_empty());
@@ -342,11 +359,13 @@ fn tags_move_without_touching_content_and_remove_respects_pins() {
     let (one, d1) = archive(&[rootfs()], CREATED);
     let (two, d2) = archive(&[rootfs(), tar_bytes(&[Entry::File("n", b"2")])], CREATED);
     catalog
-        .load(&dir.file("1.tar", &one), Some("api:1"))
+        .load(&dir.file("1.tar", &one), Some("api:1"), Actor::Unrestricted)
         .unwrap();
-    catalog.load(&dir.file("2.tar", &two), None).unwrap();
+    catalog
+        .load(&dir.file("2.tar", &two), None, Actor::Unrestricted)
+        .unwrap();
     // Moving a tag leaves the old content where it was.
-    let moved = catalog.tag(&d2, "api:1").unwrap();
+    let moved = catalog.tag(&d2, "api:1", Actor::Unrestricted).unwrap();
     assert_eq!(moved.tags, ["api:1"]);
     assert_eq!(catalog.inspect("api:1").unwrap().info.digest, d2);
     let old = catalog.inspect(&d1).unwrap().info;
@@ -354,27 +373,33 @@ fn tags_move_without_touching_content_and_remove_respects_pins() {
     // A pinned image cannot be deleted, and neither pruned.
     let pin = catalog.pin(&d1).unwrap();
     assert_eq!(pin.digest(), d1);
-    let error = catalog.remove(&d1).unwrap_err();
+    let error = catalog.remove(&d1, Actor::Unrestricted).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::ResourceBusy);
     assert_eq!(error.to_string(), format!("image in use: {d1}"));
-    assert_eq!(catalog.prune().unwrap(), Pruned::default());
+    assert_eq!(
+        catalog.prune(Actor::Unrestricted).unwrap(),
+        Pruned::default()
+    );
     drop(pin);
     // Untagging keeps the content; deleting by digest removes it with its tags.
-    let (info, deleted) = catalog.remove("api:1").unwrap();
+    let (info, deleted) = catalog.remove("api:1", Actor::Unrestricted).unwrap();
     assert_eq!((info.digest.as_str(), deleted), (d2.as_str(), false));
     assert_eq!(catalog.list().unwrap().len(), 2);
-    catalog.tag(&d2, "keep").unwrap();
-    let pruned = catalog.prune().unwrap();
+    catalog.tag(&d2, "keep", Actor::Unrestricted).unwrap();
+    let pruned = catalog.prune(Actor::Unrestricted).unwrap();
     assert_eq!(pruned.removed, std::slice::from_ref(&d1));
     assert!(pruned.reclaimed_bytes > 0, "{pruned:?}");
-    let (_, deleted) = catalog.remove(&d2).unwrap();
+    let (_, deleted) = catalog.remove(&d2, Actor::Unrestricted).unwrap();
     assert!(deleted);
     assert!(catalog.list().unwrap().is_empty());
     assert_eq!(
         catalog.inspect("keep").unwrap_err().kind(),
         ErrorKind::NotFound
     );
-    assert_eq!(catalog.remove(&d1).unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(
+        catalog.remove(&d1, Actor::Unrestricted).unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
 }
 
 /// Docker's short form: what a pull stores and what a lookup, load, tag or remove resolves.
@@ -410,9 +435,15 @@ fn every_spelling_of_a_tag_finds_the_same_image_and_old_catalogs_still_resolve()
     let file = dir.file("a.tar", &bytes);
     // Stored as a pull stores it (fully qualified) and as a local load names it.
     catalog
-        .load(&file, Some("docker.io/library/alpine:latest"))
+        .load(
+            &file,
+            Some("docker.io/library/alpine:latest"),
+            Actor::Unrestricted,
+        )
         .unwrap();
-    catalog.tag(&digest, "fixture:1").unwrap();
+    catalog
+        .tag(&digest, "fixture:1", Actor::Unrestricted)
+        .unwrap();
     for spelling in [
         "alpine",
         "alpine:latest",
@@ -435,7 +466,8 @@ fn every_spelling_of_a_tag_finds_the_same_image_and_old_catalogs_still_resolve()
     // A catalog written before the short form kept the qualified name as its key.
     let legacy = Dir::new("legacy-tags");
     let old = legacy.catalog();
-    old.load(&legacy.file("a.tar", &bytes), None).unwrap();
+    old.load(&legacy.file("a.tar", &bytes), None, Actor::Unrestricted)
+        .unwrap();
     std::fs::write(
         legacy.0.join("images").join("tags.json"),
         serde_json::json!({"tags": {"docker.io/library/alpine:3": digest}}).to_string(),
@@ -443,7 +475,9 @@ fn every_spelling_of_a_tag_finds_the_same_image_and_old_catalogs_still_resolve()
     .unwrap();
     assert_eq!(old.inspect("alpine:3").unwrap().info.digest, digest);
     // Removing by another spelling removes that tag only.
-    catalog.remove("docker.io/library/alpine").unwrap();
+    catalog
+        .remove("docker.io/library/alpine", Actor::Unrestricted)
+        .unwrap();
     assert!(!catalog.contains("alpine").unwrap());
     assert!(catalog.contains("fixture:1").unwrap());
 }
@@ -516,11 +550,19 @@ fn a_committed_layer_is_published_over_its_source() {
     let catalog = dir.catalog();
     let (bytes, digest) = archive(&[rootfs()], CREATED);
     let archive_file = dir.file("app.tar", &bytes);
-    catalog.load(&archive_file, Some("app")).unwrap();
+    catalog
+        .load(&archive_file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let extra = layer(&[("etc/added", Some(b"new\n")), ("etc/.wh.hostname2", None)]);
     let extra_file = dir.file("layer.tar", &extra);
     let info = catalog
-        .commit_layer(&digest, &extra_file, "app:2", "2025-12-15T00:00:00Z")
+        .commit_layer(
+            &digest,
+            &extra_file,
+            "app:2",
+            "2025-12-15T00:00:00Z",
+            Actor::Unrestricted,
+        )
         .unwrap();
     assert_ne!(info.digest, digest);
     let detail = catalog.inspect("app:2").unwrap();
@@ -539,7 +581,7 @@ fn a_committed_layer_is_published_over_its_source() {
     assert_eq!(
         Dir::new("commit-b")
             .catalog()
-            .load(&dir.file("again.tar", &saved), None)
+            .load(&dir.file("again.tar", &saved), None, Actor::Unrestricted)
             .unwrap()
             .digest,
         info.digest
@@ -552,16 +594,20 @@ fn a_bad_layer_or_source_adds_nothing() {
     let catalog = dir.catalog();
     let (bytes, digest) = archive(&[rootfs()], CREATED);
     catalog
-        .load(&dir.file("app.tar", &bytes), Some("app"))
+        .load(
+            &dir.file("app.tar", &bytes),
+            Some("app"),
+            Actor::Unrestricted,
+        )
         .unwrap();
     let escape = dir.file("bad.tar", &layer(&[("../escape", Some(b"x"))]));
     let error = catalog
-        .commit_layer(&digest, &escape, "bad:1", CREATED)
+        .commit_layer(&digest, &escape, "bad:1", CREATED, Actor::Unrestricted)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::InvalidInput);
     let good = dir.file("good.tar", &layer(&[("etc/x", Some(b"x"))]));
     let error = catalog
-        .commit_layer("absent", &good, "bad:1", CREATED)
+        .commit_layer("absent", &good, "bad:1", CREATED, Actor::Unrestricted)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotFound);
     assert_eq!(catalog.list().unwrap().len(), 1);
@@ -588,7 +634,7 @@ fn concurrent_pins_removals_and_prunes_never_take_a_held_image() {
     let catalog = dir.catalog();
     let (bytes, digest) = archive(&[rootfs()], CREATED);
     let file = dir.file("a.tar", &bytes);
-    catalog.load(&file, None).unwrap();
+    catalog.load(&file, None, Actor::Unrestricted).unwrap();
     let held = AtomicUsize::new(0);
     let pinned = AtomicUsize::new(0);
     let expected =
@@ -616,28 +662,31 @@ fn concurrent_pins_removals_and_prunes_never_take_a_held_image() {
         }
         scope.spawn(|| {
             for _ in 0..150 {
-                if let Err(error) = catalog.remove(&digest) {
+                if let Err(error) = catalog.remove(&digest, Actor::Unrestricted) {
                     assert!(expected(&error), "{error}");
                 }
-                catalog.load(&file, None).unwrap();
+                catalog.load(&file, None, Actor::Unrestricted).unwrap();
             }
         });
         scope.spawn(|| {
             for _ in 0..150 {
-                catalog.prune().unwrap();
+                catalog.prune(Actor::Unrestricted).unwrap();
                 catalog.list().unwrap();
-                catalog.load(&file, None).unwrap();
+                catalog.load(&file, None, Actor::Unrestricted).unwrap();
             }
         });
     });
     assert_eq!(held.load(Ordering::SeqCst), 0);
     assert!(pinned.load(Ordering::SeqCst) > 0);
     // Pins left with their holders: the image is removable once, and no layout is orphaned.
-    catalog.load(&file, None).unwrap();
-    assert!(catalog.remove(&digest).unwrap().1);
+    catalog.load(&file, None, Actor::Unrestricted).unwrap();
+    assert!(catalog.remove(&digest, Actor::Unrestricted).unwrap().1);
     assert!(catalog.list().unwrap().is_empty());
     assert_eq!(
-        catalog.remove(&digest).unwrap_err().kind(),
+        catalog
+            .remove(&digest, Actor::Unrestricted)
+            .unwrap_err()
+            .kind(),
         ErrorKind::NotFound
     );
     assert!(published(&dir).is_empty(), "{:?}", published(&dir));
@@ -649,7 +698,9 @@ fn a_held_pin_survives_removal_and_prune_attempts_from_other_threads() {
     let dir = Dir::new("held");
     let catalog = dir.catalog();
     let (bytes, digest) = archive(&[rootfs()], CREATED);
-    catalog.load(&dir.file("a.tar", &bytes), None).unwrap();
+    catalog
+        .load(&dir.file("a.tar", &bytes), None, Actor::Unrestricted)
+        .unwrap();
     let pin = catalog.pin(&digest).unwrap();
     let second = catalog.pin(&digest).unwrap();
     std::thread::scope(|scope| {
@@ -657,10 +708,19 @@ fn a_held_pin_survives_removal_and_prune_attempts_from_other_threads() {
             scope.spawn(|| {
                 for _ in 0..20 {
                     assert_eq!(
-                        catalog.remove(&digest).unwrap_err().kind(),
+                        catalog
+                            .remove(&digest, Actor::Unrestricted)
+                            .unwrap_err()
+                            .kind(),
                         ErrorKind::ResourceBusy
                     );
-                    assert!(catalog.prune().unwrap().removed.is_empty());
+                    assert!(
+                        catalog
+                            .prune(Actor::Unrestricted)
+                            .unwrap()
+                            .removed
+                            .is_empty()
+                    );
                 }
             });
         }
@@ -669,11 +729,14 @@ fn a_held_pin_survives_removal_and_prune_attempts_from_other_threads() {
     // Every holder must let go before the image can go.
     drop(pin);
     assert_eq!(
-        catalog.remove(&digest).unwrap_err().kind(),
+        catalog
+            .remove(&digest, Actor::Unrestricted)
+            .unwrap_err()
+            .kind(),
         ErrorKind::ResourceBusy
     );
     drop(second);
-    assert!(catalog.remove(&digest).unwrap().1);
+    assert!(catalog.remove(&digest, Actor::Unrestricted).unwrap().1);
 }
 
 #[test]
@@ -682,7 +745,7 @@ fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging(
     let catalog = dir.catalog();
     let (keep, keep_digest) = archive(&[rootfs()], CREATED);
     catalog
-        .load(&dir.file("k.tar", &keep), Some("keep"))
+        .load(&dir.file("k.tar", &keep), Some("keep"), Actor::Unrestricted)
         .unwrap();
     let before = published(&dir);
     // The stream ends in the middle of the layer blob, after everything before it was unpacked.
@@ -696,6 +759,7 @@ fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging(
         .load(
             &dir.file("cut.tar", &full[..at + layer.len() / 2]),
             Some("new"),
+            Actor::Unrestricted,
         )
         .unwrap_err();
     assert_ne!(error.kind(), ErrorKind::NotFound, "{error}");
@@ -713,7 +777,11 @@ fn an_interrupted_transfer_leaves_no_entry_and_the_next_open_sweeps_its_staging(
     assert_eq!(dir.staged(), 0);
     assert_eq!(
         catalog
-            .load(&dir.file("full.tar", &full), Some("new"))
+            .load(
+                &dir.file("full.tar", &full),
+                Some("new"),
+                Actor::Unrestricted
+            )
             .unwrap()
             .digest,
         digest
@@ -745,7 +813,9 @@ fn a_layout_left_by_a_crash_before_its_metadata_is_not_an_image_and_is_replaced(
         catalog.pin(&digest).unwrap_err().kind(),
         ErrorKind::NotFound
     );
-    let info = catalog.load(&dir.file("a.tar", &bytes), None).unwrap();
+    let info = catalog
+        .load(&dir.file("a.tar", &bytes), None, Actor::Unrestricted)
+        .unwrap();
     assert_eq!(info.digest, digest);
     assert!(!orphan.join("junk").exists());
     assert!(
@@ -768,7 +838,7 @@ fn storage_exhausted_child() {
     let catalog = ImageCatalog::open(&root, ImageLimits::default()).unwrap();
     let before = catalog.list().unwrap();
     let error = catalog
-        .load(&root.join("big.tar"), Some("big"))
+        .load(&root.join("big.tar"), Some("big"), Actor::Unrestricted)
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::FileTooLarge, "{error}");
     assert_eq!(catalog.list().unwrap(), before);
@@ -782,7 +852,7 @@ fn a_write_failure_during_a_load_leaves_the_catalog_unchanged() {
     let catalog = dir.catalog();
     let (keep, keep_digest) = archive(&[rootfs()], CREATED);
     catalog
-        .load(&dir.file("k.tar", &keep), Some("keep"))
+        .load(&dir.file("k.tar", &keep), Some("keep"), Actor::Unrestricted)
         .unwrap();
     let (big, big_digest) = archive(
         &[tar_bytes(&[Entry::File("big", &[7u8; 64 << 10])])],
@@ -811,7 +881,7 @@ fn a_write_failure_during_a_load_leaves_the_catalog_unchanged() {
     assert_eq!(dir.catalog().list().unwrap().len(), 1);
     assert_eq!(
         dir.catalog()
-            .load(&dir.0.join("big.tar"), Some("big"))
+            .load(&dir.0.join("big.tar"), Some("big"), Actor::Unrestricted)
             .unwrap()
             .digest,
         big_digest
@@ -882,7 +952,9 @@ fn two_hosts_publishing_the_same_image_leave_one_intact_image_with_every_tag() {
                 let catalog = dir.catalog();
                 barrier.wait();
                 for round in 0..10 {
-                    let info = catalog.load(file, Some(&format!("{tag}:{round}"))).unwrap();
+                    let info = catalog
+                        .load(file, Some(&format!("{tag}:{round}")), Actor::Unrestricted)
+                        .unwrap();
                     assert_eq!(info.digest, *digest);
                 }
             });
@@ -905,15 +977,85 @@ fn a_pin_held_by_one_host_protects_the_image_from_removal_and_prune_by_another()
     let dir = Dir::new("shared-pin");
     let (bytes, digest) = archive(&[rootfs()], CREATED);
     let (first, second) = (dir.catalog(), dir.catalog());
-    first.load(&dir.file("a.tar", &bytes), None).unwrap();
+    first
+        .load(&dir.file("a.tar", &bytes), None, Actor::Unrestricted)
+        .unwrap();
     let pin = first.pin(&digest).unwrap();
     assert_eq!(
-        second.remove(&digest).unwrap_err().kind(),
+        second
+            .remove(&digest, Actor::Unrestricted)
+            .unwrap_err()
+            .kind(),
         ErrorKind::ResourceBusy
     );
-    assert!(second.prune().unwrap().removed.is_empty());
+    assert!(
+        second
+            .prune(Actor::Unrestricted)
+            .unwrap()
+            .removed
+            .is_empty()
+    );
     assert!(pin.layout().join("index.json").is_file());
     drop(pin);
-    assert!(second.remove(&digest).unwrap().1);
+    assert!(second.remove(&digest, Actor::Unrestricted).unwrap().1);
     assert!(first.list().unwrap().is_empty());
+}
+
+#[test]
+fn a_system_hosts_tags_belong_to_the_user_who_made_them() {
+    let dir = Dir::new("tag-owners");
+    let catalog = dir.catalog();
+    let (one, d1) = archive(&[rootfs()], CREATED);
+    let (two, d2) = archive(&[rootfs(), tar_bytes(&[Entry::File("n", b"2")])], CREATED);
+    let (alice, bob, root) = (Actor::User(1000), Actor::User(1001), Actor::User(0));
+    catalog
+        .load(&dir.file("1.tar", &one), Some("team/app:1"), alice)
+        .unwrap();
+    catalog.load(&dir.file("2.tar", &two), None, bob).unwrap();
+
+    // Another user's tag cannot be moved, by load or by tag, and a refused load adds nothing.
+    let error = catalog.tag(&d2, "team/app:1", bob).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    let (three, _) = archive(&[rootfs(), tar_bytes(&[Entry::File("n", b"3")])], CREATED);
+    let error = catalog
+        .load(&dir.file("3.tar", &three), Some("team/app:1"), bob)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    assert_eq!(catalog.list().unwrap().len(), 2);
+    let error = catalog.remove("team/app:1", bob).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+
+    // The owner moves it, and everyone may use it by name.
+    catalog.tag(&d2, "team/app:1", alice).unwrap();
+    assert_eq!(catalog.inspect("team/app:1").unwrap().info.digest, d2);
+    // A tag nobody made yet is free, and root may take any.
+    catalog.tag(&d1, "team/app:2", bob).unwrap();
+    catalog.tag(&d1, "team/app:2", root).unwrap();
+    // What a registry made is root's: users cannot move it, a pull can.
+    catalog.tag(&d1, "alpine", Actor::Registry).unwrap();
+    assert_eq!(
+        catalog.tag(&d2, "alpine", alice).unwrap_err().kind(),
+        ErrorKind::PermissionDenied
+    );
+    catalog.tag(&d2, "alpine", Actor::Registry).unwrap();
+}
+
+#[test]
+fn only_root_removes_content_and_prunes_on_a_system_host() {
+    let dir = Dir::new("root-only");
+    let catalog = dir.catalog();
+    let (one, d1) = archive(&[rootfs()], CREATED);
+    let alice = Actor::User(1000);
+    catalog
+        .load(&dir.file("1.tar", &one), Some("mine"), alice)
+        .unwrap();
+    for error in [
+        catalog.remove(&d1, alice).unwrap_err(),
+        catalog.prune(alice).map(|_| ()).unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied, "{error}");
+    }
+    // Her own tag she may remove; the content stays for root to prune.
+    catalog.remove("mine", alice).unwrap();
+    assert_eq!(catalog.prune(Actor::User(0)).unwrap().removed, [d1]);
 }

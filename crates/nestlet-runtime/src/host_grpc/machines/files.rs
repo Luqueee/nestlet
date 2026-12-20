@@ -10,7 +10,7 @@ use nestlet_protocol::v3::{
 use tonic::{Code, Status};
 
 use super::reason::{self, ErrorReason};
-use super::{DEFAULT_FILE, FILE_CHUNK, Inner, MAX_FILE, status_of, wire};
+use super::{Caller, DEFAULT_FILE, FILE_CHUNK, Inner, MAX_FILE, status_of, wire};
 use crate::control::GuestSession;
 
 /// Bounds one whole transfer, so a guest that stops answering cannot hold the machine.
@@ -160,6 +160,7 @@ fn checked_path(path: &str) -> Result<(), Status> {
 impl Inner {
     pub(super) fn read_file(
         &self,
+        caller: Caller,
         request: wire::DownloadMachineFileRequest,
     ) -> Result<Vec<u8>, Status> {
         checked_path(&request.path)?;
@@ -172,7 +173,7 @@ impl Inner {
             }
             n => n,
         };
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         slot.reconcile(&mut owned)?;
         let instance = owned
@@ -184,6 +185,7 @@ impl Inner {
 
     pub(super) fn write_file(
         &self,
+        caller: Caller,
         header: wire::WriteFileHeader,
         data: Vec<u8>,
     ) -> Result<wire::UploadMachineFileResponse, Status> {
@@ -191,7 +193,7 @@ impl Inner {
         if header.mode & !0o7777 != 0 {
             return Err(reason::invalid_argument("invalid file mode"));
         }
-        let slot = self.slot(&header.machine_id)?;
+        let slot = self.slot(&header.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         slot.reconcile(&mut owned)?;
         let instance = owned

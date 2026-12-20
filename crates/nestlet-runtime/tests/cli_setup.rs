@@ -29,7 +29,7 @@ impl Rig {
         script(
             &bin.join("systemctl"),
             &format!(
-                "echo \"$*\" >> {log}\ncase \"$2\" in\n  is-failed) [ -e {root}/failed-$4 ] ;;\n  reset-failed) [ -e {root}/failed-$3 ] || {{ echo \"Unit $3 not loaded.\" >&2; exit 1; }} ;;\nesac",
+                "echo \"$*\" >> {log}\n[ \"$1\" = --user ] && shift\ncase \"$1\" in\n  is-failed) [ -e {root}/failed-$3 ] ;;\n  reset-failed) [ -e {root}/failed-$2 ] || {{ echo \"Unit $2 not loaded.\" >&2; exit 1; }} ;;\nesac",
                 log = rig.path("systemctl.log").display(),
                 root = rig.root.path().display(),
             ),
@@ -71,7 +71,7 @@ impl Rig {
     fn command(&self, path: &Path, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_nestlet"));
         command
-            .arg("setup")
+            .args(["setup", "--user"])
             .args(args)
             .env_clear()
             .env("PATH", path)
@@ -190,7 +190,7 @@ fn no_units_leaves_systemd_alone() {
             rig.path("assets").to_str().unwrap(),
         ],
     );
-    assert!(text(&output.stdout).contains("skipped  systemd user units"));
+    assert!(text(&output.stdout).contains("skipped  systemd units (--no-units)"));
     assert_eq!(rig.systemctl_calls(), "");
     assert!(!rig.path("config").exists());
 }
@@ -345,5 +345,159 @@ fn a_host_without_an_install_fails_naming_setup_whatever_else_is_missing() {
         text(&output.stderr).contains("run `nestlet setup`"),
         "{}",
         text(&output.stderr)
+    );
+}
+
+/// A system setup run by a copy of `nestlet` that lives under a user's home, next to a stand-in
+/// host, with every system location redirected into the rig. `real_digests` checks the assets
+/// against the digests embedded in the binary instead of the placeholders.
+fn system_setup(rig: &Rig, real_digests: bool) -> Output {
+    let home_bin = rig.path("home/bin");
+    fs::create_dir_all(&home_bin).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_nestlet"), home_bin.join("nestlet")).unwrap();
+    let mut command = Command::new(home_bin.join("nestlet"));
+    command
+        .args(["setup", "--assets", rig.path("assets").to_str().unwrap()])
+        .env_clear()
+        .env("PATH", rig.path("bin"))
+        .env("NESTLET_TEST_SYSTEM_ROOT", rig.path("sys"));
+    if !real_digests {
+        command.env("NESTLET_TEST_GUEST_MANIFEST", rig.path("placeholder.json"));
+    }
+    command.output().unwrap()
+}
+
+fn stand_in_host(rig: &Rig, body: &str) {
+    let host = rig.path("home/bin/nestlet-host");
+    fs::create_dir_all(host.parent().unwrap()).unwrap();
+    script(&host, body);
+}
+
+fn system_host(rig: &Rig) -> PathBuf {
+    rig.path("sys")
+        .join(install::SYSTEM_HOST_BINARY.trim_start_matches('/'))
+}
+
+fn system_unit(rig: &Rig, name: &str) -> String {
+    fs::read_to_string(rig.path("sys/etc/systemd/system").join(name)).unwrap_or_default()
+}
+
+const SYSTEM_CALLS: &str = "daemon-reload\nis-failed --quiet nestlet.socket\nis-failed --quiet nestlet.service\nenable --now nestlet.socket\ntry-restart nestlet.service\n";
+
+#[test]
+fn system_setup_copies_the_host_and_installs_assets_and_units() {
+    let rig = Rig::new();
+    stand_in_host(&rig, "echo one");
+    let output = system_setup(&rig, false);
+    let err = text(&output.stderr);
+    assert!(
+        text(&output.stdout).contains("host binary installed"),
+        "{err}"
+    );
+    // The unit runs the copy, never the file `nestlet` was found next to.
+    let host = system_host(&rig);
+    assert_eq!(fs::read_to_string(&host).unwrap(), "#!/bin/sh\necho one\n");
+    assert_eq!(
+        fs::metadata(&host).unwrap().permissions().mode() & 0o7777,
+        0o755
+    );
+    let service = system_unit(&rig, "nestlet.service");
+    assert!(
+        service.contains(&format!("ExecStart=\"{}\" --system\n", host.display())),
+        "{service}"
+    );
+    assert!(!service.contains("home/bin"), "{service}");
+    let socket = system_unit(&rig, "nestlet.socket");
+    assert!(
+        socket
+            .contains("ListenStream=/run/nestlet/host.sock\nDirectoryMode=0755\nSocketMode=0666\n"),
+        "{socket}"
+    );
+    for name in install::GUEST_FILES {
+        let installed = rig
+            .path("sys")
+            .join(install::system_guest_dir().strip_prefix("/").unwrap())
+            .join(name);
+        assert_eq!(fs::read_to_string(installed).unwrap(), name);
+    }
+    assert_eq!(rig.systemctl_calls(), SYSTEM_CALLS);
+    // Nothing leaks into the user locations or leaves a temporary file beside the binary.
+    assert!(!rig.path("config").exists() && !rig.path("data").exists());
+    assert_eq!(fs::read_dir(host.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn system_setup_without_root_changes_nothing_and_names_both_commands() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let rig = Rig::new();
+    let mut plain = Command::new(env!("CARGO_BIN_EXE_nestlet"));
+    let output = plain
+        .args(["setup", "--assets", rig.path("assets").to_str().unwrap()])
+        .env_clear()
+        .env("PATH", rig.path("bin"))
+        .env("HOME", rig.path("home"))
+        .env("XDG_DATA_HOME", rig.path("data2"))
+        .env("XDG_CONFIG_HOME", rig.path("config2"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let err = text(&output.stderr);
+    assert!(
+        err.contains("sudo nestlet setup") && err.contains("nestlet setup --user"),
+        "{err}"
+    );
+    assert!(!rig.path("data2").exists() && !rig.path("config2").exists());
+}
+
+#[test]
+fn a_system_digest_mismatch_installs_nothing_and_leaves_no_temporary_files() {
+    let rig = Rig::new();
+    stand_in_host(&rig, "echo one");
+    let output = system_setup(&rig, true);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        text(&output.stderr).contains("kernel"),
+        "{}",
+        text(&output.stderr)
+    );
+    assert!(!system_host(&rig).exists());
+    assert_eq!(system_unit(&rig, "nestlet.service"), "");
+    assert_eq!(rig.systemctl_calls(), "");
+    let guest = rig
+        .path("sys")
+        .join(install::system_guest_dir().strip_prefix("/").unwrap());
+    assert!(!guest.exists());
+    assert_eq!(fs::read_dir(guest.parent().unwrap()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_system_setup_over_an_older_install_brings_everything_up_to_date() {
+    let rig = Rig::new();
+    stand_in_host(&rig, "echo old");
+    system_setup(&rig, false);
+    // What an older version left: another host, other units, damaged assets.
+    stand_in_host(&rig, "echo new");
+    let units = rig.path("sys/etc/systemd/system");
+    fs::write(units.join("nestlet.service"), "old").unwrap();
+    fs::write(units.join("nestlet.socket"), "old").unwrap();
+    let guest = rig
+        .path("sys")
+        .join(install::system_guest_dir().strip_prefix("/").unwrap());
+    fs::write(guest.join("kernel"), "old").unwrap();
+    let output = system_setup(&rig, false);
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        fs::read_to_string(system_host(&rig)).unwrap(),
+        "#!/bin/sh\necho new\n"
+    );
+    assert!(system_unit(&rig, "nestlet.service").contains("--system"));
+    assert!(system_unit(&rig, "nestlet.socket").contains("SocketMode=0666"));
+    assert_eq!(fs::read_to_string(guest.join("kernel")).unwrap(), "kernel");
+    // The running host is replaced: the service is restarted by the second run too.
+    assert_eq!(
+        rig.systemctl_calls(),
+        format!("{SYSTEM_CALLS}{SYSTEM_CALLS}")
     );
 }

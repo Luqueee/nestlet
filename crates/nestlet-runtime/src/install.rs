@@ -7,8 +7,9 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 /// The guest assets are versioned with the host that uses them.
@@ -23,6 +24,40 @@ pub const BOOT_IMAGE: &str = "boot.qcow2";
 pub const BLANK_DISK: &str = "blank.qcow2";
 /// The four files of one `guest/<version>/` directory.
 pub const GUEST_FILES: [&str; 4] = [KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK];
+
+/// Socket of a system host: a directory of root's with mode 0755, the socket with mode 0666.
+pub const SYSTEM_SOCKET: &str = "/run/nestlet/host.sock";
+/// State of a system host (store, cache, database), mode 0700.
+pub const SYSTEM_STATE: &str = "/var/lib/nestlet";
+/// The only configuration file a system host reads.
+pub const SYSTEM_CONFIG: &str = "/etc/nestlet/host.json";
+/// The root-owned copy of `nestlet-host` that the system units run.
+pub const SYSTEM_HOST_BINARY: &str = "/usr/local/libexec/nestlet/nestlet-host";
+
+/// Whether this process is a system host (`nestlet-host --system`); false for user hosts and
+/// for every client.
+static SYSTEM: AtomicBool = AtomicBool::new(false);
+
+/// Make this process a system host. A system host runs as root and ignores `XDG_*` and `HOME`.
+pub fn enter_system_mode() -> io::Result<()> {
+    if rustix::process::geteuid().as_raw() != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a system host must run as root (`sudo nestlet setup` installs one; `nestlet setup --user` installs a host for your user)",
+        ));
+    }
+    SYSTEM.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+pub(crate) fn is_system() -> bool {
+    SYSTEM.load(Ordering::SeqCst)
+}
+
+/// `/var/lib/nestlet/guest/<VERSION>`: where `sudo nestlet setup` installs the guest assets.
+pub fn system_guest_dir() -> PathBuf {
+    Path::new(SYSTEM_STATE).join("guest").join(VERSION)
+}
 
 /// Programs of an engine's `bin/`; `mkfs.ext4` is a copy of `mke2fs` (a package cannot carry links).
 const ENGINE_PROGRAMS: [&str; 5] = [
@@ -146,17 +181,45 @@ pub(crate) fn config_home() -> io::Result<PathBuf> {
 
 /// `$XDG_STATE_HOME/nestlet`, where the store and the cache live by default.
 pub(crate) fn state_dir() -> io::Result<PathBuf> {
+    if is_system() {
+        return Ok(SYSTEM_STATE.into());
+    }
     Ok(xdg("XDG_STATE_HOME", ".local/state")?.join("nestlet"))
 }
 
 /// `$XDG_RUNTIME_DIR/nestlet/host.sock`.
 pub(crate) fn default_socket() -> io::Result<PathBuf> {
+    if is_system() {
+        return Ok(SYSTEM_SOCKET.into());
+    }
     match non_empty(env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => Ok(dir.join("nestlet/host.sock")),
         _ => Err(io::Error::new(
             io::ErrorKind::NotFound,
             "cannot locate the host socket: XDG_RUNTIME_DIR is not set; set it, or name the socket (`--host` or NESTLET_HOST for the CLI, `socket` in the host configuration for a host)",
         )),
+    }
+}
+
+/// Where a system host's passt processes keep their sockets: AppArmor's profile of passt (Debian,
+/// Ubuntu) lets it create files under `/tmp` and nowhere in the store. A directory of this host's
+/// own, root's and private; one a user could have made first is refused.
+pub(crate) fn private_passt_dir() -> io::Result<PathBuf> {
+    let dir = PathBuf::from(format!("/tmp/nestlet-passt-{}", std::process::id()));
+    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => Ok(dir),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(&dir)?;
+            if meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o7777 == 0o700 {
+                Ok(dir)
+            } else {
+                Err(io::Error::other(format!(
+                    "{} exists and is not a private directory of root's",
+                    dir.display()
+                )))
+            }
+        }
+        Err(error) => Err(error),
     }
 }
 
@@ -232,6 +295,16 @@ fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
 pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
     if let Some(engine) = engine() {
         return pick_assets(&[engine.join("guest")]);
+    }
+    if is_system() {
+        return pick_assets(&[system_guest_dir()]).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                error
+                    .to_string()
+                    .replace("run `nestlet setup`", "run `sudo nestlet setup`"),
+            )
+        });
     }
     pick_assets(&guest_dirs(data_home(), env::current_exe().ok().as_deref()))
 }
