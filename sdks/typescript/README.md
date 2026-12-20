@@ -197,19 +197,27 @@ Snapshot and restore need `negotiate().memoryCheckpoint`; without it, or with a 
 ### Volumes
 
 ```ts
-const volume = await client.machines.createVolume('data', 64 * 1024 * 1024); // bytes, number or bigint
+const volume = await client.machines.createVolume('data'); // or createVolume('data', { path: '/srv/data' })
+volume.path; // the host directory: the supplied path, or the managed one the host created
 await using machine = await client.machines
   .builder()
   .system(disk)
   .cpus(2)
   .memoryMiB(1024)
   .mount(volume, '/data') // a Volume or its name; repeatable
+  .mount(volume, '/seed', { readOnly: true, guestUid: 1000, guestGid: 1000 })
   .start();
-machine.mounts; // [{ volume: 'data', path: '/data' }]; [] once it has stopped
-await client.machines.removeVolume(volume); // after the machine is stopped or destroyed
+machine.mounts; // [{ volume: 'data', path: '/data' }, { ..., path: '/seed', readOnly: true, guestUid: 1000, guestGid: 1000 }]; [] once it has stopped
+const snapshot = await machine.snapshot('s', { volumeMode: 'shared' }); // or 'copy'
+const child = await machine.fork({ volumeMode: 'copy' });
+// Remove the snapshot and stop every machine using the volume before unregistering it.
 ```
 
-A volume is a durable named ext4 disk, created empty and scoped to the host. Its name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `sizeBytes: bigint`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). A running machine owns each volume it mounts exclusively; starting another machine with it, or removing it, rejects with `kind: 'volume-in-use'`. Data written and synced survives the machine and is there when the volume is mounted again. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names, sizes and paths reject with `MachineConfigError` before any request. Snapshot and fork of a machine with mounts reject with `kind: 'unsupported-with-volumes'` and leave it running. A size above `negotiate().maxVolumeBytes` or the host quota gives `resource-exhausted`, a taken name `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
+A volume is a named host directory. With `path` the host registers an existing absolute directory after checking the caller's own access; without it the host creates a managed one and reports it in `Volume.path`. Removing a volume only unregisters the name and never deletes the directory or its contents. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
+
+A shared snapshot keeps referring to the live directory; restoring it does not roll back its contents. A copied snapshot gives each restore its own copy; each copied fork also gets its own directory. Stop other host writers while copying if the copy needs to represent a consistent instant. A copy fails if the host user cannot reproduce the source ownership or extended attributes. The guest UID and GID select one visible owner per mount; they do not preserve distinct ownership for different guest users. Virtio-fs uses automatic cache policy.
+
+If `virtiofsd` exits while a machine is running, a guest process accessing that mount can block. Remove the machine with `nestlet rm -f MACHINE` and start it again; unregistering a volume does not remove its directory.
 
 ### References
 
@@ -321,7 +329,7 @@ const { exitCode, stdout } = await machine.exec('uname -a');
 console.log(exitCode, new TextDecoder().decode(stdout));
 ```
 
-`Machine.start(source, options)` is the builder underneath, so both forms share defaults and validation. `source` is a `SystemDisk`, a disk id string, an `Image` handle, or `{ image: 'app:1' }` (a local tag or digest). A bare string is always a disk id; wrap an image tag or digest as `{ image: tag }` (type `ImageReference`) to boot it. Image machines take no `network` or `mounts` (see "Machines from an image").
+`Machine.start(source, options)` is the builder underneath, so both forms share defaults and validation. `source` is a `SystemDisk`, a disk id string, an `Image` handle, or `{ image: 'app:1' }` (a local tag or digest). A bare string is always a disk id; wrap an image tag or digest as `{ image: tag }` (type `ImageReference`) to boot it. Image machines support directory mounts and NAT, but not bridge networking.
 
 ```ts
 import { Image, Machine } from 'nestlet/machines';
@@ -332,7 +340,7 @@ await using fromTag = await Machine.start({ image: 'app:1' }); // or Machine.bui
 console.log(fromHandle.imageDigest === image.digest);
 ```
 
-Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path }]`.
+Options are `name`, `cpus`, `memory`, `network` and `mounts: [{ volume, path, readOnly?, guestUid?, guestGid? }]`.
 
 ```ts
 import { Machine, Network, SystemDisk } from 'nestlet/machines';
@@ -361,10 +369,10 @@ await child.destroy();
 ```ts
 import { Machine, Volume } from 'nestlet/machines';
 
-const volume = await Volume.create('data', '64MiB'); // bytes as a number, bigint or string
+const volume = await Volume.create('data'); // or Volume.create('data', { path: '/srv/data' })
 await using machine = await Machine.start('base', { mounts: [{ volume, path: '/data' }] });
 await machine.stop();
-await Volume.remove(volume); // or Volume.remove('data'), once nothing has it mounted
+await Volume.remove(volume); // or Volume.remove('data'), once nothing has it mounted; the directory stays
 ```
 
 ```ts
@@ -382,7 +390,7 @@ console.log(debian.tags);
 
 A string is resolved only as the kind the parameter expects (an image tag or digest to `Image.*`, a disk id to `start`, a machine id or name to `fork`, a snapshot name to `restore`, a volume name to `mounts` and `Volume.remove`); the wrong kind of handle is a type error and, at runtime, a `MachineConfigError` before any request.
 
-Sizes (`memory`, `Volume.create`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). See Images for `Image`.
+Sizes (`memory`) are bytes as a number or bigint, or a string: a positive integer or decimal with an optional case-sensitive unit. `B`; decimal `KB`, `MB`, `GB`, `TB` (powers of 1000); binary `KiB`, `MiB`, `GiB`, `TiB` (powers of 1024). Zero, negatives, unknown units, extra text and fractions of a byte are rejected, naming the field. Memory is rounded up to whole MiB and must fit 32 bits. This applies to `client.machines` too (`memory(size)` on the builder, `memory` in `ForkOptions`, any `createVolume` size). See Images for `Image`.
 
 ### Builds
 
@@ -482,8 +490,8 @@ Effect manages asynchronous lifetimes internally. The public entry point only ex
 
 - `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
 - `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
-- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.mjs --host fake|real|engine [--report FILE] [--only TEXT]`) go after `--`.
-- `node test/conformance/run.mjs --host engine`: the zero-argument client with an empty `PATH` and empty XDG directories, so the engine is the only host available. Needs `NESTLET_ENGINE_DIR` (an unpacked engine; it is linked as `node_modules/@nestlet/engine-linux-x64` for the run) and `NESTLET_OCI_ARCHIVE`; skipped without them.
+- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.ts --host fake|real|engine [--report FILE] [--only TEXT]`) go after `--`.
+- `node test/conformance/run.ts --host engine`: the zero-argument client with an empty `PATH` and empty XDG directories, so the engine is the only host available. Needs `NESTLET_ENGINE_DIR` (an unpacked engine; it is linked as `node_modules/@nestlet/engine-linux-x64` for the run) and `NESTLET_OCI_ARCHIVE`; skipped without them.
 
 Both write `conformance-report.<host>.json` and print a summary: per scenario passed, failed or skipped, and the host kind. A scenario is skipped, never silently, when it is for the other host kind, when a fixture is missing, or when the host does not report a capability it needs (named). Run `npm run build` first. The format and what it cannot express: `api/conformance/README.md`.
 

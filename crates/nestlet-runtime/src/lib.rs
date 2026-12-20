@@ -19,8 +19,10 @@ mod readiness;
 mod registry;
 mod resources;
 mod run;
+pub mod shared_volume;
 mod state;
 mod system_disks;
+mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
@@ -54,7 +56,7 @@ pub use registry::{PullLimits, Reference, Registries, RegistryPolicy, pull_layou
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
-pub use volumes::{VolumeLease, VolumeLimits, VolumeManifest, VolumeStore};
+pub use volumes::{VolumeLease, VolumeManifest, VolumeStore};
 
 #[cfg(test)]
 #[path = "../tests/unit/resources.rs"]

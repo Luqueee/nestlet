@@ -20,7 +20,6 @@ export const errorReasonKinds = {
   network_timeout: "network-timeout",
   address_in_use: "address-in-use",
   bridge_not_approved: "bridge-not-approved",
-  unsupported_with_volumes: "unsupported-with-volumes",
   unsupported_for_image_machines: "unsupported-for-image-machines",
   restart_unsupported: "restart-unsupported",
   incompatible_snapshot: "incompatible-snapshot",

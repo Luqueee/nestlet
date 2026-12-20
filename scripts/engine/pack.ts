@@ -1,5 +1,5 @@
 // Packs the engine: `bun run engine:pack --third-party DIR [--sources DIR] [--out DIR] [--work DIR]`.
-// DIR is what scripts/engine/build.sh wrote (static QEMU, passt, e2fsprogs, firmware, licence texts).
+// DIR is what scripts/engine/build.ts wrote (static QEMU, passt, virtiofsd, e2fsprogs, firmware, licence texts).
 // With the static `nestlet-host` of `release:binaries` and the guest assets of `guest:build` it makes
 //   nestlet-engine-<version>-x86_64-linux.tar.gz (+ .sha256): bin/ firmware/ guest/ share/ NOTICE SOURCES.txt
 //   nestlet-engine-<version>-sources.tar (+ .sha256): the source archives of the third-party programs
@@ -16,7 +16,7 @@ import { notice, parseVersions, sourcesText } from './pack-lib';
 const epoch = '1765756800';
 const guestFiles = ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2', 'SHA256SUMS'];
 const qemuRoms = ['bios-256k.bin', 'kvmvapic.bin', 'linuxboot_dma.bin', 'efi-virtio.rom'];
-const programs = ['qemu-system-x86_64', 'qemu-img', 'passt', 'debugfs'];
+const programs = ['qemu-system-x86_64', 'qemu-img', 'passt', 'virtiofsd', 'debugfs'];
 const usage = 'Usage: bun run engine:pack --third-party DIR [--sources DIR] [--out DIR] [--work DIR]';
 
 process.chdir(root);
@@ -68,7 +68,7 @@ const texts: [string, string][] = [];
 for (const file of [...new Bun.Glob('*').scanSync({ cwd: `${thirdParty}/notice` })].sort())
   texts.push([file, await Bun.file(`${thirdParty}/notice/${file}`).text()]);
 await Bun.write(`${workDir}/stage/NOTICE`, notice(versions, texts));
-const packages = ['packages.txt', 'package-licenses.txt', 'package-urls.txt'];
+const packages = ['packages.txt', 'package-licenses.txt', 'package-urls.txt', 'virtiofsd-packages.txt'];
 const extra = (await Promise.all(packages.map((file) => Bun.file(`${thirdParty}/${file}`).text()))).join('\n');
 await Bun.write(`${workDir}/stage/SOURCES.txt`, sourcesText(version, versions, extra));
 await chmod('644', `${workDir}/stage/NOTICE`);

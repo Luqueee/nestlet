@@ -41,7 +41,7 @@ fn a_new_store_gets_a_private_database_at_the_current_version() {
 }
 
 #[test]
-fn a_database_at_an_older_version_is_migrated_and_keeps_its_rows() {
+fn an_older_database_with_image_volumes_is_refused_without_losing_data() {
     let dir = Dir::new("older");
     {
         let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
@@ -54,33 +54,33 @@ fn a_database_at_an_older_version_is_migrated_and_keeps_its_rows() {
         .unwrap();
         conn.pragma_update(None, "user_version", 1).unwrap();
     }
+    let error = Database::open(&dir.0).unwrap_err();
+    assert!(
+        error.to_string().contains("legacy image volumes"),
+        "{error}"
+    );
+    let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
+    assert_eq!(version(&conn).unwrap(), 1);
+    let id: String = conn
+        .query_row("SELECT id FROM volumes WHERE name = 'data'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(id, "id");
+}
+
+#[test]
+fn an_older_database_without_image_volumes_is_migrated() {
+    let dir = Dir::new("older-empty");
+    let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
+    conn.execute_batch(MIGRATIONS[0]).unwrap();
+    conn.pragma_update(None, "user_version", 1).unwrap();
+    drop(conn);
     let db = Database::open(&dir.0).unwrap();
-    let (volumes, machines, found) = db
-        .read(|conn| {
-            let count = |table: &str| {
-                conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get::<_, i64>(0)
-                })
-                .map_err(sql)
-            };
-            Ok((
-                count("volumes")?,
-                count("machines")?,
-                version(conn).map_err(sql)?,
-            ))
-        })
-        .unwrap();
-    assert_eq!((volumes, machines, found), (1, 0, SCHEMA_VERSION));
-    // A volume of an older host keeps the file it already has.
-    let stem: String = db
-        .read(|conn| {
-            conn.query_row("SELECT stem FROM volumes WHERE name = 'data'", [], |row| {
-                row.get(0)
-            })
-            .map_err(sql)
-        })
-        .unwrap();
-    assert_eq!(stem, "data");
+    assert_eq!(
+        db.read(|conn| version(conn).map_err(sql)).unwrap(),
+        SCHEMA_VERSION
+    );
 }
 
 #[test]
@@ -125,4 +125,152 @@ fn a_process_start_time_identifies_the_live_process_and_not_a_dead_one() {
     let pid = child.id();
     child.wait().unwrap();
     assert_eq!(process_start(pid), None);
+}
+
+/// A store written by a host of schema `version`, holding one image volume and one machine.
+fn written_by_version(dir: &Dir, version: usize, volumes: bool) {
+    let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
+    for migration in &MIGRATIONS[..version] {
+        conn.execute_batch(migration).unwrap();
+    }
+    if volumes {
+        let stem = if version >= 3 { ", stem" } else { "" };
+        let value = if version >= 3 { ", 'data'" } else { "" };
+        conn.execute(
+            &format!(
+                "INSERT INTO volumes (name, id, bytes, state, owner_uid, created_at{stem})
+                 VALUES ('data', 'old-id', 1048576, 'ready', 7, 0{value})"
+            ),
+            [],
+        )
+        .unwrap();
+    }
+    if version >= 2 {
+        conn.execute(
+            "INSERT INTO machines (id, name, state, clean, request, image_reference, image_digest,
+                owner_uid, created_at) VALUES ('m1', 'web', 'kept', 1, x'00', 'app', 'sha256:x', 7, 0)",
+            [],
+        )
+        .unwrap();
+    }
+    conn.pragma_update(None, "user_version", version as i64)
+        .unwrap();
+}
+
+fn columns(conn: &Connection, table: &str) -> Vec<String> {
+    let mut statement = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .unwrap();
+    statement
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn image_volumes_of_any_older_schema_stop_the_host_and_stay_as_they_were() {
+    for version in 1..=3 {
+        let dir = Dir::new(&format!("legacy-v{version}"));
+        written_by_version(&dir, version, true);
+        for _ in 0..2 {
+            let error = Database::open(&dir.0).unwrap_err();
+            assert!(
+                error.to_string().contains("legacy image volumes"),
+                "v{version}: {error}"
+            );
+        }
+        let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
+        assert_eq!(version_of(&conn), version as i64, "v{version} was migrated");
+        assert!(
+            columns(&conn, "volumes").contains(&"bytes".to_owned()),
+            "v{version}"
+        );
+        let (id, bytes, owner): (String, i64, i64) = conn
+            .query_row("SELECT id, bytes, owner_uid FROM volumes", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(
+            (id.as_str(), bytes, owner),
+            ("old-id", 1_048_576, 7),
+            "v{version}"
+        );
+    }
+}
+
+fn version_of(conn: &Connection) -> i64 {
+    version(conn).unwrap()
+}
+
+#[test]
+fn a_store_without_image_volumes_moves_to_directory_registrations_and_keeps_its_machines() {
+    for version in 1..=3 {
+        let dir = Dir::new(&format!("empty-v{version}"));
+        written_by_version(&dir, version, false);
+        drop(Database::open(&dir.0).unwrap());
+        let conn = Connection::open(dir.0.join("nestlet.db")).unwrap();
+        assert_eq!(version_of(&conn), SCHEMA_VERSION);
+        let found = columns(&conn, "volumes");
+        for column in ["name", "id", "path", "managed", "state", "owner_uid"] {
+            assert!(
+                found.contains(&column.to_owned()),
+                "v{version}: no {column}"
+            );
+        }
+        assert!(
+            !found.contains(&"bytes".to_owned()),
+            "v{version}: size column kept"
+        );
+        if version >= 2 {
+            let name: String = conn
+                .query_row("SELECT name FROM machines WHERE id = 'm1'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(name, "web");
+        }
+    }
+}
+
+#[test]
+fn a_refused_store_opens_once_the_operator_has_removed_the_image_volumes() {
+    let dir = Dir::new("resolved");
+    written_by_version(&dir, 3, true);
+    assert!(Database::open(&dir.0).is_err());
+    Connection::open(dir.0.join("nestlet.db"))
+        .unwrap()
+        .execute("DELETE FROM volumes", [])
+        .unwrap();
+    drop(Database::open(&dir.0).unwrap());
+}
+
+#[test]
+fn registrations_are_unique_by_owner_and_name_and_by_id() {
+    let dir = Dir::new("unique");
+    let db = Database::open(&dir.0).unwrap();
+    let insert = |name: &str, id: &str, owner: i64, state: &str| {
+        db.write(|tx| {
+            tx.execute(
+                "INSERT INTO volumes (name, id, path, managed, state, owner_uid, created_at)
+                 VALUES (?1, ?2, '/srv/x', 0, ?3, ?4, 0)",
+                rusqlite::params![name, id, state, owner],
+            )
+            .map(drop)
+            .map_err(sql)
+        })
+    };
+    insert("data", "a", 1, "ready").unwrap();
+    // Another user may use the name; the same user may not, and no id repeats.
+    insert("data", "b", 2, "ready").unwrap();
+    assert!(insert("data", "c", 1, "ready").is_err());
+    assert!(insert("other", "a", 1, "ready").is_err());
+    assert!(insert("other", "d", 1, "bogus").is_err());
+    let count: i64 = db
+        .read(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM volumes", [], |r| r.get(0))
+                .map_err(sql)
+        })
+        .unwrap();
+    assert_eq!(count, 2);
 }

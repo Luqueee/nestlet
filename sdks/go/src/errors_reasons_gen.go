@@ -20,7 +20,6 @@ const (
 	KindNetworkTimeout              ErrorKind = "network-timeout"
 	KindAddressInUse                ErrorKind = "address-in-use"
 	KindBridgeNotApproved           ErrorKind = "bridge-not-approved"
-	KindUnsupportedWithVolumes      ErrorKind = "unsupported-with-volumes"
 	KindUnsupportedForImageMachines ErrorKind = "unsupported-for-image-machines"
 	KindRestartUnsupported          ErrorKind = "restart-unsupported"
 	KindIncompatibleSnapshot        ErrorKind = "incompatible-snapshot"
@@ -59,7 +58,6 @@ var reasonKinds = map[string]ErrorKind{
 	"network_timeout":                KindNetworkTimeout,
 	"address_in_use":                 KindAddressInUse,
 	"bridge_not_approved":            KindBridgeNotApproved,
-	"unsupported_with_volumes":       KindUnsupportedWithVolumes,
 	"unsupported_for_image_machines": KindUnsupportedForImageMachines,
 	"restart_unsupported":            KindRestartUnsupported,
 	"incompatible_snapshot":          KindIncompatibleSnapshot,

@@ -1,39 +1,40 @@
 import { status } from '@grpc/grpc-js';
-import { MachineState } from '../../dist/generated/machines_pb.js';
-import { Fail, mib, stored, volumeReply, wire } from './machines-host.mjs';
+import { MachineState, VolumeCheckpointMode } from '../../dist/generated/machines_pb.js';
+import { Fail, stored, volumeReply, wire } from './machines-host.mjs';
 
 /** @import { Handlers } from './machines-host.mjs' */
 
-/** A non-empty id must be the one issued to the volume now called `name`. @param {Map<string, { id: string, sizeBytes: bigint, owner?: string }>} volumes @param {string} name @param {string} id */
-function found(volumes, name, id) {
+/** @typedef {{ id: string, path: string, users: Set<string> }} Registered */
+
+const inUse = (/** @type {string} */ name) =>
+  new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`, 'volume_in_use', { volume: name });
+const unchosen = new Fail(status.INVALID_ARGUMENT, 'volume mode required', 'invalid_argument');
+
+/** A non-empty id must be the one issued to the volume now called `name`. @param {Map<string, Registered>} volumes */
+function found(volumes, /** @type {string} */ name, /** @type {string} */ id) {
   const volume = volumes.get(name);
   if (!volume || (id && id !== volume.id)) throw new Fail(status.NOT_FOUND, 'handle is stale');
   return volume;
 }
 
-const withVolumes = new Fail(status.FAILED_PRECONDITION, 'secret', 'unsupported_with_volumes');
-const inUse = (/** @type {string} */ name) =>
-  new Fail(status.FAILED_PRECONDITION, `volume in use: ${name}`, 'volume_in_use', { volume: name });
-
-/** @param {bigint} maxBytes @param {bigint} quotaBytes */
-function volumeStore(maxBytes, quotaBytes) {
-  /** @type {Map<string, { id: string, sizeBytes: bigint, owner?: string }>} */
+function volumeStore() {
+  /** @type {Map<string, Registered>} */
   const volumes = new Map();
   let issued = 0;
-  const get = (/** @type {string} */ name, id = '') => found(volumes, name, id);
   const view = (/** @type {string} */ name, id = '') => {
-    const { sizeBytes, owner, id: issuedId } = get(name, id);
-    return volumeReply(name, sizeBytes, owner !== undefined, issuedId);
+    const { path, users, id: issuedId } = found(volumes, name, id);
+    return volumeReply(name, path, users.size > 0, issuedId);
   };
   return {
     view,
-    create(/** @type {string} */ name, /** @type {bigint} */ sizeBytes) {
+    create(/** @type {string} */ name, /** @type {string | undefined} */ path) {
       if (volumes.has(name)) throw new Fail(status.ALREADY_EXISTS);
-      const total = [...volumes.values()].reduce((sum, v) => sum + v.sizeBytes, 0n);
-      if (sizeBytes > maxBytes || total + sizeBytes > quotaBytes)
-        throw new Fail(status.RESOURCE_EXHAUSTED);
       issued += 1;
-      volumes.set(name, { id: `vol-${issued}`, sizeBytes });
+      volumes.set(name, {
+        id: `vol-${issued}`,
+        path: path ?? `/srv/nestlet/volumes/${name}-${issued}`,
+        users: new Set(),
+      });
       return view(name);
     },
     remove(/** @type {string} */ name, id = '') {
@@ -42,38 +43,32 @@ function volumeStore(maxBytes, quotaBytes) {
       volumes.delete(name);
       return reply;
     },
-    claim(/** @type {string} */ name, /** @type {string} */ owner, id = '') {
-      const volume = get(name, id);
-      if (volume.owner !== undefined) throw inUse(name);
-      volume.owner = owner;
+    /** Any number of machines may use one volume. */
+    use(/** @type {string} */ name, /** @type {string} */ machine, id = '') {
+      found(volumes, name, id).users.add(machine);
     },
-    /** All or none. */
-    claimAll(
-      /** @type {string} */ owner,
-      /** @type {{ volume: string, volumeId: string }[]} */ all,
-    ) {
-      try {
-        for (const { volume, volumeId } of all) this.claim(volume, owner, volumeId);
-      } catch (error) {
-        this.release(owner);
-        throw error;
-      }
-    },
-    release(/** @type {string} */ owner) {
-      for (const volume of volumes.values()) if (volume.owner === owner) delete volume.owner;
+    release(/** @type {string} */ machine) {
+      for (const volume of volumes.values()) volume.users.delete(machine);
     },
   };
 }
 
+const reported = (/** @type {import('../../dist/generated/machines_pb.js').Mount} */ m) => ({
+  volume: m.volume,
+  path: m.path,
+  readOnly: m.readOnly,
+  guestUid: m.guestUid,
+  guestGid: m.guestGid,
+});
+
 /**
- * In-memory volumes with the host's ownership rules, plus machines that own them while running.
- * Pass the result to `fakeHost`; machine ids are `m-1`, `m-2`, ...
- * @param {{ maxBytes?: bigint, quotaBytes?: bigint }} [limits]
+ * In-memory directory volumes, plus machines that mount them while running. Pass the result to
+ * `fakeHost`; machine ids are `m-1`, `m-2`, ...
  * @returns {Partial<Handlers>}
  */
-export function volumeHandlers({ maxBytes = 128n * mib, quotaBytes = 192n * mib } = {}) {
-  const store = volumeStore(maxBytes, quotaBytes);
-  /** @type {Map<string, { volume: string, path: string }[]>} */
+export function volumeHandlers() {
+  const store = volumeStore();
+  /** @type {Map<string, object[]>} */
   const mounts = new Map();
   let count = 0;
   const release = (/** @type {string} */ id) => {
@@ -88,31 +83,28 @@ export function volumeHandlers({ maxBytes = 128n * mib, quotaBytes = 192n * mib 
     if (stopping) release(id);
     return { ...wire(id, state), mounts: mounts.get(id) ?? [] };
   };
-  const guarded = (/** @type {string} */ source) => {
-    if (mounts.get(source)?.length) throw withVolumes;
+  const chosen = (/** @type {string} */ source, /** @type {VolumeCheckpointMode} */ mode) => {
+    if (mounts.get(source)?.length && mode === VolumeCheckpointMode.UNSPECIFIED) throw unchosen;
   };
   return {
-    createVolume: (r) => store.create(r.name, r.sizeBytes),
+    createVolume: (r) => store.create(r.name, r.path),
     openVolume: (r) => store.view(r.name, r.id),
     removeVolume: (r) => store.remove(r.name, r.id),
     start(r) {
-      const id = `m-${count + 1}`;
-      store.claimAll(id, r.mounts);
       count += 1;
-      mounts.set(
-        id,
-        r.mounts.map((m) => ({ volume: m.volume, path: m.path })),
-      );
+      const id = `m-${count}`;
+      for (const { volume, volumeId } of r.mounts) store.use(volume, id, volumeId);
+      mounts.set(id, r.mounts.map(reported));
       return machine(id, MachineState.RUNNING);
     },
     stop: (r) => machine(r.machineId, MachineState.STOPPED, true),
     destroy: (r) => machine(r.machineId, MachineState.DESTROYED, true),
     snapshot(r) {
-      guarded(r.source);
+      chosen(r.source, r.volumeMode);
       return stored(r.name, r.source);
     },
     fork(r) {
-      guarded(r.source);
+      chosen(r.source, r.volumeMode);
       return wire('m-fork', MachineState.RUNNING, r.name);
     },
   };

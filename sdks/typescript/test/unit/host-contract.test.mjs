@@ -24,7 +24,7 @@ await test('a peer without the machines service rejects machine operations', asy
     const { machines } = client;
     await assert.rejects(machines.negotiate(), UnsupportedHostError);
     await assert.rejects(machines.openDisk('base'), UnsupportedHostError);
-    await assert.rejects(machines.createVolume('v', 1), UnsupportedHostError);
+    await assert.rejects(machines.createVolume('v'), UnsupportedHostError);
     await assert.rejects(machines.openSnapshot('s'), UnsupportedHostError);
     await assert.rejects(machines.builder().system('base').start(), UnsupportedHostError);
   } finally {
@@ -60,7 +60,7 @@ await test('every capability the host denies refuses its operations before any r
   try {
     const { machines } = host.client;
     const machine = await machines.builder().system('base').start();
-    await assert.rejects(machines.createVolume('v', 1), kind('failed-precondition'));
+    await assert.rejects(machines.createVolume('v'), kind('failed-precondition'));
     await assert.rejects(machine.snapshot('s'), kind('failed-precondition'));
     await assert.rejects(machines.restore('s'), kind('failed-precondition'));
     await assert.rejects(machine.fork(), kind('failed-precondition'));
@@ -260,7 +260,7 @@ await test('a capability the peer advertises but does not implement is an unsupp
   });
   try {
     assert.equal((await peer.client.machines.negotiate()).volumes, true);
-    await assert.rejects(peer.client.machines.createVolume('v', 1), UnsupportedHostError);
+    await assert.rejects(peer.client.machines.createVolume('v'), UnsupportedHostError);
     await assert.rejects(peer.client.machines.openDisk('base'), UnsupportedHostError);
   } finally {
     await peer.close();

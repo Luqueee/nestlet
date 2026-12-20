@@ -17,8 +17,6 @@ export interface HostCapabilities {
   readonly memoryCheckpoint: boolean;
   /** CreateVolume and mounts in CreateMachine are available. */
   readonly volumes: boolean;
-  /** Largest single volume, in bytes. Zero when volumes are unavailable. */
-  readonly maxVolumeBytes: bigint;
   /** The image catalog RPCs are available. */
   readonly images: boolean;
   /** Identity of this host's catalog; image handles carry it. */

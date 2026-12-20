@@ -281,6 +281,7 @@ impl Fixture {
     }
     fn config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
+            filesystems: Vec::new(),
             run_root: None,
             backend: std::sync::Arc::new(
                 crate::QemuBackend::new(self.0.join("qemu"), self.0.join("img"))
@@ -736,6 +737,7 @@ fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceCon
         });
     }
     crate::SystemWorkspaceConfig {
+        filesystems: Vec::new(),
         run_root: None,
         pin: None,
         restore: None,

@@ -132,6 +132,13 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
         Err(tonic::Status::unimplemented("files"))
     }
 
+    async fn mount_filesystem(
+        &self,
+        _: tonic::Request<nestlet_protocol::v3::MountFilesystemRequest>,
+    ) -> Result<tonic::Response<nestlet_protocol::v3::MountFilesystemResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented("mounts"))
+    }
+
     async fn run(
         &self,
         _: tonic::Request<tonic::Streaming<nestlet_protocol::v3::RunInput>>,

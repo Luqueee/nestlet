@@ -135,7 +135,7 @@ func TestManagedLocalReal(t *testing.T) {
 	}
 
 	volumeName := fmt.Sprintf("managed-go-%d", os.Getpid())
-	volume, err := client.CreateVolume(ctx, volumeName, 16<<20)
+	volume, err := client.CreateVolume(ctx, volumeName, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestManagedLocalRealChild(t *testing.T) {
 			t.Errorf("destroy: %v", err)
 		}
 	}()
-	_, err = client.CreateVolume(ctx, os.Getenv("NESTLET_CHILD_VOLUME"), 16<<20)
+	_, err = client.CreateVolume(ctx, os.Getenv("NESTLET_CHILD_VOLUME"), nil)
 	var refusal *nestlet.Error
 	if !errors.As(err, &refusal) || refusal.Kind != nestlet.KindAlreadyExists {
 		t.Fatalf("expected duplicate-volume refusal, got %v", err)

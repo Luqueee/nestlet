@@ -20,7 +20,7 @@ const mib = 1024 * 1024
 
 // runningHost is a real nestlet-host over a placeholder install directory, with a stand-in for QEMU that exits at
 // once: nothing boots, so only what the host decides on its own (catalog, volumes, refusals) is
-// served. It approves the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
+// served. It approves the bridge `br0` and sets no default bridge.
 type runningHost struct {
 	client *nestlet.Client
 	// socket is the host's Unix socket: a second client of the scenario dials it.
@@ -101,14 +101,13 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 		return fail(err)
 	}
 	config := map[string]any{
-		"backend":          map[string]string{"kind": "qemu", "qemu": tool, "qemu_img": tool},
-		"cache_dir":        filepath.Join(dir, "cache"),
-		"store":            filepath.Join(dir, "system-disks"),
-		"firmware":         map[string]string{"code": filepath.Join(dir, "ovmf-code"), "vars_template": filepath.Join(dir, "ovmf-vars")},
-		"bridges":          []string{"br0"},
-		"nat":              true,
-		"max_volume_bytes": 64 * mib,
-		"lease_ms":         1000,
+		"backend":   map[string]string{"kind": "qemu", "qemu": tool, "qemu_img": tool},
+		"cache_dir": filepath.Join(dir, "cache"),
+		"store":     filepath.Join(dir, "system-disks"),
+		"firmware":  map[string]string{"code": filepath.Join(dir, "ovmf-code"), "vars_template": filepath.Join(dir, "ovmf-vars")},
+		"bridges":   []string{"br0"},
+		"nat":       true,
+		"lease_ms":  1000,
 	}
 	for key, value := range limits {
 		config[key] = setting(value)

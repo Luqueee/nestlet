@@ -21,7 +21,7 @@ more than one small scenario of the same setup.
 {
   "id": "volumes.create-duplicate",
   "title": "A duplicate name fails and leaves the existing volume unchanged",
-  "verifies": {"capability": "machine-volumes", "requirement": "Volume creation", "scenario": "Duplicate name"},
+  "verifies": {"capability": "shared-directory-volumes", "requirement": "Register a host directory", "scenario": "Duplicate name"},
   "requires": ["volumes"],
   "host": ["fake", "real"],
   "fixtures": ["system_disk"],
@@ -37,7 +37,7 @@ more than one small scenario of the same setup.
 | `requires` | Capabilities (`NegotiateResponse` field names: `volumes`, `images`, `files`, `memory_checkpoint`, `build`, `image_pull`, `bridge_network`, ...) the host must report. A flag counts when true, a limit when nonzero, a list when not empty. |
 | `host` | The host kinds the scenario can pass on, `fake`, `real` and/or `engine` (below). |
 | `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` or `engine` only. |
-| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_volume_bytes`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`; and `faults`, below). Every scenario starts a fresh host, so none sees what another left. |
+| `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`; and `faults`, below). Every scenario starts a fresh host, so none sees what another left. |
 | `steps` | Run in order; the first step that does not hold fails the scenario. |
 
 ### Faults
@@ -49,15 +49,15 @@ more than one small scenario of the same setup.
 One step form: a call and what must follow it.
 
 ```json
-{"call": "createVolume", "args": {"name": {"$unique": "vol"}, "sizeBytes": 33554432}, "capture": "volume",
- "expect": {"sizeBytes": 33554432, "mounted": false}}
+{"call": "createVolume", "args": {"name": {"$unique": "vol"}}, "capture": "volume",
+ "expect": {"path": {"$matches": "^/.+$"}, "mounted": false}}
 {"call": "start", "args": {"system": "no-such-disk", "cpus": 0, "memoryMiB": 64},
  "error": {"reason": "invalid_argument"}}
 {"call": "exec", "on": "m", "args": {"command": ["echo", "x"]}, "expect": {"stdout": {"$text": "x\n"}}}
 ```
 
 - `call`: an operation name listed in `operations.json` (next to this file),
-  with `args` named as the SDK-neutral model names (`memoryMiB`, `sizeBytes`, `diskId`, ...).
+  with `args` named as the SDK-neutral model names (`memoryMiB`, `path`, `diskId`, ...).
   The check refuses a name the annotations do not define.
 - `on`: the captured machine (or observer) an operation of a handle runs on.
 - `capture`: binds the result (the machine, volume, image, snapshot or plain data) to a name that
@@ -93,7 +93,7 @@ Anywhere in `args`, `expect` and `metadata` an object with one `$` key is a valu
 | Form | Value |
 | --- | --- |
 | `{"$var": "volume.name"}` | A captured name and a dotted path into it (`.length` of a list works). |
-| `{"$add": [a, b]}` | Sum of numbers (`maxVolumeBytes + 1`). |
+| `{"$add": [a, b]}` | Sum of numbers (`a + 1`). |
 | `{"$unique": "vol"}` | `vol-<random>`; the same prefix is the same value within a scenario. |
 | `{"$fixture": "system_disk"}` | A declared fixture of the host. |
 | `{"$file": "images/good.tar"}` | The path of a file under `fixtures/`. |
@@ -114,9 +114,9 @@ Operations of a machine handle take `on`.
 
 | Operation | `args` | Result |
 | --- | --- | --- |
-| `negotiate` | | capabilities (`volumes`, `maxVolumeBytes`, `machineLeaseMs`, `hostId`, ...) |
+| `negotiate` | | capabilities (`volumes`, `machineLeaseMs`, `hostId`, ...) |
 | `openDisk` | `id` | system disk |
-| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat), `lease?`, `detached?` (the machine outlives its client until deleted; not with `lease`) | machine (`forward`: `address`, `port`, `guestPort`) |
+| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path, readOnly?, guestUid?, guestGid?}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat), `lease?`, `detached?` (the machine outlives its client until deleted; not with `lease`) | machine (`forward`: `address`, `port`, `guestPort`) |
 | `inspect`, `stop`, `destroy` | `destroy` also accepts `id` without a handle | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
 | `restart` | `options?` | machine |
 | `machines.own`, `machines.ownership` | `id` | `code` the host answers an owner stream with (`FailedPrecondition` for a detached machine) / `ownershipMode` it reports (`OWNERSHIP_MODE_DETACHED`); both through the generated gRPC client |
@@ -130,10 +130,10 @@ Operations of a machine handle take `on`.
 | `connect` | `host`, `port`, `timeoutMs?` | `connected`, and for a connection that served: `status`, `body` of one HTTP GET `/` (host-local: no API operation) |
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
-| `fork` | `options?` on a machine, or `source` (machine or id) | machine |
-| `snapshot` / `commit` | `name` / `tag`, `options?` on a machine | snapshot / image |
+| `fork` | `options?` (`volumeMode?`: `shared` or `copy`) on a machine, or `source` (machine or id) | machine |
+| `snapshot` / `commit` | `name` / `tag`, `options?` (`volumeMode?` for a snapshot) on a machine | snapshot / image |
 | `openSnapshot`, `removeSnapshot`, `restore` | `snapshot` (handle or name) | snapshot / machine |
-| `createVolume` | `name`, `sizeBytes` | volume (`id`, `name`, `sizeBytes`, `mounted`) |
+| `createVolume` | `name`, `path?` | volume (`id`, `name`, `path`, `mounted`) |
 | `openVolume`, `removeVolume` | `volume` (handle or name) | volume |
 | `images.load` / `images.save` | `path` (, `tag?`) / `image`, `path` | image |
 | `images.list`, `images.prune` | | list / `removedDigests`, `reclaimedBytes` |
@@ -157,7 +157,7 @@ Both kinds are the real `nestlet-host` binary, started fresh for each scenario.
 - **fake**: a placeholder install directory (`XDG_DATA_HOME`) and a stand-in for QEMU that exits at once (the same host as
   `test/support/fake-host.mjs`). No guest boots, so it serves what the host decides alone: the
   catalog, volumes, capability reports and every refusal made before a boot. It approves the bridge
-  `br0`, sets no default bridge and limits volumes to 64 MiB; scenarios may rely on that.
+  `br0` and sets no default bridge.
 - **real**: QEMU/KVM guests, from the lab of the real-host tests (`NESTLET_HOST_BIN`,
   `XDG_DATA_HOME` (an install-shaped guest directory), ..., `NESTLET_SYSTEM_DISK_ID`; `NESTLET_OCI_ARCHIVE` and `NESTLET_BUILD_DISK_ID`
   enable the scenarios that need them). Docker Hub is its one registry.

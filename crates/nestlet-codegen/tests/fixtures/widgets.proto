@@ -41,4 +41,8 @@ message Part {
   // A required flag can only be true.
   bool certified = 2 [(nestlet.field) = {validate: {required: true}}];
   string label = 3 [(nestlet.field) = {omit_empty: true}];
+  // An `optional` scalar the host always reports: absent reads as false.
+  optional bool locked = 4;
+  // Likewise, absent reads as zero.
+  optional uint32 slots = 5;
 }

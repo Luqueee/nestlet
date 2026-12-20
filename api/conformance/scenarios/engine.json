@@ -11,7 +11,8 @@
       },
       "requires": [
         "images",
-        "machine_process"
+        "machine_process",
+        "volumes"
       ],
       "host": [
         "engine"
@@ -31,13 +32,30 @@
           "capture": "image"
         },
         {
+          "call": "createVolume",
+          "args": {
+            "name": {
+              "$unique": "engine-volume"
+            }
+          },
+          "capture": "volume"
+        },
+        {
           "call": "start",
           "args": {
             "image": {
               "$var": "image"
             },
             "cpus": 1,
-            "memoryMiB": 512
+            "memoryMiB": 512,
+            "mounts": [
+              {
+                "volume": {
+                  "$var": "volume.name"
+                },
+                "path": "/data"
+              }
+            ]
           },
           "capture": "m",
           "expect": {
@@ -58,8 +76,27 @@
           }
         },
         {
+          "call": "openVolume",
+          "args": {
+            "volume": {
+              "$var": "volume"
+            }
+          },
+          "expect": {
+            "mounted": true
+          }
+        },
+        {
           "call": "destroy",
           "on": "m"
+        },
+        {
+          "call": "removeVolume",
+          "args": {
+            "volume": {
+              "$var": "volume"
+            }
+          }
         }
       ]
     }

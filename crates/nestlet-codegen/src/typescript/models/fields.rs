@@ -195,6 +195,20 @@ pub(super) fn map_field(
     Ok(mapped)
 }
 
+/// The value of an absent `optional` scalar in a model that does not omit empty values.
+fn absent_value(f: &FieldDescriptor, ts_type: &str) -> Option<&'static str> {
+    if f.is_list() || !f.field_descriptor_proto().proto3_optional() {
+        return None;
+    }
+    match ts_type {
+        "boolean" => Some("false"),
+        "number" => Some("0"),
+        "bigint" => Some("0n"),
+        "string" => Some("\"\""),
+        _ => None,
+    }
+}
+
 pub(super) fn model_field(
     cx: &Context,
     f: &FieldDescriptor,
@@ -233,6 +247,12 @@ pub(super) fn model_field(
         (
             true,
             format!("...({access} ? {{ {name}: {} }} : {{}})", mapped.expr),
+        )
+    } else if let Some(zero) = absent_value(f, &mapped.ts_type) {
+        // An `optional` scalar the host always reports: absent reads as the type's zero.
+        (
+            false,
+            format!("{name}: {access} === undefined ? {zero} : {}", mapped.expr),
         )
     } else {
         (false, format!("{name}: {}", mapped.expr))

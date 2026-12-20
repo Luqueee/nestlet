@@ -71,6 +71,13 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
   `OpenMachine(...).Spawn`.
 - Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
   `LoadImage` / `PullImage` / `BuildImage`.
+- Volumes are named host directories: `CreateVolume(ctx, name, &VolumeOptions{Path: "/srv/data"})` registers
+  one, a nil or empty `Path` makes the host create a managed directory, and `Volume.Path` reports it (a path
+  on the host's machine). `Builder.Mount(volume, "/data", &MountOptions{ReadOnly: true, GuestUID: 1000,
+  GuestGID: 1000})` mounts it; a nil option is read-write with guest owner 0:0. Any number of machines mount
+  one volume. `RemoveVolume` only unregisters it. `Snapshot` and `Fork` of a machine with mounts need
+  `VolumeMode: nestlet.VolumeCheckpointModeShared` (the same live directories) or
+  `VolumeCheckpointModeCopy` (independent copies); the host refuses without one.
 
 ## Layout
 

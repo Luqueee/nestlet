@@ -1,5 +1,5 @@
 import type { Machine } from '../model/core';
-import type { ByteSize } from './options';
+import type { ByteSize, MountOptions } from './options';
 import type { SystemDisk } from '../facade/system_disk';
 import type { Volume } from '../facade/volume';
 import type { Image } from '../facade/image';
@@ -17,10 +17,11 @@ export interface MachineBuilder {
   /** Absent means no network. */
   network(plan: NetworkInput): MachineBuilder;
   /**
-   * Volumes to mount, each owned exclusively until the machine stops. A volume owned by
-   * another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
+   * Mounts a directory volume at a guest path; any number of machines can mount one volume at
+   * once. Read-write unless `readOnly`; the guest sees the files owned by `guestUid` and
+   * `guestGid` (default 0:0). The host validates the path, the overlap and the access.
    */
-  mount(volume: Volume | string, path: string): MachineBuilder;
+  mount(volume: Volume | string, path: string, options?: MountOptions): MachineBuilder;
   /**
    * Boot a catalog image instead of a system disk. The
    * machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the

@@ -13,9 +13,9 @@ test(
     try {
       const { machines } = client;
       // A volume created again under a removed name is another volume.
-      const first = await machines.createVolume('refs', '32MiB');
+      const first = await machines.createVolume('refs');
       await machines.removeVolume(first);
-      const second = await machines.createVolume('refs', '32MiB');
+      const second = await machines.createVolume('refs');
       assert.notEqual(first.id, second.id);
       await assert.rejects(machines.openVolume(first), { kind: 'not-found' });
       assert.equal((await machines.openVolume(second)).id, second.id);

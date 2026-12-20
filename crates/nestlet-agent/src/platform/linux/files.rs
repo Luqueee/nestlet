@@ -45,7 +45,7 @@ fn confined(error: io::Error) -> io::Error {
     }
 }
 
-fn root_fd(root: ProcessRoot) -> io::Result<OwnedFd> {
+pub(super) fn root_fd(root: ProcessRoot) -> io::Result<OwnedFd> {
     let path = match root {
         ProcessRoot::Guest => CString::new("/").unwrap(),
         ProcessRoot::Workspace => workspace::mounted_root()?,
@@ -63,7 +63,7 @@ fn root_fd(root: ProcessRoot) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-fn open_at(dir: &OwnedFd, path: &CStr, flags: i32, mode: u32) -> io::Result<OwnedFd> {
+pub(super) fn open_at(dir: &OwnedFd, path: &CStr, flags: i32, mode: u32) -> io::Result<OwnedFd> {
     let how = OpenHow {
         flags: (flags | libc::O_CLOEXEC) as u64,
         mode: u64::from(mode),

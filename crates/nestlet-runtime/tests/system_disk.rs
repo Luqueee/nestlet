@@ -39,6 +39,7 @@ fn backend() -> Arc<QemuBackend> {
 
 fn config_at(disk: PathBuf, disk_root: PathBuf, network: bool) -> SystemWorkspaceConfig {
     SystemWorkspaceConfig {
+        filesystems: Vec::new(),
         backend: backend(),
         run_root: Some(disk_root.join("run")),
         pin: None,

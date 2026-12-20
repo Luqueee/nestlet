@@ -25,4 +25,8 @@ export interface Part {
   /** A required flag can only be true. */
   readonly certified: true;
   readonly label?: string;
+  /** An `optional` scalar the host always reports: absent reads as false. */
+  readonly locked: boolean;
+  /** Likewise, absent reads as zero. */
+  readonly slots: number;
 }

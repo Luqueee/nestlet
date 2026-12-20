@@ -12,7 +12,7 @@ const script = `
 import { Machine, Volume } from 'nestlet/machines';
 const text = (bytes) => new TextDecoder().decode(bytes);
 const disk = process.env.DISK;
-const volume = await Volume.create('packed-data', '32MiB');
+const volume = await Volume.create('packed-data');
 let kept;
 {
   await using machine = await Machine.start(disk, {

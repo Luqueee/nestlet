@@ -21,8 +21,6 @@ type HostCapabilities struct {
 	MemoryCheckpoint bool `json:"memoryCheckpoint"`
 	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `json:"volumes"`
-	// Largest single volume, in bytes. Zero when volumes are unavailable.
-	MaxVolumeBytes uint64 `json:"maxVolumeBytes"`
 	// The image catalog RPCs are available.
 	Images bool `json:"images"`
 	// Identity of this host's catalog; image handles carry it.
@@ -69,7 +67,6 @@ func HostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapab
 		LiveDiskCapture:  v.GetLiveDiskCapture(),
 		MemoryCheckpoint: v.GetMemoryCheckpoint(),
 		Volumes:          v.GetVolumes(),
-		MaxVolumeBytes:   v.GetMaxVolumeBytes(),
 		Images:           v.GetImages(),
 		HostID:           v.GetHostId(),
 		MaxArchiveBytes:  v.GetMaxArchiveBytes(),

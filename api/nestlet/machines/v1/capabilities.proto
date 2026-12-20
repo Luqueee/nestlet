@@ -7,6 +7,8 @@ import "nestlet/options.proto";
 message NegotiateCapabilitiesRequest {}
 // What the host reports it can do.
 message NegotiateCapabilitiesResponse {
+  reserved 7;
+  reserved "max_volume_bytes";
   option (nestlet.model) = {name: "HostCapabilities"};
   // Machines can be booted from sealed system disks (GetDisk, CreateMachine, SealMachine).
   bool system_disks = 1;
@@ -31,8 +33,6 @@ message NegotiateCapabilitiesResponse {
   bool memory_checkpoint = 5;
   // CreateVolume and mounts in CreateMachine are available.
   bool volumes = 6;
-  // Largest single volume, in bytes. Zero when volumes are unavailable.
-  uint64 max_volume_bytes = 7;
   // The image catalog RPCs are available.
   bool images = 8;
   // Identity of this host's catalog; image handles carry it.

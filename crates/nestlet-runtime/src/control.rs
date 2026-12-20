@@ -9,8 +9,8 @@ use hyper_util::rt::TokioIo;
 use nestlet_protocol::{
     TRANSITION, VERSION,
     v3::{
-        Arch, Capability, ConfigureNetworkRequest, NegotiateRequest, Os,
-        control_client::ControlClient,
+        Arch, Capability, ConfigureNetworkRequest, MountFilesystemRequest, NegotiateRequest, Os,
+        ProcessRoot, control_client::ControlClient,
     },
 };
 use tokio::io::AsyncWriteExt;
@@ -23,9 +23,68 @@ pub(crate) struct GuestSession {
     capabilities: Vec<i32>,
 }
 
+/// Bounds one filesystem mount, so a guest that stops answering cannot hold the machine.
+const MOUNT_TIMEOUT: Duration = Duration::from_secs(60);
+
 impl GuestSession {
     pub(crate) fn supports(&self, capability: Capability) -> bool {
         self.capabilities.contains(&(capability as i32))
+    }
+
+    /// Have the agent mount the virtio-fs filesystem `tag` at `path`, which it resolves beneath
+    /// the image's file root when `workspace`, else the guest's own root. With `replace_stale`
+    /// a virtio-fs mount already there is detached first. Failures carry the agent's reason.
+    pub(crate) fn mount_filesystem(
+        &self,
+        workspace: bool,
+        path: &str,
+        tag: &str,
+        read_only: bool,
+        replace_stale: bool,
+    ) -> io::Result<()> {
+        if !self.supports(Capability::FilesystemMount) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the guest agent cannot mount filesystems; rebuild the boot assets with a current agent",
+            ));
+        }
+        let request = MountFilesystemRequest {
+            root: if workspace {
+                ProcessRoot::Workspace
+            } else {
+                ProcessRoot::Guest
+            } as i32,
+            path: path.to_owned(),
+            tag: tag.to_owned(),
+            read_only,
+            replace_stale,
+        };
+        let channel = self.channel.clone();
+        let reply = self.runtime.block_on(async move {
+            tokio::time::timeout(MOUNT_TIMEOUT, async move {
+                ControlClient::new(channel).mount_filesystem(request).await
+            })
+            .await
+        });
+        match reply {
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "the guest did not finish the mount in time",
+            )),
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(status)) => {
+                let kind = match status.code() {
+                    tonic::Code::InvalidArgument => io::ErrorKind::InvalidInput,
+                    tonic::Code::NotFound => io::ErrorKind::NotFound,
+                    tonic::Code::PermissionDenied => io::ErrorKind::PermissionDenied,
+                    tonic::Code::Unimplemented | tonic::Code::FailedPrecondition => {
+                        io::ErrorKind::Unsupported
+                    }
+                    _ => io::ErrorKind::Other,
+                };
+                Err(io::Error::new(kind, status.message().to_owned()))
+            }
+        }
     }
 }
 

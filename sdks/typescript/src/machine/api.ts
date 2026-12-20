@@ -4,7 +4,6 @@ import type { FileWriteResult } from '../facade/files';
 import type { Image, ImageDetail, PruneReport, RemoveReport } from '../facade/image';
 import type { MachineReply } from '../facade/machine';
 import type {
-  ByteSize,
   ExecOptions,
   FileReadOptions,
   FileWriteOptions,
@@ -15,6 +14,7 @@ import type {
   RestartOptions,
   RestoreOptions,
   SnapshotOptions,
+  VolumeOptions,
 } from './options';
 import type { Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
@@ -111,13 +111,14 @@ export interface MachineClientOps<M, B> {
   /** Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot. */
   restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<M>;
   /**
-   * Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
-   * the size is above the host's per-volume limit or the total quota.
+   * Registers a host directory under `name`, or creates a managed one when no `path` is given;
+   * the returned volume reports the directory's path. ALREADY_EXISTS for a taken name; the host
+   * rejects paths the caller cannot access.
    */
-  createVolume(name: string, sizeBytes: ByteSize): Promise<Volume>;
+  createVolume(name: string, options?: VolumeOptions): Promise<Volume>;
   /** Resolves a volume by name, optionally pinned to the id it was issued for. */
   openVolume(volume: Volume | string): Promise<Volume>;
-  /** Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted. */
+  /** Removes the registration; the directory and its contents are never deleted. FAILED_PRECONDITION "volume in use" while mounted. */
   removeVolume(volume: Volume | string): Promise<Volume>;
   /** Streams the OCI layout tar at `path` into the host's catalog, where it is verified. Needs `negotiate().images`; not retried after a lost connection. */
   loadImage(path: string, options?: LoadImageOptions): Promise<Image>;

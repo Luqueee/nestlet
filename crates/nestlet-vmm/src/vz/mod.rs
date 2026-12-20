@@ -126,6 +126,12 @@ impl Backend for VzBackend {
         spec: &MachineSpec<'_>,
         control_socket: &Path,
     ) -> io::Result<Box<dyn Machine>> {
+        if !spec.filesystems.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "backend vz does not support directory mounts (virtio-fs)",
+            ));
+        }
         let kind = spec.boot.kind();
         if !self.capabilities().boots.contains(&kind) {
             return Err(io::Error::new(

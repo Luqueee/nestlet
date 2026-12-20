@@ -21,7 +21,6 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       liveDiskCapture: true,
       memoryCheckpoint: true,
       volumes: true,
-      maxVolumeBytes: 1024n * 1024n * 1024n,
       images: false,
       hostId: '',
       maxArchiveBytes: 0n,

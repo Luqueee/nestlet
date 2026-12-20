@@ -158,7 +158,7 @@ test(
       const { machines } = client;
       assert.equal((await machines.negotiate()).volumes, true);
       const disk = await machines.openDisk(lab.systemDiskId);
-      const volume = await machines.createVolume(`sdk-volume-${Date.now()}`, 64 * 1024 * 1024);
+      const volume = await machines.createVolume(`sdk-volume-${Date.now()}`);
       const boot = () =>
         machines.builder().system(disk).cpus(2).memoryMiB(1024).mount(volume, '/data').start();
       const a = await boot();
@@ -171,9 +171,9 @@ test(
       assert.deepEqual(b.mounts, [{ volume: volume.name, path: '/data' }]);
       assert.equal(await run(b, 'cat /data/marker'), 'kept');
       await assert.rejects(b.snapshot(`sdk-volume-snapshot-${Date.now()}`), {
-        kind: 'unsupported-with-volumes',
+        kind: 'invalid-argument',
       });
-      await assert.rejects(b.fork(), { kind: 'unsupported-with-volumes' });
+      await assert.rejects(b.fork(), { kind: 'invalid-argument' });
       assert.equal(b.state, 'running');
       await b.destroy();
       await machines.removeVolume(volume);

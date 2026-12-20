@@ -191,8 +191,38 @@ pub struct MachineSpec<'a> {
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+    /// Host directories served to the guest over virtio-fs, in device order. Each socket is
+    /// the vhost-user socket of a filesystem daemon that outlives the launch; the backend only
+    /// connects to it. A restored machine needs the same list, in the same order, as the one
+    /// that was saved. Empty is a machine without directory mounts.
+    pub filesystems: &'a [FilesystemAttach],
     /// Start paused, waiting for [`Machine::load_memory`], instead of booting the guest.
     pub restore: bool,
+}
+
+/// A virtio-fs device: the guest mounts `tag` from the daemon listening on `socket`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FilesystemAttach {
+    /// Unix socket of the vhost-user filesystem daemon, served before the launch.
+    pub socket: PathBuf,
+    /// Mount tag the guest sees: 1 to 36 bytes, none of them a comma.
+    pub tag: String,
+}
+
+impl FilesystemAttach {
+    /// virtio-fs tags are at most 36 bytes; a comma would add options to the device.
+    pub fn validate(&self) -> io::Result<()> {
+        let ok = (1..=36).contains(&self.tag.len())
+            && self.tag.bytes().all(|b| b.is_ascii_graphic() && b != b',');
+        if ok {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid filesystem tag {:?}", self.tag),
+            ))
+        }
+    }
 }
 
 /// How a machine starts, one description per guest kind.

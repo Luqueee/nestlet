@@ -70,12 +70,6 @@ pub(crate) struct Config {
     max_machines: usize,
     /// The most machines one user may hold at once; no limit besides `max_machines` when absent.
     max_machines_per_user: Option<usize>,
-    /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
-    max_volume_bytes: Option<u64>,
-    /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
-    volume_quota_bytes: Option<u64>,
-    /// Sum of one user's volume sizes in bytes; no limit besides `volume_quota_bytes` when absent.
-    volume_quota_bytes_per_user: Option<u64>,
     /// Largest image archive in bytes; the default of `ImageLimits` when absent.
     max_archive_bytes: Option<u64>,
     /// The registries a pull may contact; replaces the default (Docker Hub, anonymous). An empty
@@ -441,15 +435,7 @@ impl Config {
             host,
             tool("qemu-img", qemu_img.clone())?,
         );
-        let defaults = crate::VolumeLimits::default();
-        let volumes = crate::VolumeStore::open(
-            store.root(),
-            crate::VolumeLimits {
-                max_volume_bytes: self.max_volume_bytes.unwrap_or(defaults.max_volume_bytes),
-                total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
-                per_owner_bytes: self.volume_quota_bytes_per_user,
-            },
-        )?;
+        let volumes = crate::VolumeStore::open(store.root())?;
         let image_defaults = crate::ImageLimits::default();
         let images = crate::ImageCatalog::open(
             store.root(),

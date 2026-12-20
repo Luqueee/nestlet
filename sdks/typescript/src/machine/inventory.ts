@@ -10,7 +10,7 @@ import type { RestoreReport } from '../facade/snapshot';
 import { MachinesService } from '../generated/machines_pb';
 import type { Machine } from '../model/core';
 import { MachineConfigError, mapped, replayed } from './errors';
-import { mebibytes, nonEmpty, optionalString, sourceId, u32 } from './references';
+import { mebibytes, nonEmpty, optionalString, sourceId, u32, volumeMode } from './references';
 import type { Transport } from './transport';
 
 type Gate = (
@@ -63,6 +63,7 @@ async function forkMachine(
     name: optionalString('name', options.name),
     cpus: u32('cpus', options.cpus),
     memoryMib: memoryOf(options),
+    volumeMode: volumeMode(options.volumeMode),
     ...attachment(plan),
   };
   await gate('fork', 'liveDiskCapture');

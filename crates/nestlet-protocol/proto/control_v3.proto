@@ -14,6 +14,9 @@ service Control {
   rpc Stop(StopRequest) returns (StopResponse);
   rpc ReadFile(ReadFileRequest) returns (stream FileData);
   rpc WriteFile(stream WriteFileInput) returns (WriteFileResponse);
+  // Mount a virtio-fs filesystem inside the chosen root, from within the agent. Needs
+  // CAPABILITY_FILESYSTEM_MOUNT.
+  rpc MountFilesystem(MountFilesystemRequest) returns (MountFilesystemResponse);
 }
 message NegotiateRequest { uint32 version = 1; }
 message NegotiateResponse {
@@ -54,7 +57,25 @@ enum Capability {
   // guest's /etc/passwd and /etc/group). The agent applies the requested identity as asked, with
   // no isolation beyond it. proxy_env stays workspace-only.
   CAPABILITY_GUEST_FOREGROUND = 9;
+  // MountFilesystem: virtio-fs mounted beneath either root, so that a workspace image needs no
+  // userland of its own to be mounted into.
+  CAPABILITY_FILESYSTEM_MOUNT = 10;
 }
+// The destination is absolute and resolved beneath the root: every missing directory is created
+// there, a link that leaves the root or any magic link is refused, and the mount is made on the
+// directory the resolution reached, so a rename cannot redirect it. The mount is nosuid and
+// nodev; `read_only` also mounts it read-only.
+message MountFilesystemRequest {
+  ProcessRoot root = 1;
+  string path = 2;
+  // The virtio-fs tag the VM's device was given.
+  string tag = 3;
+  bool read_only = 4;
+  // First detach a virtio-fs mount already at `path`, which a restored guest holds without
+  // the daemon that served it.
+  bool replace_stale = 5;
+}
+message MountFilesystemResponse {}
 message ConfigureNetworkRequest { string workspace_dns_ipv4 = 1; }
 message ConfigureNetworkResponse {}
 message ConfigureLanRequest {

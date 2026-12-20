@@ -60,10 +60,11 @@ pub fn system_guest_dir() -> PathBuf {
 }
 
 /// Programs of an engine's `bin/`; `mkfs.ext4` is a copy of `mke2fs` (a package cannot carry links).
-const ENGINE_PROGRAMS: [&str; 5] = [
+const ENGINE_PROGRAMS: [&str; 6] = [
     "qemu-system-x86_64",
     "qemu-img",
     "passt",
+    "virtiofsd",
     "mkfs.ext4",
     "debugfs",
 ];

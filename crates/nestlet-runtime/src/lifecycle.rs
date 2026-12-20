@@ -56,6 +56,10 @@ pub struct WorkspaceConfig {
     pub run_root: Option<PathBuf>,
     /// None leaves the guest disconnected; Some attaches a user-mode network.
     pub network: Option<NetworkConfig>,
+    /// Directory mounts served over virtio-fs by daemons the caller owns; they are devices of
+    /// the machine, not disks. Empty is a workspace without any. A machine that has them does
+    /// not restart from its retained disks, as the daemons belong to the running machine.
+    pub filesystems: Vec<nestlet_vmm::FilesystemAttach>,
     /// Proxy settings offered only to processes that opt in.
     pub proxy: Option<ProxyConfig>,
     /// Deadline for each preparation and readiness stage.
@@ -107,6 +111,10 @@ pub struct SystemWorkspaceConfig {
     /// Raw data volume files, attached writable after the system disk in this order. The
     /// caller owns them and keeps them exclusively locked while the machine lives.
     pub volumes: Vec<PathBuf>,
+    /// Directory mounts served over virtio-fs by daemons the caller owns; devices of the
+    /// machine, not disks. Empty is the previous behavior. A restored machine needs the same
+    /// list as the one saved, and a machine that has them does not restart from its disks.
+    pub filesystems: Vec<nestlet_vmm::FilesystemAttach>,
     /// Deadline for preparation and readiness.
     pub startup_timeout: Duration,
     /// Deadline for process termination and each cleanup attempt.
@@ -376,7 +384,8 @@ impl Workspace {
             // A user-mode NAT is plain data (forwards) and a new passt each boot; a bridge
             // holds a TAP that belongs to one VM.
             plan: (config.network.as_ref().is_none_or(|n| n.bridge.is_none())
-                && input_disk.is_none())
+                && input_disk.is_none()
+                && config.filesystems.is_empty())
             .then(|| Plan {
                 resources: config.resources,
                 boot: PlanBoot::Direct {
@@ -426,6 +435,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: config.network.as_ref(),
+            filesystems: &config.filesystems,
             restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, config.network.as_ref())
@@ -642,6 +652,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: None,
+            filesystems: &[],
             restore: false,
         };
         workspace.launch_and_wait(&spec, config.startup_timeout, None)
@@ -744,7 +755,7 @@ impl Workspace {
             initialize_dns: None,
             // A volume belongs to the running machine, not to the retained disks; a NIC is
             // attached again by every boot.
-            plan: config.volumes.is_empty().then(|| Plan {
+            plan: (config.volumes.is_empty() && config.filesystems.is_empty()).then(|| Plan {
                 resources: config.resources,
                 boot: PlanBoot::System,
                 volumes: Vec::new(),
@@ -772,6 +783,7 @@ impl Workspace {
             }),
             disks: &disks,
             network: config.network.as_ref(),
+            filesystems: &config.filesystems,
             restore: config.restore.is_some(),
         };
         match &config.restore {
@@ -1114,6 +1126,8 @@ impl Workspace {
             boot,
             disks: &disks,
             network: plan.network.as_ref(),
+            // A plan exists only for a machine without directory mounts.
+            filesystems: &[],
             restore: false,
         };
         // The old machine object is dropped first so that it cannot remove the new one's files.

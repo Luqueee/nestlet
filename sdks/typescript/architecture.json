@@ -5,6 +5,7 @@
     "src/client/index.ts",
     "src/facade/exec.ts",
     "src/facade/machine.ts",
+    "src/facade/volume.ts",
     "src/machine/options.ts",
     "src/host/index.ts",
     "src/machine/build/plan.ts",
@@ -158,7 +159,8 @@
     "@bufbuild/protobuf/wkt",
     "src/generated/google/api/field_info_pb.ts",
     "src/generated/machine_pb.ts",
-    "src/generated/nestlet/options_pb.ts"
+    "src/generated/nestlet/options_pb.ts",
+    "src/generated/volume_pb.ts"
   ],
   "src/generated/system_disk_pb.ts": [
     "@bufbuild/protobuf",
@@ -211,6 +213,7 @@
     "src/entry.ts",
     "src/facade/exec.ts",
     "src/facade/machine.ts",
+    "src/facade/volume.ts",
     "src/machine/options.ts",
     "src/host/index.ts",
     "src/machine/index.ts",
@@ -431,7 +434,7 @@
     "src/machine/volumes.ts",
     "src/model/core.ts"
   ],
-  "src/machine/options.ts": ["src/machine/plans.ts"],
+  "src/machine/options.ts": ["src/facade/volume.ts", "src/machine/plans.ts"],
   "src/machine/owner.ts": [
     "src/facade/machine_wire.ts",
     "src/facade/machine.ts",
@@ -449,6 +452,8 @@
     "src/rpc/call.ts"
   ],
   "src/machine/references.ts": [
+    "src/facade/volume.ts",
+    "src/generated/volume_pb.ts",
     "src/machine/options.ts",
     "src/machine/errors.ts",
     "src/machine/size.ts",
@@ -471,6 +476,7 @@
   ],
   "src/machine/start.ts": [
     "node:crypto",
+    "src/machine/options.ts",
     "src/facade/capabilities.ts",
     "src/facade/image.ts",
     "src/facade/machine_wire.ts",

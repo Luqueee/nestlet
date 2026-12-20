@@ -272,6 +272,7 @@ impl Host {
 
     pub(crate) fn workspace_config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
+            filesystems: Vec::new(),
             backend: self.backend.clone(),
             platform: self.platform,
             resources: MachineResources::default(),
