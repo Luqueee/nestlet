@@ -1,0 +1,67 @@
+{
+  "$schema": "../scenario.schema.json",
+  "scenarios": [
+    {
+      "id": "engine.starts-without-system-install",
+      "title": "With no installed host, QEMU, firmware or assets, the client launches the host from the engine and runs a command in an image machine",
+      "verifies": {
+        "capability": "sdk-bundled-engine",
+        "requirement": "SDKs use the engine last",
+        "scenario": "Engine only"
+      },
+      "requires": [
+        "images",
+        "machine_process"
+      ],
+      "host": [
+        "engine"
+      ],
+      "fixtures": [
+        "oci_archive"
+      ],
+      "steps": [
+        {
+          "call": "images.load",
+          "args": {
+            "path": {
+              "$fixture": "oci_archive"
+            },
+            "tag": "engine:1"
+          },
+          "capture": "image"
+        },
+        {
+          "call": "start",
+          "args": {
+            "image": {
+              "$var": "image"
+            },
+            "cpus": 1,
+            "memoryMiB": 512
+          },
+          "capture": "m",
+          "expect": {
+            "state": "running"
+          }
+        },
+        {
+          "call": "run",
+          "on": "m",
+          "args": {
+            "command": [
+              "/workload",
+              "check-no-entrypoint"
+            ]
+          },
+          "expect": {
+            "exitCode": 0
+          }
+        },
+        {
+          "call": "destroy",
+          "on": "m"
+        }
+      ]
+    }
+  ]
+}

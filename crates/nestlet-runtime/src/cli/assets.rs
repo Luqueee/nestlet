@@ -196,6 +196,20 @@ fn matches(dir: &Path, manifest: &Manifest) -> bool {
     })
 }
 
+/// Whether the four guest files in `dir` are the ones this binary pins. A binary whose manifest holds
+/// placeholder digests (a build that has no published assets) cannot check and accepts them.
+pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
+    let manifest = Manifest::embedded()?;
+    if manifest.published() && !matches(dir, &manifest) {
+        return Err(invalid(format!(
+            "the guest assets in {} are not the ones pinned by nestlet-host {}",
+            dir.display(),
+            install::VERSION
+        )));
+    }
+    Ok(())
+}
+
 /// Swap the staged directory in for `target`, restoring the previous one if the swap fails.
 fn replace(stage: PathBuf, target: &Path) -> io::Result<()> {
     fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))?;
@@ -369,6 +383,17 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn guest_files_that_are_not_the_pinned_ones_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in install::GUEST_FILES {
+            fs::write(dir.path().join(name), b"not the asset").unwrap();
+        }
+        let error = verify_dir(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("not the ones pinned"), "{error}");
+        assert!(error.contains(&dir.path().display().to_string()), "{error}");
     }
 
     #[test]

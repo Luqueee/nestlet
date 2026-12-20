@@ -12,6 +12,8 @@ The package is `nestlet`. See [`../README.md`](../README.md) for the contract ev
 ## Example
 
 Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup`); nothing else is needed.
+
+Without an installed host the SDK can use an **engine**: one directory holding `nestlet-host`, QEMU, firmware and the guest assets, downloaded once from the GitHub release matching this SDK (SHA-256 checked before extraction) into `<user cache>/nestlet/engine/<version>/`. A client with no socket picks, in order: the standard shared socket, `nestlet-host` on `PATH` (a system install is never shadowed), the engine; else a `*SetupError`. Linux x86-64 only, and `/dev/kvm` is still required. A development build pins no engine and downloads nothing, but uses one already in the cache.
 An optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`)
 sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local
 startup is supported on Linux. The SDK starts a host for the application and stops it when its last

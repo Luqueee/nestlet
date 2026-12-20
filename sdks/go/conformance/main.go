@@ -427,6 +427,8 @@ func outcomeOf(sc scenario, kind, files string, start starter) outcome {
 	var o outcome
 	if slices.Contains(sc.Fixtures, "fault_host") && (kind != "real" || os.Getenv("NESTLET_FAULT_HOST_BIN") == "") {
 		o = outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no fault_host (set NESTLET_FAULT_HOST_BIN)", kind)}
+	} else if kind == "engine" && (os.Getenv("NESTLET_ENGINE_DIR") == "" || os.Getenv("NESTLET_OCI_ARCHIVE") == "") {
+		o = outcome{Status: "skipped", Cause: "fixture", Reason: "the engine host needs NESTLET_ENGINE_DIR and NESTLET_OCI_ARCHIVE"}
 	} else if !slices.Contains(sc.Host, kind) {
 		o = outcome{Status: "skipped", Cause: "host kind", Reason: fmt.Sprintf("the scenario runs on %s hosts, not %s", strings.Join(sc.Host, " and "), kind)}
 	} else {
@@ -486,7 +488,7 @@ func parseShard(text string) (index, count int, err error) {
 }
 
 func run() (int, error) {
-	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
+	kind := flag.String("host", "", "host kind: fake, real or engine (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
 	reportFile := flag.String("report", "", "where to write the JSON report")
 	only := flag.String("only", "", "run the scenarios whose id contains this text")
 	id := flag.String("id", "", "run only the scenario with exactly this id")
@@ -510,8 +512,10 @@ func run() (int, error) {
 		}
 	case "real":
 		start = startReal
+	case "engine":
+		start = startEngine
 	default:
-		return 1, errors.New("--host fake|real is required")
+		return 1, errors.New("--host fake|real|engine is required")
 	}
 	scenarios, err := load(*dir)
 	if err != nil {

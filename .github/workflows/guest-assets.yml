@@ -20,6 +20,7 @@ on:
       - scripts/guest/**
       - scripts/lib/**
       - scripts/release/**
+      - scripts/engine/**
       - install/**
       - scripts/ci/tools.ts
       - .github/workflows/guest-assets.yml
@@ -118,9 +119,65 @@ jobs:
             dist/release/${{ steps.version.outputs.version }}/install.sh
           if-no-files-found: error
 
+  # The engine: the static host, QEMU, passt, e2fsprogs, OVMF and the guest assets in one archive, so an
+  # SDK can start a host on a machine with nothing installed (openspec/specs/sdk-bundled-engine). The
+  # third-party programs are built in a pinned Alpine image from SHA-256 pinned sources.
+  # About 25 minutes of QEMU compilation, so it runs for a tag and by hand, not on every pull request:
+  # `gh workflow run guest-assets.yml --ref <branch>` rehearses it.
+  engine:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: [build, binaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          [ "${{ needs.build.outputs.version }}" = "${{ needs.binaries.outputs.version }}" ]
+          echo "version=${{ needs.build.outputs.version }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-assets-${{ steps.version.outputs.version }}
+          path: dist/guest/${{ steps.version.outputs.version }}
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: binaries-${{ steps.version.outputs.version }}
+          path: dist/release/${{ steps.version.outputs.version }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bash scripts/engine/build.sh dist/engine/third-party dist/engine/sources
+      - run: cd scripts && bun run engine:pack --third-party dist/engine/third-party --sources dist/engine/sources
+      - name: The engine is complete, its programs are static and its host starts
+        working-directory: dist/engine/${{ steps.version.outputs.version }}
+        run: |
+          sha256sum --check ./*.sha256
+          mkdir unpacked && tar -xzf nestlet-engine-*-x86_64-linux.tar.gz -C unpacked
+          for b in nestlet-host qemu-system-x86_64 qemu-img passt mkfs.ext4 debugfs; do
+            file "unpacked/bin/$b" | grep -Eq 'statically linked|static-pie linked'
+          done
+          unpacked/bin/nestlet-host --version
+          unpacked/bin/qemu-system-x86_64 -device help | grep -q virtio-blk-pci
+          unpacked/bin/qemu-system-x86_64 -machine help | grep -q '^q35'
+          unpacked/bin/qemu-img --version
+          test -s unpacked/NOTICE && test -s unpacked/SOURCES.txt
+          rm -rf unpacked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-${{ steps.version.outputs.version }}
+          path: |
+            dist/engine/${{ steps.version.outputs.version }}/*.tar.gz
+            dist/engine/${{ steps.version.outputs.version }}/*.tar
+            dist/engine/${{ steps.version.outputs.version }}/*.sha256
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [build, binaries]
+    needs: [build, binaries, engine]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -136,6 +193,10 @@ jobs:
         with:
           name: binaries-${{ needs.binaries.outputs.version }}
           path: binaries
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: engine-${{ needs.engine.outputs.version }}
+          path: engine
       # SLSA build provenance for every published file, signed through Sigstore and stored by GitHub:
       # `gh attestation verify FILE --repo Luqueee/nestlet` proves it came from this workflow at this tag.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -147,6 +208,8 @@ jobs:
             assets/blank.qcow2
             binaries/*.tar.gz
             binaries/install.sh
+            engine/*.tar.gz
+            engine/*.tar
       - name: Attach the files to the release of the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -155,9 +218,12 @@ jobs:
           [ "${{ needs.build.outputs.version }}" = "${{ needs.binaries.outputs.version }}" ]
           (cd assets && sha256sum --check SHA256SUMS)
           (cd binaries && sha256sum --check ./*.sha256)
+          (cd engine && sha256sum --check ./*.sha256)
+          [ "${{ needs.build.outputs.version }}" = "${{ needs.engine.outputs.version }}" ]
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
               --notes "nestlet ${GITHUB_REF_NAME#v}: install with install.sh (see README); guest assets are pinned by guest-assets.json."
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
-            ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh
+            ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
+            ../engine/*.tar.gz ../engine/*.tar ../engine/*.sha256

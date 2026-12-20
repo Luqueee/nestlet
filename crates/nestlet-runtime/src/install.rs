@@ -24,6 +24,79 @@ pub const BLANK_DISK: &str = "blank.qcow2";
 /// The four files of one `guest/<version>/` directory.
 pub const GUEST_FILES: [&str; 4] = [KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK];
 
+/// Programs of an engine's `bin/`; `mkfs.ext4` is a copy of `mke2fs` (a package cannot carry links).
+const ENGINE_PROGRAMS: [&str; 5] = [
+    "qemu-system-x86_64",
+    "qemu-img",
+    "passt",
+    "mkfs.ext4",
+    "debugfs",
+];
+/// The option ROMs QEMU loads from `share/qemu` next to its `bin/`.
+const ENGINE_QEMU_DATA: [&str; 4] = [
+    "bios-256k.bin",
+    "kvmvapic.bin",
+    "linuxboot_dma.bin",
+    "efi-virtio.rom",
+];
+/// The OVMF code and variable template in an engine's `firmware/`.
+const ENGINE_FIRMWARE: [&str; 2] = ["OVMF_CODE.fd", "OVMF_VARS.fd"];
+
+/// The engine directory (`--engine DIR`, which sets `NESTLET_ENGINE`): when set, programs, firmware
+/// and guest assets come from it and from nowhere else.
+pub(crate) fn engine() -> Option<PathBuf> {
+    non_empty(env::var_os("NESTLET_ENGINE")).map(PathBuf::from)
+}
+
+/// Refuse an engine that is not a complete directory of this version, before anything runs from it.
+pub(crate) fn check_engine() -> io::Result<()> {
+    let Some(dir) = engine() else {
+        return Ok(());
+    };
+    check_engine_dir(&dir)?;
+    crate::cli::assets::verify_dir(&dir.join("guest")).map_err(|error| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("engine {}: {error}", dir.display()),
+        )
+    })
+}
+
+fn check_engine_dir(dir: &Path) -> io::Result<()> {
+    let wrong = |what: String| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("engine {}: {what}", dir.display()),
+        )
+    };
+    if !dir.is_absolute() || !dir.is_dir() {
+        return Err(wrong("not an absolute directory".into()));
+    }
+    let missing = |sub: &str, name: &str| wrong(format!("{sub}/{name} is missing"));
+    for name in ENGINE_PROGRAMS {
+        let file = dir.join("bin").join(name);
+        if !fs::metadata(&file).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0) {
+            return Err(missing("bin", name));
+        }
+    }
+    for name in ENGINE_FIRMWARE {
+        if !dir.join("firmware").join(name).is_file() {
+            return Err(missing("firmware", name));
+        }
+    }
+    for name in ENGINE_QEMU_DATA {
+        if !dir.join("share/qemu").join(name).is_file() {
+            return Err(missing("share/qemu", name));
+        }
+    }
+    for name in GUEST_FILES {
+        if !dir.join("guest").join(name).is_file() {
+            return Err(missing("guest", name));
+        }
+    }
+    Ok(())
+}
+
 /// `<data_home>/nestlet/guest/<VERSION>`: the user install location under `data_home`.
 pub fn guest_dir(data_home: &Path) -> PathBuf {
     data_home.join("nestlet/guest").join(VERSION)
@@ -157,6 +230,9 @@ fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
 
 /// The guest assets of this version, from the user data dir or next to the running binary.
 pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
+    if let Some(engine) = engine() {
+        return pick_assets(&[engine.join("guest")]);
+    }
     pick_assets(&guest_dirs(data_home(), env::current_exe().ok().as_deref()))
 }
 
@@ -218,6 +294,10 @@ fn pick_firmware(candidates: &[(&str, &str)]) -> io::Result<(PathBuf, PathBuf)> 
 }
 
 pub(crate) fn find_firmware() -> io::Result<(PathBuf, PathBuf)> {
+    if let Some(engine) = engine() {
+        let [code, vars] = ENGINE_FIRMWARE.map(|name| engine.join("firmware").join(name));
+        return Ok((code, vars));
+    }
     pick_firmware(&FIRMWARE)
 }
 
@@ -225,6 +305,63 @@ pub(crate) fn find_firmware() -> io::Result<(PathBuf, PathBuf)> {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// An engine directory with every file, each empty, and the programs executable.
+    fn engine_dir(root: &Path) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = root.join("engine");
+        for (sub, names) in [
+            ("bin", ENGINE_PROGRAMS.to_vec()),
+            ("firmware", ENGINE_FIRMWARE.to_vec()),
+            ("share/qemu", ENGINE_QEMU_DATA.to_vec()),
+            ("guest", GUEST_FILES.to_vec()),
+        ] {
+            fs::create_dir_all(dir.join(sub)).unwrap();
+            for name in names {
+                let file = dir.join(sub).join(name);
+                fs::write(&file, b"").unwrap();
+                if sub == "bin" {
+                    fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn an_engine_is_complete_or_refused_naming_the_missing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = engine_dir(tmp.path());
+        check_engine_dir(&dir).unwrap();
+        for missing in [
+            "bin/qemu-img",
+            "bin/mkfs.ext4",
+            "firmware/OVMF_VARS.fd",
+            "guest/kernel",
+        ] {
+            let file = dir.join(missing);
+            let kept = fs::read(&file).unwrap();
+            fs::remove_file(&file).unwrap();
+            let error = check_engine_dir(&dir).unwrap_err().to_string();
+            assert!(error.contains(missing), "{error}");
+            assert!(error.contains(&dir.display().to_string()), "{error}");
+            fs::write(&file, kept).unwrap();
+            if missing.starts_with("bin") {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        // A program that is not executable counts as missing.
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir.join("bin/passt"), fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            check_engine_dir(&dir)
+                .unwrap_err()
+                .to_string()
+                .contains("bin/passt")
+        );
+        assert!(check_engine_dir(Path::new("relative")).is_err());
+    }
 
     #[test]
     fn xdg_values_fall_back_to_home_and_must_be_absolute() {

@@ -12,7 +12,19 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
+    let mut args: Vec<_> = env::args_os().skip(1).collect();
+    // `--engine DIR` is `NESTLET_ENGINE=DIR`, which the processes of a managed host inherit.
+    if let Some(at) = args.iter().position(|arg| arg == "--engine") {
+        let Some(dir) = args.get(at + 1).cloned() else {
+            return Err(
+                io::Error::new(io::ErrorKind::InvalidInput, "--engine needs a directory").into(),
+            );
+        };
+        args.drain(at..=at + 1);
+        // SAFETY: set before any thread starts, in the only thread of the process.
+        unsafe { env::set_var("NESTLET_ENGINE", dir) };
+    }
+    let mut args = args.into_iter();
     let first = args.next();
     if first.as_deref() == Some("--version".as_ref()) {
         println!("nestlet-host {}", nestlet_runtime::install::VERSION);
@@ -26,7 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: nestlet-host [CONFIG.json] | nestlet-host --managed --socket <path> | nestlet-host --version",
+                "usage: nestlet-host [--engine DIR] [CONFIG.json] | nestlet-host [--engine DIR] --managed --socket <path> | nestlet-host --version",
             )
             .into());
         }

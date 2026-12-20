@@ -1,6 +1,6 @@
 // Runs the language-neutral scenarios of api/conformance against a fake or a real host with this
 // SDK, and writes the report: per scenario passed, failed or skipped, and the host kind.
-//   node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT] [--id ID] [--shard I/N]
+//   node test/conformance/run.mjs --host fake|real|engine [--report FILE] [--only TEXT] [--id ID] [--shard I/N]
 // --shard I/N runs every Nth scenario (of those --only selects) starting at the I-th, so N runs
 // with I = 1..N cover the suite exactly once.
 // The exit status is nonzero when a scenario failed or the run could not start.
@@ -10,7 +10,14 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { createNestletClient } from '../../dist/index.js';
 import { conformanceDir } from '../../scripts/check-conformance.mjs';
-import { faultHostBinary, hostBinary, startFake, startReal } from './hosts.mjs';
+import {
+  engineAvailable,
+  faultHostBinary,
+  hostBinary,
+  startEngine,
+  startFake,
+  startReal,
+} from './hosts.mjs';
 import { runSteps } from './steps.mjs';
 import { summary } from './report.mjs';
 
@@ -36,7 +43,9 @@ function reports(capabilities, name) {
 async function execute(scenario, kind, start) {
   const host = await start(scenario.setup?.system);
   const scratch = mkdtempSync(join(tmpdir(), 'nc-scratch-'));
-  const client = createNestletClient({ socketPath: host.socket });
+  // The engine kind has no socket: the zero-argument client has to find the host itself.
+  const open = () => createNestletClient(host.socket ? { socketPath: host.socket } : undefined);
+  const client = open();
   /** Every client of this scenario's steps, so none outlives its host. */
   const opened = [client];
   try {
@@ -55,7 +64,7 @@ async function execute(scenario, kind, start) {
         cause: 'capability',
         reason: `the host does not report ${lacking}`,
       };
-    process.env.NESTLET_SOCKET = host.socket;
+    if (host.socket) process.env.NESTLET_SOCKET = host.socket;
     const notes = await runSteps(scenario, client, {
       vars: new Map(),
       unique: new Map(),
@@ -63,7 +72,7 @@ async function execute(scenario, kind, start) {
       fixtures: host.fixtures,
       restart: () => host.restart(),
       connect: () => {
-        const another = createNestletClient({ socketPath: host.socket });
+        const another = open();
         opened.push(another);
         return another;
       },
@@ -94,6 +103,12 @@ async function outcomeOf(scenario, kind, start) {
       cause: 'host kind',
       reason: `the scenario runs on ${scenario.host.join(' and ')} hosts, not ${kind}`,
     };
+  else if (kind === 'engine' && !engineAvailable())
+    result = {
+      status: 'skipped',
+      cause: 'fixture',
+      reason: 'the engine host needs NESTLET_ENGINE_DIR and NESTLET_OCI_ARCHIVE',
+    };
   else
     result = await execute(scenario, kind, start).catch((error) => ({
       status: /** @type {const} */ ('failed'),
@@ -122,6 +137,15 @@ function selectScenarios(only, shard, id) {
     .filter((_, position) => position % count === index - 1);
 }
 
+/** The engine kind runs no binary of this repository: the SDK finds the engine itself. @param {string | undefined} kind */
+function starter(kind) {
+  if (kind === 'engine') return startEngine;
+  if (kind === 'real') return startReal;
+  if (kind !== 'fake') throw new Error('--host fake|real|engine is required');
+  const bin = hostBinary();
+  return (/** @type {any} */ limits) => startFake(bin, limits);
+}
+
 async function main() {
   const { values } = parseArgs({
     options: {
@@ -133,9 +157,7 @@ async function main() {
     },
   });
   const kind = values.host;
-  if (kind !== 'fake' && kind !== 'real') throw new Error('--host fake|real is required');
-  const bin = hostBinary();
-  const start = kind === 'fake' ? (/** @type {any} */ limits) => startFake(bin, limits) : startReal;
+  const start = starter(kind);
   const outcomes = [];
   const selected = selectScenarios(values.only ?? '', values.shard ?? '1/1', values.id);
   for (const scenario of selected) {

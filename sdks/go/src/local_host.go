@@ -18,6 +18,16 @@ func startLocal(ctx context.Context) (*Client, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A system install is never shadowed by the engine.
+	args := []string{"--managed"}
+	program, err := exec.LookPath("nestlet-host")
+	if err != nil {
+		engine, engineErr := ensureEngine(ctx)
+		if engineErr != nil {
+			return nil, fmt.Errorf("%w (engine: %v)", exec.ErrNotFound, engineErr)
+		}
+		program, args = filepath.Join(engine, "bin", "nestlet-host"), []string{"--engine", engine, "--managed"}
+	}
 	dir, err := os.MkdirTemp("", "nestlet-")
 	if err != nil {
 		return nil, err
@@ -35,7 +45,7 @@ func startLocal(ctx context.Context) (*Client, error) {
 		return nil, err
 	}
 	socket := filepath.Join(dir, "host.sock")
-	cmd := exec.Command("nestlet-host", "--managed", "--socket", socket)
+	cmd := exec.Command(program, append(args, "--socket", socket)...)
 	cmd.ExtraFiles = []*os.File{lifetimeRead, readyWrite}
 	err = cmd.Start()
 	_ = lifetimeRead.Close()

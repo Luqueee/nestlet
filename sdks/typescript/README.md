@@ -64,9 +64,13 @@ try {
 }
 ```
 
-Without `socketPath`, `createNestletClient()` uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something answers there (a borrowed host), else starts a private `nestlet-host --managed` found on `PATH`. Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestlet-host` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet setup`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
+Without `socketPath`, `createNestletClient()` uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something answers there (a borrowed host), else starts a private `nestlet-host --managed` found on `PATH`, else one from the engine (below). Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestlet-host` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet setup`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
 
 Closing a client destroys the machines it still owns and stops its private host only after confirmed shutdown; it never stops a borrowed host. If shutdown is unconfirmed, the error names the retained directory: do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
+
+### Engine
+
+An engine is a directory with everything a host needs (`nestlet-host`, QEMU, firmware, guest assets), published as the package `@nestlet/engine-linux-x64` (Linux x86-64 only; source in `sdks/typescript-engine`). Installing it next to `nestlet` lets a machine with nothing else installed start a private host. The order is: the standard socket, `nestlet-host` on `PATH` (a system install is never shadowed), the engine package, else `HostSetupError`. The engine is only looked up, never downloaded at runtime. It does not remove the need for KVM: `/dev/kvm` must still be usable.
 
 ## Generated gRPC client
 
@@ -478,7 +482,8 @@ Effect manages asynchronous lifetimes internally. The public entry point only ex
 
 - `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
 - `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
-- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.mjs --host fake|real [--report FILE] [--only TEXT]`) go after `--`.
+- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.mjs --host fake|real|engine [--report FILE] [--only TEXT]`) go after `--`.
+- `node test/conformance/run.mjs --host engine`: the zero-argument client with an empty `PATH` and empty XDG directories, so the engine is the only host available. Needs `NESTLET_ENGINE_DIR` (an unpacked engine; it is linked as `node_modules/@nestlet/engine-linux-x64` for the run) and `NESTLET_OCI_ARCHIVE`; skipped without them.
 
 Both write `conformance-report.<host>.json` and print a summary: per scenario passed, failed or skipped, and the host kind. A scenario is skipped, never silently, when it is for the other host kind, when a fixture is missing, or when the host does not report a capability it needs (named). Run `npm run build` first. The format and what it cannot express: `api/conformance/README.md`.
 

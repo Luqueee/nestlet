@@ -107,6 +107,16 @@ SDK releases: `bun run release:prepare sdk <version>` (bumps `sdks/typescript/pa
 
 On a tag `v*` the workflow's `release` job attaches the four guest assets, their `SHA256SUMS`, the tarball, its `.sha256` and `install.sh`; pull requests that touch the binaries' inputs build the tarball as an artifact only. Before uploading, the job records SLSA build provenance for the guest assets, the tarball and `install.sh` (`actions/attest-build-provenance`, signed through Sigstore); anyone can check a downloaded file with `gh attestation verify FILE --repo Luqueee/nestlet`. Releases up to v0.2.3 have no attestations.
 
+## The engine
+
+The engine is what lets an SDK start a host on a machine with nothing installed: the static `nestlet-host`, a static `qemu-system-x86_64` (KVM only) and `qemu-img`, `passt`, `mkfs.ext4` (a copy of `mke2fs`), `debugfs`, the OVMF firmware and the guest assets, in `bin/`, `firmware/` and `guest/`, plus `NOTICE` (the licence texts) and `SOURCES.txt`. `nestlet-host --engine DIR` (or `NESTLET_ENGINE=DIR`) takes everything from that directory and from nowhere else, refuses an engine with a file missing and checks its guest assets against the digests compiled into the host.
+
+- `scripts/engine/build.sh OUT SOURCES` builds the third-party programs in an Alpine image pinned by digest, from the source archives pinned by SHA-256 in `scripts/engine/versions.env` (needs Docker; about 15 minutes).
+- `cd scripts && bun run engine:pack --third-party OUT --sources SOURCES` writes `dist/engine/<version>/nestlet-engine-<version>-x86_64-linux.tar.gz`, `nestlet-engine-<version>-sources.tar` (the source archives, which the GPL programs require) and their `.sha256`. It needs `release:binaries` and `guest:build` to have run for the same version.
+- The `engine` job of `guest-assets.yml` does both on every run and checks that the programs are static and that QEMU has the devices the host uses; a tag attaches the files to the release with build provenance.
+- npm: `gh workflow run engine-package.yml -f version=<host version> -f dry-run=false` publishes `@nestlet/engine-linux-x64` from that release (npm must trust the repository for the package). The TypeScript SDK depends on it by exact version, and the Go SDK downloads the release file and checks its SHA-256 before it extracts anything; `release:prepare sdk` writes both pins from the host version in the tree and refuses when that engine is not published. Order: host release, `engine-package`, `release:prepare sdk`, `sdk-release`.
+- Real checks: `--host engine` of each SDK's conformance runner (`NESTLET_ENGINE_DIR` = an unpacked engine, `NESTLET_OCI_ARCHIVE`), which runs the SDK's own zero-argument client with an empty `PATH` and empty XDG directories.
+
 ## Versioning
 
 Two version lines, both [SemVer](https://semver.org) and still in 0.x:
