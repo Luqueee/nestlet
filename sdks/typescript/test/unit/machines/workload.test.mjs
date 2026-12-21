@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { machineClient } from '../../../dist/machine/index.js';
+import { machineClient as builtMachineClient } from '../../../dist/machine/index.js';
 import { HostRpcError } from '../../../dist/rpc/connection.js';
 import { MachineConfigError } from '../../../dist/machine/index.js';
 import { MachineState, OwnershipMode, WorkloadState } from '../../../dist/generated/machines_pb.js';
+
+const machineClient = /** @type {typeof import('../../../src/machine/index.js').machineClient} */ (
+  builtMachineClient
+);
 
 await test('lease machines skip ownership streams and replay a workload with the same request id', async () => {
   /** @type {{method: string, request: {requestId?: string, machineId?: string, image?: {reference: string}}}[]} */
