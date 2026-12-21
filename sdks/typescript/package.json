@@ -50,7 +50,7 @@
     "@bufbuild/protobuf": "2.10.2",
     "@connectrpc/connect": "2.4.1",
     "@connectrpc/connect-node": "2.4.1",
-    "@grpc/grpc-js": "1.14.3",
+    "@grpc/grpc-js": "1.14.7",
     "effect": "4.2.0"
   },
   "devDependencies": {

@@ -77,7 +77,7 @@ beforeAll(async () => {
     'id',
   ])
     await $`ln -s ${Bun.which(tool)} ${bin}/${tool}`;
-  for (const tool of ['unshare', 'mount', 'ip', 'gcc', 'tar', 'jq', 'mkfs.ext4', 'debugfs'])
+  for (const tool of ['unshare', 'mount', 'ip', 'gcc', 'tar', 'jq', 'mkfs.ext4', 'debugfs', 'passt'])
     await stub(tool, 'echo "$0 stub"');
   await stub('qemu-system-x86_64', 'echo "QEMU emulator version 0.0 (stub)"');
   await stub('qemu-img', 'echo "qemu-img version 0.0 (stub)"');
