@@ -27,7 +27,7 @@ export default function FirstMachine() {
               title="What you need"
               items={[
                 <>
-                  Nestlet installed and <code>nestlet setup</code> completed
+                  Nestlet installed and <code>nestlet daemon install --user</code> completed
                 </>,
                 "Internet access the first time you use an image",
               ]}

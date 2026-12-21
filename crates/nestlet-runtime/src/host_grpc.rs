@@ -258,7 +258,7 @@ impl Config {
         }
         if config.assets.is_some() {
             return Err(invalid(
-                "invalid host JSON configuration: removed field `assets`: guest assets are resolved from the install location (`nestlet setup`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field",
+                "invalid host JSON configuration: removed field `assets`: guest assets are resolved from the install location (`nestlet daemon install`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field",
             ));
         }
         if config.system.is_some() {
@@ -599,7 +599,7 @@ fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixL
         io::Error::new(
             error.kind(),
             format!(
-                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestlet.socket nestlet.service` to run a foreground host), or a stale socket file is left (remove it)",
+                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)",
                 socket.display()
             ),
         )
@@ -650,7 +650,7 @@ fn adopt_listener(
         |value: &std::ffi::OsString| value.to_str().and_then(|text| text.parse::<u64>().ok());
     if parse(&listen_pid) != Some(pid.into()) {
         eprintln!(
-            "nestlet-host: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
+            "nestletd: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
         );
         return Ok(None);
     }
@@ -745,8 +745,8 @@ fn admit(
         let allowed = peer_allowed(uid, admission);
         if !allowed {
             match uid {
-                Some(uid) => eprintln!("nestlet-host: refused a connection from uid {uid}"),
-                None => eprintln!("nestlet-host: refused a connection with unreadable credentials"),
+                Some(uid) => eprintln!("nestletd: refused a connection from uid {uid}"),
+                None => eprintln!("nestletd: refused a connection with unreadable credentials"),
             }
         }
         allowed
@@ -755,7 +755,7 @@ fn admit(
 
 /// The most a shutdown takes to destroy the machines: the time a machine's own teardown may take
 /// (`machines::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
-/// `nestlet setup` gives the service a stop timeout above this.
+/// `nestlet daemon install` gives the service a stop timeout above this.
 pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
 
 /// What a killed shutdown waits for the processes it killed to be reaped.
@@ -807,7 +807,7 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         && let Err(write) = install::write_start_error(path, &error.to_string())
     {
         eprintln!(
-            "nestlet-host: cannot record the error in {}: {write}",
+            "nestletd: cannot record the error in {}: {write}",
             path.display()
         );
     }
@@ -860,7 +860,7 @@ async fn serve(
         && let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        eprintln!("nestlet-host: cannot remove {}: {error}", path.display());
+        eprintln!("nestletd: cannot remove {}: {error}", path.display());
     }
     // A connection that goes silent is dropped, which ends its owner streams.
     let (closing, closed) = tokio::sync::watch::channel(false);
@@ -895,7 +895,7 @@ async fn serve(
             }
         }
     };
-    eprintln!("nestlet-host: {signal}: refusing new work and ending the machines");
+    eprintln!("nestletd: {signal}: refusing new work and ending the machines");
     // Stops accepting connections; the server keeps answering the ones it has until we leave,
     // so owners see their machines end.
     closing.send_replace(true);
@@ -914,7 +914,7 @@ async fn serve(
             _ = &mut server, if !served => served = true,
             signal = signals.next(), if forced.is_none() => {
                 forced = Some(format!("{signal} received again"));
-                eprintln!("nestlet-host: {signal} again: killing what is left");
+                eprintln!("nestletd: {signal} again: killing what is left");
                 abort.store(true, std::sync::atomic::Ordering::SeqCst);
                 deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
             }
@@ -923,7 +923,7 @@ async fn serve(
                     break Err("killed processes were not confirmed gone".into());
                 }
                 forced = Some(format!("shutdown took more than {}s", SHUTDOWN_BOUND.as_secs()));
-                eprintln!("nestlet-host: {}: killing what is left", forced.as_ref().unwrap());
+                eprintln!("nestletd: {}: killing what is left", forced.as_ref().unwrap());
                 abort.store(true, std::sync::atomic::Ordering::SeqCst);
                 deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
             }
@@ -933,12 +933,12 @@ async fn serve(
     drop(machines);
     match (outcome, forced) {
         (Ok(()), None) => {
-            eprintln!("nestlet-host: every machine is destroyed or kept");
+            eprintln!("nestletd: every machine is destroyed or kept");
             Ok(())
         }
         (outcome, forced) => {
             let why = forced.or(outcome.err()).unwrap_or_default();
-            eprintln!("nestlet-host: shutdown incomplete: {why}");
+            eprintln!("nestletd: shutdown incomplete: {why}");
             Err(format!("shutdown incomplete: {why}").into())
         }
     }

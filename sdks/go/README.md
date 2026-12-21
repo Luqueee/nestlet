@@ -11,9 +11,9 @@ The package is `nestlet`. See [`../README.md`](../README.md) for the contract ev
 
 ## Example
 
-Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup`); nothing else is needed.
+Install `nestletd` on `PATH` and its guest assets (`nestlet daemon install --user`); nothing else is needed.
 
-Without an installed host the SDK can use an **engine**: one directory holding `nestlet-host`, QEMU, firmware and the guest assets, downloaded once from the GitHub release matching this SDK (SHA-256 checked before extraction) into `<user cache>/nestlet/engine/<version>/`. A client with no socket picks, in order: the standard shared socket, `nestlet-host` on `PATH` (a system install is never shadowed), the engine; else a `*SetupError`. Linux x86-64 only, and `/dev/kvm` is still required. A development build pins no engine and downloads nothing, but uses one already in the cache.
+Without an installed host the SDK can use an **engine**: one directory holding `nestletd`, QEMU, firmware and the guest assets, downloaded once from the GitHub release matching this SDK (SHA-256 checked before extraction) into `<user cache>/nestlet/engine/<version>/`. A client with no socket picks, in order: the standard shared socket, `nestletd` on `PATH` (a system install is never shadowed), the engine; else a `*SetupError`. Linux x86-64 only, and `/dev/kvm` is still required. A development build pins no engine and downloads nothing, but uses one already in the cache.
 An optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`)
 sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local
 startup is supported on Linux. The SDK starts a host for the application and stops it when its last
@@ -52,7 +52,7 @@ The same code is `src/example_test.go`, which `go vet` compiles, so it cannot dr
 Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for the opt-in real-host test, skipped unless `NESTLET_REAL_MANAGED=1`). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
 
 - `OpenLocal(ctx)` exposes the full client API, including `LoadImage` and `CreateVolume`, on the same managed host without a socket. Close it when finished, and keep it open while using machines started through its builder.
-- `Connect(ctx)` returns a client for the host this user would use: the standard socket (the system host's `/run/nestlet/host.sock` when root owns it and something answers there, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something accepts connections there (a borrowed host: closing the client never stops it), else a private `nestlet-host --managed` from `PATH`, stopped by `Close`. When no host can run (`nestlet-host` missing, guest assets not installed, `/dev/kvm` unusable) it returns a `*SetupError` naming `nestlet setup`; nothing is downloaded. The former `Launch(HostConfig)` with its `HostAssets` and `Backend` fields is gone: a host's assets, store, firmware and limits are its own (install location and optional `host.json`), so there is nothing for the SDK to pass.
+- `Connect(ctx)` returns a client for the host this user would use: the standard socket (the system host's `/run/nestlet/host.sock` when root owns it and something answers there, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something accepts connections there (a borrowed host: closing the client never stops it), else a private `nestletd --managed` from `PATH`, stopped by `Close`. When no host can run (`nestletd` missing, guest assets not installed, `/dev/kvm` unusable) it returns a `*SetupError` naming `nestlet daemon install --user`; nothing is downloaded. The former `Launch(HostConfig)` with its `HostAssets` and `Backend` fields is gone: a host's assets, store, firmware and limits are its own (install location and optional `host.json`), so there is nothing for the SDK to pass.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
@@ -103,14 +103,14 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
 |---|---|
 | `make generate` | rewrite the generated output (`*_gen.go`, `model/*_gen.go`, `wire`) |
 | `make check-generated` | fail when it is stale |
-| `make conformance-fake` | scenarios against a fake host (built `nestlet-host`, QEMU stand-in) |
+| `make conformance-fake` | scenarios against a fake host (built `nestletd`, QEMU stand-in) |
 | `make verify` | `gofmt -l`, `go vet`, `go test`, `check-generated`, `conformance-fake` |
 | `make conformance-real` | opt-in, see below |
 
 Tools: `PROTOC` (or `protoc` on `PATH`), `protoc-gen-go` and `protoc-gen-go-grpc` on `PATH` or in
 `NESTLET_GO_BIN` (pinned versions: `scripts/ci/tools.ts go-plugins`), Buf, `cargo` (or
-`NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestlet-host`:
-`NESTLET_HOST_BIN`, or `target/debug/nestlet-host`.
+`NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestletd`:
+`NESTLET_HOST_BIN`, or `target/debug/nestletd`.
 
 ```sh
 export PROTOC=... PATH=$HOME/go/bin:$PATH   # or NESTLET_GO_BIN=<dir with the two plugins>
@@ -119,7 +119,7 @@ make -C sdks/go verify
 
 ## Real host
 
-`make conformance-real` runs the scenarios marked `real` against a real `nestlet-host` with
+`make conformance-real` runs the scenarios marked `real` against a real `nestletd` with
 QEMU/KVM. It reads the same variables as the TypeScript runner: `NESTLET_HOST_BIN`,
 `XDG_DATA_HOME` (a directory laid out like an install:
 `nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE` (with an empty image catalog),

@@ -1,7 +1,7 @@
-//! `nestlet-host --managed --socket <path>`: a per-application supervisor.
+//! `nestletd --managed --socket <path>`: a per-application supervisor.
 //!
 //! The supervisor is the leader of a session and process group of its own and runs the ordinary host server
-//! (`nestlet-host CONFIG.json`) as a child inside it, so QEMU and every other child the server
+//! (`nestletd CONFIG.json`) as a child inside it, so QEMU and every other child the server
 //! starts stay in the group. Application protocol:
 //!
 //! * fd 3 is the application's lifetime pipe: the supervisor only reads it and treats EOF as the
@@ -100,7 +100,7 @@ fn json_str(text: &str) -> String {
     serde_json::to_string(text).expect("a string always serializes")
 }
 
-/// `nestlet-host --managed` takes exactly `--socket <absolute path>`.
+/// `nestletd --managed` takes exactly `--socket <absolute path>`.
 pub fn parse(args: &[OsString]) -> Result<PathBuf, Failure> {
     match args {
         [flag, path] if flag == "--socket" => {
@@ -113,7 +113,7 @@ pub fn parse(args: &[OsString]) -> Result<PathBuf, Failure> {
         }
         _ => Err(fail(
             "usage",
-            "usage: nestlet-host --managed --socket <absolute-path>",
+            "usage: nestletd --managed --socket <absolute-path>",
         )),
     }
 }
@@ -495,15 +495,13 @@ fn say(reply: &mut File, line: String) {
 
 pub fn run(args: &[OsString]) -> i32 {
     let (Some(life), Some(mut reply)) = (take_fd(3), take_fd(4)) else {
-        eprintln!(
-            "nestlet-host --managed: descriptors 3 (lifetime pipe) and 4 (reply) must be open"
-        );
+        eprintln!("nestletd --managed: descriptors 3 (lifetime pipe) and 4 (reply) must be open");
         return 2;
     };
     set_cloexec(3, true);
     set_cloexec(4, true);
     let bail = |reply: &mut File, f: Failure, cleanup: &str| {
-        eprintln!("nestlet-host --managed: {}: {}", f.code, f.message);
+        eprintln!("nestletd --managed: {}: {}", f.code, f.message);
         say(reply, error_line(f.code, &f.message, cleanup));
         1
     };
@@ -682,7 +680,7 @@ pub fn run(args: &[OsString]) -> i32 {
     } else {
         let _ = fs::write(dir.join("unclean"), format!("{code}: {message}\n"));
     }
-    eprintln!("nestlet-host --managed: {code}: {message} (cleanup {cleanup})");
+    eprintln!("nestletd --managed: {code}: {message} (cleanup {cleanup})");
     // Before READY the application is waiting for an answer; afterwards it is already gone.
     if exit != 0 || !confirmed {
         say(&mut reply, error_line(code, &message, cleanup));

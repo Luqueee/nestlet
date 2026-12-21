@@ -274,7 +274,7 @@ impl MachineStore {
         };
         if let Err(error) = result {
             eprintln!(
-                "nestlet-host: cannot remove machine {id} ({}): {error}",
+                "nestletd: cannot remove machine {id} ({}): {error}",
                 dir.display()
             );
         }

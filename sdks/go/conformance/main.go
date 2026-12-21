@@ -413,8 +413,10 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 			return outcome{Status: "skipped", Cause: "capability", Reason: "the host does not report " + name}, nil
 		}
 	}
-	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
-		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }, restart: host.restart}
+	cx := &scope{
+		vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
+		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }, restart: host.restart,
+	}
 	table := operations(host.socket)
 	if err := runSteps(ctx, host.client, table, sc.Steps, cx); err != nil {
 		return o, err
@@ -471,10 +473,10 @@ func summary(kind string, outcomes []outcome, file string) string {
 func hostBinary() (string, error) {
 	bin := os.Getenv("NESTLET_HOST_BIN")
 	if bin == "" {
-		bin, _ = filepath.Abs("../../target/debug/nestlet-host")
+		bin, _ = filepath.Abs("../../target/debug/nestletd")
 	}
 	if _, err := os.Stat(bin); err != nil {
-		return "", fmt.Errorf("nestlet-host not found at %s: build it (cargo build -p nestlet-runtime --bin nestlet-host) or set NESTLET_HOST_BIN", bin)
+		return "", fmt.Errorf("nestletd not found at %s: build it (cargo build -p nestlet-runtime --bin nestletd) or set NESTLET_HOST_BIN", bin)
 	}
 	return bin, nil
 }

@@ -20,13 +20,13 @@ func startLocal(ctx context.Context) (*Client, error) {
 	}
 	// A system install is never shadowed by the engine.
 	args := []string{"--managed"}
-	program, err := exec.LookPath("nestlet-host")
+	program, err := exec.LookPath("nestletd")
 	if err != nil {
 		engine, engineErr := ensureEngine(ctx)
 		if engineErr != nil {
 			return nil, fmt.Errorf("%w (engine: %v)", exec.ErrNotFound, engineErr)
 		}
-		program, args = filepath.Join(engine, "bin", "nestlet-host"), []string{"--engine", engine, "--managed"}
+		program, args = filepath.Join(engine, "bin", "nestletd"), []string{"--engine", engine, "--managed"}
 	}
 	dir, err := os.MkdirTemp("", "nestlet-")
 	if err != nil {

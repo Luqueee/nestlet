@@ -53,7 +53,7 @@ func startReal(ctx context.Context, limits map[string]any) (*runningHost, error)
 	spec := hostSpec{executable: executable, config: config, dataHome: env("XDG_DATA_HOME")}
 	client, socket, terminate, err := launchHost(ctx, spec)
 	if err != nil {
-		return nil, fmt.Errorf("starting nestlet-host: %w", err)
+		return nil, fmt.Errorf("starting nestletd: %w", err)
 	}
 	fixtures := map[string]string{"system_disk": env("NESTLET_SYSTEM_DISK_ID")}
 	if archive := env("NESTLET_OCI_ARCHIVE"); archive != "" {

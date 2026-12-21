@@ -1,0 +1,209 @@
+use std::io;
+
+use super::args::COMPLETIONS;
+
+pub(super) fn print(shell: &str) -> io::Result<()> {
+    print!("{}", script(shell)?);
+    Ok(())
+}
+
+fn script(shell: &str) -> io::Result<String> {
+    let mut cases = String::new();
+    for (context, words) in COMPLETIONS {
+        let key = if context.is_empty() {
+            ":".to_owned()
+        } else if let Some((command, sub)) = context.split_once(' ') {
+            format!("{command}:{sub}")
+        } else if *context == "daemon" || *context == "volume" {
+            format!("{context}:")
+        } else {
+            format!("{context}:*")
+        };
+        let words = words.join(" ");
+        match shell {
+            "bash" => cases.push_str(&format!("    {key}) words=\"{words}\";;\n")),
+            "zsh" => cases.push_str(&format!("    {key}) candidates=({words});;\n")),
+            "fish" => cases.push_str(&format!("    case '{key}'\n      set candidates {words}\n")),
+            _ => {
+                return Err(io::Error::other(
+                    "unsupported shell; choose bash, zsh or fish",
+                ));
+            }
+        }
+    }
+    let template = match shell {
+        "bash" => BASH,
+        "zsh" => ZSH,
+        "fish" => FISH,
+        _ => {
+            return Err(io::Error::other(
+                "unsupported shell; choose bash, zsh or fish",
+            ));
+        }
+    };
+    Ok(template.replace("@CASES@", &cases))
+}
+
+const BASH: &str = r#"_nestlet_complete() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}" cmd="" sub="" word skip=0 i
+  COMPREPLY=()
+  for ((i=1; i<COMP_CWORD; i++)); do
+    word="${COMP_WORDS[i]}"
+    if ((skip)); then skip=0; continue; fi
+    if [[ -z "$cmd" && "$word" == --host ]]; then skip=1; continue; fi
+    if [[ -z "$cmd" && "$word" == --host=* ]]; then continue; fi
+    if [[ -z "$cmd" ]]; then cmd="$word"; continue; fi
+    if [[ "$word" == -- ]]; then return; fi
+    if [[ "$cmd" == run || "$cmd" == exec ]]; then
+      case "$word" in --name|--volume) skip=1;; -*) ;; *) return;; esac
+    fi
+    if [[ -z "$sub" && ( "$cmd" == daemon || "$cmd" == volume ) ]]; then sub="$word"; fi
+  done
+  if [[ "$prev" == --volume-mode ]]; then COMPREPLY=( $(compgen -W "shared copy" -- "$cur") ); return; fi
+  case "$prev" in --host|--assets|--path|--name|--volume) return;; esac
+  local words=""
+  case "$cmd:$sub" in
+@CASES@    *) words="--help";;
+  esac
+  COMPREPLY=( $(compgen -W "$words" -- "$cur") )
+}
+complete -F _nestlet_complete nestlet
+"#;
+
+const ZSH: &str = r#"_nestlet_complete() {
+  local cmd='' sub='' word skip=0 i
+  local -a candidates
+  for ((i=2; i<CURRENT; i++)); do
+    word=${words[i]}
+    if ((skip)); then skip=0; continue; fi
+    if [[ -z $cmd && $word == --host ]]; then skip=1; continue; fi
+    if [[ -z $cmd && $word == --host=* ]]; then continue; fi
+    if [[ -z $cmd ]]; then cmd=$word; continue; fi
+    if [[ $word == -- ]]; then return; fi
+    if [[ $cmd == run || $cmd == exec ]]; then
+      case $word in --name|--volume) skip=1;; -*) ;; *) return;; esac
+    fi
+    if [[ -z $sub && ( $cmd == daemon || $cmd == volume ) ]]; then sub=$word; fi
+  done
+  if [[ ${words[CURRENT-1]} == --volume-mode ]]; then compadd -- shared copy; return; fi
+  case ${words[CURRENT-1]} in --host|--assets|--path|--name|--volume) return;; esac
+  case "$cmd:$sub" in
+@CASES@    *) candidates=(--help);;
+  esac
+  compadd -- $candidates
+}
+compdef _nestlet_complete nestlet
+"#;
+
+const FISH: &str = r#"function __nestlet_candidates
+  set -l args (commandline -opc)
+  set -e args[1]
+  set -l cmd ''
+  set -l sub ''
+  set -l skip 0
+  set -l prev ''
+  for word in $args
+    set prev $word
+    if test $skip -eq 1
+      set skip 0
+      continue
+    end
+    if test -z "$cmd"
+      if test "$word" = --host
+        set skip 1
+        continue
+      end
+      if string match -q -- '--host=*' "$word"
+        continue
+      end
+      set cmd $word
+      continue
+    end
+    if test "$word" = --
+      return
+    end
+    if contains -- "$cmd" run exec
+      switch $word
+        case --name --volume
+          set skip 1
+        case '-*'
+        case '*'
+          return
+      end
+    end
+    if test -z "$sub"; and contains -- "$cmd" daemon volume
+      set sub $word
+    end
+  end
+  if test "$prev" = --volume-mode
+    printf '%s\n' shared copy
+    return
+  end
+  if contains -- "$prev" --host --assets --path --name --volume
+    return
+  end
+  set -l candidates --help
+  switch "$cmd:$sub"
+@CASES@  end
+  printf '%s\n' $candidates
+end
+complete -c nestlet -f -a '(__nestlet_candidates)'
+"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn completion_vocabulary_matches_parser() {
+        for (context, words) in COMPLETIONS {
+            for word in *words {
+                let mut argv: Vec<&str> = context.split_whitespace().collect();
+                argv.push(word);
+                if matches!(
+                    *word,
+                    "--assets" | "--path" | "--name" | "--volume" | "--volume-mode" | "--host"
+                ) {
+                    argv.push(match *word {
+                        "--volume" => "data:/data",
+                        "--volume-mode" => "copy",
+                        _ => "value",
+                    });
+                }
+                if *word != "--help" {
+                    match (*context, *word) {
+                        ("", "exec") => argv.extend(["machine", "true"]),
+                        ("", "rm" | "start" | "stop") => argv.push("machine"),
+                        ("", "snapshot") => argv.extend(["machine", "snap"]),
+                        ("", "fork") => argv.push("machine"),
+                        ("", "completion") => argv.push("bash"),
+                        ("volume", "create" | "open" | "rm") => argv.push("data"),
+                        ("volume create", _) => argv.insert(2, "data"),
+                        ("run", _) => argv.push("image"),
+                        ("exec", _) => argv.extend(["machine", "true"]),
+                        ("rm", _) => argv.push("machine"),
+                        ("snapshot", _) => {
+                            argv.insert(1, "machine");
+                            argv.insert(2, "snap");
+                        }
+                        ("fork", _) => argv.insert(1, "machine"),
+                        _ => {}
+                    }
+                }
+                assert!(
+                    super::super::args::parse(argv.into_iter().map(OsString::from)).is_ok(),
+                    "{context}: {word}"
+                );
+            }
+        }
+        for shell in ["bash", "zsh", "fish"] {
+            let output = script(shell).unwrap();
+            for (_, words) in COMPLETIONS {
+                for word in *words {
+                    assert!(output.contains(word), "{shell}: missing {word}");
+                }
+            }
+        }
+    }
+}

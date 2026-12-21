@@ -127,7 +127,7 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
 fn removed_fields_fail_naming_the_replacement() {
     let dir = tempfile::tempdir().unwrap();
     for (field, expected) in [
-        ("assets", "nestlet setup"),
+        ("assets", "nestlet daemon install"),
         ("system", "move its fields"),
         ("images", "image catalog"),
         ("default_image", "`alpine` and `/bin/sh`"),

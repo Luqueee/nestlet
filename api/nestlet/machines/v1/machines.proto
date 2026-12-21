@@ -26,6 +26,10 @@ service MachinesService {
   rpc CreateMachine(CreateMachineRequest) returns (Machine);
   // Returns a machine as the host last observed it.
   rpc GetMachine(GetMachineRequest) returns (Machine);
+  // Returns available host-observed uptime and guest resource usage for one owned machine.
+  // (-- api-linter: core::0131::response-message-name=disabled
+  //     aip.dev/not-precedent: The response is a transient sample, not a resource. --)
+  rpc GetMachineMetrics(GetMachineMetricsRequest) returns (GetMachineMetricsResponse);
   // Runs one command as guest root and returns when it ends or a bound is hit.
   rpc ExecMachineCommand(ExecMachineCommandRequest) returns (ExecMachineCommandResponse);
   // Runs one interactive process in a running machine, as a bidirectional stream: the client

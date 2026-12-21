@@ -297,14 +297,14 @@ exec mkfs.ext4 "$@"
 }
 
 fn spawn_host(config: &Path, runtime: &Path, data: &Path, entered: &Path, gate: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
+    Command::new(env!("CARGO_BIN_EXE_nestletd"))
         .arg(config)
         .env("TMPDIR", runtime)
         .env("XDG_DATA_HOME", data)
         .env("NESTLET_SMOKE_ENTERED", entered)
         .env("NESTLET_SMOKE_GATE", gate)
         .spawn()
-        .expect("launch nestlet-host")
+        .expect("launch nestletd")
 }
 
 async fn channel(socket: PathBuf) -> Channel {

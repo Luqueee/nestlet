@@ -5,7 +5,7 @@ TypeScript client for Nestlet machines. Importing the package does not start a h
 ## Breaking changes in 0.4.0
 
 - `createNestletClient()` takes no host configuration. The `host: { executable, assets, backend, system, leaseMs }` option is removed (a JavaScript caller that still passes it gets a `TypeError`), and so are the `HostAssets`, `HostBackend`, `SystemOptions`, `BuildHostOptions` and `RegistryPolicy` types. Guest assets, store, firmware, limits, registries and the backend are the host's own business: it finds the assets in its install location and reads an optional `host.json` (see the [runtime guide](../../docs/runtime/README.md)).
-- Resolution order with no arguments: `socketPath` (never launches), then the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when it accepts a connection, then a private `nestlet-host --managed` from `PATH`. When no host can run (`nestlet-host` missing, or the host reports missing guest assets or `/dev/kvm`) the call fails with `HostSetupError`, whose message names `nestlet setup`. The SDK downloads nothing.
+- Resolution order with no arguments: `socketPath` (never launches), then the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when it accepts a connection, then a private `nestletd --managed` from `PATH`. When no host can run (`nestletd` missing, or the host reports missing guest assets or `/dev/kvm`) the call fails with `HostSetupError`, whose message names `nestlet daemon install --user`. The SDK downloads nothing.
 - Migration: delete the `host` option; callers that pass `socketPath` are unchanged. Move limits you passed in `host.system` (for example `maxMachines`, `bridges`, `registries`) into the host's `host.json` with snake_case names, at the top level.
 - Rollback: reinstall `nestlet@0.3.0` together with a host that still reads `assets`.
 
@@ -37,7 +37,7 @@ The package is published as `nestlet` by the `sdk-release` workflow, through npm
 
 ## Start a machine
 
-Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup` installs them). Nothing else is required; an optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`) sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local startup is supported on Linux.
+Install `nestletd` on `PATH` and its guest assets (`nestlet daemon install --user` installs them). Nothing else is required; an optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`) sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local startup is supported on Linux.
 
 ```ts
 import { Machine } from 'nestlet';
@@ -64,13 +64,13 @@ try {
 }
 ```
 
-Without `socketPath`, `createNestletClient()` uses the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something answers there (a borrowed host), else starts a private `nestlet-host --managed` found on `PATH`, else one from the engine (below). Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestlet-host` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet setup`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
+Without `socketPath`, `createNestletClient()` uses the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something answers there (a borrowed host), else starts a private `nestletd --managed` found on `PATH`, else one from the engine (below). Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestletd` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet daemon install --user`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
 
 Closing a client destroys the machines it still owns and stops its private host only after confirmed shutdown; it never stops a borrowed host. If shutdown is unconfirmed, the error names the retained directory: do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
 
 ### Engine
 
-An engine is a directory with everything a host needs (`nestlet-host`, QEMU, firmware, guest assets), published as the package `@nestlet/engine-linux-x64` (Linux x86-64 only; source in `sdks/typescript-engine`). Installing it next to `nestlet` lets a machine with nothing else installed start a private host. The order is: the standard socket, `nestlet-host` on `PATH` (a system install is never shadowed), the engine package, else `HostSetupError`. The engine is only looked up, never downloaded at runtime. It does not remove the need for KVM: `/dev/kvm` must still be usable.
+An engine is a directory with everything a host needs (`nestletd`, QEMU, firmware, guest assets), published as the package `@nestlet/engine-linux-x64` (Linux x86-64 only; source in `sdks/typescript-engine`). Installing it next to `nestlet` lets a machine with nothing else installed start a private host. The order is: the standard socket, `nestletd` on `PATH` (a system install is never shadowed), the engine package, else `HostSetupError`. The engine is only looked up, never downloaded at runtime. It does not remove the need for KVM: `/dev/kvm` must still be usable.
 
 ## Generated gRPC client
 
@@ -489,7 +489,7 @@ Effect manages asynchronous lifetimes internally. The public entry point only ex
 `api/conformance` holds language-neutral scenarios (JSON, validated by a schema) that name the OpenSpec scenario they verify; every SDK runs them with a runner of its own. This package's runner is in `test/conformance` and uses only the public API:
 
 - `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
-- `npm run conformance:fake`: runs them against a fake host, the built `nestlet-host` (`NESTLET_HOST_BIN`, or `../../target/debug/nestlet-host`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
+- `npm run conformance:fake`: runs them against a fake host, the built `nestletd` (`NESTLET_HOST_BIN`, or `../../target/debug/nestletd`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
 - `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.ts --host fake|real|engine [--report FILE] [--only TEXT]`) go after `--`.
 - `node test/conformance/run.ts --host engine`: the zero-argument client with an empty `PATH` and empty XDG directories, so the engine is the only host available. Needs `NESTLET_ENGINE_DIR` (an unpacked engine; it is linked as `node_modules/@nestlet/engine-linux-x64` for the run) and `NESTLET_OCI_ARCHIVE`; skipped without them.
 
@@ -497,9 +497,9 @@ Both write `conformance-report.<host>.json` and print a summary: per scenario pa
 
 ## Real-host tests
 
-The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestlet-host`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness, `files` and `env` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, ...); a test that leaves a QEMU process behind fails.
+The tests under `test/real/` boot real QEMU/KVM microVMs through a real `nestletd`; `npm test` does not run them. Run them with `npm run build && npm run test:real [test/real/<file>.test.mjs ...]` (all of them without arguments). They run through [Tinfra](../../../tinfra): `tinfra` is a dev dependency (0.2.0 or later: it has the `socket` readiness, `files` and `env` of `service()` that the `host` and `buildHost` bindings use). `tinfra.config.ts` declares what they need as values (`lab`, `host`, `buildHost`, `realClient`, `qemus`, ...); a test that leaves a QEMU process behind fails.
 
-Every file needs `NESTLET_HOST_BIN` (the built `nestlet-host`), `XDG_DATA_HOME` (a directory laid out like an install: `nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`, `<version>` being the host crate's version), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`; a run without them fails with one error naming every missing variable. Two more are needed only by some files:
+Every file needs `NESTLET_HOST_BIN` (the built `nestletd`), `XDG_DATA_HOME` (a directory laid out like an install: `nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`, `<version>` being the host crate's version), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE` and `NESTLET_OVMF_VARS`; a run without them fails with one error naming every missing variable. Two more are needed only by some files:
 
 - `NESTLET_BUILD_DISK_ID`: a disk generated by `build-builder.sh` in the system disk store, and the guest-oci assets. `build.test.mjs` and `commit.test.mjs` (the build VM; the boot assets need an agent that knows `agent sync`); they pull `busybox` from Docker Hub.
 - `NESTLET_OCI_ARCHIVE`: the OCI fixture archive. `image-start.test.mjs`, `pull.test.mjs` and the image case of `commands.test.mjs`. `pull.test.mjs` also pulls `alpine` from Docker Hub.

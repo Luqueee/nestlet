@@ -61,7 +61,7 @@ jobs:
           tar -xzf "$file" -C package
           jq --arg v "$VERSION" '.version = $v' sdks/typescript-engine/package.json > package/package.json
           cp sdks/typescript-engine/README.md package/README.md
-          test -x package/bin/nestlet-host
+          test -x package/bin/nestletd
       - name: Publish
         working-directory: package
         env:

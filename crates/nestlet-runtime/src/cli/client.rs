@@ -73,6 +73,17 @@ impl Client {
         }
     }
 
+    pub(super) async fn metrics(
+        &mut self,
+        name: String,
+    ) -> Result<wire::GetMachineMetricsResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/GetMachineMetrics",
+            wire::GetMachineMetricsRequest { name },
+        )
+        .await
+    }
+
     pub(super) async fn create_volume(
         &mut self,
         request: wire::CreateVolumeRequest,

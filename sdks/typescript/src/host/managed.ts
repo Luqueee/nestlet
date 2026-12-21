@@ -167,9 +167,9 @@ export function refusalNoted(
 }
 
 const setupMessage =
-  'nestlet-host was not found on PATH and no engine is available: install Nestlet and run `nestlet setup`';
+  'nestletd was not found on PATH and no engine is available: install Nestlet and run `nestlet daemon install`';
 
-/** The command and leading arguments that start a host: an installed `nestlet-host` on PATH first (a system install is never shadowed), else the engine package, else undefined. Nothing is downloaded. */
+/** The command and leading arguments that start a host: an installed `nestletd` on PATH first (a system install is never shadowed), else the engine package, else undefined. Nothing is downloaded. */
 export function hostCommand(
   path: string | undefined,
   resolve: (id: string) => string = createRequire(import.meta.url).resolve,
@@ -177,15 +177,15 @@ export function hostCommand(
   for (const entry of (path ?? '').split(delimiter)) {
     if (!entry) continue;
     try {
-      accessSync(join(entry, 'nestlet-host'), constants.X_OK);
-      return { command: 'nestlet-host', args: [] };
+      accessSync(join(entry, 'nestletd'), constants.X_OK);
+      return { command: 'nestletd', args: [] };
     } catch {
       // Not in this entry.
     }
   }
   try {
     const engine = dirname(resolve('@nestlet/engine-linux-x64/package.json'));
-    const command = join(engine, 'bin', 'nestlet-host');
+    const command = join(engine, 'bin', 'nestletd');
     if (existsSync(command)) return { command, args: ['--engine', engine] };
   } catch {
     // The engine package is not installed.
@@ -193,11 +193,11 @@ export function hostCommand(
   return undefined;
 }
 
-/** A missing `nestlet-host`, or a host that says assets or KVM are missing, is a setup problem. */
+/** A missing `nestletd`, or a host that says assets or KVM are missing, is a setup problem. */
 function setupProblem(error: unknown): unknown {
   if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
     return new HostSetupError(setupMessage, { cause: error });
-  if (error instanceof StartupError && error.message.includes('nestlet setup'))
+  if (error instanceof StartupError && error.message.includes('nestlet daemon install'))
     return new HostSetupError(error.message, { cause: error });
   return error;
 }

@@ -244,7 +244,7 @@ async fn two_terminals(socket: &Path) {
     let rows = observer.read_until(b"running").await;
     // A machine reports the reference it was started from: bare `run` opens `alpine`.
     assert!(
-        String::from_utf8_lossy(&rows).contains("\talpine\trunning"),
+        String::from_utf8_lossy(&rows).contains("\trunning\talpine\t"),
         "{}",
         String::from_utf8_lossy(&rows)
     );
@@ -277,7 +277,7 @@ async fn two_terminals(socket: &Path) {
 
     let empty = capture(socket, &["list"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
 
     let mut cancelled = Terminal::start(socket, &["run", "--rm"]);
     cancelled.send(b"printf 'nestlet-%s\\n' cancelled\n").await;
@@ -287,7 +287,7 @@ async fn two_terminals(socket: &Path) {
     cancelled.finished(1).await;
     let empty = capture(socket, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
 }
 
 async fn controlled_dns(socket: &Path) {
@@ -514,7 +514,7 @@ async fn real_qemu_native_cli() {
     assert!(result.stdout.is_empty());
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(
-        message.contains("nestlet setup") && message.contains("nestlet-host"),
+        message.contains("nestlet daemon install") && message.contains("nestletd"),
         "{message}"
     );
     assert!(!missing.exists());
@@ -569,7 +569,7 @@ async fn real_qemu_guest_statistics() {
 
     let empty = capture(&socket, &["ps"], None).await;
     success(&empty, 0);
-    assert_eq!(empty.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(empty.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
     assert!(!host.has_instance_files());
 }
 
@@ -624,7 +624,7 @@ async fn real_qemu_detached_cli() {
     let ps = capture(&socket, &["ps"], None).await;
     success(&ps, 0);
     assert!(
-        table(&ps).contains(&format!("{id}\tbox\tfixture\trunning")),
+        table(&ps).contains("box\trunning\tfixture\t"),
         "{}",
         table(&ps)
     );
@@ -654,12 +654,12 @@ async fn real_qemu_detached_cli() {
     success(&stopped, 0);
     assert_eq!(table(&stopped), format!("{id}\n"));
     let ps = capture(&socket, &["ps"], None).await;
-    assert!(table(&ps).contains(&format!("{id}\tbox\tfixture\tstopped")));
+    assert!(table(&ps).contains("box\tstopped\tfixture\t"));
     let started = capture(&socket, &["start", id.as_str()], None).await;
     success(&started, 0);
     assert_eq!(table(&started), format!("{id}\n"));
     let ps = capture(&socket, &["ps"], None).await;
-    assert!(table(&ps).contains(&format!("{id}\tbox\tfixture\trunning")));
+    assert!(table(&ps).contains("box\trunning\tfixture\t"));
     let again = capture(&socket, &["start", "box"], None).await;
     assert!(!again.status.success(), "start of a running machine");
 
@@ -667,7 +667,7 @@ async fn real_qemu_detached_cli() {
     success(&removed, 0);
     assert_eq!(table(&removed), format!("{id}\n"));
     let ps = capture(&socket, &["ps"], None).await;
-    assert_eq!(ps.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(ps.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
 
     // `--rm` keeps the machine only as long as the command runs.
     let temporary = capture(
@@ -679,6 +679,6 @@ async fn real_qemu_detached_cli() {
     success(&temporary, 0);
     assert!(temporary.stderr.is_empty());
     let ps = capture(&socket, &["ps"], None).await;
-    assert_eq!(ps.stdout, b"MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(ps.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
     assert!(!host.has_instance_files());
 }

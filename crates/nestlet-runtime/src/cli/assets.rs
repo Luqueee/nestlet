@@ -1,4 +1,4 @@
-//! The guest assets `nestlet setup` installs: the manifest compiled into the binary, the
+//! The guest assets `nestlet daemon install` installs: the manifest compiled into the binary, the
 //! download or copy that fills a staging directory, and the atomic move into
 //! `guest/<version>/`.
 //!
@@ -202,7 +202,7 @@ pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
     let manifest = Manifest::embedded()?;
     if manifest.published() && !matches(dir, &manifest) {
         return Err(invalid(format!(
-            "the guest assets in {} are not the ones pinned by nestlet-host {}",
+            "the guest assets in {} are not the ones pinned by nestletd {}",
             dir.display(),
             install::VERSION
         )));

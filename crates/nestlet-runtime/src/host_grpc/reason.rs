@@ -49,7 +49,7 @@ fn encode(
 ) -> Status {
     // SDKs hide the text of an internal failure, so the host's stderr is the only place it is kept.
     if code == Code::Internal {
-        eprintln!("nestlet-host: internal: {message}");
+        eprintln!("nestletd: internal: {message}");
     }
     let info = rpc::ErrorInfo {
         reason,

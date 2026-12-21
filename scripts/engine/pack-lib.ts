@@ -10,7 +10,7 @@ export function parseVersions(text: string): Record<string, string> {
   return out;
 }
 
-const NOTICE_HEADER = `This engine redistributes the programs below next to nestlet-host (MIT OR Apache-2.0,
+const NOTICE_HEADER = `This engine redistributes the programs below next to nestletd (MIT OR Apache-2.0,
 see https://github.com/Luqueee/nestlet). Each is a separate program; its licence applies to it.
 The exact source of every one is in nestlet-engine-<version>-sources.tar of the same release,
 and SOURCES.txt names the versions and checksums.

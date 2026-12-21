@@ -1,6 +1,6 @@
 // Packs the engine: `bun run engine:pack --third-party DIR [--sources DIR] [--out DIR] [--work DIR]`.
 // DIR is what scripts/engine/build.ts wrote (static QEMU, passt, virtiofsd, e2fsprogs, firmware, licence texts).
-// With the static `nestlet-host` of `release:binaries` and the guest assets of `guest:build` it makes
+// With the static `nestletd` of `release:binaries` and the guest assets of `guest:build` it makes
 //   nestlet-engine-<version>-x86_64-linux.tar.gz (+ .sha256): bin/ firmware/ guest/ share/ NOTICE SOURCES.txt
 //   nestlet-engine-<version>-sources.tar (+ .sha256): the source archives of the third-party programs
 // into --out (default dist/engine/<version>). Names are sorted and owner, mode and mtime fixed under
@@ -55,8 +55,8 @@ const copy = async (from: string, to: string, mode: string) => {
 };
 // The static host of release:binaries, which this engine is paired with.
 const hostTar = `${root}/dist/release/${version}/nestlet-${version}-x86_64-linux-musl.tar.gz`;
-await steps.run('nestlet-host from the release tarball', ['tar', '-xzf', hostTar, '-C', `${workDir}`, 'bin/nestlet-host']);
-await copy(`${workDir}/bin/nestlet-host`, `${workDir}/stage/bin/nestlet-host`, '755');
+await steps.run('nestletd from the release tarball', ['tar', '-xzf', hostTar, '-C', `${workDir}`, 'bin/nestletd']);
+await copy(`${workDir}/bin/nestletd`, `${workDir}/stage/bin/nestletd`, '755');
 for (const program of programs) await copy(`${thirdParty}/bin/${program}`, `${workDir}/stage/bin/${program}`, '755');
 // A package cannot carry links, and the host runs the program as mkfs.ext4.
 await copy(`${thirdParty}/bin/mke2fs`, `${workDir}/stage/bin/mkfs.ext4`, '755');

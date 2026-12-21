@@ -25,7 +25,7 @@ function accepts(path: string, signal: AbortSignal): Promise<boolean> {
 
 /**
  * Explicit `socketPath`, else the standard socket when it accepts a connection (the system host's
- * when root owns it, then the user's), else a private user `nestlet-host --managed` from `PATH`.
+ * when root owns it, then the user's), else a private user `nestletd --managed` from `PATH`.
  * `system` is the system host's socket; only tests change it.
  */
 export function hostConnector(

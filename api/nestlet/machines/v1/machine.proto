@@ -57,6 +57,24 @@ message CreateMachineRequest {
   // Who keeps the machine alive; unspecified is STREAM, the owner stream and grace period.
   OwnershipMode ownership_mode = 14 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
 }
+// Selects the machine whose current resource measurements are requested.
+message GetMachineMetricsRequest {
+  // The machine ID or name.
+  string name = 1;
+}
+
+// A bounded sample of guest resource usage and host-observed uptime.
+message GetMachineMetricsResponse {
+  // Guest CPU utilization as a percentage of total vCPU capacity.
+  optional double cpu_percent = 1;
+  // Guest memory in use, in bytes.
+  optional uint64 memory_used_bytes = 2;
+  // Total guest memory, in bytes.
+  optional uint64 memory_total_bytes = 3;
+  // Milliseconds since the host observed the last successful start or restore.
+  optional uint64 uptime_ms = 4;
+}
+
 // Selects a machine for GetMachine by the id the host assigned to it.
 message GetMachineRequest {
   // The machine_id assigned by the host, never a name.

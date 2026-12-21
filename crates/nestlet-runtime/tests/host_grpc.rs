@@ -31,7 +31,7 @@ fn a_default_host_refuses_faults_without_serving() {
         .unwrap(),
     )
     .unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
+    let output = Command::new(env!("CARGO_BIN_EXE_nestletd"))
         .arg(&config)
         .output()
         .unwrap();

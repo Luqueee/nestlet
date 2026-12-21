@@ -85,14 +85,14 @@ jobs:
           bun-version: 1.4.2
       - run: cd scripts && bun run setup:ci protoc buf
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
-      # `verify` also runs the conformance scenarios against a fake host: the built `nestlet-host`
+      # `verify` also runs the conformance scenarios against a fake host: the built `nestletd`
       # with placeholder assets and a QEMU stand-in (no VM).
-      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix sdks/typescript run verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
-          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
 
   go:
     if: github.event_name == 'pull_request'
@@ -107,7 +107,7 @@ jobs:
           go-version-file: sdks/go/go.mod
           cache-dependency-path: sdks/go/go.sum
       # `make verify` runs `nestlet-codegen --check` and the conformance scenarios against a fake
-      # host (the built `nestlet-host` with placeholder assets and a QEMU stand-in), like `client`.
+      # host (the built `nestletd` with placeholder assets and a QEMU stand-in), like `client`.
       - name: Rust 1.99.1
         run: rustup toolchain install 1.99.1 --profile minimal
       - name: Restore build cache
@@ -125,11 +125,11 @@ jobs:
           bun-version: 1.4.2
       - run: cd scripts && bun run setup:ci protoc go-plugins buf
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
-      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
       - run: make -C sdks/go verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
-          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
 
   client-real:
     if: github.event_name == 'pull_request'
@@ -164,11 +164,11 @@ jobs:
         with:
           bun-version: 1.4.2
       - run: cd scripts && bun run setup:ci protoc buf
-      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - name: Client against the real host
         env:
-          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
           NESTLET_REQUIRE_REAL_HOST: '1'
         run: npm --prefix sdks/typescript test
 

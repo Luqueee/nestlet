@@ -31,10 +31,10 @@ pub const SYSTEM_SOCKET: &str = "/run/nestlet/host.sock";
 pub const SYSTEM_STATE: &str = "/var/lib/nestlet";
 /// The only configuration file a system host reads.
 pub const SYSTEM_CONFIG: &str = "/etc/nestlet/host.json";
-/// The root-owned copy of `nestlet-host` that the system units run.
-pub const SYSTEM_HOST_BINARY: &str = "/usr/local/libexec/nestlet/nestlet-host";
+/// The root-owned copy of `nestletd` that the system units run.
+pub const SYSTEM_HOST_BINARY: &str = "/usr/local/libexec/nestlet/nestletd";
 
-/// Whether this process is a system host (`nestlet-host --system`); false for user hosts and
+/// Whether this process is a system host (`nestletd --system`); false for user hosts and
 /// for every client.
 static SYSTEM: AtomicBool = AtomicBool::new(false);
 
@@ -43,7 +43,7 @@ pub fn enter_system_mode() -> io::Result<()> {
     if rustix::process::geteuid().as_raw() != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "a system host must run as root (`sudo nestlet setup` installs one; `nestlet setup --user` installs a host for your user)",
+            "a system host must run as root (run `nestlet daemon install`, or use `nestlet daemon install --user`)",
         ));
     }
     SYSTEM.store(true, Ordering::SeqCst);
@@ -54,7 +54,7 @@ pub(crate) fn is_system() -> bool {
     SYSTEM.load(Ordering::SeqCst)
 }
 
-/// `/var/lib/nestlet/guest/<VERSION>`: where `sudo nestlet setup` installs the guest assets.
+/// `/var/lib/nestlet/guest/<VERSION>`: where system daemon installation places the guest assets.
 pub fn system_guest_dir() -> PathBuf {
     Path::new(SYSTEM_STATE).join("guest").join(VERSION)
 }
@@ -285,7 +285,7 @@ fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "guest assets for nestlet {VERSION} are not installed (need {} in one directory); run `nestlet setup`. searched: {}",
+            "guest assets for nestlet {VERSION} are not installed (need {} in one directory); run `nestlet daemon install --user`. searched: {}",
             GUEST_FILES.join(", "),
             searched.join(", ")
         ),
@@ -301,9 +301,10 @@ pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
         return pick_assets(&[system_guest_dir()]).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                error
-                    .to_string()
-                    .replace("run `nestlet setup`", "run `sudo nestlet setup`"),
+                error.to_string().replace(
+                    "run `nestlet daemon install --user`",
+                    "run `nestlet daemon install`",
+                ),
             )
         });
     }
@@ -452,7 +453,7 @@ mod tests {
     fn assets_come_from_the_first_complete_directory_and_the_error_names_setup() {
         let tmp = tempfile::tempdir().unwrap();
         let user = tmp.path().join("user");
-        let shared = tmp.path().join("prefix/bin/nestlet-host");
+        let shared = tmp.path().join("prefix/bin/nestletd");
         let dirs = guest_dirs(Ok(user.clone()), Some(&shared));
         assert_eq!(dirs[0], guest_dir(&user));
         assert_eq!(
@@ -460,7 +461,7 @@ mod tests {
             tmp.path().join("prefix/share/nestlet/guest").join(VERSION)
         );
         let error = pick_assets(&dirs).unwrap_err().to_string();
-        assert!(error.contains("nestlet setup"), "{error}");
+        assert!(error.contains("nestlet daemon install"), "{error}");
         assert!(error.contains(&dirs[0].display().to_string()), "{error}");
         assert!(error.contains(&dirs[1].display().to_string()), "{error}");
 

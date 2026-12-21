@@ -90,7 +90,7 @@ func localHelper(t *testing.T) (string, string) {
 		t.Fatal(err)
 	}
 	script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestManagedHelper$ -- \"$@\"\n", binary)
-	if err := os.WriteFile(filepath.Join(dir, "nestlet-host"), []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "nestletd"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	log := filepath.Join(dir, "events")
@@ -199,8 +199,8 @@ func TestLocalHostCancellationStopsStartup(t *testing.T) {
 		t.Fatalf("expected deadline error, got %v", err)
 	}
 	matches, err := filepath.Glob(filepath.Join(dir, "nestlet-*"))
-	if err != nil || len(matches) != 1 {
-		t.Fatalf("expected only the executable after cleanup, got %v, %v", matches, err)
+	if err != nil || len(matches) != 0 {
+		t.Fatalf("expected no private directory after cleanup, got %v, %v", matches, err)
 	}
 }
 
@@ -217,7 +217,7 @@ func TestLocalHostRetainsDirectoryWhenShutdownIsUncertain(t *testing.T) {
 		t.Fatalf("expected uncertain cleanup, got %v", err)
 	}
 	matches, err := filepath.Glob(filepath.Join(dir, "nestlet-*"))
-	if err != nil || len(matches) != 2 { // executable and retained private directory
+	if err != nil || len(matches) != 1 { // retained private directory
 		t.Fatalf("expected retained directory, got %v, %v", matches, err)
 	}
 }

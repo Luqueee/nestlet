@@ -139,9 +139,7 @@ async fn real_qemu_a_detached_machine_survives_the_host_stopping() {
 
     fx.restart().await;
     assert!(
-        fx.ps()
-            .await
-            .contains(&format!("{id}\tbox\tfixture\tstopped")),
+        fx.ps().await.contains("box\tstopped\tfixture\t—\t"),
         "{}",
         fx.ps().await
     );
@@ -159,7 +157,7 @@ async fn real_qemu_a_detached_machine_survives_the_host_stopping() {
     success(&fx.run(&["stop", "box"]).await, 0);
     assert_eq!(fx.host.end(libc::SIGTERM).code(), Some(0));
     fx.restart().await;
-    assert!(fx.ps().await.contains("box\tfixture\tstopped"));
+    assert!(fx.ps().await.contains("box\tstopped\tfixture\t—\t"));
     success(&fx.run(&["start", "box"]).await, 0);
     assert_eq!(fx.marker("box").await, b"kept\nagain\n");
 
@@ -167,7 +165,7 @@ async fn real_qemu_a_detached_machine_survives_the_host_stopping() {
     success(&fx.run(&["rm", "-f", "box"]).await, 0);
     assert!(fx.kept().is_empty(), "{:?}", fx.kept());
     assert!(!dir_of(&fx.machines().join(&id)));
-    assert_eq!(fx.ps().await, "MACHINE ID\tNAME\tIMAGE\tSTATE\n");
+    assert_eq!(fx.ps().await, "NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
 }
 
 #[tokio::test]
@@ -205,11 +203,9 @@ async fn real_qemu_a_killed_host_loses_the_machine_that_ran_and_keeps_the_one_th
     assert!(fx.host.end(libc::SIGKILL).signal().is_some());
     fx.restart().await;
     let ps = fx.ps().await;
-    assert!(
-        ps.contains(&format!("{idle}\tidle\tfixture\tstopped")),
-        "{ps}"
-    );
-    assert!(!ps.contains(&ran), "{ps}");
+    assert!(ps.contains("idle\tstopped\tfixture\t—\t"), "{ps}");
+    assert!(!ps.lines().any(|line| line.starts_with("ran\t")), "{ps}");
+    assert!(!fx.kept().contains(&ran));
     assert_eq!(fx.kept(), std::slice::from_ref(&idle));
     assert!(!fx.leftovers(), "the killed host left a process");
     success(&fx.run(&["start", "idle"]).await, 0);
@@ -248,11 +244,8 @@ async fn real_qemu_a_detached_machine_on_the_nat_network_is_kept_and_restarts() 
         "the stopped host left a process"
     );
     fx.restart().await;
-    assert!(
-        fx.ps()
-            .await
-            .contains(&format!("{id}\tnet\tfixture\tstopped"))
-    );
+    assert!(fx.ps().await.contains("net\tstopped\tfixture\t—\t"));
+    assert_eq!(fx.kept(), std::slice::from_ref(&id));
     success(&fx.run(&["start", "net"]).await, 0);
     assert!(passts(), "the restarted machine has its passt again");
     assert_eq!(fx.marker("net").await, b"net\n");

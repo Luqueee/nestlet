@@ -1,4 +1,4 @@
-// A real `nestlet-host` with placeholder guest assets (an install-shaped `XDG_DATA_HOME`) and a
+// A real `nestletd` with placeholder guest assets (an install-shaped `XDG_DATA_HOME`) and a
 // stand-in for QEMU that runs `tool`, so no guest boots. Used by the fake conformance host.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -26,14 +26,14 @@ async function socketAppears(child, socket) {
       () => false,
     ))
   ) {
-    assert.equal(child.exitCode, null, 'nestlet-host exited during startup');
-    assert.ok(Date.now() < deadline, 'nestlet-host did not create its socket');
+    assert.equal(child.exitCode, null, 'nestletd exited during startup');
+    assert.ok(Date.now() < deadline, 'nestletd did not create its socket');
     await sleep(25);
   }
 }
 
 /**
- * @param {string} bin the built nestlet-host
+ * @param {string} bin the built nestletd
  * @param {string} tool shell body of the QEMU stand-in
  * @param {Record<string, unknown>} [extra] host configuration beyond the store and placeholder
  *   firmware (bridges, limits, registries)
