@@ -251,10 +251,11 @@ func (x *CreateMachineRequest) GetOwnershipMode() OwnershipMode {
 	return OwnershipMode_OWNERSHIP_MODE_UNSPECIFIED
 }
 
-// Selects a machine for GetMachine by the id the host assigned to it.
+// Selects the machine whose current resource measurements are requested.
 type GetMachineMetricsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The machine ID or name.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -296,14 +297,19 @@ func (x *GetMachineMetricsRequest) GetName() string {
 	return ""
 }
 
+// A bounded sample of guest resource usage and host-observed uptime.
 type GetMachineMetricsResponse struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	CpuPercent       *float64               `protobuf:"fixed64,1,opt,name=cpu_percent,json=cpuPercent,proto3,oneof" json:"cpu_percent,omitempty"`
-	MemoryUsedBytes  *uint64                `protobuf:"varint,2,opt,name=memory_used_bytes,json=memoryUsedBytes,proto3,oneof" json:"memory_used_bytes,omitempty"`
-	MemoryTotalBytes *uint64                `protobuf:"varint,3,opt,name=memory_total_bytes,json=memoryTotalBytes,proto3,oneof" json:"memory_total_bytes,omitempty"`
-	UptimeMs         *uint64                `protobuf:"varint,4,opt,name=uptime_ms,json=uptimeMs,proto3,oneof" json:"uptime_ms,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Guest CPU utilization as a percentage of total vCPU capacity.
+	CpuPercent *float64 `protobuf:"fixed64,1,opt,name=cpu_percent,json=cpuPercent,proto3,oneof" json:"cpu_percent,omitempty"`
+	// Guest memory in use, in bytes.
+	MemoryUsedBytes *uint64 `protobuf:"varint,2,opt,name=memory_used_bytes,json=memoryUsedBytes,proto3,oneof" json:"memory_used_bytes,omitempty"`
+	// Total guest memory, in bytes.
+	MemoryTotalBytes *uint64 `protobuf:"varint,3,opt,name=memory_total_bytes,json=memoryTotalBytes,proto3,oneof" json:"memory_total_bytes,omitempty"`
+	// Milliseconds since the host observed the last successful start or restore.
+	UptimeMs      *uint64 `protobuf:"varint,4,opt,name=uptime_ms,json=uptimeMs,proto3,oneof" json:"uptime_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetMachineMetricsResponse) Reset() {
@@ -364,6 +370,7 @@ func (x *GetMachineMetricsResponse) GetUptimeMs() uint64 {
 	return 0
 }
 
+// Selects a machine for GetMachine by the id the host assigned to it.
 type GetMachineRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The machine_id assigned by the host, never a name.

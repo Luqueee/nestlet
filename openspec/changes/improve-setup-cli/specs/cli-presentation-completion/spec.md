@@ -76,7 +76,7 @@ Guest process output SHALL pass through byte-for-byte, including PTY behavior. E
 - **THEN** guest bytes and exit status are unchanged
  
 ### Requirement: Safe shell completion
-The CLI SHALL generate completion for Bash, Zsh and Fish commands and options without requiring a daemon connection, privilege escalation, systemd operations or privileged calls. Activation instructions SHALL work for each shell, including prerequisites, and incomplete or invalid words SHALL not cause privileged side effects.
+The CLI SHALL generate completion for Bash, Zsh and Fish commands and options without requiring a daemon connection, privilege escalation, systemd operations or privileged calls. The release installer SHALL install and activate completion for available supported shells in future sessions without replacing existing shell configuration, and refresh it on reinstall. Incomplete or invalid words SHALL not cause privileged side effects.
 
 #### Scenario: Complete nested command
 - **WHEN** completion is requested for `nestlet daemon` or an applicable option
@@ -85,3 +85,13 @@ The CLI SHALL generate completion for Bash, Zsh and Fish commands and options wi
 #### Scenario: Completion under restricted environment
 - **WHEN** completion runs without a daemon, terminal or elevated privileges
 - **THEN** it returns available static suggestions without a password prompt or privileged call
+
+#### Scenario: Install and upgrade shell completion
+- **WHEN** the user installs or upgrades Nestlet using the release installer
+- **THEN** installed Bash, Zsh and Fish can complete Nestlet commands in new sessions without manual activation
+- **AND** existing shell configuration is retained and repeated installation does not duplicate startup entries
+- **AND** generated completion is refreshed from the verified release CLI
+
+#### Scenario: Completion generation fails
+- **WHEN** completion generation fails during installation
+- **THEN** the installer reports the failure and does not modify existing binaries or shell configuration

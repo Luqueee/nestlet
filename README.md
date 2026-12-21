@@ -75,11 +75,11 @@ Runs remain offline unless `--network` is provided before the image, for example
 
 ### Daemon and shell completion
 
-`nestlet daemon status` reports `READY` when the socket can activate the host, `RUNNING` when the daemon is running, and `STOPPED` when both units are inactive. Add `--verbose` for systemd unit states and `--user` for the user host. `nestlet daemon start`, `stop`, `restart` and `logs [--follow]` use the same scope. Stopping or restarting the host can interrupt or destroy running machines.
+`nestlet daemon status` reports `READY` when the socket can activate the host, `RUNNING` when the daemon is running, and `STOPPED` when both units are inactive. Add `--verbose` for systemd unit states and `--user` for the user host. `nestlet daemon start`, `stop`, `restart` and `logs [--follow]` use the same scope. Stopping or restarting the host can interrupt or destroy running machines. Installation does not stop or disable `nestlet.socket` or `nestlet.service`; manage those units explicitly if present.
 
-The old `nestlet setup` command is removed: use `nestlet daemon install --user` for a user host or the trusted system installation above. Old `nestlet.socket` and `nestlet.service` units must be stopped and disabled explicitly before migrating; installation will not stop them for you.
-
-Activate completion in the current shell using the unprivileged CLI:
+The release installer configures completion for Bash, Zsh and Fish found on `PATH`. Open a new shell session to use it. It stores Bash and Zsh scripts under `${XDG_DATA_HOME:-~/.local/share}/nestlet`, adds entries to `~/.bashrc` and `${ZDOTDIR:-$HOME}/.zshrc`, and puts Fish completion in `${XDG_CONFIG_HOME:-~/.config}/fish/completions/nestlet.fish`. Shells configured not to read their usual startup files need manual configuration.
+ 
+For a source build, or to activate completion in the current shell, use the unprivileged CLI:
 
 ```sh
 # Bash (bash-completion may be needed)
@@ -91,9 +91,9 @@ source <(nestlet completion zsh)
 nestlet completion fish | source
 ```
 
-Add the matching command to your shell's startup file (`~/.bashrc`, `~/.zshrc`, or `~/.config/fish/config.fish`) to activate it in future sessions. Completion is generated from the installed CLI, so it updates when the CLI is upgraded.
+For future sessions with a source build, add the matching command to your shell's startup file.
 
-`nestlet ps` intentionally changed its columns to name, status, image, uptime and guest CPU/memory consumption. Metrics are sampled inside running guests; `—` means unavailable, including for stopped guests or older hosts. Redirected output is tab-separated and uncolored.
+`nestlet ps` shows name, status, image, uptime and guest CPU/memory consumption. Metrics are sampled inside running guests; `—` means unavailable, including for stopped guests or hosts that do not provide metrics. Redirected output is tab-separated and uncolored.
 
 ### Rust API
 
@@ -136,7 +136,7 @@ Nestlet does not evict cached disks or recover instances after a controller cras
 
 ## Contributing
 
-The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend and the [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), which has run on one Mac only. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
+The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend and the [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), which has run on one Mac only. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). QEMU tool overrides belong in the [backend configuration](docs/runtime/README.md#backend-configuration).
 
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 

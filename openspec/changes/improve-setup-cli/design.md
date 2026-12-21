@@ -48,19 +48,11 @@ Track uptime with a monotonic clock from the last successful machine start or re
 
 ### Completion and shell activation
 
-Generate static completion from the manually maintained command and option definitions, for example `nestlet completion bash|zsh|fish`, without probing systemd, daemon state, invoking sudo or evaluating user input as code. Share definitions with help where practical and test completion against supported parser commands and options to prevent drift. Preserve shell quoting. Retaining the parser avoids introducing clap and changing guest argv or `--host` behavior; migrating to clap is an alternative but is not part of this change. Document directly runnable activation (using an installed CLI accessible on PATH):
+Generate static completion from the manually maintained command and option definitions, for example `nestlet completion bash|zsh|fish`, without probing systemd, daemon state, invoking sudo or evaluating user input as code. Share definitions with help where practical and test completion against supported parser commands and options to prevent drift. Completion emits only script text to stdout; unsupported shells fail nonzero on stderr.
 
-```sh
-# Bash, current shell; bash-completion may be needed on the platform
-source <(nestlet completion bash)
-# Zsh, current shell, after compinit
-autoload -Uz compinit && compinit
-source <(nestlet completion zsh)
-# Fish, current shell
-nestlet completion fish | source
-```
+The release installer generates completion from the checksum-verified CLI before changing installed files. For supported shells present during installation, install user-local scripts and activate them in future sessions: use Fish's completion directory and idempotent Bash and Zsh startup entries. Preserve existing startup content, respect XDG and ZDOTDIR locations, and ensure Zsh initializes completion before registering Nestlet. Reinstallation refreshes generated files without duplicating entries. A generation failure leaves installed binaries and shell configuration unchanged. Document that existing sessions must be restarted or reloaded, and retain manual activation for builds installed by other means.
 
-Add corresponding persistent shell-config instructions and explain completion must be regenerated after upgrades. Completion emits only script text to stdout; unsupported shells fail nonzero on stderr. These examples execute the user's installed unprivileged CLI only; they are not root provisioning instructions. Any Nestlet scripts added or modified for generation, packaging or tests are TypeScript, except the existing `install/install.sh`: the user explicitly approved retaining this shell entry point so installation continues to work without Node or Bun. Shell commands in user documentation are not repository scripts.
+Any Nestlet scripts added or modified for generation, packaging or tests are TypeScript, except the existing `install/install.sh`: the user explicitly approved retaining this shell entry point so installation continues to work without Node or Bun.
 
 ## Risks / Trade-offs
 

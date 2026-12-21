@@ -38,6 +38,9 @@
 - [x] 4.2 Ensure completion is static and never connects to a host, invokes systemd or sudo, prompts, or executes privileged calls, including incomplete and invalid words; verify using isolated command stubs without a daemon.
 - [x] 4.3 Document and verify current-session and persistent activation for Bash, Zsh and Fish, prerequisites and regeneration after upgrade; any new or modified Nestlet scripts are TypeScript except the existing shell installer, retained with explicit user approval.
 
+- [x] 4.4 Install completion automatically for available Bash, Zsh and Fish shells through the unprivileged release installer; preserve startup files, respect XDG and ZDOTDIR, regenerate on upgrades and test idempotency, generation failure and actual shell activation.
+- [x] 4.5 Remove obsolete user-facing explanations of CLI changes while retaining current behavior, safety guidance and legacy-unit protection.
+
 ## 5. Cross-cutting integration
 
 - [x] 5.1 Exercise a system installation from a separately trusted protected binary and an unprivileged user installation, plus status, start, stop, restart and logs with socket activation; verify failures, VM-impact warning and intended scope without claiming VM preservation.

@@ -73,6 +73,9 @@ type MachinesServiceClient interface {
 	// Returns a machine as the host last observed it.
 	GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Returns available host-observed uptime and guest resource usage for one owned machine.
+	// (-- api-linter: core::0131::response-message-name=disabled
+	//
+	//	aip.dev/not-precedent: The response is a transient sample, not a resource. --)
 	GetMachineMetrics(ctx context.Context, in *GetMachineMetricsRequest, opts ...grpc.CallOption) (*GetMachineMetricsResponse, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	ExecMachineCommand(ctx context.Context, in *ExecMachineCommandRequest, opts ...grpc.CallOption) (*ExecMachineCommandResponse, error)
@@ -613,6 +616,9 @@ type MachinesServiceServer interface {
 	// Returns a machine as the host last observed it.
 	GetMachine(context.Context, *GetMachineRequest) (*Machine, error)
 	// Returns available host-observed uptime and guest resource usage for one owned machine.
+	// (-- api-linter: core::0131::response-message-name=disabled
+	//
+	//	aip.dev/not-precedent: The response is a transient sample, not a resource. --)
 	GetMachineMetrics(context.Context, *GetMachineMetricsRequest) (*GetMachineMetricsResponse, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	ExecMachineCommand(context.Context, *ExecMachineCommandRequest) (*ExecMachineCommandResponse, error)
