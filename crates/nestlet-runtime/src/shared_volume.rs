@@ -1,6 +1,6 @@
 //! Host directories shared with a guest through `virtiofsd`, and physical copies of them.
 //!
-//! Everything that touches the owner's files runs as a worker (`nestlet-host --share-worker`
+//! Everything that touches the owner's files runs as a worker (`nestletd --share-worker`
 //! or `--copy-worker`) under the owner's own credentials: a child of the host in user mode, a
 //! transient systemd service (`User=` owner, no `ProtectHome`, bound to the host's unit) in
 //! system mode. There is no privileged fallback for an ordinary owner; root owners are the one
@@ -342,7 +342,7 @@ extern "C" fn on_term(_: libc::c_int) {
     TERM.store(true, Ordering::Relaxed);
 }
 
-/// Entry for `nestlet-host --share-worker ...` and `--copy-worker ...`; returns the exit code.
+/// Entry for `nestletd --share-worker ...` and `--copy-worker ...`; returns the exit code.
 pub fn worker(args: &[OsString]) -> i32 {
     let result = match args.first().and_then(|a| a.to_str()) {
         Some("--share-worker") => share_worker(&args[1..]),
@@ -352,7 +352,7 @@ pub fn worker(args: &[OsString]) -> i32 {
     match result {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("nestlet-host: worker: {error}");
+            eprintln!("nestletd: worker: {error}");
             1
         }
     }

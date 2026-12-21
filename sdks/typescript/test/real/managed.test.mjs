@@ -62,7 +62,7 @@ test(
     const { HostSetupError, Image, Machine, Volume, createNestletClient } =
       await import('../../dist/index.js');
     const dir = await mkdtemp(join(lab.cacheDir, 'managed-test-'));
-    const executable = join(dir, 'nestlet-host');
+    const executable = join(dir, 'nestletd');
     const profile = join(dir, 'host.json');
     const script = join(dir, 'child.ts');
     const config = hostConfig(lab, join(dir, 'unused.sock'), 2);
@@ -87,7 +87,7 @@ test(
       const image = await Image.load(ociArchive);
       await assert.rejects(
         withoutInstall(dir, () => Machine.start(image)),
-        (error) => error instanceof HostSetupError && /nestlet setup/.test(error.message),
+        (error) => error instanceof HostSetupError && /nestlet daemon install/.test(error.message),
       );
       machine = await Machine.start(image);
       const volumeName = `managed-${randomUUID().slice(0, 8)}`;

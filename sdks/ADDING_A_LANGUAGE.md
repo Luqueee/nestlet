@@ -48,11 +48,11 @@ Write it by contract, not by translation:
 3. **Owner stream.** Open `MachinesService.OwnMachine(machine)` when a handle is created and keep it open until destroy or close, including while the machine is stopped; cancelling it releases the machine to the host's grace period. No timers.
 4. **Observation policy.** The newest network observation wins; a stopped machine's address is cleared.
 5. **Build contexts.** Walk the local directory in byte order without following links, skip special files, stream entries and data; the host applies ignore patterns and path rules.
-6. **Host launch.** Start `nestlet-host` from `NESTLET_HOST_BIN` with its config, wait for the socket, check the private directory (`0700`), the config (`0600`) and the socket (`0600`) belong to the current user, and stop it with a signal, killing the process group after a bound.
+6. **Host launch.** Start `nestletd` from `NESTLET_HOST_BIN` with its config, wait for the socket, check the private directory (`0700`), the config (`0600`) and the socket (`0600`) belong to the current user, and stop it with a signal, killing the process group after a bound.
 
 ## 5. The conformance runner
 
-Implement the format of [`api/conformance/README.md`](../api/conformance/README.md): the value forms, the matchers, the operation table that maps neutral operation names to SDK calls, the skip rules (capability, host kind, fixture) and the report (passed, failed or skipped per scenario with the host kind, as text and as `conformance-report.<host>.json`). Start the fake host as the real `nestlet-host` with the QEMU stand-in; start the real one from the lab variables.
+Implement the format of [`api/conformance/README.md`](../api/conformance/README.md): the value forms, the matchers, the operation table that maps neutral operation names to SDK calls, the skip rules (capability, host kind, fixture) and the report (passed, failed or skipped per scenario with the host kind, as text and as `conformance-report.<host>.json`). Start the fake host as the real `nestletd` with the QEMU stand-in; start the real one from the lab variables.
 
 - Use only the SDK's public API.
 - Check the error reason and every listed metadata key exactly; the TypeScript runner can only compare kinds because its SDK exposes the kind.
@@ -61,7 +61,7 @@ Implement the format of [`api/conformance/README.md`](../api/conformance/README.
 ## 6. Commands, CI and documentation
 
 - The four commands of `README.md` (generate, check generated, conformance on the fake host, verify), through the language's tooling (Go: `make`). Test that the check fails when the output is stale.
-- A CI job in `.github/workflows/verify.yml` that installs the toolchain, builds `nestlet-host` and the plugin, and runs the SDK's verify. Pin third-party actions by SHA and verify the SHA against the tag.
+- A CI job in `.github/workflows/verify.yml` that installs the toolchain, builds `nestletd` and the plugin, and runs the SDK's verify. Pin third-party actions by SHA and verify the SHA against the tag.
 - A row in `README.md` with the hand-written, generated and runner line counts (same counting rule for every language), and a short `sdks/<lang>/README.md`.
 
 ## 7. Prove it

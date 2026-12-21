@@ -23,6 +23,7 @@ const (
 	MachinesService_GetDisk_FullMethodName               = "/nestlet.machines.v1.MachinesService/GetDisk"
 	MachinesService_CreateMachine_FullMethodName         = "/nestlet.machines.v1.MachinesService/CreateMachine"
 	MachinesService_GetMachine_FullMethodName            = "/nestlet.machines.v1.MachinesService/GetMachine"
+	MachinesService_GetMachineMetrics_FullMethodName     = "/nestlet.machines.v1.MachinesService/GetMachineMetrics"
 	MachinesService_ExecMachineCommand_FullMethodName    = "/nestlet.machines.v1.MachinesService/ExecMachineCommand"
 	MachinesService_RunMachineProcess_FullMethodName     = "/nestlet.machines.v1.MachinesService/RunMachineProcess"
 	MachinesService_DownloadMachineFile_FullMethodName   = "/nestlet.machines.v1.MachinesService/DownloadMachineFile"
@@ -71,6 +72,8 @@ type MachinesServiceClient interface {
 	CreateMachine(ctx context.Context, in *CreateMachineRequest, opts ...grpc.CallOption) (*Machine, error)
 	// Returns a machine as the host last observed it.
 	GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error)
+	// Returns available host-observed uptime and guest resource usage for one owned machine.
+	GetMachineMetrics(ctx context.Context, in *GetMachineMetricsRequest, opts ...grpc.CallOption) (*GetMachineMetricsResponse, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	ExecMachineCommand(ctx context.Context, in *ExecMachineCommandRequest, opts ...grpc.CallOption) (*ExecMachineCommandResponse, error)
 	// Runs one interactive process in a running machine, as a bidirectional stream: the client
@@ -238,6 +241,16 @@ func (c *machinesServiceClient) GetMachine(ctx context.Context, in *GetMachineRe
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Machine)
 	err := c.cc.Invoke(ctx, MachinesService_GetMachine_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *machinesServiceClient) GetMachineMetrics(ctx context.Context, in *GetMachineMetricsRequest, opts ...grpc.CallOption) (*GetMachineMetricsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetMachineMetricsResponse)
+	err := c.cc.Invoke(ctx, MachinesService_GetMachineMetrics_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -599,6 +612,8 @@ type MachinesServiceServer interface {
 	CreateMachine(context.Context, *CreateMachineRequest) (*Machine, error)
 	// Returns a machine as the host last observed it.
 	GetMachine(context.Context, *GetMachineRequest) (*Machine, error)
+	// Returns available host-observed uptime and guest resource usage for one owned machine.
+	GetMachineMetrics(context.Context, *GetMachineMetricsRequest) (*GetMachineMetricsResponse, error)
 	// Runs one command as guest root and returns when it ends or a bound is hit.
 	ExecMachineCommand(context.Context, *ExecMachineCommandRequest) (*ExecMachineCommandResponse, error)
 	// Runs one interactive process in a running machine, as a bidirectional stream: the client
@@ -743,6 +758,9 @@ func (UnimplementedMachinesServiceServer) CreateMachine(context.Context, *Create
 }
 func (UnimplementedMachinesServiceServer) GetMachine(context.Context, *GetMachineRequest) (*Machine, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetMachine not implemented")
+}
+func (UnimplementedMachinesServiceServer) GetMachineMetrics(context.Context, *GetMachineMetricsRequest) (*GetMachineMetricsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetMachineMetrics not implemented")
 }
 func (UnimplementedMachinesServiceServer) ExecMachineCommand(context.Context, *ExecMachineCommandRequest) (*ExecMachineCommandResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ExecMachineCommand not implemented")
@@ -923,6 +941,24 @@ func _MachinesService_GetMachine_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MachinesServiceServer).GetMachine(ctx, req.(*GetMachineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MachinesService_GetMachineMetrics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetMachineMetricsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MachinesServiceServer).GetMachineMetrics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MachinesService_GetMachineMetrics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MachinesServiceServer).GetMachineMetrics(ctx, req.(*GetMachineMetricsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1424,6 +1460,10 @@ var MachinesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetMachine",
 			Handler:    _MachinesService_GetMachine_Handler,
+		},
+		{
+			MethodName: "GetMachineMetrics",
+			Handler:    _MachinesService_GetMachineMetrics_Handler,
 		},
 		{
 			MethodName: "ExecMachineCommand",

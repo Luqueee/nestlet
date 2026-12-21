@@ -442,7 +442,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`; run `nestlet setup` to check) or set its path in host.json"
+                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`; run `nestlet daemon install` to check) or set its path in host.json"
                 ),
             )
         })

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/Luqueee/nestlet/sdks/go/src"
 	"io"
 	"os"
 	"os/exec"
@@ -14,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Luqueee/nestlet/sdks/go/src"
 )
 
 func TestManagedLocalReal(t *testing.T) {
@@ -42,7 +43,7 @@ func TestManagedLocalReal(t *testing.T) {
 			t.Errorf("remove test directory: %v", err)
 		}
 	})
-	if err := os.Symlink(required("NESTLET_HOST_BIN"), filepath.Join(dir, "nestlet-host")); err != nil {
+	if err := os.Symlink(required("NESTLET_HOST_BIN"), filepath.Join(dir, "nestletd")); err != nil {
 		t.Fatal(err)
 	}
 	profile := map[string]any{
@@ -114,8 +115,8 @@ func TestManagedLocalReal(t *testing.T) {
 	installed := os.Getenv("XDG_DATA_HOME")
 	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "no-install"))
 	machine, err = nestlet.Start(ctx, image.Digest)
-	if err == nil || !strings.Contains(err.Error(), "nestlet setup") {
-		t.Fatalf("expected missing guest assets to prevent startup naming `nestlet setup`: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "nestlet daemon install") {
+		t.Fatalf("expected missing guest assets to prevent startup naming `nestlet daemon install`: %v", err)
 	}
 	t.Setenv("XDG_DATA_HOME", installed)
 	machine, err = nestlet.Start(ctx, image.Digest)

@@ -318,14 +318,14 @@ impl Fx {
     async fn restart(&mut self) {
         let root = self._root.path();
         let _ = fs::remove_file(root.join("host.sock"));
-        self.host.child = std::process::Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
+        self.host.child = std::process::Command::new(env!("CARGO_BIN_EXE_nestletd"))
             .arg(root.join("host.json"))
             .env("TMPDIR", root.join("runtime"))
             .env("XDG_DATA_HOME", root.join("data"))
             .env("NESTLET_SMOKE_ENTERED", root.join("entered"))
             .env("NESTLET_SMOKE_GATE", &self.host.gate)
             .spawn()
-            .expect("restart nestlet-host");
+            .expect("restart nestletd");
         self.channel = timeout(WAIT, channel(root.join("host.sock")))
             .await
             .unwrap();

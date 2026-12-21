@@ -2,7 +2,7 @@ name: guest-assets
 
 # Builds the guest assets (kernel, initramfs, boot image, blank disk) reproducibly and checks that they are
 # the ones `crates/nestlet-runtime/guest-assets.json` pins, which is what `nestlet setup` verifies after
-# downloading. Also builds the static `nestlet` and `nestlet-host` tarball (scripts/release/binaries.ts).
+# downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts).
 # A tag `v<version>` publishes assets, tarball, checksums and install/install.sh as that release's files;
 # one workflow, so a single job creates the release. Nothing here boots a VM.
 # Procedure: docs/development/README.md ("Guest assets").
@@ -107,8 +107,8 @@ jobs:
         run: |
           sha256sum --check ./*.sha256
           tar -xzf ./*.tar.gz bin
-          for b in nestlet nestlet-host; do file "bin/$b" | grep -q 'statically linked'; done
-          ./bin/nestlet-host --version
+          for b in nestlet nestletd; do file "bin/$b" | grep -q 'statically linked'; done
+          ./bin/nestletd --version
           cp "$GITHUB_WORKSPACE/install/install.sh" .
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -157,10 +157,10 @@ jobs:
         run: |
           sha256sum --check ./*.sha256
           mkdir unpacked && tar -xzf nestlet-engine-*-x86_64-linux.tar.gz -C unpacked
-          for b in nestlet-host qemu-system-x86_64 qemu-img passt virtiofsd mkfs.ext4 debugfs; do
+          for b in nestletd qemu-system-x86_64 qemu-img passt virtiofsd mkfs.ext4 debugfs; do
             file "unpacked/bin/$b" | grep -Eq 'statically linked|static-pie linked'
           done
-          unpacked/bin/nestlet-host --version
+          unpacked/bin/nestletd --version
           unpacked/bin/qemu-system-x86_64 -device help | grep -q virtio-blk-pci
           unpacked/bin/qemu-system-x86_64 -device help | grep -q vhost-user-fs-pci
           unpacked/bin/qemu-system-x86_64 -machine help | grep -q '^q35'

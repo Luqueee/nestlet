@@ -14,10 +14,10 @@ You need [Rust 1.99.1](../../rust-toolchain.toml), `protoc` 36.2 (or `PROTOC`) a
 
 ```sh
 rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
-# target/release/nestlet-host (the host), target/release/nestlet (the CLI)
+# target/release/nestletd (the host), target/release/nestlet (the CLI)
 ```
 
-`nestlet-host [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet setup` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
+`nestletd [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet daemon install --user` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
 
 ### Host prerequisites
 
@@ -36,7 +36,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 Prerequisites this repository cannot provide (supply them yourself; the tests never download them):
 
 - **A sealed system disk.** `tests/fixtures/system-disk/build.sh` seals a Debian 13 `genericcloud` image with the guest agent; it needs a static x86-64 `nestlet-agent` and the image you download ([recipe](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md)). **There is no CLI or RPC to import the first disk into the store.** The fixture README calls `SystemDiskStore::import_base(id, role, file)` from "a scratch test"; `grep` finds no other caller outside tests. Until a supported import path exists, an operator needs a Rust scratch program or a copied test to publish a base disk.
-- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet setup` installs them, or `nestlet setup --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
+- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet daemon install` installs them, or `nestlet daemon install --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
 - **A bridge** (`br0`) with a DHCP service or a free static range. The host never creates a bridge, assigns addresses or touches an uplink (`tap.rs`). Exclude static addresses from the DHCP pool; local checks cannot prove LAN uniqueness (`design.md`).
 - **Registry access** (network, accounts, CA files) for pulls. A host with no `registries` setting pulls from Docker Hub anonymously; a `registries` list replaces that default and `[]` turns pulling off (see the tradeoff below the configuration table).
 - **BuildKit disk** for builds: a generation sealed with `build-builder.sh`, which pins BuildKit and runc binaries you provide.
@@ -79,8 +79,8 @@ Keys (all from `host_grpc.rs`, `struct Config`; every path absolute):
 An explicit `socket` must be in a caller-owned `0700` directory: the host refuses a socket directory that is not owned by its user with mode `0700`, never replaces an existing socket and sets the socket to `0600`. The default socket's directory is created `0700`.
 
 ```sh
-nestlet-host                       # defaults, or the optional host.json
-nestlet-host /etc/nestlet/host.json
+nestletd                       # defaults, or the optional host.json
+nestletd /etc/nestlet/host.json
 ```
 
 ### Install the SDKs
@@ -119,7 +119,7 @@ client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
 const client = createNestletClient({ socketPath: '/run/user/1000/nestlet/host.sock' });
 ```
 
-With nothing configured, the SDK uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there, else starts a private `nestlet-host --managed` from `PATH` in a fresh temporary directory (`Close` stops it):
+With nothing configured, the SDK uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there, else starts a private `nestletd --managed` from `PATH` in a fresh temporary directory (`Close` stops it):
 
 ```go
 client, err := nestlet.Connect(ctx)   // *nestlet.SetupError when no host can run
@@ -129,7 +129,7 @@ client, err := nestlet.Connect(ctx)   // *nestlet.SetupError when no host can ru
 const client = createNestletClient(); // HostSetupError when no host can run
 ```
 
-The private host reads the same optional `host.json` and installed guest assets as any host; the SDKs pass no assets, backend, store or limits, and a TypeScript caller that still passes `host` gets a `TypeError`. A missing `nestlet-host`, missing guest assets or an unusable `/dev/kvm` reported by the host is a typed error that names `nestlet setup`; nothing is downloaded. Keep `TMPDIR` short (Unix socket paths are limited to about 100 bytes).
+The private host reads the same optional `host.json` and installed guest assets as any host; the SDKs pass no assets, backend, store or limits, and a TypeScript caller that still passes `host` gets a `TypeError`. A missing `nestletd`, missing guest assets or an unusable `/dev/kvm` reported by the host is a typed error that names `nestlet daemon install`; nothing is downloaded. Keep `TMPDIR` short (Unix socket paths are limited to about 100 bytes).
 
 ## Ownership
 
@@ -155,7 +155,7 @@ A machine created with ownership mode `DETACHED` (TypeScript `detached: true`; G
 
 - `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`, `refresh()`, `workload()` and `spawn()` (a process in the machine), no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
 - `machine.abandon()` / `Machine.Abandon()` cancels the owner stream and removes the machine from what `Close` destroys. The host reclaims it within `machineLeaseMs`; it is not a hand-over. The SDKs offer no call to adopt an existing machine by id (none found in `sdks/*/src`); only the wire allows a second `OwnMachine`.
-- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestlet-host.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
+- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestletd.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
 
 ### What is and is not enforced
 
@@ -232,14 +232,14 @@ Migration from a `host.json` of an earlier release (`assets`, `system`):
 
 | Old | New |
 | --- | --- |
-| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet setup` does it) |
+| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet daemon install` does it) |
 | `assets.cache_dir`, `assets.mkfs_ext4` | top-level `cache_dir`, `mkfs_ext4` |
 | `system: { ... }` | the same keys at the top level: `store`, `firmware`, `bridges`, `default_bridge`, `nat`, `max_machines`, `max_archive_bytes`, `registries`, `build`, `faults` |
 | `backend` | optional; default QEMU |
 
 The host fails on `assets` or `system` with the replacement named. A store at the old `system.store` is the machine store: set `store` to it and nothing moves. SDK callers delete their `host` option (TypeScript) or `Launch(HostConfig)` (Go: `Connect(ctx)`).
 
-Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`. To remove the user service: `systemctl --user disable --now nestlet.socket nestlet.service`, then delete `nestlet.socket` and `nestlet.service` from `$XDG_CONFIG_HOME/systemd/user/` and run `systemctl --user daemon-reload`.
+Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`. To remove the user service: `systemctl --user disable --now nestletd.socket nestletd.service`, then delete `nestletd.socket` and `nestletd.service` from `$XDG_CONFIG_HOME/systemd/user/` and run `systemctl --user daemon-reload`.
 
 ### API compatibility
 

@@ -46,7 +46,7 @@ export default function Introduction() {
             Choose your starting point
           </h2>
           <Chapter to="/docs/installation" number="02" title="Installation">
-            Install the CLI and run nestlet setup.
+            Install the CLI and run nestlet daemon install --user.
           </Chapter>
           <Chapter to="/docs/first-machine" number="03" title="Your first machine">
             Open a shell in Alpine with one command.
@@ -59,7 +59,7 @@ export default function Introduction() {
           <h2 className="mb-[18px] text-[22px] font-[540] tracking-[-0.035em]">Inside a machine</h2>
           <CodeBlock lang="TypeScript" label="example.mts" code={example} />
           <p className="text-sm text-smoke">
-            Needs <code>npm install nestlet</code> and a completed <code>nestlet setup</code>. The
+            Needs <code>npm install nestlet</code> and a completed <code>nestlet daemon install --user</code>. The
             first run pulls Alpine from Docker Hub.
           </p>
         </div>

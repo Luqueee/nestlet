@@ -63,7 +63,7 @@ func ensureEngine(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("extracting %s: %w", url, err)
 	}
 	if !engineReady(staging) {
-		return "", fmt.Errorf("%s holds no bin/nestlet-host", url)
+		return "", fmt.Errorf("%s holds no bin/nestletd", url)
 	}
 	if err := os.Chmod(staging, 0o755); err != nil {
 		return "", err
@@ -75,7 +75,7 @@ func ensureEngine(ctx context.Context) (string, error) {
 }
 
 func engineReady(dir string) bool {
-	info, err := os.Stat(filepath.Join(dir, "bin", "nestlet-host"))
+	info, err := os.Stat(filepath.Join(dir, "bin", "nestletd"))
 	return err == nil && info.Mode().IsRegular()
 }
 

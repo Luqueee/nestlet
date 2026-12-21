@@ -9,8 +9,10 @@ export default function Installation() {
     <>
       <PageHeader title="Installation">
         Install the <code>nestlet</code> CLI and its host on Linux x86-64, then run{" "}
-        <code>nestlet setup</code> to check your system and download the guest kernel. Setup needs
-        no configuration file; you add one later only to turn on networking.
+        <code>nestlet daemon install</code> for a system host or <code>nestlet daemon install --user</code>{" "}
+        for a user host. System installation verifies the release and requests sudo; it does not
+        require GitHub CLI. Only run it if you trust the installed CLI, which controls the commands
+        sent to sudo.
       </PageHeader>
       <Lesson
         aside={
@@ -27,11 +29,11 @@ export default function Installation() {
               ]}
             />
             <Note title="No systemd?">
-              Run <code>nestlet setup --no-units</code>, then keep <code>nestlet-host</code> running
+              Run <code>nestlet daemon install --user --no-units</code>, then keep <code>nestletd</code> running
               in a terminal while you use the CLI.
             </Note>
             <Note title="After logout">
-              The user service stops when you log out. <code>nestlet setup --linger</code> keeps it
+              The user service stops when you log out. <code>nestlet daemon install --user --linger</code> keeps it
               running.
             </Note>
             <Note title="Build from source">
@@ -43,7 +45,7 @@ export default function Installation() {
       >
         <h2>Install the binaries</h2>
         <p>
-          The installer downloads <code>nestlet</code> and <code>nestlet-host</code> from the latest
+          The installer downloads <code>nestlet</code> and <code>nestletd</code> from the latest
           release into <code>~/.local/bin</code>. It checks each file against the release's SHA-256
           and installs nothing if they don't match.
         </p>
@@ -52,8 +54,8 @@ export default function Installation() {
           label="Terminal"
           code={`$ curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
 downloading nestlet 0.2.4
-installed nestlet and nestlet-host in /home/you/.local/bin
-run: nestlet setup`}
+installed nestlet and nestletd in /home/you/.local/bin
+run: nestlet daemon install (or nestlet daemon install --user)`}
         />
         <p>
           If <code>~/.local/bin</code> is not on your PATH, the installer prints a warning with the{" "}
@@ -89,8 +91,8 @@ $ gh attestation verify $f --repo Luqueee/nestlet`}
         <CodeBlock
           lang="Shell"
           label="Terminal"
-          code={`$ nestlet setup
-nestlet setup (nestlet 0.2.4)
+          code={`$ nestlet daemon install --user
+nestlet daemon install (nestlet 0.2.4)
 ok       /dev/kvm is readable and writable
 ok       OVMF firmware: /usr/share/edk2/x64/OVMF_CODE.4m.fd
 ok       qemu-system-x86_64: /usr/bin/qemu-system-x86_64
@@ -100,7 +102,7 @@ downloading kernel (13394944 bytes)
 …
 ok       guest assets installed and verified: /home/you/.local/share/nestlet/guest/0.2.4
 …
-nestlet setup done: \`nestlet run -it alpine /bin/sh\``}
+nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         />
         <p>
           The last line means every check passed; it also suggests a command to try. When a check
@@ -139,7 +141,7 @@ nestlet setup done: \`nestlet run -it alpine /bin/sh\``}
         <CodeBlock
           lang="Shell"
           label="Terminal"
-          code="$ systemctl --user restart nestlet.service"
+          code="$ systemctl --user restart nestletd.service"
         />
         <p>Check that a machine can resolve names now:</p>
         <CodeBlock

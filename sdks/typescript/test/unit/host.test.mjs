@@ -118,19 +118,19 @@ await test('hostCommand prefers PATH, then the engine, else nothing', async () =
   try {
     // An engine without its host binary is not an engine.
     assert.equal(hostCommand(bin, resolver), undefined);
-    await writeFile(join(engine, 'bin/nestlet-host'), '#!/bin/sh\n');
-    await chmod(join(engine, 'bin/nestlet-host'), 0o755);
+    await writeFile(join(engine, 'bin/nestletd'), '#!/bin/sh\n');
+    await chmod(join(engine, 'bin/nestletd'), 0o755);
     assert.deepEqual(hostCommand(`:${bin}`, resolver), {
-      command: join(engine, 'bin/nestlet-host'),
+      command: join(engine, 'bin/nestletd'),
       args: ['--engine', engine],
     });
     assert.equal(hostCommand(bin, missing), undefined);
-    await writeFile(join(bin, 'nestlet-host'), '#!/bin/sh\n');
+    await writeFile(join(bin, 'nestletd'), '#!/bin/sh\n');
     // A non-executable file on PATH is not a host.
     assert.equal(hostCommand(bin, resolver)?.args[0], '--engine');
-    await chmod(join(bin, 'nestlet-host'), 0o755);
+    await chmod(join(bin, 'nestletd'), 0o755);
     assert.deepEqual(hostCommand(bin, resolver), {
-      command: 'nestlet-host',
+      command: 'nestletd',
       args: [],
     });
   } finally {
@@ -138,7 +138,7 @@ await test('hostCommand prefers PATH, then the engine, else nothing', async () =
   }
 });
 
-await test('the standard socket is used when it answers, else a missing host names `nestlet setup`', async () => {
+await test('the standard socket is used when it answers, else a missing host names `nestlet daemon install`', async () => {
   const saved = {
     PATH: process.env.PATH,
     XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
@@ -147,12 +147,12 @@ await test('the standard socket is used when it answers, else a missing host nam
   const standard = join(runtime, 'nestlet/host.sock');
   const server = new Server();
   process.env.XDG_RUNTIME_DIR = runtime;
-  process.env.PATH = runtime; // no nestlet-host here
+  process.env.PATH = runtime; // no nestletd here
   try {
     const signal = new AbortController().signal;
     await assert.rejects(
       hostConnector({}, nowhere)(signal),
-      (error) => error instanceof HostSetupError && /nestlet setup/.test(error.message),
+      (error) => error instanceof HostSetupError && /nestlet daemon install/.test(error.message),
     );
     await mkdir(join(runtime, 'nestlet'));
     await new Promise((resolve, reject) =>
@@ -196,7 +196,7 @@ await test('the system host wins over the user host, and a socket another user o
   const user = join(root, 'run/nestlet/host.sock');
   const servers = [new Server(), new Server()];
   process.env.XDG_RUNTIME_DIR = join(root, 'run');
-  process.env.PATH = root; // no nestlet-host: nothing can be started
+  process.env.PATH = root; // no nestletd: nothing can be started
   try {
     const signal = new AbortController().signal;
     await mkdir(join(root, 'system'));
@@ -221,7 +221,7 @@ await test('the system host wins over the user host, and a socket another user o
       hostConnector({}, system)(signal),
       (error) =>
         error instanceof HostSetupError &&
-        /nestlet setup/.test(error.message) &&
+        /nestlet daemon install/.test(error.message) &&
         /refused the system host socket .*not writable/.test(error.message),
     );
   } finally {

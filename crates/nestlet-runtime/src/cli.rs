@@ -15,17 +15,58 @@ use crate::{host_grpc::machines::wire, install};
 
 mod args;
 pub(crate) mod assets;
+#[cfg(target_os = "linux")]
+mod bootstrap;
 #[cfg(test)]
 mod boundary;
 mod client;
+mod completion;
+mod daemon;
 mod foreground;
+mod help;
+#[cfg(target_os = "linux")]
+mod provenance;
 mod setup;
 mod terminal;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
-const USAGE: &str = "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network] [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n       nestlet run [--rm] [--name NAME] [--network]   (alpine, /bin/sh)\n       nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]\n       nestlet stop MACHINE\n       nestlet start MACHINE\n       nestlet rm [-f] MACHINE\n       nestlet volume create NAME [--path DIR] | volume open NAME | volume rm NAME\n       nestlet snapshot MACHINE NAME [--volume-mode shared|copy]\n       nestlet fork MACHINE [--name NAME] [--volume-mode shared|copy]\n       nestlet ps | list\n       nestlet setup [--user] [--assets DIR] [--no-units] [--linger]\n       nestlet help\n\nGlobal option, before the command: --host SOCKET (default: $NESTLET_HOST, else the system host at /run/nestlet/host.sock, else $XDG_RUNTIME_DIR/nestlet/host.sock).\n`run` leaves its machine running unless --rm is given; MACHINE is an ID or a name.\n`volume create` registers the host directory DIR under NAME, or creates a managed directory without --path; `volume create` and `volume open` print the name, the directory's host path and whether a machine has it mounted; `volume rm` only unregisters it and never deletes the directory. `--volume` mounts a volume read-write (or `ro`) with the guest-visible owner `uid=N,gid=N` (default 0:0), and many machines may mount one. A machine with mounts needs `--volume-mode shared` (the same live directories) or `copy` (independent copies) to `snapshot` or `fork`.\nFirst use: `sudo nestlet setup` installs the guest assets and a system host; `nestlet setup --user` a host for your user only (--linger keeps it running after logout).";
+fn color_enabled(terminal: bool, no_color: bool) -> bool {
+    terminal && !no_color
+}
+
+fn style_when(value: &str, code: &str, enabled: bool) -> String {
+    if enabled {
+        format!("\x1b[{code}m{value}\x1b[0m")
+    } else {
+        value.to_owned()
+    }
+}
+
+fn style(value: &str, code: &str) -> String {
+    use std::io::IsTerminal;
+    style_when(
+        value,
+        code,
+        color_enabled(
+            io::stdout().is_terminal(),
+            env::var_os("NO_COLOR").is_some(),
+        ),
+    )
+}
+
+fn style_stderr(value: &str, code: &str) -> String {
+    use std::io::IsTerminal;
+    style_when(
+        value,
+        code,
+        color_enabled(
+            io::stderr().is_terminal(),
+            env::var_os("NO_COLOR").is_some(),
+        ),
+    )
+}
 /// What a bare `nestlet run` opens.
 const DEFAULT_IMAGE: &str = "alpine";
 const DEFAULT_SHELL: &str = "/bin/sh";
@@ -70,7 +111,7 @@ fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
     let dir = fs::symlink_metadata(dir)?;
     check_system_socket(&dir, &file, root).map_err(|why| {
         error(format!(
-            "refusing the system host socket {}: {why} (use `--host` to name another host, or `nestlet setup --user`)",
+            "refusing the system host socket {}: {why} (use `--host` to name another host, or `nestlet daemon install --user`)",
             socket.display()
         ))
     })?;
@@ -82,7 +123,7 @@ fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
 /// Nothing answers at `socket`: say how to get a host.
 fn no_host(socket: &Path) -> io::Error {
     error(format!(
-        "no host answers at {}: run `sudo nestlet setup` (system host) or `nestlet setup --user`, or start `nestlet-host` in a terminal (if the service is installed, see `journalctl --user -u nestlet.service`)",
+        "no host answers at {}: run `nestlet daemon install`, use `nestlet daemon install --user`, or start `nestletd` in a terminal",
         socket.display()
     ))
 }
@@ -261,7 +302,11 @@ fn mount(mount: args::Mount) -> wire::Mount {
 }
 
 /// The inventory line of a machine; a destroyed one is gone, as a released workspace was.
-fn inventory_row(machine: &wire::Machine) -> Option<String> {
+fn inventory_row(
+    machine: &wire::Machine,
+    metrics: Option<&wire::GetMachineMetricsResponse>,
+    terminal: bool,
+) -> Option<String> {
     let state = match wire::MachineState::try_from(machine.state) {
         Ok(wire::MachineState::Running) => "running",
         Ok(wire::MachineState::Stopped) => "stopped",
@@ -269,20 +314,65 @@ fn inventory_row(machine: &wire::Machine) -> Option<String> {
         Ok(wire::MachineState::CleanupFailed) => "cleanup_failed",
         _ => "unknown",
     };
+    let name = safe(if machine.name.is_empty() {
+        &machine.machine_id
+    } else {
+        &machine.name
+    });
     let image = if machine.image_reference.is_empty() {
-        // `sha256:` and 12 hex digits; shorter or odd values pass through whole.
         let digest = &machine.image_digest;
         digest.get(..19).unwrap_or(digest)
     } else {
         &machine.image_reference
     };
-    Some(format!(
-        "{}\t{}\t{}\t{}",
-        safe(&machine.machine_id),
-        safe(&machine.name),
-        safe(image),
-        state
-    ))
+    let image = if image.is_empty() {
+        "—".to_owned()
+    } else {
+        safe(image)
+    };
+    let uptime = metrics
+        .and_then(|m| m.uptime_ms)
+        .filter(|_| state == "running")
+        .map(|milliseconds| format_uptime(milliseconds / 1_000))
+        .unwrap_or_else(|| "—".into());
+    let cpu = metrics
+        .and_then(|m| m.cpu_percent)
+        .map(|p| format!("{p:.1}%"))
+        .unwrap_or_else(|| "—".into());
+    let memory = match metrics
+        .and_then(|m| m.memory_used_bytes)
+        .zip(metrics.and_then(|m| m.memory_total_bytes))
+    {
+        Some((used, total)) => format!("{} / {} MiB", used / 1_048_576, total / 1_048_576),
+        None => "—".into(),
+    };
+    let resources = format!("CPU {cpu}, RAM {memory}");
+    if terminal {
+        let colored = match state {
+            "running" => style(state, "32"),
+            "stopped" => style(state, "38;2;187;122;63"),
+            "cleanup_failed" => style(state, "31"),
+            _ => state.into(),
+        };
+        Some(format!(
+            "{name:<20} {colored}{} {image:<24} {uptime:<12} {resources}",
+            " ".repeat(14usize.saturating_sub(state.len()))
+        ))
+    } else {
+        Some(format!("{name}\t{state}\t{image}\t{uptime}\t{resources}"))
+    }
+}
+
+fn format_uptime(seconds: u64) -> String {
+    if seconds >= 86_400 {
+        format!("{}d {}h", seconds / 86_400, seconds % 86_400 / 3_600)
+    } else if seconds >= 3_600 {
+        format!("{}h {}m", seconds / 3_600, seconds % 3_600 / 60)
+    } else if seconds >= 60 {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    }
 }
 
 fn safe(value: &str) -> String {
@@ -304,9 +394,23 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
     let args::Invocation { host, command } = args::parse(args)?;
     let socket = match command {
         args::Command::Help => {
-            println!("{USAGE}");
+            help::main();
             return Ok(0);
         }
+        args::Command::HelpFor(topic) => {
+            help::command(&topic)?;
+            return Ok(0);
+        }
+        args::Command::Completion(shell) => {
+            completion::print(&shell)?;
+            return Ok(0);
+        }
+        args::Command::Daemon {
+            action,
+            user,
+            verbose,
+            follow,
+        } => return Ok(daemon::run(&action, user, verbose, follow)?),
         args::Command::Setup(options) => return setup::run(options).await,
         _ => host_socket(host)?,
     };
@@ -323,16 +427,55 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
 
 async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Error>> {
     match command {
-        args::Command::Help | args::Command::Setup(_) => unreachable!(),
+        args::Command::Help
+        | args::Command::HelpFor(_)
+        | args::Command::Completion(_)
+        | args::Command::Daemon { .. }
+        | args::Command::Setup(_) => unreachable!(),
         args::Command::List => {
             let mut client = connect(&socket).await?;
             let response = tokio::time::timeout(TIMEOUT, client.list())
                 .await
                 .map_err(|_| error("host inventory timed out"))?
                 .map_err(|_| error("host inventory failed"))?;
-            println!("MACHINE ID\tNAME\tIMAGE\tSTATE");
-            for row in response.machines.iter().filter_map(inventory_row) {
-                println!("{row}");
+            use std::io::IsTerminal;
+            let terminal = io::stdout().is_terminal();
+            let mut measurements = vec![None; response.machines.len()];
+            let mut tasks = tokio::task::JoinSet::new();
+            for (index, machine) in response.machines.iter().enumerate() {
+                if machine.state != wire::MachineState::Running as i32 {
+                    continue;
+                }
+                let socket = socket.clone();
+                let id = machine.machine_id.clone();
+                tasks.spawn(async move {
+                    let result = tokio::time::timeout(Duration::from_secs(3), async {
+                        let mut client = connect(&socket).await.ok()?;
+                        client.metrics(id).await.ok()
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+                    (index, result)
+                });
+            }
+            while let Some(result) = tasks.join_next().await {
+                if let Ok((index, metrics)) = result {
+                    measurements[index] = metrics;
+                }
+            }
+            if terminal {
+                println!(
+                    "{:<20} {:<14} {:<24} {:<12} RESOURCES",
+                    "NAME", "STATUS", "IMAGE", "UPTIME"
+                );
+            } else {
+                println!("NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES");
+            }
+            for (machine, metrics) in response.machines.iter().zip(measurements.iter()) {
+                if let Some(row) = inventory_row(machine, metrics.as_ref(), terminal) {
+                    println!("{row}");
+                }
             }
             Ok(0)
         }
@@ -511,6 +654,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn color_is_independent_for_each_stream_and_respects_no_color() {
+        for no_color in [false, true] {
+            for stdout in [false, true] {
+                for stderr in [false, true] {
+                    assert_eq!(color_enabled(stdout, no_color), stdout && !no_color);
+                    assert_eq!(color_enabled(stderr, no_color), stderr && !no_color);
+                    assert_eq!(
+                        style_when(
+                            "Warning",
+                            "38;2;187;122;63",
+                            color_enabled(stderr, no_color)
+                        ),
+                        if stderr && !no_color {
+                            "\x1b[38;2;187;122;63mWarning\x1b[0m"
+                        } else {
+                            "Warning"
+                        }
+                    );
+                }
+            }
+        }
+        assert_eq!(style_when("running", "32", true), "\x1b[32mrunning\x1b[0m");
+        assert_eq!(style_when("failed", "31", true), "\x1b[31mfailed\x1b[0m");
+    }
+
+    #[test]
     fn the_system_socket_is_used_only_when_root_owns_it() {
         use std::os::unix::{fs::PermissionsExt, net::UnixListener};
 
@@ -586,25 +755,32 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            inventory_row(&machine).unwrap(),
-            "id\\n\t\tsha256:\\u{1b}x\trunning"
+            inventory_row(&machine, None, false).unwrap(),
+            "id\\n\trunning\tsha256:\\u{1b}x\t—\tCPU —, RAM —"
         );
     }
 
     #[test]
     fn inventory_shows_the_requested_reference_else_a_short_digest() {
         let row = |reference: &str| {
-            inventory_row(&wire::Machine {
-                machine_id: "m".into(),
-                image_reference: reference.into(),
-                image_digest: format!("sha256:{}", "ab".repeat(32)),
-                state: wire::MachineState::Running as i32,
-                ..Default::default()
-            })
+            inventory_row(
+                &wire::Machine {
+                    machine_id: "m".into(),
+                    image_reference: reference.into(),
+                    image_digest: format!("sha256:{}", "ab".repeat(32)),
+                    state: wire::MachineState::Running as i32,
+                    ..Default::default()
+                },
+                None,
+                false,
+            )
             .unwrap()
         };
-        assert_eq!(row("alpine:3.20"), "m\t\talpine:3.20\trunning");
-        assert_eq!(row(""), "m\t\tsha256:abababababab\trunning");
+        assert_eq!(
+            row("alpine:3.20"),
+            "m\trunning\talpine:3.20\t—\tCPU —, RAM —"
+        );
+        assert_eq!(row(""), "m\trunning\tsha256:abababababab\t—\tCPU —, RAM —");
     }
 
     fn machine(id: &str, name: &str, state: wire::MachineState) -> wire::Machine {
@@ -647,32 +823,43 @@ mod tests {
     #[test]
     fn inventory_shows_the_name_and_leaves_an_empty_one_blank() {
         let row = |name: &str| {
-            inventory_row(&wire::Machine {
-                name: name.into(),
-                ..machine("m", name, wire::MachineState::Running)
-            })
+            inventory_row(
+                &wire::Machine {
+                    name: name.into(),
+                    ..machine("m", name, wire::MachineState::Running)
+                },
+                None,
+                false,
+            )
             .unwrap()
         };
-        assert_eq!(row("web"), "m\tweb\t\trunning");
-        assert_eq!(row(""), "m\t\t\trunning");
+        assert_eq!(row("web"), "web\trunning\t—\t—\tCPU —, RAM —");
+        assert_eq!(row(""), "m\trunning\t—\t—\tCPU —, RAM —");
     }
 
     #[test]
     fn inventory_names_states_and_omits_destroyed_machines() {
         let row = |state: wire::MachineState| {
-            inventory_row(&wire::Machine {
-                state: state as i32,
-                ..Default::default()
-            })
+            inventory_row(
+                &wire::Machine {
+                    state: state as i32,
+                    ..Default::default()
+                },
+                None,
+                false,
+            )
         };
-        assert_eq!(row(wire::MachineState::Stopped).unwrap(), "\t\t\tstopped");
+        assert_eq!(
+            row(wire::MachineState::Stopped).unwrap(),
+            "\tstopped\t—\t—\tCPU —, RAM —"
+        );
         assert_eq!(
             row(wire::MachineState::CleanupFailed).unwrap(),
-            "\t\t\tcleanup_failed"
+            "\tcleanup_failed\t—\t—\tCPU —, RAM —"
         );
         assert_eq!(
             row(wire::MachineState::Unspecified).unwrap(),
-            "\t\t\tunknown"
+            "\tunknown\t—\t—\tCPU —, RAM —"
         );
         assert_eq!(row(wire::MachineState::Destroyed), None);
     }

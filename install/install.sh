@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs nestlet and nestlet-host from a GitHub release.
+# Installs nestlet and nestletd from a GitHub release.
 #   curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
 # NESTLET_VERSION=0.2.0 picks a release (default: the latest), NESTLET_INSTALL_DIR the target
 # (default ~/.local/bin). NESTLET_DOWNLOAD_BASE replaces the release URL and exists for tests only.
@@ -64,14 +64,14 @@ fetch "$base/$name.sha256" "$tmp/$name.sha256" || die "cannot download $base/$na
 want=$(cut -d ' ' -f 1 "$tmp/$name.sha256")
 [ "$(sha256 "$tmp/$name")" = "$want" ] || die "$name does not match its SHA-256 ($want); nothing installed"
 
-tar -xzf "$tmp/$name" -C "$tmp" bin/nestlet bin/nestlet-host
+tar -xzf "$tmp/$name" -C "$tmp" bin/nestlet bin/nestletd
 mkdir -p "$dir"
-for b in nestlet nestlet-host; do
+for b in nestlet nestletd; do
   cp "$tmp/bin/$b" "$dir/$b.new" && chmod 755 "$dir/$b.new" && mv -f "$dir/$b.new" "$dir/$b"
 done
-echo "installed nestlet and nestlet-host in $dir"
+echo "installed nestlet and nestletd in $dir"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "warning: $dir is not on PATH; add it, e.g. export PATH=\"$dir:\$PATH\"" >&2 ;;
 esac
-echo "run: nestlet setup"
+echo "run: nestlet daemon install (or nestlet daemon install --user)"

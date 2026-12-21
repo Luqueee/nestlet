@@ -1,7 +1,7 @@
 # Conformance scenarios
 
 Executable form of the OpenSpec scenarios, as language-neutral data. Every SDK ships a runner for
-this format and runs the same scenarios against the same `nestlet-host`; the OpenSpec files stay
+this format and runs the same scenarios against the same `nestletd`; the OpenSpec files stay
 the human specification, the scenarios prove an SDK behaves as it says. (Change
 `generate-sdk-from-api-spec`, capability `sdk-conformance`.)
 
@@ -122,7 +122,7 @@ Operations of a machine handle take `on`.
 | `machines.own`, `machines.ownership` | `id` | `code` the host answers an owner stream with (`FailedPrecondition` for a detached machine) / `ownershipMode` it reports (`OWNERSHIP_MODE_DETACHED`); both through the generated gRPC client |
 | `abandon` | | machine (the owner stops keeping it alive; nothing is destroyed) |
 | `client.close`, `client.connect` | | close the current client, then connect a new client to the same host; abandon retained handles before closing if they must survive |
-| `host.restart` | | end the scenario's real `nestlet-host` with SIGTERM and require exit status 0, start a new host on the same configuration, store, data directory and cache, and replace the current client with a fresh connection to it; other variables are kept, handles of the old client are obtained again with `open`; real hosts only |
+| `host.restart` | | end the scenario's real `nestletd` with SIGTERM and require exit status 0, start a new host on the same configuration, store, data directory and cache, and replace the current client with a fresh connection to it; other variables are kept, handles of the old client are obtained again with `open`; real hosts only |
 | `open` | `id` | observer (`id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`): read-only, owns nothing |
 | `refresh` | on an observer (which also takes `run`) | observer, as the host reports it now |
 | `exec` | `command` (string: shell; list: argv), `options?` (`timeoutMs`, `maxOutputBytes`) | `exitCode`, `signal`, `stdout`, `stderr`, `stdoutTruncated`, `stderrTruncated` |
@@ -152,7 +152,7 @@ refused or silent endpoint as `connected: false`, which is what a released forwa
 ## Host kinds
 
 A run uses one host kind and says so in its report; a claim of conformance names it.
-Both kinds are the real `nestlet-host` binary, started fresh for each scenario.
+Both kinds are the real `nestletd` binary, started fresh for each scenario.
 
 - **fake**: a placeholder install directory (`XDG_DATA_HOME`) and a stand-in for QEMU that exits at once (the same host as
   `test/support/fake-host.mjs`). No guest boots, so it serves what the host decides alone: the
@@ -179,7 +179,7 @@ In `sdks/typescript` (after `npm run build`):
 ```sh
 npm run check:conformance   # schema, unique ids, every `verifies` resolves to a real scenario heading,
                             # operations, capabilities, reasons, variables and fixtures exist
-npm run conformance:fake    # needs the built host: NESTLET_HOST_BIN or target/debug/nestlet-host
+npm run conformance:fake    # needs the built host: NESTLET_HOST_BIN or target/debug/nestletd
 npm run conformance:real    # the lab environment of `npm run test:real`; opt in
 # The image scenarios (images.prune among them) assume an empty image catalog: use a fresh
 # NESTLET_SYSTEM_DISK_STORE, or the prune will also remove what the lab keeps in its images/.
@@ -240,7 +240,7 @@ No scenario verifies, and no run claims conformance for:
   `guest_foreground` (rebuild the system disk, README of `tests/fixtures/system-disk`); with an older
   agent they fail with `unsupported_capability`, not skip. They have run on a real host only when
   a report says so.
-- **VZ and macOS hosts**: every run uses the QEMU/KVM `nestlet-host` (or its stand-in) on Linux.
+- **VZ and macOS hosts**: every run uses the QEMU/KVM `nestletd` (or its stand-in) on Linux.
 - **Other guests**: only the Linux guests of the lab (busybox images, the sealed system disk).
 
 ## The `engine` host kind

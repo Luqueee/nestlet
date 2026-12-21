@@ -31,7 +31,7 @@ Operating a host for the SDKs (installation, machine ownership, network exposure
 
 ## The host
 
-- **Fake host**: the real `nestlet-host` binary with the QEMU stand-in. Build it with `cargo build -p nestlet-runtime --bin nestlet-host`; an SDK finds it through `NESTLET_HOST_BIN` or `target/debug/nestlet-host`.
+- **Fake host**: the real `nestletd` binary with the QEMU stand-in. Build it with `cargo build -p nestlet-runtime --bin nestletd`; an SDK finds it through `NESTLET_HOST_BIN` or `target/debug/nestletd`.
 - **Real host**: opt-in, needs QEMU/KVM and the lab environment (`NESTLET_HOST_BIN`, `XDG_DATA_HOME` as an install-shaped guest directory, `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE`, `NESTLET_SYSTEM_DISK_ID`, `NESTLET_OVMF_CODE`, `NESTLET_OVMF_VARS`). See [`typescript/README.md`](typescript/README.md#real-host-tests). The image scenarios need an empty image catalog (see `api/conformance/README.md`).
 
 ## Adding a language

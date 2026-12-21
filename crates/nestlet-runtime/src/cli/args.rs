@@ -30,6 +30,14 @@ pub(super) enum VolumeMode {
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Help,
+    HelpFor(String),
+    Completion(String),
+    Daemon {
+        action: String,
+        user: bool,
+        verbose: bool,
+        follow: bool,
+    },
     List,
     Setup(setup::Options),
     Run {
@@ -73,6 +81,72 @@ pub(super) enum Command {
     },
 }
 
+// The parser and shell completion share this command/option vocabulary.
+pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "daemon",
+            "run",
+            "exec",
+            "ps",
+            "list",
+            "stop",
+            "start",
+            "rm",
+            "volume",
+            "snapshot",
+            "fork",
+            "completion",
+            "help",
+            "--host",
+            "--help",
+        ],
+    ),
+    (
+        "daemon",
+        &[
+            "install", "status", "start", "stop", "restart", "logs", "--help",
+        ],
+    ),
+    (
+        "daemon install",
+        &["--user", "--assets", "--no-units", "--linger", "--help"],
+    ),
+    ("daemon status", &["--user", "--verbose", "--help"]),
+    ("daemon logs", &["--user", "--follow", "--help"]),
+    ("daemon start", &["--user", "--help"]),
+    ("daemon stop", &["--user", "--help"]),
+    ("daemon restart", &["--user", "--help"]),
+    ("volume", &["create", "open", "rm", "--help"]),
+    ("volume create", &["--path", "--help"]),
+    (
+        "run",
+        &[
+            "-i",
+            "-t",
+            "-it",
+            "--rm",
+            "--name",
+            "--network",
+            "--volume",
+            "--help",
+        ],
+    ),
+    ("exec", &["-i", "-t", "-it", "--help"]),
+    ("rm", &["-f", "--help"]),
+    ("snapshot", &["--volume-mode", "--help"]),
+    ("fork", &["--name", "--volume-mode", "--help"]),
+    ("completion", &["bash", "zsh", "fish", "--help"]),
+];
+
+fn accepts(context: &str, value: &str) -> bool {
+    COMPLETIONS
+        .iter()
+        .find(|(name, _)| *name == context)
+        .is_some_and(|(_, values)| values.contains(&value))
+}
+
 pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invocation> {
     let mut args = args.into_iter().peekable();
     let mut host = None;
@@ -98,6 +172,11 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         linger: false,
     };
     while let Some(arg) = args.next() {
+        if !arg.to_str().is_some_and(|value| {
+            accepts("daemon install", value.split('=').next().unwrap_or(value))
+        }) {
+            return Err(invalid());
+        }
         match arg.to_str() {
             Some("--no-units") => options.no_units = true,
             Some("--user") => options.user = true,
@@ -113,7 +192,29 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
 }
 
 fn parse_volume(mut args: impl Iterator<Item = OsString>) -> io::Result<Command> {
-    let subcommand = args.next().ok_or_else(invalid)?;
+    let Some(subcommand) = args.next() else {
+        return Ok(Command::HelpFor("volume".into()));
+    };
+    let mut args = args.peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        args.next();
+        if args.next().is_none() {
+            return Ok(Command::HelpFor(format!(
+                "volume {}",
+                subcommand.to_string_lossy()
+            )));
+        }
+        return Err(invalid());
+    }
+    if !subcommand
+        .to_str()
+        .is_some_and(|name| accepts("volume", name) && !name.starts_with('-'))
+    {
+        return Err(invalid());
+    }
     let name = parse_machine(args.by_ref())?;
     if subcommand == "open" || subcommand == "rm" {
         if args.next().is_some() {
@@ -131,6 +232,9 @@ fn parse_volume(mut args: impl Iterator<Item = OsString>) -> io::Result<Command>
     let mut path = None;
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
+        if !accepts("volume create", arg.split('=').next().unwrap_or(&arg)) {
+            return Err(invalid());
+        }
         let value = if arg == "--path" {
             args.next()
                 .ok_or_else(invalid)?
@@ -217,6 +321,9 @@ fn parse_checkpoint(
                     .map_err(|_| invalid()),
             }
         };
+        if !accepts(command, arg.split('=').next().unwrap_or(&arg)) {
+            return Err(invalid());
+        }
         if arg == "--volume-mode" || arg.starts_with("--volume-mode=") {
             if volume_mode
                 .replace(parse_mode(&value("--volume-mode")?)?)
@@ -254,7 +361,93 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         return Ok(Command::Help);
     };
     if command == "setup" {
-        return parse_setup(args);
+        return Err(io::Error::other(
+            "`nestlet setup` was replaced by `nestlet daemon install`; add `--user` for a user host",
+        ));
+    }
+    if command != "--help"
+        && command != "-h"
+        && !command.to_str().is_some_and(|name| accepts("", name))
+    {
+        return Err(invalid());
+    }
+    if command == "daemon" {
+        let Some(action) = args.next() else {
+            return Ok(Command::HelpFor("daemon".into()));
+        };
+        let action = action.into_string().map_err(|_| invalid())?;
+        let rest = args.collect::<Vec<_>>();
+        if matches!(action.as_str(), "--help" | "-h") && rest.is_empty() {
+            return Ok(Command::HelpFor("daemon".into()));
+        }
+        if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+            if matches!(
+                action.as_str(),
+                "install" | "status" | "start" | "stop" | "restart" | "logs"
+            ) {
+                return Ok(Command::HelpFor(format!("daemon {action}")));
+            }
+            return Err(invalid());
+        }
+        if action == "install" {
+            return parse_setup(rest.into_iter());
+        }
+        if !accepts("daemon", &action) || action.starts_with('-') {
+            return Err(invalid());
+        }
+        let (mut user, mut verbose, mut follow) = (false, false, false);
+        for arg in rest {
+            if !arg
+                .to_str()
+                .is_some_and(|value| accepts(&format!("daemon {action}"), value))
+            {
+                return Err(invalid());
+            }
+            if arg == "--user" && !user {
+                user = true;
+            } else if arg == "--verbose" && action == "status" && !verbose {
+                verbose = true;
+            } else if arg == "--follow" && action == "logs" && !follow {
+                follow = true;
+            } else {
+                return Err(invalid());
+            }
+        }
+        return Ok(Command::Daemon {
+            action,
+            user,
+            verbose,
+            follow,
+        });
+    }
+    if command == "completion" {
+        let shell = args
+            .next()
+            .ok_or_else(invalid)?
+            .into_string()
+            .map_err(|_| invalid())?;
+        return if args.next().is_none() {
+            if shell == "--help" || shell == "-h" {
+                Ok(Command::HelpFor("completion".into()))
+            } else {
+                Ok(Command::Completion(shell))
+            }
+        } else {
+            Err(invalid())
+        };
+    }
+    let mut args = args.peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        args.next();
+        if args.next().is_none() {
+            return Ok(Command::HelpFor(
+                command.into_string().map_err(|_| invalid())?,
+            ));
+        }
+        return Err(invalid());
     }
     if command == "help" || command == "--help" || command == "-h" {
         return if args.next().is_none() {
@@ -289,7 +482,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     }
     if command == "rm" {
         let mut machine = args.next().ok_or_else(invalid)?;
-        let force = machine == "-f";
+        let force = machine == "-f" && accepts("rm", "-f");
         if force {
             machine = args.next().ok_or_else(invalid)?;
         }
@@ -307,7 +500,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             if !separator && arg == "--" {
                 separator = true;
             } else if !separator && arg.starts_with('-') {
-                if !interactive(&arg, &mut stdin, &mut tty) {
+                if !interactive("exec", &arg, &mut stdin, &mut tty) {
                     return Err(invalid());
                 }
             } else {
@@ -342,6 +535,13 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut image = None;
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
+        if !separator
+            && arg.starts_with("--")
+            && arg != "--"
+            && !accepts("run", arg.split('=').next().unwrap_or(&arg))
+        {
+            return Err(invalid());
+        }
         if !separator && arg == "--" {
             separator = true;
         } else if !separator && arg == "--network" {
@@ -367,7 +567,7 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         } else if !separator && let Some(value) = arg.strip_prefix("--volume=") {
             mounts.push(parse_mount(value)?);
         } else if !separator && arg.starts_with('-') {
-            if !interactive(&arg, &mut stdin, &mut tty) {
+            if !interactive("run", &arg, &mut stdin, &mut tty) {
                 return Err(invalid());
             }
         } else {
@@ -394,8 +594,14 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
 }
 
 /// `-i`, `-t` or `-it` (any order); false for anything else.
-fn interactive(arg: &str, stdin: &mut bool, tty: &mut bool) -> bool {
-    if arg.len() < 2 || !arg[1..].bytes().all(|c| c == b'i' || c == b't') {
+fn interactive(context: &str, arg: &str, stdin: &mut bool, tty: &mut bool) -> bool {
+    if arg.len() < 2
+        || !arg[1..].bytes().all(|c| match c {
+            b'i' => accepts(context, "-i"),
+            b't' => accepts(context, "-t"),
+            _ => false,
+        })
+    {
         return false;
     }
     *stdin |= arg.as_bytes().contains(&b'i');
@@ -457,7 +663,7 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            setup(&["setup"]),
+            setup(&["daemon", "install"]),
             setup::Options {
                 user: false,
                 assets: None,
@@ -466,7 +672,7 @@ mod tests {
             }
         );
         assert_eq!(
-            setup(&["setup", "--no-units", "--assets", "/a"]),
+            setup(&["daemon", "install", "--no-units", "--assets", "/a"]),
             setup::Options {
                 user: false,
                 assets: Some("/a".into()),
@@ -474,17 +680,58 @@ mod tests {
                 linger: false
             }
         );
-        assert!(setup(&["setup", "--user", "--linger"]).linger);
-        assert!(setup(&["setup", "--user"]).user);
-        assert_eq!(setup(&["setup", "--assets=/b"]).assets, Some("/b".into()));
+        assert!(setup(&["daemon", "install", "--user", "--linger"]).linger);
+        assert!(setup(&["daemon", "install", "--user"]).user);
+        assert_eq!(
+            setup(&["daemon", "install", "--assets=/b"]).assets,
+            Some("/b".into())
+        );
         for args in [
-            &["setup", "--assets"][..],
-            &["setup", "x"],
-            &["setup", "--bogus"],
+            &["setup"][..],
+            &["daemon", "install", "--assets"],
+            &["daemon", "install", "x"],
+            &["daemon", "install", "--bogus"],
         ] {
             assert!(parse_str(args).is_err());
         }
     }
+    #[test]
+    fn daemon_options_and_help_are_scoped() {
+        assert_eq!(
+            parse_str(&["daemon"]).unwrap(),
+            Command::HelpFor("daemon".into())
+        );
+        assert_eq!(
+            parse_str(&["daemon", "status", "--user", "--verbose"]).unwrap(),
+            Command::Daemon {
+                action: "status".into(),
+                user: true,
+                verbose: true,
+                follow: false
+            }
+        );
+        assert_eq!(
+            parse_str(&["daemon", "logs", "--follow"]).unwrap(),
+            Command::Daemon {
+                action: "logs".into(),
+                user: false,
+                verbose: false,
+                follow: true
+            }
+        );
+        assert_eq!(
+            parse_str(&["daemon", "install", "--help"]).unwrap(),
+            Command::HelpFor("daemon install".into())
+        );
+        for args in [
+            &["daemon", "start", "--follow"][..],
+            &["daemon", "logs", "--verbose"],
+            &["daemon", "status", "--user", "--user"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn volume_create_takes_a_name_and_an_optional_path() {
         let create = |name: &str, path: Option<&str>| Command::VolumeCreate {
@@ -504,8 +751,7 @@ mod tests {
             create("data", Some("/srv/data"))
         );
         for args in [
-            &["volume"][..],
-            &["volume", "create"],
+            &["volume", "create"][..],
             &["volume", "create", ""],
             &["volume", "make", "data"],
             &["volume", "create", "data", "--path"],

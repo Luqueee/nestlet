@@ -46,7 +46,7 @@ export default function WebServer() {
                   lists the pairs checked together.
                 </>,
                 <>
-                  Nestlet installed and <code>nestlet setup</code> completed
+                  Nestlet installed and <code>nestlet daemon install --user</code> completed
                 </>,
                 <>
                   <code>"nat": true</code> in <code>~/.config/nestlet/host.json</code>

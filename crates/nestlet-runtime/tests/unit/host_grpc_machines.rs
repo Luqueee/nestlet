@@ -3416,6 +3416,111 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
 }
 
 #[tokio::test]
+async fn metrics_are_private_and_uptime_follows_the_current_run() {
+    let f = fixture(&[], 4);
+    let machine = f.start("metrics-start", "metrics-box").await.unwrap();
+    let metrics = |name: &str| {
+        MachinesService::get_machine_metrics(
+            &f.service,
+            Request::new(wire::GetMachineMetricsRequest { name: name.into() }),
+        )
+    };
+    let slot = f
+        .service
+        .inner()
+        .unwrap()
+        .slot(&machine.machine_id, me())
+        .unwrap();
+    slot.info.lock().unwrap().started = Some(Instant::now() - Duration::from_secs(30));
+    let observed = metrics("metrics-box").await.unwrap().into_inner();
+    assert!(observed.uptime_ms.unwrap() >= 30_000);
+    assert_eq!(
+        (
+            observed.cpu_percent,
+            observed.memory_used_bytes,
+            observed.memory_total_bytes
+        ),
+        (None, None, None)
+    );
+
+    let denied = MachinesService::get_machine_metrics(
+        &f.service,
+        by(
+            me().0.wrapping_add(1),
+            wire::GetMachineMetricsRequest {
+                name: machine.machine_id.clone(),
+            },
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(denied.code(), Code::NotFound);
+
+    slot.set(MachineState::Unspecified, String::new());
+    let unknown = metrics(&machine.machine_id).await.unwrap().into_inner();
+    assert_eq!(
+        (
+            unknown.uptime_ms,
+            unknown.cpu_percent,
+            unknown.memory_used_bytes,
+            unknown.memory_total_bytes
+        ),
+        (None, None, None, None)
+    );
+    slot.set(MachineState::Running, String::new());
+
+    f.snapshot("metrics-snapshot", &machine.machine_id, "metrics-snap")
+        .await
+        .unwrap();
+    let restored = f
+        .restore("metrics-restore", "metrics-snap", "metrics-copy")
+        .await
+        .unwrap();
+    let restored = restored.machine.unwrap();
+    assert!(
+        metrics(&restored.machine_id)
+            .await
+            .unwrap()
+            .into_inner()
+            .uptime_ms
+            .unwrap()
+            < 30_000
+    );
+
+    f.stop(&machine.machine_id).await.unwrap();
+    let stopped = metrics(&machine.machine_id).await.unwrap().into_inner();
+    assert_eq!(
+        (
+            stopped.uptime_ms,
+            stopped.cpu_percent,
+            stopped.memory_used_bytes,
+            stopped.memory_total_bytes
+        ),
+        (None, None, None, None)
+    );
+
+    MachinesService::restart_machine(
+        &f.service,
+        Request::new(wire::RestartMachineRequest {
+            machine_id: machine.machine_id.clone(),
+            start_timeout_ms: 0,
+            request_id: "metrics-restart".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        metrics(&machine.machine_id)
+            .await
+            .unwrap()
+            .into_inner()
+            .uptime_ms
+            .unwrap()
+            < 30_000
+    );
+}
+
+#[tokio::test]
 async fn a_stopped_machine_restarts_from_its_retained_disks() {
     let f = fixture(&[], 4);
     let machine = f.start("r1", "web").await.unwrap();

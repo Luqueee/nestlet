@@ -27,7 +27,7 @@ export type {
  * Where the host is: `socketPath` of a host you run, else the standard socket
  * (the system host's `/run/nestlet/host.sock` when root owns it, else
  * `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something listens there, else a private host the
- * client starts from `nestlet-host` on `PATH` and stops on close. Nothing else configures a host:
+ * client starts from `nestletd` on `PATH` and stops on close. Nothing else configures a host:
  * limits and backend belong to the host's own optional `host.json`.
  */
 export interface NestletClientOptions {

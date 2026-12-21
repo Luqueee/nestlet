@@ -161,7 +161,7 @@ static PLAN: OnceLock<Arc<Config>> = OnceLock::new();
 pub(in crate::host_grpc) fn install(config: Option<Config>) {
     if let Some(config) = config {
         eprintln!(
-            "nestlet-host: WARNING: fault injection is enabled ({config:?}); this host is for tests only"
+            "nestletd: WARNING: fault injection is enabled ({config:?}); this host is for tests only"
         );
         let _ = PLAN.set(Arc::new(config));
     }

@@ -183,7 +183,7 @@ impl Drop for CopyDir {
     fn drop(&mut self) {
         if let Err(error) = self.store.remove_copy(self.owner, &self.path) {
             eprintln!(
-                "nestlet-host: cannot remove the copy {}: {error}",
+                "nestletd: cannot remove the copy {}: {error}",
                 self.path.display()
             );
         }
@@ -409,6 +409,10 @@ pub(super) trait Instance: Send {
     /// The VM exited without being asked to: a guest that powered off or crashed. Its retained
     /// disks can boot again.
     fn exited(&mut self) -> bool;
+    fn metrics_session(&self) -> Option<Arc<crate::control::GuestSession>> {
+        None
+    }
+
     /// How the guest runs foreground processes, or why it cannot: no guest control.
     fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
         Err(io::Error::new(
@@ -1118,6 +1122,10 @@ impl Instance for Guest {
         network::GuestLan::of(self.0.foreground_session()?)
     }
 
+    fn metrics_session(&self) -> Option<Arc<crate::control::GuestSession>> {
+        self.0.foreground_session().ok()
+    }
+
     fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
         Ok(Arc::new(process::GuestProcesses {
             session: self.0.foreground_session()?,
@@ -1129,6 +1137,7 @@ impl Instance for Guest {
 struct Info {
     state: MachineState,
     cleanup_failure: String,
+    started: Option<Instant>,
 }
 
 /// What a machine owns. The instance drops before the lease that pins its disk.
@@ -1284,6 +1293,7 @@ impl Slot {
             info: Mutex::new(Info {
                 state: MachineState::Unspecified,
                 cleanup_failure: String::new(),
+                started: None,
             }),
             mounts: Mutex::default(),
             forward: Mutex::default(),
@@ -1360,10 +1370,22 @@ impl Slot {
 
     fn set(&self, state: MachineState, cleanup_failure: String) {
         self.extend();
-        *self.info.lock().unwrap() = Info {
+        let mut info = self.info.lock().unwrap();
+        let started = if state == MachineState::Running {
+            if info.state == MachineState::Running {
+                info.started
+            } else {
+                Some(Instant::now())
+            }
+        } else {
+            None
+        };
+        *info = Info {
             state,
             cleanup_failure,
+            started,
         };
+        drop(info);
         self.changes.send_replace(());
     }
 
@@ -1458,7 +1480,7 @@ impl Slot {
         if let Some(kept) = self.kept.lock().unwrap().as_ref()
             && let Err(error) = kept.set_clean(clean)
         {
-            eprintln!("nestlet-host: machine {}: {error}", self.id);
+            eprintln!("nestletd: machine {}: {error}", self.id);
         }
     }
 
@@ -2233,12 +2255,12 @@ impl Inner {
             reference.repository,
             reference.target_text()
         );
-        eprintln!("nestlet-host: pulling {name}");
+        eprintln!("nestletd: pulling {name}");
         let pulled = pull_layout(&self.registries, reference, platform, &staging.0, limits)
             .await
             .map_err(|error| pull_status(error, &reference.registry));
         if let Err(status) = &pulled {
-            eprintln!("nestlet-host: pull of {name} failed: {}", status.message());
+            eprintln!("nestletd: pull of {name} failed: {}", status.message());
         }
         pulled?;
         let (inner, path, tag) = (self.clone(), staging.0.clone(), reference.tag_name());
@@ -2250,7 +2272,7 @@ impl Inner {
         })
         .await?
         .into_inner();
-        eprintln!("nestlet-host: pulled {name} as {}", info.digest);
+        eprintln!("nestletd: pulled {name} as {}", info.digest);
         Ok(info)
     }
 
@@ -2951,7 +2973,7 @@ impl Inner {
         };
         let forget = |record: &Option<KeptMachine>| {
             if let Some(Err(error)) = record.as_ref().map(KeptMachine::remove) {
-                eprintln!("nestlet-host: machine {}: {error}", slot.id);
+                eprintln!("nestletd: machine {}: {error}", slot.id);
             }
         };
         let _faults = slot.faults.scope();
@@ -2984,7 +3006,7 @@ impl Inner {
                 if let Some(record) = &record
                     && let Err(error) = record.publish()
                 {
-                    eprintln!("nestlet-host: machine {}: {error}", slot.id);
+                    eprintln!("nestletd: machine {}: {error}", slot.id);
                 }
                 *owned = Resources {
                     instance: Some(instance),
@@ -3938,7 +3960,7 @@ impl Inner {
                         self.destroy_locked(&slot, &mut owned);
                         if slot.state() != MachineState::Destroyed {
                             eprintln!(
-                                "nestlet-host: machine {} is not destroyed ({:?}), retrying",
+                                "nestletd: machine {} is not destroyed ({:?}), retrying",
                                 slot.id,
                                 slot.state()
                             );
@@ -3973,7 +3995,7 @@ impl Inner {
             if stuck || aborted {
                 let killed = kill_children();
                 if killed > 0 {
-                    eprintln!("nestlet-host: killed {killed} process(es) of busy machines");
+                    eprintln!("nestletd: killed {killed} process(es) of busy machines");
                 }
                 forced |= aborted;
             }
@@ -3998,10 +4020,7 @@ impl Inner {
                 return false;
             }
             if !gone && let Err(error) = instance.shutdown(KEEP_TIMEOUT) {
-                eprintln!(
-                    "nestlet-host: machine {} did not power off: {error}",
-                    slot.id
-                );
+                eprintln!("nestletd: machine {} did not power off: {error}", slot.id);
                 return false;
             }
             slot.release_stopped(owned);
@@ -4013,7 +4032,7 @@ impl Inner {
             return false;
         };
         if let Err(error) = instance.keep() {
-            eprintln!("nestlet-host: machine {} cannot be kept: {error}", slot.id);
+            eprintln!("nestletd: machine {} cannot be kept: {error}", slot.id);
             return false;
         }
         // The files are the next host's now: dropping the record releases its lock.
@@ -4030,7 +4049,7 @@ impl Inner {
         let found = match store.recover() {
             Ok(found) => found,
             Err(error) => {
-                eprintln!("nestlet-host: cannot read the kept machines: {error}");
+                eprintln!("nestletd: cannot read the kept machines: {error}");
                 return;
             }
         };
@@ -4039,9 +4058,9 @@ impl Inner {
             match self.adopt_one(machine) {
                 Ok(()) => {}
                 Err((reason, damaged, machine)) => {
-                    eprintln!("nestlet-host: machine {id} is not restored: {reason}");
+                    eprintln!("nestletd: machine {id} is not restored: {reason}");
                     if damaged && let Err(error) = machine.remove() {
-                        eprintln!("nestlet-host: machine {id}: {error}");
+                        eprintln!("nestletd: machine {id}: {error}");
                     }
                 }
             }
@@ -4611,6 +4630,75 @@ impl MachinesService for Service {
         .await
     }
 
+    async fn get_machine_metrics(
+        &self,
+        request: Request<wire::GetMachineMetricsRequest>,
+    ) -> Result<Response<wire::GetMachineMetricsResponse>, Status> {
+        let caller = Caller::of(&request);
+        let name = request.into_inner().name;
+        let inner = self.inner()?;
+        let slot = {
+            let registry = inner.registry.lock().unwrap();
+            registry
+                .machines
+                .get(&name)
+                .filter(|slot| slot.uid == caller.0)
+                .or_else(|| {
+                    registry
+                        .machines
+                        .values()
+                        .find(|slot| !name.is_empty() && slot.uid == caller.0 && slot.name == name)
+                })
+                .cloned()
+                .ok_or_else(|| reason::not_found("unknown machine"))?
+        };
+        let started = {
+            let info = slot.info.lock().unwrap();
+            if info.state == MachineState::Running {
+                info.started
+            } else {
+                None
+            }
+        };
+        let mut result = wire::GetMachineMetricsResponse {
+            cpu_percent: None,
+            memory_used_bytes: None,
+            memory_total_bytes: None,
+            uptime_ms: started
+                .map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        };
+        if let Some(started) = started {
+            let session = slot.resources.try_lock().ok().and_then(|mut owned| {
+                slot.reconcile(&mut owned).ok()?;
+                owned
+                    .instance
+                    .as_ref()
+                    .and_then(|instance| instance.metrics_session())
+            });
+            if let Some(session) = session {
+                let (cpu, memory) = metrics::sample(session).await;
+                let info = slot.info.lock().unwrap();
+                if info.state == MachineState::Running && info.started == Some(started) {
+                    result.cpu_percent = cpu;
+                    if let Some((used, total)) = memory {
+                        result.memory_used_bytes = Some(used);
+                        result.memory_total_bytes = Some(total);
+                    }
+                }
+            }
+            let info = slot.info.lock().unwrap();
+            result.uptime_ms = (info.state == MachineState::Running
+                && info.started == Some(started))
+            .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+            if result.uptime_ms.is_none() {
+                result.cpu_percent = None;
+                result.memory_used_bytes = None;
+                result.memory_total_bytes = None;
+            }
+        }
+        Ok(Response::new(result))
+    }
+
     async fn exec_machine_command(
         &self,
         request: Request<wire::ExecMachineCommandRequest>,
@@ -5003,6 +5091,7 @@ impl MachinesService for Service {
 mod build;
 mod commit;
 mod files;
+mod metrics;
 mod network;
 mod plan;
 mod process;

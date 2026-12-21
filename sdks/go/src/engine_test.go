@@ -52,7 +52,7 @@ func engineArchive(t *testing.T, entries ...tarEntry) []byte {
 
 var goodEntries = []tarEntry{
 	{name: "bin/", typ: tar.TypeDir, mode: 0o755},
-	{name: "bin/nestlet-host", body: "#!/bin/sh\n", mode: 0o755},
+	{name: "bin/nestletd", body: "#!/bin/sh\n", mode: 0o755},
 	{name: "NOTICE", body: "n", mode: 0o600},
 }
 
@@ -98,7 +98,7 @@ func TestEngineDownloadsOnceAndThenWorksOffline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info, err := os.Stat(filepath.Join(dir, "bin/nestlet-host")); err != nil || info.Mode().Perm() != 0o755 {
+	if info, err := os.Stat(filepath.Join(dir, "bin/nestletd")); err != nil || info.Mode().Perm() != 0o755 {
 		t.Fatalf("host binary: %v %v", info, err)
 	}
 	if info, _ := os.Stat(filepath.Join(dir, "NOTICE")); info.Mode().Perm() != 0o644 {
@@ -180,7 +180,7 @@ func TestEmptyPinRefusesDownloadButUsesCachedEngine(t *testing.T) {
 	if _, err := ensureEngine(context.Background()); err == nil || hits.Load() != 0 {
 		t.Fatalf("got %v, hits %d", err, hits.Load())
 	}
-	host := filepath.Join(cache, "nestlet/engine", engineVersion, "bin/nestlet-host")
+	host := filepath.Join(cache, "nestlet/engine", engineVersion, "bin/nestletd")
 	if err := os.MkdirAll(filepath.Dir(host), 0o755); err != nil || os.WriteFile(host, nil, 0o755) != nil {
 		t.Fatal("seeding cache")
 	}

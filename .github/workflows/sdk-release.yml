@@ -80,18 +80,18 @@ jobs:
           bun-version: 1.4.2
       - run: cd scripts && bun run setup:ci protoc go-plugins buf
       # Both SDK gates, as in verify.yml: generated code, unit tests and the conformance scenarios
-      # against a fake host (the built `nestlet-host` with placeholder assets, no VM).
+      # against a fake host (the built `nestletd` with placeholder assets, no VM).
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
-      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestlet-host
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       - run: npm --prefix sdks/typescript run verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
-          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
       - run: make -C sdks/go verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
-          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestlet-host
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
       # An incompatible API change since the last release needs a minor bump (0.x). A rehearsal of an
       # already released version has no "next" to check.
       - name: Install gorelease

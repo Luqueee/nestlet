@@ -27,10 +27,10 @@ export function faultHostBinary() {
 export function hostBinary() {
   const bin =
     process.env.NESTLET_HOST_BIN ||
-    resolve(import.meta.dirname, '../../../../target/debug/nestlet-host');
+    resolve(import.meta.dirname, '../../../../target/debug/nestletd');
   if (!existsSync(bin))
     throw new Error(
-      `nestlet-host not found at ${bin}: build it (cargo build -p nestlet-runtime --bin nestlet-host) or set NESTLET_HOST_BIN`,
+      `nestletd not found at ${bin}: build it (cargo build -p nestlet-runtime --bin nestletd) or set NESTLET_HOST_BIN`,
     );
   return bin;
 }
@@ -170,7 +170,7 @@ async function terminateHost(child: ChildProcess) {
   if (child.pid) killGroup(child.pid); // whatever the host left behind
   if (exitCode !== 0)
     throw new Error(
-      `nestlet-host did not exit with status 0 after SIGTERM (status ${exitCode ?? 'none'}, signal ${signalCode ?? 'none'})`,
+      `nestletd did not exit with status 0 after SIGTERM (status ${exitCode ?? 'none'}, signal ${signalCode ?? 'none'})`,
     );
 }
 
@@ -183,10 +183,10 @@ async function listening(child: ChildProcess, socket: string) {
       )
     )
       return;
-    if (child.exitCode !== null) throw new Error('nestlet-host exited during startup');
+    if (child.exitCode !== null) throw new Error('nestletd exited during startup');
     await sleep(50);
   }
-  throw new Error('nestlet-host did not create its socket');
+  throw new Error('nestletd did not create its socket');
 }
 
 async function launchHost(hostBin: string, dir: string, socket: string, dataHome: string) {

@@ -1,6 +1,6 @@
 use std::{env, io, path::PathBuf};
 
-#[path = "nestlet-host/managed.rs"]
+#[path = "nestletd/managed.rs"]
 mod managed;
 #[path = "../volume_path.rs"]
 mod volume_path;
@@ -8,7 +8,7 @@ mod volume_path;
 fn main() {
     // `Display`, not the `Debug` form a returned error would print: this is what the journal shows.
     if let Err(error) = run() {
-        eprintln!("nestlet-host: {error}");
+        eprintln!("nestletd: {error}");
         std::process::exit(1);
     }
 }
@@ -55,7 +55,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if !args.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: nestlet-host --system (a system host takes no other argument)",
+                "usage: nestletd --system (a system host takes no other argument)",
             )
             .into());
         }
@@ -64,7 +64,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = args.into_iter();
     let first = args.next();
     if first.as_deref() == Some("--version".as_ref()) {
-        println!("nestlet-host {}", nestlet_runtime::install::VERSION);
+        println!("nestletd {}", nestlet_runtime::install::VERSION);
         return Ok(());
     }
     if first.as_deref() == Some("--managed".as_ref()) {
@@ -75,7 +75,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: nestlet-host [--engine DIR] [CONFIG.json] | nestlet-host [--engine DIR] --managed --socket <path> | nestlet-host [--engine DIR] --system | nestlet-host --version",
+                "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd [--engine DIR] --managed --socket <path> | nestletd [--engine DIR] --system | nestletd --version",
             )
             .into());
         }

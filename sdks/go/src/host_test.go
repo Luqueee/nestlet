@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-// fakeHost puts a `nestlet-host` shell script first on PATH; it follows the managed protocol by
+// fakeHost puts a `nestletd` shell script first on PATH; it follows the managed protocol by
 // answering on fd 4.
 func fakeHost(t *testing.T, body string) {
 	t.Helper()
 	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "nestlet-host"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "nestletd"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
@@ -62,10 +62,10 @@ func TestMissingHostOrAssetsIsASetupErrorNamingSetup(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	var setup *SetupError
-	if _, err := Connect(context.Background()); !errors.As(err, &setup) || !strings.Contains(err.Error(), "nestlet setup") {
-		t.Fatalf("a missing nestlet-host gave %v", err)
+	if _, err := Connect(context.Background()); !errors.As(err, &setup) || !strings.Contains(err.Error(), "nestlet daemon install") {
+		t.Fatalf("a missing nestletd gave %v", err)
 	}
-	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"server_exited\",\"message\":\"guest assets are not installed; run `nestlet setup`\",\"cleanup\":\"confirmed\"}' >&4\n")
+	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"server_exited\",\"message\":\"guest assets are not installed; run `nestlet daemon install`\",\"cleanup\":\"confirmed\"}' >&4\n")
 	if _, err := Connect(context.Background()); !errors.As(err, &setup) {
 		t.Fatalf("a host without assets gave %v", err)
 	}

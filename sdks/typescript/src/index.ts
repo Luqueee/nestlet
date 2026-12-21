@@ -87,7 +87,7 @@ export type { ImageReference, StartOptions } from './entry';
 export function createNestletClient(options: NestletClientOptions = {}): NestletClient {
   if ('host' in options && options.host !== undefined)
     throw new TypeError(
-      'The `host` option was removed in 0.4.0: the host finds its own assets and configuration (run `nestlet setup`); pass `socketPath` only to use a host you run',
+      'The `host` option was removed in 0.4.0: the host finds its own assets and configuration (run `nestlet daemon install`); pass `socketPath` only to use a host you run',
     );
   return managedClient(hostConnector(options));
 }

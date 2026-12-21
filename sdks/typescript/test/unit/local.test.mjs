@@ -12,7 +12,7 @@ async function environment(body) {
   const dir = await mkdtemp(join(tmpdir(), 'nestlet-local-test-'));
   const log = join(dir, 'events');
   const helper = fileURLToPath(new URL('../support/managed-host.mjs', import.meta.url));
-  const executable = join(dir, 'nestlet-host');
+  const executable = join(dir, 'nestletd');
   await writeFile(
     executable,
     `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(helper)} "$@"\n`,
@@ -91,7 +91,7 @@ await test('uncertain host shutdown retains its private directory', async () => 
     await assert.rejects(Machine.start('base'), /close failed|cleanup failed/);
     assert.equal(await readFile(log, 'utf8'), 'start\nstop\n');
     assert.ok(
-      (await readdir(dir)).some((name) => name.startsWith('nestlet-') && name !== 'nestlet-host'),
+      (await readdir(dir)).some((name) => name.startsWith('nestlet-') && name !== 'nestletd'),
     );
   });
 });

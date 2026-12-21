@@ -34,6 +34,12 @@ tempfile = "=3.27.0"
 tar = { version = "=0.4.46", default-features = false }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+flate2 = "=1.1.11"
+sigstore-verify = { version = "=0.18.0", default-features = false, features = ["aws-lc-rs"] }
+sigstore-types = "=0.18.0"
+sigstore-trust-root = { version = "=0.18.0", default-features = false, features = ["aws-lc-rs"] }
+
 [dev-dependencies]
 prost-reflect = "=0.14.7"
 
