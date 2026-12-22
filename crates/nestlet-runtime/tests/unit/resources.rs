@@ -125,6 +125,29 @@ fn instances_own_distinct_overlays_and_listeners() {
     second.cleanup().unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() {
+    let fixture = Fixture::new("printf overlay > \"$8\"");
+    // Where a machine that outlives its host keeps its files, below a home directory.
+    let root = fixture
+        .0
+        .join("home/someone/.local/state/nestlet/store/machines")
+        .join("04c441ad-66bd-461f-a20a-6635cfc3c0ca");
+    fs::create_dir_all(&root).unwrap();
+    let mut resources = Resources::prepare_with_workspace(
+        &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
+        &fixture.0.join("base.qcow2"),
+        None,
+        Some(&root),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(resources.listener().is_none());
+    assert!(resources.control_pair().unwrap().is_some());
+    resources.cleanup().unwrap();
+}
+
 #[test]
 fn failed_workspace_overlay_removes_both_partial_images() {
     let fixture = Fixture::new(
