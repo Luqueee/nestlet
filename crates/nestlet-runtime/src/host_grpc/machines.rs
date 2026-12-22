@@ -338,6 +338,8 @@ pub(super) trait Runtime: Send + Sync + 'static {
     fn memory_checkpoint(&self) -> bool;
     /// What a restore must find unchanged on this host, as sorted property and value pairs.
     fn compatibility(&self) -> io::Result<Vec<(String, String)>>;
+    /// SIGKILL the processes of every machine (QEMU, helpers), and no other child of this one.
+    fn kill_processes(&self) -> io::Result<()>;
     /// Boot a machine that continues from `view` and the memory in `image`, with the
     /// `resources` of the snapshot and no network. Never a cold boot. The `directories` are the
     /// ones of the saved machine, in the same order; the guest mounts them again.
@@ -687,6 +689,10 @@ impl QemuRuntime {
 }
 
 impl Runtime for QemuRuntime {
+    fn kill_processes(&self) -> io::Result<()> {
+        kill_processes(&*self.backend)
+    }
+
     fn use_scratch(&mut self, dir: &Path) {
         self.session = dir.to_owned();
     }
@@ -1854,7 +1860,23 @@ const STREAM_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// processes under it.
 const BUSY_GRACE: Duration = Duration::from_secs(2);
 
-/// SIGKILL every process this one spawned (the machines' QEMU, helpers), and return how many.
+/// SIGKILL what `backend` spawned. An embedded runtime shares its process with an application,
+/// whose own children it must leave alone.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn kill_processes(backend: &dyn Backend) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(owner) = backend.process_owner() {
+        return owner.kill();
+    }
+    let killed = kill_children();
+    if killed > 0 {
+        eprintln!("nestletd: killed {killed} process(es) of busy machines");
+    }
+    Ok(())
+}
+
+/// SIGKILL every child of this process, and return how many: only for a daemon, whose children
+/// are all its machines'.
 fn kill_children() -> usize {
     let me = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else {
@@ -3730,11 +3752,13 @@ impl Inner {
         // The capture moves the machine onto a new layer even when the save fails after it,
         // and a seal would publish that layer without its backing view.
         source.frozen.store(true, Ordering::SeqCst);
+        // Nothing may fail once the guest's memory is on disk: only `Saved` removes it.
+        let id = new_id().map_err(status_of)?;
         let checkpoint = instance
             .checkpoint(&directory, timeout)
             .map_err(status_of)?;
         Ok(Saved {
-            id: new_id().map_err(status_of)?,
+            id,
             name: request.name.clone(),
             source_machine_id: source.id.clone(),
             disk_id: if source.derived {
@@ -3767,11 +3791,17 @@ impl Inner {
         reference: wire::DeleteSnapshotRequest,
     ) -> Result<wire::Snapshot, Status> {
         let saved = self.snapshot_ready(caller, &reference.name, &reference.id)?;
-        self.registry
-            .lock()
-            .unwrap()
+        let key = scoped(caller, &reference.name);
+        let mut registry = self.registry.lock().unwrap();
+        // The name may have been removed and taken again since the lookup.
+        let current = registry
             .snapshots
-            .remove(&scoped(caller, &reference.name));
+            .get(&key)
+            .and_then(|slot| (*slot.saved.try_lock().ok()?).clone());
+        if !current.is_some_and(|current| Arc::ptr_eq(&current, &saved)) {
+            return Err(reason::not_found("unknown snapshot"));
+        }
+        registry.snapshots.remove(&key);
         Ok(saved.wire())
     }
 
@@ -4129,7 +4159,6 @@ impl Inner {
                 owned.address = address;
                 slot.set(MachineState::Running, String::new());
                 slot.procs.reopen();
-                Slot::watch(&slot);
                 let done = slot.machine();
                 self.record(
                     caller,
@@ -4248,10 +4277,9 @@ impl Inner {
                 busy_since = None;
             }
             if stuck || aborted {
-                let killed = kill_children();
-                if killed > 0 {
-                    eprintln!("nestletd: killed {killed} process(es) of busy machines");
-                }
+                self.runtime
+                    .kill_processes()
+                    .map_err(|e| format!("end the processes of busy machines: {e}"))?;
                 forced |= aborted;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -4411,6 +4439,7 @@ impl Inner {
         *slot.forward.lock().unwrap() = endpoint;
         *slot.kept.lock().unwrap() = Some(machine);
         slot.set(MachineState::Stopped, String::new());
+        Slot::watch(&slot);
         self.registry
             .lock()
             .unwrap()
