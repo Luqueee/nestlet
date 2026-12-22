@@ -26,8 +26,8 @@ export default function Introduction() {
             for one task.
           </h1>
           <p className="mb-6 max-w-[415px] text-ice">
-            Run a command in a disposable Linux microVM with its own kernel. When the command ends,
-            the machine and everything it wrote are deleted.
+            Run a command in a disposable Linux microVM with its own kernel. With <code>--rm</code>,
+            the machine and everything it wrote are deleted when the command ends.
           </p>
           <Link
             to="/docs/first-machine"
@@ -59,8 +59,8 @@ export default function Introduction() {
           <h2 className="mb-[18px] text-[22px] font-[540] tracking-[-0.035em]">Inside a machine</h2>
           <CodeBlock lang="TypeScript" label="example.mts" code={example} />
           <p className="text-sm text-smoke">
-            Needs <code>npm install nestlet</code> and a completed <code>nestlet daemon install --user</code>. The
-            first run pulls Alpine from Docker Hub.
+            Needs <code>npm install nestlet</code> and access to <code>/dev/kvm</code>. The first
+            run pulls Alpine from Docker Hub.
           </p>
         </div>
       </section>

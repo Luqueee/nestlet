@@ -9,10 +9,10 @@ export default function Installation() {
     <>
       <PageHeader title="Installation">
         Install the <code>nestlet</code> CLI and its host on Linux x86-64, then run{" "}
-        <code>nestlet daemon install</code> for a system host or <code>nestlet daemon install --user</code>{" "}
-        for a user host. System installation verifies the release and requests sudo; it does not
-        require GitHub CLI. Only run it if you trust the installed CLI, which controls the commands
-        sent to sudo.
+        <code>nestlet daemon install</code> for a system host or{" "}
+        <code>nestlet daemon install --user</code> for a user host. System installation verifies the
+        release and requests sudo; it does not require GitHub CLI. Only run it if you trust the
+        installed CLI, which controls the commands sent to sudo.
       </PageHeader>
       <Lesson
         aside={
@@ -26,15 +26,16 @@ export default function Installation() {
                 "QEMU, qemu-img and OVMF firmware",
                 "mkfs.ext4, from e2fsprogs",
                 "A systemd user session",
+                "passt, for machines with network access",
               ]}
             />
             <Note title="No systemd?">
-              Run <code>nestlet daemon install --user --no-units</code>, then keep <code>nestletd</code> running
-              in a terminal while you use the CLI.
+              Run <code>nestlet daemon install --user --no-units</code>, then keep{" "}
+              <code>nestletd</code> running in a terminal while you use the CLI.
             </Note>
             <Note title="After logout">
-              The user service stops when you log out. <code>nestlet daemon install --user --linger</code> keeps it
-              running.
+              The user service stops when you log out.{" "}
+              <code>nestlet daemon install --user --linger</code> keeps it running.
             </Note>
             <Note title="Build from source">
               Run <code>cargo build --locked -p nestlet-runtime --bins</code> in the repository and
@@ -46,8 +47,8 @@ export default function Installation() {
         <h2>Install the binaries</h2>
         <p>
           The installer downloads <code>nestlet</code> and <code>nestletd</code> from the latest
-          release into <code>~/.local/bin</code>. It checks the archive against the release's SHA-256
-          and installs nothing if it doesn't match or completion generation fails.
+          release into <code>~/.local/bin</code>. It checks the archive against the release's
+          SHA-256 and installs nothing if it doesn't match or completion generation fails.
         </p>
         <CodeBlock
           lang="Shell"
@@ -102,19 +103,16 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
 
         <h2>Set up the host</h2>
         <p>
-          Run <code>nestlet daemon install --user</code> as your normal user; it doesn't use sudo. It checks KVM, QEMU, the OVMF firmware
-          and mkfs.ext4, downloads the guest kernel and disks (about 16 MB) into{" "}
-          <code>~/.local/share/nestlet/guest/</code>, and installs a systemd user service for the
-          host. From then on, systemd starts the host the first time you run a command.
+          Run <code>nestlet daemon install --user</code> as your normal user; it doesn't use sudo.
+          It checks KVM, QEMU, the OVMF firmware, mkfs.ext4 and passt, downloads the guest kernel
+          and disks (about 16 MB) into <code>~/.local/share/nestlet/guest/</code>, and installs a
+          systemd user service for the host. From then on, systemd starts the host the first time
+          you run a command.
         </p>
-        <CodeBlock
-          lang="Shell"
-          label="Terminal"
-          code="$ nestlet daemon install --user"
-        />
+        <CodeBlock lang="Shell" label="Terminal" code="$ nestlet daemon install --user" />
         <p>
-          When a check fails, the command prints a <code>missing</code> line with the package for your distribution and
-          exits with status 1. Without OVMF, for example:{" "}
+          When a check fails, the command prints a <code>missing</code> line with the package for
+          your distribution and exits with status 1. Without OVMF, for example:{" "}
           <code>
             missing OVMF firmware not found: install the `edk2-ovmf` (Arch, Fedora) or `ovmf`
             (Debian, Ubuntu) package; …
@@ -122,8 +120,8 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
           .
         </p>
         <p>
-          Install the package and run the command again. It skips what is already in place, so you can
-          run it as often as you need.
+          Install the package and run the command again. It skips what is already in place, so you
+          can run it as often as you need.
         </p>
         <p>
           If the <code>/dev/kvm</code> check fails, add yourself to the <code>kvm</code> group with{" "}
@@ -137,20 +135,14 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
         </p>
         <CodeBlock lang="Shell" label="Terminal" code={"$ nestlet run alpine uname -s\nLinux"} />
 
-        <h2>Turn on networking</h2>
+        <h2>Give a machine network access</h2>
         <p>
-          Machines start without network access. To use <code>nestlet run --network</code> or to
-          forward a port from the SDK, turn on user-mode NAT in the host configuration file. Create
-          the file and its directory if they don't exist.
+          Machines start offline. <code>--network</code> connects one to the internet through{" "}
+          <a href="https://passt.top/">passt</a>, which the host starts for that machine and stops
+          with it. Install the <code>passt</code> package from your distribution; the installation
+          prints an <code>ok</code> line for it, or a <code>warning</code> if it is missing.
         </p>
-        <CodeBlock lang="JSON" label="~/.config/nestlet/host.json" code={'{\n  "nat": true\n}'} />
-        <p>The host reads this file when it starts. Restart it:</p>
-        <CodeBlock
-          lang="Shell"
-          label="Terminal"
-          code="$ systemctl --user restart nestletd.service"
-        />
-        <p>Check that a machine can resolve names now:</p>
+        <p>Check that a machine can resolve names:</p>
         <CodeBlock
           lang="Shell"
           label="Terminal"
@@ -164,12 +156,16 @@ Address: 104.20.23.154
 …`}
         />
         <p>
-          <code>10.0.2.3</code> is the DNS server that NAT provides inside the machine. Without{" "}
-          <code>--network</code>, the same command fails with <code>Connection refused</code>.
+          <code>10.0.2.3</code> is the DNS server that passt provides inside the machine. Without{" "}
+          <code>--network</code>, the same command fails with <code>Connection refused</code>. If
+          the host has no passt, it refuses to start the machine.
         </p>
         <p>
-          A machine with network access can connect to services on your computer and on your local
-          network, and so can any code you run in it. Only turn it on for workloads you trust.
+          A machine with network access can't reach services that listen only on your computer's{" "}
+          <code>127.0.0.1</code>. It can reach your local network, including your computer's own
+          address on it, and so can any code you run in it. Only give it to workloads you trust. To
+          forbid networking on a host, set <code>"nat": false</code> in{" "}
+          <code>~/.config/nestlet/host.json</code>.
         </p>
       </Lesson>
     </>

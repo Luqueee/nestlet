@@ -43,7 +43,7 @@ export default function FirstMachine() {
             <Note title="Other images">
               Pass an image and a command:{" "}
               <code>nestlet run python:3.13-alpine python3 --version</code> prints{" "}
-              <code>Python 3.13.18</code>. In Nestlet 0.2.4, <code>debian</code> and{" "}
+              <code>Python 3.13.18</code>. In Nestlet 0.6.3, <code>debian</code> and{" "}
               <code>ubuntu</code> fail with <code>machine failed to start</code>; Alpine-based
               images work.
             </Note>
@@ -55,11 +55,12 @@ export default function FirstMachine() {
           <code>-it</code> connects your terminal to the machine. The first run pulls the Alpine
           image from Docker Hub; later runs start from the local copy.
         </p>
-        <CodeBlock lang="Shell" label="Terminal" code="$ nestlet run -it alpine /bin/sh" />
+        <CodeBlock lang="Shell" label="Terminal" code="$ nestlet run --rm -it alpine /bin/sh" />
         <p>
-          <code>nestlet run</code> with no arguments starts the same interactive Alpine shell. The
-          machine has no network access unless you add <code>--network</code>, which needs NAT
-          turned on as described in Installation.
+          <code>--rm</code> deletes the machine when the command ends; without it, the machine keeps
+          running until you delete it with <code>nestlet rm -f</code>. The machine has no network
+          access unless you add <code>--network</code>, which needs the <code>passt</code> package
+          on your computer.
         </p>
 
         <h2>Check the guest kernel</h2>
@@ -74,7 +75,13 @@ export default function FirstMachine() {
           Back on your computer, list the machines on the host. Your Alpine machine is gone, so only
           the header line is left.
         </p>
-        <CodeBlock lang="Shell" label="Terminal" code={"$ nestlet ps\nMACHINE ID\tIMAGE\tSTATE"} />
+        <CodeBlock
+          lang="Shell"
+          label="Terminal"
+          code={
+            "$ nestlet ps\nNAME                 STATUS         IMAGE                    UPTIME       RESOURCES"
+          }
+        />
       </Lesson>
     </>
   );
