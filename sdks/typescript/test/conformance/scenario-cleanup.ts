@@ -12,7 +12,8 @@ export async function cleanScenario(
   else process.env.NESTLET_SOCKET = previousSocket;
   const errors: unknown[] = [];
   for (const result of await Promise.allSettled(opened.map((one) => one.close())))
-    if (result.status === 'rejected') errors.push(result.reason);
+    // Nobody can confirm the cleanup of a machine that ended with an earlier host.
+    if (result.status === 'rejected' && !host.restarted) errors.push(result.reason);
   if (scratch) {
     try {
       rmSync(scratch, { recursive: true, force: true });

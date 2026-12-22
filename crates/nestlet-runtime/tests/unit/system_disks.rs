@@ -532,7 +532,12 @@ fn scratch_lives_on_the_store_and_is_reclaimed_only_when_nothing_of_the_host_rem
     let held = hold(&live);
     assert!(!reclaim_scratch(&root, &live).unwrap());
     drop(held);
-    assert!(reclaim_scratch(&root, &live).unwrap());
+    // A child that a parallel test is spawning inherits the lock until its exec.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !reclaim_scratch(&root, &live).unwrap() {
+        assert!(std::time::Instant::now() < deadline, "the lock stayed held");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     assert!(!path.exists());
     assert!(
         reclaim_scratch(&root, &live).unwrap(),
