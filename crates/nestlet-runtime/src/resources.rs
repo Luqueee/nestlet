@@ -746,10 +746,12 @@ impl Resources {
             .map(|(storage, _)| storage.clone())
     }
 
+    /// Whether QEMU inherits a connected control channel, for want of a usable socket path.
     pub(crate) fn private_control(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
             self.directory.storage.is_some()
+                || !nestlet_vmm::fits_socket_address(&self.socket_path())
         }
         #[cfg(not(target_os = "linux"))]
         {

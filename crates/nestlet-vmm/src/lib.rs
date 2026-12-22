@@ -126,6 +126,12 @@ pub struct UserNetwork {
     pub host_forwards: bool,
 }
 
+/// Whether `path` fits `sockaddr_un`, NUL included. The files of a machine that outlives its host
+/// lie deep in the store, so a store in a home directory already goes past it.
+pub fn fits_socket_address(path: &std::path::Path) -> bool {
+    path.as_os_str().len() < 108
+}
+
 /// The NIC MAC used by an isolated user-mode network.
 pub const USER_NETWORK_MAC: &str = "52:54:00:12:34:56";
 
