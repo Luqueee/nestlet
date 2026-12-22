@@ -271,7 +271,7 @@ cargo test --locked -p nestlet-runtime --test host_grpc \
 
 This runs the default shell in a local PTY, lists it from a second terminal and checks resize, Ctrl-C, exit, cancellation and restoration of terminal settings. It also checks OCI-default and explicit commands, empty inventory and an unreachable host. The same smoke exercises DNS and HTTP against controlled host endpoints with `--network`, confirms that no port is forwarded and checks that a subsequent run remains offline.
 
-For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. The writable guest disk must fit both the image and the downloaded package indexes. The small test fixture disk is not sized for Debian package management.
+For a Debian smoke against the configured repositories, use `nestlet run --network debian /usr/bin/apt-get -o APT::Update::Error-Mode=any update`. An image and everything its machine writes share a 16 GiB sparse disk, which takes host space only as it fills. The small test fixture disk is not sized for Debian package management.
 
 ### The CLI on machines
 
@@ -449,10 +449,13 @@ configurable with `tar_metadata_bytes`; parsing can retain up to twice this
 limit in record buffers and values. The memory kept for entry paths and link
 targets across all layers is bounded by `path_bytes` (default 256 MiB,
 counting a fixed 128 bytes per entry); exceeding it fails with a limit error
-and publishes nothing. Other PAX attributes, including size,
+and publishes nothing. File times are not kept, so PAX `mtime`, `atime` and `ctime`
+are ignored. Other PAX attributes, including size,
 ownership and xattrs, global PAX, mixed GNU/PAX metadata, sparse records,
-absolute member names or hardlink sources, special files, other tar extensions,
-setuid directories and sticky bits on non-directories are rejected.
+absolute member names or hardlink sources, special files outside `dev`, other tar extensions,
+setuid directories and sticky bits on non-directories are rejected. Device nodes and
+FIFOs under `dev` are skipped: the guest mounts its own `/dev`. A descriptor's embedded
+`data` is ignored, because the blob itself is read and verified.
 Hard links must reference an existing regular file with matching
 ownership and normalized mode. Consequently, it does not yet accept every valid OCI image.
 

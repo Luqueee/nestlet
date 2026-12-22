@@ -89,7 +89,8 @@ fn prepare() -> Result<(), String> {
         output,
         "ext4",
         MountFlags::NODEV | MountFlags::NOSUID,
-        None,
+        // Else the kernel writes the unused inode tables, and the disk's overlay grows by them.
+        Some(c"noinit_itable"),
     ) {
         Ok(()) => {
             let result = materialize_oci_layout(

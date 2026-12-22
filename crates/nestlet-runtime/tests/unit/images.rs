@@ -294,7 +294,7 @@ fn unsafe_layer_entries_and_foreign_archives_are_rejected() {
         Entry::File("/etc/evil", b"x"),
         Entry::Symlink("a/link", "../../../etc"),
         Entry::Hardlink("h", "/etc/passwd"),
-        Entry::Device("dev/null"),
+        Entry::Device("etc/null"),
         Entry::File("a/../../evil", b"x"),
     ];
     for entry in escapes {

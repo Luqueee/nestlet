@@ -174,6 +174,18 @@ fn selects_the_manifest_of_the_requested_guest_architecture() {
 }
 
 #[test]
+fn embedded_descriptor_data_is_ignored_and_urls_are_refused() {
+    // Debian's manifest embeds its config. The copy is never read, so a wrong one changes nothing.
+    let mut f = Fixture::new();
+    f.manifest["layers"][0]["data"] = json!("bm90IHRoZSBsYXllcg==");
+    f.publish();
+    f.verify().unwrap();
+    f.manifest["layers"][0]["urls"] = json!(["https://example.com/layer"]);
+    f.publish();
+    assert!(matches!(f.verify(), Err(OciError::Unsupported { .. })));
+}
+
+#[test]
 fn verifies_layout_and_rejects_bad_inputs() {
     let mut f = Fixture::new();
     let result = f.verify().unwrap();
@@ -679,6 +691,51 @@ fn pax_paths_links_whiteouts_and_limits() {
         assert!(matches!(
             materialize(&f, &output, limited),
             Err(OciError::Limit { .. })
+        ));
+        assert_no_staging(&f, &output);
+    }
+}
+
+#[test]
+fn times_and_device_nodes_of_distribution_images_are_skipped() {
+    // Ubuntu's layers carry a PAX mtime on every entry; Amazon Linux's and MySQL's have /dev nodes.
+    let mut long = pax_record("mtime", "1765756800.123456789");
+    long.extend(pax_record("path", "etc/named"));
+    long.extend(pax_record("atime", "1"));
+    let f = materialization_fixture(
+        vec![gnu_layer(&[
+            (tar::EntryType::Char, "dev/null", b""),
+            (tar::EntryType::Fifo, "dev/initctl", b""),
+            (tar::EntryType::XHeader, "pax", &pax_record("mtime", "1.5")),
+            (tar::EntryType::Regular, "file", b"data"),
+            (tar::EntryType::XHeader, "pax", &long),
+            (tar::EntryType::Regular, "placeholder", b"named"),
+        ])],
+        false,
+    );
+    let scan = |f: &Fixture| {
+        nestlet_images::scan_oci_layers(
+            &f.path,
+            nestlet_images::GuestArch::Amd64,
+            OciLimits::default(),
+            MaterializeLimits::default(),
+        )
+    };
+    scan(&f).unwrap();
+    let output = f.path.join("output");
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    assert_eq!(fs::read(output.join("file")).unwrap(), b"data");
+    assert_eq!(fs::read(output.join("etc/named")).unwrap(), b"named");
+    assert!(!output.join("dev/null").exists());
+    assert!(!output.join("dev/initctl").exists());
+    for name in ["null", "etc/null", "device/null"] {
+        let f =
+            materialization_fixture(vec![gnu_layer(&[(tar::EntryType::Char, name, b"")])], false);
+        let output = f.path.join("output");
+        assert!(scan(&f).is_err());
+        assert!(matches!(
+            materialize(&f, &output, MaterializeLimits::default()),
+            Err(OciError::Unsupported { .. })
         ));
         assert_no_staging(&f, &output);
     }

@@ -181,7 +181,6 @@ struct Descriptor {
     platform: Option<Platform>,
     #[serde(default)]
     urls: Vec<String>,
-    data: Option<String>,
 }
 #[derive(Deserialize)]
 struct Platform {
@@ -301,10 +300,11 @@ fn descriptor(d: &Descriptor, context: &str, allowed: &[&str]) -> Result<(), Oci
     if digest_hex(&d.digest).is_none() {
         return Err(malformed(context, "expected lowercase sha256 digest"));
     }
-    if !d.urls.is_empty() || d.data.is_some() {
+    // `data`, an embedded copy of the content, is not even read: the blob itself is, and verified.
+    if !d.urls.is_empty() {
         return Err(OciError::Unsupported {
             context: context.into(),
-            detail: "external URLs or embedded data".into(),
+            detail: "external URLs".into(),
         });
     }
     Ok(())
