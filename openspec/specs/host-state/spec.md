@@ -36,26 +36,30 @@ The host SHALL NOT start when the database cannot be read, and SHALL NOT replace
 - **THEN** the host exits with an error naming the file and the file is unchanged
 
 ### Requirement: Volume registry in the database
-The registry of volumes SHALL be rows in the database: name, ID, size, state, owner and creation time. A volume SHALL exist if and only if its row is `ready`. Name uniqueness and the host's total quota SHALL be enforced in the transaction that inserts the row.
+The database SHALL store each directory volume's name, identity, host path, owner, state and creation time. A volume SHALL exist if and only if its row is ready. Name uniqueness per owner SHALL be enforced transactionally; directory contents SHALL NOT count as allocated image-volume quota.
 
 #### Scenario: Same name from two hosts
-- **WHEN** two hosts create the same volume name at once
-- **THEN** one creation succeeds and the other fails as already existing
+- **WHEN** two hosts sharing a store concurrently register the same name for the same owner
+- **THEN** one succeeds and the other reports already-exists
+
+#### Scenario: Same name, two owners
+- **WHEN** two users of a system host each create a volume named `data`
+- **THEN** both volumes exist and each name opens its owner's volume only
 
 #### Scenario: Quota at the limit
-- **WHEN** two hosts create volumes whose sizes together exceed the quota
-- **THEN** the sum of the volumes that exist never exceeds the quota
+- **WHEN** a caller registers a directory whose contents exceed the former image-volume quota
+- **THEN** the former image-volume quota does not reject the registration
 
 ### Requirement: Crash-safe creation and removal
-Creation and removal of a volume SHALL be two-phase, with the intermediate state in the database. A creation or removal whose process died SHALL be finished by the next host that opens the store: an unfinished creation is deleted, an unfinished removal is completed. A live creator SHALL NOT be disturbed.
+Creation and removal of directory registrations SHALL be crash-safe and MUST NOT delete or alter registered directories after successful creation. Recovery SHALL remove incomplete registrations and finish incomplete removals without affecting another live operation. Recovery MAY remove an empty managed directory created by an unfinished operation; it SHALL preserve caller-supplied directories.
 
 #### Scenario: Host killed while creating
-- **WHEN** a host is killed after inserting the row and before the volume is ready
-- **THEN** the next host removes the partial file and the row, and the name can be created again
+- **WHEN** a host dies before a directory registration is ready
+- **THEN** recovery removes the incomplete registration, preserves any caller-supplied directory and permits the name to be reused
 
 #### Scenario: Host killed while removing
-- **WHEN** a host is killed after marking a volume as removing
-- **THEN** the next host finishes the removal
+- **WHEN** a host dies during removal of a registration
+- **THEN** recovery finishes unregistering it and preserves the directory and contents
 
 ### Requirement: Volume files without a row are kept
 The host SHALL NOT delete a volume image that has no row, since it may hold user data. It SHALL log the file. Temporary creation files of dead creators MAY be deleted.
@@ -65,11 +69,15 @@ The host SHALL NOT delete a volume image that has no row, since it may hold user
 - **THEN** the host leaves it in place and logs it
 
 ### Requirement: Machine registry
-The database SHALL register every machine the host can keep: ID, name, image reference and digest, state, whether its last stop was clean, owner and creation time, and the complete request that created it. A name SHALL be unique among registered machines of the store. The disks of a registered machine SHALL live under `<store>/machines/`, and a registered machine SHALL exist if and only if its row is `kept`.
+The database SHALL register every machine the host can keep: ID, name, image reference and digest, state, whether its last stop was clean, owner and creation time, and the complete request that created it. A name SHALL be unique among the registered machines of one owner; two owners MAY use the same name. The disks of a registered machine SHALL live under `<store>/machines/`, and a registered machine SHALL exist if and only if its row is `kept`.
 
 #### Scenario: Name taken by another host
 - **WHEN** a host creates a detached machine whose name a kept machine of another host on the same store already has
 - **THEN** the creation fails as already existing and nothing is created
+
+#### Scenario: Same name, two owners
+- **WHEN** two users of a system host each create a detached machine named `dev`
+- **THEN** both exist and each user's name resolves to that user's machine only
 
 #### Scenario: Definition survives
 - **WHEN** a kept machine is adopted by a later host

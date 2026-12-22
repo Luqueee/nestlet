@@ -7,6 +7,10 @@ The database SHALL store each directory volume's name, identity, host path, owne
 - **WHEN** two hosts sharing a store concurrently register the same name for the same owner
 - **THEN** one succeeds and the other reports already-exists
 
+#### Scenario: Same name, two owners
+- **WHEN** two users of a system host each create a volume named `data`
+- **THEN** both volumes exist and each name opens its owner's volume only
+
 #### Scenario: Quota at the limit
 - **WHEN** a caller registers a directory whose contents exceed the former image-volume quota
 - **THEN** the former image-volume quota does not reject the registration

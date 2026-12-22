@@ -75,18 +75,22 @@ The CLI SHALL propagate a usable terminal type when allocating a guest PTY. It S
 - **THEN** the CLI does not add or override `TERM`
 
 ### Requirement: Host discovery without configuration
-The CLI SHALL connect to `--host` or `NESTLET_HOST` when given and otherwise to the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock`. It SHALL NOT read `host.json` or `NESTLET_CONFIG`, SHALL NOT spawn a host, and SHALL keep checking that the socket and its directory are private and owned by the user. When nothing answers, it SHALL fail naming `nestlet setup` and starting `nestlet-host` in the foreground.
+The CLI SHALL connect to `--host` or `NESTLET_HOST` when given and otherwise to the standard socket (see `system-host`). It SHALL NOT read `host.json` or `NESTLET_CONFIG`, SHALL NOT spawn a host, and SHALL keep checking who owns the socket and its directory. When nothing answers, it SHALL fail naming `nestlet daemon install` and starting `nestletd` in the foreground.
 
 #### Scenario: Standard socket
 - **WHEN** a user runs any command with no flags, environment or files
 - **THEN** it connects to the standard socket
 
+#### Scenario: System and user host both present
+- **WHEN** a system host and a user host of the same user both answer
+- **THEN** the command uses the system host
+
 #### Scenario: Nothing answers
 - **WHEN** the socket does not exist or no systemd unit answers it
-- **THEN** the CLI exits nonzero with a message naming `nestlet setup` and the foreground host command
+- **THEN** the CLI exits nonzero with a message naming `nestlet daemon install` and the foreground host command
 
 #### Scenario: Insecure socket
-- **WHEN** the socket or its directory is not private to the user
+- **WHEN** the socket or its directory can be changed by someone other than its owner, or the owner is not root (system socket) or the user (user socket)
 - **THEN** the CLI refuses to connect and says why
 
 ### Requirement: Run keeps the machine
@@ -125,3 +129,18 @@ After a host stop and start, `nestlet ps` SHALL list a kept machine as `stopped`
 #### Scenario: Come back after a restart
 - **WHEN** a user restarts the host service and then runs `nestlet ps`, `nestlet start box` and `nestlet exec box cat /marker`
 - **THEN** the machine is listed as stopped, starts, and shows the file the earlier run wrote
+
+### Requirement: CLI version and current error guidance
+The CLI SHALL report its own package version without contacting a host when invoked with `--version`. Main help and shell completion SHALL expose the option. Invalid arguments SHALL fail on stderr and direct the user to current help rather than presenting an outdated command list.
+
+#### Scenario: Version without a host
+- **WHEN** a user runs `nestlet --version` without a reachable host
+- **THEN** the CLI prints `nestlet` and its package version to stdout and exits successfully
+
+#### Scenario: Discover version
+- **WHEN** a user requests main help or root command completion
+- **THEN** `--version` is included
+
+#### Scenario: Invalid arguments
+- **WHEN** a user supplies an unknown command or adds arguments to `--version`
+- **THEN** the CLI exits nonzero and directs the user to `nestlet --help` without advertising obsolete commands

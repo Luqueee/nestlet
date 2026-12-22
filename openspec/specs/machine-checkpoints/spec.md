@@ -100,11 +100,19 @@ The system SHALL reject `snapshot` and `fork` of a machine with bridged networki
 - **THEN** each clone receives its own host-side NAT state and does not take over the original's connections
 
 ### Requirement: Volumes and checkpoints
-The system SHALL reject `snapshot` and `fork` of a machine with mounted volumes with a distinguishable unsupported-with-volumes error until volumes can be captured and restored safely. The system SHALL NOT share a mounted volume between a machine and its clones.
+Snapshots and forks with directory mounts SHALL require the caller to choose live sharing or independent copying as specified by `shared-directory-volumes`. Restore SHALL retain that choice and each mount's access mode. Source directory contents SHALL NOT be rolled back by restore.
 
 #### Scenario: Volume present
-- **WHEN** a caller snapshots a machine that has a volume mounted
-- **THEN** the call fails with the unsupported error and the machine continues unchanged
+- **WHEN** a caller snapshots a machine with a directory volume and chooses shared mode
+- **THEN** the snapshot keeps a reference to the same live directory and restoring it does not revert directory contents
+
+#### Scenario: Copy mode and multiple restores
+- **WHEN** a caller snapshots a mounted directory in copy mode and restores that snapshot twice
+- **THEN** each restore gets an independent copy of the snapshot's copied data and neither changes the source or the other restore
+
+#### Scenario: Fork in copy mode
+- **WHEN** a caller forks a machine in copy mode
+- **THEN** each child receives independent copied directory data and the source directory remains unchanged
 
 ### Requirement: Secret and identity exposure
 The host SHALL restrict snapshots to authorized local callers and warn that guest memory can contain credentials. Before use, clones SHALL report refresh status for machine identifiers, hostname, entropy, clock and network identity. Only guest-confirmed changes SHALL be reported as refreshed.
