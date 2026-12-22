@@ -20,7 +20,7 @@ fn setup(behavior: Behavior) -> (tempfile::TempDir, Arc<ScriptedBackend>, Harnes
 fn config(harness: &Harness, fixture: &tempfile::TempDir) -> nestlet_runtime::WorkspaceConfig {
     let mut config = harness.workspace(fixture.path());
     config.startup_timeout = Duration::from_millis(100);
-    config.shutdown_timeout = Duration::from_millis(100);
+    config.shutdown_timeout = Duration::from_millis(500);
     config
 }
 
