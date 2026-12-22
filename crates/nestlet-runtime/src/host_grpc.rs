@@ -57,7 +57,7 @@ pub(crate) fn embedded_service(
         prefix,
     )?);
     let store = SystemDiskStore::open_volatile(storage)?;
-    let runtime = machines::QemuRuntime::new(
+    let runtime = machines::qemu::QemuRuntime::new(
         backend.clone(),
         store.root().to_owned(),
         host,
@@ -76,7 +76,7 @@ pub(crate) fn embedded_service(
             grace,
         )?
         .with_registries(registries)
-        .with_networks(None, machines::Nat::Available, true)
+        .with_networks(None, machines::addressing::Nat::Available, true)
         .with_foreground_guest_statistics(true),
         backend,
     ))
@@ -481,14 +481,14 @@ impl Config {
             self.nat,
             nestlet_vmm::Backend::capabilities(&backend).user_network,
         ) {
-            (false, _) => machines::Nat::Forbidden,
-            (true, None) => machines::Nat::NoPasst,
-            (true, Some(_)) => machines::Nat::Available,
+            (false, _) => machines::addressing::Nat::Forbidden,
+            (true, None) => machines::addressing::Nat::NoPasst,
+            (true, Some(_)) => machines::addressing::Nat::Available,
         };
         let forwards = nestlet_vmm::Backend::capabilities(&backend)
             .user_network
             .is_some_and(|network| network.host_forwards);
-        let runtime = machines::QemuRuntime::new(
+        let runtime = machines::qemu::QemuRuntime::new(
             Arc::new(backend),
             store.root().to_owned(),
             host,
@@ -813,7 +813,7 @@ fn admit(
 }
 
 /// The most a shutdown takes to destroy the machines: the time a machine's own teardown may take
-/// (`machines::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
+/// (`machines::qemu::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
 /// `nestlet daemon install` gives the service a stop timeout above this.
 pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
 
