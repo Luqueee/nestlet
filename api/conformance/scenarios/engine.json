@@ -60,9 +60,9 @@
       "id": "engine.starts-without-system-install",
       "title": "With no system installation, the embedded runtime runs a command in an image machine",
       "verifies": {
-        "capability": "sdk-bundled-engine",
-        "requirement": "SDKs use the engine last",
-        "scenario": "Engine only"
+        "capability": "sdk-embedded-runtime",
+        "requirement": "In-process SDK runtime",
+        "scenario": "Start without a daemon"
       },
       "requires": [
         "images",
