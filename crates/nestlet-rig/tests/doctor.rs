@@ -38,6 +38,7 @@ const GOOD: &[(&str, &str)] = &[
     ("tool_timeout", "yes"),
     ("tool_flock", "yes"),
     ("tool_passt", "yes"),
+    ("tool_virtiofsd", "yes"),
     ("userns", "yes"),
     ("overlay", "yes"),
     ("env_file", "yes"),
@@ -117,6 +118,7 @@ fn each_missing_node_tool_is_a_named_diagnostic() {
         "timeout",
         "flock",
         "passt",
+        "virtiofsd",
     ];
     for tool in tools {
         assert_eq!(failed_without(&[tool], true), [format!("tool-{tool}")]);

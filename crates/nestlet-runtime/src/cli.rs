@@ -700,8 +700,13 @@ mod tests {
         assert!(writable.contains("not writable"), "{writable}");
         drop(listener);
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-        // Stale socket: nothing answers, the user host is next.
-        assert_eq!(system_socket(&socket, me).unwrap(), None);
+        // Stale socket: nothing answers, the user host is next. A child that a parallel test is
+        // spawning inherits the listener until its exec.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while system_socket(&socket, me).unwrap().is_some() {
+            assert!(std::time::Instant::now() < deadline, "the socket answers");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

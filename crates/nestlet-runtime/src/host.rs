@@ -436,6 +436,8 @@ fn is_executable(m: &fs::Metadata) -> bool {
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
 /// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
 const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
+/// Where distributions install virtiofsd, outside every `PATH`: Debian and Fedora, then Arch.
+const VIRTIOFSD_DIRS: &[&str] = &["/usr/libexec", "/usr/lib"];
 
 /// The first executable `name` in the `path` directories, then in `extra`.
 fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
@@ -448,7 +450,7 @@ fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -
 
 /// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4`, `debugfs`
 /// and `passt` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
-/// `PATH` (Debian's) omits.
+/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`].
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
@@ -460,7 +462,9 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    let extra = if SBIN_TOOLS.contains(&name) {
+    let extra = if name == "virtiofsd" {
+        VIRTIOFSD_DIRS
+    } else if SBIN_TOOLS.contains(&name) {
         SBIN
     } else {
         &[]
@@ -470,7 +474,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`; run `nestlet daemon install` to check) or set its path in host.json"
+                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt, /usr/libexec, /usr/lib for virtiofsd); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`, `virtiofsd`; run `nestlet daemon install` to check) or set its path in host.json"
                 ),
             )
         })

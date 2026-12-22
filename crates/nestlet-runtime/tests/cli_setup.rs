@@ -83,7 +83,15 @@ impl Rig {
 }
 
 fn script(path: &Path, body: &str) {
-    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    // Written by a child: a parallel test's fork would inherit a descriptor of this process open for
+    // writing, and running the script then fails with ETXTBSY.
+    let written = Command::new("/bin/sh")
+        .args(["-c", r#"printf '#!/bin/sh\n%s\n' "$1" > "$0""#])
+        .arg(path)
+        .arg(body)
+        .status()
+        .unwrap();
+    assert!(written.success());
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -228,7 +236,10 @@ fn setup_resets_a_failed_service() {
     assert!(
         rig.systemctl_calls().contains(
             "--user reset-failed nestletd.service\n--user enable --now nestletd.socket\n"
-        )
+        ),
+        "{}\n{}",
+        rig.systemctl_calls(),
+        String::from_utf8_lossy(&output.stderr)
     );
     assert!(
         !rig.systemctl_calls()

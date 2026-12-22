@@ -23,6 +23,9 @@ const mib = 1024 * 1024
 // served. It approves the bridge `br0` and sets no default bridge.
 type runningHost struct {
 	client *nestlet.Client
+	// restarted: `client` may still own machines that the earlier host destroyed when it ended, and
+	// cannot confirm their cleanup.
+	restarted bool
 	// socket is the host's Unix socket: a second client of the scenario dials it.
 	socket string
 	// terminate ends the host this runner started; its error is a host that did not exit by
@@ -36,7 +39,11 @@ type runningHost struct {
 }
 
 func (h *runningHost) stop() error {
-	err := errors.Join(h.client.Close(), h.terminate(), os.RemoveAll(filepath.Dir(h.socket)))
+	closed := h.client.Close()
+	if h.restarted {
+		closed = nil
+	}
+	err := errors.Join(closed, h.terminate(), os.RemoveAll(filepath.Dir(h.socket)))
 	if h.dir != "" {
 		err = errors.Join(err, os.RemoveAll(h.dir))
 	}
@@ -52,6 +59,7 @@ func (h *runningHost) restart(ctx context.Context) (*nestlet.Client, error) {
 	if err := h.terminate(); err != nil {
 		return nil, err
 	}
+	h.restarted = true
 	spec := *h.spec
 	spec.dir = filepath.Dir(h.socket)
 	_ = os.Remove(h.socket) // a host that exited cleanly removes it; a stale one would fool the wait

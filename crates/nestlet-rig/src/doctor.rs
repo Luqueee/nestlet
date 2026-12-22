@@ -10,7 +10,7 @@ const PROBE: &str = r#"
 echo cpus=$(nproc)
 echo mem_available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm=yes; else echo kvm=no; fi
-PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin:/usr/libexec:/usr/lib"
 for t in qemu-system-x86_64 qemu-img mkfs.ext4 debugfs rsync cpio gzip tar jq sha256sum timeout flock passt; do
   if command -v $t >/dev/null 2>&1; then echo "tool_$t=yes"; else echo "tool_$t=no"; fi
 done
@@ -34,7 +34,7 @@ echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
 
 /// Tools every node needs besides QEMU and e2fsprogs: check name and probe key. `flock` guards the
 /// remote cache, so only SSH nodes need it.
-const TOOLS: [(&str, &str); 9] = [
+const TOOLS: [(&str, &str); 10] = [
     ("tool-rsync", "rsync"),
     ("tool-cpio", "cpio"),
     ("tool-gzip", "gzip"),
@@ -45,6 +45,8 @@ const TOOLS: [(&str, &str); 9] = [
     ("tool-flock", "flock"),
     // The user-mode network of NAT scenarios (sbin included through the e2fsprogs PATH).
     ("tool-passt", "passt"),
+    // The directory mounts of volume scenarios (looked up like the host does, outside PATH too).
+    ("tool-virtiofsd", "virtiofsd"),
 ];
 
 pub struct Check {

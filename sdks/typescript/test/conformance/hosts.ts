@@ -18,6 +18,8 @@ export type RunningHost = {
   fixtures: Record<string, string | undefined>;
   stop(): Promise<void>;
   restart(): Promise<void>;
+  /** Clients may still own machines that the earlier host destroyed when it ended. */
+  restarted?: boolean;
 };
 
 export function faultHostBinary() {
@@ -172,7 +174,7 @@ export async function startReal(limits: SystemLimits = {}): Promise<RunningHost>
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
-  return {
+  const host: RunningHost = {
     socket,
     fixtures: {
       system_disk: lab.systemDiskId,
@@ -185,8 +187,10 @@ export async function startReal(limits: SystemLimits = {}): Promise<RunningHost>
     },
     async restart() {
       await terminateHost(child);
+      host.restarted = true;
       await rm(socket, { force: true }); // else the new host's socket looks ready at once
       child = await launch();
     },
   };
+  return host;
 }
