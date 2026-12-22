@@ -12,12 +12,13 @@ The package is `nestlet`. See [`../README.md`](../README.md) for the contract ev
 ## Example
 
 The embedded runtime requires Linux x86-64, cgo, access to `/dev/kvm` and user namespaces. An embedded build contains
-its matching native library and engine assets; the SDK adds tens of MiB to build inputs and increases
+its matching native library and engine assets; the SDK adds roughly 130 MiB of build inputs and increases
 the application binary size. Running the application does not download them or require `nestletd`.
-Release preparation generates the artifacts from an attested engine.
-For local development, build `nestlet-ffi`, then run
+The repository includes development artifacts so a clean checkout can build the Go SDK. To refresh them
+after changing the native runtime, build `nestlet-ffi`, then run
 `bun scripts/engine/embed-go.ts --dev ENGINE_DIR target/release/libnestlet_ffi.a` from the repository root.
-Development artifacts are not accepted for release.
+Release preparation replaces development artifacts with an attested engine; development artifacts are
+not accepted for release.
 
 ```go
 package main

@@ -86,8 +86,8 @@ try {
   } finally {
     await handle.close();
   }
-  // Go rejects embedded LLVM bitcode even when the archive also contains native code.
-  run(['objcopy', '--remove-section=.llvmbc', '--remove-section=.llvmcmd',
+  // Go rejects embedded LLVM bitcode; debug sections also exceed GitHub's file limit.
+  run(['objcopy', '--strip-debug', '--remove-section=.llvmbc', '--remove-section=.llvmcmd',
     library, join(stage, 'libnestlet_ffi.a')]);
   await copyFile(join(root, 'crates/nestlet-ffi/include/nestlet.h'), join(stage, 'nestlet.h'));
   const digest = await sha256(manifestPath);
@@ -115,9 +115,9 @@ try {
       } else throw new Error(`non-regular module entry: ${child}`);
     }
   }
+  await measure(stage);
   if (!development) {
     await measure(join(root, 'sdks/go'));
-    await measure(stage);
     if (size + Math.ceil(size / 100) + entries * 2048 > maxZip)
       throw new Error('Go module may exceed the 500 MiB proxy zip limit');
   }

@@ -652,11 +652,11 @@ unsafe fn create_mount(
         message.msg_iov = &mut iov;
         message.msg_iovlen = 1;
         message.msg_control = control.0.as_mut_ptr().cast();
-        message.msg_controllen = libc::CMSG_SPACE(std::mem::size_of::<i32>() as u32) as usize;
+        message.msg_controllen = libc::CMSG_SPACE(std::mem::size_of::<i32>() as u32) as _;
         let header = libc::CMSG_FIRSTHDR(&message);
         (*header).cmsg_level = libc::SOL_SOCKET;
         (*header).cmsg_type = libc::SCM_RIGHTS;
-        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as usize;
+        (*header).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as _;
         std::ptr::write_unaligned(libc::CMSG_DATA(header).cast::<i32>(), fd);
         if libc::sendmsg(socket, &message, libc::MSG_NOSIGNAL)
             != std::mem::size_of::<i32>() as isize
@@ -723,7 +723,7 @@ fn receive_mount(socket: RawFd, child: RawFd) -> io::Result<OwnedFd> {
     message.msg_iov = &mut iov;
     message.msg_iovlen = 1;
     message.msg_control = control.0.as_mut_ptr().cast();
-    message.msg_controllen = control.0.len();
+    message.msg_controllen = control.0.len() as _;
     let n = loop {
         let n = unsafe { libc::recvmsg(socket, &mut message, libc::MSG_CMSG_CLOEXEC) };
         if n >= 0 {
@@ -753,7 +753,8 @@ fn receive_mount(socket: RawFd, child: RawFd) -> io::Result<OwnedFd> {
         || unsafe {
             (*header).cmsg_level != libc::SOL_SOCKET
                 || (*header).cmsg_type != libc::SCM_RIGHTS
-                || (*header).cmsg_len != libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as usize
+                || (*header).cmsg_len as u64
+                    != libc::CMSG_LEN(std::mem::size_of::<i32>() as u32) as u64
         }
     {
         return Err(io::Error::other(
