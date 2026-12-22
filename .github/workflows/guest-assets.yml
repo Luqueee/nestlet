@@ -26,6 +26,10 @@ on:
       - .github/workflows/guest-assets.yml
   push:
     tags: ['v*']
+  # Compiles the kernel from source, which the other runs take from the cache, and refreshes that cache:
+  # pull requests and tags can only read the caches of main.
+  schedule:
+    - cron: '0 4 * * 1,4'
   workflow_dispatch:
 
 permissions:
@@ -62,9 +66,24 @@ jobs:
         with:
           bun-version: 1.4.2
       - run: cd scripts && bun run setup:ci protoc zig zigbuild
+      - name: Reuse the kernel of the same recipe
+        id: kernel
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel
+          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts') }}
       - run: cd scripts && bun run guest:build
+        env:
+          NESTLET_GUEST_KERNEL_DIR: dist/guest-kernel
       - name: The built files are the pinned ones
         run: cd scripts && bun run guest:check
+      # After guest:check, so only a kernel with the pinned digest is ever saved.
+      - if: steps.kernel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel
+          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts') }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: guest-assets-${{ steps.version.outputs.version }}
@@ -78,6 +97,7 @@ jobs:
           if-no-files-found: error
 
   binaries:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
