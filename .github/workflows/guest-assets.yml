@@ -150,11 +150,12 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - name: Build the in-process Node addon for glibc 2.28
+      - name: Install native build tools
         run: |
           rustup toolchain install 1.99.1 --profile minimal
-          cd scripts && bun run setup:ci protoc zig zigbuild && cd ..
-          rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
+          cd scripts && bun run setup:ci protoc zig zigbuild
+      - name: Build the in-process Node addon for glibc 2.28
+        run: rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
       - run: bun scripts/engine/build.ts dist/engine/third-party dist/engine/sources
       - run: cd scripts && bun run engine:pack --third-party dist/engine/third-party --sources dist/engine/sources
       - name: The engine is complete, its programs are static and its host starts
