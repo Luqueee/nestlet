@@ -244,7 +244,15 @@ mod tests {
             deny.display(),
             fail.display()
         );
-        fs::write(&sudo, script).unwrap();
+        // A child writes it: a parallel test's fork would inherit this process's writable
+        // descriptor, and running the script then fails with ETXTBSY.
+        let written = std::process::Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > "$0""#])
+            .arg(&sudo)
+            .arg(script)
+            .status()
+            .unwrap();
+        assert!(written.success());
         fs::set_permissions(&sudo, fs::Permissions::from_mode(0o755)).unwrap();
         let mktemp = dir.path().join("fake-mktemp");
         let tar = dir.path().join("fake-tar");
