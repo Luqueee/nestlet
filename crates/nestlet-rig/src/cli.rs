@@ -637,6 +637,8 @@ pub fn prepare_node(args: &[String]) -> Result<(), String> {
 fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
     let mut go = std::process::Command::new("go");
     go.env("GOTOOLCHAIN", "local")
+        // Scenarios use an external host, so without cgo: no embedded engine and no libc of the node.
+        .env("CGO_ENABLED", "0")
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off")
         // The digest is compared with the node's: no VCS stamp (a dirty tree changes it) and no paths.
