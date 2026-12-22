@@ -62,8 +62,13 @@ for (const tool of Bun.argv.slice(2)) {
       await goInstall('google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1');
       await exposeBin(`${tools}/bin`);
       break;
-    case 'buf': // 1.76.0 (needs `go`, from setup-go)
-      await goInstall('github.com/bufbuild/buf/cmd/buf@v1.76.0');
+    case 'buf': // 1.76.0
+      await fetchTo(
+        'https://github.com/bufbuild/buf/releases/download/v1.76.0/buf-Linux-x86_64',
+        'a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8',
+        `${tools}/bin/buf`,
+      );
+      await must(['chmod', '+x', `${tools}/bin/buf`]);
       await exposeBin(`${tools}/bin`);
       break;
     case 'api-linter': // 2.4.1 (needs `go`; its go.mod asks for Go 1.26, which the go command downloads)

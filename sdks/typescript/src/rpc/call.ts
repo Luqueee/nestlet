@@ -16,8 +16,6 @@ export type Call = <I extends DescMessage, O extends DescMessage>(
   timeout: number,
 ) => Promise<MessageShape<O>>;
 
-export const shortMs = 5_000;
-
 /** An open bidirectional call. */
 export interface Duplex<I extends DescMessage, O extends DescMessage> {
   /** Resolves once the message is written and the stream can take another. */
