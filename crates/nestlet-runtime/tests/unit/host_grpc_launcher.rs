@@ -127,7 +127,7 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
 fn removed_fields_fail_naming_the_replacement() {
     let dir = tempfile::tempdir().unwrap();
     for (field, expected) in [
-        ("assets", "nestlet setup"),
+        ("assets", "nestlet daemon install"),
         ("system", "move its fields"),
         ("images", "image catalog"),
         ("default_image", "`alpine` and `/bin/sh`"),
@@ -256,15 +256,22 @@ async fn control_socket_requires_private_directory_and_never_replaces_a_listener
 
 #[test]
 fn only_the_hosts_own_user_may_connect() {
-    let host = 1000;
-    assert!(peer_allowed(Some(host), host));
-    assert!(!peer_allowed(Some(host + 1), host));
+    let host = Admission::User(1000);
+    assert!(peer_allowed(Some(1000), host));
+    assert!(!peer_allowed(Some(1001), host));
     assert!(!peer_allowed(Some(0), host), "root is not special");
     assert!(
         !peer_allowed(None, host),
         "unreadable credentials are refused"
     );
-    assert!(peer_allowed(Some(0), 0));
+    assert!(peer_allowed(Some(0), Admission::User(0)));
+}
+
+#[test]
+fn a_system_host_serves_every_user_it_can_identify() {
+    assert!(peer_allowed(Some(0), Admission::Anyone));
+    assert!(peer_allowed(Some(1000), Admission::Anyone));
+    assert!(!peer_allowed(None, Admission::Anyone));
 }
 
 #[tokio::test]
@@ -276,7 +283,10 @@ async fn a_peer_of_another_user_is_closed_before_a_request() {
     let own = rustix::process::geteuid().as_raw();
 
     // The host's own user: the connection reaches the server.
-    let mut served = std::pin::pin!(only_host_user(UnixListenerStream::new(listener), own));
+    let mut served = std::pin::pin!(admit(
+        UnixListenerStream::new(listener),
+        Admission::User(own)
+    ));
     let mut client = UnixStream::connect(&path).await.unwrap();
     assert!(served.next().await.unwrap().is_ok());
     drop(client);
@@ -284,7 +294,10 @@ async fn a_peer_of_another_user_is_closed_before_a_request() {
     // Another user (the host believes it runs as someone else): the stream drops the connection,
     // the client sees the end of the stream, and nothing is yielded to the server.
     let listener = UnixListener::bind(dir.path().join("other.sock")).unwrap();
-    let mut served = std::pin::pin!(only_host_user(UnixListenerStream::new(listener), own + 1));
+    let mut served = std::pin::pin!(admit(
+        UnixListenerStream::new(listener),
+        Admission::User(own + 1)
+    ));
     client = UnixStream::connect(dir.path().join("other.sock"))
         .await
         .unwrap();
@@ -435,4 +448,34 @@ fn a_fault_host_refuses_an_invalid_section_at_load_or_validation() {
     assert!(delayless.validate_host().is_err());
     let good = load(serde_json::json!({"qemu_terminate": {"mode": "ignore", "times": 1}})).unwrap();
     good.validate_host().unwrap();
+}
+
+#[tokio::test]
+async fn a_system_socket_is_open_to_everyone_in_a_directory_only_its_owner_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host.sock");
+    // The directory must be exactly the mode a system host promises, not the private one.
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        bind_with(&path, 0o755, 0o666).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let _listener = bind_with(&path, 0o755, 0o666).unwrap();
+    assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o666);
+}
+
+#[test]
+fn a_system_hosts_configuration_must_be_roots_and_unwritable_by_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host.json");
+    assert_eq!(trusted_system_config(&path).unwrap(), None);
+    fs::write(&path, b"{}").unwrap();
+    // The tests run as an ordinary user, so the file is not root's.
+    if rustix::process::geteuid().is_root() {
+        assert_eq!(trusted_system_config(&path).unwrap(), Some(path.clone()));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+    }
+    let error = trusted_system_config(&path).unwrap_err();
+    assert!(error.to_string().contains("owned by root"), "{error}");
 }

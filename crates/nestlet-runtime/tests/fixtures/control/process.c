@@ -50,6 +50,17 @@ int main(int argc, char **argv)
             close(client);
         }
     }
+    if (!strcmp(argv[1], "share-probe")) {
+        char buf[5];
+        int input = open("/external/nested/marker", O_RDONLY);
+        if (input < 0 || read(input, buf, sizeof buf) != sizeof buf ||
+            memcmp(buf, "hello", sizeof buf) || close(input))
+            return 3;
+        int output = open("/internal/result", O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (output < 0 || write(output, "ok", 2) != 2 || close(output))
+            return 4;
+        return 0;
+    }
     if (!strcmp(argv[1], "output")) {
         static const unsigned char out[] = { 'o', 'u', 't', 0, 0xff, 0xe2 };
         static const unsigned char rest[] = { 0x82, 0xac, '\n' };

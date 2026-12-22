@@ -23,64 +23,140 @@ fn error(message: &'static str) -> Error {
 }
 
 /// What `nestlet run` asks of the host: one machine from a catalog image reference (pulled by the
-/// host when missing), one process in it. An empty `argv` is the image's default command.
+/// host when missing), one process in it. An empty `argv` is the image's default command. Unless
+/// `remove`, the machine is detached: nothing owns it and the CLI never deletes it.
 pub(super) struct Start {
     pub(super) request_id: String,
+    pub(super) name: String,
+    pub(super) remove: bool,
     pub(super) image: String,
     pub(super) argv: Vec<String>,
     pub(super) env: HashMap<String, String>,
     pub(super) stdin: bool,
     pub(super) network: bool,
+    pub(super) mounts: Vec<wire::Mount>,
 }
 
-/// The machine of a run, as far as it got: it is destroyed at the end, and it lives as long as
-/// the owner stream is held.
+/// The machine of a run, as far as it got: with `--rm` it is destroyed at the end, and it lives
+/// as long as the owner stream is held.
 #[derive(Default)]
 struct Session {
     id: Option<String>,
     owner: Option<Streaming<wire::Machine>>,
 }
 
-pub(super) async fn run(mut client: Client, start: Start, tty: bool) -> Result<u8, Error> {
+/// Runs `work` with the terminal in raw mode (when interactive on a tty) until it ends or the CLI
+/// is interrupted, terminated or hung up; the work is then dropped, which cancels its streams.
+/// Returns its result and the outcome of restoring the terminal.
+async fn attached<F, Fut>(
+    tty: bool,
+    stdin: bool,
+    work: F,
+) -> Result<(Result<u8, Error>, io::Result<()>), Error>
+where
+    F: FnOnce(Option<wire::TerminalSize>, tokio::signal::unix::Signal) -> Fut,
+    Fut: Future<Output = Result<u8, Error>>,
+{
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
-    let mut resize = signal(SignalKind::window_change())?;
+    let resize = signal(SignalKind::window_change())?;
     let size = tty.then(terminal::size);
-    let mut terminal = if tty && start.stdin {
+    let mut terminal = if tty && stdin {
         Some(Terminal::enter()?)
     } else {
         None
     };
-    let mut session = Session::default();
     let result = tokio::select! {
-        result = execute(&mut client, start, size, &mut session, &mut resize) => result,
+        result = work(size, resize) => result,
         _ = interrupt.recv() => Err(error("attachment interrupted")),
         _ = terminate.recv() => Err(error("attachment terminated")),
         _ = hangup.recv() => Err(error("attachment terminated")),
     };
-    let restore = terminal.as_mut().map(Terminal::restore).transpose();
-    drop(terminal);
-    if let Some(id) = session.id.take()
-        && cleanup(&mut client, id.clone()).await.is_err()
-    {
-        let reason = match &result {
-            Err(err) => err.to_string(),
-            Ok(_) if restore.is_err() => "cannot restore terminal mode".to_owned(),
-            Ok(_) => "guest exited".to_owned(),
-        };
-        return Err(io::Error::other(format!(
-            "{reason}; machine cleanup could not be confirmed: {id}"
-        ))
-        .into());
+    let restore = terminal
+        .as_mut()
+        .map(Terminal::restore)
+        .transpose()
+        .map(drop);
+    Ok((result, restore))
+}
+
+pub(super) async fn run(mut client: Client, start: Start, tty: bool) -> Result<u8, Error> {
+    let mut session = Session::default();
+    let (stdin, remove) = (start.stdin, start.remove);
+    let (client_ref, session_ref) = (&mut client, &mut session);
+    let (result, restore) = attached(tty, stdin, move |size, mut resize| async move {
+        execute(client_ref, start, size, session_ref, &mut resize).await
+    })
+    .await?;
+    if let Some(id) = session.id.take() {
+        if !remove {
+            eprintln!(
+                "machine {id} keeps running: nestlet exec -it {id} /bin/sh to enter, nestlet rm -f {id} to remove"
+            );
+        } else if cleanup(&mut client, id.clone()).await.is_err() {
+            let reason = match &result {
+                Err(err) => err.to_string(),
+                Ok(_) if restore.is_err() => "cannot restore terminal mode".to_owned(),
+                Ok(_) => "guest exited".to_owned(),
+            };
+            return Err(io::Error::other(format!(
+                "{reason}; machine cleanup could not be confirmed: {id}"
+            ))
+            .into());
+        }
     }
     drop(session.owner);
     restore.map_err(|_| error("cannot restore terminal mode"))?;
     result
 }
 
+/// Runs `argv` in a machine that already exists; the machine is never stopped or deleted.
+pub(super) async fn exec(
+    mut client: Client,
+    machine_id: String,
+    argv: Vec<String>,
+    env: HashMap<String, String>,
+    stdin: bool,
+    tty: bool,
+) -> Result<u8, Error> {
+    let client = &mut client;
+    let (result, restore) = attached(tty, stdin, move |terminal, mut resize| async move {
+        process(
+            client,
+            process_start(machine_id, argv, env, stdin, terminal),
+            &mut resize,
+        )
+        .await
+    })
+    .await?;
+    restore.map_err(|_| error("cannot restore terminal mode"))?;
+    result
+}
+
+fn process_start(
+    machine_id: String,
+    argv: Vec<String>,
+    env: HashMap<String, String>,
+    stdin: bool,
+    terminal: Option<wire::TerminalSize>,
+) -> wire::ProcessStart {
+    wire::ProcessStart {
+        machine_id,
+        image_default: argv.is_empty(),
+        argv,
+        env: env
+            .into_iter()
+            .map(|(key, value)| wire::ProcessEnv { key, value })
+            .collect(),
+        stdin,
+        terminal,
+        ..Default::default()
+    }
+}
+
 /// Destroying is synchronous and idempotent: the reply says whether the machine is gone.
-async fn cleanup(client: &mut Client, id: String) -> Result<(), Error> {
+pub(super) async fn cleanup(client: &mut Client, id: String) -> Result<(), Error> {
     tokio::time::timeout(CLEANUP_TIMEOUT, async {
         let machine = client
             .delete(id)
@@ -105,11 +181,14 @@ async fn execute(
 ) -> Result<u8, Error> {
     let Start {
         request_id,
+        name,
+        remove,
         image,
         argv,
         env,
         stdin,
         network,
+        mounts,
     } = start;
     if network {
         let nat = match tokio::time::timeout(ATTACH_TIMEOUT, client.negotiate())
@@ -130,12 +209,22 @@ async fn execute(
                 host_id: String::new(),
                 reference: image,
             }),
+            name,
+            mounts: mounts.clone(),
             nat: network.then_some(wire::NatNetwork {}),
-            ownership_mode: wire::OwnershipMode::Stream as i32,
+            ownership_mode: if remove {
+                wire::OwnershipMode::Stream
+            } else {
+                wire::OwnershipMode::Detached
+            } as i32,
             ..Default::default()
         })
         .await
-        .map_err(|_| {
+        .map_err(|status| {
+            if !mounts.is_empty() {
+                // A refused mount names its volume or path; the host's message says which.
+                return Error::from(format!("machine failed to start: {}", status.message()));
+            }
             error(if network {
                 "network-enabled machine failed to start"
             } else {
@@ -144,26 +233,17 @@ async fn execute(
         })?;
     let id = machine.machine_id;
     session.id = Some(id.clone());
-    session.owner = Some(
-        tokio::time::timeout(ATTACH_TIMEOUT, client.own(id.clone()))
-            .await
-            .map_err(|_| error("host attachment timed out"))?
-            .map_err(|_| error("attachment failed"))?,
-    );
+    if remove {
+        session.owner = Some(
+            tokio::time::timeout(ATTACH_TIMEOUT, client.own(id.clone()))
+                .await
+                .map_err(|_| error("host attachment timed out"))?
+                .map_err(|_| error("attachment failed"))?,
+        );
+    }
     process(
         client,
-        wire::ProcessStart {
-            machine_id: id,
-            image_default: argv.is_empty(),
-            argv,
-            env: env
-                .into_iter()
-                .map(|(key, value)| wire::ProcessEnv { key, value })
-                .collect(),
-            stdin,
-            terminal,
-            ..Default::default()
-        },
+        process_start(id, argv, env, stdin, terminal),
         resize,
     )
     .await

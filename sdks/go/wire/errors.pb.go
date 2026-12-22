@@ -72,8 +72,6 @@ const (
 	// INVALID_ARGUMENT. Metadata: `bridge`.
 	ErrorReason_ERROR_REASON_BRIDGE_NOT_APPROVED ErrorReason = 24
 	// FAILED_PRECONDITION. Metadata: `action`.
-	ErrorReason_ERROR_REASON_UNSUPPORTED_WITH_VOLUMES ErrorReason = 25
-	// FAILED_PRECONDITION. Metadata: `action`.
 	ErrorReason_ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES ErrorReason = 26
 	// FAILED_PRECONDITION. A machine that had a volume cannot restart.
 	ErrorReason_ERROR_REASON_RESTART_UNSUPPORTED ErrorReason = 27
@@ -128,7 +126,6 @@ var (
 		22: "ERROR_REASON_NETWORK_TIMEOUT",
 		23: "ERROR_REASON_ADDRESS_IN_USE",
 		24: "ERROR_REASON_BRIDGE_NOT_APPROVED",
-		25: "ERROR_REASON_UNSUPPORTED_WITH_VOLUMES",
 		26: "ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES",
 		27: "ERROR_REASON_RESTART_UNSUPPORTED",
 		28: "ERROR_REASON_INCOMPATIBLE_SNAPSHOT",
@@ -164,7 +161,6 @@ var (
 		"ERROR_REASON_NETWORK_TIMEOUT":                22,
 		"ERROR_REASON_ADDRESS_IN_USE":                 23,
 		"ERROR_REASON_BRIDGE_NOT_APPROVED":            24,
-		"ERROR_REASON_UNSUPPORTED_WITH_VOLUMES":       25,
 		"ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES": 26,
 		"ERROR_REASON_RESTART_UNSUPPORTED":            27,
 		"ERROR_REASON_INCOMPATIBLE_SNAPSHOT":          28,
@@ -214,7 +210,7 @@ var File_nestlet_machines_v1_errors_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_errors_proto_rawDesc = "" +
 	"\n" +
-	" nestlet/machines/v1/errors.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto*\x9c\x0f\n" +
+	" nestlet/machines/v1/errors.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto*\x80\x0f\n" +
 	"\vErrorReason\x12*\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x1a\fµ\x18\binternal\x127\n" +
 	"\x1dERROR_REASON_INVALID_ARGUMENT\x10\x01\x1a\x14µ\x18\x10invalid-argument\x12)\n" +
@@ -234,8 +230,7 @@ const file_nestlet_machines_v1_errors_proto_rawDesc = "" +
 	" ERROR_REASON_NETWORK_UNAVAILABLE\x10\x15\x1a\x17µ\x18\x13network-unavailable\x125\n" +
 	"\x1cERROR_REASON_NETWORK_TIMEOUT\x10\x16\x1a\x13µ\x18\x0fnetwork-timeout\x123\n" +
 	"\x1bERROR_REASON_ADDRESS_IN_USE\x10\x17\x1a\x12µ\x18\x0eaddress-in-use\x12=\n" +
-	" ERROR_REASON_BRIDGE_NOT_APPROVED\x10\x18\x1a\x17µ\x18\x13bridge-not-approved\x12G\n" +
-	"%ERROR_REASON_UNSUPPORTED_WITH_VOLUMES\x10\x19\x1a\x1cµ\x18\x18unsupported-with-volumes\x12S\n" +
+	" ERROR_REASON_BRIDGE_NOT_APPROVED\x10\x18\x1a\x17µ\x18\x13bridge-not-approved\x12S\n" +
 	"+ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES\x10\x1a\x1a\"µ\x18\x1eunsupported-for-image-machines\x12=\n" +
 	" ERROR_REASON_RESTART_UNSUPPORTED\x10\x1b\x1a\x17µ\x18\x13restart-unsupported\x12A\n" +
 	"\"ERROR_REASON_INCOMPATIBLE_SNAPSHOT\x10\x1c\x1a\x19µ\x18\x15incompatible-snapshot\x12I\n" +
@@ -250,7 +245,7 @@ const file_nestlet_machines_v1_errors_proto_rawDesc = "" +
 	"#ERROR_REASON_UNSUPPORTED_CAPABILITY\x10%\x1a\x1aµ\x18\x16unsupported-capability\x12/\n" +
 	"\x19ERROR_REASON_BUILD_FAILED\x10&\x1a\x10µ\x18\fbuild-failed\x121\n" +
 	"\x1aERROR_REASON_COMMIT_FAILED\x10'\x1a\x11µ\x18\rcommit-failed\x12A\n" +
-	"\"ERROR_REASON_BUILD_CONTEXT_INVALID\x10(\x1a\x19µ\x18\x15build-context-invalidB\xc2\x01\n" +
+	"\"ERROR_REASON_BUILD_CONTEXT_INVALID\x10(\x1a\x19µ\x18\x15build-context-invalid\"\x04\b\x19\x10\x19*%ERROR_REASON_UNSUPPORTED_WITH_VOLUMESB\xc2\x01\n" +
 	"\x17com.nestlet.machines.v1B\vErrorsProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 
 var (

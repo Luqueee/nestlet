@@ -56,3 +56,9 @@ func (o *MachineObserver) Refresh(ctx context.Context) error { return o.m.Refres
 func (o *MachineObserver) Workload(ctx context.Context) (*wire.WorkloadStatus, error) {
 	return o.m.Workload(ctx)
 }
+
+// Spawn runs a process in the machine, as Machine.Spawn does. It owns nothing: the machine is neither
+// kept alive nor released by it, so this is how a client other than the creator's enters a machine.
+func (o *MachineObserver) Spawn(ctx context.Context, argv []string, options *ProcessOptions) (*Process, error) {
+	return o.m.Spawn(ctx, argv, options)
+}

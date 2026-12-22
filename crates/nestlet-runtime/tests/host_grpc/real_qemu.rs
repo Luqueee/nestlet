@@ -25,6 +25,8 @@ mod cli;
 #[cfg(feature = "fault-injection")]
 #[path = "real_faults.rs"]
 mod faults;
+#[path = "real_kept.rs"]
+mod kept;
 #[path = "real_nat.rs"]
 mod nat;
 #[path = "real_shutdown.rs"]
@@ -49,9 +51,29 @@ struct Launcher {
     gate: PathBuf,
     runtime: PathBuf,
     cache: PathBuf,
+    config: PathBuf,
+    data: PathBuf,
+    entered: PathBuf,
 }
 
 impl Launcher {
+    /// End the host with `signal` and wait for it.
+    fn end(&mut self, signal: i32) -> std::process::ExitStatus {
+        // SAFETY: a signal to the host this launcher started.
+        assert_eq!(unsafe { libc::kill(self.child.id() as i32, signal) }, 0);
+        self.child.wait().unwrap()
+    }
+
+    /// Start the host again on the same configuration and store.
+    fn respawn(&mut self) {
+        self.child = spawn_host(
+            &self.config,
+            &self.runtime,
+            &self.data,
+            &self.entered,
+            &self.gate,
+        );
+    }
     /// Whether any instance directory is left: machines prepared from an image run under
     /// `<cache>/.run` (on the cache's file system), others under the host's `TMPDIR`.
     fn has_instance_files(&self) -> bool {
@@ -261,20 +283,28 @@ exec mkfs.ext4 "$@"
             .extend(extra.as_object().expect("configuration keys").clone());
     }
     fs::write(&config, serde_json::to_vec(&settings).unwrap()).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_nestlet-host"))
-        .arg(config)
-        .env("TMPDIR", &runtime)
-        .env("XDG_DATA_HOME", &data)
-        .env("NESTLET_SMOKE_ENTERED", root.join("entered"))
-        .env("NESTLET_SMOKE_GATE", &gate)
-        .spawn()
-        .expect("launch nestlet-host");
+    let entered = root.join("entered");
+    let child = spawn_host(&config, &runtime, &data, &entered, &gate);
     Launcher {
         child,
         gate,
         runtime,
         cache,
+        config,
+        data,
+        entered,
     }
+}
+
+fn spawn_host(config: &Path, runtime: &Path, data: &Path, entered: &Path, gate: &Path) -> Child {
+    Command::new(env!("CARGO_BIN_EXE_nestletd"))
+        .arg(config)
+        .env("TMPDIR", runtime)
+        .env("XDG_DATA_HOME", data)
+        .env("NESTLET_SMOKE_ENTERED", entered)
+        .env("NESTLET_SMOKE_GATE", gate)
+        .spawn()
+        .expect("launch nestletd")
 }
 
 async fn channel(socket: PathBuf) -> Channel {

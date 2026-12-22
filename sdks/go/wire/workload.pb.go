@@ -35,6 +35,10 @@ const (
 	// and which `RenewMachineLease` extends; no stream is involved. Release (`DeleteMachine`) or
 	// expiry reclaims the machine and its workloads. `OwnMachine` is FAILED_PRECONDITION.
 	OwnershipMode_OWNERSHIP_MODE_LEASE OwnershipMode = 2
+	// The machine lives until `DeleteMachine` or until the host stops: no owner stream, grace
+	// period or lease, so it outlives the client that created it. `OwnMachine` and
+	// `RenewMachineLease` are FAILED_PRECONDITION.
+	OwnershipMode_OWNERSHIP_MODE_DETACHED OwnershipMode = 3
 )
 
 // Enum value maps for OwnershipMode.
@@ -43,11 +47,13 @@ var (
 		0: "OWNERSHIP_MODE_UNSPECIFIED",
 		1: "OWNERSHIP_MODE_STREAM",
 		2: "OWNERSHIP_MODE_LEASE",
+		3: "OWNERSHIP_MODE_DETACHED",
 	}
 	OwnershipMode_value = map[string]int32{
 		"OWNERSHIP_MODE_UNSPECIFIED": 0,
 		"OWNERSHIP_MODE_STREAM":      1,
 		"OWNERSHIP_MODE_LEASE":       2,
+		"OWNERSHIP_MODE_DETACHED":    3,
 	}
 )
 
@@ -409,11 +415,12 @@ const file_nestlet_machines_v1_workload_proto_rawDesc = "" +
 	"\x0frelease_on_exit\x18\b \x01(\bB&\xa2\xb5\x18\"2 set by the generated gRPC clientR\rreleaseOnExit\"w\n" +
 	"\x18RenewMachineLeaseRequest\x12[\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId*d\n" +
+	"machine_id\x18\x01 \x01(\tB<\xa2\xb5\x18826bound by the machine handle the operation is called onR\tmachineId*\x81\x01\n" +
 	"\rOwnershipMode\x12\x1e\n" +
 	"\x1aOWNERSHIP_MODE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15OWNERSHIP_MODE_STREAM\x10\x01\x12\x18\n" +
-	"\x14OWNERSHIP_MODE_LEASE\x10\x02*\x9e\x01\n" +
+	"\x14OWNERSHIP_MODE_LEASE\x10\x02\x12\x1b\n" +
+	"\x17OWNERSHIP_MODE_DETACHED\x10\x03*\x9e\x01\n" +
 	"\rWorkloadState\x12\x1e\n" +
 	"\x1aWORKLOAD_STATE_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17WORKLOAD_STATE_STARTING\x10\x01\x12\x1a\n" +

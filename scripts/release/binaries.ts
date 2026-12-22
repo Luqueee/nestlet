@@ -1,5 +1,5 @@
 // Reproducible release binaries: `bun run release:binaries [--out DIR] [--work DIR]`.
-// Writes nestlet-<version>-x86_64-linux-musl.tar.gz (bin/nestlet, bin/nestlet-host, README) and
+// Writes nestlet-<version>-x86_64-linux-musl.tar.gz (bin/nestlet, bin/nestletd, README) and
 // nestlet-<version>-x86_64-linux-musl.tar.gz.sha256 into DIR (default dist/release/<crate version>).
 //
 // Same recipe as the guest binaries (scripts/guest/build.ts): Rust from rust-toolchain.toml, Cargo.lock
@@ -13,7 +13,7 @@ import { fail, pins, requireTools } from '../lib/tools';
 
 const target = 'x86_64-unknown-linux-musl';
 const epoch = '1765756800';
-const bins = ['nestlet', 'nestlet-host'];
+const bins = ['nestlet', 'nestletd'];
 
 process.chdir(root);
 const args = Bun.argv.slice(2);
@@ -43,7 +43,7 @@ const remap = [[root, '/nestlet'], [workDir, '/work'], [cargoHome, '/cargo']]
   .concat('-C strip=symbols')
   .join(' ');
 await steps.run(
-  'nestlet and nestlet-host (musl, zigbuild)',
+  'nestlet and nestletd (musl, zigbuild)',
   [
     'rustup', 'run', pins.rust, 'cargo', 'zigbuild', '--locked', '--release', '--target', target,
     '--target-dir', `${workDir}/target`, '-p', 'nestlet-runtime', ...bins.flatMap((b) => ['--bin', b]),
@@ -59,9 +59,9 @@ for (const b of bins) {
 await Bun.write(
   `${workDir}/stage/README`,
   `nestlet ${version} for Linux x86-64 (static).\n\n` +
-    `  bin/nestlet       the CLI\n  bin/nestlet-host  the host it talks to\n\n` +
-    `Put both on PATH, then run \`nestlet setup\` to fetch the guest assets.\n` +
-    `https://github.com/Luqueee/nestlet\n`,
+  `  bin/nestlet       the CLI\n  bin/nestletd  the host it talks to\n\n` +
+  `Put both on PATH, then run \`nestlet daemon install --user\` to fetch the guest assets.\n` +
+  `https://github.com/Luqueee/nestlet\n`,
 );
 await chmod('644', `${workDir}/stage/README`);
 await steps.run('tar', [

@@ -161,7 +161,7 @@ static PLAN: OnceLock<Arc<Config>> = OnceLock::new();
 pub(in crate::host_grpc) fn install(config: Option<Config>) {
     if let Some(config) = config {
         eprintln!(
-            "nestlet-host: WARNING: fault injection is enabled ({config:?}); this host is for tests only"
+            "nestletd: WARNING: fault injection is enabled ({config:?}); this host is for tests only"
         );
         let _ = PLAN.set(Arc::new(config));
     }
@@ -340,6 +340,9 @@ impl fmt::Debug for Machine {
 
 // Every method is forwarded: the defaults of the trait would hide what the real backend can do.
 impl Backend for FaultBackend {
+    fn process_owner(&self) -> Option<&Arc<nestlet_vmm::ProcessOwner>> {
+        self.inner.process_owner()
+    }
     fn name(&self) -> &str {
         self.inner.name()
     }
@@ -383,8 +386,24 @@ impl Backend for FaultBackend {
         &self,
         spec: &MachineSpec<'_>,
         control_socket: &Path,
+        timeout: Duration,
     ) -> io::Result<Box<dyn nestlet_vmm::Machine>> {
-        let machine = self.inner.launch(spec, control_socket)?;
+        let machine = self.inner.launch(spec, control_socket, timeout)?;
+        Ok(Box::new(FaultMachine {
+            inner: Arc::new(Mutex::new(machine)),
+            faults: self.faults.clone(),
+        }))
+    }
+    fn launch_connected(
+        &self,
+        spec: &MachineSpec<'_>,
+        instance_dir: &Path,
+        control: std::os::unix::net::UnixStream,
+        timeout: Duration,
+    ) -> io::Result<Box<dyn nestlet_vmm::Machine>> {
+        let machine = self
+            .inner
+            .launch_connected(spec, instance_dir, control, timeout)?;
         Ok(Box::new(FaultMachine {
             inner: Arc::new(Mutex::new(machine)),
             faults: self.faults.clone(),

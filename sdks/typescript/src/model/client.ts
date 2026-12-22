@@ -2,11 +2,20 @@ import type { MachineClientOps } from '../machine/api';
 import type { MachineBuilder } from '../machine/builder';
 import type { BuildClient } from './build';
 import type { Machine, MachineObserver } from './core';
+import type { SystemDisk } from '../facade/system_disk';
 import type { CreateMachineOptions } from './workload';
 
 export type { MachineBuilder };
 
+export interface SystemDiskSource {
+  readonly path: string;
+  readonly id: string;
+  readonly role: string;
+}
+
 export interface MachineClient extends MachineClientOps<Machine, MachineBuilder>, BuildClient {
+  /** Imports an independent QCOW2 into this embedded runtime without modifying the source. */
+  importSystemDisk(source: SystemDiskSource): Promise<SystemDisk>;
   /** Starts a machine from a system disk or a catalog image, with optional lease ownership. */
   createMachine(options: CreateMachineOptions): Promise<Machine>;
   /** Renews a lease by ID, including one created by another client. */

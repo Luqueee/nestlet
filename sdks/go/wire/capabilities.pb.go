@@ -85,8 +85,6 @@ type NegotiateCapabilitiesResponse struct {
 	MemoryCheckpoint bool `protobuf:"varint,5,opt,name=memory_checkpoint,json=memoryCheckpoint,proto3" json:"memory_checkpoint,omitempty"`
 	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `protobuf:"varint,6,opt,name=volumes,proto3" json:"volumes,omitempty"`
-	// Largest single volume, in bytes. Zero when volumes are unavailable.
-	MaxVolumeBytes uint64 `protobuf:"varint,7,opt,name=max_volume_bytes,json=maxVolumeBytes,proto3" json:"max_volume_bytes,omitempty"`
 	// The image catalog RPCs are available.
 	Images bool `protobuf:"varint,8,opt,name=images,proto3" json:"images,omitempty"`
 	// Identity of this host's catalog; image handles carry it.
@@ -217,13 +215,6 @@ func (x *NegotiateCapabilitiesResponse) GetVolumes() bool {
 	return false
 }
 
-func (x *NegotiateCapabilitiesResponse) GetMaxVolumeBytes() uint64 {
-	if x != nil {
-		return x.MaxVolumeBytes
-	}
-	return 0
-}
-
 func (x *NegotiateCapabilitiesResponse) GetImages() bool {
 	if x != nil {
 		return x.Images
@@ -313,7 +304,7 @@ var File_nestlet_machines_v1_capabilities_proto protoreflect.FileDescriptor
 const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\n" +
 	"&nestlet/machines/v1/capabilities.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x1e\n" +
-	"\x1cNegotiateCapabilitiesRequest\"\xf1\x06\n" +
+	"\x1cNegotiateCapabilitiesRequest\"\xdf\x06\n" +
 	"\x1dNegotiateCapabilitiesResponse\x12!\n" +
 	"\fsystem_disks\x18\x01 \x01(\bR\vsystemDisks\x12%\n" +
 	"\x0ebridge_network\x18\x02 \x01(\bR\rbridgeNetwork\x12\x18\n" +
@@ -326,8 +317,7 @@ const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\x0fmachine_process\x18\x17 \x01(\bR\x0emachineProcess\x12*\n" +
 	"\x11live_disk_capture\x18\x04 \x01(\bR\x0fliveDiskCapture\x12+\n" +
 	"\x11memory_checkpoint\x18\x05 \x01(\bR\x10memoryCheckpoint\x12\x18\n" +
-	"\avolumes\x18\x06 \x01(\bR\avolumes\x12(\n" +
-	"\x10max_volume_bytes\x18\a \x01(\x04R\x0emaxVolumeBytes\x12\x16\n" +
+	"\avolumes\x18\x06 \x01(\bR\avolumes\x12\x16\n" +
 	"\x06images\x18\b \x01(\bR\x06images\x12\x17\n" +
 	"\ahost_id\x18\t \x01(\tR\x06hostId\x12*\n" +
 	"\x11max_archive_bytes\x18\n" +
@@ -344,7 +334,7 @@ const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\x11max_context_bytes\x18\x12 \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\x0fmaxContextBytes\x12\x14\n" +
 	"\x05files\x18\x0e \x01(\bR\x05files\x122\n" +
 	"\x0emax_file_bytes\x18\x0f \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\fmaxFileBytes:\x16\xaa\xb5\x18\x12\n" +
-	"\x10HostCapabilitiesB\xc8\x01\n" +
+	"\x10HostCapabilitiesJ\x04\b\a\x10\bR\x10max_volume_bytesB\xc8\x01\n" +
 	"\x17com.nestlet.machines.v1B\x11CapabilitiesProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 
 var (

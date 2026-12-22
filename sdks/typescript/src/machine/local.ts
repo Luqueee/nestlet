@@ -1,5 +1,5 @@
 import { managedClient } from '../client/index';
-import { launchManaged } from '../host/managed';
+import { embedded } from '../host/embedded';
 import type { MachineBuilder, MachineClient, NestletClient } from '../model/client';
 
 let current: Session | undefined;
@@ -20,7 +20,7 @@ class Session {
     this.client = managedClient(
       async (signal) => {
         await this.predecessor;
-        return launchManaged(signal);
+        return embedded(signal);
       },
       {
         adopted: () => {
@@ -41,6 +41,7 @@ class Session {
         },
         run: (operation) => this.run(operation),
       },
+      true,
     );
     this.machines = new Proxy(this.client.machines, {
       get: (target, key, receiver) => {
@@ -101,7 +102,7 @@ function session(): Session {
   return (current ??= new Session());
 }
 
-/** A lazy builder remains usable if an earlier managed host has already closed. */
+/** A lazy builder remains usable if an earlier runtime has already closed. */
 type Step = (plan: MachineBuilder) => MachineBuilder;
 function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
   const check = (owner = session()) =>
@@ -116,7 +117,7 @@ function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
     memoryMiB: (memory) => next((plan) => plan.memoryMiB(memory)),
     memory: (memory) => next((plan) => plan.memory(memory)),
     network: (network) => next((plan) => plan.network(network)),
-    mount: (volume, path) => next((plan) => plan.mount(volume, path)),
+    mount: (volume, path, options) => next((plan) => plan.mount(volume, path, options)),
     image: (image) => next((plan) => plan.image(image)),
     networkTimeoutMs: (timeout) => next((plan) => plan.networkTimeoutMs(timeout)),
     forward: (port) => next((plan) => plan.forward(port)),
@@ -127,7 +128,7 @@ function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
   };
 }
 
-/** Lazily uses one managed host for the application's local machine operations. */
+/** Lazily uses one private runtime for the application's local machine operations. */
 export function localMachines(): MachineClient {
   return session().machines;
 }

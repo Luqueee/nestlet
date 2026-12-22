@@ -14,10 +14,10 @@ You need [Rust 1.99.1](../../rust-toolchain.toml), `protoc` 36.2 (or `PROTOC`) a
 
 ```sh
 rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
-# target/release/nestlet-host (the host), target/release/nestlet (the CLI)
+# target/release/nestletd (the host), target/release/nestlet (the CLI)
 ```
 
-`nestlet-host [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet setup` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
+`nestletd [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet daemon install --user` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
 
 ### Host prerequisites
 
@@ -25,7 +25,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 | --- | --- | --- |
 | Linux x86-64, `/dev/kvm` accessible to the host user | QEMU/KVM guests; machines need the QEMU backend (a `{"kind": "vz"}` host serves none) | QEMU, when a machine starts |
 | `qemu-system-x86_64` and `qemu-img` on `PATH`, or `backend.qemu` / `backend.qemu_img` | boot, overlays, disk checks | `host.rs` (`tool`) |
-| `mkfs.ext4` on `PATH`, `/usr/sbin` or `/sbin` | volumes and the build VM. `mkfs_ext4` is the workspace override; `volumes.rs` runs the bare name `mkfs.ext4` (`TO CONFIRM`: that the override does not reach volumes, `volumes.rs:221`) | `volumes.rs`, `build/stage.rs` |
+| `mkfs.ext4` on `PATH`, `/usr/sbin` or `/sbin` | workspace disks and the build VM; `mkfs_ext4` is the workspace override | `build/stage.rs` |
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |
 | `passt` on `PATH`, `/usr/sbin` or `/sbin` (optional) | user-mode NAT (`Network.nat()`, `nestlet run --network`): one passt per NAT machine, started by the host; without it NAT is refused with `install the passt package`. `passt` is the override | `nestlet-vmm/src/qemu/passt.rs` |
 | OVMF firmware: a code file and a variables template | UEFI boot of system disks; the template is copied per machine | searched in the distribution paths; `firmware` overrides |
@@ -36,7 +36,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 Prerequisites this repository cannot provide (supply them yourself; the tests never download them):
 
 - **A sealed system disk.** `tests/fixtures/system-disk/build.sh` seals a Debian 13 `genericcloud` image with the guest agent; it needs a static x86-64 `nestlet-agent` and the image you download ([recipe](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md)). **There is no CLI or RPC to import the first disk into the store.** The fixture README calls `SystemDiskStore::import_base(id, role, file)` from "a scratch test"; `grep` finds no other caller outside tests. Until a supported import path exists, an operator needs a Rust scratch program or a copied test to publish a base disk.
-- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet setup` installs them, or `nestlet setup --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
+- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet daemon install` installs them, or `nestlet daemon install --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
 - **A bridge** (`br0`) with a DHCP service or a free static range. The host never creates a bridge, assigns addresses or touches an uplink (`tap.rs`). Exclude static addresses from the DHCP pool; local checks cannot prove LAN uniqueness (`design.md`).
 - **Registry access** (network, accounts, CA files) for pulls. A host with no `registries` setting pulls from Docker Hub anonymously; a `registries` list replaces that default and `[]` turns pulling off (see the tradeoff below the configuration table).
 - **BuildKit disk** for builds: a generation sealed with `build-builder.sh`, which pins BuildKit and runc binaries you provide.
@@ -68,7 +68,6 @@ Keys (all from `host_grpc.rs`, `struct Config`; every path absolute):
 | `nat` | Allow user-mode NAT for machines that ask for it; `false` forbids it. Effective only when the backend provides it, which needs `passt` | `true` |
 | `passt` | Path of `passt`; searched on `PATH`, `/usr/sbin` and `/sbin` when absent | absent |
 | `max_machines` | Concurrent machines | 4; 1-64 |
-| `max_volume_bytes`, `volume_quota_bytes` | Largest volume; sum of all volumes | 64 GiB; 256 GiB (`volumes.rs`) |
 | `max_archive_bytes` | Largest image archive `loadImage` accepts | 16 GiB (`images.rs`) |
 | `registries` | Registries a pull may contact: `name`, `endpoint`, `insecure_http`, `ca_file`, `username`, `password_file`, `token_hosts` | absent: Docker Hub (`docker.io`, anonymous); a list replaces it; empty list: pulling is off |
 | `build` | `disk_id`, `networks` (each also in `bridges`), `cache_bytes`, `max_context_bytes`, `output_bytes`, `cpus`, `memory_mib` | absent: builds off; 8 GiB cache, 256 MiB context, 4 GiB output, 2 CPUs, 2048 MiB |
@@ -80,8 +79,8 @@ Keys (all from `host_grpc.rs`, `struct Config`; every path absolute):
 An explicit `socket` must be in a caller-owned `0700` directory: the host refuses a socket directory that is not owned by its user with mode `0700`, never replaces an existing socket and sets the socket to `0600`. The default socket's directory is created `0700`.
 
 ```sh
-nestlet-host                       # defaults, or the optional host.json
-nestlet-host /etc/nestlet/host.json
+nestletd                       # defaults, or the optional host.json
+nestletd /etc/nestlet/host.json
 ```
 
 ### Install the SDKs
@@ -120,7 +119,7 @@ client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
 const client = createNestletClient({ socketPath: '/run/user/1000/nestlet/host.sock' });
 ```
 
-With nothing configured, the SDK uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there, else starts a private `nestlet-host --managed` from `PATH` in a fresh temporary directory (`Close` stops it):
+With nothing configured, the SDK uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there, else starts a private `nestletd --managed` from `PATH` in a fresh temporary directory (`Close` stops it):
 
 ```go
 client, err := nestlet.Connect(ctx)   // *nestlet.SetupError when no host can run
@@ -130,7 +129,7 @@ client, err := nestlet.Connect(ctx)   // *nestlet.SetupError when no host can ru
 const client = createNestletClient(); // HostSetupError when no host can run
 ```
 
-The private host reads the same optional `host.json` and installed guest assets as any host; the SDKs pass no assets, backend, store or limits, and a TypeScript caller that still passes `host` gets a `TypeError`. A missing `nestlet-host`, missing guest assets or an unusable `/dev/kvm` reported by the host is a typed error that names `nestlet setup`; nothing is downloaded. Keep `TMPDIR` short (Unix socket paths are limited to about 100 bytes).
+The private host reads the same optional `host.json` and installed guest assets as any host; the SDKs pass no assets, backend, store or limits, and a TypeScript caller that still passes `host` gets a `TypeError`. A missing `nestletd`, missing guest assets or an unusable `/dev/kvm` reported by the host is a typed error that names `nestlet daemon install`; nothing is downloaded. Keep `TMPDIR` short (Unix socket paths are limited to about 100 bytes).
 
 ## Ownership
 
@@ -148,11 +147,15 @@ The grace is the host's `lease_ms` (1,000-300,000 ms). `NegotiateCapabilities` r
 
 **Measured on the lab host** (one machine, `lease_ms` 3000, one configuration, not a guarantee): after the owner process died, the machine was destroyed after 3115-3159 ms and its QEMU process was gone 3128-3175 ms. `[INFERENCE]` A killed process closes its socket at once, so the keepalive terms did not apply and the figures are the grace plus the sweep; a silent but connected peer would take up to the full bound.
 
+### Detached machines
+
+A machine created with ownership mode `DETACHED` (TypeScript `detached: true`; Go `OwnershipMode: OWNERSHIP_MODE_DETACHED` on the request) has no owner stream and no grace. The host keeps it until `DeleteMachine`. When the host stops, a detached machine booted from an image (no volumes, offline or on the NAT network) is **kept**: the host powers its guest off, leaves its disks in `<store>/machines/<id>/` and registers it in the store database. The next host lists it as `STOPPED` with the same ID, name, image and resources, `RestartMachine` boots it from its own disks (the files written in it are there; processes and memory are not) and `DeleteMachine` removes it. It is never started by itself, even if it was running, and a guest that does not power off in time is killed and its machine destroyed (the host then exits nonzero). A host that dies (SIGKILL, crash, OOM) loses the machines that were running and keeps the stopped ones. A detached machine that cannot be kept (a system disk, one with a volume, a bridge) is destroyed when the host stops, as before. Kept machines hold their own disks, so clearing the cache does not affect them; each costs its writable layers plus, when the cache is on another file system, one copy of its image disk, and nothing expires them. `OwnMachine` and `RenewMachineLease` on it are `FAILED_PRECONDITION`, `Machine.ownership_mode` reports `DETACHED`, and closing or abandoning the creator's handle leaves it running. It cannot be a lease at the same time.
+
 ### Observe, abandon, close
 
-- `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest` and `refresh()`, no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
+- `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`, `refresh()`, `workload()` and `spawn()` (a process in the machine), no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
 - `machine.abandon()` / `Machine.Abandon()` cancels the owner stream and removes the machine from what `Close` destroys. The host reclaims it within `machineLeaseMs`; it is not a hand-over. The SDKs offer no call to adopt an existing machine by id (none found in `sdks/*/src`); only the wire allows a second `OwnMachine`.
-- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestlet-host.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
+- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestletd.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
 
 ### What is and is not enforced
 
@@ -172,7 +175,7 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 | `Network.bridge(name).dhcp()` / `.static(...)` | one TAP per running machine, named `nst` + 8 hex digits, enslaved to the bridge and brought up; the guest holds an address on that bridge's network and is reachable from whatever the bridge connects. A static plan reserves the address on that bridge for the machine (another machine asking for it gets `address-in-use`) | only names in `system.bridges` (`bridge-not-approved` otherwise); an empty name uses `default_bridge` |
 | `Network.nat()` | user-mode NAT through passt: the guest reaches the outside, nothing reaches it; the host's loopback (`localhost` services) is not mapped into the guest, but there is no egress or DNS policy, so it still reaches the host's own LAN addresses and the LAN | unless `"nat": false`, and when `passt` is installed (`negotiate().natNetwork`) |
 
-- Plans are explicit: no fallback from one to another, no default addressing, and a fork never inherits its source's network. A restore has no network. An image machine accepts `nat` (its guest configures its own user-mode NIC; the host sends no `ConfigureLan` and waits for no address) but no bridge plan and no volumes (`unsupported-for-image-machines`).
+- Plans are explicit: no fallback from one to another, no default addressing, and a fork never inherits its source's network. A restore has no network. An image machine accepts `nat` (its guest configures its own user-mode NIC; the host sends no `ConfigureLan` and waits for no address) but no bridge plan.
 - A snapshot of a bridge or NAT machine is refused (`failed-precondition`), as is restarting a machine that had volumes.
 - The host never creates a bridge, address or uplink; a TAP exists only while the host holds its descriptor, so a crash leaves none. A build may use a network only if it is in both `build.networks` and `bridges`; without one the build VM has none.
 - After the guest agent confirms the configuration (`network_timeout_ms`, default 30 s) `machine.ip` / `machine.network` report the guest's own observation. A confirmed address is not service readiness.
@@ -187,13 +190,15 @@ Treat everything under the store, the control socket and the host configuration 
 
 | Artifact | Where | Mode set by code | What it can hold | Remove with |
 | --- | --- | --- | --- | --- |
-| Control socket and its directory | `socket` | directory must already be `0700`; socket `0600` | full control of every machine (see above) | stop the host, remove the directory (the launcher owns it) |
-| Host configuration | where you put it | not checked by the host; it is optional and the SDKs never write one | paths and registry user names, no passwords | delete the file |
+| Control socket and its directory | `socket` | directory must already be `0700`; socket `0600`. A system host: directory `0755`, socket `0666` | full control of every machine of its user (see above); on a system host, every local user's machines, each user's own | stop the host, remove the directory (the launcher owns it) |
+| Host configuration | where you put it; a system host reads only `/etc/nestlet/host.json` | not checked by a user host; a system host refuses a file that is not root's or that others can write; it is optional and the SDKs never write one | paths and registry user names, no passwords | delete the file |
 | Sealed system disks | `disks/<id>.qcow2`, `disks/<id>.json`, `stages/<name>.<n>.json` | disk `0444`, manifest `0600`, directories `0700` | whatever the guest wrote before `seal`: users, keys, SSH host keys, machine id, data. The fixture clears machine id and SSH host keys before sealing; a disk sealed from a used machine does not | **no RPC** removes a disk. The library `SystemDiskStore::remove` refuses a disk with a child generation, a stage or a live machine; otherwise delete the files with the host stopped (`TO CONFIRM`: no other path, `system_disks.rs`) |
 | Live machine files | `run/nestlet-<pid>-<n>/` (overlay, `vars.fd`, `control.sock`) | directory `0700`; `vars.fd` `0600` | the machine's disk and firmware state | `DeleteMachine`, owner loss, or the next host start (which empties `run/`) |
 | Snapshots | `snapshots/<name>/memory.img`, `vars.fd` | directory `0700`, files `0600` | **guest RAM**: credentials, keys, tokens, anything in memory. A restore shares `machine-id`, SSH host keys, hostname, boot id and entropy with its source and with every other restore | `DeleteSnapshot` (restored machines keep running). Also emptied at the next host start, together with `captures/` and `run/` |
 | Frozen disk views | `captures/` | `0700` | a fork's or snapshot's disk at one instant | released with the last machine or snapshot that uses them; emptied at host start |
-| Volumes | `volumes/<name>.img`, `<name>.json` | image `0600`, directory `0700` | all data written to the volume. **Durable**: survives machines and host restarts | `DeleteVolume` (unlinks; bytes are not overwritten) |
+| Kept machines | `machines/<id>/` (instance directory with the overlays, `base-root` and `base-image` links, `.lock`) | directory `0700` | the machine's whole disk: everything its guest wrote | `DeleteMachine`, or delete the directory and the row with every host stopped |
+| Volumes | A caller-supplied host directory or a uniquely named managed directory, reported by the host | managed directory `0700` | files shared with machines; survives machines and host restarts | `DeleteVolume` unregisters it and leaves the directory and contents untouched |
+| Host database | `nestlet.db`, with `nestlet.db-wal` and `nestlet.db-shm` while a host runs | `0600` | the registry of volumes (name, ID, path, owner uid, creation time) and other host metadata. No guest data | stop every host that uses the store and delete the files; the directories stay, unregistered |
 | Images | `images/layouts/<digest>/`, `tags.json`, `pins/` | `images/` `0700`, files `0600` | layers, which may carry secrets. A committed image contains the machine's root filesystem as it was, secrets included | `RemoveImage` (a tag removes the tag, a digest the content), `PruneImages` (untagged, unpinned images; also the build cache per the TypeScript README) |
 | Saved image archives | the path you give `saveImage` | SDKs write `0600` beside the destination | the full image | delete the file |
 | Build context and work | `build/work/<random>/`, `build/cache.img` | disk images `0600`; the work directories are created with the process umask (`TO CONFIRM`, `build/stage.rs:23`), so rely on a `0700` store | the whole context, step output, `ENV` values, files copied in. Errors and `error.detail` carry unsanitized build output (up to 64 KiB) | work files go at the end of the build and are swept at host start; the cache persists until `PruneImages` |
@@ -215,11 +220,11 @@ Plan for rollback before you enable machines: **nothing is deleted automatically
 
 | Goal | How | Not reversible |
 | --- | --- | --- |
-| Stop using machines | Destroy each machine (`destroy()` / `Destroy`), or close the owner and wait `machineLeaseMs`; remove snapshots, then volumes (after the machine is stopped), then images | a destroyed machine's overlay (writes since the sealed disk) is discarded; a removed volume is unlinked, not recoverable; a removed snapshot is gone |
-| Turn machines off on a host | stop the host: the machine service is always on and has no switch. The store stays on disk untouched | restarting the host empties `run/`, `snapshots/` and `captures/`, so running machines and snapshots do not survive it |
+| Stop using machines | Destroy each machine (`destroy()` / `Destroy`), or close the owner and wait `machineLeaseMs`; remove snapshots, then volumes (after the machine is stopped), then images | a destroyed machine's overlay (writes since the sealed disk) is discarded; a removed snapshot is gone; volume directories remain |
+| Turn machines off on a host | stop the host: the machine service is always on and has no switch. The store stays on disk untouched | restarting the host empties `run/`, `snapshots/` and `captures/`, so snapshots and machines that cannot be kept do not survive it; kept detached machines come back stopped |
 | Go back to an earlier system disk | `seal` never changes the disk it came from; it publishes a new immutable generation whose parent is the old one, and never overwrites an id. Start from the earlier id (`openDisk(id)`, or `disk.parentId`) | a generation cannot be removed while a child, a stage or a running machine uses it; a force-stopped disk is never sealed |
 | Go back to an earlier stage | `stages/<name>.<generation>.json` are kept; the library `SystemDiskStore::stage(name, Some(generation))` selects one. `TO CONFIRM`: no RPC or SDK call exposes stages (`api/nestlet/machines/v1/machines.proto`) | n/a |
-| Remove everything | stop the host, delete the store (`store`, default `$XDG_STATE_HOME/nestlet/store`) and the cache | everything in it, including durable volumes |
+| Remove everything | stop the host, delete the store (`store`, default `$XDG_STATE_HOME/nestlet/store`) and the cache | everything in those paths, including any managed volume directories there; external directories are separate |
 
 ### Zero-config host: migration and rollback
 
@@ -227,14 +232,14 @@ Migration from a `host.json` of an earlier release (`assets`, `system`):
 
 | Old | New |
 | --- | --- |
-| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet setup` does it) |
+| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet daemon install` does it) |
 | `assets.cache_dir`, `assets.mkfs_ext4` | top-level `cache_dir`, `mkfs_ext4` |
-| `system: { ... }` | the same keys at the top level: `store`, `firmware`, `bridges`, `default_bridge`, `nat`, `max_machines`, `max_volume_bytes`, `volume_quota_bytes`, `max_archive_bytes`, `registries`, `build`, `faults` |
+| `system: { ... }` | the same keys at the top level: `store`, `firmware`, `bridges`, `default_bridge`, `nat`, `max_machines`, `max_archive_bytes`, `registries`, `build`, `faults` |
 | `backend` | optional; default QEMU |
 
 The host fails on `assets` or `system` with the replacement named. A store at the old `system.store` is the machine store: set `store` to it and nothing moves. SDK callers delete their `host` option (TypeScript) or `Launch(HostConfig)` (Go: `Connect(ctx)`).
 
-Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`. To remove the user service: `systemctl --user disable --now nestlet.socket nestlet.service`, then delete `nestlet.socket` and `nestlet.service` from `$XDG_CONFIG_HOME/systemd/user/` and run `systemctl --user daemon-reload`.
+Rollback: older binaries read the old `host.json` (reinstall the previous host together with its SDK versions: `nestlet@0.3.0` and the previous Go module); the new guest assets under `guest/<version>/` and the state under `$XDG_STATE_HOME/nestlet/` are inert for them, and an old host keeps using its `system.store`. To remove the user service: `systemctl --user disable --now nestletd.socket nestletd.service`, then delete `nestletd.socket` and `nestletd.service` from `$XDG_CONFIG_HOME/systemd/user/` and run `systemctl --user daemon-reload`.
 
 ### API compatibility
 
@@ -285,7 +290,7 @@ Rollback: reinstall the previous host binary and package (`nestlet@0.2.0`) toget
 
 How the convergence resolved the points of task 1.3, checked against the code. Paths are under `crates/nestlet-runtime/src`.
 
-**One image source.** `CreateMachine` takes exactly one of a sealed disk (`disk_id`) and a catalog image (`image`), refused with `INVALID_ARGUMENT` before anything is created otherwise. The host `images` map and `configured_image_id` (field 13, now `reserved`) are gone: the catalog (filled by pull, `LoadImage` or build) is the only image source. A reference that is not in the catalog is pulled first under the registry policy (`host_grpc/machines.rs`, `ensure_image`); one already present is used as is. The imported image cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). The image's command is read from the catalog config by `StartMachineWorkload(image_default)`; `ProcessStart.image_default` of `RunMachineProcess` resolves it the same way (`process::image_default_argv`), and `nestlet run IMAGE` without a command sends it; the SDKs send it as `imageDefault` of `spawn` / `ImageDefault` of `Spawn`.
+**One image source.** `CreateMachine` takes exactly one of a sealed disk (`disk_id`) and a catalog image (`image`), refused with `INVALID_ARGUMENT` before anything is created otherwise. The host `images` map and `configured_image_id` (field 13, now `reserved`) are gone: the catalog (filled by pull, `LoadImage` or build) is the only image source. A reference that is not in the catalog is pulled first under the registry policy (`host_grpc/machines/images.rs`, `ensure_image`); one already present is used as is. The imported image cannot be removed while a machine pins it; the machine holds a shared lock on the digest for as long as it exists (`images.rs`). The image's command is read from the catalog config by `StartMachineWorkload(image_default)`; `ProcessStart.image_default` of `RunMachineProcess` resolves it the same way (`process::image_default_argv`), and `nestlet run IMAGE` without a command sends it; the SDKs send it as `imageDefault` of `spawn` / `ImageDefault` of `Spawn`.
 
 **Migration.** A `host.json` with an `images` key fails to load: ``removed field `images`: use the image catalog; `nestlet run <ref>` or `builder().image(ref)` pull an image, `loadImage` loads an archive``. A client that sent `configured_image_id` now sends `image: { reference }`; the reserved field is ignored on the wire and the request fails the one-source check. A layout that was served from a local directory is imported once with `loadImage` (tar the layout) and then started by its tag. `default_image` and `default_shell` fail to load too: bare `nestlet run` is `alpine` and `/bin/sh`, and anything else is passed on the command line (`nestlet run -it debian /bin/bash`).
 
@@ -293,14 +298,14 @@ How the convergence resolved the points of task 1.3, checked against the code. P
 
 | Machine | `nat` | bridge plan | volumes | forwarded port |
 | --- | --- | --- | --- | --- |
-| image | yes unless `"nat": false`, with passt; the guest configures itself | no | no | `guest_tcp_port` with `nat` and `tcp_forward` |
+| image | yes unless `"nat": false`, with passt; the guest configures itself | no | yes | `guest_tcp_port` with `nat` and `tcp_forward` |
 | system disk | yes | yes, only approved bridges, DHCP or static, confirmed by the guest within `network_timeout_ms` | yes | with `nat` |
 
-Refusals: `unsupported-for-image-machines` (bridge or volumes on an image machine), `network-unavailable` ("nat network is not available" without `system.nat`), `bridge-not-approved`. `NegotiateCapabilities` reports `nat_network`, `tcp_forward`, `bridge_network`, `bridges`, `default_bridge`, `machine_process` and `machine_lease_ms`; the CLI refuses `--network` unless `nat_network` is set. The loopback port of a forward is reserved without atomicity.
+Refusals: `unsupported-for-image-machines` (a bridge on an image machine), `network-unavailable` ("nat network is not available" without `system.nat`), `bridge-not-approved`. `NegotiateCapabilities` reports `nat_network`, `tcp_forward`, `bridge_network`, `bridges`, `default_bridge`, `machine_process` and `machine_lease_ms`; the CLI refuses `--network` unless `nat_network` is set. The loopback port of a forward is reserved without atomicity.
 
 **Limits.** Process requests: at most 1024 arguments and environment entries, 16384 bytes per string, 256 bytes of user, 65536 bytes per request, absolute `cwd`, unique environment keys; stdin frames of 8 KiB and 1 MiB in total, a queue of 4; 10 s for the first message. Pages: 100 by default, 1000 at most; a malformed or foreign token is `INVALID_ARGUMENT`. Retained finished machines: 1024 per host session. Start timeout 120 s (at most 600 s), network 30 s, exec 60 s. `max_machines` 1 to 64, `lease_ms` 1000 to 300000.
 
-**Authorization.** Only the host's own user (`peer_allowed` closes other UIDs; the socket is `0600` in a `0700` directory). There is no separation between processes of that user and no per-handle owner check; whether to add one is question 3 below.
+**Authorization.** A user host accepts only its own user. A system host identifies each connection by its peer UID and separates users' resources. Processes with the same UID are not separated.
 
 **Errors.** Every failure carries an `ErrorInfo` with domain `nestlet.dev` and a reason from `api/nestlet/machines/v1/errors.proto`; a status without its own reason gets the generic one. Guest refusals map to `INVALID_ARGUMENT`, `RESOURCE_EXHAUSTED`, `DEADLINE_EXCEEDED`, `UNSUPPORTED_CAPABILITY` (metadata `capability`) and otherwise `UNAVAILABLE`. A workload takes a UUID `request_id`; `image_default` and `argv` are exclusive (`INVALID_ARGUMENT`), for a workload and for a process start; the image default of a system-disk machine is `FAILED_PRECONDITION` (`UNSUPPORTED_FOR_IMAGE_MACHINES`), as is an image without a valid nonempty command; replaying a `request_id` with other input is `ALREADY_EXISTS`.
 
@@ -308,4 +313,4 @@ Refusals: `unsupported-for-image-machines` (bridge or volumes on an image machin
 
 ## Where this was checked
 
-`crates/nestlet-runtime/src/host_grpc.rs` (configuration), `host_grpc/machines.rs` (owner, grace, snapshots, identity), `system_disks.rs`, `volumes.rs`, `images.rs`, `captures.rs`, `build/`, `registry/policy.rs`, `lifecycle.rs`, `crates/nestlet-vmm/src/tap.rs`, `api/nestlet/machines/v1/*.proto`, `sdks/go/src/host.go`, `sdks/typescript/src/host/`, and the READMEs of the runtime, the API and both SDKs. Evidence for each capability is tabulated in the [conformance evidence](../runtime/conformance-evidence.md).
+`crates/nestlet-runtime/src/host_grpc.rs` (configuration), `host_grpc/machines.rs` (owner, grace, identity), `host_grpc/machines/snapshots.rs`, `system_disks.rs`, `volumes.rs`, `images.rs`, `captures.rs`, `build/`, `registry/policy.rs`, `lifecycle.rs`, `crates/nestlet-vmm/src/tap.rs`, `api/nestlet/machines/v1/*.proto`, `sdks/go/src/host.go`, `sdks/typescript/src/host/`, and the READMEs of the runtime, the API and both SDKs. Evidence for each capability is tabulated in the [conformance evidence](../runtime/conformance-evidence.md).

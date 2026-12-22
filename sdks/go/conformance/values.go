@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -29,6 +30,8 @@ type scope struct {
 	files    string
 	// dial opens another client of the scenario's host, which runSteps closes with the others.
 	dial func() (*nestlet.Client, error)
+	// restart is host.restart: it returns the first client of the new host, closed with the others.
+	restart func(ctx context.Context) (*nestlet.Client, error)
 }
 
 const maxSafe = 1 << 53

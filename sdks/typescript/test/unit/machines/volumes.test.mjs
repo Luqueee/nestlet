@@ -5,8 +5,6 @@ import { MachineError } from '../../../dist/index.js';
 import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
 import { volumeHandlers } from '../../support/volumes-host.mjs';
 
-const MiB = 1024n * 1024n;
-
 /** @param {Partial<import('../../support/machines-host.mjs').Handlers>} [handlers] */
 const volumeHost = (handlers = {}) => fakeHost({ ...volumeHandlers(), ...handlers });
 
@@ -17,36 +15,35 @@ const start = (client, ...mounts) => {
   return builder.start();
 };
 
-await test('creates, opens and removes volumes as frozen plain data', async () => {
+await test('creates, opens and removes directory volumes as frozen plain data', async () => {
   const host = await volumeHost();
   try {
     const { machines } = host.client;
-    const created = await machines.createVolume('data', 64 * 1024 * 1024);
+    const created = await machines.createVolume('data');
     assert.deepEqual(created, {
       kind: 'volume',
       name: 'data',
       id: 'vol-1',
-      sizeBytes: 64n * MiB,
+      path: '/srv/nestlet/volumes/data-1',
       mounted: false,
     });
     assert.ok(Object.isFrozen(created));
-    assert.equal(typeof created.sizeBytes, 'bigint');
     assert.deepEqual(await machines.openVolume('data'), created);
-    const big = await machines.createVolume('big', 100n * MiB);
-    assert.equal(big.sizeBytes, 100n * MiB);
+    const supplied = await machines.createVolume('shared', { path: '/srv/team/shared' });
+    assert.equal(supplied.path, '/srv/team/shared');
     assert.deepEqual(await machines.removeVolume(created), created);
-    assert.equal((await machines.removeVolume('big')).name, 'big');
+    assert.equal((await machines.removeVolume('shared')).name, 'shared');
     await assert.rejects(machines.openVolume('data'), kind('not-found'));
     assert.deepEqual(
-      host.requests.createVolume.map((r) => [r.name, r.sizeBytes]),
+      host.requests.createVolume.map((r) => [r.name, r.path]),
       [
-        ['data', 64n * MiB],
-        ['big', 100n * MiB],
+        ['data', undefined],
+        ['shared', '/srv/team/shared'],
       ],
     );
     assert.deepEqual(
       host.requests.removeVolume.map((r) => r.name),
-      ['data', 'big'],
+      ['data', 'shared'],
     );
   } finally {
     await host.close();
@@ -57,14 +54,10 @@ await test('maps volume failures to kinds and never exposes host text', async ()
   const host = await volumeHost();
   try {
     const { machines } = host.client;
-    await machines.createVolume('a', 100n * MiB);
-    await assert.rejects(machines.createVolume('a', MiB), kind('already-exists'));
+    await machines.createVolume('a');
+    await assert.rejects(machines.createVolume('a'), kind('already-exists'));
     await assert.rejects(machines.openVolume('nope'), kind('not-found'));
     await assert.rejects(machines.removeVolume('nope'), kind('not-found'));
-    // Above the per-volume limit, then above the total quota.
-    await assert.rejects(machines.createVolume('huge', 129n * MiB), kind('resource-exhausted'));
-    await assert.rejects(machines.createVolume('over', 100n * MiB), kind('resource-exhausted'));
-    await machines.createVolume('fits', 92n * MiB);
   } finally {
     await host.close();
   }
@@ -81,9 +74,14 @@ await test('maps volume failures to kinds and never exposes host text', async ()
       throw new Fail(status.FAILED_PRECONDITION, 'volume in use: secret');
     },
     snapshot: () => {
-      throw new Fail(status.FAILED_PRECONDITION, 'something else', 'unsupported_with_volumes', {
-        action: 'snapshotted',
-      });
+      throw new Fail(
+        status.FAILED_PRECONDITION,
+        'something else',
+        'unsupported_for_image_machines',
+        {
+          action: 'snapshotted',
+        },
+      );
     },
     start: () => {
       throw new Fail(status.FAILED_PRECONDITION, 'unsupported with volumes: secret');
@@ -93,13 +91,13 @@ await test('maps volume failures to kinds and never exposes host text', async ()
     const { machines } = leaky.client;
     await assert.rejects(machines.openVolume('v'), kind('failed-precondition'));
     await assert.rejects(machines.removeVolume('v'), kind('failed-precondition'));
-    await assert.rejects(machines.createVolume('v', MiB), kind('invalid-argument'));
+    await assert.rejects(machines.createVolume('v'), kind('invalid-argument'));
     await assert.rejects(start(leaky.client), kind('failed-precondition'));
     await assert.rejects(
       machines.snapshot('m', 's'),
       (error) =>
         error instanceof MachineError &&
-        error.kind === 'unsupported-with-volumes' &&
+        error.kind === 'unsupported-for-image-machines' &&
         !error.message.includes('secret'),
     );
   } finally {
@@ -107,44 +105,80 @@ await test('maps volume failures to kinds and never exposes host text', async ()
   }
 });
 
-await test('a volume is exclusive to one running machine and mounts are echoed', async () => {
+await test('machines mount one volume at once, and mounts are echoed with their options', async () => {
   const host = await volumeHost();
   try {
     const { machines } = host.client;
-    const volume = await machines.createVolume('data', 64n * MiB);
-    const a = await start(host.client, volume);
-    assert.deepEqual(a.mounts, [{ volume: 'data', path: '/data0' }]);
+    const volume = await machines.createVolume('data');
+    const builder = machines.builder().system('b').cpus(1).memoryMiB(1);
+    const a = await builder.mount(volume, '/data').start();
+    assert.deepEqual(a.mounts, [
+      { volume: 'data', path: '/data', readOnly: false, guestUid: 0, guestGid: 0 },
+    ]);
     assert.ok(Object.isFrozen(a.mounts));
-    assert.deepEqual(
-      host.requests.start[0]?.mounts.map((m) => ({ volume: m.volume, path: m.path })),
-      [{ volume: 'data', path: '/data0' }],
+    const b = await builder
+      .mount('data', '/ro', { readOnly: true })
+      .mount('data', '/owned', { guestUid: 1001, guestGid: 1002 })
+      .start();
+    assert.deepEqual(b.mounts, [
+      { volume: 'data', path: '/ro', readOnly: true, guestUid: 0, guestGid: 0 },
+      { volume: 'data', path: '/owned', readOnly: false, guestUid: 1001, guestGid: 1002 },
+    ]);
+    // Read-write is always sent explicitly, and the guest owner only when given.
+    const sent = host.requests.start.map((r) =>
+      r.mounts.map((m) => [m.path, m.readOnly, m.guestUid, m.guestGid]),
     );
+    assert.deepEqual(sent, [
+      [['/data', false, undefined, undefined]],
+      [
+        ['/ro', true, undefined, undefined],
+        ['/owned', false, 1001, 1002],
+      ],
+    ]);
     assert.equal((await machines.openVolume('data')).mounted, true);
-    await assert.rejects(start(host.client, 'data'), kind('volume-in-use'));
     await assert.rejects(machines.removeVolume(volume), kind('volume-in-use'));
-    assert.equal(a.state, 'running');
     await a.stop();
+    await b.stop();
     assert.deepEqual(a.mounts, []);
     assert.equal((await machines.openVolume('data')).mounted, false);
-    const b = await start(host.client, 'data');
-    assert.deepEqual(b.mounts, [{ volume: 'data', path: '/data0' }]);
-    await b.destroy();
-    assert.deepEqual(b.mounts, []);
     await machines.removeVolume('data');
   } finally {
     await host.close();
   }
 });
 
-await test('snapshot and fork of a machine with mounts are unsupported', async () => {
+await test('mount options are checked before any request', async () => {
+  const host = await volumeHost();
+  try {
+    const builder = host.client.machines.builder().system('b').cpus(1).memoryMiB(1);
+    assert.throws(() => builder.mount('v', '/a', { readOnly: 'yes' }), field('mount'));
+    for (const id of [-1, 1.5, 2 ** 32, Number.NaN])
+      for (const key of ['guestUid', 'guestGid'])
+        assert.throws(() => builder.mount('v', '/a', { [key]: id }), field(key));
+    assert.equal(host.requests.start.length, 0);
+  } finally {
+    await host.close();
+  }
+});
+
+await test('snapshot and fork of a machine with mounts need an explicit volume mode', async () => {
   const host = await volumeHost();
   try {
     const { machines } = host.client;
-    await machines.createVolume('data', 64n * MiB);
+    await machines.createVolume('data');
     const mounted = await start(host.client, 'data');
-    await assert.rejects(mounted.snapshot('s'), kind('unsupported-with-volumes'));
-    await assert.rejects(mounted.fork(), kind('unsupported-with-volumes'));
+    await assert.rejects(mounted.snapshot('s'), kind('invalid-argument'));
+    await assert.rejects(mounted.fork(), kind('invalid-argument'));
     assert.equal(mounted.state, 'running');
+    assert.equal((await mounted.snapshot('shared', { volumeMode: 'shared' })).name, 'shared');
+    assert.equal((await mounted.snapshot('copy', { volumeMode: 'copy' })).name, 'copy');
+    assert.equal((await mounted.fork({ volumeMode: 'copy' })).state, 'running');
+    await assert.rejects(mounted.snapshot('x', { volumeMode: 'both' }), field('volumeMode'));
+    await assert.rejects(mounted.fork({ volumeMode: 'both' }), field('volumeMode'));
+    assert.deepEqual(
+      [...host.requests.snapshot, ...host.requests.fork].map((r) => r.volumeMode),
+      [0, 1, 2, 0, 2],
+    );
     const plain = await start(host.client);
     assert.equal((await plain.snapshot('s')).name, 's');
     assert.deepEqual(plain.mounts, []);
@@ -172,7 +206,7 @@ await test('mount paths and overlaps are sent as given for the host to validate'
     await host.close();
   }
 });
-await test('rejects wrong argument kinds and invalid names and sizes locally', async () => {
+await test('rejects wrong argument kinds and invalid names locally', async () => {
   const host = await volumeHost();
   try {
     const { machines } = host.client;
@@ -185,19 +219,12 @@ await test('rejects wrong argument kinds and invalid names and sizes locally', a
       assert.throws(() => builder.mount(value, '/a'), field('mount'));
       await assert.rejects(machines.removeVolume(value), field('volume'));
     }
-    await assert.rejects(machines.createVolume('', MiB), field('name'));
-    for (const size of [0, -1, 1.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, 0n, -1n, 1n << 64n])
-      await assert.rejects(machines.createVolume('v', size), field('sizeBytes'));
-    for (const size of ['', '0', '-5', '1 MB', '1mb', '5XB'])
-      await assert.rejects(machines.createVolume('v', size), field('sizeBytes'));
+    await assert.rejects(machines.createVolume(''), field('name'));
+    await assert.rejects(machines.createVolume('v', { path: 5 }), field('path'));
     await assert.rejects(machines.openVolume(''), field('name'));
     assert.equal(host.requests.createVolume.length, 0);
     assert.equal(host.requests.openVolume.length, 0);
     assert.equal(host.requests.removeVolume.length, 0);
-    await assert.rejects(
-      machines.createVolume('max', (1n << 64n) - 1n),
-      kind('resource-exhausted'),
-    );
   } finally {
     await host.close();
   }
@@ -207,13 +234,15 @@ await test('a volume handle is host-scoped data: another host resolves it by nam
   const first = await volumeHost();
   const second = await volumeHost();
   try {
-    const volume = await first.client.machines.createVolume('data', 64n * MiB);
+    const volume = await first.client.machines.createVolume('data');
     await assert.rejects(second.client.machines.removeVolume(volume), kind('not-found'));
     await assert.rejects(start(second.client, volume), kind('not-found'));
     assert.equal(second.requests.removeVolume[0]?.name, 'data');
-    await second.client.machines.createVolume('data', 64n * MiB);
+    await second.client.machines.createVolume('data');
     const machine = await start(second.client, volume);
-    assert.deepEqual(machine.mounts, [{ volume: 'data', path: '/data0' }]);
+    assert.deepEqual(machine.mounts, [
+      { volume: 'data', path: '/data0', readOnly: false, guestUid: 0, guestGid: 0 },
+    ]);
   } finally {
     await first.close();
     await second.close();
@@ -222,11 +251,11 @@ await test('a volume handle is host-scoped data: another host resolves it by nam
 
 await test('volume calls are rejected without a request when the host has no volumes', async () => {
   const host = await fakeHost({
-    negotiate: () => ({ systemDisks: true, volumes: false, maxVolumeBytes: 0n }),
+    negotiate: () => ({ systemDisks: true, volumes: false }),
   });
   try {
     const { machines } = host.client;
-    await assert.rejects(machines.createVolume('v', MiB), kind('failed-precondition'));
+    await assert.rejects(machines.createVolume('v'), kind('failed-precondition'));
     await assert.rejects(machines.openVolume('v'), kind('failed-precondition'));
     await assert.rejects(machines.removeVolume('v'), kind('failed-precondition'));
     assert.equal(host.requests.createVolume.length, 0);
@@ -245,7 +274,7 @@ await test('volume calls are never retried after a lost connection', async () =>
   const host = await fakeHost({ createVolume: down, openVolume: down, removeVolume: down });
   try {
     const { machines } = host.client;
-    await assert.rejects(machines.createVolume('v', MiB), kind('unavailable'));
+    await assert.rejects(machines.createVolume('v'), kind('unavailable'));
     await assert.rejects(machines.openVolume('v'), kind('unavailable'));
     await assert.rejects(machines.removeVolume('v'), kind('unavailable'));
     assert.deepEqual(

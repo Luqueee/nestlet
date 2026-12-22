@@ -1,4 +1,4 @@
-// The pinned guest asset manifest, crates/nestlet-runtime/guest-assets.json: what `nestlet setup` verifies.
+// The pinned guest asset manifest, crates/nestlet-runtime/guest-assets.json: what `nestlet daemon install` verifies.
 import { root } from '../lib/root';
 import { sha256File } from '../lib/hash';
 
@@ -12,7 +12,7 @@ export interface Manifest {
   files: { name: string; size: number; sha256: string }[];
 }
 
-// Throws on anything `nestlet setup` would refuse; `text` is the file's contents.
+// Throws on anything `nestlet daemon install` would refuse; `text` is the file's contents.
 export function parseManifest(text: string): Manifest {
   const m = JSON.parse(text) as Manifest;
   const keys = (o: object) => Object.keys(o).sort().join();

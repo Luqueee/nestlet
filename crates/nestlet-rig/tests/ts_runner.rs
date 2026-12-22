@@ -21,7 +21,7 @@ fn checkout(tag: &str) -> std::path::PathBuf {
     std::fs::write(sdk.join("src/index.ts"), "").unwrap();
     std::fs::write(sdk.join("node_modules/dep/index.js"), "").unwrap();
     std::fs::write(sdk.join("src/generated/shared.ts"), "checkout").unwrap();
-    std::fs::write(sdk.join("test/conformance/run.mjs"), "").unwrap();
+    std::fs::write(sdk.join("test/conformance/run.ts"), "").unwrap();
     // Wipes `src/generated` and `dist` and rewrites them, as `scripts/build.mjs` does.
     std::fs::write(
         sdk.join("scripts/build.mjs"),
@@ -67,7 +67,7 @@ fn concurrent_builds_do_not_touch_the_checkout_or_each_other() {
             own
         );
         assert!(!dir.join("src/generated/shared.ts").exists());
-        assert!(dir.join("test/conformance/run.mjs").exists());
+        assert!(dir.join("test/conformance/run.ts").exists());
         // Same installed packages as the checkout, not a copy.
         assert!(dir.join("node_modules/dep/index.js").exists());
     }

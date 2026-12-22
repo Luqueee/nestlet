@@ -62,9 +62,9 @@ test(
     const { HostSetupError, Image, Machine, Volume, createNestletClient } =
       await import('../../dist/index.js');
     const dir = await mkdtemp(join(lab.cacheDir, 'managed-test-'));
-    const executable = join(dir, 'nestlet-host');
+    const executable = join(dir, 'nestletd');
     const profile = join(dir, 'host.json');
-    const script = join(dir, 'child.mjs');
+    const script = join(dir, 'child.ts');
     const config = hostConfig(lab, join(dir, 'unused.sock'), 2);
     delete config.socket;
     const names = ['PATH', 'TMPDIR', 'NESTLET_CONFIG', 'NESTLET_SOCKET'];
@@ -87,17 +87,17 @@ test(
       const image = await Image.load(ociArchive);
       await assert.rejects(
         withoutInstall(dir, () => Machine.start(image)),
-        (error) => error instanceof HostSetupError && /nestlet setup/.test(error.message),
+        (error) => error instanceof HostSetupError && /nestlet daemon install/.test(error.message),
       );
       machine = await Machine.start(image);
       const volumeName = `managed-${randomUUID().slice(0, 8)}`;
-      volume = await Volume.create(volumeName, '16MiB');
+      volume = await Volume.create(volumeName);
       const result = await machine.exec(['/workload', 'context']);
       assert.equal(result.exitCode, 0);
       const module = fileURLToPath(new URL('../../dist/index.js', import.meta.url));
       await writeFile(
         script,
-        `import { Machine, Volume } from ${JSON.stringify(module)};\nconst machine = await Machine.start({ image: ${JSON.stringify(image.digest)} });\nlet conflict = false;\ntry { await Volume.create(${JSON.stringify(volumeName)}, '16MiB'); } catch (error) { if (error.kind !== 'already-exists') throw error; conflict = true; }\nif (!conflict) throw new Error('duplicate volume was accepted');\nconsole.log('ready');\nawait new Promise(resolve => process.stdin.once('data', resolve));\nawait machine.destroy();\n`,
+        `import { Machine, Volume } from ${JSON.stringify(module)};\nconst machine = await Machine.start({ image: ${JSON.stringify(image.digest)} });\nlet conflict = false;\ntry { await Volume.create(${JSON.stringify(volumeName)}); } catch (error) { if (error.kind !== 'already-exists') throw error; conflict = true; }\nif (!conflict) throw new Error('duplicate volume was accepted');\nconsole.log('ready');\nawait new Promise(resolve => process.stdin.once('data', resolve));\nawait machine.destroy();\n`,
       );
       child = spawn(process.execPath, [script], { stdio: ['pipe', 'pipe', 'pipe'] });
       child.stdin.on('error', () => {});

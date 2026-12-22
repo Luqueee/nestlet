@@ -1,3 +1,5 @@
+//go:build linux && amd64 && cgo
+
 package nestlet
 
 import (
@@ -6,61 +8,49 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 )
 
-// fakeHost puts a `nestlet-host` shell script first on PATH; it follows the managed protocol by
-// answering on fd 4.
-func fakeHost(t *testing.T, body string) {
-	t.Helper()
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "nestlet-host"), []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+func TestConnectIsLazyAndDoesNotUseTheUserSocketOrDaemon(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("PATH", dir)
+	if err := os.Mkdir(filepath.Join(dir, "nestlet"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-}
-
-func TestConnectPrefersTheStandardSocketAndNeverStopsIt(t *testing.T) {
-	runtime := t.TempDir()
-	t.Setenv("XDG_RUNTIME_DIR", runtime)
-	t.Setenv("PATH", "") // a private host would fail
-	if err := os.Mkdir(filepath.Join(runtime, "nestlet"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	socket := filepath.Join(runtime, "nestlet/host.sock")
-	listener, err := net.Listen("unix", socket)
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "nestlet/host.sock"), Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	marker := filepath.Join(dir, "executed")
+	if err := os.WriteFile(filepath.Join(dir, "nestletd"), []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	client, err := Connect(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := client.conn.Target(); got != "unix:"+socket {
-		t.Fatalf("connected to %s", got)
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if client.stop != nil {
-		t.Fatal("a borrowed host has a stop function")
+	if err := listener.SetDeadline(time.Now().Add(20 * time.Millisecond)); err != nil {
+		t.Fatal(err)
 	}
-	_ = client.Close()
+	if conn, err := listener.Accept(); err == nil {
+		conn.Close()
+		t.Fatal("Connect contacted a daemon")
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Connect launched a daemon: %v", err)
+	}
 }
 
-func TestMissingHostOrAssetsIsASetupErrorNamingSetup(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	var setup *SetupError
-	if _, err := Connect(context.Background()); !errors.As(err, &setup) || !strings.Contains(err.Error(), "nestlet setup") {
-		t.Fatalf("a missing nestlet-host gave %v", err)
-	}
-	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"server_exited\",\"message\":\"guest assets are not installed; run `nestlet setup`\",\"cleanup\":\"confirmed\"}' >&4\n")
-	if _, err := Connect(context.Background()); !errors.As(err, &setup) {
-		t.Fatalf("a host without assets gave %v", err)
-	}
-	fakeHost(t, "echo '{\"status\":\"error\",\"code\":\"config_invalid\",\"message\":\"bad\",\"cleanup\":\"none\"}' >&4\n")
-	if _, err := Connect(context.Background()); err == nil || errors.As(err, &setup) {
-		t.Fatalf("another startup failure gave %v", err)
+func TestConnectRejectsCancelledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Connect(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
 	}
 }

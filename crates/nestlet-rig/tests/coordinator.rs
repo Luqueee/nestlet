@@ -206,17 +206,17 @@ fn a_ts_report_is_in_the_runners_format_with_the_earliest_real_start() {
 
 #[test]
 fn a_node_whose_binaries_differ_or_are_missing_is_refused_by_name() {
-    for (reported, wanted) in [(r#"{"nestlet-host":"bb"}"#, "differs"), ("{}", "missing")] {
+    for (reported, wanted) in [(r#"{"nestletd":"bb"}"#, "differs"), ("{}", "missing")] {
         let hello = format!(
             "{{\"type\":\"hello\",\"protocol\":{},\"rig\":\"x\",\"binaries\":{reported}}}\n",
             nestlet_rig::protocol::PROTOCOL
         );
         let mut link = scripted("far", nestlet_rig::protocol::PROTOCOL);
         link.channel.from_agent = Box::new(Cursor::new(hello.into_bytes()));
-        link.expected = Some([("nestlet-host".to_string(), "aa".to_string())].into());
+        link.expected = Some([("nestletd".to_string(), "aa".to_string())].into());
         let summary = drive(vec![link], go(&["s.1"]), 20_000, &mut History::default());
         assert!(
-            summary.refused[0].1.contains("nestlet-host") && summary.refused[0].1.contains(wanted),
+            summary.refused[0].1.contains("nestletd") && summary.refused[0].1.contains(wanted),
             "{:?}",
             summary.refused
         );

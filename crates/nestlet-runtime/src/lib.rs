@@ -4,6 +4,8 @@ mod build;
 mod captures;
 mod cli;
 mod control;
+#[cfg(target_os = "linux")]
+mod embedded;
 mod flock;
 mod foreground;
 mod guest_oci;
@@ -12,25 +14,35 @@ mod host_grpc;
 mod images;
 #[doc(hidden)]
 pub mod install;
+mod kept;
 mod lifecycle;
 mod process;
 mod readiness;
 mod registry;
 mod resources;
 mod run;
+#[cfg(target_os = "linux")]
+mod runtime_storage;
+pub mod shared_volume;
+mod state;
 mod system_disks;
+#[cfg(target_os = "linux")]
+mod verified_engine;
+mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
+#[cfg(target_os = "linux")]
+pub use embedded::{EmbeddedRuntime, MessageStream};
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
 #[doc(hidden)]
 pub use host_grpc::{host_store, locate_host_config, serve_host};
-pub use images::{ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
+pub use images::{Actor, ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
 pub use lifecycle::{
     MacOsWorkspaceConfig, ProxyConfig, StartError, SystemWorkspaceConfig, Workspace,
     WorkspaceConfig,
@@ -51,8 +63,12 @@ pub use process::{
 pub use registry::{PullLimits, Reference, Registries, RegistryPolicy, pull_layout};
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
+#[cfg(target_os = "linux")]
+pub use runtime_storage::{RuntimeMetadata, RuntimeStorage, StorageFileMode};
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
-pub use volumes::{VolumeLease, VolumeLimits, VolumeManifest, VolumeStore};
+#[cfg(target_os = "linux")]
+pub use verified_engine::VerifiedEngine;
+pub use volumes::{VolumeLease, VolumeManifest, VolumeStore};
 
 #[cfg(test)]
 #[path = "../tests/unit/resources.rs"]

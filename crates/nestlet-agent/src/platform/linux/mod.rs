@@ -7,6 +7,7 @@ use std::time::Duration;
 
 mod exec_observer;
 pub(crate) mod files;
+pub(crate) mod mount;
 pub(crate) mod network;
 pub(crate) mod process;
 pub(crate) mod workspace;
@@ -166,6 +167,7 @@ pub(crate) fn capabilities() -> Vec<i32> {
         Capability::Files as i32,
         Capability::LanNetwork as i32,
         Capability::GuestForeground as i32,
+        Capability::FilesystemMount as i32,
     ];
     // Test-only (`RUSTFLAGS='--cfg nestlet_hide_capability="foreground"'`): an agent that lacks a
     // capability image workloads need, to prove the boot validation of a prepared guest refuses it.

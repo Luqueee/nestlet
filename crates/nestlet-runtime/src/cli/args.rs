@@ -9,9 +9,35 @@ pub(super) struct Invocation {
     pub command: Command,
 }
 
+/// One `--volume NAME:GUEST_PATH[:OPTIONS]` of `run`; the host validates all of it.
+#[derive(Debug, PartialEq)]
+pub(super) struct Mount {
+    pub volume: String,
+    pub path: String,
+    pub read_only: bool,
+    pub guest_uid: Option<u32>,
+    pub guest_gid: Option<u32>,
+}
+
+/// `--volume-mode` of `snapshot` and `fork`: absent is left to the host, which refuses it when
+/// the machine has directory mounts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum VolumeMode {
+    Shared,
+    Copy,
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Help,
+    HelpFor(String),
+    Completion(String),
+    Daemon {
+        action: String,
+        user: bool,
+        verbose: bool,
+        follow: bool,
+    },
     List,
     Setup(setup::Options),
     Run {
@@ -20,7 +46,105 @@ pub(super) enum Command {
         stdin: bool,
         tty: bool,
         network: bool,
+        remove: bool,
+        name: Option<String>,
+        mounts: Vec<Mount>,
     },
+    Exec {
+        machine: String,
+        argv: Vec<String>,
+        stdin: bool,
+        tty: bool,
+    },
+    Stop(String),
+    Start(String),
+    Rm {
+        machine: String,
+        force: bool,
+    },
+    /// `volume create NAME [--path DIR]`; the host validates the name and the path.
+    VolumeCreate {
+        name: String,
+        path: Option<String>,
+    },
+    VolumeOpen(String),
+    VolumeRm(String),
+    Snapshot {
+        machine: String,
+        name: String,
+        volume_mode: Option<VolumeMode>,
+    },
+    Fork {
+        machine: String,
+        name: Option<String>,
+        volume_mode: Option<VolumeMode>,
+    },
+}
+
+// The parser and shell completion share this command/option vocabulary.
+pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
+    (
+        "",
+        &[
+            "daemon",
+            "run",
+            "exec",
+            "ps",
+            "list",
+            "stop",
+            "start",
+            "rm",
+            "volume",
+            "snapshot",
+            "fork",
+            "completion",
+            "help",
+            "--host",
+            "--help",
+        ],
+    ),
+    (
+        "daemon",
+        &[
+            "install", "status", "start", "stop", "restart", "logs", "--help",
+        ],
+    ),
+    (
+        "daemon install",
+        &["--user", "--assets", "--no-units", "--linger", "--help"],
+    ),
+    ("daemon status", &["--user", "--verbose", "--help"]),
+    ("daemon logs", &["--user", "--follow", "--help"]),
+    ("daemon start", &["--user", "--help"]),
+    ("daemon stop", &["--user", "--help"]),
+    ("daemon restart", &["--user", "--help"]),
+    ("volume", &["create", "open", "rm", "--help"]),
+    ("volume create", &["--path", "--help"]),
+    (
+        "run",
+        &[
+            "-i",
+            "-t",
+            "-it",
+            "--rm",
+            "--name",
+            "--network",
+            "--volume",
+            "--help",
+        ],
+    ),
+    ("exec", &["-i", "-t", "-it", "--help"]),
+    ("rm", &["-f", "--help"]),
+    ("snapshot", &["--volume-mode", "--help"]),
+    ("fork", &["--name", "--volume-mode", "--help"]),
+    ("completion", &["bash", "zsh", "fish", "--help"]),
+];
+
+fn accepts(context: &str, value: &str) -> bool {
+    COMPLETIONS
+        .iter()
+        .find(|(name, _)| *name == context)
+        .is_some_and(|(_, values)| values.contains(&value))
 }
 
 pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invocation> {
@@ -42,13 +166,20 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invo
 fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args;
     let mut options = setup::Options {
+        user: false,
         assets: None,
         no_units: false,
         linger: false,
     };
     while let Some(arg) = args.next() {
+        if !arg.to_str().is_some_and(|value| {
+            accepts("daemon install", value.split('=').next().unwrap_or(value))
+        }) {
+            return Err(invalid());
+        }
         match arg.to_str() {
             Some("--no-units") => options.no_units = true,
+            Some("--user") => options.user = true,
             Some("--linger") => options.linger = true,
             Some("--assets") => options.assets = Some(args.next().ok_or_else(invalid)?.into()),
             Some(other) if other.starts_with("--assets=") => {
@@ -60,13 +191,263 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     Ok(Command::Setup(options))
 }
 
+fn parse_volume(mut args: impl Iterator<Item = OsString>) -> io::Result<Command> {
+    let Some(subcommand) = args.next() else {
+        return Ok(Command::HelpFor("volume".into()));
+    };
+    let mut args = args.peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        args.next();
+        if args.next().is_none() {
+            return Ok(Command::HelpFor(format!(
+                "volume {}",
+                subcommand.to_string_lossy()
+            )));
+        }
+        return Err(invalid());
+    }
+    if !subcommand
+        .to_str()
+        .is_some_and(|name| accepts("volume", name) && !name.starts_with('-'))
+    {
+        return Err(invalid());
+    }
+    let name = parse_machine(args.by_ref())?;
+    if subcommand == "open" || subcommand == "rm" {
+        if args.next().is_some() {
+            return Err(invalid());
+        }
+        return Ok(if subcommand == "open" {
+            Command::VolumeOpen(name)
+        } else {
+            Command::VolumeRm(name)
+        });
+    }
+    if subcommand != "create" {
+        return Err(invalid());
+    }
+    let mut path = None;
+    while let Some(arg) = args.next() {
+        let arg = arg.into_string().map_err(|_| invalid())?;
+        if !accepts("volume create", arg.split('=').next().unwrap_or(&arg)) {
+            return Err(invalid());
+        }
+        let value = if arg == "--path" {
+            args.next()
+                .ok_or_else(invalid)?
+                .into_string()
+                .map_err(|_| invalid())?
+        } else if let Some(value) = arg.strip_prefix("--path=") {
+            value.to_owned()
+        } else {
+            return Err(invalid());
+        };
+        if path.replace(reference(value)?).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(Command::VolumeCreate { name, path })
+}
+
+/// `NAME:GUEST_PATH[:OPTIONS]`, OPTIONS being comma-separated `ro`, `rw`, `uid=N` and `gid=N`.
+fn parse_mount(value: &str) -> io::Result<Mount> {
+    let mut parts = value.splitn(3, ':');
+    let volume = reference(parts.next().unwrap_or_default().to_owned())?;
+    let path = reference(parts.next().ok_or_else(invalid)?.to_owned())?;
+    let mut mount = Mount {
+        volume,
+        path,
+        read_only: false,
+        guest_uid: None,
+        guest_gid: None,
+    };
+    for option in parts
+        .next()
+        .into_iter()
+        .flat_map(|options| options.split(','))
+    {
+        match option {
+            "ro" => mount.read_only = true,
+            "rw" => mount.read_only = false,
+            _ => {
+                let id = |value: &str| value.parse::<u32>().map_err(|_| invalid());
+                if let Some(uid) = option.strip_prefix("uid=") {
+                    mount.guest_uid = Some(id(uid)?);
+                } else if let Some(gid) = option.strip_prefix("gid=") {
+                    mount.guest_gid = Some(id(gid)?);
+                } else {
+                    return Err(invalid());
+                }
+            }
+        }
+    }
+    Ok(mount)
+}
+
+fn parse_mode(value: &str) -> io::Result<VolumeMode> {
+    match value {
+        "shared" => Ok(VolumeMode::Shared),
+        "copy" => Ok(VolumeMode::Copy),
+        _ => Err(invalid()),
+    }
+}
+
+/// `snapshot MACHINE NAME [--volume-mode MODE]` and `fork MACHINE [--name NAME] [--volume-mode MODE]`.
+fn parse_checkpoint(
+    command: &str,
+    mut args: impl Iterator<Item = OsString>,
+) -> io::Result<Command> {
+    let machine = parse_machine(args.by_ref())?;
+    let snapshot = command == "snapshot";
+    let mut name = if snapshot {
+        Some(parse_machine(args.by_ref())?)
+    } else {
+        None
+    };
+    let mut volume_mode = None;
+    let mut named = false;
+    while let Some(arg) = args.next() {
+        let arg = arg.into_string().map_err(|_| invalid())?;
+        let mut value = |flag: &str| -> io::Result<String> {
+            match arg.strip_prefix(&format!("{flag}=")) {
+                Some(value) => Ok(value.to_owned()),
+                None => args
+                    .next()
+                    .ok_or_else(invalid)?
+                    .into_string()
+                    .map_err(|_| invalid()),
+            }
+        };
+        if !accepts(command, arg.split('=').next().unwrap_or(&arg)) {
+            return Err(invalid());
+        }
+        if arg == "--volume-mode" || arg.starts_with("--volume-mode=") {
+            if volume_mode
+                .replace(parse_mode(&value("--volume-mode")?)?)
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        } else if !snapshot && (arg == "--name" || arg.starts_with("--name=")) {
+            if std::mem::replace(&mut named, true) {
+                return Err(invalid());
+            }
+            name = Some(reference(value("--name")?)?);
+        } else {
+            return Err(invalid());
+        }
+    }
+    Ok(if snapshot {
+        Command::Snapshot {
+            machine,
+            name: name.unwrap_or_default(),
+            volume_mode,
+        }
+    } else {
+        Command::Fork {
+            machine,
+            name,
+            volume_mode,
+        }
+    })
+}
+
 fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args;
     let Some(command) = args.next() else {
         return Ok(Command::Help);
     };
     if command == "setup" {
-        return parse_setup(args);
+        return Err(io::Error::other(
+            "`nestlet setup` was replaced by `nestlet daemon install`; add `--user` for a user host",
+        ));
+    }
+    if command != "--help"
+        && command != "-h"
+        && !command.to_str().is_some_and(|name| accepts("", name))
+    {
+        return Err(invalid());
+    }
+    if command == "daemon" {
+        let Some(action) = args.next() else {
+            return Ok(Command::HelpFor("daemon".into()));
+        };
+        let action = action.into_string().map_err(|_| invalid())?;
+        let rest = args.collect::<Vec<_>>();
+        if matches!(action.as_str(), "--help" | "-h") && rest.is_empty() {
+            return Ok(Command::HelpFor("daemon".into()));
+        }
+        if rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+            if matches!(
+                action.as_str(),
+                "install" | "status" | "start" | "stop" | "restart" | "logs"
+            ) {
+                return Ok(Command::HelpFor(format!("daemon {action}")));
+            }
+            return Err(invalid());
+        }
+        if action == "install" {
+            return parse_setup(rest.into_iter());
+        }
+        if !accepts("daemon", &action) || action.starts_with('-') {
+            return Err(invalid());
+        }
+        let (mut user, mut verbose, mut follow) = (false, false, false);
+        for arg in rest {
+            if !arg
+                .to_str()
+                .is_some_and(|value| accepts(&format!("daemon {action}"), value))
+            {
+                return Err(invalid());
+            }
+            if arg == "--user" && !user {
+                user = true;
+            } else if arg == "--verbose" && action == "status" && !verbose {
+                verbose = true;
+            } else if arg == "--follow" && action == "logs" && !follow {
+                follow = true;
+            } else {
+                return Err(invalid());
+            }
+        }
+        return Ok(Command::Daemon {
+            action,
+            user,
+            verbose,
+            follow,
+        });
+    }
+    if command == "completion" {
+        let shell = args
+            .next()
+            .ok_or_else(invalid)?
+            .into_string()
+            .map_err(|_| invalid())?;
+        return if args.next().is_none() {
+            if shell == "--help" || shell == "-h" {
+                Ok(Command::HelpFor("completion".into()))
+            } else {
+                Ok(Command::Completion(shell))
+            }
+        } else {
+            Err(invalid())
+        };
+    }
+    let mut args = args.peekable();
+    if args
+        .peek()
+        .is_some_and(|arg| arg == "--help" || arg == "-h")
+    {
+        args.next();
+        if args.next().is_none() {
+            return Ok(Command::HelpFor(
+                command.into_string().map_err(|_| invalid())?,
+            ));
+        }
+        return Err(invalid());
     }
     if command == "help" || command == "--help" || command == "-h" {
         return if args.next().is_none() {
@@ -82,26 +463,113 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             Err(invalid())
         };
     }
+    if command == "stop" || command == "start" {
+        let machine = parse_machine(args.by_ref())?;
+        if args.next().is_some() {
+            return Err(invalid());
+        }
+        return Ok(if command == "stop" {
+            Command::Stop(machine)
+        } else {
+            Command::Start(machine)
+        });
+    }
+    if command == "volume" {
+        return parse_volume(args);
+    }
+    if command == "snapshot" || command == "fork" {
+        return parse_checkpoint(command.to_str().ok_or_else(invalid)?, args);
+    }
+    if command == "rm" {
+        let mut machine = args.next().ok_or_else(invalid)?;
+        let force = machine == "-f" && accepts("rm", "-f");
+        if force {
+            machine = args.next().ok_or_else(invalid)?;
+        }
+        let machine = reference(machine.into_string().map_err(|_| invalid())?)?;
+        if args.next().is_some() {
+            return Err(invalid());
+        }
+        return Ok(Command::Rm { machine, force });
+    }
+    if command == "exec" {
+        let (mut stdin, mut tty, mut separator) = (false, false, false);
+        let mut machine = None;
+        for arg in args.by_ref() {
+            let arg = arg.into_string().map_err(|_| invalid())?;
+            if !separator && arg == "--" {
+                separator = true;
+            } else if !separator && arg.starts_with('-') {
+                if !interactive("exec", &arg, &mut stdin, &mut tty) {
+                    return Err(invalid());
+                }
+            } else {
+                machine = Some(reference(arg)?);
+                break;
+            }
+        }
+        let argv = args
+            .map(|arg| arg.into_string().map_err(|_| invalid()))
+            .collect::<io::Result<Vec<_>>>()?;
+        let machine = machine.ok_or_else(invalid)?;
+        if argv.is_empty() {
+            return Err(invalid());
+        }
+        return Ok(Command::Exec {
+            machine,
+            argv,
+            stdin,
+            tty,
+        });
+    }
     if command != "run" {
         return Err(invalid());
     }
     let mut stdin = false;
     let mut tty = false;
     let mut network = false;
+    let mut remove = false;
+    let mut name = None;
+    let mut mounts = Vec::new();
     let mut separator = false;
     let mut image = None;
-    for arg in args.by_ref() {
+    while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
+        if !separator
+            && arg.starts_with("--")
+            && arg != "--"
+            && !accepts("run", arg.split('=').next().unwrap_or(&arg))
+        {
+            return Err(invalid());
+        }
         if !separator && arg == "--" {
             separator = true;
         } else if !separator && arg == "--network" {
             network = true;
+        } else if !separator && arg == "--rm" {
+            remove = true;
+        } else if !separator && arg == "--name" {
+            name = Some(reference(
+                args.next()
+                    .ok_or_else(invalid)?
+                    .into_string()
+                    .map_err(|_| invalid())?,
+            )?);
+        } else if !separator && let Some(value) = arg.strip_prefix("--name=") {
+            name = Some(reference(value.to_owned())?);
+        } else if !separator && arg == "--volume" {
+            let value = args
+                .next()
+                .ok_or_else(invalid)?
+                .into_string()
+                .map_err(|_| invalid())?;
+            mounts.push(parse_mount(&value)?);
+        } else if !separator && let Some(value) = arg.strip_prefix("--volume=") {
+            mounts.push(parse_mount(value)?);
         } else if !separator && arg.starts_with('-') {
-            if arg.len() < 2 || !arg[1..].bytes().all(|c| c == b'i' || c == b't') {
+            if !interactive("run", &arg, &mut stdin, &mut tty) {
                 return Err(invalid());
             }
-            stdin |= arg.as_bytes().contains(&b'i');
-            tty |= arg.as_bytes().contains(&b't');
         } else {
             image = Some(arg);
             break;
@@ -119,13 +587,50 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         stdin,
         tty,
         network,
+        remove,
+        name,
+        mounts,
     })
+}
+
+/// `-i`, `-t` or `-it` (any order); false for anything else.
+fn interactive(context: &str, arg: &str, stdin: &mut bool, tty: &mut bool) -> bool {
+    if arg.len() < 2
+        || !arg[1..].bytes().all(|c| match c {
+            b'i' => accepts(context, "-i"),
+            b't' => accepts(context, "-t"),
+            _ => false,
+        })
+    {
+        return false;
+    }
+    *stdin |= arg.as_bytes().contains(&b'i');
+    *tty |= arg.as_bytes().contains(&b't');
+    true
+}
+
+fn parse_machine(mut args: impl Iterator<Item = OsString>) -> io::Result<String> {
+    reference(
+        args.next()
+            .ok_or_else(invalid)?
+            .into_string()
+            .map_err(|_| invalid())?,
+    )
+}
+
+/// A machine ID or name, or a name to give: never empty (an empty name means none).
+fn reference(value: String) -> io::Result<String> {
+    if value.is_empty() {
+        Err(invalid())
+    } else {
+        Ok(value)
+    }
 }
 
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--network] IMAGE [COMMAND [ARG...]] | run [--network] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
+        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]] | run [--rm] [--name NAME] [--network] | exec [-i|-t|-it] MACHINE COMMAND [ARG...] | stop MACHINE | start MACHINE | rm [-f] MACHINE | run ... [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... | volume create NAME [--path DIR] | volume open NAME | volume rm NAME | snapshot MACHINE NAME [--volume-mode shared|copy] | fork MACHINE [--name NAME] [--volume-mode shared|copy] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
     )
 }
 
@@ -158,31 +663,310 @@ mod tests {
             other => panic!("{other:?}"),
         };
         assert_eq!(
-            setup(&["setup"]),
+            setup(&["daemon", "install"]),
             setup::Options {
+                user: false,
                 assets: None,
                 no_units: false,
                 linger: false
             }
         );
         assert_eq!(
-            setup(&["setup", "--no-units", "--assets", "/a"]),
+            setup(&["daemon", "install", "--no-units", "--assets", "/a"]),
             setup::Options {
+                user: false,
                 assets: Some("/a".into()),
                 no_units: true,
                 linger: false
             }
         );
-        assert!(setup(&["setup", "--linger"]).linger);
-        assert_eq!(setup(&["setup", "--assets=/b"]).assets, Some("/b".into()));
+        assert!(setup(&["daemon", "install", "--user", "--linger"]).linger);
+        assert!(setup(&["daemon", "install", "--user"]).user);
+        assert_eq!(
+            setup(&["daemon", "install", "--assets=/b"]).assets,
+            Some("/b".into())
+        );
         for args in [
-            &["setup", "--assets"][..],
-            &["setup", "x"],
-            &["setup", "--bogus"],
+            &["setup"][..],
+            &["daemon", "install", "--assets"],
+            &["daemon", "install", "x"],
+            &["daemon", "install", "--bogus"],
         ] {
             assert!(parse_str(args).is_err());
         }
     }
+    #[test]
+    fn daemon_options_and_help_are_scoped() {
+        assert_eq!(
+            parse_str(&["daemon"]).unwrap(),
+            Command::HelpFor("daemon".into())
+        );
+        assert_eq!(
+            parse_str(&["daemon", "status", "--user", "--verbose"]).unwrap(),
+            Command::Daemon {
+                action: "status".into(),
+                user: true,
+                verbose: true,
+                follow: false
+            }
+        );
+        assert_eq!(
+            parse_str(&["daemon", "logs", "--follow"]).unwrap(),
+            Command::Daemon {
+                action: "logs".into(),
+                user: false,
+                verbose: false,
+                follow: true
+            }
+        );
+        assert_eq!(
+            parse_str(&["daemon", "install", "--help"]).unwrap(),
+            Command::HelpFor("daemon install".into())
+        );
+        for args in [
+            &["daemon", "start", "--follow"][..],
+            &["daemon", "logs", "--verbose"],
+            &["daemon", "status", "--user", "--user"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn volume_create_takes_a_name_and_an_optional_path() {
+        let create = |name: &str, path: Option<&str>| Command::VolumeCreate {
+            name: name.into(),
+            path: path.map(Into::into),
+        };
+        assert_eq!(
+            parse_str(&["volume", "create", "data"]).unwrap(),
+            create("data", None)
+        );
+        assert_eq!(
+            parse_str(&["volume", "create", "data", "--path", "/srv/data"]).unwrap(),
+            create("data", Some("/srv/data"))
+        );
+        assert_eq!(
+            parse_str(&["volume", "create", "data", "--path=/srv/data"]).unwrap(),
+            create("data", Some("/srv/data"))
+        );
+        for args in [
+            &["volume", "create"][..],
+            &["volume", "create", ""],
+            &["volume", "make", "data"],
+            &["volume", "create", "data", "--path"],
+            &["volume", "create", "data", "--path", ""],
+            &["volume", "create", "data", "/srv/data"],
+            &["volume", "create", "data", "--path", "/a", "--path", "/b"],
+            &["volume", "create", "data", "--size", "1"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+    #[test]
+    fn volume_open_and_rm_take_only_a_name() {
+        assert_eq!(
+            parse_str(&["volume", "open", "data"]).unwrap(),
+            Command::VolumeOpen("data".into())
+        );
+        assert_eq!(
+            parse_str(&["volume", "rm", "data"]).unwrap(),
+            Command::VolumeRm("data".into())
+        );
+        for args in [&["volume", "rm"][..], &["volume", "open", "a", "b"]] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+    #[test]
+    fn run_mounts_state_access_and_guest_owner() {
+        let mounts = |args: &[&str]| match parse_str(args).unwrap() {
+            Command::Run { mounts, .. } => mounts,
+            other => panic!("{other:?}"),
+        };
+        let mount = |volume: &str, path: &str, read_only, uid, gid| Mount {
+            volume: volume.into(),
+            path: path.into(),
+            read_only,
+            guest_uid: uid,
+            guest_gid: gid,
+        };
+        assert_eq!(
+            mounts(&[
+                "run",
+                "--volume",
+                "data:/data",
+                "--volume=seed:/seed:ro,uid=1000,gid=1001",
+                "alpine"
+            ]),
+            vec![
+                mount("data", "/data", false, None, None),
+                mount("seed", "/seed", true, Some(1000), Some(1001)),
+            ]
+        );
+        assert_eq!(
+            mounts(&["run", "--volume", "d:/d:rw", "alpine"]),
+            vec![mount("d", "/d", false, None, None)]
+        );
+        // After the image they belong to the command.
+        assert!(mounts(&["run", "alpine", "--volume", "d:/d"]).is_empty());
+        for bad in ["d", ":/d", "d:", "d:/d:bogus", "d:/d:uid=-1", "d:/d:uid=x"] {
+            assert!(
+                parse_str(&["run", "--volume", bad, "alpine"]).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(parse_str(&["run", "--volume"]).is_err());
+    }
+    #[test]
+    fn snapshot_and_fork_take_an_explicit_volume_mode() {
+        assert_eq!(
+            parse_str(&["snapshot", "m", "s", "--volume-mode", "copy"]).unwrap(),
+            Command::Snapshot {
+                machine: "m".into(),
+                name: "s".into(),
+                volume_mode: Some(VolumeMode::Copy)
+            }
+        );
+        assert_eq!(
+            parse_str(&["fork", "m", "--name", "c", "--volume-mode=shared"]).unwrap(),
+            Command::Fork {
+                machine: "m".into(),
+                name: Some("c".into()),
+                volume_mode: Some(VolumeMode::Shared)
+            }
+        );
+        assert_eq!(
+            parse_str(&["fork", "m"]).unwrap(),
+            Command::Fork {
+                machine: "m".into(),
+                name: None,
+                volume_mode: None
+            }
+        );
+        for args in [
+            &["snapshot", "m"][..],
+            &["snapshot", "m", "s", "--volume-mode", "both"],
+            &["snapshot", "m", "s", "--volume-mode"],
+            &["snapshot", "m", "s", "--name", "x"],
+            &[
+                "fork",
+                "m",
+                "--volume-mode",
+                "copy",
+                "--volume-mode",
+                "copy",
+            ],
+            &["fork", "m", "extra"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+    #[test]
+    fn run_rm_and_name() {
+        let run = |remove, name: Option<&str>, image: Option<&str>| Command::Run {
+            image: image.map(Into::into),
+            argv: vec![],
+            stdin: false,
+            tty: false,
+            network: false,
+            remove,
+            name: name.map(Into::into),
+            mounts: vec![],
+        };
+        assert_eq!(
+            parse_str(&["run", "--rm", "--name", "web", "alpine"]).unwrap(),
+            run(true, Some("web"), Some("alpine"))
+        );
+        assert_eq!(
+            parse_str(&["run", "--name=web", "alpine"]).unwrap(),
+            run(false, Some("web"), Some("alpine"))
+        );
+        assert_eq!(parse_str(&["run", "--rm"]).unwrap(), run(true, None, None));
+        // After the image they belong to the command.
+        assert_eq!(
+            parse_str(&["run", "alpine", "--rm"]).unwrap(),
+            Command::Run {
+                image: Some("alpine".into()),
+                argv: vec!["--rm".into()],
+                stdin: false,
+                tty: false,
+                network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
+            }
+        );
+        for args in [
+            &["run", "--name"][..],
+            &["run", "--name", "", "alpine"],
+            &["run", "--name=", "alpine"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn exec_stop_start_rm() {
+        assert_eq!(
+            parse_str(&["exec", "-it", "web", "/bin/sh", "-c", "x"]).unwrap(),
+            Command::Exec {
+                machine: "web".into(),
+                argv: vec!["/bin/sh".into(), "-c".into(), "x".into()],
+                stdin: true,
+                tty: true,
+            }
+        );
+        assert_eq!(
+            parse_str(&["exec", "--", "-odd", "ls"]).unwrap(),
+            Command::Exec {
+                machine: "-odd".into(),
+                argv: vec!["ls".into()],
+                stdin: false,
+                tty: false,
+            }
+        );
+        assert_eq!(
+            parse_str(&["stop", "web"]).unwrap(),
+            Command::Stop("web".into())
+        );
+        assert_eq!(
+            parse_str(&["start", "web"]).unwrap(),
+            Command::Start("web".into())
+        );
+        assert_eq!(
+            parse_str(&["rm", "web"]).unwrap(),
+            Command::Rm {
+                machine: "web".into(),
+                force: false
+            }
+        );
+        assert_eq!(
+            parse_str(&["rm", "-f", "web"]).unwrap(),
+            Command::Rm {
+                machine: "web".into(),
+                force: true
+            }
+        );
+        for args in [
+            &["exec"][..],
+            &["exec", "web"],
+            &["exec", "-it", "web"],
+            &["exec", "-d", "web", "ls"],
+            &["exec", "", "ls"],
+            &["stop"],
+            &["stop", "a", "b"],
+            &["stop", ""],
+            &["start"],
+            &["start", "a", "b"],
+            &["rm"],
+            &["rm", "-f"],
+            &["rm", "-f", "a", "b"],
+            &["rm", "a", "-f"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+    }
+
     #[test]
     fn docker_order_and_flags() {
         assert_eq!(
@@ -192,7 +976,10 @@ mod tests {
                 argv: vec!["-p".into(), "--".into(), "x".into()],
                 stdin: true,
                 tty: true,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         assert_eq!(
@@ -202,7 +989,10 @@ mod tests {
                 argv: vec![],
                 stdin: false,
                 tty: false,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         assert_eq!(
@@ -213,6 +1003,9 @@ mod tests {
                 stdin: true,
                 tty: true,
                 network: true,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         assert_eq!(
@@ -223,6 +1016,9 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: true,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         assert_eq!(
@@ -233,6 +1029,9 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         assert_eq!(
@@ -243,6 +1042,9 @@ mod tests {
                 stdin: false,
                 tty: false,
                 network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
         for args in [
@@ -262,7 +1064,10 @@ mod tests {
                 argv: vec![],
                 stdin: false,
                 tty: false,
-                network: false
+                network: false,
+                remove: false,
+                name: None,
+                mounts: vec![],
             }
         );
     }

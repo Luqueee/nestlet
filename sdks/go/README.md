@@ -1,21 +1,24 @@
 # Go SDK
 
-Go client for a Nestlet host: machines booted from sealed system disks, volumes, OCI images,
-snapshots and image builds, over the host's gRPC API on a Unix socket.
+Go SDK for Nestlet machines, volumes, OCI images, snapshots and image builds. It can run its
+runtime in-process or connect to an explicitly selected host.
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
+go get github.com/Luqueee/nestlet/sdks/go/src
 ```
 
 The package is `nestlet`. See [`../README.md`](../README.md) for the contract every SDK meets.
 
 ## Example
 
-Install `nestlet-host` on `PATH` and its guest assets (`nestlet setup`); nothing else is needed.
-An optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`)
-sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local
-startup is supported on Linux. The SDK starts a host for the application and stops it when its last
-operation, client, machine and snapshot are released.
+The embedded runtime requires Linux x86-64, cgo, access to `/dev/kvm` and user namespaces. An embedded build contains
+its matching native library and engine assets; the SDK adds roughly 130 MiB of build inputs and increases
+the application binary size. Running the application does not download them or require `nestletd`.
+The repository includes development artifacts so a clean checkout can build the Go SDK. To refresh them
+after changing the native runtime, build `nestlet-ffi`, then run
+`bun scripts/engine/embed-go.ts --dev ENGINE_DIR target/release/libnestlet_ffi.a` from the repository root.
+Release preparation replaces development artifacts with an attested engine; development artifacts are
+not accepted for release.
 
 ```go
 package main
@@ -47,22 +50,37 @@ func main() {
 
 The same code is `src/example_test.go`, which `go vet` compiles, so it cannot drift from the API.
 
-Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for the opt-in real-host test, skipped unless `NESTLET_REAL_MANAGED=1`). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
+Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for opt-in embedded KVM tests). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
 
-- `OpenLocal(ctx)` exposes the full client API, including `LoadImage` and `CreateVolume`, on the same managed host without a socket. Close it when finished, and keep it open while using machines started through its builder.
-- `Connect(ctx)` returns a client for the host this user would use: the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there (a borrowed host: closing the client never stops it), else a private `nestlet-host --managed` from `PATH`, stopped by `Close`. When no host can run (`nestlet-host` missing, guest assets not installed, `/dev/kvm` unusable) it returns a `*SetupError` naming `nestlet setup`; nothing is downloaded. The former `Launch(HostConfig)` with its `HostAssets` and `Backend` fields is gone: a host's assets, store, firmware and limits are its own (install location and optional `host.json`), so there is nothing for the SDK to pass.
+- `OpenLocal(ctx)` exposes the full client API on an in-process runtime shared with local machines and snapshots. Close it when finished, and keep it open while using machines started through its builder.
+- `Connect(ctx)` creates a client with its own in-process runtime, initialized on the first RPC. It does not look for a daemon or fall back to a socket. Local setup errors include the missing prerequisite or artifact. Close the client when finished; `Close` waits for runtime shutdown.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
 - `Exec` returns the exit code and output; a nonzero exit is not an error. Transport and host
   failures are `*nestlet.Error` values with a `Kind`.
 - `client.OpenMachine(ctx, id)` returns a read-only `*MachineObserver` (`ID`, `Name`, `State`, `Mounts`,
-  `Network`, `IP`, `ImageDigest`, `Refresh`) with no owner stream: closing the client or the observer never
+  `Network`, `IP`, `ImageDigest`, `Refresh`, `Workload`, `Spawn`) with no owner stream: closing the client or the observer never
   changes the machine, and an unknown or reclaimed ID is a `KindNotFound` error. `machine.Abandon()` stops
-  keeping an owned machine alive without destroying it: `Close` no longer destroys it and the host reclaims
-  it within `MachineLeaseMs`; calls on the handle keep working until the host says otherwise.
+  keeping an owned machine alive; the host reclaims it within `MachineLeaseMs`. An embedded runtime also
+  releases its machines when the client closes.
+- Embedded runtimes reject detached machines because their resources cannot outlive the client.
+  An explicitly selected external host retains its existing detached-machine behavior.
+- `client.ImportSystemDisk(ctx, nestlet.SystemDiskSource{Path: "./ubuntu.qcow2", ID: "base", Role: "server"})`
+  copies a standalone QCOW2 into the embedded runtime. It must contain a bootable system with the
+  Nestlet guest agent. The original file is not changed; the imported disk and its snapshots disappear
+  on client close. Snapshot and fork require a system-disk machine. Explicit external hosts use their
+  own disk stores and reject this local import.
 - Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
   `LoadImage` / `PullImage` / `BuildImage`.
+- Volumes are named host directories: `CreateVolume(ctx, name, &VolumeOptions{Path: "/srv/data"})` registers
+  one, a nil or empty `Path` makes the runtime create a managed directory, and `Volume.Path` reports it.
+  An explicitly selected directory remains after shutdown; an embedded managed directory is volatile.
+  `Builder.Mount(volume, "/data", &MountOptions{ReadOnly: true, GuestUID: 1000,
+  GuestGID: 1000})` mounts it; a nil option is read-write with guest owner 0:0. Any number of machines mount
+  one volume. `RemoveVolume` only unregisters it. `Snapshot` and `Fork` of a machine with mounts need
+  `VolumeMode: nestlet.VolumeCheckpointModeShared` (the same live directories) or
+  `VolumeCheckpointModeCopy` (independent copies); the host refuses without one.
 
 ## Layout
 
@@ -76,7 +94,7 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
     `network_plan.go` aliases it.
   - `*_gen.go`: generated by `crates/nestlet-codegen` (`lang=go`) from `api/`: the model
     aliases and the reason-to-kind table. Never edit.
-  - `client.go`, `machine.go`, `errors.go`, `host.go`, `local.go`, `local_host.go`, `build.go`: the hand-written runtime.
+  - `client.go`, `machine.go`, `errors.go`, `host.go`, `local.go`, `build.go`: the hand-written runtime.
 - `wire/`: public messages and gRPC stubs from `protoc-gen-go` and `protoc-gen-go-grpc`,
   committed so `go get` works. Direct callers manage ownership streams, request IDs,
   cancellation and cleanup through the protocol.
@@ -88,14 +106,14 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
 |---|---|
 | `make generate` | rewrite the generated output (`*_gen.go`, `model/*_gen.go`, `wire`) |
 | `make check-generated` | fail when it is stale |
-| `make conformance-fake` | scenarios against a fake host (built `nestlet-host`, QEMU stand-in) |
+| `make conformance-fake` | scenarios against a fake host (built `nestletd`, QEMU stand-in) |
 | `make verify` | `gofmt -l`, `go vet`, `go test`, `check-generated`, `conformance-fake` |
 | `make conformance-real` | opt-in, see below |
 
 Tools: `PROTOC` (or `protoc` on `PATH`), `protoc-gen-go` and `protoc-gen-go-grpc` on `PATH` or in
 `NESTLET_GO_BIN` (pinned versions: `scripts/ci/tools.ts go-plugins`), Buf, `cargo` (or
-`NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestlet-host`:
-`NESTLET_HOST_BIN`, or `target/debug/nestlet-host`.
+`NESTLET_CODEGEN`, a built `nestlet-codegen`). The fake run needs a built `nestletd`:
+`NESTLET_HOST_BIN`, or `target/debug/nestletd`.
 
 ```sh
 export PROTOC=... PATH=$HOME/go/bin:$PATH   # or NESTLET_GO_BIN=<dir with the two plugins>
@@ -104,7 +122,7 @@ make -C sdks/go verify
 
 ## Real host
 
-`make conformance-real` runs the scenarios marked `real` against a real `nestlet-host` with
+`make conformance-real` runs the scenarios marked `real` against a real `nestletd` with
 QEMU/KVM. It reads the same variables as the TypeScript runner: `NESTLET_HOST_BIN`,
 `XDG_DATA_HOME` (a directory laid out like an install:
 `nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}`), `NESTLET_CACHE_DIR`, `NESTLET_SYSTEM_DISK_STORE` (with an empty image catalog),

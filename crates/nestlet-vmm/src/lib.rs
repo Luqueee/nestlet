@@ -4,7 +4,7 @@ use std::fmt::{self, Debug};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ExitStatus};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 mod diagnostics;
@@ -12,6 +12,13 @@ pub mod macos_bundle;
 pub mod orphans;
 pub mod qemu;
 mod spawner;
+#[doc(hidden)]
+pub use spawner::{
+    ManagedChild, ProcessOwner, ProcessRedirect, spawn as spawn_owned, spawn_configured,
+};
+#[cfg(target_os = "linux")]
+#[doc(hidden)]
+pub use spawner::{ProcessCommand, spawn_embedded};
 pub mod tap;
 mod tool;
 pub mod vz;
@@ -119,6 +126,9 @@ pub struct UserNetwork {
     pub host_forwards: bool,
 }
 
+/// The NIC MAC used by an isolated user-mode network.
+pub const USER_NETWORK_MAC: &str = "52:54:00:12:34:56";
+
 /// Opt-in user-mode networking.
 #[derive(Clone, Debug, Default)]
 pub struct NetworkConfig {
@@ -191,8 +201,77 @@ pub struct MachineSpec<'a> {
     /// Disks in guest attachment order.
     pub disks: &'a [DiskAttach<'a>],
     pub network: Option<&'a NetworkConfig>,
+    /// Host directories served to the guest over virtio-fs, in device order. Each socket is
+    /// the vhost-user socket of a filesystem daemon that outlives the launch; the backend only
+    /// connects to it. A restored machine needs the same list, in the same order, as the one
+    /// that was saved. Empty is a machine without directory mounts.
+    pub filesystems: &'a [FilesystemAttach],
     /// Start paused, waiting for [`Machine::load_memory`], instead of booting the guest.
     pub restore: bool,
+}
+
+/// A virtio-fs daemon endpoint.
+#[derive(Clone, Debug)]
+pub enum FilesystemSocket {
+    /// Existing daemon listening on a filesystem socket.
+    Path(PathBuf),
+    /// A connected endpoint consumed by the first QEMU launch.
+    Connected(std::sync::Arc<std::sync::Mutex<Option<std::os::unix::net::UnixStream>>>),
+}
+
+impl FilesystemSocket {
+    pub fn connected(stream: std::os::unix::net::UnixStream) -> Self {
+        Self::Connected(std::sync::Arc::new(std::sync::Mutex::new(Some(stream))))
+    }
+}
+
+impl PartialEq for FilesystemSocket {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Path(left), Self::Path(right)) => left == right,
+            (Self::Connected(left), Self::Connected(right)) => std::sync::Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for FilesystemSocket {}
+
+impl From<PathBuf> for FilesystemSocket {
+    fn from(path: PathBuf) -> Self {
+        Self::Path(path)
+    }
+}
+
+impl From<&str> for FilesystemSocket {
+    fn from(path: &str) -> Self {
+        Self::Path(path.into())
+    }
+}
+
+/// A virtio-fs device: the guest mounts `tag` from the filesystem daemon.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FilesystemAttach {
+    /// Endpoint of the vhost-user filesystem daemon.
+    pub socket: FilesystemSocket,
+    /// Mount tag the guest sees: 1 to 36 bytes, none of them a comma.
+    pub tag: String,
+}
+
+impl FilesystemAttach {
+    /// virtio-fs tags are at most 36 bytes; a comma would add options to the device.
+    pub fn validate(&self) -> io::Result<()> {
+        let ok = (1..=36).contains(&self.tag.len())
+            && self.tag.bytes().all(|b| b.is_ascii_graphic() && b != b',');
+        if ok {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid filesystem tag {:?}", self.tag),
+            ))
+        }
+    }
 }
 
 /// How a machine starts, one description per guest kind.
@@ -319,6 +398,10 @@ pub struct MacOsInstance {
 }
 
 pub trait Backend: Debug + Send + Sync {
+    #[doc(hidden)]
+    fn process_owner(&self) -> Option<&std::sync::Arc<ProcessOwner>> {
+        None
+    }
     fn name(&self) -> &str;
     fn capabilities(&self) -> Capabilities<'_>;
     fn disks(&self) -> &dyn DiskStore;
@@ -387,8 +470,26 @@ pub trait Backend: Debug + Send + Sync {
         ))
     }
     /// Launch with prevalidated options. The guest control stream connects to the supplied socket.
-    fn launch(&self, spec: &MachineSpec<'_>, control_socket: &Path)
-    -> io::Result<Box<dyn Machine>>;
+    fn launch(
+        &self,
+        spec: &MachineSpec<'_>,
+        control_socket: &Path,
+        timeout: Duration,
+    ) -> io::Result<Box<dyn Machine>>;
+
+    /// Launch with an already connected guest-control stream.
+    fn launch_connected(
+        &self,
+        _spec: &MachineSpec<'_>,
+        _instance_dir: &Path,
+        _control: std::os::unix::net::UnixStream,
+        _timeout: Duration,
+    ) -> io::Result<Box<dyn Machine>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this backend does not support a connected guest-control stream",
+        ))
+    }
 }
 
 pub trait Machine: Debug + Send {
@@ -435,6 +536,11 @@ fn unsupported_checkpoint() -> io::Error {
 }
 
 pub trait DiskStore {
+    /// Per-instance owner for storage-backed disk operations, when configured.
+    fn process_owner(&self) -> Option<&std::sync::Arc<ProcessOwner>> {
+        None
+    }
+
     /// Format of writable instance overlays produced by this store.
     fn overlay_format(&self) -> DiskFormat;
     fn create_overlay(
@@ -457,6 +563,6 @@ pub struct ImageError {
     pub path: PathBuf,
     pub source: io::Error,
     /// If present, the caller must retain resources until the helper exits.
-    pub child: Option<Child>,
+    pub child: Option<ManagedChild>,
     pub cleanup: Option<io::Error>,
 }

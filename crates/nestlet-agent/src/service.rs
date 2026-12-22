@@ -7,9 +7,10 @@ use crate::{platform::current, process};
 use nestlet_protocol::{
     READY, TRANSITION, VERSION,
     v3::{
-        ConfigureLanRequest, FileData, LanObservation, NegotiateRequest, NegotiateResponse,
-        ObserveLanRequest, ReadFileRequest, StartRequest, StopRequest, StopResponse,
-        WriteFileInput, WriteFileResponse,
+        ConfigureLanRequest, FileData, LanObservation, MountFilesystemRequest,
+        MountFilesystemResponse, NegotiateRequest, NegotiateResponse, ObserveLanRequest,
+        ReadFileRequest, StartRequest, StopRequest, StopResponse, WriteFileInput,
+        WriteFileResponse,
         control_server::{Control, ControlServer},
     },
 };
@@ -142,6 +143,38 @@ impl Control for ControlService {
             Ok(Response::new(
                 nestlet_protocol::v3::ConfigureNetworkResponse {},
             ))
+        }
+    }
+
+    async fn mount_filesystem(
+        &self,
+        request: Request<MountFilesystemRequest>,
+    ) -> Result<Response<MountFilesystemResponse>, Status> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = request;
+            Err(Status::failed_precondition(
+                "filesystem mounts are not supported by this guest",
+            ))
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let request = request.into_inner();
+            let root = file_root(request.root)
+                .ok_or_else(|| Status::invalid_argument("a root is required"))?;
+            tokio::task::spawn_blocking(move || {
+                linux::mount::mount(
+                    root,
+                    &request.path,
+                    &request.tag,
+                    request.read_only,
+                    request.replace_stale,
+                )
+            })
+            .await
+            .map_err(|e| Status::internal(format!("filesystem mount task: {e}")))?
+            .map(|()| Response::new(MountFilesystemResponse {}))
+            .map_err(|error| file_status(&error))
         }
     }
 

@@ -38,31 +38,20 @@ export default function WebServer() {
                   Node 24 or later, for <code>await using</code>
                 </>,
                 <>
-                  SDK 0.5 with host 0.3. The{" "}
-                  <a href="https://github.com/Luqueee/nestlet/blob/main/docs/development/README.md#versioning">
-                    compatibility table
-                  </a>{" "}
-                  lists the pairs checked together.
-                </>,
-                <>
-                  Nestlet installed and <code>nestlet setup</code> completed
-                </>,
-                <>
-                  The <code>passt</code> package, which the forward needs
+                  Linux x86-64 with read and write access to <code>/dev/kvm</code>
                 </>,
               ]}
             />
-            <Note title="Its own host">
-              <code>Machine.start</code> starts a private host for your script, so the machine
-              doesn't appear in <code>nestlet ps</code>. The private host reads the same{" "}
-              <code>~/.config/nestlet/host.json</code>, if you have one. To use the shared host
-              instead, set <code>NESTLET_SOCKET</code> to{" "}
-              <code>/run/user/1000/nestlet/host.sock</code>, with your user ID.
+            <Note title="Its own runtime">
+              SDK 0.7 runs the machine from your script's own process, with the engine that npm
+              installs next to it. You don't need the <code>nestlet</code> CLI, and the machine
+              doesn't appear in <code>nestlet ps</code>. To use a host you installed instead, set{" "}
+              <code>NESTLET_SOCKET</code> to the path of its socket.
             </Note>
             <Note title="unsupported-capability?">
-              <code>Machine start failed: unsupported-capability</code> means the host can't provide
-              NAT: install <code>passt</code>, or remove <code>"nat": false</code> from{" "}
-              <code>host.json</code>.
+              <code>Machine start failed: unsupported-capability</code> means the host in{" "}
+              <code>NESTLET_SOCKET</code> can't provide NAT: install <code>passt</code> there, or
+              remove <code>"nat": false</code> from its <code>host.json</code>.
             </Note>
             <Note title="Network access">
               The forwarded port listens on <code>127.0.0.1</code> only. The machine can open
@@ -132,8 +121,8 @@ curl: (56) Recv failure: Connection reset by peer
         <h2>Stop the server</h2>
         <p>
           Press Enter in the first terminal. When the script ends, <code>await using</code> destroys
-          the machine, and the SDK stops the private host and closes the port. Ctrl-C cleans up the
-          same way.
+          the machine, and the SDK stops its runtime and closes the port. Ctrl-C cleans up the same
+          way.
         </p>
       </Lesson>
     </>

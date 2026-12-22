@@ -390,6 +390,79 @@
       ]
     },
     {
+      "id": "machines.detached-outlives-its-creator",
+      "title": "A detached machine outlives its creator's client; a second client lists it, runs a process in it and deletes it",
+      "verifies": {"capability": "machine-workloads", "requirement": "Detached ownership", "scenario": "Detached machine outlives its creator"},
+      "requires": ["images", "machine_process"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "detached:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512, "detached": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "client.close", "note": "closing the client destroys what it owns; a detached machine is not owned"},
+        {"call": "client.connect", "note": "a second, independent client of the same host socket; the next steps use it"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "capture": "o", "expect": {"id": {"$var": "m.id"}, "state": "running"}},
+        {"call": "machines.list", "args": {"id": {"$var": "m.id"}}, "expect": {"total": 1, "entry.state": "running"}},
+        {"call": "run", "on": "o", "args": {"command": ["/workload", "check-no-entrypoint"]}, "expect": {"exitCode": 0}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}, "note": "the release, by id"},
+        {"call": "refresh", "on": "o", "expect": {"state": "destroyed"}},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "again", "expect": {"state": "running"}, "note": "max_machines is 1: the deleted machine's slot is free again"},
+        {"call": "destroy", "on": "again"}
+      ]
+    },
+    {
+      "id": "machines.detached-survives-a-host-restart",
+      "title": "A detached image machine is listed stopped, with its ID and name, by the host that replaces the one it was created on, and is gone after it is deleted and the host restarts again",
+      "verifies": {"capability": "machine-workloads", "requirement": "Keepable machines survive a host stop", "scenario": "Restart of the host"},
+      "requires": ["images"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "kept:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "name": {"$unique": "kept"}, "cpus": 1, "memoryMiB": 512, "detached": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "host.restart", "note": "SIGTERM, then a new host on the same store; the current client connects to it"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "capture": "o", "expect": {"id": {"$var": "m.id"}, "name": {"$var": "m.name"}, "state": "stopped"}, "note": "never started by itself, though it was running"},
+        {"call": "machines.list", "args": {"id": {"$var": "m.id"}}, "expect": {"total": 1, "entry.state": "stopped"}},
+        {"call": "destroy", "args": {"id": {"$var": "m.id"}}, "note": "the delete, by id, removes its disks"},
+        {"call": "host.restart"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "error": {"reason": "not_found"}, "note": "a deleted machine is not kept"}
+      ]
+    },
+    {
+      "id": "machines.stream-machine-is-not-kept-by-a-host-restart",
+      "title": "A machine that does not outlive its client is destroyed when its host stops and is not listed by the next one",
+      "verifies": {"capability": "machine-workloads", "requirement": "Keepable machines survive a host stop", "scenario": "Machine that cannot be kept"},
+      "requires": ["images"],
+      "host": ["real"],
+      "fixtures": ["oci_archive"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.load", "args": {"path": {"$fixture": "oci_archive"}, "tag": "unkept:1"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "host.restart"},
+        {"call": "open", "args": {"id": {"$var": "m.id"}}, "retry": {"withinMs": 15000}, "error": {"reason": "not_found"}}
+      ]
+    },
+    {
+      "id": "machines.detached-refuses-owner-and-lease",
+      "title": "A detached machine reports its ownership mode and refuses an owner stream and a lease renewal",
+      "verifies": {"capability": "machine-workloads", "requirement": "Detached ownership", "scenario": "Detached machine refuses owner and lease calls"},
+      "requires": ["system_disks"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 1}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "detached": true}, "capture": "m", "expect": {"state": "running"}},
+        {"call": "machines.ownership", "args": {"id": {"$var": "m.id"}}, "expect": {"ownershipMode": "OWNERSHIP_MODE_DETACHED"}},
+        {"call": "machines.own", "args": {"id": {"$var": "m.id"}}, "expect": {"code": "FailedPrecondition"}},
+        {"call": "machines.renewLease", "args": {"id": {"$var": "m.id"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "inspect", "on": "m", "expect": {"state": "running"}, "note": "the refusals changed nothing"},
+        {"call": "destroy", "on": "m"}
+      ]
+    },
+    {
       "id": "machines.stream-machine-has-no-lease",
       "title": "A machine created without an ownership mode keeps the owner stream and has no lease to renew",
       "verifies": {"capability": "machine-workloads", "requirement": "Host owns lifecycle and recovery", "scenario": "Ownership modes do not mix"},
@@ -406,15 +479,14 @@
     },
     {
       "id": "machines.start-sources-are-checked-by-host",
-      "title": "A start that names both or neither of a disk and an image, or gives an image machine a bridge or volumes, is sent as given and refused with the host's reason",
+      "title": "A start that names both or neither of a disk and an image, or gives an image machine a bridge, is sent as given and refused with the host's reason",
       "verifies": {"capability": "sdk-host-validation", "requirement": "The host owns request validation", "scenario": "A rule the host enforces is violated"},
       "requires": ["images", "bridge_network", "volumes"],
       "host": ["fake", "real"],
       "steps": [
         {"call": "start", "args": {"system": "no-such-disk", "image": "app:1", "cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
         {"call": "start", "args": {"cpus": 1, "memoryMiB": 64}, "error": {"reason": "invalid_argument"}},
-        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "br0"}}, "error": {"reason": "unsupported_for_image_machines"}},
-        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "mounts": [{"volume": "data", "path": "/data"}]}, "error": {"reason": "unsupported_for_image_machines"}}
+        {"call": "start", "args": {"image": "app:1", "cpus": 1, "memoryMiB": 64, "network": {"mode": "dhcp", "bridge": "br0"}}, "error": {"reason": "unsupported_for_image_machines"}}
       ]
     },
     {

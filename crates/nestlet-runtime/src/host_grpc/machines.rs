@@ -13,32 +13,42 @@ use std::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
+use prost::Message as _;
 use sha2::{Digest, Sha256};
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status};
 
 use super::faults;
 use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
 use crate::build::context::{ContextError, ContextWriter};
-use crate::pull_layout;
+use crate::kept::{KeptMachine, MachineStore};
 use crate::volumes::check_mount_paths;
 use crate::{
-    Backend, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, Host, ImageCatalog,
-    ImageInfo, ImagePin, LogMode, MachineResources, MemoryImage, NetworkConfig, OutputCallback,
-    ProcessOutcome, ProcessRequest, PullLimits, Reference, Registries, SystemDiskStore,
-    SystemWorkspaceConfig, TcpForward, VolumeLease, VolumeStore, Workspace,
-    WorkspaceProcessRequest,
+    Backend, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, ImageCatalog, ImagePin,
+    MachineResources, MemoryImage, NetworkConfig, Registries, SystemDiskStore, TcpForward,
+    VolumeStore,
 };
-use nestlet_protocol::v3::{
-    ConfigureLanRequest, DhcpLan, StaticLan, configure_lan_request as lan_request,
-};
+#[cfg(test)]
+use crate::{PullLimits, Reference, pull_layout};
+use addressing::{NAT_GUEST, Nat, Planned, Reservation, loopback_port};
+#[cfg(test)]
+use images::pull_status;
+use mounts::{DirectoryMount, MountSource, Mounted, directories_of, normalize_mounts};
 #[cfg(feature = "fault-injection")]
 pub(in crate::host_grpc) use process::Events;
 pub(in crate::host_grpc) use process::ProcessHost;
 use process::Procs;
+use qemu::Capture;
+#[cfg(test)]
+use shutdown::kill_processes;
+use shutdown::{Gate, StreamGuard};
+use snapshots::SnapshotSlot;
+#[cfg(test)]
+use snapshots::host_seconds;
 use wire::{MachineState, machines_service_server::MachinesService};
 
 pub(crate) mod wire {
@@ -57,24 +67,7 @@ const MAX_EXEC: Duration = Duration::from_secs(600);
 const DEFAULT_SEAL: Duration = Duration::from_secs(120);
 const MAX_SEAL: Duration = Duration::from_secs(600);
 const STOP_TIMEOUT: Duration = Duration::from_secs(60);
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
-const DEFAULT_SNAPSHOT: Duration = Duration::from_secs(120);
-const MAX_SNAPSHOT: Duration = Duration::from_secs(600);
-const CLOCK_TIMEOUT: Duration = Duration::from_secs(10);
-/// The largest difference between guest and host clock that counts as refreshed.
-const CLOCK_TOLERANCE_SECS: i64 = 5;
-/// What a restored machine still shares with its source and with other restores: the host
-/// refreshes nothing but the clock.
-const SHARED_IDENTITY: [&str; 5] = [
-    "machine-id",
-    "ssh-host-keys",
-    "hostname",
-    "boot-id",
-    "entropy",
-];
 const DEFAULT_OUTPUT: usize = 64 * 1024;
-/// How often a running command looks at whether its caller is still there.
-const CANCEL_POLL: Duration = Duration::from_millis(100);
 /// For commands nobody can cancel.
 static NEVER: AtomicBool = AtomicBool::new(false);
 /// A file is held whole in the host while it moves; this is what ReadFile and WriteFile accept.
@@ -102,25 +95,15 @@ pub(super) struct VolumeMount {
     pub(super) guest_path: String,
 }
 
-/// Wait for each volume's device (udev names it after the disk serial) and mount it.
-/// Paths were validated to the characters `[A-Za-z0-9_./-]`, so single quotes are safe.
-fn mount_script(volumes: &[VolumeMount]) -> String {
-    let mut script = String::from("set -e\n");
-    for (index, volume) in volumes.iter().enumerate() {
-        let device = format!("/dev/disk/by-id/virtio-nstvol{index}");
-        script += &format!(
-            "for i in $(seq 100); do [ -b {device} ] && break; sleep 0.1; done\n\
-             mkdir -p '{path}'\nmount -o noatime {device} '{path}'\n",
-            path = volume.guest_path
-        );
-    }
-    script
-}
-
 /// The QEMU-facing part, replaceable in tests.
 pub(super) trait Runtime: Send + Sync + 'static {
     /// Keep run files and captured views under `dir`, this host's private scratch directory.
     fn use_scratch(&mut self, _dir: &Path) {}
+    /// Whether this host can serve directory mounts, or why not.
+    fn directories(&self) -> io::Result<()>;
+    /// Copy the contents of `source` into the existing, empty `destination` with no more
+    /// authority than `owner`. Nothing in `source` is changed.
+    fn copy_directory(&self, owner: u32, source: &Path, destination: &Path) -> io::Result<()>;
     /// Boot `disk` with `volumes` mounted and return once the guest accepts control, within
     /// `timeout`.
     fn boot(
@@ -130,17 +113,46 @@ pub(super) trait Runtime: Send + Sync + 'static {
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
         timeout: Duration,
+    ) -> Result<Box<dyn Instance>, BootFailure> {
+        self.boot_system(disk, resources, network, volumes, &[], timeout)
+    }
+    /// As [`Self::boot`], also mounting `directories` over virtio-fs.
+    fn boot_system(
+        &self,
+        disk: &Path,
+        resources: MachineResources,
+        network: Option<NetworkConfig>,
+        volumes: &[VolumeMount],
+        directories: &[DirectoryMount],
+        timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Boot the prepared root filesystem of the local OCI image at `layout`, offline unless
     /// `network` asks for user-mode networking, and return once the guest accepts control,
-    /// within `timeout`. Commands run inside the image.
+    /// within `timeout`. Commands run inside the image. With `kept`, the machine's disks
+    /// live in that directory, with their base disks linked into it, so that the machine
+    /// can outlive the host (see [`Instance::keep`]).
     fn boot_image(
         &self,
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
+        kept: Option<&Path>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
+    /// Take over a machine a previous host kept in `kept`, as a stopped machine that can
+    /// restart. `NotFound` or `InvalidData` mean the files are damaged.
+    fn adopt(
+        &self,
+        _kept: &Path,
+        _resources: MachineResources,
+        _network: Option<NetworkConfig>,
+    ) -> io::Result<Box<dyn Instance>> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this runtime cannot keep machines",
+        ))
+    }
     /// Writes the files system of the image at `layout` and the files system of a machine
     /// that booted it (`overlay`, as [`Instance::copy_image_disk`] copied it) as raw disk
     /// images at `base` and `top`, which must not exist.
@@ -159,19 +171,24 @@ pub(super) trait Runtime: Send + Sync + 'static {
         view: Arc<FrozenDisk>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
     /// Whether instances can save and restore their memory (see [`Instance::checkpoint`]).
     fn memory_checkpoint(&self) -> bool;
     /// What a restore must find unchanged on this host, as sorted property and value pairs.
     fn compatibility(&self) -> io::Result<Vec<(String, String)>>;
+    /// SIGKILL the processes of every machine (QEMU, helpers), and no other child of this one.
+    fn kill_processes(&self) -> io::Result<()>;
     /// Boot a machine that continues from `view` and the memory in `image`, with the
-    /// `resources` of the snapshot and no network. Never a cold boot.
+    /// `resources` of the snapshot and no network. Never a cold boot. The `directories` are the
+    /// ones of the saved machine, in the same order; the guest mounts them again.
     fn restore(
         &self,
         view: Arc<FrozenDisk>,
         image: MemoryImage,
         resources: MachineResources,
+        directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
 }
@@ -217,6 +234,13 @@ pub(super) trait Instance: Send {
     fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint>;
     /// After `shutdown`, keep the final disk as a view.
     fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>>;
+    /// After `shutdown`, release the instance but leave its disks for [`Runtime::adopt`].
+    fn keep(&mut self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this instance cannot be kept",
+        ))
+    }
     /// Whether a stopped instance can boot its disks again.
     fn restartable(&self) -> bool;
     /// After `shutdown`, cold-boot the retained disks and return once the guest accepts
@@ -228,6 +252,10 @@ pub(super) trait Instance: Send {
     /// The VM exited without being asked to: a guest that powered off or crashed. Its retained
     /// disks can boot again.
     fn exited(&mut self) -> bool;
+    fn metrics_session(&self) -> Option<Arc<crate::control::GuestSession>> {
+        None
+    }
+
     /// How the guest runs foreground processes, or why it cannot: no guest control.
     fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
         Err(io::Error::new(
@@ -245,468 +273,19 @@ pub(super) trait Instance: Send {
     }
 }
 
-/// Bytes of one output stream up to a cap; the rest is dropped and flagged.
-pub(super) struct Capture {
-    pub(super) bytes: Vec<u8>,
-    pub(super) truncated: bool,
-    cap: usize,
-}
-
-impl Capture {
-    pub(super) fn new(cap: usize) -> Self {
-        Self {
-            bytes: Vec::new(),
-            truncated: false,
-            cap,
-        }
-    }
-
-    pub(super) fn push(&mut self, chunk: &[u8]) {
-        let take = chunk.len().min(self.cap - self.bytes.len());
-        self.bytes.extend_from_slice(&chunk[..take]);
-        self.truncated |= take < chunk.len();
-    }
-}
-
-pub(super) struct QemuRuntime {
-    backend: Arc<dyn Backend>,
-    disk_root: PathBuf,
-    /// Where run files and captured views live: the host's scratch directory (`disk_root`
-    /// until `use_scratch`). A capture hard-links a run file, so they share a file system.
-    session: PathBuf,
-    /// Prepares images and boots them with the controlled kernel.
-    host: Arc<Host>,
-    qemu_img: PathBuf,
-}
-
-impl QemuRuntime {
-    pub(super) fn new(
-        backend: Arc<dyn Backend>,
-        disk_root: PathBuf,
-        host: Arc<Host>,
-        qemu_img: PathBuf,
-    ) -> Self {
-        Self {
-            backend,
-            session: disk_root.clone(),
-            disk_root,
-            host,
-            qemu_img,
-        }
-    }
-}
-
-/// What a launch continues from, besides the disk.
-#[derive(Default)]
-struct Origin {
-    /// The captured view the disk is, kept alive by the machine.
-    pin: Option<Arc<FrozenDisk>>,
-    /// The memory to resume instead of booting.
-    restore: Option<MemoryImage>,
-}
-
-impl QemuRuntime {
-    fn launch(
-        &self,
-        disk: &Path,
-        Origin { pin, restore }: Origin,
-        resources: MachineResources,
-        network: Option<NetworkConfig>,
-        volumes: &[VolumeMount],
-        timeout: Duration,
-    ) -> Result<Box<dyn Instance>, BootFailure> {
-        let guest = |workspace| {
-            Box::new(Guest(workspace, self.session.clone(), false)) as Box<dyn Instance>
-        };
-        let failure = |message: String, retained: Option<Workspace>| BootFailure {
-            message,
-            retained: retained.map(guest),
-            network_unavailable: false,
-        };
-        let mut workspace = Workspace::start_system(SystemWorkspaceConfig {
-            backend: faults::backend(self.backend.clone()),
-            resources,
-            system_disk: disk.to_owned(),
-            disk_root: self.disk_root.clone(),
-            run_root: Some(self.session.join("run")),
-            pin,
-            restore,
-            network,
-            volumes: volumes.iter().map(|volume| volume.image.clone()).collect(),
-            startup_timeout: timeout,
-            shutdown_timeout: faults::shutdown_timeout(SHUTDOWN_TIMEOUT),
-        })
-        .map_err(|error| BootFailure {
-            network_unavailable: error.network_unavailable,
-            ..failure(error.to_string(), error.pending.map(|pending| *pending))
-        })?;
-        if let Err(error) = workspace.enable_control(timeout) {
-            return Err(match workspace.stop() {
-                Ok(()) => failure(format!("guest control: {error}"), None),
-                Err(cleanup) => failure(
-                    format!("guest control: {error}; cleanup failed: {cleanup}"),
-                    Some(workspace),
-                ),
-            });
-        }
-        let mut instance = guest(workspace);
-        if !volumes.is_empty()
-            && let Err(status) =
-                guest_succeeds(&*instance, &["/bin/sh", "-c", &mount_script(volumes)])
-        {
-            let message = format!("mount volumes: {}", status.message());
-            return Err(match instance.stop() {
-                Ok(()) => failure(message, None),
-                Err(cleanup) => BootFailure {
-                    message: format!("{message}; cleanup failed: {cleanup}"),
-                    retained: Some(instance),
-                    network_unavailable: false,
-                },
-            });
-        }
-        Ok(instance)
-    }
-}
-
-impl Runtime for QemuRuntime {
-    fn use_scratch(&mut self, dir: &Path) {
-        self.session = dir.to_owned();
-    }
-
-    fn boot_image(
-        &self,
-        layout: &Path,
-        resources: MachineResources,
-        network: Option<NetworkConfig>,
-        timeout: Duration,
-    ) -> Result<Box<dyn Instance>, BootFailure> {
-        let gone = |message: String| BootFailure {
-            message,
-            retained: None,
-            network_unavailable: false,
-        };
-        // A miss boots a preparation guest first; `timeout` bounds only the machine's own boot.
-        let prepared = self
-            .host
-            .prepare(layout)
-            .map_err(|error| gone(format!("prepare image: {error}")))?;
-        let config = crate::WorkspaceConfig {
-            resources,
-            network,
-            startup_timeout: timeout,
-            ..self.host.workspace_config()
-        };
-        let config = crate::WorkspaceConfig {
-            backend: faults::backend(config.backend.clone()),
-            shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
-            ..config
-        };
-        let retain = |error: crate::StartError| BootFailure {
-            network_unavailable: error.network_unavailable,
-            message: error.to_string(),
-            retained: error
-                .pending
-                .map(|w| Box::new(Guest(*w, self.session.clone(), true)) as Box<dyn Instance>),
-        };
-        crate::host::start_workspace(config, prepared.disk())
-            .map(|w| Box::new(Guest(w, self.session.clone(), true)) as Box<dyn Instance>)
-            .map_err(retain)
-    }
-
-    fn boot(
-        &self,
-        disk: &Path,
-        resources: MachineResources,
-        network: Option<NetworkConfig>,
-        volumes: &[VolumeMount],
-        timeout: Duration,
-    ) -> Result<Box<dyn Instance>, BootFailure> {
-        self.launch(
-            disk,
-            Origin::default(),
-            resources,
-            network,
-            volumes,
-            timeout,
-        )
-    }
-
-    fn flatten_for_commit(
-        &self,
-        layout: &Path,
-        overlay: &Path,
-        base: &Path,
-        top: &Path,
-    ) -> io::Result<()> {
-        let prepared = self
-            .host
-            .prepare(layout)
-            .map_err(|error| io::Error::other(format!("prepare image: {error}")))?;
-        for (source, target) in [(prepared.disk(), base), (overlay, top)] {
-            let output = std::process::Command::new(&self.qemu_img)
-                .args(["convert", "-f", "qcow2", "-O", "raw"])
-                .arg(source)
-                .arg(target)
-                .output()?;
-            if !output.status.success() {
-                return Err(io::Error::other(format!(
-                    "qemu-img convert: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )));
-            }
-        }
-        Ok(())
-    }
-
-    fn live_disk_capture(&self) -> bool {
-        self.backend.live_disk_capture()
-    }
-
-    fn boot_view(
-        &self,
-        view: Arc<FrozenDisk>,
-        resources: MachineResources,
-        network: Option<NetworkConfig>,
-        timeout: Duration,
-    ) -> Result<Box<dyn Instance>, BootFailure> {
-        let path = view.path().to_owned();
-        let origin = Origin {
-            pin: Some(view),
-            restore: None,
-        };
-        self.launch(&path, origin, resources, network, &[], timeout)
-    }
-
-    fn memory_checkpoint(&self) -> bool {
-        self.backend.memory_checkpoint()
-    }
-
-    fn compatibility(&self) -> io::Result<Vec<(String, String)>> {
-        self.backend.checkpoint_compatibility()
-    }
-
-    fn restore(
-        &self,
-        view: Arc<FrozenDisk>,
-        image: MemoryImage,
-        resources: MachineResources,
-        timeout: Duration,
-    ) -> Result<Box<dyn Instance>, BootFailure> {
-        let path = view.path().to_owned();
-        let origin = Origin {
-            pin: Some(view),
-            restore: Some(image),
-        };
-        self.launch(&path, origin, resources, None, &[], timeout)
-    }
-}
-
-/// A booted workspace and the store root its frozen views live in.
-/// A booted workspace, the store root its frozen views live in, and whether it runs an image.
-struct Guest(Workspace, PathBuf, bool);
-
-impl Instance for Guest {
-    fn exec(
-        &self,
-        argv: Vec<String>,
-        timeout: Duration,
-        max_output: usize,
-        cancel: &AtomicBool,
-    ) -> io::Result<Execution> {
-        let stdout = Arc::new(Mutex::new(Capture::new(max_output)));
-        let stderr = Arc::new(Mutex::new(Capture::new(max_output)));
-        let sink = |capture: &Arc<Mutex<Capture>>| -> OutputCallback {
-            let capture = capture.clone();
-            Box::new(move |bytes| {
-                capture.lock().unwrap().push(bytes);
-                Ok(())
-            })
-        };
-        let deadline = Instant::now() + timeout;
-        let logs = LogMode::Callbacks {
-            stdout: sink(&stdout),
-            stderr: sink(&stderr),
-        };
-        let mut process = if self.2 {
-            // The image's own environment, directory and user apply.
-            self.0.spawn_workspace(
-                WorkspaceProcessRequest {
-                    argv,
-                    cwd: None,
-                    env: Vec::new(),
-                    user: None,
-                    use_proxy: false,
-                },
-                logs,
-                timeout,
-            )?
-        } else {
-            self.0.spawn(
-                ProcessRequest {
-                    argv,
-                    cwd: "/".into(),
-                    env: vec![("PATH".into(), GUEST_PATH.into())],
-                    use_proxy: false,
-                },
-                logs,
-                timeout,
-            )?
-        };
-        let outcome = loop {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if let Some(outcome) = process.wait_deadline(left.min(CANCEL_POLL)) {
-                break Some(outcome);
-            }
-            if cancel.load(Ordering::SeqCst) {
-                let _ = process.stop(Duration::from_secs(5));
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "the caller went away",
-                ));
-            }
-            if left <= CANCEL_POLL {
-                break None;
-            }
-        };
-        let status = match outcome {
-            Some(ProcessOutcome::Exited(status)) => status,
-            Some(ProcessOutcome::OutputFailure(message)) => {
-                return Err(io::Error::other(format!("output incomplete: {message}")));
-            }
-            Some(ProcessOutcome::Uncertain(message)) => {
-                return Err(io::Error::new(io::ErrorKind::ConnectionAborted, message));
-            }
-            None => {
-                let _ = process.stop(Duration::from_secs(5));
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the command exceeded its timeout",
-                ));
-            }
-        };
-        let take = |capture: Arc<Mutex<Capture>>| {
-            let mut capture = capture.lock().unwrap();
-            Capture {
-                bytes: std::mem::take(&mut capture.bytes),
-                truncated: capture.truncated,
-                cap: capture.cap,
-            }
-        };
-        Ok(Execution {
-            status,
-            stdout: take(stdout),
-            stderr: take(stderr),
-        })
-    }
-
-    fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
-        let session = self.0.foreground_session()?;
-        files::read(&session, self.2, path, max)
-    }
-
-    fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64> {
-        let session = self.0.foreground_session()?;
-        files::write(&session, self.2, path, mode, data)
-    }
-
-    fn copy_image_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
-        if !self.2 {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "the machine does not run an image",
-            ));
-        }
-        // As guest root, outside the image, which need not hold a `sync` of its own.
-        let mut process = self.0.spawn(
-            ProcessRequest {
-                argv: vec!["/agent".into(), "sync".into()],
-                cwd: "/".into(),
-                env: Vec::new(),
-                use_proxy: false,
-            },
-            LogMode::Ignore,
-            timeout,
-        )?;
-        match process.wait_deadline(timeout) {
-            Some(ProcessOutcome::Exited(ExitStatus::Code(0))) => {}
-            _ => {
-                return Err(io::Error::other(
-                    "the guest agent could not flush the disk; rebuild the boot assets with a current agent",
-                ));
-            }
-        }
-        self.0.copy_workspace_disk(to, timeout)
-    }
-
-    fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
-        self.0.shutdown_graceful(timeout)
-    }
-
-    fn seal(
-        &mut self,
-        store: &SystemDiskStore,
-        id: &str,
-        parent: &str,
-        timeout: Duration,
-    ) -> io::Result<DiskManifest> {
-        self.0.seal(store, id, parent, timeout)
-    }
-
-    fn capture(&mut self, timeout: Duration) -> io::Result<Arc<FrozenDisk>> {
-        self.0.capture_disk(&self.1, timeout)
-    }
-
-    fn checkpoint(&mut self, directory: &Path, timeout: Duration) -> io::Result<Checkpoint> {
-        self.0.checkpoint(&self.1, directory, timeout)
-    }
-
-    fn freeze_stopped(&mut self) -> io::Result<Arc<FrozenDisk>> {
-        self.0.freeze_stopped_disk(&self.1)
-    }
-
-    fn restartable(&self) -> bool {
-        self.0.can_restart()
-    }
-
-    fn restart(&mut self, timeout: Duration) -> io::Result<()> {
-        self.0.restart(timeout)
-    }
-
-    fn stop(&mut self) -> io::Result<()> {
-        self.0.stop()
-    }
-
-    fn running(&mut self) -> bool {
-        self.0.is_running().unwrap_or(true)
-    }
-
-    fn exited(&mut self) -> bool {
-        matches!(self.0.is_running(), Ok(false))
-    }
-
-    fn lan(&self) -> io::Result<Arc<dyn network::Lan>> {
-        network::GuestLan::of(self.0.foreground_session()?)
-    }
-
-    fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
-        Ok(Arc::new(process::GuestProcesses {
-            session: self.0.foreground_session()?,
-            image: self.2,
-        }))
-    }
-}
-
 struct Info {
     state: MachineState,
     cleanup_failure: String,
+    started: Option<Instant>,
 }
 
 /// What a machine owns. The instance drops before the lease that pins its disk.
 #[derive(Default)]
 struct Resources {
     instance: Option<Box<dyn Instance>>,
-    /// Owned until the machine has stopped; after the instance, which must be gone first.
-    volumes: Vec<VolumeLease>,
+    /// The host directories behind its mounts, in order. Held until the machine has stopped;
+    /// after the instance, whose VM and daemons must be gone first.
+    mounts: Vec<MountSource>,
     /// The static address held on a bridge, released with the volumes.
     address: Option<Reservation>,
     _lease: Option<DiskLease>,
@@ -721,8 +300,39 @@ struct LanSlot {
     address: Option<(String, Ipv4Addr)>,
 }
 
+/// The user a request acts for: the peer of its connection on a socket, the host's own user
+/// for a call made inside the process.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Caller(pub u32);
+
+impl Caller {
+    pub(super) fn of<T>(request: &Request<T>) -> Self {
+        let uid = request
+            .extensions()
+            .get::<Self>()
+            .map(|caller| caller.0)
+            .or_else(|| {
+                request
+                    .extensions()
+                    .get::<tonic::transport::server::UdsConnectInfo>()
+                    .and_then(|info| info.peer_cred)
+                    .map(|credentials| credentials.uid())
+            })
+            .unwrap_or_else(|| rustix::process::geteuid().as_raw());
+        Self(uid)
+    }
+}
+
+/// The key of something a user names (a request ID, a snapshot) in a map every user shares: two
+/// users' `a` are two things. `\0` is not a name character.
+fn scoped(caller: Caller, name: &str) -> String {
+    format!("{}\0{name}", caller.0)
+}
+
 struct Slot {
     id: String,
+    /// The user who created it; every call that names the machine must come from that user.
+    uid: u32,
     name: String,
     disk_id: String,
     /// Digest of the image it booted; empty for a system disk.
@@ -762,6 +372,11 @@ struct Slot {
     procs: Arc<Procs>,
     /// The renewable lease, when the machine was created in that ownership mode.
     lease: workload::Lease,
+    /// Created with `OWNERSHIP_MODE_DETACHED`: no owner stream, grace or lease; it lives until
+    /// deleted or until the host stops without being able to keep it.
+    detached: AtomicBool,
+    /// Registry entry and directory of a machine that outlives the host; see [`crate::kept`].
+    kept: Mutex<Option<KeptMachine>>,
     /// The primary workload; at most one per machine.
     workload: Mutex<Option<workload::Record>>,
     /// Held for the whole of any blocking operation on the machine.
@@ -778,7 +393,9 @@ struct Owner {
 }
 
 impl Slot {
+    #[allow(clippy::too_many_arguments)]
     fn new(
+        uid: u32,
         name: String,
         disk_id: String,
         (image_digest, image_reference): (String, String),
@@ -791,6 +408,7 @@ impl Slot {
         let bridge = network.and_then(|network| network.bridge.as_ref());
         Ok(Arc::new(Self {
             id: new_id()?,
+            uid,
             faults: faults::Machine::new(&name),
             name,
             disk_id,
@@ -798,7 +416,13 @@ impl Slot {
             image_reference,
             mac: bridge
                 .map(crate::BridgeAttachment::mac_string)
-                .unwrap_or_default(),
+                .unwrap_or_else(|| {
+                    if network.is_some() {
+                        nestlet_vmm::USER_NETWORK_MAC.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }),
             nat: network.is_some_and(|network| network.bridge.is_none()),
             lan: planned.and_then(|planned| {
                 planned.lan.clone().map(|plan| LanSlot {
@@ -814,6 +438,7 @@ impl Slot {
             info: Mutex::new(Info {
                 state: MachineState::Unspecified,
                 cleanup_failure: String::new(),
+                started: None,
             }),
             mounts: Mutex::default(),
             forward: Mutex::default(),
@@ -823,6 +448,8 @@ impl Slot {
             changes: tokio::sync::watch::channel(()).0,
             procs: Arc::default(),
             lease: workload::Lease::default(),
+            detached: AtomicBool::new(false),
+            kept: Mutex::new(None),
             workload: Mutex::default(),
             resources: Mutex::new(Resources::default()),
         }))
@@ -881,16 +508,29 @@ impl Slot {
     /// Nobody owns the machine and its grace has passed.
     fn unowned_since(&self, now: Instant) -> bool {
         !self.lease.is_set()
+            && !self.detached.load(Ordering::Relaxed)
             && !self.owner.lock().unwrap().attached
             && *self.deadline.lock().unwrap() <= now
     }
 
     fn set(&self, state: MachineState, cleanup_failure: String) {
         self.extend();
-        *self.info.lock().unwrap() = Info {
+        let mut info = self.info.lock().unwrap();
+        let started = if state == MachineState::Running {
+            if info.state == MachineState::Running {
+                info.started
+            } else {
+                Some(Instant::now())
+            }
+        } else {
+            None
+        };
+        *info = Info {
             state,
             cleanup_failure,
+            started,
         };
+        drop(info);
         self.changes.send_replace(());
     }
 
@@ -927,6 +567,8 @@ impl Slot {
                 .map(workload::Record::wire),
             ownership_mode: if self.lease.is_set() {
                 wire::OwnershipMode::Lease
+            } else if self.detached.load(Ordering::Relaxed) {
+                wire::OwnershipMode::Detached
             } else {
                 wire::OwnershipMode::Stream
             } as i32,
@@ -971,10 +613,20 @@ impl Slot {
 
     /// End the machine's ownership of its volumes and address. Only after its VM has exited.
     fn release_stopped(&self, owned: &mut Resources) {
+        self.mark_clean(true);
         self.net.lock().unwrap().detach();
-        owned.volumes.clear();
+        owned.mounts.clear();
         owned.address = None;
         self.mounts.lock().unwrap().clear();
+    }
+
+    /// Record whether no VM of a kept machine runs, so that a host that dies now knows.
+    fn mark_clean(&self, clean: bool) {
+        if let Some(kept) = self.kept.lock().unwrap().as_ref()
+            && let Err(error) = kept.set_clean(clean)
+        {
+            eprintln!("nestletd: machine {}: {error}", self.id);
+        }
     }
 
     /// Seals, checkpoints and clones work on a sealed system disk, which an image machine lacks.
@@ -992,129 +644,12 @@ impl Slot {
         ))
     }
 
-    /// Checkpoints and clones copy the disk and memory but not volumes, and sharing or
-    /// copying one implicitly would be wrong, so a machine that has one is refused.
-    fn require_no_volumes(&self, action: &str) -> Result<(), Status> {
-        if self.mounts.lock().unwrap().is_empty() {
-            return Ok(());
-        }
-        Err(reason::status(
-            Code::FailedPrecondition,
-            ErrorReason::UnsupportedWithVolumes,
-            format!("unsupported with volumes: a machine with a mounted volume cannot be {action}"),
-            &[("action", action)],
-        ))
-    }
-
     fn require(&self, wanted: MachineState) -> Result<(), Status> {
         let state = self.state();
         (state == wanted).then_some(()).ok_or_else(|| {
             reason::failed_precondition(format!("machine is {}", state.as_str_name()))
         })
     }
-}
-
-/// A saved disk and memory. Dropping the last handle deletes the files and releases the
-/// view and the disk lease, so a restore in progress outlives a removal of its snapshot.
-struct Saved {
-    id: String,
-    name: String,
-    source_machine_id: String,
-    /// What the snapshot reports: empty when the source was itself a fork or a restore.
-    disk_id: String,
-    /// The sealed disk the view's chain runs through, leased for as long as the snapshot lives.
-    base_disk: String,
-    created_unix_ms: i64,
-    shape: MachineResources,
-    compatibility: Vec<(String, String)>,
-    directory: PathBuf,
-    image: MemoryImage,
-    view: Arc<FrozenDisk>,
-    _lease: DiskLease,
-}
-
-impl Drop for Saved {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.directory);
-    }
-}
-
-impl Saved {
-    fn wire(&self) -> wire::Snapshot {
-        wire::Snapshot {
-            name: self.name.clone(),
-            source_machine_id: self.source_machine_id.clone(),
-            disk_id: self.disk_id.clone(),
-            create_time: Some(timestamp(self.created_unix_ms)),
-            cpus: self.shape.cpus,
-            memory_mib: self.shape.memory_mib,
-            compatibility: self
-                .compatibility
-                .iter()
-                .map(|(property, value)| wire::Fact {
-                    property: property.clone(),
-                    value: value.clone(),
-                })
-                .collect(),
-            contains_memory: true,
-            id: self.id.clone(),
-        }
-    }
-}
-
-/// A snapshot name's reservation. Locked from admission to the end of the checkpoint, so a
-/// replay waits for the outcome; `None` once that failed, and while it runs.
-#[derive(Default)]
-struct SnapshotSlot {
-    saved: Mutex<Option<Arc<Saved>>>,
-}
-
-/// The first property that differs between what a snapshot recorded and this host.
-fn incompatibility(recorded: &[(String, String)], current: &[(String, String)]) -> Option<String> {
-    let find = |facts: &[(String, String)], property: &str| {
-        facts
-            .iter()
-            .find(|(name, _)| name == property)
-            .map(|(_, value)| value.clone())
-    };
-    let mut properties: Vec<&String> = recorded.iter().chain(current).map(|(p, _)| p).collect();
-    properties.sort();
-    properties.dedup();
-    properties
-        .into_iter()
-        .find(|property| find(recorded, property) != find(current, property))
-        .cloned()
-}
-
-fn host_seconds() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs() as i64)
-}
-
-/// Set the guest clock to the host's and read it back; false unless both steps agree.
-fn refresh_clock(instance: &dyn Instance) -> bool {
-    let run = |argv: &[&str]| {
-        instance
-            .exec(
-                argv.iter().map(|arg| (*arg).to_owned()).collect(),
-                CLOCK_TIMEOUT,
-                64,
-                &NEVER,
-            )
-            .ok()
-            .filter(|run| matches!(run.status, ExitStatus::Code(0)))
-    };
-    run(&["date", "-u", "-s", &format!("@{}", host_seconds())]).is_some()
-        && run(&["date", "+%s"])
-            .and_then(|run| {
-                String::from_utf8(run.stdout.bytes)
-                    .ok()?
-                    .trim()
-                    .parse::<i64>()
-                    .ok()
-            })
-            .is_some_and(|guest| (guest - host_seconds()).abs() < CLOCK_TOLERANCE_SECS)
 }
 
 #[derive(Clone)]
@@ -1142,7 +677,7 @@ struct Registry {
 struct Inner {
     runtime: Box<dyn Runtime>,
     store: SystemDiskStore,
-    volumes: VolumeStore,
+    volumes: Arc<VolumeStore>,
     images: ImageCatalog,
     /// This host's large transient files (snapshots, run files, build work), in a directory of
     /// its own on the store's file system. Never shared with another host.
@@ -1170,61 +705,34 @@ struct Inner {
     /// Static addresses held per bridge, from admission until the machine has stopped.
     addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
     max_machines: usize,
+    /// The most machines one user may hold at once; none by default.
+    max_per_user: Option<usize>,
+    /// A system host: image tags have owners.
+    system: bool,
+    ephemeral: bool,
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
+    /// Where detached image machines that survive a host stop are registered.
+    kept: Option<Arc<MachineStore>>,
     /// Whether the host is shutting down, and how many operations that boot a VM are running.
     gate: Mutex<Gate>,
+    stream_shutdown: tokio::sync::watch::Sender<bool>,
 }
 
-#[derive(Default)]
-struct Gate {
-    closing: bool,
-    boots: usize,
-}
-
-/// An operation that boots a VM, counted until it ends so that a shutdown waits for it.
-struct Boot(Arc<Inner>);
-
-impl Drop for Boot {
-    fn drop(&mut self) {
-        self.0.gate.lock().unwrap().boots -= 1;
+async fn send_stream<T>(
+    sender: &tokio::sync::mpsc::Sender<T>,
+    item: T,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<(), ()> {
+    if *shutdown.borrow() {
+        return Err(());
     }
-}
-
-/// How long a shutdown lets an operation that holds a machine run before it ends the host's
-/// processes under it.
-const BUSY_GRACE: Duration = Duration::from_secs(2);
-
-/// SIGKILL every process this one spawned (the machines' QEMU, helpers), and return how many.
-fn kill_children() -> usize {
-    let me = std::process::id();
-    let Ok(entries) = std::fs::read_dir("/proc") else {
-        return 0;
-    };
-    let mut killed = 0;
-    for entry in entries.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        // The fields after the command name, which may itself contain spaces and parentheses.
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        let parent = stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-            .and_then(|ppid| ppid.parse::<u32>().ok());
-        // SAFETY: a plain signal to a child of this process; a reaped pid only yields ESRCH.
-        if parent == Some(me) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
-            killed += 1;
-        }
+    tokio::select! {
+        biased;
+        _ = shutdown.changed() => Err(()),
+        result = sender.send(item) => result.map_err(|_| ()),
     }
-    killed
 }
 
 impl Drop for Inner {
@@ -1236,103 +744,6 @@ impl Drop for Inner {
             self.scratch_owner.release_unused();
         }
     }
-}
-
-/// A static IPv4 address held by one machine on one bridge; dropping it frees the address.
-/// A static IPv4 address held by one machine on one bridge; dropping it frees the address.
-struct Reservation {
-    held: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
-    key: (String, Ipv4Addr),
-}
-
-impl Drop for Reservation {
-    fn drop(&mut self) {
-        self.held.lock().unwrap().remove(&self.key);
-    }
-}
-
-/// A request's network once validated, before anything is attached.
-struct Planned {
-    config: Option<NetworkConfig>,
-    address: Option<(String, Ipv4Addr)>,
-    /// What the guest is told about the NIC.
-    lan: Option<network::Plan>,
-}
-
-/// The address QEMU's user-mode network gives a guest, which a forward targets.
-const NAT_GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
-
-/// A free loopback port. The socket is closed on return, so the port is not reserved.
-fn loopback_port() -> io::Result<u16> {
-    std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
-        .local_addr()
-        .map(|address| address.port())
-}
-
-fn invalid_network(reason: impl std::fmt::Display) -> Status {
-    reason::invalid_argument(format!("invalid network: {reason}"))
-}
-
-/// The usable host address of a static configuration, after checking all of it.
-fn static_ipv4(config: &wire::StaticIpv4) -> Result<Ipv4Addr, Status> {
-    let (text, prefix) = config
-        .address
-        .split_once('/')
-        .ok_or_else(|| invalid_network("address must be an IPv4 CIDR such as 192.168.50.10/24"))?;
-    let address: Ipv4Addr = text
-        .parse()
-        .map_err(|_| invalid_network(format!("invalid IPv4 address {text:?}")))?;
-    let prefix: u32 = Some(prefix)
-        .filter(|prefix| prefix.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|prefix| prefix.parse().ok())
-        .filter(|prefix| (1..=30).contains(prefix))
-        .ok_or_else(|| invalid_network("prefix must be 1 to 30"))?;
-    let mask = u32::MAX << (32 - prefix);
-    let network = u32::from(address) & mask;
-    let broadcast = network | !mask;
-    if address.is_unspecified()
-        || address.is_loopback()
-        || address.is_multicast()
-        || u32::from(address) >= 0xf000_0000
-    {
-        return Err(invalid_network("address is not a unicast address"));
-    }
-    if u32::from(address) == network {
-        return Err(invalid_network("address is the network address"));
-    }
-    if u32::from(address) == broadcast {
-        return Err(invalid_network("address is the broadcast address"));
-    }
-    let gateway: Ipv4Addr = config
-        .gateway
-        .parse()
-        .map_err(|_| invalid_network(format!("invalid gateway {:?}", config.gateway)))?;
-    if gateway == address {
-        return Err(invalid_network("gateway equals the address"));
-    }
-    let gateway = u32::from(gateway);
-    if gateway & mask != network || gateway == network || gateway == broadcast {
-        return Err(invalid_network("gateway is not an on-link host address"));
-    }
-    if config.dns.len() > 3 {
-        return Err(invalid_network("at most 3 DNS servers"));
-    }
-    for (index, server) in config.dns.iter().enumerate() {
-        if config.dns[..index].contains(server) {
-            return Err(invalid_network("DNS servers must be distinct"));
-        }
-        let server: Ipv4Addr = server
-            .parse()
-            .map_err(|_| invalid_network(format!("invalid DNS server {server:?}")))?;
-        if server.is_unspecified()
-            || server.is_loopback()
-            || server.is_multicast()
-            || server.is_broadcast()
-        {
-            return Err(invalid_network(format!("unusable DNS server {server}")));
-        }
-    }
-    Ok(address)
 }
 
 /// A TAP the host could not create is the host's setup, not an internal fault.
@@ -1367,34 +778,16 @@ fn reclaim_bound(grace: Duration) -> Duration {
     interval + timeout + grace + sweep(grace)
 }
 
-/// Whether the host offers user-mode NAT, and why not when it does not.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Nat {
-    Available,
-    /// `"nat": false` in the host configuration.
-    Forbidden,
-    /// Allowed, but the `passt` that serves it is not installed.
-    NoPasst,
-}
-
-impl Nat {
-    fn refusal(self) -> &'static str {
-        match self {
-            Nat::Available => unreachable!("an available NAT refuses nothing"),
-            Nat::Forbidden => {
-                "nat network is forbidden by this host: remove \"nat\": false from host.json"
-            }
-            Nat::NoPasst => {
-                "nat network needs passt, which this host does not have: install the passt package"
-            }
-        }
-    }
-}
-
 /// A host without a `system` section answers every call with UNIMPLEMENTED.
 #[derive(Clone)]
-pub(super) struct Service {
+pub(crate) struct Service {
     inner: Option<Arc<Inner>>,
+}
+
+struct ServiceLimits {
+    bridges: Vec<String>,
+    max_machines: usize,
+    grace: Duration,
 }
 
 impl Service {
@@ -1431,10 +824,38 @@ impl Service {
         self
     }
 
+    /// Serve every local user, each with what is theirs.
+    pub(super) fn with_system(mut self, system: bool) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.system = system;
+        }
+        self
+    }
+
+    /// Let one user hold at most `limit` machines.
+    pub(super) fn with_user_machine_limit(mut self, limit: Option<usize>) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.max_per_user = limit;
+        }
+        self
+    }
+
     /// Allow pulls from the registries the host's policy names.
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
             inner.registries = registries;
+        }
+        self
+    }
+
+    /// Keep detached image machines across a host stop in `store`, and list again the ones an
+    /// earlier host kept. Call last: it needs the network policy to be set.
+    pub(super) fn with_kept(mut self, store: Arc<MachineStore>) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.kept = Some(store);
+        }
+        if let Some(inner) = &self.inner {
+            inner.adopt_kept();
         }
         self
     }
@@ -1448,7 +869,7 @@ impl Service {
     }
 
     /// Called on a timer by the host.
-    pub(super) fn expire(&self) {
+    pub(crate) fn expire(&self) {
         if let Some(inner) = &self.inner {
             inner.expire();
         }
@@ -1459,7 +880,7 @@ impl Service {
     /// boot is running. Once `abort` is set the host's child processes are killed instead of
     /// waited for, and the result is an error however the machines end up. A machine whose
     /// cleanup keeps failing is retried until `abort`.
-    pub(super) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+    pub(crate) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
         self.inner
             .as_ref()
             .map_or(Ok(()), |inner| inner.shutdown(abort))
@@ -1470,7 +891,7 @@ impl Service {
     }
 
     pub(super) fn new(
-        mut runtime: Box<dyn Runtime>,
+        runtime: Box<dyn Runtime>,
         store: SystemDiskStore,
         volumes: VolumeStore,
         images: ImageCatalog,
@@ -1478,16 +899,68 @@ impl Service {
         max_machines: usize,
         grace: Duration,
     ) -> io::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
         // Snapshots, frozen views and run files only live as long as the host, but they are
         // large and a QEMU may outlive the server, so they go in a directory of this host
         // under the store (see `HostScratch` for who may remove it and when). Other hosts'
         // directories and the flat directories an older host used in the store root are
         // not touched.
-        let owner = crate::system_disks::HostScratch::open(
-            store.root(),
-            crate::system_disks::runtime_session()?.as_deref(),
-        )?;
+        let session = crate::system_disks::runtime_session()?;
+        let owner = crate::system_disks::HostScratch::open(store.root(), session.as_deref())?;
+        Self::new_with_scratch(
+            runtime,
+            store,
+            volumes,
+            images,
+            ServiceLimits {
+                bridges,
+                max_machines,
+                grace,
+            },
+            owner,
+            false,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn new_volatile(
+        runtime: Box<dyn Runtime>,
+        store: SystemDiskStore,
+        volumes: VolumeStore,
+        images: ImageCatalog,
+        max_machines: usize,
+        grace: Duration,
+    ) -> io::Result<Self> {
+        let owner = crate::system_disks::HostScratch::open_volatile(store.root())?;
+        Self::new_with_scratch(
+            runtime,
+            store,
+            volumes,
+            images,
+            ServiceLimits {
+                bridges: Vec::new(),
+                max_machines,
+                grace,
+            },
+            owner,
+            true,
+        )
+    }
+
+    fn new_with_scratch(
+        mut runtime: Box<dyn Runtime>,
+        store: SystemDiskStore,
+        volumes: VolumeStore,
+        images: ImageCatalog,
+        limits: ServiceLimits,
+        owner: crate::system_disks::HostScratch,
+        ephemeral: bool,
+    ) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let ServiceLimits {
+            bridges,
+            max_machines,
+            grace,
+        } = limits;
         let scratch = owner.dir().to_owned();
         runtime.use_scratch(&scratch);
         std::fs::DirBuilder::new()
@@ -1498,7 +971,7 @@ impl Service {
             inner: Some(Arc::new(Inner {
                 runtime,
                 store,
-                volumes,
+                volumes: Arc::new(volumes),
                 images,
                 scratch,
                 scratch_owner: owner,
@@ -1515,9 +988,14 @@ impl Service {
                 tap_source: nestlet_vmm::tap::create,
                 addresses: Arc::default(),
                 max_machines,
+                max_per_user: None,
+                system: false,
+                ephemeral,
                 grace,
                 registry: Mutex::default(),
+                kept: None,
                 gate: Mutex::default(),
+                stream_shutdown: tokio::sync::watch::channel(false).0,
             })),
         })
     }
@@ -1529,7 +1007,10 @@ impl Service {
     }
 }
 
-fn status_of(error: io::Error) -> Status {
+pub(crate) fn status_of(error: io::Error) -> Status {
+    if matches!(error.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) {
+        return reason::from_io(Code::ResourceExhausted, &error);
+    }
     use io::ErrorKind::*;
     let code = match error.kind() {
         NotFound => Code::NotFound,
@@ -1544,16 +1025,6 @@ fn status_of(error: io::Error) -> Status {
         _ => Code::Internal,
     };
     reason::from_io(code, &error)
-}
-
-/// The failures of a pull that name no reason of their own: the registry refused or lacks the image.
-fn pull_status(error: io::Error, registry: &str) -> Status {
-    let (code, failure) = match error.kind() {
-        io::ErrorKind::PermissionDenied => (Code::PermissionDenied, ErrorReason::RegistryDenied),
-        io::ErrorKind::NotFound => (Code::NotFound, ErrorReason::ImageNotFoundInRegistry),
-        _ => return status_of(error),
-    };
-    reason::from_io_or(code, failure, &[("registry", registry)], &error)
 }
 
 fn new_id() -> io::Result<String> {
@@ -1610,202 +1081,10 @@ fn timestamp(unix_ms: i64) -> prost_types::Timestamp {
     }
 }
 
-fn image(info: &ImageInfo, host_id: &str) -> wire::Image {
-    wire::Image {
-        host_id: host_id.to_owned(),
-        digest: info.digest.clone(),
-        tags: info.tags.clone(),
-        size_bytes: info.size_bytes,
-        create_time: (info.created_unix_ms != 0).then(|| timestamp(info.created_unix_ms)),
-        os: info.os.clone(),
-        architecture: info.architecture.clone(),
-    }
-}
-
-/// Removes a staged upload however the request ends.
-struct Staged(PathBuf);
-
-impl Drop for Staged {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-
-/// Sends what `save` writes as stream chunks of at most 1 MiB, in order.
-struct ChunkWriter {
-    sender: tokio::sync::mpsc::Sender<Result<wire::SaveImageResponse, Status>>,
-    buffer: Vec<u8>,
-}
-
-const IMAGE_CHUNK: usize = 1 << 20;
-
-impl ChunkWriter {
-    fn send(&mut self) -> io::Result<()> {
-        if self.buffer.is_empty() {
-            return Ok(());
-        }
-        let data = std::mem::take(&mut self.buffer);
-        let part = wire::save_image_response::Part::Data(data);
-        self.sender
-            .blocking_send(Ok(wire::SaveImageResponse { part: Some(part) }))
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the caller went away"))
-    }
-}
-
-impl io::Write for ChunkWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.buffer.extend_from_slice(bytes);
-        if self.buffer.len() >= IMAGE_CHUNK {
-            self.send()?;
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.send()
-    }
-}
-
-impl Inner {
-    /// The reference a caller named, after checking that a handle came from this host.
-    fn image_reference(&self, image: Option<wire::ImageRef>) -> Result<String, Status> {
-        let image =
-            image.ok_or_else(|| reason::invalid_argument("an image reference is required"))?;
-        if !image.host_id.is_empty() && image.host_id != self.images.host_id() {
-            return Err(reason::not_found("unknown image"));
-        }
-        Ok(image.reference)
-    }
-
-    /// Pull `reference` into the catalog under the registry policy and the pull limits. A tag
-    /// reference is stored under its canonical tag, a digest reference untagged.
-    async fn fetch(
-        self: &Arc<Self>,
-        reference: &Reference,
-        platform: Option<&str>,
-    ) -> Result<ImageInfo, Status> {
-        /// Staging directory of a pull, removed when the pull ends or its caller goes away.
-        struct Staging(PathBuf);
-        impl Drop for Staging {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        /// One of the few pulls allowed at once.
-        struct PullSlot(Arc<Inner>);
-        impl Drop for PullSlot {
-            fn drop(&mut self) {
-                self.0.pulls.fetch_sub(1, Ordering::SeqCst);
-            }
-        }
-        const MAX_PULLS: usize = 2;
-        if self.registries.names().is_empty() {
-            return Err(reason::failed_precondition(
-                "this host has no registries configured",
-            ));
-        }
-        if self.pulls.fetch_add(1, Ordering::SeqCst) >= MAX_PULLS {
-            self.pulls.fetch_sub(1, Ordering::SeqCst);
-            return Err(reason::resource_exhausted("too many pulls in progress"));
-        }
-        let _slot = PullSlot(self.clone());
-        let staging = Staging(self.images.staging_layout().map_err(status_of)?);
-        let limits = PullLimits {
-            max_bytes: self.images.limits().max_archive_bytes,
-        };
-        let name = format!(
-            "{}/{}:{}",
-            reference.registry,
-            reference.repository,
-            reference.target_text()
-        );
-        eprintln!("nestlet-host: pulling {name}");
-        let pulled = pull_layout(&self.registries, reference, platform, &staging.0, limits)
-            .await
-            .map_err(|error| pull_status(error, &reference.registry));
-        if let Err(status) = &pulled {
-            eprintln!("nestlet-host: pull of {name} failed: {}", status.message());
-        }
-        pulled?;
-        let (inner, path, tag) = (self.clone(), staging.0.clone(), reference.tag_name());
-        let info = blocking(move || {
-            inner
-                .images
-                .import_layout(&path, tag.as_deref())
-                .map_err(status_of)
-        })
-        .await?
-        .into_inner();
-        eprintln!("nestlet-host: pulled {name} as {}", info.digest);
-        Ok(info)
-    }
-
-    /// Make sure the catalog holds a reference a machine is about to start from, pulling it when
-    /// it is missing and the host permits. Concurrent starts of one reference share one pull: they
-    /// take turns on its lock and the later ones find the image the first pulled.
-    async fn ensure_image(self: &Arc<Self>, text: &str) -> Result<(), Status> {
-        // An image ID names catalog content only; with pulling off the catalog is all there is.
-        if text.starts_with("sha256:") || self.registries.names().is_empty() {
-            return Ok(());
-        }
-        let reference = Reference::parse(text).map_err(status_of)?;
-        let present = || {
-            let (inner, text) = (self.clone(), text.to_owned());
-            blocking(move || inner.images.contains(&text).map_err(status_of))
-        };
-        if present().await?.into_inner() {
-            return Ok(());
-        }
-        let key = reference.tag_name().unwrap_or_else(|| {
-            format!(
-                "{}/{}@{}",
-                reference.registry,
-                reference.repository,
-                reference.target_text()
-            )
-        });
-        // The entry goes when the last holder leaves, so the map holds only references in flight.
-        struct Turn {
-            inner: Arc<Inner>,
-            key: String,
-            lock: Arc<tokio::sync::Mutex<()>>,
-        }
-        impl Drop for Turn {
-            fn drop(&mut self) {
-                let mut turns = self.inner.pull_turns.lock().unwrap();
-                if Arc::strong_count(&self.lock) == 2 {
-                    turns.remove(&self.key);
-                }
-            }
-        }
-        let lock = self
-            .pull_turns
-            .lock()
-            .unwrap()
-            .entry(key.clone())
-            .or_default()
-            .clone();
-        let turn = Turn {
-            inner: self.clone(),
-            key,
-            lock,
-        };
-        let _held = turn.lock.clone().lock_owned().await;
-        if present().await?.into_inner() {
-            return Ok(());
-        }
-        self.fetch(&reference, None).await.map(|_| ())
-    }
-
-    fn image_message(&self, info: &ImageInfo) -> wire::Image {
-        image(info, self.images.host_id())
-    }
-}
-
 fn volume(manifest: &crate::VolumeManifest, mounted: bool) -> wire::Volume {
     wire::Volume {
         name: manifest.name.clone(),
-        size_bytes: manifest.bytes,
+        path: manifest.path.clone(),
         mounted,
         id: manifest.id.clone(),
     }
@@ -1906,16 +1185,15 @@ fn guest_succeeds(instance: &dyn Instance, argv: &[&str]) -> Result<(), Status> 
 }
 
 /// The live machine a fork names by ID or by name; a string that is both is ambiguous.
-fn resolve(registry: &Registry, source: &str) -> Result<Arc<Slot>, Status> {
+fn resolve(registry: &Registry, source: &str, caller: Caller) -> Result<Arc<Slot>, Status> {
     // A destroyed machine's ID is stale: its name may belong to another machine by now.
     let by_id = registry
         .machines
         .get(source)
-        .filter(|slot| slot.state() != MachineState::Destroyed);
-    let by_name = registry
-        .machines
-        .values()
-        .find(|slot| slot.name == source && slot.state() != MachineState::Destroyed);
+        .filter(|slot| slot.uid == caller.0 && slot.state() != MachineState::Destroyed);
+    let by_name = registry.machines.values().find(|slot| {
+        slot.uid == caller.0 && slot.name == source && slot.state() != MachineState::Destroyed
+    });
     match (by_id, by_name) {
         (Some(id), Some(name)) if id.id != name.id => Err(reason::invalid_argument(
             "source is the ID of one machine and the name of another",
@@ -1946,148 +1224,26 @@ async fn blocking<T: Send + 'static>(
 }
 
 impl Inner {
-    fn slot(&self, id: &str) -> Result<Arc<Slot>, Status> {
+    /// The machine `caller` created; another user's is as unknown as one that never existed.
+    fn slot(&self, id: &str, caller: Caller) -> Result<Arc<Slot>, Status> {
         self.registry
             .lock()
             .unwrap()
             .machines
             .get(id)
+            .filter(|slot| slot.uid == caller.0)
             .cloned()
             .ok_or_else(|| reason::not_found("unknown machine"))
     }
 
-    /// A NIC on `bridge` with a fresh MAC and this host's TAP source.
-    fn attach(&self, bridge: &str) -> Result<NetworkConfig, Status> {
-        let mut attachment = crate::BridgeAttachment::new(bridge).map_err(status_of)?;
-        attachment.tap_source = self.tap_source;
-        Ok(NetworkConfig {
-            bridge: Some(attachment),
-            ..NetworkConfig::default()
-        })
-    }
-
-    /// Validate a request's network without attaching or reserving anything: exclusivity,
-    /// bridge resolution, approval, addressing, then NAT.
-    fn network(
-        &self,
-        bridge: Option<&wire::BridgeNetwork>,
-        nat: Option<&wire::NatNetwork>,
-    ) -> Result<Planned, Status> {
-        let (name, addressing) = match (bridge, nat) {
-            (None, None) => {
-                return Ok(Planned {
-                    config: None,
-                    address: None,
-                    lan: None,
-                });
-            }
-            (Some(_), Some(_)) => {
-                return Err(reason::invalid_argument(
-                    "network and nat are mutually exclusive",
-                ));
-            }
-            (None, Some(_)) if self.nat == Nat::Available => {
-                return Ok(Planned {
-                    config: Some(NetworkConfig::default()),
-                    address: None,
-                    lan: Some(network::Plan {
-                        mode: network::Mode::Nat,
-                        mac: String::new(),
-                        request: ConfigureLanRequest {
-                            mac: String::new(),
-                            addressing: Some(lan_request::Addressing::Dhcp(DhcpLan {})),
-                        },
-                    }),
-                });
-            }
-            (None, Some(_)) => {
-                return Err(reason::status(
-                    Code::FailedPrecondition,
-                    ErrorReason::NetworkUnavailable,
-                    self.nat.refusal(),
-                    &[],
-                ));
-            }
-            (Some(bridge), None) => (&bridge.bridge, bridge.addressing.as_ref()),
-        };
-        let name = match (name.as_str(), &self.default_bridge) {
-            ("", Some(default)) => default,
-            ("", None) => {
-                return Err(reason::status(
-                    Code::FailedPrecondition,
-                    ErrorReason::NetworkUnavailable,
-                    "no default bridge is configured",
-                    &[],
-                ));
-            }
-            _ => name,
-        };
-        if !self.bridges.contains(name) {
-            return Err(reason::status(
-                Code::InvalidArgument,
-                ErrorReason::BridgeNotApproved,
-                format!("bridge is not approved: {name}"),
-                &[("bridge", name)],
-            ));
+    /// Who a call changes the image catalog as: a user host has one user and no rules, a system
+    /// host gives every user what is theirs.
+    fn actor(&self, caller: Caller) -> crate::Actor {
+        if self.system {
+            crate::Actor::User(caller.0)
+        } else {
+            crate::Actor::Unrestricted
         }
-        let (address, mode, addressing) = match addressing {
-            Some(wire::bridge_network::Addressing::Dhcp(_)) => (
-                None,
-                network::Mode::Dhcp,
-                lan_request::Addressing::Dhcp(DhcpLan {}),
-            ),
-            Some(wire::bridge_network::Addressing::StaticIpv4(config)) => (
-                Some((name.clone(), static_ipv4(config)?)),
-                network::Mode::Static,
-                lan_request::Addressing::StaticIpv4(StaticLan {
-                    address: config.address.clone(),
-                    gateway: config.gateway.clone(),
-                    dns: config.dns.clone(),
-                }),
-            ),
-            None => {
-                return Err(invalid_network(
-                    "choose exactly one of dhcp and static_ipv4",
-                ));
-            }
-        };
-        let config = self.attach(name)?;
-        let mac = config
-            .bridge
-            .as_ref()
-            .map(crate::BridgeAttachment::mac_string)
-            .unwrap_or_default();
-        Ok(Planned {
-            config: Some(config),
-            address,
-            lan: Some(network::Plan {
-                mode,
-                request: ConfigureLanRequest {
-                    mac: mac.clone(),
-                    addressing: Some(addressing),
-                },
-                mac,
-            }),
-        })
-    }
-
-    /// Hold `address` for a machine, or FAILED_PRECONDITION when another machine has it.
-    fn reserve(&self, address: Option<(String, Ipv4Addr)>) -> Result<Option<Reservation>, Status> {
-        let Some(key) = address else {
-            return Ok(None);
-        };
-        if !self.addresses.lock().unwrap().insert(key.clone()) {
-            return Err(reason::status(
-                Code::FailedPrecondition,
-                ErrorReason::AddressInUse,
-                format!("address already in use: {} on {}", key.1, key.0),
-                &[("address", &key.1.to_string()), ("bridge", &key.0)],
-            ));
-        }
-        Ok(Some(Reservation {
-            held: self.addresses.clone(),
-            key,
-        }))
     }
 
     /// Reserve `slot` under the registry lock: its name and a place under `max_machines`.
@@ -2110,17 +1266,25 @@ impl Inner {
                 reason::failed_precondition("the machine of this request is not retained")
             });
         }
-        let mut live = 0;
+        let (mut live, mut mine) = (0, 0);
         for other in registry.machines.values() {
             if other.state() != MachineState::Destroyed {
                 live += 1;
-                if !slot.name.is_empty() && other.name == slot.name {
-                    return Err(reason::already_exists("machine name is in use"));
+                if other.uid == slot.uid {
+                    mine += 1;
+                    if !slot.name.is_empty() && other.name == slot.name {
+                        return Err(reason::already_exists("machine name is in use"));
+                    }
                 }
             }
         }
         if live >= self.max_machines {
             return Err(reason::resource_exhausted("machine capacity exhausted"));
+        }
+        if self.max_per_user.is_some_and(|limit| mine >= limit) {
+            return Err(reason::resource_exhausted(
+                "your machine limit is reached: delete one first",
+            ));
         }
         registry.machines.insert(slot.id.clone(), slot.clone());
         registry
@@ -2137,11 +1301,22 @@ impl Inner {
     /// The recorded outcome of a Seal or Restart seen before, or ALREADY_EXISTS when the
     /// request_id came with different input. Call with the machine locked, so a concurrent
     /// retry waits for the first run instead of repeating it.
-    fn recorded(&self, request_id: &str, fingerprint: &str) -> Result<Option<Outcome>, Status> {
+    fn recorded(
+        &self,
+        caller: Caller,
+        request_id: &str,
+        fingerprint: &str,
+    ) -> Result<Option<Outcome>, Status> {
         if request_id.is_empty() || request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
-        match self.registry.lock().unwrap().outcomes.get(request_id) {
+        match self
+            .registry
+            .lock()
+            .unwrap()
+            .outcomes
+            .get(&scoped(caller, request_id))
+        {
             Some((previous, _)) if previous != fingerprint => Err(reason::already_exists(
                 "request_id was used with different input",
             )),
@@ -2151,12 +1326,13 @@ impl Inner {
     }
 
     /// Remember a successful outcome, within the same bound as creations.
-    fn record(&self, request_id: &str, fingerprint: String, outcome: Outcome) {
+    fn record(&self, caller: Caller, request_id: &str, fingerprint: String, outcome: Outcome) {
+        let request_id = scoped(caller, request_id);
         let mut registry = self.registry.lock().unwrap();
         registry
             .outcomes
-            .insert(request_id.to_owned(), (fingerprint, outcome));
-        registry.outcome_order.push_back(request_id.to_owned());
+            .insert(request_id.clone(), (fingerprint, outcome));
+        registry.outcome_order.push_back(request_id);
         if registry.outcome_order.len() > RETAINED {
             let oldest = registry.outcome_order.pop_front().unwrap();
             registry.outcomes.remove(&oldest);
@@ -2171,34 +1347,9 @@ impl Inner {
         registry.replay_order.retain(|id| id != request_id);
     }
 
-    /// The guest port of a valid forward request, checked before anything is reserved.
-    fn forward_request(&self, request: &wire::CreateMachineRequest) -> Result<Option<u16>, Status> {
-        if request.guest_tcp_port == 0 {
-            return Ok(None);
-        }
-        if request.network.is_some() {
-            return Err(reason::invalid_argument(
-                "guest_tcp_port cannot be combined with a bridge network; it needs nat",
-            ));
-        }
-        if request.nat.is_none() {
-            return Err(reason::invalid_argument("guest_tcp_port requires nat"));
-        }
-        let port = u16::try_from(request.guest_tcp_port)
-            .map_err(|_| reason::invalid_argument("guest_tcp_port must be 1-65535"))?;
-        if !self.tcp_forward {
-            return Err(reason::status(
-                Code::FailedPrecondition,
-                ErrorReason::UnsupportedCapability,
-                "unsupported capability: tcp_forward",
-                &[("capability", "tcp_forward")],
-            ));
-        }
-        Ok(Some(port))
-    }
-
     fn start(
         self: &Arc<Self>,
+        caller: Caller,
         request: wire::CreateMachineRequest,
     ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
@@ -2214,13 +1365,18 @@ impl Inner {
         }
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
+        if self.ephemeral && ownership == wire::OwnershipMode::Detached {
+            return Err(reason::invalid_argument(
+                "detached machines are not available in an ephemeral runtime",
+            ));
+        }
         let imaged = request.image.is_some();
-        if imaged && (request.network.is_some() || !request.mounts.is_empty()) {
+        if imaged && request.network.is_some() {
             return Err(reason::status(
                 Code::FailedPrecondition,
                 ErrorReason::UnsupportedForImageMachines,
-                "unsupported for image machines: bridge network and volumes",
-                &[("action", "started with a bridge network or volumes")],
+                "unsupported for image machines: bridge network",
+                &[("action", "started with a bridge network")],
             ));
         }
         let forward = self.forward_request(&request)?;
@@ -2253,6 +1409,10 @@ impl Inner {
         }
         check_mount_paths(request.mounts.iter().map(|mount| mount.path.as_str()))
             .map_err(status_of)?;
+        let mounts = normalize_mounts(&request.mounts)?;
+        if !mounts.is_empty() {
+            self.runtime.directories().map_err(status_of)?;
+        }
         let mut names: Vec<&str> = request.mounts.iter().map(|m| m.volume.as_str()).collect();
         names.sort_unstable();
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -2261,20 +1421,15 @@ impl Inner {
         // A request seen before returns its machine even if the tag, the disk or the volume it
         // named has changed or gone since: the replay pins what the first run resolved.
         let fingerprint = format!("start {request:?}");
-        let seen = self
-            .registry
-            .lock()
-            .unwrap()
-            .replays
-            .get(&request.request_id)
-            .cloned();
+        let key = scoped(caller, &request.request_id);
+        let seen = self.registry.lock().unwrap().replays.get(&key).cloned();
         if let Some((previous, id)) = seen {
             if previous != fingerprint {
                 return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
-            let original = self.slot(&id)?;
+            let original = self.slot(&id, caller)?;
             return replayed(&original);
         }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
@@ -2289,6 +1444,7 @@ impl Inner {
             None => None,
         };
         let slot = Slot::new(
+            caller.0,
             request.name.clone(),
             request.disk_id.clone(),
             (
@@ -2306,19 +1462,17 @@ impl Inner {
         if ownership == wire::OwnershipMode::Lease {
             slot.lease.enable(self.grace);
         }
+        if ownership == wire::OwnershipMode::Detached {
+            slot.detached.store(true, Ordering::Relaxed);
+        }
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
         let mut owned = slot.resources.lock().unwrap();
-        let admitted = self.admit(
-            &mut self.registry.lock().unwrap(),
-            &slot,
-            &request.request_id,
-            fingerprint,
-        )?;
+        let admitted = self.admit(&mut self.registry.lock().unwrap(), &slot, &key, fingerprint)?;
         if let Some(original) = admitted {
             drop(owned);
             return replayed(&original);
         }
-        let discard = || self.discard(&slot, &request.request_id);
+        let discard = || self.discard(&slot, &key);
         // Held until the machine has stopped; any failure below drops it with this frame.
         let address = match self.reserve(planned.address) {
             Ok(address) => address,
@@ -2330,7 +1484,11 @@ impl Inner {
         let lease = if pin.is_some() {
             None
         } else {
-            match self.store.lease(&request.disk_id) {
+            match self
+                .store
+                .visible_to(&request.disk_id, caller.0)
+                .and_then(|()| self.store.lease(&request.disk_id))
+            {
                 Ok(lease) => Some(lease),
                 Err(error) => {
                     discard();
@@ -2339,24 +1497,20 @@ impl Inner {
             }
         };
         // All or nothing: a lease that fails drops the ones already taken.
-        let mut volumes = Vec::with_capacity(request.mounts.len());
-        for mount in &request.mounts {
-            match self.volumes.lease(&mount.volume, &mount.volume_id) {
-                Ok(volume) => volumes.push(volume),
+        let mut sources = Vec::with_capacity(mounts.len());
+        for mount in &mounts {
+            match self
+                .volumes
+                .lease(caller.0, &mount.volume, &mount.volume_id)
+            {
+                Ok(volume) => sources.push(MountSource::Volume(Arc::new(volume))),
                 Err(error) => {
                     discard();
                     return Err(status_of(error));
                 }
             }
         }
-        let attach: Vec<VolumeMount> = volumes
-            .iter()
-            .zip(&request.mounts)
-            .map(|(lease, mount)| VolumeMount {
-                image: lease.path().to_owned(),
-                guest_path: mount.path.clone(),
-            })
-            .collect();
+        let directories = directories_of(caller.0, &mounts, &sources);
         // The port is only chosen here: the listener closes before the VM binds it, so another
         // process can take it meanwhile. The VM then fails to start and no endpoint is
         // reported; the reservation is not atomic.
@@ -2382,16 +1536,52 @@ impl Inner {
             },
             None => None,
         };
+        // A detached image machine is registered before it boots, with its disks in a directory
+        // of its own, so that it survives the host being stopped.
+        let record = match self
+            .kept
+            .as_ref()
+            .filter(|_| imaged && slot.detached.load(Ordering::Relaxed))
+        {
+            Some(store) => match store.create(
+                &slot.id,
+                caller.0,
+                &slot.name,
+                request.encode_to_vec(),
+                &slot.image_reference,
+                &slot.image_digest,
+            ) {
+                Ok(record) => Some(record),
+                Err(error) => {
+                    discard();
+                    return Err(status_of(error));
+                }
+            },
+            None => None,
+        };
+        let forget = |record: &Option<KeptMachine>| {
+            if let Some(Err(error)) = record.as_ref().map(KeptMachine::remove) {
+                eprintln!("nestletd: machine {}: {error}", slot.id);
+            }
+        };
         let _faults = slot.faults.scope();
         let booted = match (&pin, &lease) {
-            (Some(pin), _) => {
-                self.runtime
-                    .boot_image(pin.layout(), resources, planned.config, timeout)
-            }
-            (None, Some(lease)) => {
-                self.runtime
-                    .boot(lease.path(), resources, planned.config, &attach, timeout)
-            }
+            (Some(pin), _) => self.runtime.boot_image(
+                pin.layout(),
+                resources,
+                planned.config,
+                &directories,
+                record.as_ref().map(KeptMachine::dir),
+                timeout,
+            ),
+            (None, Some(lease)) => self.runtime.boot_system(
+                lease.path(),
+                resources,
+                planned.config,
+                &[],
+                &directories,
+                timeout,
+            ),
             (None, None) => unreachable!("a start has an image or a disk"),
         }
         .map_err(|failure| Failed {
@@ -2401,14 +1591,21 @@ impl Inner {
         .and_then(|instance| settled(&slot, instance, settle));
         match booted {
             Ok(instance) => {
+                if let Some(record) = &record
+                    && let Err(error) = record.publish()
+                {
+                    eprintln!("nestletd: machine {}: {error}", slot.id);
+                }
                 *owned = Resources {
                     instance: Some(instance),
-                    volumes,
+                    mounts: sources,
                     address,
                     _lease: lease,
-                    _image: pin,
+                    // A kept machine has its own copy of the image disk.
+                    _image: pin.filter(|_| record.is_none()),
                 };
-                *slot.mounts.lock().unwrap() = request.mounts.clone();
+                *slot.kept.lock().unwrap() = record;
+                *slot.mounts.lock().unwrap() = mounts;
                 *slot.forward.lock().unwrap() = endpoint;
                 slot.set(MachineState::Running, String::new());
                 slot.lease.begin(Instant::now());
@@ -2419,6 +1616,7 @@ impl Inner {
                 status,
                 retained: None,
             }) => {
+                forget(&record);
                 discard();
                 Err(status)
             }
@@ -2428,11 +1626,12 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
-                    volumes,
+                    mounts: sources,
                     address,
                     _lease: lease,
                     _image: pin,
                 };
+                *slot.kept.lock().unwrap() = record;
                 let message = status.message().to_owned();
                 slot.set(MachineState::CleanupFailed, message.clone());
                 Err(reason::internal(format!(
@@ -2443,7 +1642,11 @@ impl Inner {
         }
     }
 
-    fn fork(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
+    fn fork(
+        &self,
+        caller: Caller,
+        request: wire::ForkMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         if request.request_id.is_empty() || request.request_id.len() > 128 {
             return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
         }
@@ -2461,7 +1664,7 @@ impl Inner {
         )?;
         let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
-        let source = resolve(&registry, &request.source)?;
+        let source = resolve(&registry, &request.source, caller)?;
         source.require_system_disk("forked")?;
         let shape = MachineResources {
             cpus: match request.cpus {
@@ -2475,6 +1678,7 @@ impl Inner {
         };
         shape.validate().map_err(status_of)?;
         let slot = Slot::new(
+            caller.0,
             request.name.clone(),
             source.disk_id.clone(),
             Default::default(),
@@ -2495,13 +1699,14 @@ impl Inner {
                 ..request.clone()
             }
         );
-        let admitted = self.admit(&mut registry, &slot, &request.request_id, fingerprint)?;
+        let key = scoped(caller, &request.request_id);
+        let admitted = self.admit(&mut registry, &slot, &key, fingerprint)?;
         drop(registry);
         if let Some(original) = admitted {
             drop(owned);
             return replayed(&original);
         }
-        let discard = || self.discard(&slot, &request.request_id);
+        let discard = || self.discard(&slot, &key);
         let address = match self.reserve(planned.address) {
             Ok(address) => address,
             Err(status) => {
@@ -2517,17 +1722,29 @@ impl Inner {
                 return Err(status_of(error));
             }
         };
+        // What the child mounts is held from here on, whatever becomes of the boot.
+        let mut mounted = Mounted::default();
         let forked = self
-            .fork_child(&source, shape, planned.config, timeout)
+            .fork_child(
+                caller,
+                &source,
+                shape,
+                planned.config,
+                request.volume_mode,
+                &mut mounted,
+                timeout,
+            )
             .and_then(|instance| settled(&slot, instance, DEFAULT_NETWORK));
         match forked {
             Ok(instance) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     address,
                     _lease: Some(lease),
                     ..Resources::default()
                 };
+                *slot.mounts.lock().unwrap() = mounted.mounts;
                 slot.set(MachineState::Running, String::new());
                 Slot::watch(&slot);
                 Ok(slot.machine())
@@ -2545,6 +1762,7 @@ impl Inner {
             }) => {
                 *owned = Resources {
                     instance: Some(instance),
+                    mounts: mounted.sources,
                     address,
                     _lease: Some(lease),
                     ..Resources::default()
@@ -2561,23 +1779,30 @@ impl Inner {
 
     /// Freeze the source's disk, then boot a child from it twice: first without a network to
     /// give it a new identity, then for real. The source is locked only while it is frozen.
+    #[allow(clippy::too_many_arguments)]
     fn fork_child(
         &self,
+        caller: Caller,
         source: &Slot,
         shape: MachineResources,
         network: Option<NetworkConfig>,
+        volume_mode: i32,
+        mounted: &mut Mounted,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, Failed> {
         let view = {
             let mut owned = source.resources.lock().unwrap();
             source.reconcile(&mut owned)?;
-            if !source.mac.is_empty() {
+            if source
+                .lan
+                .as_ref()
+                .is_some_and(|lan| lan.plan.mode != network::Mode::Nat)
+            {
                 return Err(reason::failed_precondition(
                     "a machine attached to a bridge cannot be forked",
                 )
                 .into());
             }
-            source.require_no_volumes("forked")?;
             if !self.runtime.live_disk_capture() {
                 return Err(reason::failed_precondition(
                     "live disk capture is unavailable on this host",
@@ -2589,6 +1814,13 @@ impl Inner {
                 .as_mut()
                 .expect("a running machine has its instance");
             guest_succeeds(&**instance, &["sync"])?;
+            // Before anything is frozen: a missing mode or a failed copy ends the fork here.
+            let source_mounts = source.mounts.lock().unwrap().clone();
+            *mounted = self.derive_mounts(caller.0, &source_mounts, &owned.mounts, volume_mode)?;
+            let instance = owned
+                .instance
+                .as_mut()
+                .expect("a running machine has its instance");
             let view = instance.capture(timeout).map_err(status_of)?;
             source.frozen.store(true, Ordering::SeqCst);
             view
@@ -2597,9 +1829,10 @@ impl Inner {
             status: boot_status(failure.message, failure.network_unavailable),
             retained: failure.retained,
         };
+        let directories = directories_of(caller.0, &mounted.mounts, &mounted.sources);
         let mut first = self
             .runtime
-            .boot_view(view, shape, None, timeout)
+            .boot_view(view, shape, None, &directories, timeout)
             .map_err(boot)?;
         let reset = guest_succeeds(&*first, &["/bin/sh", "-c", RESET_IDENTITY])
             .and_then(|()| first.shutdown(STOP_TIMEOUT).map_err(status_of))
@@ -2616,333 +1849,13 @@ impl Inner {
         }
         drop(first);
         self.runtime
-            .boot_view(reset, shape, network, timeout)
+            .boot_view(reset, shape, network, &directories, timeout)
             .map_err(boot)
-    }
-
-    fn checkpoints_available(&self) -> Result<(), Status> {
-        (self.runtime.memory_checkpoint() && self.runtime.live_disk_capture())
-            .then_some(())
-            .ok_or_else(|| {
-                reason::failed_precondition("memory checkpoints are unavailable on this host")
-            })
-    }
-
-    /// The finished snapshot called `name`; a non-empty `id` must be the one it was issued for.
-    fn snapshot_ready(&self, name: &str, id: &str) -> Result<Arc<Saved>, Status> {
-        let saved = self
-            .registry
-            .lock()
-            .unwrap()
-            .snapshots
-            .get(name)
-            .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
-            .ok_or_else(|| reason::not_found("unknown snapshot"))?;
-        if !id.is_empty() && saved.id != id {
-            return Err(reason::not_found(
-                "the snapshot handle is stale: it was removed and taken again",
-            ));
-        }
-        Ok(saved)
-    }
-
-    /// Reserve a snapshot name, or return the snapshot a request_id seen before created.
-    fn admit_snapshot(
-        &self,
-        registry: &mut Registry,
-        slot: &Arc<SnapshotSlot>,
-        name: &str,
-        request_id: &str,
-        fingerprint: String,
-    ) -> Result<Option<Arc<SnapshotSlot>>, Status> {
-        if let Some((previous, original)) = registry.snapshot_replays.get(request_id) {
-            if *previous != fingerprint {
-                return Err(reason::already_exists(
-                    "request_id was used with different input",
-                ));
-            }
-            return original.upgrade().map(Some).ok_or_else(|| {
-                reason::failed_precondition("the snapshot of this request is not retained")
-            });
-        }
-        if registry.snapshots.contains_key(name) {
-            return Err(reason::already_exists("snapshot name is in use"));
-        }
-        registry.snapshots.insert(name.to_owned(), slot.clone());
-        registry
-            .snapshot_replays
-            .insert(request_id.to_owned(), (fingerprint, Arc::downgrade(slot)));
-        registry
-            .snapshot_replay_order
-            .push_back(request_id.to_owned());
-        if registry.snapshot_replay_order.len() > RETAINED {
-            let oldest = registry.snapshot_replay_order.pop_front().unwrap();
-            registry.snapshot_replays.remove(&oldest);
-        }
-        Ok(None)
-    }
-
-    fn discard_snapshot(&self, name: &str, request_id: &str) {
-        let mut registry = self.registry.lock().unwrap();
-        registry.snapshots.remove(name);
-        registry.snapshot_replays.remove(request_id);
-        registry.snapshot_replay_order.retain(|id| id != request_id);
-    }
-
-    fn snapshot(&self, request: wire::CreateSnapshotRequest) -> Result<wire::Snapshot, Status> {
-        if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
-        }
-        crate::system_disks::valid_name(&request.name).map_err(status_of)?;
-        if request.source.is_empty() {
-            return Err(reason::invalid_argument("source is required"));
-        }
-        let timeout = bounded(
-            request.timeout_ms,
-            DEFAULT_SNAPSHOT,
-            MAX_SNAPSHOT,
-            "timeout_ms",
-        )?;
-        self.checkpoints_available()?;
-        let mut registry = self.registry.lock().unwrap();
-        let source = resolve(&registry, &request.source)?;
-        source.require_system_disk("snapshotted")?;
-        let slot = Arc::new(SnapshotSlot::default());
-        // Held from reservation to the end of the checkpoint, so a replay waits for it.
-        let mut saved = slot.saved.lock().unwrap();
-        // The source is part of the input by identity, so a name that moved is a new request.
-        let fingerprint = format!(
-            "snapshot {} {:?}",
-            source.id,
-            wire::CreateSnapshotRequest {
-                source: String::new(),
-                ..request.clone()
-            }
-        );
-        let admitted = self.admit_snapshot(
-            &mut registry,
-            &slot,
-            &request.name,
-            &request.request_id,
-            fingerprint,
-        )?;
-        drop(registry);
-        if let Some(original) = admitted {
-            drop(saved);
-            let original = original.saved.lock().unwrap();
-            return original
-                .as_ref()
-                .map(|saved| saved.wire())
-                .ok_or_else(|| reason::aborted("the original snapshot of this request failed"));
-        }
-        match self.save(&source, &request, timeout) {
-            Ok(done) => {
-                let snapshot = done.wire();
-                *saved = Some(Arc::new(done));
-                Ok(snapshot)
-            }
-            Err(status) => {
-                drop(saved);
-                self.discard_snapshot(&request.name, &request.request_id);
-                Err(status)
-            }
-        }
-    }
-
-    /// Quiesce the source and save its disk and memory, locking it for the checkpoint only.
-    fn save(
-        &self,
-        source: &Slot,
-        request: &wire::CreateSnapshotRequest,
-        timeout: Duration,
-    ) -> Result<Saved, Status> {
-        let compatibility = self.runtime.compatibility().map_err(status_of)?;
-        let mut owned = source.resources.lock().unwrap();
-        source.reconcile(&mut owned)?;
-        if !source.mac.is_empty() {
-            return Err(reason::failed_precondition(
-                "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
-            ));
-        }
-        if source.nat {
-            return Err(reason::failed_precondition(
-                "a machine with NAT networking cannot be snapshotted",
-            ));
-        }
-        source.require_no_volumes("snapshotted")?;
-        let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
-        let directory = self.scratch.join("snapshots").join(&request.name);
-        let instance = owned
-            .instance
-            .as_mut()
-            .expect("a running machine has its instance");
-        guest_succeeds(&**instance, &["sync"])?;
-        // The capture moves the machine onto a new layer even when the save fails after it,
-        // and a seal would publish that layer without its backing view.
-        source.frozen.store(true, Ordering::SeqCst);
-        let checkpoint = instance
-            .checkpoint(&directory, timeout)
-            .map_err(status_of)?;
-        Ok(Saved {
-            id: new_id().map_err(status_of)?,
-            name: request.name.clone(),
-            source_machine_id: source.id.clone(),
-            disk_id: if source.derived {
-                String::new()
-            } else {
-                source.disk_id.clone()
-            },
-            base_disk: source.disk_id.clone(),
-            created_unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as i64),
-            shape: source.shape,
-            compatibility,
-            directory,
-            image: MemoryImage {
-                memory: checkpoint.memory,
-                vars: checkpoint.vars,
-            },
-            view: checkpoint.view,
-            _lease: lease,
-        })
-    }
-
-    fn remove_snapshot(
-        &self,
-        reference: wire::DeleteSnapshotRequest,
-    ) -> Result<wire::Snapshot, Status> {
-        let saved = self.snapshot_ready(&reference.name, &reference.id)?;
-        self.registry
-            .lock()
-            .unwrap()
-            .snapshots
-            .remove(&reference.name);
-        Ok(saved.wire())
-    }
-
-    fn restore(
-        &self,
-        request: wire::RestoreSnapshotRequest,
-    ) -> Result<wire::RestoreSnapshotResponse, Status> {
-        if request.request_id.is_empty() || request.request_id.len() > 128 {
-            return Err(reason::invalid_argument("request_id must be 1-128 bytes"));
-        }
-        if request.name.len() > 128 || request.name.chars().any(char::is_control) {
-            return Err(reason::invalid_argument("invalid machine name"));
-        }
-        if request.snapshot.is_empty() {
-            return Err(reason::invalid_argument("snapshot is required"));
-        }
-        let timeout = bounded(
-            request.start_timeout_ms,
-            DEFAULT_START,
-            MAX_START,
-            "start_timeout_ms",
-        )?;
-        self.checkpoints_available()?;
-        let saved = self.snapshot_ready(&request.snapshot, &request.snapshot_id)?;
-        let current = self.runtime.compatibility().map_err(status_of)?;
-        if let Some(property) = incompatibility(&saved.compatibility, &current) {
-            return Err(reason::status(
-                Code::FailedPrecondition,
-                ErrorReason::IncompatibleSnapshot,
-                format!("incompatible snapshot: {property}"),
-                &[("property", &property)],
-            ));
-        }
-        let slot = Slot::new(
-            request.name.clone(),
-            saved.base_disk.clone(),
-            Default::default(),
-            None,
-            saved.shape,
-            true,
-            self.grace,
-        )
-        .map_err(status_of)?;
-        // Held from reservation to the end of the boot, so a replay waits for the outcome.
-        let mut owned = slot.resources.lock().unwrap();
-        let fingerprint = format!(
-            "restore {} {:?}",
-            saved.id,
-            wire::RestoreSnapshotRequest {
-                snapshot: String::new(),
-                ..request.clone()
-            }
-        );
-        let admitted = self.admit(
-            &mut self.registry.lock().unwrap(),
-            &slot,
-            &request.request_id,
-            fingerprint,
-        )?;
-        let result = |slot: &Slot| wire::RestoreSnapshotResponse {
-            machine: Some(slot.machine()),
-            clock_refreshed: slot.clock_refreshed.load(Ordering::SeqCst),
-            shared_identity: SHARED_IDENTITY.map(str::to_owned).to_vec(),
-        };
-        if let Some(original) = admitted {
-            drop(owned);
-            replayed(&original)?;
-            return Ok(result(&original));
-        }
-        let discard = || self.discard(&slot, &request.request_id);
-        let lease = match self.store.lease(&saved.base_disk) {
-            Ok(lease) => lease,
-            Err(error) => {
-                discard();
-                return Err(status_of(error));
-            }
-        };
-        let _faults = slot.faults.scope();
-        match self.runtime.restore(
-            saved.view.clone(),
-            saved.image.clone(),
-            saved.shape,
-            timeout,
-        ) {
-            Ok(instance) => {
-                *owned = Resources {
-                    instance: Some(instance),
-                    _lease: Some(lease),
-                    ..Resources::default()
-                };
-                slot.set(MachineState::Running, String::new());
-                let instance = owned.instance.as_deref().expect("just stored");
-                slot.clock_refreshed
-                    .store(refresh_clock(instance), Ordering::SeqCst);
-                Ok(result(&slot))
-            }
-            Err(BootFailure {
-                message,
-                retained: None,
-                ..
-            }) => {
-                discard();
-                Err(reason::internal(message))
-            }
-            Err(BootFailure {
-                message,
-                retained: Some(instance),
-                ..
-            }) => {
-                *owned = Resources {
-                    instance: Some(instance),
-                    _lease: Some(lease),
-                    ..Resources::default()
-                };
-                slot.set(MachineState::CleanupFailed, message.clone());
-                Err(reason::internal(format!(
-                    "{message}; machine {} keeps its resources until it is destroyed",
-                    slot.id
-                )))
-            }
-        }
     }
 
     fn exec(
         &self,
+        caller: Caller,
         request: wire::ExecMachineCommandRequest,
         cancel: &AtomicBool,
     ) -> Result<wire::ExecMachineCommandResponse, Status> {
@@ -2965,7 +1878,7 @@ impl Inner {
             }
             n => n,
         };
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         slot.reconcile(&mut owned)?;
         let instance = owned
@@ -3013,8 +1926,8 @@ impl Inner {
         })
     }
 
-    fn stop(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
+    fn stop(&self, caller: Caller, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
         match slot.state() {
             MachineState::Stopped => {}
@@ -3044,16 +1957,22 @@ impl Inner {
         Ok(slot.machine())
     }
 
-    fn seal(&self, request: wire::SealMachineRequest) -> Result<wire::Disk, Status> {
+    fn seal(
+        &self,
+        caller: Caller,
+        request: wire::SealMachineRequest,
+    ) -> Result<wire::Disk, Status> {
         crate::system_disks::valid_name(&request.disk_id).map_err(status_of)?;
         let timeout = bounded(request.timeout_ms, DEFAULT_SEAL, MAX_SEAL, "timeout_ms")?;
         let fingerprint = format!(
             "seal\0{}\0{}\0{}",
             request.machine_id, request.disk_id, request.timeout_ms
         );
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
-        if let Some(Outcome::Disk(done)) = self.recorded(&request.request_id, &fingerprint)? {
+        if let Some(Outcome::Disk(done)) =
+            self.recorded(caller, &request.request_id, &fingerprint)?
+        {
             return Ok(done);
         }
         slot.reconcile(&mut owned)?;
@@ -3080,8 +1999,12 @@ impl Inner {
             slot.procs.reopen();
         }
         let manifest = sealed.map_err(status_of)?;
+        self.store
+            .set_owner(&manifest.id, caller.0)
+            .map_err(status_of)?;
         let done = disk(&self.store, &manifest.id).map_err(status_of)?;
         self.record(
+            caller,
             &request.request_id,
             fingerprint,
             Outcome::Disk(done.clone()),
@@ -3089,7 +2012,11 @@ impl Inner {
         Ok(done)
     }
 
-    fn restart(&self, request: wire::RestartMachineRequest) -> Result<wire::Machine, Status> {
+    fn restart(
+        &self,
+        caller: Caller,
+        request: wire::RestartMachineRequest,
+    ) -> Result<wire::Machine, Status> {
         let timeout = bounded(
             request.start_timeout_ms,
             DEFAULT_START,
@@ -3100,9 +2027,11 @@ impl Inner {
             "restart\0{}\0{}",
             request.machine_id, request.start_timeout_ms
         );
-        let slot = self.slot(&request.machine_id)?;
+        let slot = self.slot(&request.machine_id, caller)?;
         let mut owned = slot.resources.lock().unwrap();
-        if let Some(Outcome::Machine(done)) = self.recorded(&request.request_id, &fingerprint)? {
+        if let Some(Outcome::Machine(done)) =
+            self.recorded(caller, &request.request_id, &fingerprint)?
+        {
             // The network is what the guest says now, not what it said then.
             return Ok(wire::Machine {
                 network: slot.machine().network,
@@ -3126,6 +2055,7 @@ impl Inner {
         slot.close_processes(true)?;
         // The address was released when the machine stopped; another may hold it now.
         let address = self.reserve(slot.lan.as_ref().and_then(|lan| lan.address.clone()))?;
+        slot.mark_clean(false);
         let restarted = instance.restart(timeout).map_err(status_of);
         // A network that does not come up ends the new VM again, leaving the disks.
         let restarted = restarted.and_then(|()| {
@@ -3140,9 +2070,9 @@ impl Inner {
                 owned.address = address;
                 slot.set(MachineState::Running, String::new());
                 slot.procs.reopen();
-                Slot::watch(&slot);
                 let done = slot.machine();
                 self.record(
+                    caller,
                     &request.request_id,
                     fingerprint,
                     Outcome::Machine(Box::new(done.clone())),
@@ -3154,89 +2084,16 @@ impl Inner {
                 if instance.running() {
                     owned.address = address;
                     slot.set(MachineState::CleanupFailed, status.message().to_owned());
+                } else {
+                    slot.mark_clean(true);
                 }
                 Err(status)
             }
         }
     }
 
-    /// Take part in a boot, unless the host is shutting down.
-    fn enter(self: &Arc<Self>) -> Result<Boot, Status> {
-        let mut gate = self.gate.lock().unwrap();
-        if gate.closing {
-            return Err(reason::unavailable("the host is shutting down"));
-        }
-        gate.boots += 1;
-        Ok(Boot(self.clone()))
-    }
-
-    fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
-        self.gate.lock().unwrap().closing = true;
-        let mut busy_since: Option<Instant> = None;
-        let mut forced = false;
-        loop {
-            let aborted = abort.load(Ordering::SeqCst);
-            let slots: Vec<_> = self
-                .registry
-                .lock()
-                .unwrap()
-                .machines
-                .values()
-                .cloned()
-                .collect();
-            let (mut pending, mut busy) = (0, 0);
-            for slot in slots {
-                match slot.resources.try_lock() {
-                    Ok(mut owned) => {
-                        if matches!(
-                            slot.state(),
-                            MachineState::Unspecified | MachineState::Destroyed
-                        ) {
-                            continue;
-                        }
-                        self.destroy_locked(&slot, &mut owned);
-                        if slot.state() != MachineState::Destroyed {
-                            eprintln!(
-                                "nestlet-host: machine {} is not destroyed ({:?}), retrying",
-                                slot.id,
-                                slot.state()
-                            );
-                            pending += 1;
-                        }
-                    }
-                    Err(std::sync::TryLockError::WouldBlock) => busy += 1,
-                    Err(std::sync::TryLockError::Poisoned(_)) => pending += 1,
-                }
-            }
-            let boots = self.gate.lock().unwrap().boots;
-            if pending + busy == 0 && boots == 0 {
-                return if forced {
-                    Err("processes were killed after the bound or a second signal".into())
-                } else {
-                    Ok(())
-                };
-            }
-            // Machines that could be locked are done by now. A boot is cut short at once; what
-            // else holds a machine (a command) gets a moment. Either is ended by ending its VM,
-            // which its own failure path then cleans up.
-            let stuck = boots > 0
-                || busy > 0 && busy_since.get_or_insert_with(Instant::now).elapsed() >= BUSY_GRACE;
-            if busy == 0 {
-                busy_since = None;
-            }
-            if stuck || aborted {
-                let killed = kill_children();
-                if killed > 0 {
-                    eprintln!("nestlet-host: killed {killed} process(es) of busy machines");
-                }
-                forced |= aborted;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
+    fn destroy(&self, caller: Caller, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id, caller)?;
         // Seen before the machine's lock is waited for, so a renewal cannot outlast a release.
         slot.lease.end(Instant::now());
         let mut owned = slot.resources.lock().unwrap();
@@ -3296,6 +2153,15 @@ impl Inner {
             return slot.machine();
         }
         slot.procs.vm_ended();
+        // The instance is gone: a machine that was kept goes too, directory and row.
+        let kept = slot.kept.lock().unwrap().take();
+        if let Some(kept) = kept
+            && let Err(error) = kept.remove()
+        {
+            *slot.kept.lock().unwrap() = Some(kept);
+            slot.set(MachineState::CleanupFailed, error.to_string());
+            return slot.machine();
+        }
         *owned = Resources::default();
         slot.net.lock().unwrap().detach();
         slot.mounts.lock().unwrap().clear();
@@ -3310,409 +2176,23 @@ impl Inner {
     }
 }
 
-// The requests that name an image carry the same two fields as the `ImageRef` nested in others.
-macro_rules! image_ref_from {
-    ($($request:ty),*) => {$(
-        impl From<$request> for wire::ImageRef {
-            fn from(request: $request) -> Self {
-                Self { host_id: request.host_id, reference: request.reference }
-            }
-        }
-    )*};
-}
-image_ref_from!(
-    wire::SaveImageRequest,
-    wire::InspectImageRequest,
-    wire::RemoveImageRequest
-);
-
-#[tonic::async_trait]
-impl MachinesService for Service {
-    async fn negotiate_capabilities(
+impl Service {
+    pub(crate) async fn build_image_stream<S>(
         &self,
-        _: Request<wire::NegotiateCapabilitiesRequest>,
-    ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
-        let inner = self.inner()?;
-        Ok(Response::new(wire::NegotiateCapabilitiesResponse {
-            system_disks: true,
-            bridge_network: !inner.bridges.is_empty(),
-            bridges: inner.bridges.clone(),
-            default_bridge: inner.default_bridge.clone().unwrap_or_default(),
-            nat_network: inner.nat == Nat::Available,
-            tcp_forward: inner.tcp_forward,
-            live_disk_capture: inner.runtime.live_disk_capture(),
-            memory_checkpoint: inner.checkpoints_available().is_ok(),
-            volumes: true,
-            max_volume_bytes: inner.volumes.limits().max_volume_bytes,
-            images: true,
-            host_id: inner.images.host_id().to_owned(),
-            max_archive_bytes: inner.images.limits().max_archive_bytes,
-            image_pull: !inner.registries.names().is_empty(),
-            registries: inner.registries.names(),
-            machine_lease_ms: reclaim_bound(inner.grace).as_millis().min(u32::MAX.into()) as u32,
-            files: true,
-            machine_process: true,
-            max_file_bytes: MAX_FILE,
-            commit: inner.build.is_some(),
-            build: inner.build.is_some(),
-            build_networks: inner
-                .build
-                .as_ref()
-                .map(|settings| settings.networks.clone())
-                .unwrap_or_default(),
-            max_context_bytes: inner
-                .build
-                .as_ref()
-                .map_or(0, |settings| settings.max_context_bytes),
-        }))
-    }
-
-    async fn load_image(
-        &self,
-        request: Request<tonic::Streaming<wire::LoadImageRequest>>,
-    ) -> Result<Response<wire::Image>, Status> {
-        use wire::load_image_request::Part;
-        let inner = self.inner()?;
-        let mut stream = request.into_inner();
-        let tag = match stream
-            .message()
-            .await
-            .map_err(reason::ensure)?
-            .and_then(|chunk| chunk.part)
-        {
-            Some(Part::Header(header)) => header.tag,
-            _ => {
-                return Err(reason::invalid_argument(
-                    "the first message must be the header",
-                ));
-            }
-        };
-        let path = inner.images.staging_file().map_err(status_of)?;
-        let _staged = Staged(path.clone());
-        let max = inner.images.limits().max_archive_bytes;
-        let mut file = Some(std::fs::File::create(&path).map_err(status_of)?);
-        let mut written = 0u64;
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
-            let Some(Part::Data(data)) = chunk.part else {
-                return Err(reason::invalid_argument(
-                    "expected archive data after the header",
-                ));
-            };
-            written += data.len() as u64;
-            if written > max {
-                return Err(reason::resource_exhausted(
-                    "the archive is larger than the host accepts",
-                ));
-            }
-            let mut out = file.take().expect("the file is put back after every write");
-            file = Some(
-                tokio::task::spawn_blocking(move || {
-                    io::Write::write_all(&mut out, &data).map(|()| out)
-                })
-                .await
-                .map_err(|_| reason::internal("machine task failed"))?
-                .map_err(status_of)?,
-            );
-        }
-        drop(file);
-        blocking(move || {
-            let tag = (!tag.is_empty()).then_some(tag);
-            let info = inner
-                .images
-                .load(&path, tag.as_deref())
-                .map_err(status_of)?;
-            Ok(inner.image_message(&info))
-        })
-        .await
-    }
-
-    type SaveImageStream =
-        tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>;
-
-    async fn save_image(
-        &self,
-        request: Request<wire::SaveImageRequest>,
-    ) -> Result<Response<Self::SaveImageStream>, Status> {
-        let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
-        // Resolve now so that an unknown image is an RPC error, not a broken stream.
-        let known = reference.clone();
-        let lookup = inner.clone();
-        blocking(move || lookup.images.inspect(&known).map(|_| ()).map_err(status_of)).await?;
-        let (sender, receiver) = tokio::sync::mpsc::channel(4);
-        tokio::task::spawn_blocking(move || {
-            let mut writer = ChunkWriter {
-                sender: sender.clone(),
-                buffer: Vec::new(),
-            };
-            let result = inner
-                .images
-                .save(&reference, &mut writer)
-                .and_then(|()| io::Write::flush(&mut writer));
-            if let Err(error) = result {
-                let _ = sender.blocking_send(Err(status_of(error)));
-            }
-        });
-        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
-            receiver,
-        )))
-    }
-
-    async fn list_images(
-        &self,
-        request: Request<wire::ListImagesRequest>,
-    ) -> Result<Response<wire::ListImagesResponse>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || {
-            // Sorted by digest, which is unique: the cursor of the walk.
-            let images = inner.images.list().map_err(status_of)?;
-            let (images, next_page_token) = super::paging::page(
-                "images",
-                request.page_size,
-                &request.page_token,
-                images,
-                |info| info.digest.as_str(),
-            )
-            .map_err(|status| *status)?;
-            Ok(wire::ListImagesResponse {
-                images: images
-                    .iter()
-                    .map(|info| inner.image_message(info))
-                    .collect(),
-                next_page_token,
-            })
-        })
-        .await
-    }
-
-    async fn inspect_image(
-        &self,
-        request: Request<wire::InspectImageRequest>,
-    ) -> Result<Response<wire::InspectImageResponse>, Status> {
-        let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
-        blocking(move || {
-            let detail = inner.images.inspect(&reference).map_err(status_of)?;
-            Ok(wire::InspectImageResponse {
-                image: Some(inner.image_message(&detail.info)),
-                layers: detail
-                    .layers
-                    .iter()
-                    .map(|layer| wire::ImageLayer {
-                        digest: layer.digest.clone(),
-                        size_bytes: layer.size,
-                        media_type: layer.media_type.clone(),
-                    })
-                    .collect(),
-                config_json: detail.config_json,
-            })
-        })
-        .await
-    }
-
-    async fn pull_image(
-        &self,
-        request: Request<wire::PullImageRequest>,
-    ) -> Result<Response<wire::Image>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        // Everything that can be refused is refused before any network access.
-        let reference = Reference::parse(&request.reference).map_err(status_of)?;
-        let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
-        let info = inner.fetch(&reference, platform).await?;
-        Ok(Response::new(inner.image_message(&info)))
-    }
-
-    async fn tag_image(
-        &self,
-        request: Request<wire::TagImageRequest>,
-    ) -> Result<Response<wire::Image>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let reference = inner.image_reference(request.image)?;
-        blocking(move || {
-            let info = inner
-                .images
-                .tag(&reference, &request.tag)
-                .map_err(status_of)?;
-            Ok(inner.image_message(&info))
-        })
-        .await
-    }
-
-    async fn remove_image(
-        &self,
-        request: Request<wire::RemoveImageRequest>,
-    ) -> Result<Response<wire::RemoveImageResponse>, Status> {
-        let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
-        blocking(move || {
-            let (info, content_deleted) = inner.images.remove(&reference).map_err(status_of)?;
-            Ok(wire::RemoveImageResponse {
-                image: Some(inner.image_message(&info)),
-                content_deleted,
-            })
-        })
-        .await
-    }
-
-    async fn prune_images(
-        &self,
-        _: Request<wire::PruneImagesRequest>,
-    ) -> Result<Response<wire::PruneImagesResponse>, Status> {
-        let inner = self.inner()?;
-        blocking(move || {
-            let pruned = inner.images.prune().map_err(status_of)?;
-            Ok(wire::PruneImagesResponse {
-                removed_digests: pruned.removed,
-                reclaimed_bytes: pruned.reclaimed_bytes + inner.prune_build_cache(),
-            })
-        })
-        .await
-    }
-
-    async fn create_volume(
-        &self,
-        request: Request<wire::CreateVolumeRequest>,
-    ) -> Result<Response<wire::Volume>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || {
-            let manifest = inner
-                .volumes
-                .create(&request.name, request.size_bytes)
-                .map_err(status_of)?;
-            Ok(volume(&manifest, false))
-        })
-        .await
-    }
-
-    async fn get_volume(
-        &self,
-        request: Request<wire::GetVolumeRequest>,
-    ) -> Result<Response<wire::Volume>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || {
-            let (manifest, mounted) = inner
-                .volumes
-                .open_volume(&request.name, &request.id)
-                .map_err(status_of)?;
-            Ok(volume(&manifest, mounted))
-        })
-        .await
-    }
-
-    async fn delete_volume(
-        &self,
-        request: Request<wire::DeleteVolumeRequest>,
-    ) -> Result<Response<wire::Volume>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || {
-            let manifest = inner
-                .volumes
-                .remove(&request.name, &request.id)
-                .map_err(status_of)?;
-            Ok(volume(&manifest, false))
-        })
-        .await
-    }
-
-    async fn get_disk(
-        &self,
-        request: Request<wire::GetDiskRequest>,
-    ) -> Result<Response<wire::Disk>, Status> {
-        let inner = self.inner()?;
-        let id = request.into_inner().disk_id;
-        blocking(move || {
-            inner.store.verify(&id).map_err(status_of)?;
-            disk(&inner.store, &id).map_err(status_of)
-        })
-        .await
-    }
-
-    async fn create_machine(
-        &self,
-        request: Request<wire::CreateMachineRequest>,
-    ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let boot = inner.enter()?;
-        blocking(move || {
-            let _boot = boot;
-            inner.start(request)
-        })
-        .await
-    }
-
-    async fn fork_machine(
-        &self,
-        request: Request<wire::ForkMachineRequest>,
-    ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let boot = inner.enter()?;
-        blocking(move || {
-            let _boot = boot;
-            inner.fork(request)
-        })
-        .await
-    }
-
-    async fn get_machine(
-        &self,
-        request: Request<wire::GetMachineRequest>,
-    ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let slot = inner.slot(&request.into_inner().machine_id)?;
-        // A machine busy with an operation is judged by that operation.
-        blocking(move || {
-            if let Ok(mut owned) = slot.resources.try_lock() {
-                let _ = slot.reconcile(&mut owned);
-            }
-            slot.refresh_network();
-            Ok(slot.machine())
-        })
-        .await
-    }
-
-    async fn exec_machine_command(
-        &self,
-        request: Request<wire::ExecMachineCommandRequest>,
-    ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        // A caller that goes away drops this future; the command is then stopped and the
-        // machine freed instead of staying busy until the command's own timeout.
-        struct Cancel(Arc<AtomicBool>, bool);
-        impl Drop for Cancel {
-            fn drop(&mut self) {
-                if !self.1 {
-                    self.0.store(true, Ordering::SeqCst);
-                }
-            }
-        }
-        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
-        let flag = cancel.0.clone();
-        let result = blocking(move || inner.exec(request, &flag)).await;
-        cancel.1 = true;
-        result
-    }
-
-    async fn build_image(
-        &self,
-        request: Request<tonic::Streaming<wire::BuildImageRequest>>,
-    ) -> Result<Response<wire::BuildImageResponse>, Status> {
+        caller: Caller,
+        mut stream: S,
+    ) -> Result<Response<wire::BuildImageResponse>, Status>
+    where
+        S: Stream<Item = Result<wire::BuildImageRequest, Status>> + Unpin + Send,
+    {
         use wire::build_image_request::Part;
         let inner = self.inner()?;
         let _boot = inner.enter()?;
         let settings = inner.build_settings()?.clone();
-        let mut stream = request.into_inner();
         let header = match stream
-            .message()
+            .next()
             .await
+            .transpose()
             .map_err(reason::ensure)?
             .and_then(|chunk| chunk.part)
         {
@@ -3723,7 +2203,6 @@ impl MachinesService for Service {
                 ));
             }
         };
-        // A plan or Dockerfile that cannot be built is refused before the context is read.
         build::dockerfile_of(&header)?;
         let dir = inner.begin_build()?;
         let sources = match &header.source {
@@ -3737,7 +2216,7 @@ impl MachinesService for Service {
             settings.max_context_bytes,
             &sources,
         ));
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
+        while let Some(chunk) = stream.next().await.transpose().map_err(reason::ensure)? {
             let mut context = writer
                 .take()
                 .expect("the writer is put back after every part");
@@ -3765,7 +2244,6 @@ impl MachinesService for Service {
             .await
             .map_err(|_| reason::internal("machine task failed"))?
             .map_err(build::context_status)?;
-        // A caller that goes away drops this future; the build is then stopped.
         struct Cancel(Arc<AtomicBool>, bool);
         impl Drop for Cancel {
             fn drop(&mut self) {
@@ -3776,71 +2254,25 @@ impl MachinesService for Service {
         }
         let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
         let flag = cancel.0.clone();
-        let result = blocking(move || inner.build(header, &dir, &flag)).await;
+        let result = blocking(move || inner.build(caller, header, &dir, &flag)).await;
         cancel.1 = true;
         result
     }
 
-    async fn publish_machine_image(
+    pub(crate) async fn upload_machine_file_stream<S>(
         &self,
-        request: Request<wire::PublishMachineImageRequest>,
-    ) -> Result<Response<wire::Image>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        // A caller that goes away drops this future; the commit is then stopped.
-        struct Cancel(Arc<AtomicBool>, bool);
-        impl Drop for Cancel {
-            fn drop(&mut self) {
-                if !self.1 {
-                    self.0.store(true, Ordering::SeqCst);
-                }
-            }
-        }
-        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
-        let flag = cancel.0.clone();
-        let result = blocking(move || inner.commit(request, &flag)).await;
-        cancel.1 = true;
-        result
-    }
-
-    type DownloadMachineFileStream =
-        tokio_stream::wrappers::ReceiverStream<Result<wire::DownloadMachineFileResponse, Status>>;
-
-    async fn download_machine_file(
-        &self,
-        request: Request<wire::DownloadMachineFileRequest>,
-    ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let data = blocking(move || inner.read_file(request))
-            .await?
-            .into_inner();
-        let (sender, receiver) = tokio::sync::mpsc::channel(4);
-        tokio::spawn(async move {
-            for chunk in data.chunks(FILE_CHUNK) {
-                let chunk = wire::DownloadMachineFileResponse {
-                    data: chunk.to_vec(),
-                };
-                if sender.send(Ok(chunk)).await.is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
-            receiver,
-        )))
-    }
-
-    async fn upload_machine_file(
-        &self,
-        request: Request<tonic::Streaming<wire::UploadMachineFileRequest>>,
-    ) -> Result<Response<wire::UploadMachineFileResponse>, Status> {
+        caller: Caller,
+        mut stream: S,
+    ) -> Result<Response<wire::UploadMachineFileResponse>, Status>
+    where
+        S: Stream<Item = Result<wire::UploadMachineFileRequest, Status>> + Unpin + Send,
+    {
         use wire::upload_machine_file_request::Part;
         let inner = self.inner()?;
-        let mut stream = request.into_inner();
         let header = match stream
-            .message()
+            .next()
             .await
+            .transpose()
             .map_err(reason::ensure)?
             .and_then(|chunk| chunk.part)
         {
@@ -3852,7 +2284,7 @@ impl MachinesService for Service {
             }
         };
         let mut data = Vec::new();
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
+        while let Some(chunk) = stream.next().await.transpose().map_err(reason::ensure)? {
             let Some(Part::Data(bytes)) = chunk.part else {
                 return Err(reason::invalid_argument(
                     "expected file data after the header",
@@ -3865,120 +2297,462 @@ impl MachinesService for Service {
             }
             data.extend_from_slice(&bytes);
         }
-        blocking(move || inner.write_file(header, data)).await
+        blocking(move || inner.write_file(caller, header, data)).await
     }
+}
 
-    async fn stop_machine(
+impl Service {
+    pub(crate) async fn op_negotiate_capabilities(
         &self,
-        request: Request<wire::StopMachineRequest>,
-    ) -> Result<Response<wire::Machine>, Status> {
+        _: wire::NegotiateCapabilitiesRequest,
+    ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
         let inner = self.inner()?;
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.stop(&id)).await
+        Ok(Response::new(wire::NegotiateCapabilitiesResponse {
+            system_disks: true,
+            bridge_network: !inner.bridges.is_empty(),
+            bridges: inner.bridges.clone(),
+            default_bridge: inner.default_bridge.clone().unwrap_or_default(),
+            nat_network: inner.nat == Nat::Available,
+            tcp_forward: inner.tcp_forward,
+            live_disk_capture: inner.runtime.live_disk_capture(),
+            memory_checkpoint: inner.checkpoints_available().is_ok(),
+            volumes: true,
+            images: true,
+            host_id: inner.images.host_id().to_owned(),
+            max_archive_bytes: inner.images.limits().max_archive_bytes,
+            image_pull: !inner.registries.names().is_empty(),
+            registries: inner.registries.names(),
+            machine_lease_ms: reclaim_bound(inner.grace).as_millis().min(u32::MAX.into()) as u32,
+            files: true,
+            machine_process: true,
+            max_file_bytes: MAX_FILE,
+            commit: inner.build.is_some(),
+            build: inner.build.is_some(),
+            build_networks: inner
+                .build
+                .as_ref()
+                .map(|settings| settings.networks.clone())
+                .unwrap_or_default(),
+            max_context_bytes: inner
+                .build
+                .as_ref()
+                .map_or(0, |settings| settings.max_context_bytes),
+        }))
     }
 
-    async fn seal_machine(
+    pub(crate) async fn op_create_volume(
         &self,
-        request: Request<wire::SealMachineRequest>,
+        caller: Caller,
+        request: wire::CreateVolumeRequest,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        blocking(move || {
+            let manifest = inner
+                .volumes
+                .create(caller.0, &request.name, request.path.as_deref())
+                .map_err(status_of)?;
+            Ok(volume(&manifest, false))
+        })
+        .await
+    }
+
+    pub(crate) async fn op_get_volume(
+        &self,
+        caller: Caller,
+        request: wire::GetVolumeRequest,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        blocking(move || {
+            let (manifest, mounted) = inner
+                .volumes
+                .open_volume(caller.0, &request.name, &request.id)
+                .map_err(status_of)?;
+            Ok(volume(&manifest, mounted))
+        })
+        .await
+    }
+
+    pub(crate) async fn op_delete_volume(
+        &self,
+        caller: Caller,
+        request: wire::DeleteVolumeRequest,
+    ) -> Result<Response<wire::Volume>, Status> {
+        let inner = self.inner()?;
+        blocking(move || {
+            let manifest = inner
+                .volumes
+                .remove(caller.0, &request.name, &request.id)
+                .map_err(status_of)?;
+            Ok(volume(&manifest, false))
+        })
+        .await
+    }
+
+    pub(crate) fn import_disk(
+        &self,
+        source: std::fs::File,
+        id: &str,
+        role: &str,
+        backend: &dyn Backend,
+        cancelled: &dyn Fn() -> bool,
+        commit: &mut crate::embedded::ImportCommit<'_>,
+    ) -> Result<Vec<u8>, Status> {
+        let inner = self.inner()?;
+        inner
+            .store
+            .import_embedded(source, id, role, backend, cancelled, &mut |publish| {
+                commit(&mut || {
+                    let manifest = publish().map_err(status_of)?;
+                    Ok(wire::Disk {
+                        disk_id: manifest.id,
+                        parent_id: String::new(),
+                        digest: manifest.sha256,
+                    }
+                    .encode_to_vec())
+                })
+            })
+    }
+
+    pub(crate) async fn op_get_disk(
+        &self,
+        caller: Caller,
+        request: wire::GetDiskRequest,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || inner.seal(request)).await
+        let id = request.disk_id;
+        blocking(move || {
+            inner.store.visible_to(&id, caller.0).map_err(status_of)?;
+            inner.store.verify(&id).map_err(status_of)?;
+            disk(&inner.store, &id).map_err(status_of)
+        })
+        .await
     }
 
-    async fn restart_machine(
+    pub(crate) async fn op_create_machine(
         &self,
-        request: Request<wire::RestartMachineRequest>,
+        caller: Caller,
+        request: wire::CreateMachineRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
-            inner.restart(request.into_inner())
+            inner.start(caller, request)
         })
         .await
     }
 
-    type RunMachineProcessStream =
-        tokio_stream::wrappers::ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>;
-
-    async fn run_machine_process(
+    pub(crate) async fn op_fork_machine(
         &self,
-        request: Request<tonic::Streaming<wire::RunMachineProcessRequest>>,
-    ) -> Result<Response<Self::RunMachineProcessStream>, Status> {
-        self.run_machine_process_stream(request.into_inner())
-            .await
-            .map(Response::new)
+        caller: Caller,
+        request: wire::ForkMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.fork(caller, request)
+        })
+        .await
     }
 
-    async fn start_machine_workload(
+    pub(crate) async fn op_get_machine(
         &self,
-        request: Request<wire::StartMachineWorkloadRequest>,
+        caller: Caller,
+        request: wire::GetMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let slot = inner.slot(&request.machine_id, caller)?;
+        // A machine busy with an operation is judged by that operation.
+        blocking(move || {
+            if let Ok(mut owned) = slot.resources.try_lock() {
+                let _ = slot.reconcile(&mut owned);
+            }
+            slot.refresh_network();
+            Ok(slot.machine())
+        })
+        .await
+    }
+
+    pub(crate) async fn op_get_machine_metrics(
+        &self,
+        caller: Caller,
+        request: wire::GetMachineMetricsRequest,
+    ) -> Result<Response<wire::GetMachineMetricsResponse>, Status> {
+        let name = request.name;
+        let inner = self.inner()?;
+        let slot = {
+            let registry = inner.registry.lock().unwrap();
+            registry
+                .machines
+                .get(&name)
+                .filter(|slot| slot.uid == caller.0)
+                .or_else(|| {
+                    registry
+                        .machines
+                        .values()
+                        .find(|slot| !name.is_empty() && slot.uid == caller.0 && slot.name == name)
+                })
+                .cloned()
+                .ok_or_else(|| reason::not_found("unknown machine"))?
+        };
+        let started = {
+            let info = slot.info.lock().unwrap();
+            if info.state == MachineState::Running {
+                info.started
+            } else {
+                None
+            }
+        };
+        let mut result = wire::GetMachineMetricsResponse {
+            cpu_percent: None,
+            memory_used_bytes: None,
+            memory_total_bytes: None,
+            uptime_ms: started
+                .map(|start| u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX)),
+        };
+        if let Some(started) = started {
+            let session = slot.resources.try_lock().ok().and_then(|mut owned| {
+                slot.reconcile(&mut owned).ok()?;
+                owned
+                    .instance
+                    .as_ref()
+                    .and_then(|instance| instance.metrics_session())
+            });
+            if let Some(session) = session {
+                let (cpu, memory) = metrics::sample(session).await;
+                let info = slot.info.lock().unwrap();
+                if info.state == MachineState::Running && info.started == Some(started) {
+                    result.cpu_percent = cpu;
+                    if let Some((used, total)) = memory {
+                        result.memory_used_bytes = Some(used);
+                        result.memory_total_bytes = Some(total);
+                    }
+                }
+            }
+            let info = slot.info.lock().unwrap();
+            result.uptime_ms = (info.state == MachineState::Running
+                && info.started == Some(started))
+            .then(|| u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX));
+            if result.uptime_ms.is_none() {
+                result.cpu_percent = None;
+                result.memory_used_bytes = None;
+                result.memory_total_bytes = None;
+            }
+        }
+        Ok(Response::new(result))
+    }
+
+    pub(crate) async fn op_exec_machine_command(
+        &self,
+        caller: Caller,
+        request: wire::ExecMachineCommandRequest,
+    ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
+        let inner = self.inner()?;
+        // A caller that goes away drops this future; the command is then stopped and the
+        // machine freed instead of staying busy until the command's own timeout.
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.exec(caller, request, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
+    pub(crate) async fn op_publish_machine_image(
+        &self,
+        caller: Caller,
+        request: wire::PublishMachineImageRequest,
+    ) -> Result<Response<wire::Image>, Status> {
+        let inner = self.inner()?;
+        // A caller that goes away drops this future; the commit is then stopped.
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.commit(caller, request, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
+    pub(crate) async fn op_download_machine_file(
+        &self,
+        caller: Caller,
+        request: wire::DownloadMachineFileRequest,
+    ) -> Result<
+        Response<
+            tokio_stream::wrappers::ReceiverStream<
+                Result<wire::DownloadMachineFileResponse, Status>,
+            >,
+        >,
+        Status,
+    > {
+        let inner = self.inner()?;
+        let guard = inner.enter_stream()?;
+        let mut shutdown = inner.stream_shutdown.subscribe();
+        let (data, guard) =
+            blocking(move || inner.read_file(caller, request).map(|data| (data, guard)))
+                .await?
+                .into_inner();
+        let (sender, receiver) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            let _guard = guard;
+            for chunk in data.chunks(FILE_CHUNK) {
+                let chunk = wire::DownloadMachineFileResponse {
+                    data: chunk.to_vec(),
+                };
+                if send_stream(&sender, Ok(chunk), &mut shutdown)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
+    pub(crate) async fn op_stop_machine(
+        &self,
+        caller: Caller,
+        request: wire::StopMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let id = request.machine_id;
+        blocking(move || inner.stop(caller, &id)).await
+    }
+
+    pub(crate) async fn op_seal_machine(
+        &self,
+        caller: Caller,
+        request: wire::SealMachineRequest,
+    ) -> Result<Response<wire::Disk>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.seal(caller, request)).await
+    }
+
+    pub(crate) async fn op_restart_machine(
+        &self,
+        caller: Caller,
+        request: wire::RestartMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restart(caller, request)
+        })
+        .await
+    }
+
+    pub(crate) async fn op_start_machine_workload(
+        &self,
+        caller: Caller,
+        request: wire::StartMachineWorkloadRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
         // On a task of its own: a caller that goes away leaves the start to the host.
-        tokio::spawn(workload::start(inner, request.into_inner()))
+        tokio::spawn(workload::start(inner, caller, request))
             .await
             .map_err(|_| reason::internal("workload task failed"))?
             .map(Response::new)
     }
 
-    async fn renew_machine_lease(
+    pub(crate) async fn op_renew_machine_lease(
         &self,
-        request: Request<wire::RenewMachineLeaseRequest>,
+        caller: Caller,
+        request: wire::RenewMachineLeaseRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.renew_lease(&id)).await
+        let id = request.machine_id;
+        blocking(move || inner.renew_lease(caller, &id)).await
     }
 
-    async fn list_machines(
+    pub(crate) async fn op_list_machines(
         &self,
-        request: Request<wire::ListMachinesRequest>,
+        caller: Caller,
+        request: wire::ListMachinesRequest,
     ) -> Result<Response<wire::ListMachinesResponse>, Status> {
         let inner = self.inner()?;
-        blocking(move || inner.list_machines(request.into_inner())).await
+        blocking(move || inner.list_machines(caller, request)).await
     }
 
-    type OwnMachineStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
-
-    async fn own_machine(
+    pub(crate) async fn op_own_machine(
         &self,
-        request: Request<wire::OwnMachineRequest>,
-    ) -> Result<Response<Self::OwnMachineStream>, Status> {
-        let slot = self.inner()?.slot(&request.into_inner().machine_id)?;
+        caller: Caller,
+        request: wire::OwnMachineRequest,
+    ) -> Result<
+        Response<tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>>,
+        Status,
+    > {
+        let inner = self.inner()?;
+        let slot = inner.slot(&request.machine_id, caller)?;
         // A lease is the host's own deadline: a stream cannot stand in for it or extend it.
         if slot.lease.is_set() {
             return Err(reason::failed_precondition(
                 "a leased machine is kept alive by its lease, not by an owner stream",
             ));
         }
+        if slot.detached.load(Ordering::Relaxed) {
+            return Err(reason::failed_precondition(
+                "a detached machine has no owner: it lives until it is deleted",
+            ));
+        }
+        let guard = inner.enter_stream()?;
+        let mut shutdown = inner.stream_shutdown.subscribe();
         let (sender, receiver) = tokio::sync::mpsc::channel(1);
         // Subscribed before the first read, so that no change in between is missed.
         let mut changes = slot.changes.subscribe();
         let epoch = slot.attach();
         changes.mark_unchanged();
         tokio::spawn(async move {
+            let _guard = guard;
             loop {
                 if !slot.owned_by(epoch) {
-                    let _ = sender
-                        .send(Err(reason::status(
+                    let _ = send_stream(
+                        &sender,
+                        Err(reason::status(
                             Code::Aborted,
                             ErrorReason::Aborted,
                             "a newer owner attached to this machine",
                             &[],
-                        )))
-                        .await;
+                        )),
+                        &mut shutdown,
+                    )
+                    .await;
                     break;
                 }
                 let machine = slot.machine();
                 let destroyed = machine.state == MachineState::Destroyed as i32;
                 // The stream is dropped when the caller cancels or its connection ends.
-                tokio::select! {
-                    sent = sender.send(Ok(machine)) => if sent.is_err() || destroyed { break },
-                    () = sender.closed() => break,
+                if send_stream(&sender, Ok(machine), &mut shutdown)
+                    .await
+                    .is_err()
+                    || destroyed
+                {
+                    break;
+                }
+                if *shutdown.borrow() {
+                    break;
                 }
                 tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => break,
                     _ = changes.changed() => {}
                     () = sender.closed() => break,
                 }
@@ -3990,64 +2764,337 @@ impl MachinesService for Service {
         )))
     }
 
+    pub(crate) async fn op_delete_machine(
+        &self,
+        caller: Caller,
+        request: wire::DeleteMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let id = request.machine_id;
+        blocking(move || inner.destroy(caller, &id)).await
+    }
+
+    pub(crate) async fn op_create_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::CreateSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.snapshot(caller, request)).await
+    }
+
+    pub(crate) async fn op_get_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::GetSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        let saved = inner.snapshot_ready(caller, &request.name, &request.id)?;
+        Ok(Response::new(saved.wire()))
+    }
+
+    pub(crate) async fn op_delete_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::DeleteSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.remove_snapshot(caller, request)).await
+    }
+
+    pub(crate) async fn op_restore_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::RestoreSnapshotRequest,
+    ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
+        let inner = self.inner()?;
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restore(caller, request)
+        })
+        .await
+    }
+}
+
+#[tonic::async_trait]
+impl MachinesService for Service {
+    async fn negotiate_capabilities(
+        &self,
+        request: Request<wire::NegotiateCapabilitiesRequest>,
+    ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
+        Service::op_negotiate_capabilities(self, request.into_inner()).await
+    }
+
+    async fn load_image(
+        &self,
+        request: Request<tonic::Streaming<wire::LoadImageRequest>>,
+    ) -> Result<Response<wire::Image>, Status> {
+        let caller = Caller::of(&request);
+        self.load_image_stream(caller, request.into_inner()).await
+    }
+
+    type SaveImageStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>;
+
+    async fn save_image(
+        &self,
+        request: Request<wire::SaveImageRequest>,
+    ) -> Result<Response<Self::SaveImageStream>, Status> {
+        Service::op_save_image(self, request.into_inner()).await
+    }
+
+    async fn list_images(
+        &self,
+        request: Request<wire::ListImagesRequest>,
+    ) -> Result<Response<wire::ListImagesResponse>, Status> {
+        Service::op_list_images(self, request.into_inner()).await
+    }
+
+    async fn inspect_image(
+        &self,
+        request: Request<wire::InspectImageRequest>,
+    ) -> Result<Response<wire::InspectImageResponse>, Status> {
+        Service::op_inspect_image(self, request.into_inner()).await
+    }
+
+    async fn pull_image(
+        &self,
+        request: Request<wire::PullImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_pull_image(self, request.into_inner()).await
+    }
+
+    async fn tag_image(
+        &self,
+        request: Request<wire::TagImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_tag_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn remove_image(
+        &self,
+        request: Request<wire::RemoveImageRequest>,
+    ) -> Result<Response<wire::RemoveImageResponse>, Status> {
+        Service::op_remove_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn prune_images(
+        &self,
+        request: Request<wire::PruneImagesRequest>,
+    ) -> Result<Response<wire::PruneImagesResponse>, Status> {
+        Service::op_prune_images(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn create_volume(
+        &self,
+        request: Request<wire::CreateVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_create_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_volume(
+        &self,
+        request: Request<wire::GetVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_get_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn delete_volume(
+        &self,
+        request: Request<wire::DeleteVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_delete_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_disk(
+        &self,
+        request: Request<wire::GetDiskRequest>,
+    ) -> Result<Response<wire::Disk>, Status> {
+        Service::op_get_disk(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn create_machine(
+        &self,
+        request: Request<wire::CreateMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_create_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn fork_machine(
+        &self,
+        request: Request<wire::ForkMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_fork_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_machine(
+        &self,
+        request: Request<wire::GetMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_get_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_machine_metrics(
+        &self,
+        request: Request<wire::GetMachineMetricsRequest>,
+    ) -> Result<Response<wire::GetMachineMetricsResponse>, Status> {
+        Service::op_get_machine_metrics(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn exec_machine_command(
+        &self,
+        request: Request<wire::ExecMachineCommandRequest>,
+    ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
+        Service::op_exec_machine_command(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn build_image(
+        &self,
+        request: Request<tonic::Streaming<wire::BuildImageRequest>>,
+    ) -> Result<Response<wire::BuildImageResponse>, Status> {
+        let caller = Caller::of(&request);
+        self.build_image_stream(caller, request.into_inner()).await
+    }
+
+    async fn publish_machine_image(
+        &self,
+        request: Request<wire::PublishMachineImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_publish_machine_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    type DownloadMachineFileStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::DownloadMachineFileResponse, Status>>;
+
+    async fn download_machine_file(
+        &self,
+        request: Request<wire::DownloadMachineFileRequest>,
+    ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
+        Service::op_download_machine_file(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn upload_machine_file(
+        &self,
+        request: Request<tonic::Streaming<wire::UploadMachineFileRequest>>,
+    ) -> Result<Response<wire::UploadMachineFileResponse>, Status> {
+        let caller = Caller::of(&request);
+        self.upload_machine_file_stream(caller, request.into_inner())
+            .await
+    }
+
+    async fn stop_machine(
+        &self,
+        request: Request<wire::StopMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_stop_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn seal_machine(
+        &self,
+        request: Request<wire::SealMachineRequest>,
+    ) -> Result<Response<wire::Disk>, Status> {
+        Service::op_seal_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn restart_machine(
+        &self,
+        request: Request<wire::RestartMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_restart_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    type RunMachineProcessStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>;
+
+    async fn run_machine_process(
+        &self,
+        request: Request<tonic::Streaming<wire::RunMachineProcessRequest>>,
+    ) -> Result<Response<Self::RunMachineProcessStream>, Status> {
+        let caller = Caller::of(&request);
+        self.run_machine_process_stream(caller, request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    async fn start_machine_workload(
+        &self,
+        request: Request<wire::StartMachineWorkloadRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_start_machine_workload(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn renew_machine_lease(
+        &self,
+        request: Request<wire::RenewMachineLeaseRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_renew_machine_lease(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn list_machines(
+        &self,
+        request: Request<wire::ListMachinesRequest>,
+    ) -> Result<Response<wire::ListMachinesResponse>, Status> {
+        Service::op_list_machines(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    type OwnMachineStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
+
+    async fn own_machine(
+        &self,
+        request: Request<wire::OwnMachineRequest>,
+    ) -> Result<Response<Self::OwnMachineStream>, Status> {
+        Service::op_own_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
     async fn delete_machine(
         &self,
         request: Request<wire::DeleteMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.destroy(&id)).await
+        Service::op_delete_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn create_snapshot(
         &self,
         request: Request<wire::CreateSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || inner.snapshot(request)).await
+        Service::op_create_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn get_snapshot(
         &self,
         request: Request<wire::GetSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let saved = inner.snapshot_ready(&request.name, &request.id)?;
-        Ok(Response::new(saved.wire()))
+        Service::op_get_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn delete_snapshot(
         &self,
         request: Request<wire::DeleteSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        blocking(move || inner.remove_snapshot(request)).await
+        Service::op_delete_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn restore_snapshot(
         &self,
         request: Request<wire::RestoreSnapshotRequest>,
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
-        let inner = self.inner()?;
-        let request = request.into_inner();
-        let boot = inner.enter()?;
-        blocking(move || {
-            let _boot = boot;
-            inner.restore(request)
-        })
-        .await
+        Service::op_restore_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 }
-
+pub(super) mod addressing;
 mod build;
 mod commit;
 mod files;
+mod images;
+mod metrics;
+mod mounts;
 mod network;
 mod plan;
 mod process;
+pub(super) mod qemu;
+mod shutdown;
+mod snapshots;
 mod workload;
 
 #[cfg(test)]

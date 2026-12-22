@@ -22,13 +22,67 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Creates a durable data volume of a fixed size on the host.
+// How a snapshot or fork treats the directories its machine has mounted.
+type VolumeCheckpointMode int32
+
+const (
+	// Not chosen. Rejected when the machine has directory mounts.
+	VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_UNSPECIFIED VolumeCheckpointMode = 0
+	// The checkpoint keeps referring to the same live directories; restoring does not revert their contents.
+	VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_SHARED VolumeCheckpointMode = 1
+	// The checkpoint takes independent copies of the directories' contents.
+	VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_COPY VolumeCheckpointMode = 2
+)
+
+// Enum value maps for VolumeCheckpointMode.
+var (
+	VolumeCheckpointMode_name = map[int32]string{
+		0: "VOLUME_CHECKPOINT_MODE_UNSPECIFIED",
+		1: "VOLUME_CHECKPOINT_MODE_SHARED",
+		2: "VOLUME_CHECKPOINT_MODE_COPY",
+	}
+	VolumeCheckpointMode_value = map[string]int32{
+		"VOLUME_CHECKPOINT_MODE_UNSPECIFIED": 0,
+		"VOLUME_CHECKPOINT_MODE_SHARED":      1,
+		"VOLUME_CHECKPOINT_MODE_COPY":        2,
+	}
+)
+
+func (x VolumeCheckpointMode) Enum() *VolumeCheckpointMode {
+	p := new(VolumeCheckpointMode)
+	*p = x
+	return p
+}
+
+func (x VolumeCheckpointMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VolumeCheckpointMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_nestlet_machines_v1_volume_proto_enumTypes[0].Descriptor()
+}
+
+func (VolumeCheckpointMode) Type() protoreflect.EnumType {
+	return &file_nestlet_machines_v1_volume_proto_enumTypes[0]
+}
+
+func (x VolumeCheckpointMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VolumeCheckpointMode.Descriptor instead.
+func (VolumeCheckpointMode) EnumDescriptor() ([]byte, []int) {
+	return file_nestlet_machines_v1_volume_proto_rawDescGZIP(), []int{0}
+}
+
+// Registers a named host directory that machines can mount, or creates a managed one.
 type CreateVolumeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
-	SizeBytes     uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Optional absolute directory on the host, checked by the host against the caller's own access.
+	// Absent creates a managed directory owned by the caller, whose path is reported in Volume.path.
+	Path          *string `protobuf:"bytes,3,opt,name=path,proto3,oneof" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -70,11 +124,11 @@ func (x *CreateVolumeRequest) GetName() string {
 	return ""
 }
 
-func (x *CreateVolumeRequest) GetSizeBytes() uint64 {
-	if x != nil {
-		return x.SizeBytes
+func (x *CreateVolumeRequest) GetPath() string {
+	if x != nil && x.Path != nil {
+		return *x.Path
 	}
-	return 0
+	return ""
 }
 
 // Selects the volume GetVolume resolves by name, optionally pinned to the id the host issued for it.
@@ -189,17 +243,17 @@ func (x *DeleteVolumeRequest) GetId() string {
 	return ""
 }
 
-// A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
+// A named host directory registered by its owner, which any number of machines can mount.
 type Volume struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unique name on the host, as given to CreateVolume.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	// Capacity in bytes.
-	SizeBytes uint64 `protobuf:"varint,2,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
-	// Some running machine currently owns the volume.
+	// Some running machine currently mounts the volume.
 	Mounted bool `protobuf:"varint,3,opt,name=mounted,proto3" json:"mounted,omitempty"`
 	// Issued by the host when the volume is created; never reused.
-	Id            string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
+	Id string `protobuf:"bytes,4,opt,name=id,proto3" json:"id,omitempty"`
+	// Directory on the host that the volume serves: the supplied path, or the managed one.
+	Path          string `protobuf:"bytes,5,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -241,13 +295,6 @@ func (x *Volume) GetName() string {
 	return ""
 }
 
-func (x *Volume) GetSizeBytes() uint64 {
-	if x != nil {
-		return x.SizeBytes
-	}
-	return 0
-}
-
 func (x *Volume) GetMounted() bool {
 	if x != nil {
 		return x.Mounted
@@ -262,6 +309,13 @@ func (x *Volume) GetId() string {
 	return ""
 }
 
+func (x *Volume) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // A volume mounted in a machine at a guest path.
 type Mount struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -270,7 +324,13 @@ type Mount struct {
 	// Optional, as GetVolumeRequest.id.
 	VolumeId string `protobuf:"bytes,3,opt,name=volume_id,json=volumeId,proto3" json:"volume_id,omitempty"`
 	// Absolute, normalized guest path with no traversal; mounts of one machine never overlap.
-	Path          string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// Presence is required: false mounts read-write, true read-only. The host always reports it.
+	ReadOnly *bool `protobuf:"varint,4,opt,name=read_only,json=readOnly,proto3,oneof" json:"read_only,omitempty"`
+	// Owner the guest sees on the mounted files. Absent is 0; the host always reports it.
+	GuestUid *uint32 `protobuf:"varint,5,opt,name=guest_uid,json=guestUid,proto3,oneof" json:"guest_uid,omitempty"`
+	// Group the guest sees on the mounted files. Absent is 0; the host always reports it.
+	GuestGid      *uint32 `protobuf:"varint,6,opt,name=guest_gid,json=guestGid,proto3,oneof" json:"guest_gid,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -326,33 +386,68 @@ func (x *Mount) GetPath() string {
 	return ""
 }
 
+func (x *Mount) GetReadOnly() bool {
+	if x != nil && x.ReadOnly != nil {
+		return *x.ReadOnly
+	}
+	return false
+}
+
+func (x *Mount) GetGuestUid() uint32 {
+	if x != nil && x.GuestUid != nil {
+		return *x.GuestUid
+	}
+	return 0
+}
+
+func (x *Mount) GetGuestGid() uint32 {
+	if x != nil && x.GuestGid != nil {
+		return *x.GuestGid
+	}
+	return 0
+}
+
 var File_nestlet_machines_v1_volume_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_volume_proto_rawDesc = "" +
 	"\n" +
-	" nestlet/machines/v1/volume.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\\\n" +
+	" nestlet/machines/v1/volume.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"g\n" +
 	"\x13CreateVolumeRequest\x12\x1c\n" +
-	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12'\n" +
-	"\n" +
-	"size_bytes\x18\x02 \x01(\x04B\b\xa2\xb5\x18\x04*\x02 \x01R\tsizeBytes\"t\n" +
+	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12\x17\n" +
+	"\x04path\x18\x03 \x01(\tH\x00R\x04path\x88\x01\x01B\a\n" +
+	"\x05_pathJ\x04\b\x02\x10\x03R\n" +
+	"size_bytes\"t\n" +
 	"\x10GetVolumeRequest\x12\x1c\n" +
 	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12B\n" +
 	"\x02id\x18\x02 \x01(\tB2\xa2\xb5\x18.2,set from the Volume handle when one is givenR\x02id\"w\n" +
 	"\x13DeleteVolumeRequest\x12\x1c\n" +
 	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12B\n" +
-	"\x02id\x18\x02 \x01(\tB2\xa2\xb5\x18.2,set from the Volume handle when one is givenR\x02id\"\xaf\x01\n" +
+	"\x02id\x18\x02 \x01(\tB2\xa2\xb5\x18.2,set from the Volume handle when one is givenR\x02id\"\xb6\x01\n" +
 	"\x06Volume\x12\x1c\n" +
-	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12'\n" +
-	"\n" +
-	"size_bytes\x18\x02 \x01(\x04B\b\xa2\xb5\x18\x04*\x02 \x01R\tsizeBytes\x12\x18\n" +
+	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12\x18\n" +
 	"\amounted\x18\x03 \x01(\bR\amounted\x12\x18\n" +
-	"\x02id\x18\x04 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x02id:*\x8a\xb5\x18\x12\n" +
-	"\x06volume\x12\x02id\x1a\x04name\xaa\xb5\x18\x10\x12\x06volume\x1a\x06volume\"\xac\x01\n" +
+	"\x02id\x18\x04 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x02id\x12\x1c\n" +
+	"\x04path\x18\x05 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path:*\x8a\xb5\x18\x12\n" +
+	"\x06volume\x12\x02id\x1a\x04name\xaa\xb5\x18\x10\x12\x06volume\x1a\x06volumeJ\x04\b\x02\x10\x03R\n" +
+	"size_bytes\"\xbc\x02\n" +
 	"\x05Mount\x12 \n" +
 	"\x06volume\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x06volume\x12O\n" +
 	"\tvolume_id\x18\x03 \x01(\tB2\xa2\xb5\x18.2,set from the Volume handle when one is givenR\bvolumeId\x12\x1c\n" +
-	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path:\x12\xaa\xb5\x18\x0e\n" +
-	"\fMachineMountB\xc2\x01\n" +
+	"\x04path\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04path\x12 \n" +
+	"\tread_only\x18\x04 \x01(\bH\x00R\breadOnly\x88\x01\x01\x12 \n" +
+	"\tguest_uid\x18\x05 \x01(\rH\x01R\bguestUid\x88\x01\x01\x12 \n" +
+	"\tguest_gid\x18\x06 \x01(\rH\x02R\bguestGid\x88\x01\x01:\x12\xaa\xb5\x18\x0e\n" +
+	"\fMachineMountB\f\n" +
+	"\n" +
+	"_read_onlyB\f\n" +
+	"\n" +
+	"_guest_uidB\f\n" +
+	"\n" +
+	"_guest_gid*\x88\x01\n" +
+	"\x14VolumeCheckpointMode\x12&\n" +
+	"\"VOLUME_CHECKPOINT_MODE_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dVOLUME_CHECKPOINT_MODE_SHARED\x10\x01\x12\x1f\n" +
+	"\x1bVOLUME_CHECKPOINT_MODE_COPY\x10\x02\x1a\x04\xb2\xb5\x18\x00B\xc2\x01\n" +
 	"\x17com.nestlet.machines.v1B\vVolumeProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 
 var (
@@ -367,13 +462,15 @@ func file_nestlet_machines_v1_volume_proto_rawDescGZIP() []byte {
 	return file_nestlet_machines_v1_volume_proto_rawDescData
 }
 
+var file_nestlet_machines_v1_volume_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_nestlet_machines_v1_volume_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
 var file_nestlet_machines_v1_volume_proto_goTypes = []any{
-	(*CreateVolumeRequest)(nil), // 0: nestlet.machines.v1.CreateVolumeRequest
-	(*GetVolumeRequest)(nil),    // 1: nestlet.machines.v1.GetVolumeRequest
-	(*DeleteVolumeRequest)(nil), // 2: nestlet.machines.v1.DeleteVolumeRequest
-	(*Volume)(nil),              // 3: nestlet.machines.v1.Volume
-	(*Mount)(nil),               // 4: nestlet.machines.v1.Mount
+	(VolumeCheckpointMode)(0),   // 0: nestlet.machines.v1.VolumeCheckpointMode
+	(*CreateVolumeRequest)(nil), // 1: nestlet.machines.v1.CreateVolumeRequest
+	(*GetVolumeRequest)(nil),    // 2: nestlet.machines.v1.GetVolumeRequest
+	(*DeleteVolumeRequest)(nil), // 3: nestlet.machines.v1.DeleteVolumeRequest
+	(*Volume)(nil),              // 4: nestlet.machines.v1.Volume
+	(*Mount)(nil),               // 5: nestlet.machines.v1.Mount
 }
 var file_nestlet_machines_v1_volume_proto_depIdxs = []int32{
 	0, // [0:0] is the sub-list for method output_type
@@ -388,18 +485,21 @@ func file_nestlet_machines_v1_volume_proto_init() {
 	if File_nestlet_machines_v1_volume_proto != nil {
 		return
 	}
+	file_nestlet_machines_v1_volume_proto_msgTypes[0].OneofWrappers = []any{}
+	file_nestlet_machines_v1_volume_proto_msgTypes[4].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_volume_proto_rawDesc), len(file_nestlet_machines_v1_volume_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   5,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_nestlet_machines_v1_volume_proto_goTypes,
 		DependencyIndexes: file_nestlet_machines_v1_volume_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_volume_proto_enumTypes,
 		MessageInfos:      file_nestlet_machines_v1_volume_proto_msgTypes,
 	}.Build()
 	File_nestlet_machines_v1_volume_proto = out.File

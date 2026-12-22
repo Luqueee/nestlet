@@ -1,4 +1,4 @@
-// Regression checks of check/index.ts and rig/run.ts with simulated tools on PATH.
+// Regression checks of check/index.ts and test/rig.ts with simulated tools on PATH.
 // They need no real toolchain and are NOT verification of the repository.
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { $ } from 'bun';
@@ -88,7 +88,7 @@ const logged = () => Bun.file(log).text();
 
 for (const status of [0, 1, 2]) {
   test(`test:rig forwards its arguments unchanged and returns status ${status}`, async () => {
-    const r = await run('rig/run.ts', ['--only', 'two words', '--node', 'vm'], {
+    const r = await run('test/rig.ts', ['--only', 'two words', '--node', 'vm'], {
       RIG_STATUS: String(status),
     });
     expect(r.status).toBe(status);

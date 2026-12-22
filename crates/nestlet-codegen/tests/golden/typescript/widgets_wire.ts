@@ -44,5 +44,7 @@ export function toPart(value: WirePart): Part {
     sku: value.sku,
     certified: true,
     ...(value.label ? { label: value.label } : {}),
+    locked: value.locked === undefined ? false : value.locked,
+    slots: value.slots === undefined ? 0 : value.slots,
   });
 }

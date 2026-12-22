@@ -5,6 +5,7 @@
     "src/client/index.ts",
     "src/facade/exec.ts",
     "src/facade/machine.ts",
+    "src/facade/volume.ts",
     "src/machine/options.ts",
     "src/host/index.ts",
     "src/machine/build/plan.ts",
@@ -158,7 +159,8 @@
     "@bufbuild/protobuf/wkt",
     "src/generated/google/api/field_info_pb.ts",
     "src/generated/machine_pb.ts",
-    "src/generated/nestlet/options_pb.ts"
+    "src/generated/nestlet/options_pb.ts",
+    "src/generated/volume_pb.ts"
   ],
   "src/generated/system_disk_pb.ts": [
     "@bufbuild/protobuf",
@@ -186,29 +188,30 @@
   ],
   "src/host/errors.ts": [],
   "src/host/index.ts": [
-    "node:net",
     "node:path",
-    "src/host/managed.ts",
+    "src/host/embedded.ts",
     "src/model/core.ts",
     "src/rpc/channel.ts",
     "src/rpc/connection.ts"
   ],
-  "src/host/managed.ts": [
-    "node:child_process",
+  "src/host/embedded.ts": [
+    "@nestlet/engine-linux-x64/package.json",
+    "node:crypto",
+    "node:fs",
     "node:fs/promises",
-    "node:net",
-    "node:os",
+    "node:module",
     "node:path",
-    "node:stream",
+    "src/generated/machines_pb.ts",
     "src/host/errors.ts",
-    "src/rpc/channel.ts",
-    "src/rpc/connection.ts"
+    "src/rpc/connection.ts",
+    "src/rpc/embedded.ts"
   ],
   "src/index.ts": [
     "src/client/index.ts",
     "src/entry.ts",
     "src/facade/exec.ts",
     "src/facade/machine.ts",
+    "src/facade/volume.ts",
     "src/machine/options.ts",
     "src/host/index.ts",
     "src/machine/index.ts",
@@ -348,6 +351,7 @@
     "src/machine/machine.ts",
     "src/machine/network.ts",
     "src/machine/operations.ts",
+    "src/machine/references.ts",
     "src/machine/transport.ts",
     "src/machine/workload.ts",
     "src/model/client.ts",
@@ -371,7 +375,7 @@
     "src/machine/transport.ts",
     "src/model/core.ts"
   ],
-  "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
+  "src/machine/local.ts": ["src/client/index.ts", "src/host/embedded.ts", "src/model/client.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
     "src/machine/calls.ts",
@@ -429,7 +433,7 @@
     "src/machine/volumes.ts",
     "src/model/core.ts"
   ],
-  "src/machine/options.ts": ["src/machine/plans.ts"],
+  "src/machine/options.ts": ["src/facade/volume.ts", "src/machine/plans.ts"],
   "src/machine/owner.ts": [
     "src/facade/machine_wire.ts",
     "src/facade/machine.ts",
@@ -447,6 +451,8 @@
     "src/rpc/call.ts"
   ],
   "src/machine/references.ts": [
+    "src/facade/volume.ts",
+    "src/generated/volume_pb.ts",
     "src/machine/options.ts",
     "src/machine/errors.ts",
     "src/machine/size.ts",
@@ -469,6 +475,7 @@
   ],
   "src/machine/start.ts": [
     "node:crypto",
+    "src/machine/options.ts",
     "src/facade/capabilities.ts",
     "src/facade/image.ts",
     "src/facade/machine_wire.ts",
@@ -510,6 +517,7 @@
   ],
   "src/model/build.ts": ["src/facade/build.ts", "src/facade/capabilities.ts"],
   "src/model/client.ts": [
+    "src/facade/system_disk.ts",
     "src/machine/api.ts",
     "src/machine/builder.ts",
     "src/model/build.ts",
@@ -548,7 +556,18 @@
     "src/rpc/reason.ts",
     "src/rpc/streams.ts"
   ],
-  "src/rpc/connection.ts": ["src/rpc/call.ts"],
+  "src/rpc/connection.ts": ["src/facade/system_disk.ts", "src/rpc/call.ts"],
+  "src/rpc/embedded.ts": [
+    "@bufbuild/protobuf",
+    "@grpc/grpc-js",
+    "src/facade/system_disk.ts",
+    "src/facade/system_disk_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/rpc/call.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/machines.ts",
+    "src/rpc/reason.ts"
+  ],
   "src/rpc/machines.ts": ["@bufbuild/protobuf", "src/rpc/call.ts", "src/rpc/connection.ts"],
   "src/rpc/reason.ts": [
     "@bufbuild/protobuf",

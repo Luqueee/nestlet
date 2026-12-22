@@ -1,12 +1,13 @@
-// Volumes on a real host, from the guest's side: the quota holds inside the machine, one
-// machine owns a volume at a time, ownership ends on a confirmed stop and when the machine
-// crashes, a failed mount leaves nothing, and an image machine (the only kind that can be
-// committed) cannot mount one, so a commit can never carry volume data.
+// Directory volumes on a real host, from the guest's side: machines share one directory, a
+// read-only mount refuses writes, guest ownership is configurable, checkpoint modes behave as
+// requested, image machines see their mounts, and removal keeps the original data.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { nodeTest } from 'tinfra/node-test';
 import t from '#project';
-import { Image, Machine, SystemDisk, Volume } from '../../dist/entry.js';
+import { Image, Machine, Snapshot, SystemDisk, Volume } from '../../dist/entry.js';
 
 const test = t.test(nodeTest);
 const text = (/** @type {Uint8Array} */ bytes) => new TextDecoder().decode(bytes).trim();
@@ -17,10 +18,32 @@ async function sh(machine, script) {
   return { code: result.exitCode, out: text(result.stdout), err: text(result.stderr) };
 }
 
+/** @param {import('../../dist/entry.js').Machine} source @param {string} name */
+async function checkCheckpointModes(source, name) {
+  const sharedSnapshot = await source.snapshot(`${name}-shared`, { volumeMode: 'shared' });
+  const sharedRestore = await Machine.restore(sharedSnapshot);
+  assert.equal((await sh(source, 'echo shared > /data/marker && sync')).code, 0);
+  assert.equal((await sh(sharedRestore, 'cat /data/marker')).out, 'shared');
+  await sharedRestore.destroy();
+  await Snapshot.remove(sharedSnapshot);
+
+  const copiedSnapshot = await source.snapshot(`${name}-copy`, { volumeMode: 'copy' });
+  assert.equal((await sh(source, 'echo original > /data/marker && sync')).code, 0);
+  const firstRestore = await Machine.restore(copiedSnapshot);
+  const secondRestore = await Machine.restore(copiedSnapshot);
+  assert.equal((await sh(firstRestore, 'cat /data/marker')).out, 'shared');
+  assert.equal((await sh(firstRestore, 'echo private > /data/marker && sync')).code, 0);
+  assert.equal((await sh(secondRestore, 'cat /data/marker')).out, 'shared');
+  assert.equal((await sh(source, 'cat /data/marker')).out, 'original');
+  await firstRestore.destroy();
+  await secondRestore.destroy();
+  await Snapshot.remove(copiedSnapshot);
+}
+
 test(
-  'volumes are exclusive, durable, bounded and released after a stop or a crash',
-  { needs: ['qemus', 'host'] },
-  async ({ host }) => {
+  'directory volumes are shared, read-only on request, durable and never deleted by removal',
+  { needs: ['qemus', 'host', 'ociArchive'] },
+  async ({ host, ociArchive }) => {
     process.env.NESTLET_SOCKET = host.socket;
     try {
       const disk = await SystemDisk.open(process.env.NESTLET_SYSTEM_DISK_ID ?? '');
@@ -28,43 +51,59 @@ test(
       const boot = (/** @type {string} */ path = '/data') =>
         Machine.builder().system(disk).cpus(1).memoryMiB(512).mount(name, path).start();
 
-      // Creation is bounded by the host: nothing is left behind by a refusal.
-      await assert.rejects(Volume.create(`${name}-big`, '100TiB'), { kind: 'resource-exhausted' });
-      await assert.rejects(Volume.open(`${name}-big`), { kind: 'not-found' });
-      const volume = await Volume.create(name, '16MiB');
-      await assert.rejects(Volume.create(name, '16MiB'), { kind: 'already-exists' });
+      const volume = await Volume.create(name);
+      assert.match(volume.path, /^\//);
+      await assert.rejects(Volume.create(name), { kind: 'already-exists' });
       assert.equal((await Volume.open(name)).mounted, false);
 
-      // The size is a real limit inside the guest, and the data it holds survives the machine.
+      // Two machines mount one directory read-write; a write of one reaches the host directory.
       const first = await boot();
+      const second = await boot();
       assert.equal((await Volume.open(name)).mounted, true);
       assert.equal((await sh(first, 'echo kept > /data/marker && sync')).code, 0);
-      const full = await sh(first, 'dd if=/dev/zero of=/data/fill bs=1M count=64 2>&1; sync');
-      assert.match(full.out + full.err, /No space left/);
-      assert.equal((await sh(first, 'rm /data/fill && cat /data/marker')).out, 'kept');
-
-      // One owner at a time, and a refused second start changes nothing for the first.
-      await assert.rejects(boot('/other'), { kind: 'volume-in-use' });
-      await assert.rejects(Volume.remove(name), { kind: 'volume-in-use' });
-      assert.equal((await sh(first, 'cat /data/marker')).out, 'kept');
-
-      // A confirmed stop releases it; the next owner sees what the first wrote.
-      await first.stop();
-      assert.equal((await Volume.open(name)).mounted, false);
-      const second = await boot();
       assert.equal((await sh(second, 'cat /data/marker')).out, 'kept');
-      await second.destroy();
-      const third = await boot();
-      assert.equal((await sh(third, 'cat /data/marker')).out, 'kept');
+      assert.equal(readFileSync(`${volume.path}/marker`, 'utf8').trim(), 'kept');
+      await assert.rejects(Volume.remove(name), { kind: 'volume-in-use' });
+      const mapped = await Machine.builder()
+        .system(disk)
+        .mount(name, '/mapped', { guestUid: 1001, guestGid: 1001 })
+        .start();
+      const nonroot = await mapped.exec(
+        ['/bin/sh', '-c', 'umask 077; echo owned > /mapped/private; cat /mapped/private'],
+        { user: '1001:1001' },
+      );
+      assert.equal(nonroot.exitCode, 0);
+      assert.equal(text(nonroot.stdout), 'owned');
+      assert.equal(readFileSync(`${volume.path}/private`, 'utf8').trim(), 'owned');
+      await mapped.destroy();
 
-      // A machine that dies is noticed and releases the volume without being asked to.
-      execFileSync('pkill', ['-9', '-f', name]);
-      await assert.rejects(third.exec('true'), { kind: 'failed-precondition' });
+      // A read-only mount refuses every change, and a guest owner shows on the files.
+      const readOnly = await Machine.builder()
+        .system(disk)
+        .cpus(1)
+        .memoryMiB(512)
+        .mount(name, '/ro', { readOnly: true, guestUid: 1001, guestGid: 1001 })
+        .start();
+      assert.notEqual((await sh(readOnly, 'echo no > /ro/other')).code, 0);
+      assert.equal((await sh(readOnly, 'stat -c %u:%g /ro/marker')).out, '1001:1001');
+      assert.equal((await sh(first, 'stat -c %u:%g /data/marker')).out, '0:0');
+      await readOnly.destroy();
+      await first.destroy();
+      await second.destroy();
       assert.equal((await Volume.open(name)).mounted, false);
-      const fourth = await boot();
-      assert.equal((await sh(fourth, 'cat /data/marker')).out, 'kept');
-      await third.destroy();
-      await fourth.destroy();
+
+      // Snapshots and forks of a machine with mounts need an explicit mode.
+      const source = await boot();
+      await assert.rejects(source.snapshot(`${name}-s`), { kind: 'invalid-argument' });
+      await assert.rejects(source.fork(), { kind: 'invalid-argument' });
+      const child = await source.fork({ volumeMode: 'copy' });
+      assert.equal((await sh(child, 'cat /data/marker')).out, 'kept');
+      assert.equal((await sh(child, 'echo child > /data/marker')).code, 0);
+      assert.equal((await sh(source, 'cat /data/marker')).out, 'kept');
+      await child.destroy();
+
+      await checkCheckpointModes(source, name);
+      await source.destroy();
 
       // A mount that cannot be made starts nothing and leaves the volume free.
       await assert.rejects(
@@ -76,21 +115,39 @@ test(
       });
       assert.equal((await Volume.open(name)).mounted, false);
 
-      // Image machines take no mounts, so an image committed from one holds no volume data.
-      const base = await Image.pull('docker.io/library/busybox:1.37', { platform: 'linux/amd64' });
-      await assert.rejects(
-        Machine.builder().image(base).mount(name, '/data').start(),
-        (error) => error instanceof Error,
-      );
+      const base = await Image.load(ociArchive);
+      const imageMachine = await Machine.builder().image(base).mount(name, '/data').start();
+      assert.equal(text(await imageMachine.files.read('/data/marker')), 'original');
+      await imageMachine.files.write('/data/marker', 'image');
+      await imageMachine.destroy();
       assert.equal((await Volume.open(name)).mounted, false);
 
-      // Removal frees the storage and the name; a handle to the old volume is stale.
+      // Removal unregisters the name and keeps the directory and its data; a handle to the old
+      // volume is stale and the name is another volume.
       await Volume.remove(volume);
+      assert.equal(readFileSync(`${volume.path}/marker`, 'utf8').trim(), 'image');
       await assert.rejects(Volume.open(volume), { kind: 'not-found' });
-      const again = await Volume.create(name, '16MiB');
+      const again = await Volume.create(name);
       assert.notEqual(again.id, volume.id);
-      await assert.rejects(Volume.open(volume), { kind: 'not-found' });
+      assert.notEqual(again.path, volume.path);
       await Volume.remove(again);
+
+      const external = mkdtempSync(join(tmpdir(), 'nestlet-external-volume-'));
+      try {
+        writeFileSync(join(external, 'keep'), 'external');
+        const supplied = await Volume.create(`${name}-external`, { path: external });
+        assert.equal(supplied.path, external);
+        const externalMachine = await Machine.builder()
+          .system(disk)
+          .mount(supplied, '/external')
+          .start();
+        assert.equal((await sh(externalMachine, 'cat /external/keep')).out, 'external');
+        await externalMachine.destroy();
+        await Volume.remove(supplied);
+        assert.equal(readFileSync(join(external, 'keep'), 'utf8'), 'external');
+      } finally {
+        rmSync(external, { recursive: true, force: true });
+      }
     } finally {
       delete process.env.NESTLET_SOCKET;
     }

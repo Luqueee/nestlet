@@ -75,6 +75,7 @@ export function openObserver(
       },
       refresh: () => machineCalls(transport, id, (reply) => view.adopt(reply), negotiate).refresh(),
       workload: () => workloadCalls(transport, id).workload(),
+      spawn: (argv, options) => spawnProcess({ transport, id, negotiate }, argv, options),
     };
   };
   return new Promise((resolve, reject) => {

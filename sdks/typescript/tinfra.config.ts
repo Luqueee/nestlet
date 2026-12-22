@@ -1,4 +1,4 @@
-// The project of the real-host tests: what they need from the machine (a real `nestlet-host`
+// The project of the real-host tests: what they need from the machine (a real `nestletd`
 // with QEMU/KVM) is declared here, and `npm run test:real` runs them through Tinfra.
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +66,7 @@ function readLab(): Lab {
 
 const hostInStore = fileURLToPath(new URL('./test/support/host-in-store.mjs', import.meta.url));
 
-/** A real `nestlet-host` as a Tinfra resource: its config is written into a private directory and it is ready once its socket accepts connections. */
+/** A real `nestletd` as a Tinfra resource: its config is written into a private directory and it is ready once its socket accepts connections. */
 function hostService(maxMachines: number, system: Record<string, unknown> = {}) {
   const lab = readLab();
   return service({

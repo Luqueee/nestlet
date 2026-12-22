@@ -39,7 +39,8 @@ function builder(client, args) {
   });
   for (const [field, set] of Object.entries(apply))
     if (args[field] !== undefined) next = /** @type {typeof next} */ (set(args[field]));
-  for (const { volume, path } of args.mounts ?? []) next = next.mount(volume, path);
+  for (const { volume, path, ...options } of args.mounts ?? [])
+    next = next.mount(volume, path, options);
   // After the network: a forward needs a NAT plan.
   if (args.forward !== undefined) next = next.forward(args.forward);
   return next;
@@ -47,7 +48,7 @@ function builder(client, args) {
 
 /** @param {NestletClient} client @param {Args} args */
 function start(client, args) {
-  return args.lease ? created(client, args) : builder(client, args).start();
+  return args.lease || args.detached ? created(client, args) : builder(client, args).start();
 }
 
 /**
@@ -138,6 +139,15 @@ function build(client, args) {
   return steps.build(tag, options);
 }
 
+/** @param {NestletClient['machines']} machines @param {Args} args @param {any} handle */
+function forkMachine(machines, { source, options }, handle) {
+  const opts =
+    options?.network === undefined
+      ? options
+      : { ...options, network: networkInput(options.network) };
+  return handle ? handle.fork(opts) : machines.fork(source, opts);
+}
+
 /**
  * The operations by neutral name. `handle` is the captured machine of a step with `on`.
  * @param {NestletClient} client @returns {Record<string, Operation>}
@@ -147,6 +157,7 @@ export function operations(client) {
   return {
     negotiate: () => machines.negotiate(),
     openDisk: ({ id }) => machines.openDisk(id),
+    'disks.import': ({ path, id, role }) => machines.importSystemDisk({ path, id, role }),
     start: (args) => start(client, args),
     inspect: settled((handle) => handle.refresh()),
     refresh: settled((handle) => handle.refresh()),
@@ -163,19 +174,14 @@ export function operations(client) {
       handle ? handle.destroy().then(() => handle) : machines.deleteMachine(id),
     restart: settled((handle, { options }) => handle.restart(options)),
     seal: ({ diskId }, handle) => handle.seal(diskId),
-    fork: ({ source, options }, handle) => {
-      const opts =
-        options?.network === undefined
-          ? options
-          : { ...options, network: networkInput(options.network) };
-      return handle ? handle.fork(opts) : machines.fork(source, opts);
-    },
+    fork: (args, handle) => forkMachine(machines, args, handle),
     snapshot: ({ name, options }, handle) => handle.snapshot(name, options),
     commit: ({ tag, options }, handle) => handle.commit(tag, options),
     openSnapshot: ({ snapshot }) => machines.openSnapshot(snapshot),
     removeSnapshot: ({ snapshot }) => machines.removeSnapshot(snapshot),
     restore: ({ snapshot, options }) => machines.restore(snapshot, options),
-    createVolume: ({ name, sizeBytes }) => machines.createVolume(name, sizeBytes),
+    createVolume: ({ name, path }) =>
+      machines.createVolume(name, path === undefined ? {} : { path }),
     openVolume: ({ volume }) => machines.openVolume(volume),
     removeVolume: ({ volume }) => machines.removeVolume(volume),
     'images.load': ({ path, tag }) =>

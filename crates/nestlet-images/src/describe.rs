@@ -3,6 +3,7 @@
 //! The scan is a pre-check at import time, not the extraction: it never writes, and the guest's
 //! `openat2` based materialization remains the authority that confines every entry.
 use std::{
+    fs::File,
     io::Read,
     path::{Component, Path},
 };
@@ -11,7 +12,7 @@ use flate2::read::MultiGzDecoder;
 
 use super::{
     GuestArch, MaterializeLimits, OciError, OciLimits, blob, digest_hex, file, io_error, malformed,
-    metadata,
+    metadata_at, open_layout,
 };
 
 /// One layer as the manifest lists it.
@@ -39,7 +40,16 @@ pub fn describe_oci_layout(
     arch: GuestArch,
     limits: OciLimits,
 ) -> Result<Described, OciError> {
-    let (blobs, manifest, _, verified, mut total) = metadata(path.as_ref(), arch, limits)?;
+    describe_oci_layout_at(&open_layout(path.as_ref())?, arch, limits)
+}
+
+/// Verify an already-open OCI layout directory without resolving its path again.
+pub fn describe_oci_layout_at(
+    root: &File,
+    arch: GuestArch,
+    limits: OciLimits,
+) -> Result<Described, OciError> {
+    let (blobs, manifest, _, verified, mut total) = metadata_at(root, arch, limits)?;
     for layer in &manifest.layers {
         blob(
             &blobs,
@@ -169,7 +179,17 @@ pub fn scan_oci_layers(
     oci: OciLimits,
     limits: MaterializeLimits,
 ) -> Result<(), OciError> {
-    let (blobs, manifest, _, _, _) = metadata(path.as_ref(), arch, oci)?;
+    scan_oci_layers_at(&open_layout(path.as_ref())?, arch, oci, limits)
+}
+
+/// Scan layers from an already-open OCI layout directory.
+pub fn scan_oci_layers_at(
+    root: &File,
+    arch: GuestArch,
+    oci: OciLimits,
+    limits: MaterializeLimits,
+) -> Result<(), OciError> {
+    let (blobs, manifest, _, _, _) = metadata_at(root, arch, oci)?;
     let (mut entries, mut bytes) = (0u64, 0u64);
     for layer in &manifest.layers {
         let name = digest_hex(&layer.digest).ok_or_else(|| malformed("layer", "invalid digest"))?;

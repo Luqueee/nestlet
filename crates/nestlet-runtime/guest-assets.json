@@ -1,9 +1,9 @@
 {
-  "version": "0.2.4",
+  "version": "0.6.3",
   "base_url": "https://github.com/Luqueee/nestlet/releases/download/v{version}/",
   "files": [
-    { "name": "kernel", "size": 13394944, "sha256": "3cc3a35e44ac3446510e16f8df66b5e647f3f519cad6ff023ffe420672afd372" },
-    { "name": "initramfs.cpio.gz", "size": 1772228, "sha256": "d214749c59a8de1cc8899c31312e5887253c6ef25f2bac79cc7875476b359ad7" },
+    { "name": "kernel", "size": 13480960, "sha256": "4e852f3ac513e310465fc02252387646e84ac7182dd401dc976e875e4c771bba" },
+    { "name": "initramfs.cpio.gz", "size": 1788704, "sha256": "758a18f52a6dd60eb678aa86326b8e3ec5165ff9914dd75b1a822d973994d9d8" },
     { "name": "boot.qcow2", "size": 196616, "sha256": "a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c" },
     { "name": "blank.qcow2", "size": 851968, "sha256": "903da2aa37fcbdedf9583faffa3cf2107d51efba212efaae7f2f1b2bb26ae30b" }
   ]

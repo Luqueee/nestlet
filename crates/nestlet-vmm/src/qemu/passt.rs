@@ -6,14 +6,16 @@
 //! host's. Mapping the gateway to the host's loopback is switched off: a guest reaches the
 //! outside, not the services that listen only on the user's `localhost`.
 
+use crate::ManagedChild;
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, Read};
 use std::net::Ipv4Addr;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,9 +31,37 @@ const SOCKET: &str = "passt.sock";
 const PID_FILE: &str = "passt.pid";
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The socket of a machine whose instance directory is `dir`.
-pub(super) fn socket(dir: &Path) -> PathBuf {
-    dir.join(SOCKET)
+#[cfg(target_os = "linux")]
+fn readiness_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut pipe = [-1; 2];
+    if unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unsafe { (OwnedFd::from_raw_fd(pipe[0]), OwnedFd::from_raw_fd(pipe[1])) })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn readiness_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "connected passt requires Linux",
+    ))
+}
+
+/// The socket and pid file of the passt of a machine whose instance directory is `dir`: in it, or,
+/// when `shared` names a directory (a system host, see `with_passt_dir`), in `shared` under a name
+/// of the instance directory's.
+pub(super) fn files(dir: &Path, shared: Option<&Path>) -> (PathBuf, PathBuf) {
+    match shared {
+        Some(shared) => {
+            let name = dir.file_name().unwrap_or_default().to_string_lossy();
+            (
+                shared.join(format!("{name}-{SOCKET}")),
+                shared.join(format!("{name}-{PID_FILE}")),
+            )
+        }
+        None => (dir.join(SOCKET), dir.join(PID_FILE)),
+    }
 }
 
 /// The arguments for a passt serving `socket`, with `forwards` as the only way in. Both
@@ -103,8 +133,11 @@ fn host_resolver() -> Option<Ipv4Addr> {
 /// A running passt; killed and reaped when dropped, on every exit path of a machine.
 #[derive(Debug)]
 pub(super) struct Passt {
-    pub(super) child: Child,
+    pub(super) child: ManagedChild,
     stderr: Diagnostics,
+    /// What it leaves behind outside the instance directory, removed with it.
+    files: Option<[PathBuf; 2]>,
+    pub(super) qemu_peer: Option<UnixStream>,
 }
 
 impl Passt {
@@ -113,24 +146,108 @@ impl Passt {
     pub(super) fn start(
         executable: &Path,
         dir: &Path,
+        shared: Option<&Path>,
         forwards: &[TcpForward],
         host_loopback: bool,
+        owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
+        connected: bool,
     ) -> io::Result<Self> {
-        let socket = socket(dir);
-        let pid_file = dir.join(PID_FILE);
-        let _ = std::fs::remove_file(&socket);
-        let _ = std::fs::remove_file(&pid_file);
+        let (socket, pid_file) = files(dir, shared);
+        if owner.is_some() && !connected {
+            use std::os::unix::ffi::OsStrExt;
+            if socket.as_os_str().as_bytes().len() >= 108 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("passt Unix socket path is too long: {}", socket.display()),
+                ));
+            }
+        }
+        let (qemu_peer, passt_peer, mut readiness, readiness_writer) = if connected {
+            let (qemu_peer, mut passt_peer) = UnixStream::pair()?;
+            let (reader, writer) = readiness_pipe()?;
+            #[cfg(target_os = "linux")]
+            if let Some((_, target)) = owner.and_then(|owner| owner.mapped_descriptor())
+                && passt_peer.as_raw_fd() == target
+            {
+                passt_peer = passt_peer.try_clone()?;
+            }
+            (
+                Some(qemu_peer),
+                Some(passt_peer),
+                Some(std::fs::File::from(reader)),
+                Some(writer),
+            )
+        } else {
+            let _ = std::fs::remove_file(&socket);
+            let _ = std::fs::remove_file(&pid_file);
+            (None, None, None, None)
+        };
         let (reader, writer) = UnixStream::pair()?;
         let mut command = Command::new(executable);
-        command
-            .args(arguments(&socket, &pid_file, forwards, host_loopback))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(OwnedFd::from(writer)));
-        let child = crate::spawner::spawn(command)?;
+        let mut args = arguments(&socket, &pid_file, forwards, host_loopback);
+        let mut inherited = [-1; 1];
+        let count = if let (Some(peer), Some(_)) = (&passt_peer, &readiness_writer) {
+            let position = args
+                .iter()
+                .position(|arg| arg == "--socket")
+                .expect("socket argument");
+            args[position] = "--fd".into();
+            args[position + 1] = peer.as_raw_fd().to_string().into();
+            let position = args
+                .iter()
+                .position(|arg| arg == "--pid")
+                .expect("pid argument");
+            // passt closes all inherited FDs except stdio and --fd before opening its pidfile.
+            args[position + 1] = "/proc/self/fd/1".into();
+            inherited = [peer.as_raw_fd()];
+            1
+        } else {
+            0
+        };
+        command.args(args);
+        // SAFETY: descriptors remain open through spawn and fcntl is async-signal-safe.
+        unsafe {
+            command.pre_exec(move || {
+                for &fd in &inherited[..count] {
+                    let flags = libc::fcntl(fd, libc::F_GETFD);
+                    if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                }
+                Ok(())
+            });
+        }
+        let stdout = match readiness_writer {
+            Some(writer) => crate::ProcessRedirect::Fd(writer),
+            None => crate::ProcessRedirect::Null,
+        };
+        let mut child = crate::spawner::spawn_configured(
+            owner,
+            command,
+            crate::ProcessRedirect::Null,
+            stdout,
+            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            &inherited[..count],
+            false,
+        )?;
+        drop(passt_peer);
+        let stderr = match Diagnostics::start(reader) {
+            Ok(stderr) => stderr,
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        };
         let mut passt = Self {
             child,
-            stderr: Diagnostics::start(reader)?,
+            stderr,
+            files: if connected {
+                None
+            } else {
+                shared.map(|_| [socket.clone(), pid_file.clone()])
+            },
+            qemu_peer,
         };
         let started = Instant::now();
         loop {
@@ -151,13 +268,29 @@ impl Passt {
                 )));
             }
             // Connecting to probe would spend the one client `--one-off` serves.
-            if socket.exists() && std::fs::metadata(&pid_file).is_ok_and(|file| file.len() > 0) {
+            if let Some(readiness) = &mut readiness {
+                let mut marker = [0; 32];
+                match readiness.read(&mut marker) {
+                    Ok(n) if n > 0 => return Ok(passt),
+                    Ok(0) => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::UnexpectedEof,
+                            "passt closed its readiness channel",
+                        ));
+                    }
+                    Ok(_) => unreachable!(),
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) => return Err(error),
+                }
+            } else if socket.exists()
+                && std::fs::metadata(&pid_file).is_ok_and(|file| file.len() > 0)
+            {
                 return Ok(passt);
             }
             if started.elapsed() > READY_TIMEOUT {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
-                    format!("passt did not open {} in time", socket.display()),
+                    "passt did not become ready in time",
                 ));
             }
             thread::sleep(Duration::from_millis(5));
@@ -169,10 +302,17 @@ impl Drop for Passt {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for file in self.files.iter().flatten() {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
 /// The QEMU `-netdev` option that joins passt's socket.
+pub(super) fn netdev_fd(fd: std::os::fd::RawFd) -> OsString {
+    format!("stream,id=net0,server=off,addr.type=fd,addr.str={fd}").into()
+}
+
 pub(super) fn netdev(socket: &Path) -> OsString {
     let mut bytes = b"stream,id=net0,server=off,addr.type=unix,addr.path=".to_vec();
     for &byte in std::os::unix::ffi::OsStrExt::as_bytes(socket.as_os_str()) {
@@ -187,6 +327,35 @@ pub(super) fn netdev(socket: &Path) -> OsString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires packaged passt; set NESTLET_TEST_ENGINE_DIR"]
+    fn real_passt_accepts_a_connected_socket_and_exits_with_its_peer() {
+        let engine = PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
+        let dir = super::super::tempfile_dir::Dir::new();
+        let mut process = Passt::start(
+            &engine.join("bin/passt"),
+            dir.path(),
+            None,
+            &[],
+            false,
+            None,
+            true,
+        )
+        .unwrap();
+        assert!(!dir.path().join(SOCKET).exists());
+        assert!(!dir.path().join(PID_FILE).exists());
+        drop(process.qemu_peer.take());
+        let deadline = Instant::now() + READY_TIMEOUT;
+        while process.child.try_wait().unwrap().is_none() {
+            assert!(
+                Instant::now() < deadline,
+                "passt did not exit after its peer closed"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
 
     #[test]
     fn without_forwards_nothing_is_forwarded_and_the_host_loopback_is_not_mapped() {

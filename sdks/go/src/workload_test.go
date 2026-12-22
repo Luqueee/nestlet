@@ -58,3 +58,16 @@ func TestLeaseWorkloadUsesGeneratedRequestAndReplays(t *testing.T) {
 		t.Fatal("workload replay changed identity, lost status, or mutated the caller's request")
 	}
 }
+
+func TestDetachedMachineIsNeitherKeptAliveNorTracked(t *testing.T) {
+	w := &workloadClient{}
+	c := &Client{wire: w, machines: make(map[*Machine]struct{}), owners: context.Background()}
+	machine, err := c.CreateMachine(context.Background(), &wire.CreateMachineRequest{Image: &wire.ImageRef{Reference: "http"}, OwnershipMode: wire.OwnershipMode_OWNERSHIP_MODE_DETACHED})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.create.GetOwnershipMode() != wire.OwnershipMode_OWNERSHIP_MODE_DETACHED || machine.stopOwner != nil || len(c.machines) != 0 {
+		t.Fatal("a detached machine must send its mode, open no owner stream and stay out of the set Close destroys")
+	}
+	machine.Abandon()
+}

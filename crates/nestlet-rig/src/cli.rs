@@ -81,7 +81,7 @@ fn agent_config(
         Runner::Ts,
         RunnerCommand {
             program: "node".into(),
-            args: vec!["test/conformance/run.mjs".into()],
+            args: vec!["test/conformance/run.ts".into()],
             cwd: ts_dir.map(Path::to_path_buf),
         },
     );
@@ -212,9 +212,9 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
     let prepared = (|| -> Result<_, String> {
         // Guest preparation uses the Go machine API even when only TypeScript scenarios are selected.
         build_go(&repo, &go_binary)?;
-        at.1 = "snapshot nestlet-host";
+        at.1 = "snapshot nestletd";
         let host = snapshot_host(ensure_host(&repo)?, &bin)?;
-        at.1 = "build or snapshot nestlet-host-fault";
+        at.1 = "build or snapshot nestletd-fault";
         let fault_host = if crate::fault_host::needed(&ids, &options.only) {
             Some(crate::fault_host::snapshot(
                 crate::fault_host::ensure(&repo)?,
@@ -251,9 +251,9 @@ pub fn run(options: &Options, nodes: &[Node]) -> Result<u8, String> {
         if fault_host.is_some() && local_lab.is_some() {
             at = (
                 "coordinator".into(),
-                "check that the default nestlet-host refuses faults",
+                "check that the default nestletd refuses faults",
             );
-            eprintln!("checking that the default nestlet-host refuses faults");
+            eprintln!("checking that the default nestletd refuses faults");
             crate::fault_host::check_default_refuses(&host)?;
         }
         let local_identity = first_local.and_then(|n| fixture_ids.get(&n.name)).cloned();
@@ -516,7 +516,7 @@ pub fn agent(args: &[String]) -> Result<(), String> {
         commands,
         env_file: Some(env_file),
         host_binary: None,
-        fault_host_binary: Some(workdir.join("bin/nestlet-host-fault")).filter(|p| p.exists()),
+        fault_host_binary: Some(workdir.join("bin/nestletd-fault")).filter(|p| p.exists()),
         sandbox: true,
         scratch: workdir.join("agent"),
         binaries: crate::digest::directory(&workdir.join("bin")),
@@ -600,7 +600,7 @@ pub fn prepare_node(args: &[String]) -> Result<(), String> {
         fixture_script: workdir.join("bin/nestlet-oci-fixture-build"),
     };
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let host = workdir.join("bin/nestlet-host");
+    let host = workdir.join("bin/nestletd");
     let runner = workdir.join("bin/nestlet-conformance-go");
     for (path, expected) in [
         &exe,
@@ -637,6 +637,8 @@ pub fn prepare_node(args: &[String]) -> Result<(), String> {
 fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
     let mut go = std::process::Command::new("go");
     go.env("GOTOOLCHAIN", "local")
+        // Scenarios use an external host, so without cgo: no embedded engine and no libc of the node.
+        .env("CGO_ENABLED", "0")
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off")
         // The digest is compared with the node's: no VCS stamp (a dirty tree changes it) and no paths.
@@ -649,14 +651,14 @@ fn build_go(repo: &Path, output: &Path) -> Result<(), String> {
     build("go build", &mut go)
 }
 
-/// The `nestlet-host` under test: `NESTLET_HOST_BIN` of this process, else a release build made now.
+/// The `nestletd` under test: `NESTLET_HOST_BIN` of this process, else a release build made now.
 pub fn ensure_host(repo: &Path) -> Result<PathBuf, String> {
     if let Some(path) = std::env::var_os("NESTLET_HOST_BIN") {
         return Ok(PathBuf::from(path));
     }
     // A release build: a debug one verifies the system disk too slowly for a slower CPU.
     build(
-        "cargo build --release (nestlet-host)",
+        "cargo build --release (nestletd)",
         std::process::Command::new("cargo")
             .args([
                 "build",
@@ -666,20 +668,20 @@ pub fn ensure_host(repo: &Path) -> Result<PathBuf, String> {
                 "-p",
                 "nestlet-runtime",
                 "--bin",
-                "nestlet-host",
+                "nestletd",
             ])
             .current_dir(repo),
     )?;
-    Ok(repo.join("target/release/nestlet-host"))
+    Ok(repo.join("target/release/nestletd"))
 }
 
-/// A private copy of a `nestlet-host` this run built, so another run's `cargo build` cannot replace
+/// A private copy of a `nestletd` this run built, so another run's `cargo build` cannot replace
 /// it under this one. One the caller names with `NESTLET_HOST_BIN` is theirs and is used as is.
 fn snapshot_host(host: PathBuf, dir: &Path) -> Result<PathBuf, String> {
     if std::env::var_os("NESTLET_HOST_BIN").is_some() {
         return Ok(host);
     }
-    let copy = dir.join("nestlet-host");
+    let copy = dir.join("nestletd");
     std::fs::copy(&host, &copy).map_err(|e| format!("copying {}: {e}", host.display()))?;
     Ok(copy)
 }
@@ -693,11 +695,11 @@ fn local_digests(
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     for (name, path) in [
         ("nestlet-rig", exe),
-        ("nestlet-host", host.to_path_buf()),
+        ("nestletd", host.to_path_buf()),
         ("nestlet-conformance-go", go_binary.to_path_buf()),
     ]
     .into_iter()
-    .chain(fault_host.map(|path| ("nestlet-host-fault", path.to_path_buf())))
+    .chain(fault_host.map(|path| ("nestletd-fault", path.to_path_buf())))
     {
         digests.insert(
             name.to_owned(),
@@ -826,7 +828,7 @@ mod validation_tests {
             "nestlet-oci-prepare",
             "nestlet-conformance-workload",
             "nestlet-oci-fixture-build",
-            "nestlet-host",
+            "nestletd",
             "nestlet-conformance-go",
         ];
         for name in names {

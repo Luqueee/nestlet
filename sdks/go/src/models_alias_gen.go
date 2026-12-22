@@ -31,6 +31,7 @@ type SnapshotName = model.SnapshotName
 type SnapshotRef = model.SnapshotRef
 type SystemDisk = model.SystemDisk
 type Volume = model.Volume
+type VolumeCheckpointMode = model.VolumeCheckpointMode
 type VolumeName = model.VolumeName
 type VolumeRef = model.VolumeRef
 
@@ -42,6 +43,8 @@ const NetworkStateConfigured = model.NetworkStateConfigured
 const NetworkStateConfiguring = model.NetworkStateConfiguring
 const NetworkStateLost = model.NetworkStateLost
 const NetworkStateUnknown = model.NetworkStateUnknown
+const VolumeCheckpointModeCopy = model.VolumeCheckpointModeCopy
+const VolumeCheckpointModeShared = model.VolumeCheckpointModeShared
 
 // The helpers the client uses to read replies.
 var builtImageFromWire = model.BuiltImageFromWire
@@ -64,5 +67,6 @@ var restoreReportFromWire = model.RestoreReportFromWire
 var snapshotFromWire = model.SnapshotFromWire
 var snapshotTarget = model.SnapshotTarget
 var systemDiskFromWire = model.SystemDiskFromWire
+var volumeCheckpointModeFromWire = model.VolumeCheckpointModeFromWire
 var volumeFromWire = model.VolumeFromWire
 var volumeTarget = model.VolumeTarget

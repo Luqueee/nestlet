@@ -29,14 +29,13 @@ message CreateMachineRequest {
   optional NatNetwork nat = 10;
   // Bounds on boot and guest control readiness. Zero selects the host default.
   uint32 start_timeout_ms = 7;
-  // Volumes to mount, each owned exclusively until the machine stops. A volume owned by
-  // another machine fails the start with FAILED_PRECONDITION "volume in use: <name>".
+  // Directory volumes to mount. Any number of machines can mount a volume at once.
   repeated Mount mounts = 8;
   // Boot a catalog image instead of a system disk. Exactly one of `disk_id` and `image` is
   // required (INVALID_ARGUMENT otherwise). A reference that is not in the catalog is pulled first
   // under the host's registry policy. The machine pins the image's digest until it is destroyed.
-  // No bridge network or mounts (`nat` is allowed), and the machine cannot be sealed,
-  // snapshotted or forked. Image commands are never run.
+  // No bridge network (`nat` is allowed), and the machine cannot be sealed. Directory
+  // mounts work as for a system disk. Image commands are never run.
   optional ImageRef image = 9;
   // How long start waits for the guest to confirm its network when one was requested.
   // Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED
@@ -58,6 +57,24 @@ message CreateMachineRequest {
   // Who keeps the machine alive; unspecified is STREAM, the owner stream and grace period.
   OwnershipMode ownership_mode = 14 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
 }
+// Selects the machine whose current resource measurements are requested.
+message GetMachineMetricsRequest {
+  // The machine ID or name.
+  string name = 1;
+}
+
+// A bounded sample of guest resource usage and host-observed uptime.
+message GetMachineMetricsResponse {
+  // Guest CPU utilization as a percentage of total vCPU capacity.
+  optional double cpu_percent = 1;
+  // Guest memory in use, in bytes.
+  optional uint64 memory_used_bytes = 2;
+  // Total guest memory, in bytes.
+  optional uint64 memory_total_bytes = 3;
+  // Milliseconds since the host observed the last successful start or restore.
+  optional uint64 uptime_ms = 4;
+}
+
 // Selects a machine for GetMachine by the id the host assigned to it.
 message GetMachineRequest {
   // The machine_id assigned by the host, never a name.
@@ -162,6 +179,8 @@ message ForkMachineRequest {
   optional NatNetwork nat = 8;
   // Bounds each of the child's two boots. Zero selects the host default.
   uint32 start_timeout_ms = 7;
+  // Required when the source has directory mounts: whether the child shares them live or gets copies.
+  VolumeCheckpointMode volume_mode = 9;
 }
 // The last state the host reported for a machine.
 enum MachineState {

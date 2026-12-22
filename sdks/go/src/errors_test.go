@@ -20,6 +20,14 @@ func withInfo(t *testing.T, code codes.Code, reason string, metadata map[string]
 	return st.Err()
 }
 
+func TestFailurePreservesLocalSetupDiagnostics(t *testing.T) {
+	raw := status.Error(codes.FailedPrecondition, "embedded runtime needs accessible /dev/kvm")
+	err := failure(context.Background(), "negotiate", &embeddedSetupError{cause: raw})
+	if !strings.Contains(err.Error(), "/dev/kvm") || status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("local setup diagnostic or status lost: %v", err)
+	}
+}
+
 func TestFailureRefinesCodeByReason(t *testing.T) {
 	err := failure(context.Background(), "createVolume", withInfo(t, codes.FailedPrecondition, "volume_in_use", map[string]string{"volume": "v"}))
 	var e *Error

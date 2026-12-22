@@ -65,6 +65,10 @@ enum OwnershipMode {
   // and which `RenewMachineLease` extends; no stream is involved. Release (`DeleteMachine`) or
   // expiry reclaims the machine and its workloads. `OwnMachine` is FAILED_PRECONDITION.
   OWNERSHIP_MODE_LEASE = 2;
+  // The machine lives until `DeleteMachine` or until the host stops: no owner stream, grace
+  // period or lease, so it outlives the client that created it. `OwnMachine` and
+  // `RenewMachineLease` are FAILED_PRECONDITION.
+  OWNERSHIP_MODE_DETACHED = 3;
 }
 
 // The state of the primary workload of a machine.

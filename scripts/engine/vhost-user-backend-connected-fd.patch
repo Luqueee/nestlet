@@ -1,0 +1,14 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -206,6 +206,11 @@
+         self.start_daemon(backend_handler)
+     }
+ 
++    /// Serve requests on an already-connected vhost-user stream.
++    pub fn start_stream(&mut self, stream: UnixStream) -> Result<()> {
++        self.start_daemon(BackendReqHandler::from_stream(stream, self.handler.clone()))
++    }
++
+     /// Listen to the vhost-user socket and run a dedicated thread handling all requests coming
+     /// through this socket.
+     ///

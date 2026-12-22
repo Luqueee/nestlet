@@ -120,6 +120,7 @@ impl Harness {
 
     pub(crate) fn workspace(&self, fixture: &Path) -> WorkspaceConfig {
         WorkspaceConfig {
+            filesystems: Vec::new(),
             run_root: None,
             backend: self.backend(),
             platform: self.platform(),
@@ -320,7 +321,12 @@ impl Backend for Unavailable {
     fn disks(&self) -> &dyn DiskStore {
         self.0.disks()
     }
-    fn launch(&self, _: &MachineSpec<'_>, _: &Path) -> io::Result<Box<dyn Machine>> {
+    fn launch(
+        &self,
+        _: &MachineSpec<'_>,
+        _: &Path,
+        _: std::time::Duration,
+    ) -> io::Result<Box<dyn Machine>> {
         Err(io::Error::new(
             io::ErrorKind::NotFound,
             "VM executable is unavailable",

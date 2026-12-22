@@ -34,6 +34,8 @@ struct Stub {
     negotiations: AtomicUsize,
     configured: AtomicUsize,
     runs: AtomicUsize,
+    /// The mounts the guest was asked for; a path of `/denied` is refused as an escape.
+    mounts: std::sync::Mutex<Vec<v3::MountFilesystemRequest>>,
 }
 
 impl Default for Stub {
@@ -55,6 +57,7 @@ impl Default for Stub {
             negotiations: AtomicUsize::new(0),
             configured: AtomicUsize::new(0),
             runs: AtomicUsize::new(0),
+            mounts: Default::default(),
         }
     }
 }
@@ -77,6 +80,19 @@ impl Control for Stub {
         _: Request<tonic::Streaming<v3::WriteFileInput>>,
     ) -> Result<Response<v3::WriteFileResponse>, Status> {
         Err(Status::unimplemented("files"))
+    }
+
+    async fn mount_filesystem(
+        &self,
+        request: Request<v3::MountFilesystemRequest>,
+    ) -> Result<Response<v3::MountFilesystemResponse>, Status> {
+        let request = request.into_inner();
+        let denied = request.path == "/denied";
+        self.mounts.lock().unwrap().push(request);
+        if denied {
+            return Err(Status::permission_denied("the path leaves the root"));
+        }
+        Ok(Response::new(v3::MountFilesystemResponse {}))
     }
 
     async fn negotiate(
@@ -318,6 +334,56 @@ fn dns_initialization_gates_control_and_is_not_repeated_for_foreground() {
             assert_eq!(server.stub.runs.load(Ordering::SeqCst), 2);
         }
         assert_eq!(server.stub.negotiations.load(Ordering::SeqCst), 1);
+        control.stop(WAIT).unwrap();
+    }
+}
+
+#[test]
+fn a_filesystem_mount_reaches_the_agent_with_its_root_tag_and_access_and_its_refusals_come_back() {
+    for (capable, workspace) in [(true, true), (true, false), (false, true)] {
+        let mut stub = Stub::default();
+        let capabilities = &mut stub.negotiation.as_mut().unwrap().capabilities;
+        if capable {
+            capabilities.push(Capability::FilesystemMount as i32);
+        }
+        let (host, server) = TestServer::launch(stub);
+        let mut control = super::GuestControl::spawn(host, Platform::LINUX_X86_64, None).unwrap();
+        control.wait_ready(WAIT).unwrap();
+        let session = control.connection.clone().unwrap();
+        if !capable {
+            // An agent without the capability is not asked.
+            let error = session
+                .mount_filesystem(workspace, "/data", "nstdir0", false, false)
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            assert!(server.stub.mounts.lock().unwrap().is_empty());
+        } else {
+            session
+                .mount_filesystem(workspace, "/data", "nstdir0", true, true)
+                .unwrap();
+            let sent = server.stub.mounts.lock().unwrap().pop().unwrap();
+            assert_eq!(
+                (
+                    sent.path.as_str(),
+                    sent.tag.as_str(),
+                    sent.read_only,
+                    sent.replace_stale
+                ),
+                ("/data", "nstdir0", true, true)
+            );
+            let root = if workspace {
+                v3::ProcessRoot::Workspace
+            } else {
+                v3::ProcessRoot::Guest
+            };
+            assert_eq!(sent.root, root as i32);
+            // The agent's refusal keeps its kind and reason.
+            let error = session
+                .mount_filesystem(workspace, "/denied", "nstdir0", false, false)
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(error.to_string(), "the path leaves the root");
+        }
         control.stop(WAIT).unwrap();
     }
 }

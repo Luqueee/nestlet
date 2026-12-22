@@ -13,6 +13,7 @@ export function managedClient(
     snapshotRemoved(id: string): void;
     run<T>(operation: () => Promise<T>): Promise<T>;
   },
+  embedded = false,
 ): NestletClient {
   const closing = new AbortController();
   let host: Promise<HostConnection> | undefined;
@@ -27,7 +28,7 @@ export function managedClient(
     }
     return host;
   };
-  const machines = machineClient(hostOf, closing.signal, lifecycle);
+  const machines = machineClient(hostOf, closing.signal, lifecycle, embedded);
   return {
     machines: machines.client,
     close() {

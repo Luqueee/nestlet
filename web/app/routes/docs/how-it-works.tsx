@@ -10,8 +10,8 @@ export default function HowItWorks() {
   return (
     <>
       <PageHeader title="How Nestlet works">
-        Follow one <code>nestlet run</code> from your terminal into a machine and back, and see why
-        a file written in one machine never shows up in the next.
+        Follow one <code>nestlet run --rm</code> from your terminal into a machine and back, and see
+        why a file written in one machine never shows up in the next.
       </PageHeader>
       <figure className="mt-8 overflow-x-auto rounded-2xl bg-dusk">
         <div className="min-w-[720px]">
@@ -21,9 +21,10 @@ export default function HowItWorks() {
       <Lesson
         aside={
           <>
-            <Note title="The SDK is different">
-              This page follows <code>nestlet run</code>, which deletes the machine when the command
-              ends. In the SDK, <code>stop()</code> powers a machine off and keeps its disk;{" "}
+            <Note title="Without --rm">
+              A plain <code>nestlet run</code> keeps the machine and its files when the command
+              ends. <code>nestlet ps</code> lists it and <code>nestlet rm</code> deletes it. In the
+              SDK, <code>stop()</code> powers a machine off and keeps its disk;{" "}
               <code>destroy()</code>, or the end of an <code>await using</code> block, deletes it.
             </Note>
             <Note title="Booted is not ready">
@@ -40,9 +41,10 @@ export default function HowItWorks() {
         <p>
           The CLI sends your command to the host over a Unix socket. If the host isn't running,
           systemd starts it on that first connection, using the user service{" "}
-          <code>nestlet setup</code> installed. The host boots a machine with QEMU and waits for
-          Nestlet's agent, a small program that runs inside every guest and carries out commands for
-          the host. The agent runs yours and streams the output back to your terminal.
+          <code>nestlet daemon install --user</code> installed. The host boots a machine with QEMU
+          and waits for Nestlet's agent, a small program that runs inside every guest and carries
+          out commands for the host. The agent runs yours and streams the output back to your
+          terminal.
         </p>
 
         <h2>Where the files go</h2>
@@ -52,7 +54,10 @@ export default function HowItWorks() {
           writes goes to its own overlay. Two machines from the same image never see each other's
           changes.
         </p>
-        <p>When the command ends, the host deletes the machine and its overlay. The image stays.</p>
+        <p>
+          When a <code>--rm</code> command ends, the host deletes the machine and its overlay. The
+          image stays.
+        </p>
 
         <h2>Try it: leave a file behind</h2>
         <p>
@@ -62,9 +67,9 @@ export default function HowItWorks() {
         <CodeBlock
           lang="Shell"
           label="Terminal"
-          code={`$ nestlet run alpine /bin/sh -c 'echo hello > /tmp/nestlet-note && cat /tmp/nestlet-note'
+          code={`$ nestlet run --rm alpine /bin/sh -c 'echo hello > /tmp/nestlet-note && cat /tmp/nestlet-note'
 hello
-$ nestlet run alpine /bin/sh -c 'test ! -e /tmp/nestlet-note && echo clean'
+$ nestlet run --rm alpine /bin/sh -c 'test ! -e /tmp/nestlet-note && echo clean'
 clean`}
         />
         <p>

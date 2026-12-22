@@ -1,4 +1,4 @@
-//! The second `nestlet-host` of a run: built with `--features fault-injection`, for the scenarios
+//! The second `nestletd` of a run: built with `--features fault-injection`, for the scenarios
 //! that declare the fixture `fault_host`. The default host stays the one every other scenario uses.
 
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ pub fn ensure(repo: &Path) -> Result<PathBuf, String> {
     }
     let target = repo.join("target/fault-injection");
     super::cli::build(
-        "cargo build --release --features fault-injection (nestlet-host)",
+        "cargo build --release --features fault-injection (nestletd)",
         Command::new("cargo")
             .args([
                 "build",
@@ -31,13 +31,13 @@ pub fn ensure(repo: &Path) -> Result<PathBuf, String> {
                 "--features",
                 "fault-injection",
                 "--bin",
-                "nestlet-host",
+                "nestletd",
                 "--target-dir",
             ])
             .arg(&target)
             .current_dir(repo),
     )?;
-    Ok(target.join("release/nestlet-host"))
+    Ok(target.join("release/nestletd"))
 }
 
 /// A private copy of the fault host this run built; one named by `NESTLET_FAULT_HOST_BIN` is used as is.
@@ -45,7 +45,7 @@ pub fn snapshot(host: PathBuf, dir: &Path) -> Result<PathBuf, String> {
     if std::env::var_os("NESTLET_FAULT_HOST_BIN").is_some() {
         return Ok(host);
     }
-    let copy = dir.join("nestlet-host-fault");
+    let copy = dir.join("nestletd-fault");
     std::fs::copy(&host, &copy).map_err(|e| format!("copying {}: {e}", host.display()))?;
     Ok(copy)
 }
@@ -100,10 +100,10 @@ pub fn check_default_refuses(host: &Path) -> Result<(), String> {
                 Ok(())
             }
             Some(status) => Err(format!(
-                "the default nestlet-host did not refuse a configuration with faults ({status}): {}",
+                "the default nestletd did not refuse a configuration with faults ({status}): {}",
                 text.trim()
             )),
-            None => Err("the default nestlet-host kept running with faults configured".into()),
+            None => Err("the default nestletd kept running with faults configured".into()),
         }
     })();
     let _ = std::fs::remove_dir_all(&dir);

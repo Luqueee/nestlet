@@ -43,10 +43,12 @@ async function goReport(): Promise<Report> {
   // it judges a copy of the module outside git (it reads the base from the module proxy).
   const copy = mkdtempSync(`${Bun.env.TMPDIR || '/tmp'}/sdk-api-go.`);
   cpSync('sdks/go', copy, { recursive: true });
-  const { stdout, stderr } = await exec(['gorelease', `-base=v${base}`, `-version=v${version}`], { cwd: copy, stdout: 'pipe', stderr: 'pipe' }).finally(() =>
+  // No -version: with it gorelease asks the proxy for the proposed version, which is not tagged yet, and
+  // the proxy then answers 404 for that version for about an hour after the tag exists.
+  const { stdout, stderr } = await exec(['gorelease', `-base=v${base}`], { cwd: copy, stdout: 'pipe', stderr: 'pipe' }).finally(() =>
     rmSync(copy, { recursive: true, force: true }),
   );
-  // gorelease exits 1 for a version it finds invalid, which this check judges itself; no summary means it did not run.
+  // gorelease exits 1 for a change it finds incompatible, which this check judges itself; no summary means it did not run.
   if (!`${stdout}${stderr}`.includes('# summary')) fail(`gorelease failed:\n${stdout}${stderr}`, 3);
   return parseGorelease(`${stdout}\n${stderr}`);
 }

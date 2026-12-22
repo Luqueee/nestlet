@@ -24,6 +24,64 @@ pub(crate) mod reason;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+#[cfg(target_os = "linux")]
+pub(crate) fn embedded_service(
+    storage: &Arc<crate::RuntimeStorage>,
+    engine: &crate::VerifiedEngine,
+    owner: &Arc<nestlet_vmm::ProcessOwner>,
+    max_machines: usize,
+    grace: Duration,
+) -> io::Result<(machines::Service, Arc<QemuBackend>)> {
+    let prefix = Path::new("/verified-engine");
+    engine.install_engine(owner, prefix)?;
+    let firmware = Firmware {
+        code: prefix.join("firmware/OVMF_CODE.fd"),
+        vars_template: prefix.join("firmware/OVMF_VARS.fd"),
+    };
+    let backend = Arc::new(
+        QemuBackend::new(
+            prefix.join("bin/qemu-system-x86_64"),
+            prefix.join("bin/qemu-img"),
+        )
+        .with_firmware(firmware)
+        .with_data_dir(prefix.join("share/qemu"))
+        .with_passt(prefix.join("bin/passt"))
+        .with_qmp_stream()
+        .with_passt_stream()
+        .with_process_owner(owner.clone()),
+    );
+    let host = Arc::new(Host::new_volatile(
+        storage,
+        engine,
+        backend.clone(),
+        prefix,
+    )?);
+    let store = SystemDiskStore::open_volatile(storage)?;
+    let runtime = machines::qemu::QemuRuntime::new(
+        backend.clone(),
+        store.root().to_owned(),
+        host,
+        prefix.join("bin/qemu-img"),
+    );
+    let volumes = crate::VolumeStore::open_volatile(storage)?;
+    let images = crate::ImageCatalog::open_volatile(storage, crate::ImageLimits::default())?;
+    let registries = crate::Registries::new(&[crate::RegistryPolicy::docker_hub()])?;
+    Ok((
+        machines::Service::new_volatile(
+            Box::new(runtime),
+            store,
+            volumes,
+            images,
+            max_machines,
+            grace,
+        )?
+        .with_registries(registries)
+        .with_networks(None, machines::addressing::Nat::Available, true)
+        .with_foreground_guest_statistics(true),
+        backend,
+    ))
+}
+
 /// The optional host configuration: every field has a default, a present file is strict.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -68,10 +126,8 @@ pub(crate) struct Config {
     passt: Option<PathBuf>,
     #[serde(default = "default_max_machines")]
     max_machines: usize,
-    /// Largest single volume in bytes; the default of `VolumeLimits` when absent.
-    max_volume_bytes: Option<u64>,
-    /// Sum of all volume sizes in bytes; the default of `VolumeLimits` when absent.
-    volume_quota_bytes: Option<u64>,
+    /// The most machines one user may hold at once; no limit besides `max_machines` when absent.
+    max_machines_per_user: Option<usize>,
     /// Largest image archive in bytes; the default of `ImageLimits` when absent.
     max_archive_bytes: Option<u64>,
     /// The registries a pull may contact; replaces the default (Docker Hub, anonymous). An empty
@@ -178,6 +234,23 @@ impl Backend {
     }
 }
 
+/// The configuration of a system host, when the file exists: a system host runs as root, so the
+/// file must be root's and out of reach of other users.
+fn trusted_system_config(path: &Path) -> io::Result<Option<PathBuf>> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err(invalid(format!(
+            "{} must be a regular file owned by root that no one else can write",
+            path.display()
+        )));
+    }
+    Ok(Some(path.to_owned()))
+}
+
 /// The `0700` directory a default path lives in; an existing directory is left as it is.
 fn create_private_dir(path: &Path) -> io::Result<()> {
     fs::DirBuilder::new()
@@ -190,6 +263,9 @@ impl Config {
     /// The configuration file to read: the argument, else `NESTLET_CONFIG`, else
     /// `$XDG_CONFIG_HOME/nestlet/host.json` when it exists. `None` means all defaults.
     fn locate(argument: Option<&Path>) -> io::Result<Option<PathBuf>> {
+        if install::is_system() {
+            return trusted_system_config(Path::new(install::SYSTEM_CONFIG));
+        }
         if let Some(path) = argument {
             return Ok(Some(path.to_owned()));
         }
@@ -240,7 +316,7 @@ impl Config {
         }
         if config.assets.is_some() {
             return Err(invalid(
-                "invalid host JSON configuration: removed field `assets`: guest assets are resolved from the install location (`nestlet setup`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field",
+                "invalid host JSON configuration: removed field `assets`: guest assets are resolved from the install location (`nestlet daemon install`, `$XDG_DATA_HOME/nestlet/guest/<version>/`); delete the field",
             ));
         }
         if config.system.is_some() {
@@ -308,6 +384,9 @@ impl Config {
         if !(1..=64).contains(&self.max_machines) {
             return Err(invalid("max_machines out of range"));
         }
+        if self.max_machines_per_user == Some(0) {
+            return Err(invalid("max_machines_per_user must be at least 1"));
+        }
         let mut seen = std::collections::HashSet::new();
         if !self
             .bridges
@@ -356,6 +435,7 @@ impl Config {
             return Ok(machines::Service::unconfigured());
         };
         let (qemu, qemu_img) = (qemu.clone(), qemu_img.clone());
+        let system = install::is_system();
         let store_dir = self.store_path()?;
         faults::install(self.faults);
         let (code, vars_template) = match self.firmware {
@@ -393,32 +473,28 @@ impl Config {
         };
         if let Some(passt) = passt {
             backend = backend.with_passt(passt);
+            if system {
+                backend = backend.with_passt_dir(install::private_passt_dir()?);
+            }
         }
         let nat = match (
             self.nat,
             nestlet_vmm::Backend::capabilities(&backend).user_network,
         ) {
-            (false, _) => machines::Nat::Forbidden,
-            (true, None) => machines::Nat::NoPasst,
-            (true, Some(_)) => machines::Nat::Available,
+            (false, _) => machines::addressing::Nat::Forbidden,
+            (true, None) => machines::addressing::Nat::NoPasst,
+            (true, Some(_)) => machines::addressing::Nat::Available,
         };
         let forwards = nestlet_vmm::Backend::capabilities(&backend)
             .user_network
             .is_some_and(|network| network.host_forwards);
-        let runtime = machines::QemuRuntime::new(
+        let runtime = machines::qemu::QemuRuntime::new(
             Arc::new(backend),
             store.root().to_owned(),
             host,
             tool("qemu-img", qemu_img.clone())?,
         );
-        let defaults = crate::VolumeLimits::default();
-        let volumes = crate::VolumeStore::open(
-            store.root(),
-            crate::VolumeLimits {
-                max_volume_bytes: self.max_volume_bytes.unwrap_or(defaults.max_volume_bytes),
-                total_bytes: self.volume_quota_bytes.unwrap_or(defaults.total_bytes),
-            },
-        )?;
+        let volumes = crate::VolumeStore::open_for_mode(store.root(), system)?;
         let image_defaults = crate::ImageLimits::default();
         let images = crate::ImageCatalog::open(
             store.root(),
@@ -464,6 +540,7 @@ impl Config {
                 })
             })
             .transpose()?;
+        let kept = crate::kept::MachineStore::open(store.root())?;
         machines::Service::new(
             Box::new(runtime),
             store,
@@ -474,15 +551,16 @@ impl Config {
             ttl,
         )
         .map(|service| {
-            let service = service.with_registries(registries).with_networks(
-                self.default_bridge,
-                nat,
-                forwards,
-            );
+            let service = service
+                .with_system(system)
+                .with_user_machine_limit(self.max_machines_per_user)
+                .with_registries(registries)
+                .with_networks(self.default_bridge, nat, forwards);
             match build {
                 Some(settings) => service.with_build(settings),
                 None => service,
             }
+            .with_kept(kept)
         })
     }
 }
@@ -550,18 +628,27 @@ fn invalid(message: impl Into<String>) -> io::Error {
 }
 
 fn bind(socket: &Path) -> io::Result<UnixListener> {
+    if install::is_system() {
+        return bind_with(socket, 0o755, 0o666);
+    }
+    bind_with(socket, 0o700, 0o600)
+}
+
+/// Bind `socket` in a directory that already has `dir_mode` and is the host's own, and give the
+/// socket `socket_mode`.
+fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixListener> {
     let dir = socket
         .parent()
         .filter(|_| socket.is_absolute() && socket.file_name().is_some())
         .ok_or_else(|| invalid("socket must have an absolute path"))?;
     let metadata = fs::symlink_metadata(dir)?;
     if !metadata.is_dir()
-        || metadata.mode() & 0o7777 != 0o700
+        || metadata.mode() & 0o7777 != dir_mode
         || metadata.uid() != rustix::process::geteuid().as_raw()
     {
-        return Err(invalid(
-            "socket directory must be owned by this user with mode 0700",
-        ));
+        return Err(invalid(format!(
+            "socket directory must be owned by this user with mode {dir_mode:04o}"
+        )));
     }
     let listener = UnixListener::bind(socket).map_err(|error| {
         if error.kind() != io::ErrorKind::AddrInUse {
@@ -571,12 +658,12 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
         io::Error::new(
             error.kind(),
             format!(
-                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestlet.socket nestlet.service` to run a foreground host), or a stale socket file is left (remove it)",
+                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)",
                 socket.display()
             ),
         )
     })?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(0o600))?;
+    fs::set_permissions(socket, fs::Permissions::from_mode(socket_mode))?;
     Ok(listener)
 }
 
@@ -622,7 +709,7 @@ fn adopt_listener(
         |value: &std::ffi::OsString| value.to_str().and_then(|text| text.parse::<u64>().ok());
     if parse(&listen_pid) != Some(pid.into()) {
         eprintln!(
-            "nestlet-host: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
+            "nestletd: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
         );
         return Ok(None);
     }
@@ -675,27 +762,50 @@ fn inherited_listener() -> io::Result<Option<UnixListener>> {
         .transpose()
 }
 
-/// Whether a peer may use the socket: only the user the host runs as. A peer whose credentials
-/// cannot be read (`None`) is refused, and root is not special.
-fn peer_allowed(peer_uid: Option<u32>, host_uid: u32) -> bool {
-    peer_uid == Some(host_uid)
+/// Who may use the socket: a user host serves only its own user, a system host every user whose
+/// credentials it can read (the caller of each request is that user).
+#[derive(Clone, Copy)]
+enum Admission {
+    User(u32),
+    Anyone,
 }
 
-/// Keeps the connections of `host_uid` and closes every other one before a request is read: the
-/// check behind the directory and socket modes, for a mode relaxed after start or a descriptor
-/// handed to another user's process. Processes of the same user are not told apart.
-fn only_host_user(
+impl Admission {
+    fn of_this_host() -> Self {
+        if install::is_system() {
+            Self::Anyone
+        } else {
+            Self::User(rustix::process::geteuid().as_raw())
+        }
+    }
+}
+
+/// Whether a peer may use the socket. A peer whose credentials cannot be read (`None`) is
+/// refused, and in a user host root is not special.
+fn peer_allowed(peer_uid: Option<u32>, admission: Admission) -> bool {
+    match (peer_uid, admission) {
+        (None, _) => false,
+        (Some(uid), Admission::User(host)) => uid == host,
+        (Some(_), Admission::Anyone) => true,
+    }
+}
+
+/// Keeps the connections `admission` allows and closes every other one before a request is read:
+/// the check behind the directory and socket modes, for a mode relaxed after start or a
+/// descriptor handed to another user's process. In a user host, processes of its user are not
+/// told apart.
+fn admit(
     incoming: impl Stream<Item = io::Result<UnixStream>>,
-    host_uid: u32,
+    admission: Admission,
 ) -> impl Stream<Item = io::Result<UnixStream>> {
     incoming.filter(move |accepted| {
         let Ok(stream) = accepted else { return true };
         let uid = stream.peer_cred().ok().map(|credentials| credentials.uid());
-        let allowed = peer_allowed(uid, host_uid);
+        let allowed = peer_allowed(uid, admission);
         if !allowed {
             match uid {
-                Some(uid) => eprintln!("nestlet-host: refused a connection from uid {uid}"),
-                None => eprintln!("nestlet-host: refused a connection with unreadable credentials"),
+                Some(uid) => eprintln!("nestletd: refused a connection from uid {uid}"),
+                None => eprintln!("nestletd: refused a connection with unreadable credentials"),
             }
         }
         allowed
@@ -703,8 +813,8 @@ fn only_host_user(
 }
 
 /// The most a shutdown takes to destroy the machines: the time a machine's own teardown may take
-/// (`machines::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
-/// `nestlet setup` gives the service a stop timeout above this.
+/// (`machines::qemu::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
+/// `nestlet daemon install` gives the service a stop timeout above this.
 pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
 
 /// What a killed shutdown waits for the processes it killed to be reaped.
@@ -756,7 +866,7 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         && let Err(write) = install::write_start_error(path, &error.to_string())
     {
         eprintln!(
-            "nestlet-host: cannot record the error in {}: {write}",
+            "nestletd: cannot record the error in {}: {write}",
             path.display()
         );
     }
@@ -769,6 +879,7 @@ async fn serve(
     config_file: Option<&Path>,
     record: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    install::check_engine()?;
     let config = Config::open(config_file)?;
     config.validate_host()?;
     // Under socket activation systemd owns the socket and its modes; `socket` is ignored.
@@ -777,7 +888,16 @@ async fn serve(
         None => {
             let socket = config.socket()?;
             if config.socket.is_none() {
-                create_private_dir(socket.parent().expect("a default socket has a directory"))?;
+                let dir = socket.parent().expect("a default socket has a directory");
+                if install::is_system() {
+                    // Clients check that root owns it; everyone must be able to reach the socket.
+                    fs::DirBuilder::new()
+                        .recursive(true)
+                        .mode(0o755)
+                        .create(dir)?;
+                } else {
+                    create_private_dir(dir)?;
+                }
             }
             Some(socket)
         }
@@ -799,7 +919,7 @@ async fn serve(
         && let Err(error) = fs::remove_file(path)
         && error.kind() != io::ErrorKind::NotFound
     {
-        eprintln!("nestlet-host: cannot remove {}: {error}", path.display());
+        eprintln!("nestletd: cannot remove {}: {error}", path.display());
     }
     // A connection that goes silent is dropped, which ends its owner streams.
     let (closing, closed) = tokio::sync::watch::channel(false);
@@ -812,10 +932,7 @@ async fn serve(
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
         .serve_with_incoming_shutdown(
-            only_host_user(
-                UnixListenerStream::new(listener),
-                rustix::process::geteuid().as_raw(),
-            ),
+            admit(UnixListenerStream::new(listener), Admission::of_this_host()),
             async move {
                 let _ = closed.clone().wait_for(|closing| *closing).await;
             },
@@ -837,7 +954,7 @@ async fn serve(
             }
         }
     };
-    eprintln!("nestlet-host: {signal}: refusing new work and destroying the machines");
+    eprintln!("nestletd: {signal}: refusing new work and ending the machines");
     // Stops accepting connections; the server keeps answering the ones it has until we leave,
     // so owners see their machines end.
     closing.send_replace(true);
@@ -856,7 +973,7 @@ async fn serve(
             _ = &mut server, if !served => served = true,
             signal = signals.next(), if forced.is_none() => {
                 forced = Some(format!("{signal} received again"));
-                eprintln!("nestlet-host: {signal} again: killing what is left");
+                eprintln!("nestletd: {signal} again: killing what is left");
                 abort.store(true, std::sync::atomic::Ordering::SeqCst);
                 deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
             }
@@ -865,7 +982,7 @@ async fn serve(
                     break Err("killed processes were not confirmed gone".into());
                 }
                 forced = Some(format!("shutdown took more than {}s", SHUTDOWN_BOUND.as_secs()));
-                eprintln!("nestlet-host: {}: killing what is left", forced.as_ref().unwrap());
+                eprintln!("nestletd: {}: killing what is left", forced.as_ref().unwrap());
                 abort.store(true, std::sync::atomic::Ordering::SeqCst);
                 deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
             }
@@ -875,12 +992,12 @@ async fn serve(
     drop(machines);
     match (outcome, forced) {
         (Ok(()), None) => {
-            eprintln!("nestlet-host: every machine is destroyed");
+            eprintln!("nestletd: every machine is destroyed or kept");
             Ok(())
         }
         (outcome, forced) => {
             let why = forced.or(outcome.err()).unwrap_or_default();
-            eprintln!("nestlet-host: shutdown incomplete: {why}");
+            eprintln!("nestletd: shutdown incomplete: {why}");
             Err(format!("shutdown incomplete: {why}").into())
         }
     }

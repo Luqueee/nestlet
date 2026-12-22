@@ -63,6 +63,13 @@ impl Control for TestControl {
         Err(Status::unimplemented("files"))
     }
 
+    async fn mount_filesystem(
+        &self,
+        _: Request<v3::MountFilesystemRequest>,
+    ) -> Result<Response<v3::MountFilesystemResponse>, Status> {
+        Err(Status::unimplemented("mounts"))
+    }
+
     async fn run(
         &self,
         _: Request<tonic::Streaming<v3::RunInput>>,

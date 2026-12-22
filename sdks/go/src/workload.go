@@ -8,7 +8,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// CreateMachine starts a machine from a generated request. Lease-owned machines do not open an owner stream.
+// CreateMachine starts a machine from a generated request. Lease-owned and detached machines open no owner stream.
+// A detached machine (OWNERSHIP_MODE_DETACHED) outlives the client: Close does not delete it, only DeleteMachine
+// or the host stopping does. It does not survive a host restart.
 func (c *Client) CreateMachine(ctx context.Context, options *wire.CreateMachineRequest) (*Machine, error) {
 	if options == nil {
 		return nil, &ConfigError{Field: "machine", Problem: "request is required"}
@@ -30,7 +32,7 @@ func (c *Client) CreateMachine(ctx context.Context, options *wire.CreateMachineR
 	if err != nil {
 		return nil, err
 	}
-	return c.adoptMode(state, nil, req.OwnershipMode == wire.OwnershipMode_OWNERSHIP_MODE_LEASE), nil
+	return c.adoptMode(state, nil, req.OwnershipMode), nil
 }
 
 // StartWorkload starts the primary workload. The request ID is reused if the call is retried.

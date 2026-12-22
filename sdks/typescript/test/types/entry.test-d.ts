@@ -36,6 +36,8 @@ export async function accepted(): Promise<void> {
   const digest: string | undefined = machine.imageDigest;
   [imageMachine, digest].length.toFixed();
   await Machine.fork(machine);
+  await Machine.fork(machine, { volumeMode: 'copy' });
+  await machine.snapshot('s', { volumeMode: 'shared' });
   await Machine.fork('m-1', { memory: '1GiB', cpus: 1 });
   await Machine.restore(snapshot);
   await Machine.restore('s', { name: 'copy' });
@@ -50,15 +52,14 @@ export async function accepted(): Promise<void> {
   await Snapshot.remove('s');
   await Volume.remove(volume);
   await Volume.remove('v');
-  await Volume.create('v', 1);
-  await Volume.create('v', 1n);
-  await Volume.create('v', '64MiB');
+  await Volume.create('v');
+  await Volume.create('v', { path: '/srv/v' });
   await Machine.start('base', {
     memory: 512,
     network: Network.bridge('br0').dhcp(),
     mounts: [
       { volume, path: '/a' },
-      { volume: 'v', path: '/b' },
+      { volume: 'v', path: '/b', readOnly: true, guestUid: 1000, guestGid: 1000 },
     ],
   });
   const builder: MachineBuilder = Machine.builder('x');
@@ -159,8 +160,10 @@ export async function rejected(): Promise<void> {
   await Machine.start('base', { memory: {} });
   // @ts-expect-error a mount takes a Volume or its name
   await Machine.start('base', { mounts: [{ volume: disk, path: '/a' }] });
-  // @ts-expect-error a size is a number, bigint or string
-  await Volume.create('v', true);
+  // @ts-expect-error a volume mode is shared or copy
+  await Machine.fork(machine, { volumeMode: 'both' });
+  // @ts-expect-error volume options are an object, not a size
+  await Volume.create('v', 64);
   // @ts-expect-error a SystemDisk is not an Image
   await Image.inspect(disk);
   // @ts-expect-error a Snapshot is not an Image

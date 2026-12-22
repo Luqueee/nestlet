@@ -2,12 +2,17 @@
 //   bun run release:prepare host <version>   every crate in crates/ and their `=` pins, Cargo.lock,
 //                                            guest-assets.json, then guest:build, guest:pin, guest:check
 //                                            (needs Docker; after the merge, tag v<version>)
-//   bun run release:prepare sdk <version>    sdks/typescript/package.json and its lock (after the merge,
-//                                            run the sdk-release workflow, which also tags the Go module)
+//   bun run release:prepare sdk <version>    sdks/typescript/package.json and its lock, and the engine pins
+//                                            (the published engine of the host version in the tree; after the
+//                                            merge, run the sdk-release workflow, which also tags the Go module)
+import { lstat, mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
 import { Steps, exec } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
-import { bumpCargoToml, bumpManifest, checkNewer, parseVersion } from './version';
+import { bumpCargoToml, bumpManifest, checkNewer, engineDigest, parseVersion, pinNpmEngine } from './version';
 
 const usage = 'Usage: bun run release:prepare host|sdk <version>';
 const [kind, version, ...rest] = Bun.argv.slice(2);
@@ -28,13 +33,73 @@ const check = (current: string) => {
 };
 
 if (kind === 'sdk') {
-  requireTools(['npm']);
+  requireTools(['npm', 'tar', 'gh']);
   const pkg = JSON.parse(await Bun.file('sdks/typescript/package.json').text()) as { version: string };
   check(pkg.version);
   // The API changes since the last release must justify the bump; nothing is written otherwise.
   if ((await exec(['bun', 'release/sdk-api.ts', version], { cwd: 'scripts', stdout: 'inherit', stderr: 'inherit' })).status)
     fail(`release:prepare sdk ${version}: refused by release:check-sdk`, 2);
+  // An SDK release needs the engine of the host version it is compatible with, published already.
+  const runtime = await Bun.file('crates/nestlet-runtime/Cargo.toml').text();
+  const host = /^version = "([^"]+)"/m.exec(runtime)?.[1] ?? fail('nestlet-runtime has no version');
+  const engine = `nestlet-engine-${host}-x86_64-linux.tar.gz`;
+  const response = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${engine}.sha256`);
+  if (!response.ok) fail(`the engine of host ${host} is not published (${response.status}): release the host first`, 2);
+  const digest = engineDigest(await response.text(), engine);
+  const temp = await mkdtemp(join(tmpdir(), 'nestlet-release-'));
+  let manifestSha256: string;
+  let addonSha256: string;
+  try {
+    const asset = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${engine}`);
+    if (!asset.ok) fail(`cannot download ${engine} (${asset.status})`, 2);
+    const archive = join(temp, engine);
+    await Bun.write(archive, asset);
+    if (await sha256File(archive) !== digest) fail(`${engine} does not match the release checksum`, 2);
+    await steps.run('verify engine provenance', [
+      'gh', 'attestation', 'verify', archive, '--repo', 'Luqueee/nestlet',
+      '--signer-workflow', 'Luqueee/nestlet/.github/workflows/guest-assets.yml',
+      '--source-ref', `refs/tags/v${host}`,
+    ]);
+    const release = join(temp, 'release');
+    const npm = join(temp, 'npm');
+    await mkdir(release);
+    await mkdir(npm);
+    await steps.run('extract pinned engine assets', ['tar', '-xzf', archive, '-C', release, 'MANIFEST.json', 'lib/nestlet.node']);
+    const packed = await exec([
+      'npm', 'pack', `@nestlet/engine-linux-x64@${host}`, '--ignore-scripts',
+      '--pack-destination', temp, '--registry=https://registry.npmjs.org', '--json',
+    ], { stdout: 'pipe', stderr: 'pipe' });
+    if (packed.status) fail(`cannot fetch the published engine package: ${packed.stderr}`, 2);
+    const entries = JSON.parse(packed.stdout) as { filename: string }[];
+    if (entries.length !== 1 || !entries[0].filename || entries[0].filename.includes('/'))
+      fail('npm pack returned an invalid engine archive name', 2);
+    await steps.run('extract npm engine assets', [
+      'tar', '-xzf', join(temp, entries[0].filename), '-C', npm,
+      'package/MANIFEST.json', 'package/lib/nestlet.node', 'package/package.json',
+    ]);
+    for (const file of ['MANIFEST.json', 'lib/nestlet.node']) {
+      const expected = join(release, file);
+      const published = join(npm, 'package', file);
+      if (!(await lstat(expected)).isFile() || !(await lstat(published)).isFile())
+        fail(`engine asset ${file} is not a regular file`, 2);
+      if (await sha256File(expected) !== await sha256File(published))
+        fail(`published npm engine ${file} differs from the attested release`, 2);
+    }
+    const manifest = JSON.parse(await Bun.file(join(release, 'MANIFEST.json')).text()) as { version: string; platform: string };
+    const published = JSON.parse(await Bun.file(join(npm, 'package/package.json')).text()) as { version: string; name: string };
+    if (manifest.version !== host || manifest.platform !== 'linux-x86_64' ||
+      published.version !== host || published.name !== '@nestlet/engine-linux-x64')
+      fail('engine manifest or npm package identity differs from the release', 2);
+    manifestSha256 = await sha256File(join(release, 'MANIFEST.json'));
+    addonSha256 = await sha256File(join(release, 'lib/nestlet.node'));
+    await steps.run('materialize Go embedded runtime', ['bun', 'scripts/engine/embed-go.ts', host, archive]);
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
   await steps.run('npm version', ['npm', 'version', version, '--no-git-tag-version'], { cwd: 'sdks/typescript' });
+  const pin = 'sdks/typescript/package.json';
+  await Bun.write(pin, pinNpmEngine(await Bun.file(pin).text(), host, manifestSha256, addonSha256));
+  await steps.run('package-lock.json', ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: 'sdks/typescript' });
   console.log(`nestlet ${pkg.version} -> ${version}: commit, merge, then run the sdk-release workflow`);
 } else {
   requireTools(['cargo', 'docker']);

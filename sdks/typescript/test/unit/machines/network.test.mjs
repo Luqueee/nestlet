@@ -14,7 +14,6 @@ const negotiate = (/** @type {object} */ caps) => () => ({
   liveDiskCapture: true,
   memoryCheckpoint: true,
   volumes: true,
-  maxVolumeBytes: 1n << 30n,
   images: false,
   hostId: '',
   maxArchiveBytes: 0n,

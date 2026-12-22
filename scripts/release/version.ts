@@ -31,3 +31,24 @@ export function bumpManifest(text: string, from: string, to: string): string {
   if (!text.includes(field)) throw new Error(`guest-assets.json is not at ${from}`);
   return text.replace(field, `"version": "${to}"`);
 }
+
+/** The package.json text of the TypeScript SDK with its engine package pinned to `version`, exactly. */
+export function pinNpmEngine(text: string, version: string, manifestSha256: string, addonSha256: string): string {
+  parseVersion(version);
+  for (const digest of [manifestSha256, addonSha256])
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('engine pins must be SHA-256 digests');
+  const pkg = JSON.parse(text) as {
+    optionalDependencies?: Record<string, string>;
+    nestletEmbedded?: { version: string; manifestSha256: string; addonSha256: string };
+  };
+  pkg.optionalDependencies = { ...pkg.optionalDependencies, '@nestlet/engine-linux-x64': version };
+  pkg.nestletEmbedded = { version, manifestSha256, addonSha256 };
+  return `${JSON.stringify(pkg, null, 2)}\n`;
+}
+
+/** The digest in a `.sha256` file of the engine release (`<hex>  <file name>`). */
+export function engineDigest(text: string, file: string): string {
+  const m = /^([0-9a-f]{64})  (\S+)\s*$/.exec(text);
+  if (!m || m[2] !== file) throw new Error(`${file}.sha256 does not name ${file}`);
+  return m[1];
+}
