@@ -22,8 +22,8 @@ export default function HowItWorks() {
         aside={
           <>
             <Note title="Without --rm">
-              A plain <code>nestlet run</code> keeps the machine and its files when the command
-              ends. <code>nestlet ps</code> lists it and <code>nestlet rm</code> deletes it. In the
+              A plain <code>nestlet run</code> leaves the machine running when the command ends.{" "}
+              <code>nestlet ps</code> lists it and <code>nestlet rm -f</code> deletes it. In the
               SDK, <code>stop()</code> powers a machine off and keeps its disk;{" "}
               <code>destroy()</code>, or the end of an <code>await using</code> block, deletes it.
             </Note>
