@@ -38,16 +38,6 @@ impl Client {
             .map_err(Into::into)
     }
 
-    pub(super) async fn negotiate(
-        &mut self,
-    ) -> Result<wire::NegotiateCapabilitiesResponse, Box<Status>> {
-        self.unary(
-            "/nestlet.machines.v1.MachinesService/NegotiateCapabilities",
-            wire::NegotiateCapabilitiesRequest {},
-        )
-        .await
-    }
-
     pub(super) async fn list(&mut self) -> Result<wire::ListMachinesResponse, Box<Status>> {
         let mut all = wire::ListMachinesResponse::default();
         let mut seen = std::collections::HashSet::new();
