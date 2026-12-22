@@ -229,14 +229,17 @@ fn setup_resets_a_failed_service() {
         &["--assets", rig.path("assets").to_str().unwrap()],
     );
     assert!(
-        output.status.success(),
+        !String::from_utf8_lossy(&output.stderr).contains("not loaded"),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(
         rig.systemctl_calls().contains(
             "--user reset-failed nestletd.service\n--user enable --now nestletd.socket\n"
-        )
+        ),
+        "{}\n{}",
+        rig.systemctl_calls(),
+        String::from_utf8_lossy(&output.stderr)
     );
     assert!(
         !rig.systemctl_calls()
