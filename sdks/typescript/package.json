@@ -67,7 +67,7 @@
     "typescript": "6.0.3"
   },
   "optionalDependencies": {
-    "@nestlet/engine-linux-x64": "0.6.2"
+    "@nestlet/engine-linux-x64": "0.6.3"
   },
   "overrides": {
     "tinfra": {
@@ -79,8 +79,8 @@
     }
   },
   "nestletEmbedded": {
-    "version": "0.6.2",
-    "manifestSha256": "ee8fd929c65b7ef465652a9c1f62e80462be03540287b15b59603902ab3ba5ae",
-    "addonSha256": "d767190806d9e271a7561fe4a6ead10734885fa353389ec4be80f00806c1d488"
+    "version": "0.6.3",
+    "manifestSha256": "4446027405d92dd143d7ebaf8e87fbf145379398bc2649f51b8dbc7c211fdb3b",
+    "addonSha256": "4491eddb3d8642e5e42d5a869aff04de11870ebb3f4a851aecc50032dbb53ecd"
   }
 }
