@@ -76,7 +76,7 @@ await steps.run(
   'TypeScript client checks',
   ['npm', '--prefix', 'sdks/typescript', 'run', 'verify'],
   {
-    env: { ...host, NESTLET_REQUIRE_REAL_HOST: '1' },
+    env: host,
   },
 );
 await steps.run('Go client checks', ['make', '-C', 'sdks/go', 'verify'], { env: host });

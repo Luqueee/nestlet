@@ -302,6 +302,10 @@ impl Drop for FakeInstance {
 }
 
 impl Runtime for FakeRuntime {
+    fn kill_processes(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn use_scratch(&mut self, dir: &Path) {
         self.1 = dir.to_owned();
     }
@@ -4525,6 +4529,27 @@ async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
     let refused = f.start("s3", "three").await.unwrap_err();
     assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ending_embedded_machines_leaves_the_applications_children_alone() {
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let owner = storage.process_owner().unwrap();
+    let backend =
+        crate::QemuBackend::new("unused".into(), "unused".into()).with_process_owner(owner.clone());
+    let mut application = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let ended = kill_processes(&backend);
+    std::thread::sleep(Duration::from_millis(50));
+    let alive = application.try_wait().unwrap().is_none();
+    let _ = application.kill();
+    let _ = application.wait();
+    ended.unwrap();
+    assert!(owner.is_closing());
+    assert!(alive, "closing the runtime killed the application's child");
 }
 
 #[tokio::test]

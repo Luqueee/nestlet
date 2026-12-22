@@ -122,13 +122,57 @@ jobs:
   # The engine: the static host, QEMU, passt, e2fsprogs, OVMF and the guest assets in one archive, so an
   # SDK can start a host on a machine with nothing installed (openspec/specs/sdk-bundled-engine). The
   # third-party programs are built in a pinned Alpine image from SHA-256 pinned sources.
-  # About 25 minutes of QEMU compilation, so it runs for a tag and by hand, not on every pull request:
+  # The engine compiles QEMU, so it runs for a tag and by hand, not on every pull request:
   # `gh workflow run guest-assets.yml --ref <branch>` rehearses it.
+  # The addon and the third-party programs need nothing from the other jobs, so they build beside them.
+  addon:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - name: Install native build tools
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          cd scripts && bun run setup:ci protoc zig zigbuild
+      - name: Build the in-process Node addon for glibc 2.28
+        run: rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-addon
+          path: target/x86_64-unknown-linux-gnu/release/libnestlet_node.so
+          if-no-files-found: error
+
+  third-party:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: bun scripts/engine/build.ts dist/engine/third-party dist/engine/sources
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine-third-party
+          path: |
+            dist/engine/third-party
+            dist/engine/sources
+          if-no-files-found: error
+
   engine:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
-    needs: [build, binaries]
+    needs: [build, binaries, addon, third-party]
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -150,13 +194,14 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - name: Install native build tools
-        run: |
-          rustup toolchain install 1.99.1 --profile minimal
-          cd scripts && bun run setup:ci protoc zig zigbuild
-      - name: Build the in-process Node addon for glibc 2.28
-        run: rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
-      - run: bun scripts/engine/build.ts dist/engine/third-party dist/engine/sources
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: engine-addon
+          path: target/x86_64-unknown-linux-gnu/release
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: engine-third-party
+          path: dist/engine
       - run: cd scripts && bun run engine:pack --third-party dist/engine/third-party --sources dist/engine/sources
       - name: The engine is complete, its programs are static and its host starts
         working-directory: dist/engine/${{ steps.version.outputs.version }}
