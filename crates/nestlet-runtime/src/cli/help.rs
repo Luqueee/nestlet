@@ -66,7 +66,7 @@ pub(super) fn main() {
         "  daemon      Install and manage the local host\n  completion  Generate shell completion\n  help        Show this help",
     );
     emit(
-        "\nUse `nestlet <command> --help` for details.\nGlobal option before the command: --host SOCKET\n\nExamples:\n  nestlet daemon install --user\n  nestlet run alpine\n  nestlet daemon status",
+        "\nUse `nestlet <command> --help` for details.\nGlobal options: --host SOCKET (before the command), --version\n\nExamples:\n  nestlet daemon install --user\n  nestlet run alpine\n  nestlet daemon status",
     );
 }
 

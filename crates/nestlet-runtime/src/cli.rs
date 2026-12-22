@@ -393,6 +393,10 @@ fn safe(value: &str) -> String {
 pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u8, Box<dyn Error>> {
     let args::Invocation { host, command } = args::parse(args)?;
     let socket = match command {
+        args::Command::Version => {
+            println!("nestlet {}", install::VERSION);
+            return Ok(0);
+        }
         args::Command::Help => {
             help::main();
             return Ok(0);
@@ -427,7 +431,8 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
 
 async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Error>> {
     match command {
-        args::Command::Help
+        args::Command::Version
+        | args::Command::Help
         | args::Command::HelpFor(_)
         | args::Command::Completion(_)
         | args::Command::Daemon { .. }

@@ -119,6 +119,43 @@ fn help_keeps_all_words_at_normal_and_narrow_widths_without_color() {
     }
 }
 
+#[test]
+fn version_and_invalid_arguments_do_not_need_a_host() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_nestlet"))
+            .args(args)
+            .env_clear()
+            .env("NESTLET_HOST", "/nonexistent/nestlet.sock")
+            .output()
+            .unwrap()
+    };
+
+    for args in [
+        &["--version"][..],
+        &["--host", "/nonexistent/nestlet.sock", "--version"][..],
+    ] {
+        let output = run(args);
+        assert!(output.status.success());
+        assert_eq!(
+            text(&output.stdout),
+            format!("nestlet {}\n", env!("CARGO_PKG_VERSION"))
+        );
+        assert!(output.stderr.is_empty());
+    }
+    for args in [&["--version", "extra"][..], &["unknown-command"][..]] {
+        let output = run(args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(text(&output.stderr).contains("nestlet --help"));
+        assert!(!text(&output.stderr).contains("setup"));
+    }
+    for args in [&["--help"][..], &["completion", "bash"][..]] {
+        let output = run(args);
+        assert!(output.status.success());
+        assert!(text(&output.stdout).contains("--version"));
+    }
+}
+
 fn success(output: &Output) {
     assert!(
         output.status.success(),
