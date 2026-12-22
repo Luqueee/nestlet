@@ -17,7 +17,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 # target/release/nestletd (the host), target/release/nestlet (the CLI)
 ```
 
-`nestletd [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet daemon install --user` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
+`nestletd [CONFIG.json]` takes at most one argument and needs no configuration: it serves `MachinesService` on one Unix socket (by default `$XDG_RUNTIME_DIR/nestlet/host.sock`), always with machines. This page describes that user host; a [system host](../runtime/README.md#system-host) (`nestletd --system`) runs as root for every local user, reads only `/etc/nestlet/host.json`, keeps its state in `/var/lib/nestlet/` and listens on `/run/nestlet/host.sock`. Without an argument it reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json`, else runs on the defaults below. Normally systemd starts it: `nestlet daemon install --user` installs a user socket unit on that path and the host adopts the socket on the first connection ([socket activation](../runtime/README.md#host-grpc-wire-contract)); the CLI never starts a host.
 
 ### Host prerequisites
 
@@ -107,9 +107,9 @@ npm ci --ignore-scripts && npm run verify && npm pack   # needs protoc 36.2 and 
 npm install /path/to/nestlet-*.tgz               # in the consumer
 ```
 
-### Connect to a host, or let the SDK start one
+### Connect to a host, or use the embedded runtime
 
-An existing host (the usual case for an operator-run host):
+An operator-run host is used only when you name its socket (`/run/nestlet/host.sock` for a system host):
 
 ```go
 client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
@@ -119,17 +119,17 @@ client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
 const client = createNestletClient({ socketPath: '/run/user/1000/nestlet/host.sock' });
 ```
 
-With nothing configured, the SDK uses the standard socket `$XDG_RUNTIME_DIR/nestlet/host.sock` when something accepts connections there, else starts a private `nestletd --managed` from `PATH` in a fresh temporary directory (`Close` stops it):
+With nothing configured, the client runs its own runtime inside your process, with the engine that comes with the SDK. It does not look for a host or for `nestletd`:
 
 ```go
-client, err := nestlet.Connect(ctx)   // *nestlet.SetupError when no host can run
+client, err := nestlet.Connect(ctx)
 ```
 
 ```ts
-const client = createNestletClient(); // HostSetupError when no host can run
+const client = createNestletClient();
 ```
 
-The private host reads the same optional `host.json` and installed guest assets as any host; the SDKs pass no assets, backend, store or limits, and a TypeScript caller that still passes `host` gets a `TypeError`. A missing `nestletd`, missing guest assets or an unusable `/dev/kvm` reported by the host is a typed error that names `nestlet daemon install`; nothing is downloaded. Keep `TMPDIR` short (Unix socket paths are limited to about 100 bytes).
+The runtime starts on the first operation and reads no `host.json`. Its images, imported disks, snapshots and scratch files last until the client closes, and nothing is downloaded except the images you ask for. A missing engine artifact or an unusable `/dev/kvm` fails that first operation with an error that names it, never by falling back to a host. The [TypeScript](../../sdks/typescript/README.md) and [Go](../../sdks/go/README.md) READMEs list the requirements.
 
 ## Ownership
 
@@ -155,7 +155,7 @@ A machine created with ownership mode `DETACHED` (TypeScript `detached: true`; G
 
 - `client.machines.open(id)` / `client.OpenMachine(ctx, id)` is a **read-only observer** (`GetMachine`): `id`, `name`, `state`, `mounts`, `ip`, `network`, `imageDigest`, `refresh()`, `workload()` and `spawn()` (a process in the machine), no `exec`, `stop`, `destroy`, `fork` or `seal`. It opens no owner stream, so dropping it or closing the client never changes the machine. An unknown or reclaimed id is `not-found`.
 - `machine.abandon()` / `Machine.Abandon()` cancels the owner stream and removes the machine from what `Close` destroys. The host reclaims it within `machineLeaseMs`; it is not a hand-over. The SDKs offer no call to adopt an existing machine by id (none found in `sdks/*/src`); only the wire allows a second `OwnMachine`.
-- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). A private host is stopped after that; a borrowed host is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestletd.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
+- **Closing the client** destroys every machine it still holds (Go waits up to 30 s for them). An embedded runtime is shut down after that; a host you connected to is never stopped. If release is unconfirmed, the error carries what you need to investigate; do not assume cleanup. A crash or `SIGKILL` of your process is covered by the host's reclaim above; a crash or forced stop of the **host** is not: `TO CONFIRM` what remains. `host_grpc.rs`, `bin/nestletd.rs` and `lifecycle.rs` have no signal handler or parent-death hook, so QEMU processes, TAPs and files under `<store>/run` may outlive a killed host (TAPs are not persistent and disappear with their descriptor; `tap.rs`).
 
 ### What is and is not enforced
 
@@ -186,7 +186,7 @@ A machine has **no network** unless its plan says so, and nothing a machine list
 
 ## Sensitive artifacts
 
-Treat everything under the store, the control socket and the host configuration as secret-bearing. Paths are relative to the store (`store`, default `$XDG_STATE_HOME/nestlet/store`). "Mode" is what the code sets when it creates the file.
+Treat everything under the store, the control socket and the host configuration as secret-bearing. Paths are relative to the store (`store`, default `$XDG_STATE_HOME/nestlet/store`; `/var/lib/nestlet/store` on a system host, where it holds the data of every user). "Mode" is what the code sets when it creates the file.
 
 | Artifact | Where | Mode set by code | What it can hold | Remove with |
 | --- | --- | --- | --- | --- |

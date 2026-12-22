@@ -31,9 +31,9 @@ const valid = {
   id: 'volumes.sample',
   title: 'sample',
   verifies: {
-    capability: 'machine-volumes',
-    requirement: 'Volume creation',
-    scenario: 'Create a volume',
+    capability: 'shared-directory-volumes',
+    requirement: 'Register a host directory',
+    scenario: 'Register a directory',
   },
   requires: ['volumes'],
   host: ['fake'],

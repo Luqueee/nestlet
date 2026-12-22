@@ -18,10 +18,10 @@
 
 - [x] 3.1 Unit tests: ownership resolution, schema 3 migration, tag rules, limits
 - [x] 3.2 Real QEMU tests of the user host unchanged (20/20); the system host cannot run in a test as a non-root user, so it was exercised on the VM with two users
-- [ ] 3.3 Conformance scenario with two callers: not done, the runners have one caller and the fake host no uids
+- [x] 3.3 Two callers: decided against a conformance scenario, because the runners have one caller and the fake host no uids. Unit tests with two uids and two real users on a VM cover it
 - [x] 3.4 Clean VM: `sudo nestlet setup`, two users, isolation, restart of the unit (`nestlet setup --user` after it not re-checked)
-- [ ] 3.5 Rig on both nodes; musl build; `scripts` checks; `openspec validate --all --strict`
+- [x] 3.5 Rig on both nodes; musl build; `scripts` checks; `openspec validate --all --strict`
 
 ## 4. Docs
 
-- [ ] 4.1 `docs/runtime/README.md` system section (model, limits, narrowing the socket), `docs/machines/README.md` sensitive artifacts, CLI and SDK READMEs (`setup`, discovery)
+- [x] 4.1 `docs/runtime/README.md` system section (model, limits, narrowing the socket), `docs/machines/README.md` sensitive artifacts, CLI and SDK READMEs (`setup`, discovery)

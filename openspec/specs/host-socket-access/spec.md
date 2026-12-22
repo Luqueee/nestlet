@@ -7,7 +7,9 @@ Restrict the host's gRPC socket to the user the host runs as, and document that 
 ## Requirements
 
 ### Requirement: Only the host's user connects
-The host SHALL serve gRPC only on its Unix socket and SHALL close any connection whose peer user is not the user the host runs as, before reading a request from it. A peer whose credentials cannot be read SHALL be refused.
+A user host SHALL serve gRPC only on its Unix socket and SHALL close any connection whose peer user is not the user the host runs as, before reading a request from it. A peer whose credentials cannot be read SHALL be refused.
+
+The access of a system host is defined by `system-host`.
 
 #### Scenario: Same user connects
 - **WHEN** a process of the host's user connects to the socket

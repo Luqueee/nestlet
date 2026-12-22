@@ -159,7 +159,7 @@ The SDK SHALL offer a direct machine-oriented local entry point without requirin
 #### Scenario: Local runtime is unavailable
 
 - **WHEN** the local runtime, installed assets or `/dev/kvm` are unavailable
-- **THEN** the SDK reports an actionable failure naming `nestlet setup` and does not download artifacts, report a machine as started or connect to a host other than the standard socket or an explicit one
+- **THEN** the SDK reports an actionable failure naming `nestlet daemon install` and does not download artifacts, report a machine as started or connect to a host other than the standard socket or an explicit one
 
 #### Scenario: Managed host ownership
 

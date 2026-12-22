@@ -2,6 +2,32 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Foreground host remains
+The foreground `nestletd` SHALL remain available for debugging and systems without systemd. It SHALL bind the standard or configured socket with the existing directory and socket modes and SHALL refuse to bind over a socket that systemd holds.
+
+#### Scenario: Foreground host
+- **WHEN** a user runs `nestletd` in a terminal without systemd
+- **THEN** it binds the standard socket (or the configured one) with the existing directory and socket modes and serves until stopped
+
+#### Scenario: Socket held by systemd
+- **WHEN** the socket unit is active and a user runs a foreground host on the same path
+- **THEN** the foreground host refuses to bind and says systemd holds the socket
+
+### Requirement: Binaries are published with each release
+Each release `v<version>` SHALL carry `nestlet-<version>-x86_64-linux-musl.tar.gz`, holding the statically linked `nestlet` and `nestletd` for Linux x86-64 at `bin/`, its SHA-256 in `nestlet-<version>-x86_64-linux-musl.tar.gz.sha256` and `install.sh`, next to the guest assets. The tarball SHALL be reproducible: the same sources, lockfile and toolchain give the same bytes. The tag SHALL equal `v` plus the version of the crates, or the release is not created.
+
+#### Scenario: Static binaries
+- **WHEN** the tarball is extracted
+- **THEN** `bin/nestlet` and `bin/nestletd` are statically linked and `nestletd --version` prints the release version
+
+#### Scenario: Same sources, same tarball
+- **WHEN** the tarball is built twice from the same commit in different output and scratch directories
+- **THEN** the two files are byte-identical
+
+#### Scenario: Tag and version differ
+- **WHEN** a tag `v0.9.0` is pushed while the crates are at 0.2.0
+- **THEN** the workflow fails before anything is published
+
 ### Requirement: Standard locations
 Host, CLI and SDKs SHALL agree without configuration on: socket `$XDG_RUNTIME_DIR/nestlet/host.sock`; guest assets `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `share/nestlet/guest/<version>/` next to the binary; state under `$XDG_STATE_HOME/nestlet/`; optional configuration `$XDG_CONFIG_HOME/nestlet/host.json`. `<version>` is the host binary's version; XDG fallbacks are the usual `$HOME` subdirectories.
 
@@ -81,4 +107,3 @@ The host SHALL treat SIGTERM, SIGINT and SIGHUP as a request to stop, in the for
 #### Scenario: Unsupported system
 - **WHEN** the script runs on another operating system or architecture
 - **THEN** it exits nonzero before downloading anything and says what it found
-

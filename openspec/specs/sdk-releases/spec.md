@@ -58,12 +58,16 @@ Before an SDK version is written by `release:prepare sdk` or published by the `s
 - **THEN** the check passes
 
 ### Requirement: An SDK release requires its engine
-An SDK release SHALL refuse to run unless the engine release it pins (the TypeScript optional dependency, the Go digest) is published and its checksum matches the pinned one. `release:prepare sdk` SHALL write the engine version and digest it pins.
+An SDK release SHALL refuse publication unless version-matched embedded native bindings, tools, firmware and guest assets are built and verified for each claimed target. CI SHALL verify versions, architecture, digests, notices and source availability. First-use engine downloads and separately installed daemons SHALL NOT be required. Existing CI-only release and provenance requirements remain in force.
 
 #### Scenario: Engine missing
-- **WHEN** an SDK release pins an engine version that has no published engine
-- **THEN** the run fails before publishing anything
+- **WHEN** a release is missing a required native binding, tool, firmware or guest asset for a claimed target
+- **THEN** the release fails before publishing
 
 #### Scenario: Digest differs
-- **WHEN** the pinned digest differs from the published engine's checksum
-- **THEN** the run fails before publishing anything
+- **WHEN** a packaged artifact has a different expected version, architecture or digest
+- **THEN** the release fails before publishing
+
+#### Scenario: Offline package verification
+- **WHEN** CI installs the built SDK artifacts for the supported target and runs the embedded validation without network access
+- **THEN** the runtime and its supplied artifacts are available without installing Nestlet or fetching an engine
