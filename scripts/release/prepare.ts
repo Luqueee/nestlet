@@ -68,7 +68,7 @@ if (kind === 'sdk') {
     const packed = await exec([
       'npm', 'pack', `@nestlet/engine-linux-x64@${host}`, '--ignore-scripts',
       '--pack-destination', temp, '--registry=https://registry.npmjs.org', '--json',
-    ]);
+    ], { stdout: 'pipe', stderr: 'pipe' });
     if (packed.status) fail(`cannot fetch the published engine package: ${packed.stderr}`, 2);
     const entries = JSON.parse(packed.stdout) as { filename: string }[];
     if (entries.length !== 1 || !entries[0].filename || entries[0].filename.includes('/'))
