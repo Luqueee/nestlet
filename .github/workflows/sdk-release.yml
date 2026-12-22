@@ -121,6 +121,8 @@ jobs:
           test "$(tar -xOzf "$engine_tar" package/lib/nestlet.node | sha256sum | cut -d' ' -f1)" = "$addon"
           (cd "$GITHUB_WORKSPACE/sdks/typescript" && npm pack --offline --ignore-scripts --pack-destination "$work")
           sdk_tar="$work/nestlet-$VERSION.tgz"
+          # `npm ci` caches the dependencies but not their registry metadata, which this one needs.
+          mkdir online && (cd online && npm install --ignore-scripts --no-audit --no-fund "$sdk_tar" "$engine_tar")
           mkdir offline && cd offline
           npm install --offline --ignore-scripts --no-audit --no-fund "$sdk_tar" "$engine_tar"
           test "$(node -p "require('./node_modules/nestlet/package.json').nestletEmbedded.manifestSha256")" = "$manifest"

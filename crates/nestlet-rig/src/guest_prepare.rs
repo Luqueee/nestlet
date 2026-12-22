@@ -1110,7 +1110,15 @@ mod tests {
             fs::write(dir.join("agent"), "agent\n").unwrap();
             let script = |file: &str, body: &str| {
                 let path = bin.join(file);
-                fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
+                // A child writes it: a parallel test's fork would inherit this process's writable
+                // descriptor, and running the script then fails with ETXTBSY.
+                let written = std::process::Command::new("/bin/sh")
+                    .args(["-c", r#"printf '%s' "$1" > "$0""#])
+                    .arg(&path)
+                    .arg(format!("#!/bin/sh\n{body}"))
+                    .status()
+                    .unwrap();
+                assert!(written.success());
                 fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
                     .unwrap();
             };

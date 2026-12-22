@@ -318,7 +318,15 @@ mod tests {
         // flock missing or refusing on the node: the script never prints `shared`.
         let fake = |name: &str, body: &str| {
             let path = root.0.join(name);
-            fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            // A child writes it: a parallel test's fork would inherit this process's writable
+            // descriptor, and running the script then fails with ETXTBSY.
+            let written = std::process::Command::new("/bin/sh")
+                .args(["-c", r#"printf '%s' "$1" > "$0""#])
+                .arg(&path)
+                .arg(format!("#!/bin/sh\n{body}\n"))
+                .status()
+                .unwrap();
+            assert!(written.success());
             fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))
                 .unwrap();
             path.to_string_lossy().into_owned()
@@ -389,7 +397,8 @@ mod tests {
         assert!(foreign.join("important").exists());
         assert!(external.is_dir());
 
-        drop(active);
+        // Closing is not enough: a child that a parallel test is spawning inherits the lock.
+        assert_eq!(unsafe { libc::flock(active.as_raw_fd(), libc::LOCK_UN) }, 0);
         prune(&root.0).unwrap();
         assert!(!entries.join(&ids[0]).exists());
         assert!(foreign.join("important").exists());

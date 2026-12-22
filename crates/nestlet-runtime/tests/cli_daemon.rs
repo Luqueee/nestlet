@@ -54,7 +54,15 @@ case " $* " in *' --follow '*) read ignored || :;; esac
 
     fn script(&self, name: &str, body: &str) {
         let path = self.path("bin").join(name);
-        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        // A child writes it: a parallel test's fork would inherit this process's writable
+        // descriptor, and running the script then fails with ETXTBSY.
+        let written = Command::new("/bin/sh")
+            .args(["-c", r#"printf '%s' "$1" > "$0""#])
+            .arg(&path)
+            .arg(format!("#!/bin/sh\n{body}\n"))
+            .status()
+            .unwrap();
+        assert!(written.success());
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
