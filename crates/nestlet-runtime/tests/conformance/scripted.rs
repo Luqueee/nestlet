@@ -70,7 +70,12 @@ impl Backend for ScriptedBackend {
     fn disks(&self) -> &dyn DiskStore {
         self
     }
-    fn launch(&self, _: &MachineSpec<'_>, socket: &Path) -> io::Result<Box<dyn Machine>> {
+    fn launch(
+        &self,
+        _: &MachineSpec<'_>,
+        socket: &Path,
+        _: std::time::Duration,
+    ) -> io::Result<Box<dyn Machine>> {
         self.launches.fetch_add(1, Ordering::SeqCst);
         self.directories
             .lock()

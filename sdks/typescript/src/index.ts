@@ -62,7 +62,12 @@ export type { ExecResult } from './facade/exec';
 export type { ExecOptions, MountOptions, RestartOptions, VolumeOptions } from './machine/options';
 export type { VolumeCheckpointMode } from './facade/volume';
 
-export type { MachineBuilder, MachineClient, NestletClient } from './model/client';
+export type {
+  MachineBuilder,
+  MachineClient,
+  NestletClient,
+  SystemDiskSource,
+} from './model/client';
 export type {
   HostCapabilities,
   ForkOptions,
@@ -79,15 +84,11 @@ export { HostSetupError } from './host/errors';
 export { Image, Machine, Snapshot, SystemDisk, Volume } from './entry';
 export type { ImageReference, StartOptions } from './entry';
 
-/**
- * Creates a lazy client. Connecting or launching a host starts on the first machine call; creating
- * and closing a client contacts nothing. Without options it uses the standard socket, else a
- * private host (see `NestletClientOptions`), and fails with `HostSetupError` when none can run.
- */
+/** Creates a lazy client. Without a socket it owns an embedded runtime, started on first use. */
 export function createNestletClient(options: NestletClientOptions = {}): NestletClient {
   if ('host' in options && options.host !== undefined)
     throw new TypeError(
-      'The `host` option was removed in 0.4.0: the host finds its own assets and configuration (run `nestlet daemon install`); pass `socketPath` only to use a host you run',
+      'The `host` option is unsupported; pass `socketPath` to use an external host',
     );
-  return managedClient(hostConnector(options));
+  return managedClient(hostConnector(options), undefined, options.socketPath === undefined);
 }

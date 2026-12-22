@@ -1,10 +1,11 @@
 //! Supervision of the short helper tools that prepare disks.
 
+use crate::ManagedChild;
 use std::io::{self, Read};
-use std::os::fd::OwnedFd;
+use std::os::fd::{OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -72,22 +73,32 @@ fn read_diagnostics(stream: &mut UnixStream, output: &mut Vec<u8>) -> io::Result
 /// A failed spawn is reported at `spawn_stage` for `program`; every other
 /// failure names `path`, the file being produced. If termination cannot be
 /// confirmed the error carries the child.
+pub(crate) struct RunOptions<'a> {
+    pub timeout: Duration,
+    pub inherit: &'a [RawFd],
+}
+
 pub(crate) fn run(
+    owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
     tool: Tool,
-    mut command: Command,
+    command: Command,
     program: &Path,
     spawn_stage: &'static str,
     path: PathBuf,
-    timeout: Duration,
+    options: RunOptions<'_>,
 ) -> Result<(), ImageError> {
     let (stderr, writer) = diagnostics(tool, &path)?;
-    let child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(OwnedFd::from(writer)))
-        .spawn()
-        .map_err(|error| failure(spawn_stage, program.to_owned(), error))?;
-    supervise(tool, child, stderr, path, timeout)
+    let child = crate::spawner::spawn_configured(
+        owner,
+        command,
+        crate::ProcessRedirect::Null,
+        crate::ProcessRedirect::Null,
+        crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+        options.inherit,
+        false,
+    )
+    .map_err(|error| failure(spawn_stage, program.to_owned(), error))?;
+    supervise(tool, child, stderr, path, options.timeout)
 }
 
 fn diagnostics(tool: Tool, path: &Path) -> Result<(UnixStream, UnixStream), ImageError> {
@@ -105,7 +116,7 @@ fn diagnostics(tool: Tool, path: &Path) -> Result<(UnixStream, UnixStream), Imag
 
 fn supervise(
     tool: Tool,
-    mut child: Child,
+    mut child: ManagedChild,
     mut stderr: UnixStream,
     overlay: PathBuf,
     timeout: Duration,
@@ -182,7 +193,12 @@ fn check_result(
     Ok(())
 }
 
-fn terminate(tool: Tool, mut child: Child, overlay: PathBuf, source: io::Error) -> ImageError {
+fn terminate(
+    tool: Tool,
+    mut child: ManagedChild,
+    overlay: PathBuf,
+    source: io::Error,
+) -> ImageError {
     let kill_error = child.kill().err();
     let reap_started = Instant::now();
     loop {

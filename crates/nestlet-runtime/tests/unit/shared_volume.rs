@@ -7,6 +7,356 @@ use std::{
 
 use super::*;
 
+const LIFECYCLE_DIR: &str = "NESTLET_SHARE_LIFECYCLE_DIR";
+
+#[test]
+#[ignore = "requires a packaged engine with patched virtiofsd; set NESTLET_TEST_ENGINE_DIR"]
+fn owned_share_uses_verified_child_and_anonymous_connected_endpoint() {
+    use sha2::{Digest, Sha256};
+    use std::sync::Arc;
+
+    let engine_dir = PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
+    let manifest = fs::read(engine_dir.join("MANIFEST.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let engine = crate::VerifiedEngine::open(
+        &engine_dir,
+        value["version"].as_str().unwrap(),
+        Sha256::digest(&manifest).into(),
+        1 << 32,
+    )
+    .unwrap();
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 30).unwrap());
+    let owner = storage.process_owner().unwrap();
+    engine
+        .install_engine(&owner, Path::new("/verified-engine"))
+        .unwrap();
+    let source = tempfile::tempdir().unwrap();
+    let mut share = Share::start_owned(
+        &owner,
+        OwnedShareSpec {
+            owner: rustix::process::geteuid().as_raw(),
+            source: source.path(),
+            read_only: false,
+            guest_uid: 1000,
+            guest_gid: 1000,
+            virtiofsd: Path::new("/verified-engine/bin/virtiofsd"),
+            timeout: Duration::from_secs(30),
+        },
+    )
+    .unwrap();
+    let nestlet_vmm::FilesystemSocket::Connected(endpoint) = share.take_endpoint().unwrap() else {
+        panic!("owned share used a filesystem socket");
+    };
+    let mut stream = endpoint.lock().unwrap().take().unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    stream
+        .write_all(&[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
+        .unwrap();
+    let mut reply = [0; 20];
+    stream.read_exact(&mut reply).unwrap();
+    assert_eq!(&reply[..12], &[1, 0, 0, 0, 5, 0, 0, 0, 8, 0, 0, 0]);
+    share.stop_owned(Duration::from_secs(5)).unwrap();
+    assert!(!share.is_alive().unwrap());
+    assert!(fs::read_dir(source.path()).unwrap().next().is_none());
+}
+
+#[test]
+#[ignore = "requires a rebuilt engine with patched virtiofsd; set NESTLET_TEST_ENGINE_DIR"]
+fn real_virtiofsd_connected_streams_are_isolated_and_close() {
+    use std::os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::net::{UnixListener, UnixStream},
+    };
+
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn query(stream: &mut UnixStream) -> io::Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+        // VHOST_USER_GET_FEATURES, protocol version 1, empty payload.
+        stream.write_all(&[1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])?;
+        let mut reply = [0; 20];
+        stream.read_exact(&mut reply)?;
+        if reply[..12] != [1, 0, 0, 0, 5, 0, 0, 0, 8, 0, 0, 0] {
+            return Err(io::Error::other("invalid vhost-user features reply"));
+        }
+        Ok(())
+    }
+
+    fn launch(program: &Path, root: &Path) -> (ChildGuard, UnixStream) {
+        let (client, server) = UnixStream::pair().unwrap();
+        let fd = server.as_raw_fd();
+        let mut command = Command::new(program);
+        command
+            .arg(format!("--connected-fd={fd}"))
+            .arg(format!("--shared-dir={}", root.display()))
+            .args(["--sandbox=namespace", "--seccomp=none"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let child = ChildGuard(command.spawn().unwrap());
+        drop(server);
+        (child, client)
+    }
+
+    let engine = PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
+    let virtiofsd = engine.join("bin/virtiofsd");
+    let root = tempfile::tempdir().unwrap();
+    let (mut first, mut a) = launch(&virtiofsd, root.path());
+    let (mut second, mut b) = launch(&virtiofsd, root.path());
+    query(&mut a).unwrap();
+    b.set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    assert!(
+        matches!(b.read(&mut [0]), Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
+    );
+    query(&mut b).unwrap();
+    drop(a);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(status) = first.0.try_wait().unwrap() {
+            assert!(status.success());
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "virtiofsd did not exit after disconnect"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(second.0.try_wait().unwrap().is_none());
+    query(&mut b).unwrap();
+
+    let socket = root.path().join("ordinary.sock");
+    let child = Command::new(&virtiofsd)
+        .arg(format!("--socket-path={}", socket.display()))
+        .arg(format!("--shared-dir={}", root.path().display()))
+        .args(["--sandbox=namespace", "--seccomp=none"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut ordinary = ChildGuard(child);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client = loop {
+        match UnixStream::connect(&socket) {
+            Ok(client) => break client,
+            Err(error) => {
+                assert!(
+                    ordinary.0.try_wait().unwrap().is_none(),
+                    "ordinary virtiofsd exited: {error}"
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "ordinary virtiofsd did not listen: {error}"
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    };
+    query(&mut client).unwrap();
+
+    let reject = |fd: std::os::fd::RawFd| {
+        let mut command = Command::new(&virtiofsd);
+        command
+            .arg(format!("--connected-fd={fd}"))
+            .arg(format!("--shared-dir={}", root.path().display()))
+            .args(["--sandbox=none", "--seccomp=none"])
+            .stdin(Stdio::null());
+        unsafe {
+            command.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let output = command.output().unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("Invalid connected vhost-user socket")
+        );
+    };
+    let file = File::open(root.path()).unwrap();
+    reject(file.as_raw_fd());
+    let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    reject(tcp.as_raw_fd());
+    let listener_path = root.path().join("listener.sock");
+    let listener = UnixListener::bind(&listener_path).unwrap();
+    reject(listener.as_raw_fd());
+    let listener_fd = listener.as_raw_fd();
+    let mut command = Command::new(&virtiofsd);
+    command
+        .arg(format!("--fd={listener_fd}"))
+        .arg(format!("--shared-dir={}", root.path().display()))
+        .args(["--sandbox=namespace", "--seccomp=none"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    unsafe {
+        command.pre_exec(move || {
+            if libc::fcntl(listener_fd, libc::F_SETFD, 0) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let mut inherited_listener = ChildGuard(command.spawn().unwrap());
+    drop(listener);
+    let mut client = UnixStream::connect(&listener_path).unwrap();
+    query(&mut client).unwrap();
+    assert!(inherited_listener.0.try_wait().unwrap().is_none());
+
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    assert!(fd >= 0);
+    let unconnected = unsafe { File::from_raw_fd(fd) };
+    reject(unconnected.as_raw_fd());
+}
+
+fn process_alive(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        !stat
+            .rsplit(')')
+            .next()
+            .unwrap_or("")
+            .trim_start()
+            .starts_with('Z')
+    })
+}
+
+fn wait_for_pid(path: &Path) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(pid) = fs::read_to_string(path).ok().and_then(|s| s.parse().ok()) {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "process did not publish its pid");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn wait_gone(pid: u32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process_alive(pid) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    !process_alive(pid)
+}
+
+fn lifecycle_command(test: &str, dir: &Path) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", test, "--nocapture"])
+        .env(LIFECYCLE_DIR, dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+#[test]
+fn lifecycle_worker_process() {
+    let Some(dir) = std::env::var_os(LIFECYCLE_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let args: Vec<OsString> = vec![
+        rustix::process::geteuid().as_raw().to_string().into(),
+        "0".into(),
+        "0".into(),
+        "0".into(),
+        "0".into(),
+        dir.join("virtiofsd").into(),
+        dir.join("socket").into(),
+        dir.clone().into(),
+    ];
+    let result = share_worker(&args);
+    assert!(
+        result.is_err(),
+        "the pre-existing marker must refuse startup"
+    );
+}
+
+#[test]
+fn lifecycle_host_process() {
+    let Some(dir) = std::env::var_os(LIFECYCLE_DIR).map(PathBuf::from) else {
+        return;
+    };
+    let command = lifecycle_command("shared_volume::tests::lifecycle_worker_process", &dir);
+    let mut worker = spawn_owned(command).unwrap();
+    fs::write(dir.join("worker-pid"), worker.id().to_string()).unwrap();
+    let _ = worker.wait();
+}
+
+fn lifecycle_fixture() -> (tempfile::TempDir, std::os::unix::net::UnixListener) {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("virtiofsd");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\nprintf '%s' $$ > '{}'\nprintf '%s\\n' 'Waiting for vhost-user socket connection' >&2\nexec /bin/sleep 300\n",
+            dir.path().join("virtiofsd-pid").display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = std::os::unix::net::UnixListener::bind(dir.path().join("socket")).unwrap();
+    (dir, socket)
+}
+
+#[test]
+fn owned_worker_and_virtiofsd_die_when_host_is_killed() {
+    let (dir, _socket) = lifecycle_fixture();
+    let mut host = lifecycle_command("shared_volume::tests::lifecycle_host_process", dir.path())
+        .spawn()
+        .unwrap();
+    let worker = wait_for_pid(&dir.path().join("worker-pid"));
+    let virtiofsd = wait_for_pid(&dir.path().join("virtiofsd-pid"));
+    host.kill().unwrap();
+    host.wait().unwrap();
+    let worker_gone = wait_gone(worker);
+    let virtiofsd_gone = wait_gone(virtiofsd);
+    if !worker_gone {
+        unsafe { libc::kill(worker as libc::pid_t, libc::SIGKILL) };
+    }
+    if !virtiofsd_gone {
+        unsafe { libc::kill(virtiofsd as libc::pid_t, libc::SIGKILL) };
+    }
+    assert!(worker_gone, "worker survived its host");
+    assert!(virtiofsd_gone, "virtiofsd survived its worker");
+}
+
+#[test]
+fn failed_ready_marker_kills_and_reaps_virtiofsd() {
+    let (dir, _socket) = lifecycle_fixture();
+    fs::create_dir(dir.path().join("ready")).unwrap();
+    let mut worker =
+        lifecycle_command("shared_volume::tests::lifecycle_worker_process", dir.path())
+            .spawn()
+            .unwrap();
+    let virtiofsd = wait_for_pid(&dir.path().join("virtiofsd-pid"));
+    assert!(worker.wait().unwrap().success());
+    let gone = wait_gone(virtiofsd);
+    if !gone {
+        unsafe { libc::kill(virtiofsd as libc::pid_t, libc::SIGKILL) };
+    }
+    assert!(gone, "virtiofsd survived failed startup");
+}
+
 fn copy(source: &Path, destination: &Path) -> i32 {
     let uid = rustix::process::geteuid().as_raw().to_string();
     let args: Vec<OsString> = vec![

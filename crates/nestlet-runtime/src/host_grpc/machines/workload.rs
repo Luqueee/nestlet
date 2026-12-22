@@ -340,13 +340,14 @@ pub(super) async fn start(
             &inner,
             &slot.image_digest,
             &process_start(&request, Vec::new()),
+            None,
         )
         .await
         .map_err(abandon)?
     } else {
         request.argv.clone()
     };
-    let (host, mut live) = process::begin(&slot).await.map_err(abandon)?;
+    let (host, mut live) = process::begin(&slot, None).await.map_err(abandon)?;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     tx.send(guest_start(&request, argv, inner.guest_statistics))
         .await
@@ -534,7 +535,7 @@ async fn relay(events: &mut process::Events, live: &mut Live, slot: &Arc<Slot>) 
                         ),
                         false,
                     ),
-                    lost = process::lost(slot.clone()) => lost,
+                    lost = process::lost(slot.clone(), None) => lost,
                 };
                 return End {
                     exit: None,

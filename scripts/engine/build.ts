@@ -37,6 +37,13 @@ async function fetchPinned(url: string, sha256: string): Promise<void> {
 for (const key of ['QEMU', 'PASST', 'E2FSPROGS', 'PCRE2', 'VIRTIOFSD', 'LIBSECCOMP', 'LIBCAPNG'])
   await fetchPinned(v[`${key}_URL`], v[`${key}_SHA256`]);
 
+for (const patch of [
+  'qemu-sealed-roms.patch',
+  'virtiofsd-connected-fd.patch',
+  'virtiofsd-confined-chroot.patch',
+  'vhost-user-backend-connected-fd.patch',
+])
+  await Bun.write(`${sources}/${patch}`, Bun.file(`${here}/${patch}`));
 await buildContainer(out, sources, v);
 const run = async (step: string, cmd: string[]): Promise<void> => {
   console.log(`==> ${step}`);
@@ -103,6 +110,7 @@ try {
       'linux-headers',
       'pkgconf',
       'tar',
+      'patch',
       'binutils',
       'file',
       'rust',
@@ -134,6 +142,21 @@ try {
     dx(['sh', '-c', 'mkdir -p /work && tar -xzf "$0" -C /work', `/src/${crateArchive}`]),
   );
   await run('virtiofsd dependencies (Cargo.lock)', dx(['cargo', 'fetch', '--locked'], dir));
+  const [registryIndex] = (await read(['ls', '/work/cargo/registry/src'])).split('\n');
+  const backend = '/work/vhost-user-backend-0.24.1';
+  await run(
+    'copy vhost-user-backend source',
+    dx(['cp', '-a', `/work/cargo/registry/src/${registryIndex}/vhost-user-backend-0.24.1`, backend]),
+  );
+  await run('patch vhost-user-backend', dx(['patch', '-p1', '-i', '/src/vhost-user-backend-connected-fd.patch'], backend));
+  await run('patch virtiofsd', dx(['patch', '-p1', '-i', '/src/virtiofsd-connected-fd.patch'], dir));
+  await run('patch virtiofsd confined chroot', dx(['patch', '-p1', '-i', '/src/virtiofsd-confined-chroot.patch'], dir));
+  await run(
+    'select patched vhost-user-backend',
+    dx(['sh', '-c', `printf '\\n[patch.crates-io]\\nvhost-user-backend = { path = "${backend}" }\\n' >> Cargo.toml`], dir),
+  );
+  await run('lock patched dependency', dx(['cargo', 'update', '--offline', '-p', 'vhost-user-backend'], dir));
+  await run('save patched lockfile', dx(['cp', 'Cargo.lock', `/src/virtiofsd-${v.VIRTIOFSD_VERSION}-patched.Cargo.lock`], dir));
   await run(
     'virtiofsd build',
     dx(['cargo', 'build', '--release', '--locked', '--offline', '--target', target], dir),
@@ -262,6 +285,10 @@ try {
     `${here}/..`,
     'engine/build.ts',
     'engine/container.ts',
+    'engine/qemu-sealed-roms.patch',
+    'engine/virtiofsd-connected-fd.patch',
+    'engine/virtiofsd-confined-chroot.patch',
+    'engine/vhost-user-backend-connected-fd.patch',
     'engine/versions.env',
     'engine/pack.ts',
     'engine/pack-lib.ts',

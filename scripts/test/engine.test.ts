@@ -1,12 +1,59 @@
 // The engine's texts and the SDK pins `release:prepare sdk` writes.
 import { expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { notice, parseVersions, sourcesText } from '../engine/pack-lib';
-import { engineDigest, pinGoEngine, pinNpmEngine } from '../release/version';
+import { engineManifest, notice, parseVersions, sourcesText } from '../engine/pack-lib';
+import { engineDigest, pinNpmEngine } from '../release/version';
 
 const digest = 'a'.repeat(64);
+
+test('engine manifest is ordered, covers assets, and detects corruption and symlinks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nestlet-engine-manifest-'));
+  try {
+    await mkdir(join(dir, 'guest'));
+    await mkdir(join(dir, 'bin'));
+    await Bun.write(join(dir, 'guest', 'SHA256SUMS'), 'guest checksums');
+    await Bun.write(join(dir, 'bin', 'qemu'), 'original');
+    const manifest = await engineManifest(dir, '0.6.0');
+    await Bun.write(join(dir, 'MANIFEST.json'), manifest);
+    const parsed = JSON.parse(manifest);
+    expect(parsed.version).toBe('0.6.0');
+    expect(parsed.platform).toBe('linux-x86_64');
+    expect(Object.keys(parsed.files)).toEqual(['bin/qemu', 'guest/SHA256SUMS']);
+    expect(await engineManifest(dir, '0.6.0')).toBe(manifest);
+    await Bun.write(join(dir, 'bin', 'qemu'), 'corrupted');
+    expect(JSON.parse(await engineManifest(dir, '0.6.0')).files['bin/qemu']).not.toBe(parsed.files['bin/qemu']);
+    await symlink('qemu', join(dir, 'bin', 'link'));
+    await expect(engineManifest(dir, '0.6.0')).rejects.toThrow('symlink');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('the published npm engine includes its ROMs and integrity manifest', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'nestlet-engine-npm-'));
+  try {
+    await Bun.write(join(dir, 'package.json'), await Bun.file(`${import.meta.dir}/../../sdks/typescript-engine/package.json`).text());
+    await mkdir(join(dir, 'share', 'qemu'), { recursive: true });
+    await Bun.write(join(dir, 'share', 'qemu', 'bios-256k.bin'), 'rom');
+    await Bun.write(join(dir, 'MANIFEST.json'), '{}');
+    const child = Bun.spawn(['npm', 'pack', '--dry-run', '--json'], {
+      cwd: dir,
+      env: { ...Bun.env, npm_config_cache: join(dir, '.npm-cache') },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const output = await new Response(child.stdout).text();
+    const error = await new Response(child.stderr).text();
+    expect(await child.exited, error).toBe(0);
+    const files = JSON.parse(output)[0].files.map((file: { path: string }) => file.path);
+    expect(files).toContain('share/qemu/bios-256k.bin');
+    expect(files).toContain('MANIFEST.json');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('versions.env is read as KEY=VALUE and pins every program of the engine', async () => {
   const text = await Bun.file(`${import.meta.dir}/../engine/versions.env`).text();
@@ -27,13 +74,10 @@ test('NOTICE carries every licence text and SOURCES.txt every pinned archive', (
   for (const needle of ['u1', 'u2', 'u3', 'u4', 'u5', 'u6', 'u7', 'h6', 'h7', 'h1', 'h4', 'h5', 'alpine@sha256:x', 'glib-2.0', '9.9.9']) expect(sources).toContain(needle);
 });
 
-test('the Go pin and the npm pin are rewritten in place, and a damaged file is refused', () => {
-  const go = 'package nestlet\n\nconst engineVersion = "0.5.0"\nconst engineSHA256 = ""\n';
-  expect(pinGoEngine(go, '0.6.0', digest)).toBe(`package nestlet\n\nconst engineVersion = "0.6.0"\nconst engineSHA256 = "${digest}"\n`);
-  expect(() => pinGoEngine('package nestlet\n', '0.6.0', digest)).toThrow('engine_pin.go');
-  expect(() => pinGoEngine(go, '0.6.0', 'abc')).toThrow('not a SHA-256');
-  const npm = pinNpmEngine('{"name":"nestlet","version":"0.7.0","optionalDependencies":{"x":"1.0.0"}}', '0.6.0');
+test('the npm engine pin is rewritten in place', () => {
+  const npm = pinNpmEngine('{"name":"nestlet","version":"0.7.0","optionalDependencies":{"x":"1.0.0"}}', '0.6.0', digest, digest);
   expect(JSON.parse(npm).optionalDependencies).toEqual({ x: '1.0.0', '@nestlet/engine-linux-x64': '0.6.0' });
+  expect(JSON.parse(npm).nestletEmbedded).toEqual({ version: '0.6.0', manifestSha256: digest, addonSha256: digest });
   expect(npm.endsWith('\n')).toBe(true);
 });
 

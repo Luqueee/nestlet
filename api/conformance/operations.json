@@ -3,6 +3,7 @@
   "commit",
   "createVolume",
   "destroy",
+  "disks.import",
   "exec",
   "files.read",
   "files.write",

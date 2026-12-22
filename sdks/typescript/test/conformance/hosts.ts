@@ -1,8 +1,8 @@
-// Both host kinds start fresh for each scenario: fake uses a QEMU stand-in, real uses the VM lab.
+// External hosts and embedded runtimes are isolated for each scenario.
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -45,62 +45,6 @@ export async function startFake(bin: string, limits: SystemLimits = {}): Promise
     socket: host.socket,
     fixtures: {},
     stop: () => host.stop(),
-    restart: async () => {
-      throw new Error('host.restart needs a real host');
-    },
-  };
-}
-
-export function engineAvailable() {
-  return Boolean(process.env.NESTLET_ENGINE_DIR && process.env.NESTLET_OCI_ARCHIVE);
-}
-
-// The engine client resolves its own host, with isolated PATH and XDG directories.
-export async function startEngine(): Promise<RunningHost> {
-  const engine = process.env.NESTLET_ENGINE_DIR;
-  if (!engine) throw new Error('NESTLET_ENGINE_DIR is required');
-  const saved = { ...process.env };
-  const dir = await mkdtemp(join(tmpdir(), 'nc-engine-'));
-  const link = resolve(import.meta.dirname, '../../node_modules/@nestlet/engine-linux-x64');
-  let linked = false;
-  try {
-    for (const name of ['bin', 'home', 'runtime', 'data', 'state', 'cache'])
-      mkdirSync(join(dir, name));
-    if (!existsSync(link)) {
-      // The package an npm install makes: a package.json (what the SDK resolves) and the engine's directories.
-      mkdirSync(link, { recursive: true });
-      linked = true;
-      writeFileSync(
-        join(link, 'package.json'),
-        '{"name":"@nestlet/engine-linux-x64","version":"0.0.0"}\n',
-      );
-      for (const name of ['bin', 'firmware', 'guest', 'share'])
-        symlinkSync(join(engine, name), join(link, name));
-    }
-    Object.assign(process.env, {
-      PATH: join(dir, 'bin'),
-      HOME: join(dir, 'home'),
-      XDG_RUNTIME_DIR: join(dir, 'runtime'),
-      XDG_DATA_HOME: join(dir, 'data'),
-      XDG_STATE_HOME: join(dir, 'state'),
-      XDG_CACHE_HOME: join(dir, 'cache'),
-    });
-    delete process.env.NESTLET_SOCKET;
-    delete process.env.NESTLET_CONFIG;
-  } catch (error) {
-    if (linked) rmSync(link, { recursive: true, force: true });
-    await rm(dir, { recursive: true, force: true });
-    throw error;
-  }
-  return {
-    socket: '',
-    fixtures: { oci_archive: saved.NESTLET_OCI_ARCHIVE },
-    async stop() {
-      for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
-      Object.assign(process.env, saved);
-      if (linked) rmSync(link, { recursive: true, force: true });
-      await rm(dir, { recursive: true, force: true });
-    },
     restart: async () => {
       throw new Error('host.restart needs a real host');
     },

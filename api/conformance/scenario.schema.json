@@ -74,6 +74,7 @@
           "items": {
             "enum": [
               "system_disk",
+              "system_disk_image",
               "oci_archive",
               "fault_host"
             ]

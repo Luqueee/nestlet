@@ -813,6 +813,74 @@ fn materialization_fixture(layers: Vec<Vec<u8>>, gzip: bool) -> Fixture {
     f.layers = layers;
     f
 }
+#[test]
+fn open_layout_remains_pinned_and_rejects_replaced_blob_directories() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = materialization_fixture(
+        vec![layer(&[("safe", b"data", tar::EntryType::Regular)])],
+        false,
+    );
+    let root = fs::File::open(&fixture.path).unwrap();
+    let moved = fixture.path.with_extension("pinned");
+    fs::rename(&fixture.path, &moved).unwrap();
+    symlink("/tmp", &fixture.path).unwrap();
+
+    let described =
+        nestlet_images::describe_oci_layout_at(&root, GuestArch::Amd64, OciLimits::default());
+    let scanned = nestlet_images::scan_oci_layers_at(
+        &root,
+        GuestArch::Amd64,
+        OciLimits::default(),
+        MaterializeLimits::default(),
+    );
+    let replaced =
+        nestlet_images::describe_oci_layout(&fixture.path, GuestArch::Amd64, OciLimits::default());
+    fs::remove_file(&fixture.path).unwrap();
+    fs::rename(&moved, &fixture.path).unwrap();
+
+    assert!(described.is_ok());
+    assert!(scanned.is_ok());
+    assert!(replaced.is_err());
+
+    let blobs = fixture.path.join("blobs/sha256");
+    let held = fixture.path.join("blobs/sha256-held");
+    fs::rename(&blobs, &held).unwrap();
+    symlink("/tmp", &blobs).unwrap();
+    let replaced =
+        nestlet_images::describe_oci_layout_at(&root, GuestArch::Amd64, OciLimits::default());
+    fs::remove_file(&blobs).unwrap();
+    fs::rename(&held, &blobs).unwrap();
+    assert!(replaced.is_err());
+}
+
+#[test]
+fn pinned_layout_scan_rejects_escaping_symlinks() {
+    let fixture = materialization_fixture(
+        vec![link_layer(&[(
+            "link",
+            tar::EntryType::Symlink,
+            "../../outside",
+            b"",
+        )])],
+        false,
+    );
+    let root = fs::File::open(&fixture.path).unwrap();
+    assert!(
+        nestlet_images::describe_oci_layout_at(&root, GuestArch::Amd64, OciLimits::default())
+            .is_ok()
+    );
+    assert!(
+        nestlet_images::scan_oci_layers_at(
+            &root,
+            GuestArch::Amd64,
+            OciLimits::default(),
+            MaterializeLimits::default(),
+        )
+        .is_err()
+    );
+}
+
 fn zstd_fixture(layers: Vec<Vec<u8>>) -> Fixture {
     let mut f = materialization_fixture(layers.clone(), false);
     for (i, data) in layers.iter().enumerate() {

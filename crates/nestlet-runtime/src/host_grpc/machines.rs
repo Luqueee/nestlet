@@ -18,6 +18,7 @@ use std::{
 
 use prost::Message as _;
 use sha2::{Digest, Sha256};
+use tokio_stream::{Stream, StreamExt};
 use tonic::{Code, Request, Response, Status};
 
 use super::faults;
@@ -480,7 +481,6 @@ impl QemuRuntime {
         }
     }
 }
-
 /// What a launch continues from, besides the disk.
 #[derive(Default)]
 struct Origin {
@@ -493,6 +493,9 @@ struct Origin {
 /// Start one daemon per directory, and describe the devices that connect a VM to them.
 fn serve(
     directories: &[DirectoryMount],
+    backend: &dyn Backend,
+    qemu_img: &Path,
+    timeout: Duration,
 ) -> Result<(Vec<Share>, Vec<nestlet_vmm::FilesystemAttach>), BootFailure> {
     let refused = |error: io::Error| BootFailure {
         message: format!("serve directories: {error}"),
@@ -502,12 +505,62 @@ fn serve(
     if directories.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    let virtiofsd = crate::host::tool("virtiofsd", None).map_err(refused)?;
+    #[cfg(target_os = "linux")]
+    let owned = backend.process_owner();
+    #[cfg(target_os = "linux")]
+    let virtiofsd = if owned.is_some() {
+        qemu_img
+            .parent()
+            .ok_or_else(|| refused(io::Error::other("qemu-img has no engine directory")))?
+            .join("virtiofsd")
+    } else {
+        crate::host::tool("virtiofsd", None).map_err(refused)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let virtiofsd = {
+        let _ = (backend, qemu_img, timeout);
+        crate::host::tool("virtiofsd", None).map_err(refused)?
+    };
+    #[cfg(target_os = "linux")]
+    let system = if owned.is_some() {
+        false
+    } else {
+        crate::install::is_system()
+    };
+    #[cfg(not(target_os = "linux"))]
     let system = crate::install::is_system();
     let mut shares = Vec::with_capacity(directories.len());
     let mut attach = Vec::with_capacity(directories.len());
     for (index, directory) in directories.iter().enumerate() {
-        let share = Share::start(
+        #[cfg(target_os = "linux")]
+        let mut share = if let Some(owner) = owned {
+            Share::start_owned(
+                owner,
+                crate::shared_volume::OwnedShareSpec {
+                    owner: directory.owner,
+                    source: &directory.source,
+                    read_only: directory.read_only,
+                    guest_uid: directory.guest_uid,
+                    guest_gid: directory.guest_gid,
+                    virtiofsd: &virtiofsd,
+                    timeout,
+                },
+            )
+            .map_err(refused)?
+        } else {
+            Share::start(
+                directory.owner,
+                &directory.source,
+                directory.read_only,
+                directory.guest_uid,
+                directory.guest_gid,
+                &virtiofsd,
+                system,
+            )
+            .map_err(refused)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let mut share = Share::start(
             directory.owner,
             &directory.source,
             directory.read_only,
@@ -518,7 +571,7 @@ fn serve(
         )
         .map_err(refused)?;
         attach.push(nestlet_vmm::FilesystemAttach {
-            socket: share.socket().to_owned(),
+            socket: share.take_endpoint().map_err(refused)?,
             tag: tag(index),
         });
         shares.push(share);
@@ -572,7 +625,12 @@ impl QemuRuntime {
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         let remount = restore.is_some();
-        let (shares, filesystems) = serve(mounts.directories)?;
+        let (shares, filesystems) = serve(
+            mounts.directories,
+            self.backend.as_ref(),
+            &self.qemu_img,
+            timeout,
+        )?;
         let guest = |workspace, shares| Guest(workspace, self.session.clone(), false, shares);
         let started = Workspace::start_system(SystemWorkspaceConfig {
             backend: faults::backend(self.backend.clone()),
@@ -664,6 +722,14 @@ impl Runtime for QemuRuntime {
     }
 
     fn copy_directory(&self, owner: u32, source: &Path, destination: &Path) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = self
+            .backend
+            .process_owner()
+            .and_then(|process| process.root::<crate::RuntimeStorage>())
+        {
+            return crate::shared_volume::copy_in_storage(&storage, owner, source, destination);
+        }
         copy_as_owner(owner, source, destination, crate::install::is_system())
     }
 
@@ -673,6 +739,12 @@ impl Runtime for QemuRuntime {
                 io::ErrorKind::Unsupported,
                 "directory mounts need a Linux QEMU host",
             ));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(owner) = self.backend.process_owner() {
+            return owner
+                .engine_asset(&self.qemu_img.with_file_name("virtiofsd"))
+                .map(|_| ());
         }
         crate::host::tool("virtiofsd", None)
             .map(|_| ())
@@ -703,7 +775,8 @@ impl Runtime for QemuRuntime {
             .host
             .prepare(layout)
             .map_err(|error| gone(format!("prepare image: {error}")))?;
-        let (shares, filesystems) = serve(directories)?;
+        let (shares, filesystems) =
+            serve(directories, self.backend.as_ref(), &self.qemu_img, timeout)?;
         let mut config = crate::WorkspaceConfig {
             resources,
             network,
@@ -782,11 +855,21 @@ impl Runtime for QemuRuntime {
             .prepare(layout)
             .map_err(|error| io::Error::other(format!("prepare image: {error}")))?;
         for (source, target) in [(prepared.disk(), base), (overlay, top)] {
-            let output = std::process::Command::new(&self.qemu_img)
+            let mut command = std::process::Command::new(&self.qemu_img);
+            command
                 .args(["convert", "-f", "qcow2", "-O", "raw"])
                 .arg(source)
-                .arg(target)
-                .output()?;
+                .arg(target);
+            let output = nestlet_vmm::spawn_configured(
+                self.backend.process_owner(),
+                command,
+                nestlet_vmm::ProcessRedirect::Null,
+                nestlet_vmm::ProcessRedirect::Pipe,
+                nestlet_vmm::ProcessRedirect::Pipe,
+                &[],
+                false,
+            )?
+            .wait_with_output()?;
             if !output.status.success() {
                 return Err(io::Error::other(format!(
                     "qemu-img convert: {}",
@@ -854,6 +937,33 @@ impl Runtime for QemuRuntime {
 /// the daemons that serve its directories. The daemons are the last thing dropped, after the
 /// VM, and are released as soon as the VM has exited.
 struct Guest(Workspace, PathBuf, bool, Vec<Share>);
+
+impl Guest {
+    fn close_shares(&mut self, timeout: Duration) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        {
+            let started = std::time::Instant::now();
+            let mut failure = None;
+            for share in &mut self.3 {
+                if let Err(error) = share.stop_owned(timeout.saturating_sub(started.elapsed()))
+                    && failure.is_none()
+                {
+                    failure = Some(error);
+                }
+            }
+            self.3.clear();
+            if let Some(error) = failure {
+                return Err(error);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = timeout;
+            self.3.clear();
+        }
+        Ok(())
+    }
+}
 
 impl Guest {
     /// Mount `directories` by tag. They must all be served; a guest that was restored mounts
@@ -1057,9 +1167,9 @@ impl Instance for Guest {
     }
 
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
+        let started = std::time::Instant::now();
         self.0.shutdown_graceful(timeout)?;
-        self.3.clear();
-        Ok(())
+        self.close_shares(timeout.saturating_sub(started.elapsed()))
     }
 
     fn seal(
@@ -1098,8 +1208,7 @@ impl Instance for Guest {
 
     fn stop(&mut self) -> io::Result<()> {
         self.0.stop()?;
-        self.3.clear();
-        Ok(())
+        self.close_shares(Duration::from_secs(3))
     }
 
     fn running(&mut self) -> bool {
@@ -1164,7 +1273,7 @@ struct LanSlot {
 /// The user a request acts for: the peer of its connection on a socket, the host's own user
 /// for a call made inside the process.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Caller(pub u32);
+pub(crate) struct Caller(pub u32);
 
 impl Caller {
     pub(super) fn of<T>(request: &Request<T>) -> Self {
@@ -1277,7 +1386,13 @@ impl Slot {
             image_reference,
             mac: bridge
                 .map(crate::BridgeAttachment::mac_string)
-                .unwrap_or_default(),
+                .unwrap_or_else(|| {
+                    if network.is_some() {
+                        nestlet_vmm::USER_NETWORK_MAC.to_owned()
+                    } else {
+                        String::new()
+                    }
+                }),
             nat: network.is_some_and(|network| network.bridge.is_none()),
             lan: planned.and_then(|planned| {
                 planned.lan.clone().map(|plan| LanSlot {
@@ -1673,6 +1788,7 @@ struct Inner {
     max_per_user: Option<usize>,
     /// A system host: image tags have owners.
     system: bool,
+    ephemeral: bool,
     /// How long a machine lives without an owner stream; see [`reclaim_bound`].
     grace: Duration,
     registry: Mutex<Registry>,
@@ -1680,12 +1796,14 @@ struct Inner {
     kept: Option<Arc<MachineStore>>,
     /// Whether the host is shutting down, and how many operations that boot a VM are running.
     gate: Mutex<Gate>,
+    stream_shutdown: tokio::sync::watch::Sender<bool>,
 }
 
 #[derive(Default)]
 struct Gate {
     closing: bool,
     boots: usize,
+    streams: usize,
 }
 
 /// An operation that boots a VM, counted until it ends so that a shutdown waits for it.
@@ -1696,6 +1814,41 @@ impl Drop for Boot {
         self.0.gate.lock().unwrap().boots -= 1;
     }
 }
+
+/// A producer counted until its task and any delegated blocking work have exited.
+struct StreamGuard(Arc<StreamPermit>);
+
+impl Clone for StreamGuard {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+struct StreamPermit(Arc<Inner>);
+
+impl Drop for StreamPermit {
+    fn drop(&mut self) {
+        self.0.gate.lock().unwrap().streams -= 1;
+    }
+}
+
+async fn send_stream<T>(
+    sender: &tokio::sync::mpsc::Sender<T>,
+    item: T,
+    shutdown: &mut tokio::sync::watch::Receiver<bool>,
+) -> Result<(), ()> {
+    if *shutdown.borrow() {
+        return Err(());
+    }
+    tokio::select! {
+        biased;
+        _ = shutdown.changed() => Err(()),
+        result = sender.send(item) => result.map_err(|_| ()),
+    }
+}
+
+/// A blocked stream producer must not make host shutdown wait indefinitely.
+const STREAM_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a shutdown lets an operation that holds a machine run before it ends the host's
 /// processes under it.
@@ -1898,8 +2051,14 @@ impl Nat {
 
 /// A host without a `system` section answers every call with UNIMPLEMENTED.
 #[derive(Clone)]
-pub(super) struct Service {
+pub(crate) struct Service {
     inner: Option<Arc<Inner>>,
+}
+
+struct ServiceLimits {
+    bridges: Vec<String>,
+    max_machines: usize,
+    grace: Duration,
 }
 
 impl Service {
@@ -1981,7 +2140,7 @@ impl Service {
     }
 
     /// Called on a timer by the host.
-    pub(super) fn expire(&self) {
+    pub(crate) fn expire(&self) {
         if let Some(inner) = &self.inner {
             inner.expire();
         }
@@ -1992,7 +2151,7 @@ impl Service {
     /// boot is running. Once `abort` is set the host's child processes are killed instead of
     /// waited for, and the result is an error however the machines end up. A machine whose
     /// cleanup keeps failing is retried until `abort`.
-    pub(super) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
+    pub(crate) fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
         self.inner
             .as_ref()
             .map_or(Ok(()), |inner| inner.shutdown(abort))
@@ -2003,7 +2162,7 @@ impl Service {
     }
 
     pub(super) fn new(
-        mut runtime: Box<dyn Runtime>,
+        runtime: Box<dyn Runtime>,
         store: SystemDiskStore,
         volumes: VolumeStore,
         images: ImageCatalog,
@@ -2011,16 +2170,68 @@ impl Service {
         max_machines: usize,
         grace: Duration,
     ) -> io::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
         // Snapshots, frozen views and run files only live as long as the host, but they are
         // large and a QEMU may outlive the server, so they go in a directory of this host
         // under the store (see `HostScratch` for who may remove it and when). Other hosts'
         // directories and the flat directories an older host used in the store root are
         // not touched.
-        let owner = crate::system_disks::HostScratch::open(
-            store.root(),
-            crate::system_disks::runtime_session()?.as_deref(),
-        )?;
+        let session = crate::system_disks::runtime_session()?;
+        let owner = crate::system_disks::HostScratch::open(store.root(), session.as_deref())?;
+        Self::new_with_scratch(
+            runtime,
+            store,
+            volumes,
+            images,
+            ServiceLimits {
+                bridges,
+                max_machines,
+                grace,
+            },
+            owner,
+            false,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn new_volatile(
+        runtime: Box<dyn Runtime>,
+        store: SystemDiskStore,
+        volumes: VolumeStore,
+        images: ImageCatalog,
+        max_machines: usize,
+        grace: Duration,
+    ) -> io::Result<Self> {
+        let owner = crate::system_disks::HostScratch::open_volatile(store.root())?;
+        Self::new_with_scratch(
+            runtime,
+            store,
+            volumes,
+            images,
+            ServiceLimits {
+                bridges: Vec::new(),
+                max_machines,
+                grace,
+            },
+            owner,
+            true,
+        )
+    }
+
+    fn new_with_scratch(
+        mut runtime: Box<dyn Runtime>,
+        store: SystemDiskStore,
+        volumes: VolumeStore,
+        images: ImageCatalog,
+        limits: ServiceLimits,
+        owner: crate::system_disks::HostScratch,
+        ephemeral: bool,
+    ) -> io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
+        let ServiceLimits {
+            bridges,
+            max_machines,
+            grace,
+        } = limits;
         let scratch = owner.dir().to_owned();
         runtime.use_scratch(&scratch);
         std::fs::DirBuilder::new()
@@ -2050,10 +2261,12 @@ impl Service {
                 max_machines,
                 max_per_user: None,
                 system: false,
+                ephemeral,
                 grace,
                 registry: Mutex::default(),
                 kept: None,
                 gate: Mutex::default(),
+                stream_shutdown: tokio::sync::watch::channel(false).0,
             })),
         })
     }
@@ -2065,7 +2278,10 @@ impl Service {
     }
 }
 
-fn status_of(error: io::Error) -> Status {
+pub(crate) fn status_of(error: io::Error) -> Status {
+    if matches!(error.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) {
+        return reason::from_io(Code::ResourceExhausted, &error);
+    }
     use io::ErrorKind::*;
     let code = match error.kind() {
         NotFound => Code::NotFound,
@@ -2171,6 +2387,8 @@ impl Drop for Staged {
 struct ChunkWriter {
     sender: tokio::sync::mpsc::Sender<Result<wire::SaveImageResponse, Status>>,
     buffer: Vec<u8>,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+    runtime: tokio::runtime::Handle,
 }
 
 const IMAGE_CHUNK: usize = 1 << 20;
@@ -2182,9 +2400,13 @@ impl ChunkWriter {
         }
         let data = std::mem::take(&mut self.buffer);
         let part = wire::save_image_response::Part::Data(data);
-        self.sender
-            .blocking_send(Ok(wire::SaveImageResponse { part: Some(part) }))
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the caller went away"))
+        self.runtime
+            .block_on(send_stream(
+                &self.sender,
+                Ok(wire::SaveImageResponse { part: Some(part) }),
+                &mut self.shutdown,
+            ))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "the caller or host went away"))
     }
 }
 
@@ -2539,9 +2761,9 @@ impl Inner {
                     address: None,
                     lan: Some(network::Plan {
                         mode: network::Mode::Nat,
-                        mac: String::new(),
+                        mac: nestlet_vmm::USER_NETWORK_MAC.to_owned(),
                         request: ConfigureLanRequest {
-                            mac: String::new(),
+                            mac: nestlet_vmm::USER_NETWORK_MAC.to_owned(),
                             addressing: Some(lan_request::Addressing::Dhcp(DhcpLan {})),
                         },
                     }),
@@ -2782,6 +3004,11 @@ impl Inner {
         }
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
+        if self.ephemeral && ownership == wire::OwnershipMode::Detached {
+            return Err(reason::invalid_argument(
+                "detached machines are not available in an ephemeral runtime",
+            ));
+        }
         let imaged = request.image.is_some();
         if imaged && request.network.is_some() {
             return Err(reason::status(
@@ -3257,7 +3484,11 @@ impl Inner {
         let view = {
             let mut owned = source.resources.lock().unwrap();
             source.reconcile(&mut owned)?;
-            if !source.mac.is_empty() {
+            if source
+                .lan
+                .as_ref()
+                .is_some_and(|lan| lan.plan.mode != network::Mode::Nat)
+            {
                 return Err(reason::failed_precondition(
                     "a machine attached to a bridge cannot be forked",
                 )
@@ -3459,7 +3690,11 @@ impl Inner {
         let compatibility = self.runtime.compatibility().map_err(status_of)?;
         let mut owned = source.resources.lock().unwrap();
         source.reconcile(&mut owned)?;
-        if !source.mac.is_empty() {
+        if source
+            .lan
+            .as_ref()
+            .is_some_and(|lan| lan.plan.mode != network::Mode::Nat)
+        {
             return Err(reason::failed_precondition(
                 "a machine attached to a bridge cannot be snapshotted: bridge networking is unsupported",
             ));
@@ -3917,6 +4152,15 @@ impl Inner {
         }
     }
 
+    fn enter_stream(self: &Arc<Self>) -> Result<StreamGuard, Status> {
+        let mut gate = self.gate.lock().unwrap();
+        if gate.closing {
+            return Err(reason::unavailable("the host is shutting down"));
+        }
+        gate.streams += 1;
+        Ok(StreamGuard(Arc::new(StreamPermit(self.clone()))))
+    }
+
     /// Take part in a boot, unless the host is shutting down.
     fn enter(self: &Arc<Self>) -> Result<Boot, Status> {
         let mut gate = self.gate.lock().unwrap();
@@ -3928,7 +4172,12 @@ impl Inner {
     }
 
     fn shutdown(&self, abort: &AtomicBool) -> Result<(), String> {
-        self.gate.lock().unwrap().closing = true;
+        {
+            let mut gate = self.gate.lock().unwrap();
+            gate.closing = true;
+            self.stream_shutdown.send_replace(true);
+        }
+        let stream_deadline = Instant::now() + STREAM_SHUTDOWN_TIMEOUT;
         let mut busy_since: Option<Instant> = None;
         let mut forced = false;
         // A machine that should have been kept was destroyed instead.
@@ -3971,8 +4220,14 @@ impl Inner {
                     Err(std::sync::TryLockError::Poisoned(_)) => pending += 1,
                 }
             }
-            let boots = self.gate.lock().unwrap().boots;
-            if pending + busy == 0 && boots == 0 {
+            let (boots, streams) = {
+                let gate = self.gate.lock().unwrap();
+                (gate.boots, gate.streams)
+            };
+            if streams > 0 && Instant::now() >= stream_deadline {
+                return Err("stream producer cleanup could not be confirmed".into());
+            }
+            if pending + busy == 0 && boots == 0 && streams == 0 {
                 return if forced {
                     Err("processes were killed after the bound or a second signal".into())
                 } else if unkept {
@@ -4264,11 +4519,198 @@ image_ref_from!(
     wire::RemoveImageRequest
 );
 
-#[tonic::async_trait]
-impl MachinesService for Service {
-    async fn negotiate_capabilities(
+impl Service {
+    pub(crate) async fn load_image_stream<S>(
         &self,
-        _: Request<wire::NegotiateCapabilitiesRequest>,
+        caller: Caller,
+        mut stream: S,
+    ) -> Result<Response<wire::Image>, Status>
+    where
+        S: Stream<Item = Result<wire::LoadImageRequest, Status>> + Unpin + Send,
+    {
+        use wire::load_image_request::Part;
+        let inner = self.inner()?;
+        let tag = match stream
+            .next()
+            .await
+            .transpose()
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
+            Some(Part::Header(header)) => header.tag,
+            _ => {
+                return Err(reason::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        let path = inner.images.staging_file().map_err(status_of)?;
+        let _staged = Staged(path.clone());
+        let max = inner.images.limits().max_archive_bytes;
+        let mut file = Some(std::fs::File::create(&path).map_err(status_of)?);
+        let mut written = 0u64;
+        while let Some(chunk) = stream.next().await.transpose().map_err(reason::ensure)? {
+            let Some(Part::Data(data)) = chunk.part else {
+                return Err(reason::invalid_argument(
+                    "expected archive data after the header",
+                ));
+            };
+            written += data.len() as u64;
+            if written > max {
+                return Err(reason::resource_exhausted(
+                    "the archive is larger than the host accepts",
+                ));
+            }
+            let mut out = file.take().expect("the file is put back after every write");
+            file = Some(
+                tokio::task::spawn_blocking(move || {
+                    io::Write::write_all(&mut out, &data).map(|()| out)
+                })
+                .await
+                .map_err(|_| reason::internal("machine task failed"))?
+                .map_err(status_of)?,
+            );
+        }
+        drop(file);
+        blocking(move || {
+            let tag = (!tag.is_empty()).then_some(tag);
+            let info = inner
+                .images
+                .load(&path, tag.as_deref(), inner.actor(caller))
+                .map_err(status_of)?;
+            Ok(inner.image_message(&info))
+        })
+        .await
+    }
+
+    pub(crate) async fn build_image_stream<S>(
+        &self,
+        caller: Caller,
+        mut stream: S,
+    ) -> Result<Response<wire::BuildImageResponse>, Status>
+    where
+        S: Stream<Item = Result<wire::BuildImageRequest, Status>> + Unpin + Send,
+    {
+        use wire::build_image_request::Part;
+        let inner = self.inner()?;
+        let _boot = inner.enter()?;
+        let settings = inner.build_settings()?.clone();
+        let header = match stream
+            .next()
+            .await
+            .transpose()
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
+            Some(Part::Header(header)) => header,
+            _ => {
+                return Err(reason::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        build::dockerfile_of(&header)?;
+        let dir = inner.begin_build()?;
+        let sources = match &header.source {
+            Some(wire::build_header::Source::Plan(plan)) => plan::copy_sources(plan),
+            _ => Vec::new(),
+        };
+        let file = std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?;
+        let mut writer = Some(ContextWriter::new(
+            std::io::BufWriter::new(file),
+            &header.ignore,
+            settings.max_context_bytes,
+            &sources,
+        ));
+        while let Some(chunk) = stream.next().await.transpose().map_err(reason::ensure)? {
+            let mut context = writer
+                .take()
+                .expect("the writer is put back after every part");
+            let (context, result) = tokio::task::spawn_blocking(move || {
+                let result = match chunk.part {
+                    Some(Part::Entry(entry)) => {
+                        build::entry_of(&entry).and_then(|entry| context.entry(entry))
+                    }
+                    Some(Part::Data(data)) => context.data(&data),
+                    _ => Err(ContextError::Malformed(
+                        "expected context entries after the header".into(),
+                    )),
+                };
+                (context, result)
+            })
+            .await
+            .map_err(|_| reason::internal("machine task failed"))?;
+            result.map_err(build::context_status)?;
+            writer = Some(context);
+        }
+        let context = writer
+            .take()
+            .expect("the writer is put back after every part");
+        tokio::task::spawn_blocking(move || context.finish())
+            .await
+            .map_err(|_| reason::internal("machine task failed"))?
+            .map_err(build::context_status)?;
+        struct Cancel(Arc<AtomicBool>, bool);
+        impl Drop for Cancel {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+        }
+        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
+        let flag = cancel.0.clone();
+        let result = blocking(move || inner.build(caller, header, &dir, &flag)).await;
+        cancel.1 = true;
+        result
+    }
+
+    pub(crate) async fn upload_machine_file_stream<S>(
+        &self,
+        caller: Caller,
+        mut stream: S,
+    ) -> Result<Response<wire::UploadMachineFileResponse>, Status>
+    where
+        S: Stream<Item = Result<wire::UploadMachineFileRequest, Status>> + Unpin + Send,
+    {
+        use wire::upload_machine_file_request::Part;
+        let inner = self.inner()?;
+        let header = match stream
+            .next()
+            .await
+            .transpose()
+            .map_err(reason::ensure)?
+            .and_then(|chunk| chunk.part)
+        {
+            Some(Part::Header(header)) => header,
+            _ => {
+                return Err(reason::invalid_argument(
+                    "the first message must be the header",
+                ));
+            }
+        };
+        let mut data = Vec::new();
+        while let Some(chunk) = stream.next().await.transpose().map_err(reason::ensure)? {
+            let Some(Part::Data(bytes)) = chunk.part else {
+                return Err(reason::invalid_argument(
+                    "expected file data after the header",
+                ));
+            };
+            if (data.len() + bytes.len()) as u64 > MAX_FILE {
+                return Err(reason::resource_exhausted(format!(
+                    "the file exceeds {MAX_FILE} bytes"
+                )));
+            }
+            data.extend_from_slice(&bytes);
+        }
+        blocking(move || inner.write_file(caller, header, data)).await
+    }
+}
+
+impl Service {
+    pub(crate) async fn op_negotiate_capabilities(
+        &self,
+        _: wire::NegotiateCapabilitiesRequest,
     ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
         let inner = self.inner()?;
         Ok(Response::new(wire::NegotiateCapabilitiesResponse {
@@ -4304,91 +4746,47 @@ impl MachinesService for Service {
         }))
     }
 
-    async fn load_image(
+    pub(crate) async fn op_save_image(
         &self,
-        request: Request<tonic::Streaming<wire::LoadImageRequest>>,
-    ) -> Result<Response<wire::Image>, Status> {
-        use wire::load_image_request::Part;
+        request: wire::SaveImageRequest,
+    ) -> Result<
+        Response<tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>>,
+        Status,
+    > {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let mut stream = request.into_inner();
-        let tag = match stream
-            .message()
-            .await
-            .map_err(reason::ensure)?
-            .and_then(|chunk| chunk.part)
-        {
-            Some(Part::Header(header)) => header.tag,
-            _ => {
-                return Err(reason::invalid_argument(
-                    "the first message must be the header",
-                ));
-            }
-        };
-        let path = inner.images.staging_file().map_err(status_of)?;
-        let _staged = Staged(path.clone());
-        let max = inner.images.limits().max_archive_bytes;
-        let mut file = Some(std::fs::File::create(&path).map_err(status_of)?);
-        let mut written = 0u64;
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
-            let Some(Part::Data(data)) = chunk.part else {
-                return Err(reason::invalid_argument(
-                    "expected archive data after the header",
-                ));
-            };
-            written += data.len() as u64;
-            if written > max {
-                return Err(reason::resource_exhausted(
-                    "the archive is larger than the host accepts",
-                ));
-            }
-            let mut out = file.take().expect("the file is put back after every write");
-            file = Some(
-                tokio::task::spawn_blocking(move || {
-                    io::Write::write_all(&mut out, &data).map(|()| out)
-                })
-                .await
-                .map_err(|_| reason::internal("machine task failed"))?
-                .map_err(status_of)?,
-            );
-        }
-        drop(file);
-        blocking(move || {
-            let tag = (!tag.is_empty()).then_some(tag);
-            let info = inner
-                .images
-                .load(&path, tag.as_deref(), inner.actor(caller))
-                .map_err(status_of)?;
-            Ok(inner.image_message(&info))
-        })
-        .await
-    }
-
-    type SaveImageStream =
-        tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>;
-
-    async fn save_image(
-        &self,
-        request: Request<wire::SaveImageRequest>,
-    ) -> Result<Response<Self::SaveImageStream>, Status> {
-        let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
+        let reference = inner.image_reference(Some(request.into()))?;
         // Resolve now so that an unknown image is an RPC error, not a broken stream.
+        // Keep admission while the blocking lookup runs, even if its future is dropped.
+        let guard = inner.enter_stream()?;
         let known = reference.clone();
         let lookup = inner.clone();
-        blocking(move || lookup.images.inspect(&known).map(|_| ()).map_err(status_of)).await?;
+        let guard = blocking(move || {
+            lookup.images.inspect(&known).map_err(status_of)?;
+            Ok(guard)
+        })
+        .await?
+        .into_inner();
+        let shutdown = inner.stream_shutdown.subscribe();
+        let runtime = tokio::runtime::Handle::current();
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
         tokio::task::spawn_blocking(move || {
+            let _guard = guard;
             let mut writer = ChunkWriter {
                 sender: sender.clone(),
                 buffer: Vec::new(),
+                shutdown,
+                runtime,
             };
             let result = inner
                 .images
                 .save(&reference, &mut writer)
                 .and_then(|()| io::Write::flush(&mut writer));
             if let Err(error) = result {
-                let _ = sender.blocking_send(Err(status_of(error)));
+                let _ = writer.runtime.block_on(send_stream(
+                    &sender,
+                    Err(status_of(error)),
+                    &mut writer.shutdown,
+                ));
             }
         });
         Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
@@ -4396,12 +4794,11 @@ impl MachinesService for Service {
         )))
     }
 
-    async fn list_images(
+    pub(crate) async fn op_list_images(
         &self,
-        request: Request<wire::ListImagesRequest>,
+        request: wire::ListImagesRequest,
     ) -> Result<Response<wire::ListImagesResponse>, Status> {
         let inner = self.inner()?;
-        let request = request.into_inner();
         blocking(move || {
             // Sorted by digest, which is unique: the cursor of the walk.
             let images = inner.images.list().map_err(status_of)?;
@@ -4424,12 +4821,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn inspect_image(
+    pub(crate) async fn op_inspect_image(
         &self,
-        request: Request<wire::InspectImageRequest>,
+        request: wire::InspectImageRequest,
     ) -> Result<Response<wire::InspectImageResponse>, Status> {
         let inner = self.inner()?;
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
+        let reference = inner.image_reference(Some(request.into()))?;
         blocking(move || {
             let detail = inner.images.inspect(&reference).map_err(status_of)?;
             Ok(wire::InspectImageResponse {
@@ -4449,12 +4846,11 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn pull_image(
+    pub(crate) async fn op_pull_image(
         &self,
-        request: Request<wire::PullImageRequest>,
+        request: wire::PullImageRequest,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
-        let request = request.into_inner();
         // Everything that can be refused is refused before any network access.
         let reference = Reference::parse(&request.reference).map_err(status_of)?;
         let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
@@ -4462,13 +4858,12 @@ impl MachinesService for Service {
         Ok(Response::new(inner.image_message(&info)))
     }
 
-    async fn tag_image(
+    pub(crate) async fn op_tag_image(
         &self,
-        request: Request<wire::TagImageRequest>,
+        caller: Caller,
+        request: wire::TagImageRequest,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         let reference = inner.image_reference(request.image)?;
         blocking(move || {
             let info = inner
@@ -4480,13 +4875,13 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn remove_image(
+    pub(crate) async fn op_remove_image(
         &self,
-        request: Request<wire::RemoveImageRequest>,
+        caller: Caller,
+        request: wire::RemoveImageRequest,
     ) -> Result<Response<wire::RemoveImageResponse>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let reference = inner.image_reference(Some(request.into_inner().into()))?;
+        let reference = inner.image_reference(Some(request.into()))?;
         blocking(move || {
             let (info, content_deleted) = inner
                 .images
@@ -4500,12 +4895,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn prune_images(
+    pub(crate) async fn op_prune_images(
         &self,
-        request: Request<wire::PruneImagesRequest>,
+        caller: Caller,
+        _: wire::PruneImagesRequest,
     ) -> Result<Response<wire::PruneImagesResponse>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
         blocking(move || {
             let pruned = inner.images.prune(inner.actor(caller)).map_err(status_of)?;
             Ok(wire::PruneImagesResponse {
@@ -4516,13 +4911,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn create_volume(
+    pub(crate) async fn op_create_volume(
         &self,
-        request: Request<wire::CreateVolumeRequest>,
+        caller: Caller,
+        request: wire::CreateVolumeRequest,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         blocking(move || {
             let manifest = inner
                 .volumes
@@ -4533,13 +4927,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn get_volume(
+    pub(crate) async fn op_get_volume(
         &self,
-        request: Request<wire::GetVolumeRequest>,
+        caller: Caller,
+        request: wire::GetVolumeRequest,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         blocking(move || {
             let (manifest, mounted) = inner
                 .volumes
@@ -4550,13 +4943,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn delete_volume(
+    pub(crate) async fn op_delete_volume(
         &self,
-        request: Request<wire::DeleteVolumeRequest>,
+        caller: Caller,
+        request: wire::DeleteVolumeRequest,
     ) -> Result<Response<wire::Volume>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         blocking(move || {
             let manifest = inner
                 .volumes
@@ -4567,13 +4959,38 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn get_disk(
+    pub(crate) fn import_disk(
         &self,
-        request: Request<wire::GetDiskRequest>,
+        source: std::fs::File,
+        id: &str,
+        role: &str,
+        backend: &dyn Backend,
+        cancelled: &dyn Fn() -> bool,
+        commit: &mut crate::embedded::ImportCommit<'_>,
+    ) -> Result<Vec<u8>, Status> {
+        let inner = self.inner()?;
+        inner
+            .store
+            .import_embedded(source, id, role, backend, cancelled, &mut |publish| {
+                commit(&mut || {
+                    let manifest = publish().map_err(status_of)?;
+                    Ok(wire::Disk {
+                        disk_id: manifest.id,
+                        parent_id: String::new(),
+                        digest: manifest.sha256,
+                    }
+                    .encode_to_vec())
+                })
+            })
+    }
+
+    pub(crate) async fn op_get_disk(
+        &self,
+        caller: Caller,
+        request: wire::GetDiskRequest,
     ) -> Result<Response<wire::Disk>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let id = request.into_inner().disk_id;
+        let id = request.disk_id;
         blocking(move || {
             inner.store.visible_to(&id, caller.0).map_err(status_of)?;
             inner.store.verify(&id).map_err(status_of)?;
@@ -4582,13 +4999,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn create_machine(
+    pub(crate) async fn op_create_machine(
         &self,
-        request: Request<wire::CreateMachineRequest>,
+        caller: Caller,
+        request: wire::CreateMachineRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
@@ -4597,13 +5013,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn fork_machine(
+    pub(crate) async fn op_fork_machine(
         &self,
-        request: Request<wire::ForkMachineRequest>,
+        caller: Caller,
+        request: wire::ForkMachineRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
@@ -4612,13 +5027,13 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn get_machine(
+    pub(crate) async fn op_get_machine(
         &self,
-        request: Request<wire::GetMachineRequest>,
+        caller: Caller,
+        request: wire::GetMachineRequest,
     ) -> Result<Response<wire::Machine>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let slot = inner.slot(&request.into_inner().machine_id, caller)?;
+        let slot = inner.slot(&request.machine_id, caller)?;
         // A machine busy with an operation is judged by that operation.
         blocking(move || {
             if let Ok(mut owned) = slot.resources.try_lock() {
@@ -4630,12 +5045,12 @@ impl MachinesService for Service {
         .await
     }
 
-    async fn get_machine_metrics(
+    pub(crate) async fn op_get_machine_metrics(
         &self,
-        request: Request<wire::GetMachineMetricsRequest>,
+        caller: Caller,
+        request: wire::GetMachineMetricsRequest,
     ) -> Result<Response<wire::GetMachineMetricsResponse>, Status> {
-        let caller = Caller::of(&request);
-        let name = request.into_inner().name;
+        let name = request.name;
         let inner = self.inner()?;
         let slot = {
             let registry = inner.registry.lock().unwrap();
@@ -4699,13 +5114,12 @@ impl MachinesService for Service {
         Ok(Response::new(result))
     }
 
-    async fn exec_machine_command(
+    pub(crate) async fn op_exec_machine_command(
         &self,
-        request: Request<wire::ExecMachineCommandRequest>,
+        caller: Caller,
+        request: wire::ExecMachineCommandRequest,
     ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         // A caller that goes away drops this future; the command is then stopped and the
         // machine freed instead of staying busy until the command's own timeout.
         struct Cancel(Arc<AtomicBool>, bool);
@@ -4723,94 +5137,12 @@ impl MachinesService for Service {
         result
     }
 
-    async fn build_image(
+    pub(crate) async fn op_publish_machine_image(
         &self,
-        request: Request<tonic::Streaming<wire::BuildImageRequest>>,
-    ) -> Result<Response<wire::BuildImageResponse>, Status> {
-        use wire::build_image_request::Part;
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let _boot = inner.enter()?;
-        let settings = inner.build_settings()?.clone();
-        let mut stream = request.into_inner();
-        let header = match stream
-            .message()
-            .await
-            .map_err(reason::ensure)?
-            .and_then(|chunk| chunk.part)
-        {
-            Some(Part::Header(header)) => header,
-            _ => {
-                return Err(reason::invalid_argument(
-                    "the first message must be the header",
-                ));
-            }
-        };
-        // A plan or Dockerfile that cannot be built is refused before the context is read.
-        build::dockerfile_of(&header)?;
-        let dir = inner.begin_build()?;
-        let sources = match &header.source {
-            Some(wire::build_header::Source::Plan(plan)) => plan::copy_sources(plan),
-            _ => Vec::new(),
-        };
-        let file = std::fs::File::create(dir.input().join("context.tar")).map_err(status_of)?;
-        let mut writer = Some(ContextWriter::new(
-            std::io::BufWriter::new(file),
-            &header.ignore,
-            settings.max_context_bytes,
-            &sources,
-        ));
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
-            let mut context = writer
-                .take()
-                .expect("the writer is put back after every part");
-            let (context, result) = tokio::task::spawn_blocking(move || {
-                let result = match chunk.part {
-                    Some(Part::Entry(entry)) => {
-                        build::entry_of(&entry).and_then(|entry| context.entry(entry))
-                    }
-                    Some(Part::Data(data)) => context.data(&data),
-                    _ => Err(ContextError::Malformed(
-                        "expected context entries after the header".into(),
-                    )),
-                };
-                (context, result)
-            })
-            .await
-            .map_err(|_| reason::internal("machine task failed"))?;
-            result.map_err(build::context_status)?;
-            writer = Some(context);
-        }
-        let context = writer
-            .take()
-            .expect("the writer is put back after every part");
-        tokio::task::spawn_blocking(move || context.finish())
-            .await
-            .map_err(|_| reason::internal("machine task failed"))?
-            .map_err(build::context_status)?;
-        // A caller that goes away drops this future; the build is then stopped.
-        struct Cancel(Arc<AtomicBool>, bool);
-        impl Drop for Cancel {
-            fn drop(&mut self) {
-                if !self.1 {
-                    self.0.store(true, Ordering::SeqCst);
-                }
-            }
-        }
-        let mut cancel = Cancel(Arc::new(AtomicBool::new(false)), false);
-        let flag = cancel.0.clone();
-        let result = blocking(move || inner.build(caller, header, &dir, &flag)).await;
-        cancel.1 = true;
-        result
-    }
-
-    async fn publish_machine_image(
-        &self,
-        request: Request<wire::PublishMachineImageRequest>,
+        caller: Caller,
+        request: wire::PublishMachineImageRequest,
     ) -> Result<Response<wire::Image>, Status> {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
         // A caller that goes away drops this future; the commit is then stopped.
         struct Cancel(Arc<AtomicBool>, bool);
         impl Drop for Cancel {
@@ -4827,26 +5159,36 @@ impl MachinesService for Service {
         result
     }
 
-    type DownloadMachineFileStream =
-        tokio_stream::wrappers::ReceiverStream<Result<wire::DownloadMachineFileResponse, Status>>;
-
-    async fn download_machine_file(
+    pub(crate) async fn op_download_machine_file(
         &self,
-        request: Request<wire::DownloadMachineFileRequest>,
-    ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
+        caller: Caller,
+        request: wire::DownloadMachineFileRequest,
+    ) -> Result<
+        Response<
+            tokio_stream::wrappers::ReceiverStream<
+                Result<wire::DownloadMachineFileResponse, Status>,
+            >,
+        >,
+        Status,
+    > {
         let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        let data = blocking(move || inner.read_file(caller, request))
-            .await?
-            .into_inner();
+        let guard = inner.enter_stream()?;
+        let mut shutdown = inner.stream_shutdown.subscribe();
+        let (data, guard) =
+            blocking(move || inner.read_file(caller, request).map(|data| (data, guard)))
+                .await?
+                .into_inner();
         let (sender, receiver) = tokio::sync::mpsc::channel(4);
         tokio::spawn(async move {
+            let _guard = guard;
             for chunk in data.chunks(FILE_CHUNK) {
                 let chunk = wire::DownloadMachineFileResponse {
                     data: chunk.to_vec(),
                 };
-                if sender.send(Ok(chunk)).await.is_err() {
+                if send_stream(&sender, Ok(chunk), &mut shutdown)
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -4856,76 +5198,381 @@ impl MachinesService for Service {
         )))
     }
 
+    pub(crate) async fn op_stop_machine(
+        &self,
+        caller: Caller,
+        request: wire::StopMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let id = request.machine_id;
+        blocking(move || inner.stop(caller, &id)).await
+    }
+
+    pub(crate) async fn op_seal_machine(
+        &self,
+        caller: Caller,
+        request: wire::SealMachineRequest,
+    ) -> Result<Response<wire::Disk>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.seal(caller, request)).await
+    }
+
+    pub(crate) async fn op_restart_machine(
+        &self,
+        caller: Caller,
+        request: wire::RestartMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restart(caller, request)
+        })
+        .await
+    }
+
+    pub(crate) async fn op_start_machine_workload(
+        &self,
+        caller: Caller,
+        request: wire::StartMachineWorkloadRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        // On a task of its own: a caller that goes away leaves the start to the host.
+        tokio::spawn(workload::start(inner, caller, request))
+            .await
+            .map_err(|_| reason::internal("workload task failed"))?
+            .map(Response::new)
+    }
+
+    pub(crate) async fn op_renew_machine_lease(
+        &self,
+        caller: Caller,
+        request: wire::RenewMachineLeaseRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let id = request.machine_id;
+        blocking(move || inner.renew_lease(caller, &id)).await
+    }
+
+    pub(crate) async fn op_list_machines(
+        &self,
+        caller: Caller,
+        request: wire::ListMachinesRequest,
+    ) -> Result<Response<wire::ListMachinesResponse>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.list_machines(caller, request)).await
+    }
+
+    pub(crate) async fn op_own_machine(
+        &self,
+        caller: Caller,
+        request: wire::OwnMachineRequest,
+    ) -> Result<
+        Response<tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>>,
+        Status,
+    > {
+        let inner = self.inner()?;
+        let slot = inner.slot(&request.machine_id, caller)?;
+        // A lease is the host's own deadline: a stream cannot stand in for it or extend it.
+        if slot.lease.is_set() {
+            return Err(reason::failed_precondition(
+                "a leased machine is kept alive by its lease, not by an owner stream",
+            ));
+        }
+        if slot.detached.load(Ordering::Relaxed) {
+            return Err(reason::failed_precondition(
+                "a detached machine has no owner: it lives until it is deleted",
+            ));
+        }
+        let guard = inner.enter_stream()?;
+        let mut shutdown = inner.stream_shutdown.subscribe();
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        // Subscribed before the first read, so that no change in between is missed.
+        let mut changes = slot.changes.subscribe();
+        let epoch = slot.attach();
+        changes.mark_unchanged();
+        tokio::spawn(async move {
+            let _guard = guard;
+            loop {
+                if !slot.owned_by(epoch) {
+                    let _ = send_stream(
+                        &sender,
+                        Err(reason::status(
+                            Code::Aborted,
+                            ErrorReason::Aborted,
+                            "a newer owner attached to this machine",
+                            &[],
+                        )),
+                        &mut shutdown,
+                    )
+                    .await;
+                    break;
+                }
+                let machine = slot.machine();
+                let destroyed = machine.state == MachineState::Destroyed as i32;
+                // The stream is dropped when the caller cancels or its connection ends.
+                if send_stream(&sender, Ok(machine), &mut shutdown)
+                    .await
+                    .is_err()
+                    || destroyed
+                {
+                    break;
+                }
+                if *shutdown.borrow() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    _ = shutdown.changed() => break,
+                    _ = changes.changed() => {}
+                    () = sender.closed() => break,
+                }
+            }
+            slot.detach(epoch);
+        });
+        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
+            receiver,
+        )))
+    }
+
+    pub(crate) async fn op_delete_machine(
+        &self,
+        caller: Caller,
+        request: wire::DeleteMachineRequest,
+    ) -> Result<Response<wire::Machine>, Status> {
+        let inner = self.inner()?;
+        let id = request.machine_id;
+        blocking(move || inner.destroy(caller, &id)).await
+    }
+
+    pub(crate) async fn op_create_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::CreateSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.snapshot(caller, request)).await
+    }
+
+    pub(crate) async fn op_get_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::GetSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        let saved = inner.snapshot_ready(caller, &request.name, &request.id)?;
+        Ok(Response::new(saved.wire()))
+    }
+
+    pub(crate) async fn op_delete_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::DeleteSnapshotRequest,
+    ) -> Result<Response<wire::Snapshot>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.remove_snapshot(caller, request)).await
+    }
+
+    pub(crate) async fn op_restore_snapshot(
+        &self,
+        caller: Caller,
+        request: wire::RestoreSnapshotRequest,
+    ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
+        let inner = self.inner()?;
+        let boot = inner.enter()?;
+        blocking(move || {
+            let _boot = boot;
+            inner.restore(caller, request)
+        })
+        .await
+    }
+}
+
+#[tonic::async_trait]
+impl MachinesService for Service {
+    async fn negotiate_capabilities(
+        &self,
+        request: Request<wire::NegotiateCapabilitiesRequest>,
+    ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
+        Service::op_negotiate_capabilities(self, request.into_inner()).await
+    }
+
+    async fn load_image(
+        &self,
+        request: Request<tonic::Streaming<wire::LoadImageRequest>>,
+    ) -> Result<Response<wire::Image>, Status> {
+        let caller = Caller::of(&request);
+        self.load_image_stream(caller, request.into_inner()).await
+    }
+
+    type SaveImageStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::SaveImageResponse, Status>>;
+
+    async fn save_image(
+        &self,
+        request: Request<wire::SaveImageRequest>,
+    ) -> Result<Response<Self::SaveImageStream>, Status> {
+        Service::op_save_image(self, request.into_inner()).await
+    }
+
+    async fn list_images(
+        &self,
+        request: Request<wire::ListImagesRequest>,
+    ) -> Result<Response<wire::ListImagesResponse>, Status> {
+        Service::op_list_images(self, request.into_inner()).await
+    }
+
+    async fn inspect_image(
+        &self,
+        request: Request<wire::InspectImageRequest>,
+    ) -> Result<Response<wire::InspectImageResponse>, Status> {
+        Service::op_inspect_image(self, request.into_inner()).await
+    }
+
+    async fn pull_image(
+        &self,
+        request: Request<wire::PullImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_pull_image(self, request.into_inner()).await
+    }
+
+    async fn tag_image(
+        &self,
+        request: Request<wire::TagImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_tag_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn remove_image(
+        &self,
+        request: Request<wire::RemoveImageRequest>,
+    ) -> Result<Response<wire::RemoveImageResponse>, Status> {
+        Service::op_remove_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn prune_images(
+        &self,
+        request: Request<wire::PruneImagesRequest>,
+    ) -> Result<Response<wire::PruneImagesResponse>, Status> {
+        Service::op_prune_images(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn create_volume(
+        &self,
+        request: Request<wire::CreateVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_create_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_volume(
+        &self,
+        request: Request<wire::GetVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_get_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn delete_volume(
+        &self,
+        request: Request<wire::DeleteVolumeRequest>,
+    ) -> Result<Response<wire::Volume>, Status> {
+        Service::op_delete_volume(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_disk(
+        &self,
+        request: Request<wire::GetDiskRequest>,
+    ) -> Result<Response<wire::Disk>, Status> {
+        Service::op_get_disk(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn create_machine(
+        &self,
+        request: Request<wire::CreateMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_create_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn fork_machine(
+        &self,
+        request: Request<wire::ForkMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_fork_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_machine(
+        &self,
+        request: Request<wire::GetMachineRequest>,
+    ) -> Result<Response<wire::Machine>, Status> {
+        Service::op_get_machine(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn get_machine_metrics(
+        &self,
+        request: Request<wire::GetMachineMetricsRequest>,
+    ) -> Result<Response<wire::GetMachineMetricsResponse>, Status> {
+        Service::op_get_machine_metrics(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn exec_machine_command(
+        &self,
+        request: Request<wire::ExecMachineCommandRequest>,
+    ) -> Result<Response<wire::ExecMachineCommandResponse>, Status> {
+        Service::op_exec_machine_command(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn build_image(
+        &self,
+        request: Request<tonic::Streaming<wire::BuildImageRequest>>,
+    ) -> Result<Response<wire::BuildImageResponse>, Status> {
+        let caller = Caller::of(&request);
+        self.build_image_stream(caller, request.into_inner()).await
+    }
+
+    async fn publish_machine_image(
+        &self,
+        request: Request<wire::PublishMachineImageRequest>,
+    ) -> Result<Response<wire::Image>, Status> {
+        Service::op_publish_machine_image(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    type DownloadMachineFileStream =
+        tokio_stream::wrappers::ReceiverStream<Result<wire::DownloadMachineFileResponse, Status>>;
+
+    async fn download_machine_file(
+        &self,
+        request: Request<wire::DownloadMachineFileRequest>,
+    ) -> Result<Response<Self::DownloadMachineFileStream>, Status> {
+        Service::op_download_machine_file(self, Caller::of(&request), request.into_inner()).await
+    }
+
     async fn upload_machine_file(
         &self,
         request: Request<tonic::Streaming<wire::UploadMachineFileRequest>>,
     ) -> Result<Response<wire::UploadMachineFileResponse>, Status> {
-        use wire::upload_machine_file_request::Part;
-        let inner = self.inner()?;
         let caller = Caller::of(&request);
-        let mut stream = request.into_inner();
-        let header = match stream
-            .message()
+        self.upload_machine_file_stream(caller, request.into_inner())
             .await
-            .map_err(reason::ensure)?
-            .and_then(|chunk| chunk.part)
-        {
-            Some(Part::Header(header)) => header,
-            _ => {
-                return Err(reason::invalid_argument(
-                    "the first message must be the header",
-                ));
-            }
-        };
-        let mut data = Vec::new();
-        while let Some(chunk) = stream.message().await.map_err(reason::ensure)? {
-            let Some(Part::Data(bytes)) = chunk.part else {
-                return Err(reason::invalid_argument(
-                    "expected file data after the header",
-                ));
-            };
-            if (data.len() + bytes.len()) as u64 > MAX_FILE {
-                return Err(reason::resource_exhausted(format!(
-                    "the file exceeds {MAX_FILE} bytes"
-                )));
-            }
-            data.extend_from_slice(&bytes);
-        }
-        blocking(move || inner.write_file(caller, header, data)).await
     }
 
     async fn stop_machine(
         &self,
         request: Request<wire::StopMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.stop(caller, &id)).await
+        Service::op_stop_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn seal_machine(
         &self,
         request: Request<wire::SealMachineRequest>,
     ) -> Result<Response<wire::Disk>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        blocking(move || inner.seal(caller, request)).await
+        Service::op_seal_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn restart_machine(
         &self,
         request: Request<wire::RestartMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let boot = inner.enter()?;
-        blocking(move || {
-            let _boot = boot;
-            inner.restart(caller, request.into_inner())
-        })
-        .await
+        Service::op_restart_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     type RunMachineProcessStream =
@@ -4945,32 +5592,21 @@ impl MachinesService for Service {
         &self,
         request: Request<wire::StartMachineWorkloadRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        // On a task of its own: a caller that goes away leaves the start to the host.
-        tokio::spawn(workload::start(inner, caller, request.into_inner()))
-            .await
-            .map_err(|_| reason::internal("workload task failed"))?
-            .map(Response::new)
+        Service::op_start_machine_workload(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn renew_machine_lease(
         &self,
         request: Request<wire::RenewMachineLeaseRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.renew_lease(caller, &id)).await
+        Service::op_renew_machine_lease(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn list_machines(
         &self,
         request: Request<wire::ListMachinesRequest>,
     ) -> Result<Response<wire::ListMachinesResponse>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        blocking(move || inner.list_machines(caller, request.into_inner())).await
+        Service::op_list_machines(self, Caller::of(&request), request.into_inner()).await
     }
 
     type OwnMachineStream = tokio_stream::wrappers::ReceiverStream<Result<wire::Machine, Status>>;
@@ -4979,115 +5615,44 @@ impl MachinesService for Service {
         &self,
         request: Request<wire::OwnMachineRequest>,
     ) -> Result<Response<Self::OwnMachineStream>, Status> {
-        let caller = Caller::of(&request);
-        let slot = self
-            .inner()?
-            .slot(&request.into_inner().machine_id, caller)?;
-        // A lease is the host's own deadline: a stream cannot stand in for it or extend it.
-        if slot.lease.is_set() {
-            return Err(reason::failed_precondition(
-                "a leased machine is kept alive by its lease, not by an owner stream",
-            ));
-        }
-        if slot.detached.load(Ordering::Relaxed) {
-            return Err(reason::failed_precondition(
-                "a detached machine has no owner: it lives until it is deleted",
-            ));
-        }
-        let (sender, receiver) = tokio::sync::mpsc::channel(1);
-        // Subscribed before the first read, so that no change in between is missed.
-        let mut changes = slot.changes.subscribe();
-        let epoch = slot.attach();
-        changes.mark_unchanged();
-        tokio::spawn(async move {
-            loop {
-                if !slot.owned_by(epoch) {
-                    let _ = sender
-                        .send(Err(reason::status(
-                            Code::Aborted,
-                            ErrorReason::Aborted,
-                            "a newer owner attached to this machine",
-                            &[],
-                        )))
-                        .await;
-                    break;
-                }
-                let machine = slot.machine();
-                let destroyed = machine.state == MachineState::Destroyed as i32;
-                // The stream is dropped when the caller cancels or its connection ends.
-                tokio::select! {
-                    sent = sender.send(Ok(machine)) => if sent.is_err() || destroyed { break },
-                    () = sender.closed() => break,
-                }
-                tokio::select! {
-                    _ = changes.changed() => {}
-                    () = sender.closed() => break,
-                }
-            }
-            slot.detach(epoch);
-        });
-        Ok(Response::new(tokio_stream::wrappers::ReceiverStream::new(
-            receiver,
-        )))
+        Service::op_own_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn delete_machine(
         &self,
         request: Request<wire::DeleteMachineRequest>,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let id = request.into_inner().machine_id;
-        blocking(move || inner.destroy(caller, &id)).await
+        Service::op_delete_machine(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn create_snapshot(
         &self,
         request: Request<wire::CreateSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        blocking(move || inner.snapshot(caller, request)).await
+        Service::op_create_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn get_snapshot(
         &self,
         request: Request<wire::GetSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        let saved = inner.snapshot_ready(caller, &request.name, &request.id)?;
-        Ok(Response::new(saved.wire()))
+        Service::op_get_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn delete_snapshot(
         &self,
         request: Request<wire::DeleteSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        blocking(move || inner.remove_snapshot(caller, request)).await
+        Service::op_delete_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn restore_snapshot(
         &self,
         request: Request<wire::RestoreSnapshotRequest>,
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
-        let inner = self.inner()?;
-        let caller = Caller::of(&request);
-        let request = request.into_inner();
-        let boot = inner.enter()?;
-        blocking(move || {
-            let _boot = boot;
-            inner.restore(caller, request)
-        })
-        .await
+        Service::op_restore_snapshot(self, Caller::of(&request), request.into_inner()).await
     }
 }
-
 mod build;
 mod commit;
 mod files;

@@ -26,7 +26,7 @@ const FRESH: Duration = Duration::from_secs(60);
 #[derive(Debug)]
 pub struct MachineStore {
     root: PathBuf,
-    db: Database,
+    db: Arc<Database>,
 }
 
 /// One machine this host owns: its directory, and the lock that says so.
@@ -64,6 +64,13 @@ struct Row {
 impl MachineStore {
     /// Open the registry and the machines directory of the store at `store_root`.
     pub fn open(store_root: &Path) -> io::Result<Arc<Self>> {
+        Self::open_with_database(store_root, |root| Database::open(root).map(Arc::new))
+    }
+
+    pub(crate) fn open_with_database(
+        store_root: &Path,
+        open_database: impl FnOnce(&Path) -> io::Result<Arc<Database>>,
+    ) -> io::Result<Arc<Self>> {
         let root = store_root.join("machines");
         fs::DirBuilder::new()
             .recursive(true)
@@ -71,7 +78,7 @@ impl MachineStore {
             .create(&root)?;
         Ok(Arc::new(Self {
             root: fs::canonicalize(root)?,
-            db: Database::open(store_root)?,
+            db: open_database(store_root)?,
         }))
     }
 

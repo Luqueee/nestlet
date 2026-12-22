@@ -1,3 +1,4 @@
+import type { SystemDisk } from '../facade/system_disk';
 import type { Call, Streams } from './call';
 
 /** The host's machines service. Failures reject with `HostRpcError`. */
@@ -13,8 +14,11 @@ export interface MachinesApi {
 }
 
 export interface HostConnection {
-  readonly socketPath: string;
   readonly machines: MachinesApi;
+  readonly importDisk?: (
+    source: { path: string; id: string; role: string },
+    signal: AbortSignal,
+  ) => Promise<SystemDisk>;
   /** Asks for a machine no host has, to prove the service answers: it rejects with `HostRpcError`. */
   probe(signal: AbortSignal): Promise<unknown>;
   close(): Promise<void>;

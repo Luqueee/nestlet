@@ -25,6 +25,16 @@ pub(super) struct CacheEntry {
     disk: String,
 }
 
+pub(super) struct CacheInputs<'a> {
+    pub(super) root: &'a Path,
+    pub(super) manifest_digest: &'a str,
+    pub(super) output_base: &'a Path,
+    pub(super) limits: nestlet_images::MaterializeLimits,
+    pub(super) guest_inputs: &'a [&'a Path],
+    pub(super) arch: GuestArch,
+    pub(super) format: DiskFormat,
+}
+
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -102,10 +112,24 @@ fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
         Mode::empty(),
     )?
     .into();
+    digest_file(file)
+}
+
+fn digest_file(file: File) -> io::Result<[u8; 32]> {
+    use std::os::unix::fs::FileExt;
     regular(&file, false)?;
     let mut hash = Sha256::new();
     hash.update(file.metadata()?.len().to_be_bytes());
-    io::copy(&mut &file, &mut hash)?;
+    let mut offset = 0;
+    let mut buffer = [0; 65536];
+    loop {
+        let count = file.read_at(&mut buffer, offset)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+        offset += count as u64;
+    }
     Ok(hash.finalize().into())
 }
 
@@ -127,12 +151,60 @@ impl CacheEntry {
         arch: GuestArch,
         format: DiskFormat,
     ) -> io::Result<Self> {
+        Self::new_at(
+            CacheInputs {
+                root,
+                manifest_digest,
+                output_base,
+                limits,
+                guest_inputs,
+                arch,
+                format,
+            },
+            true,
+            file_digest,
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn new_volatile(
+        inputs: CacheInputs<'_>,
+        storage: &crate::RuntimeStorage,
+        owner: &nestlet_vmm::ProcessOwner,
+    ) -> io::Result<Self> {
+        Self::new_at(inputs, false, |path| {
+            let file = match storage.relative_path(path) {
+                Ok(relative) => storage.open_file(relative, crate::StorageFileMode::Read)?,
+                Err(_) => owner.engine_asset(path)?,
+            };
+            digest_file(file)
+        })
+    }
+
+    fn new_at(
+        inputs: CacheInputs<'_>,
+        canonicalize: bool,
+        digest: impl Fn(&Path) -> io::Result<[u8; 32]>,
+    ) -> io::Result<Self> {
+        let CacheInputs {
+            root,
+            manifest_digest,
+            output_base,
+            limits,
+            guest_inputs,
+            arch,
+            format,
+        } = inputs;
         let _root = open(
             root,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?;
-        let root = fs::canonicalize(root)?;
+        let root = if canonicalize {
+            fs::canonicalize(root)?
+        } else {
+            root.to_owned()
+        };
         let base: File = open(
             output_base,
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
@@ -149,7 +221,7 @@ impl CacheEntry {
         ));
         hash.update((guest_inputs.len() as u64).to_be_bytes());
         for input in guest_inputs {
-            hash.update(file_digest(input)?);
+            hash.update(digest(input)?);
         }
         hash.update((manifest_digest.len() as u64).to_be_bytes());
         hash.update(manifest_digest.as_bytes());

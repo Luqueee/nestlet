@@ -4,6 +4,8 @@ mod build;
 mod captures;
 mod cli;
 mod control;
+#[cfg(target_os = "linux")]
+mod embedded;
 mod flock;
 mod foreground;
 mod guest_oci;
@@ -19,15 +21,21 @@ mod readiness;
 mod registry;
 mod resources;
 mod run;
+#[cfg(target_os = "linux")]
+mod runtime_storage;
 pub mod shared_volume;
 mod state;
 mod system_disks;
+#[cfg(target_os = "linux")]
+mod verified_engine;
 mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
+#[cfg(target_os = "linux")]
+pub use embedded::{EmbeddedRuntime, MessageStream};
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
@@ -55,7 +63,11 @@ pub use process::{
 pub use registry::{PullLimits, Reference, Registries, RegistryPolicy, pull_layout};
 pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
+#[cfg(target_os = "linux")]
+pub use runtime_storage::{RuntimeMetadata, RuntimeStorage, StorageFileMode};
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
+#[cfg(target_os = "linux")]
+pub use verified_engine::VerifiedEngine;
 pub use volumes::{VolumeLease, VolumeManifest, VolumeStore};
 
 #[cfg(test)]

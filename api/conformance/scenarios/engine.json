@@ -2,8 +2,63 @@
   "$schema": "../scenario.schema.json",
   "scenarios": [
     {
+      "id": "engine.nat-route",
+      "title": "A NAT system machine receives a guest default route",
+      "verifies": {
+        "capability": "sdk-embedded-runtime",
+        "requirement": "Local execution preserves SDK semantics",
+        "scenario": "Explicit NAT networking"
+      },
+      "requires": ["system_disks", "nat_network", "machine_process"],
+      "host": ["engine"],
+      "fixtures": ["system_disk"],
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "network": {"mode": "nat"}}, "capture": "machine", "expect": {"state": "running"}},
+        {"call": "exec", "on": "machine", "args": {"command": ["/bin/sh", "-c", "awk 'NR > 1 && $2 == \"00000000\" { found = 1 } END { exit !found }' /proc/net/route"]}, "expect": {"exitCode": 0}},
+        {"call": "destroy", "on": "machine"}
+      ]
+    },
+    {
+      "id": "engine.rejects-detached",
+      "title": "An embedded machine cannot outlive its runtime",
+      "verifies": {
+        "capability": "sdk-embedded-runtime",
+        "requirement": "Local execution preserves SDK semantics",
+        "scenario": "Detached machine without persistence"
+      },
+      "requires": ["system_disks"],
+      "host": ["engine"],
+      "fixtures": ["system_disk"],
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 1, "memoryMiB": 512, "detached": true}, "error": {"reason": "invalid_argument"}}
+      ]
+    },
+    {
+      "id": "engine.imports-system-disk",
+      "title": "An imported system disk supports snapshot and fork in an embedded runtime",
+      "verifies": {
+        "capability": "sdk-embedded-runtime",
+        "requirement": "Import a system disk into an embedded runtime",
+        "scenario": "Import and use a disk"
+      },
+      "requires": ["system_disks", "memory_checkpoint", "live_disk_capture"],
+      "host": ["engine"],
+      "fixtures": ["system_disk_image"],
+      "steps": [
+        {"call": "disks.import", "args": {"path": {"$fixture": "system_disk_image"}, "id": "conformance-base", "role": "system"}, "capture": "disk"},
+        {"call": "start", "args": {"system": {"$var": "disk"}, "cpus": 1, "memoryMiB": 1024}, "capture": "source", "expect": {"state": "running"}},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo retained > /var/tmp/nestlet-conformance && sync"]}, "expect": {"exitCode": 0}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snapshot"}}, "capture": "snapshot", "expect": {"containsMemory": true}},
+        {"call": "fork", "on": "source", "args": {"options": {"name": "copy"}}, "capture": "copy", "expect": {"state": "running"}},
+        {"call": "exec", "on": "copy", "args": {"command": ["/bin/sh", "-c", "cat /var/tmp/nestlet-conformance"]}, "expect": {"stdout": {"$text": "retained\n"}}},
+        {"call": "destroy", "on": "copy"},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "snapshot"}}},
+        {"call": "destroy", "on": "source"}
+      ]
+    },
+    {
       "id": "engine.starts-without-system-install",
-      "title": "With no installed host, QEMU, firmware or assets, the client launches the host from the engine and runs a command in an image machine",
+      "title": "With no system installation, the embedded runtime runs a command in an image machine",
       "verifies": {
         "capability": "sdk-bundled-engine",
         "requirement": "SDKs use the engine last",

@@ -3,7 +3,6 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::{
     Arc,
     mpsc::{self, Receiver},
@@ -16,7 +15,7 @@ use crate::{
     Machine, MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources,
     SystemDiskBoot, readiness,
 };
-use nestlet_vmm::macos_bundle;
+use nestlet_vmm::{ManagedChild, macos_bundle};
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
 #[derive(Clone, Default)]
@@ -212,7 +211,7 @@ pub struct Workspace {
     guest_control: Option<crate::control::GuestControl>,
     resources: Option<Resources>,
     cleanup: Option<Receiver<(Resources, io::Result<()>)>>,
-    conversion: Option<Child>,
+    conversion: Option<ManagedChild>,
     backend: Arc<dyn Backend>,
     directory: PathBuf,
     timeout: Duration,
@@ -524,8 +523,20 @@ impl Workspace {
         startup_timeout: Duration,
         network: Option<&NetworkConfig>,
     ) -> Result<Self, StartError> {
-        let socket = self.resources.as_ref().unwrap().socket_path();
-        self.machine = Some(match self.backend.launch(spec, &socket) {
+        let resources = self.resources.as_ref().unwrap();
+        let socket = resources.socket_path();
+        let (host_control, child_control) = match resources.control_pair() {
+            Ok(Some((host, child))) => (Some(host), Some(child)),
+            Ok(None) => (None, None),
+            Err(error) => return Err(self.failed(format!("create control channel: {error}"))),
+        };
+        let launched = if let Some(child) = child_control {
+            self.backend
+                .launch_connected(spec, resources.directory(), child, startup_timeout)
+        } else {
+            self.backend.launch(spec, &socket, startup_timeout)
+        };
+        self.machine = Some(match launched {
             Ok(machine) => machine,
             Err(error) => {
                 let cause = format!("launch {}: {error}", self.backend.name());
@@ -534,12 +545,21 @@ impl Workspace {
                 return Err(failure);
             }
         });
-        let result = readiness::wait(
-            self.resources.as_ref().unwrap().listener().unwrap(),
-            self.machine.as_deref_mut().unwrap(),
-            startup_timeout,
-            self.backend.name(),
-        );
+        let result = if let Some(control) = host_control {
+            readiness::wait_connected(
+                control,
+                self.machine.as_deref_mut().unwrap(),
+                startup_timeout,
+                self.backend.name(),
+            )
+        } else {
+            readiness::wait(
+                self.resources.as_ref().unwrap().listener().unwrap(),
+                self.machine.as_deref_mut().unwrap(),
+                startup_timeout,
+                self.backend.name(),
+            )
+        };
         match result {
             Ok(control) => self.control = Some(control),
             Err(error) => {
@@ -809,15 +829,32 @@ impl Workspace {
             .and_then(Resources::firmware_vars)
             .expect("system preparation records its variable store")
             .to_owned();
-        if let Err(error) = std::fs::copy(&image.vars, &vars) {
+        if let Err(error) = self
+            .resources
+            .as_ref()
+            .unwrap()
+            .restore_firmware(&image.vars, &vars)
+        {
             let cause = format!(
                 "restore firmware variables from {}: {error}",
                 image.vars.display()
             );
             return Err(self.failed(cause));
         }
-        let socket = self.resources.as_ref().unwrap().socket_path();
-        self.machine = Some(match self.backend.launch(spec, &socket) {
+        let resources = self.resources.as_ref().unwrap();
+        let socket = resources.socket_path();
+        let (host_control, child_control) = match resources.control_pair() {
+            Ok(Some((host, child))) => (Some(host), Some(child)),
+            Ok(None) => (None, None),
+            Err(error) => return Err(self.failed(format!("create control channel: {error}"))),
+        };
+        let launched = if let Some(child) = child_control {
+            self.backend
+                .launch_connected(spec, resources.directory(), child, timeout)
+        } else {
+            self.backend.launch(spec, &socket, timeout)
+        };
+        self.machine = Some(match launched {
             Ok(machine) => machine,
             Err(error) => {
                 let cause = format!("launch {}: {error}", self.backend.name());
@@ -829,12 +866,16 @@ impl Workspace {
         let backend = self.backend.name().to_owned();
         let machine = self.machine.as_deref_mut().unwrap();
         let result = (|| {
-            let mut control = readiness::accept_resync(
-                self.resources.as_ref().unwrap().listener().unwrap(),
-                machine,
-                timeout,
-                &backend,
-            )?;
+            let mut control = if let Some(control) = host_control {
+                readiness::resync_connected(control, machine, timeout, &backend)?
+            } else {
+                readiness::accept_resync(
+                    self.resources.as_ref().unwrap().listener().unwrap(),
+                    machine,
+                    timeout,
+                    &backend,
+                )?
+            };
             machine.load_memory(&image.memory, timeout)?;
             machine.resume(timeout)?;
             readiness::wait_ready_after_resync(&mut control, machine, timeout, &backend)?;
@@ -859,7 +900,6 @@ impl Workspace {
         directory: &Path,
         timeout: Duration,
     ) -> io::Result<crate::Checkpoint> {
-        use std::os::unix::fs::DirBuilderExt;
         if !self.backend.memory_checkpoint() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -880,9 +920,13 @@ impl Workspace {
             .machine
             .as_mut()
             .ok_or_else(|| io::Error::other("the machine is not running"))?;
-        std::fs::DirBuilder::new().mode(0o700).create(directory)?;
+        let resources = self
+            .resources
+            .as_ref()
+            .expect("running machine has resources");
+        resources.create_private_dir(directory)?;
         if let Err(error) = machine.pause(timeout) {
-            let _ = std::fs::remove_dir_all(directory);
+            let _ = resources.remove_private(directory, true);
             return Err(error);
         }
         let outcome = self.checkpoint_paused(root, directory, timeout);
@@ -894,11 +938,19 @@ impl Workspace {
         match (outcome, resumed) {
             (Ok(checkpoint), Ok(())) => Ok(checkpoint),
             (Err(error), _) => {
-                let _ = std::fs::remove_dir_all(directory);
+                let _ = self
+                    .resources
+                    .as_ref()
+                    .unwrap()
+                    .remove_private(directory, true);
                 Err(error)
             }
             (Ok(_), Err(error)) => {
-                let _ = std::fs::remove_dir_all(directory);
+                let _ = self
+                    .resources
+                    .as_ref()
+                    .unwrap()
+                    .remove_private(directory, true);
                 Err(io::Error::other(format!(
                     "the checkpoint was taken but the machine did not resume: {error}"
                 )))
@@ -921,15 +973,13 @@ impl Workspace {
             .to_owned();
         let vars = directory.join("vars.fd");
         let memory = directory.join("memory.img");
-        for path in [&vars, &memory] {
-            use std::os::unix::fs::OpenOptionsExt;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
-        }
-        std::fs::copy(&vars_source, &vars)?;
+        let resources = self
+            .resources
+            .as_ref()
+            .expect("checkpoint retains resources");
+        drop(resources.create_private_file(&vars)?);
+        drop(resources.create_private_file(&memory)?);
+        resources.restore_firmware(&vars_source, &vars)?;
         self.machine
             .as_mut()
             .expect("checked by the caller")
@@ -943,7 +993,6 @@ impl Workspace {
     /// stay in place. The guest should have synced first; without that the copy is only as
     /// complete as what the guest had written out.
     pub fn copy_workspace_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
-        use std::os::unix::fs::OpenOptionsExt;
         let overlay = self
             .resources
             .as_ref()
@@ -955,15 +1004,7 @@ impl Workspace {
             .as_mut()
             .ok_or_else(|| io::Error::other("the machine is not running"))?;
         machine.pause(timeout)?;
-        let copied = std::fs::File::open(&overlay).and_then(|mut source| {
-            let mut target = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(to)?;
-            io::copy(&mut source, &mut target)?;
-            target.sync_all()
-        });
+        let copied = self.resources.as_ref().unwrap().copy_new_file(&overlay, to);
         let resumed = self
             .machine
             .as_mut()
@@ -972,11 +1013,11 @@ impl Workspace {
         match (copied, resumed) {
             (Ok(()), Ok(())) => Ok(()),
             (Err(error), _) => {
-                let _ = std::fs::remove_file(to);
+                let _ = self.resources.as_ref().unwrap().remove_private(to, false);
                 Err(error)
             }
             (Ok(()), Err(error)) => {
-                let _ = std::fs::remove_file(to);
+                let _ = self.resources.as_ref().unwrap().remove_private(to, false);
                 Err(io::Error::other(format!(
                     "the disk was copied but the machine did not resume: {error}"
                 )))
@@ -1012,6 +1053,18 @@ impl Workspace {
             .machine
             .as_mut()
             .ok_or_else(|| io::Error::other("the machine is not running"))?;
+        #[cfg(target_os = "linux")]
+        let frozen = if let Some(storage) = resources.storage() {
+            crate::FrozenDisk::link_owned(
+                storage,
+                root,
+                &resources.current_top(),
+                resources.last_pin(),
+            )?
+        } else {
+            crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())?
+        };
+        #[cfg(not(target_os = "linux"))]
         let frozen = crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())?;
         let new_top = frozen.top_path();
         self.backend
@@ -1019,7 +1072,7 @@ impl Workspace {
             .create_overlay(frozen.path(), new_top.clone(), timeout)
             .map_err(|error| io::Error::other(format!("{}: {}", error.stage, error.source)))?;
         if let Err(error) = machine.capture_disk(&new_top, timeout) {
-            let _ = std::fs::remove_file(&new_top);
+            let _ = resources.remove_private(&new_top, false);
             return Err(error);
         }
         resources.pin(new_top, frozen.clone());
@@ -1038,6 +1091,15 @@ impl Workspace {
             .as_ref()
             .filter(|resources| resources.firmware_vars().is_some())
             .ok_or_else(|| io::Error::other("only a system disk workspace has a disk to freeze"))?;
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = resources.storage() {
+            return crate::FrozenDisk::link_owned(
+                storage,
+                root,
+                &resources.current_top(),
+                resources.last_pin(),
+            );
+        }
         crate::FrozenDisk::link(root, &resources.current_top(), resources.last_pin())
     }
 
@@ -1132,19 +1194,39 @@ impl Workspace {
         };
         // The old machine object is dropped first so that it cannot remove the new one's files.
         self.machine = None;
-        self.machine = Some(self.backend.launch(&spec, &socket).map_err(|error| {
+        let resources = self.resources.as_ref().expect("restart retains resources");
+        let (host_control, child_control) = match resources.control_pair()? {
+            Some((host, child)) => (Some(host), Some(child)),
+            None => (None, None),
+        };
+        let launched = if let Some(child) = child_control {
+            self.backend
+                .launch_connected(&spec, resources.directory(), child, timeout)
+        } else {
+            self.backend.launch(&spec, &socket, timeout)
+        };
+        self.machine = Some(launched.map_err(|error| {
             io::Error::other(format!("launch {}: {error}", self.backend.name()))
         })?);
         self.machine_stopped = false;
-        let ready = readiness::wait(
-            self.resources
-                .as_ref()
-                .and_then(Resources::listener)
-                .ok_or_else(|| io::Error::other("the readiness listener is gone"))?,
-            self.machine.as_deref_mut().expect("just launched"),
-            timeout,
-            self.backend.name(),
-        );
+        let ready = if let Some(control) = host_control {
+            readiness::wait_connected(
+                control,
+                self.machine.as_deref_mut().expect("just launched"),
+                timeout,
+                self.backend.name(),
+            )
+        } else {
+            readiness::wait(
+                self.resources
+                    .as_ref()
+                    .and_then(Resources::listener)
+                    .ok_or_else(|| io::Error::other("the readiness listener is gone"))?,
+                self.machine.as_deref_mut().expect("just launched"),
+                timeout,
+                self.backend.name(),
+            )
+        };
         let outcome = match ready {
             Ok(control) => {
                 self.control = Some(control);

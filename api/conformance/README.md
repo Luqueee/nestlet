@@ -36,7 +36,7 @@ more than one small scenario of the same setup.
 | `verifies` | The OpenSpec scenario this makes executable: `#### Scenario: <scenario>` under `### Requirement: <requirement>` in the spec of `<capability>` (`openspec/specs/<capability>` or an open change's `specs/<capability>`). Exactly one; the check fails when it does not resolve. |
 | `requires` | Capabilities (`NegotiateResponse` field names: `volumes`, `images`, `files`, `memory_checkpoint`, `build`, `image_pull`, `bridge_network`, ...) the host must report. A flag counts when true, a limit when nonzero, a list when not empty. |
 | `host` | The host kinds the scenario can pass on, `fake`, `real` and/or `engine` (below). |
-| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` or `engine` only. |
+| `fixtures` | Inputs only the host's environment provides: `system_disk` (the id of a sealed system disk), `system_disk_image` (path of a standalone bootable QCOW2), `oci_archive` (path of a bootable OCI archive), `fault_host` (a host built with the `fault-injection` feature, from `NESTLET_FAULT_HOST_BIN`; a runner without it skips the scenario naming it). A fake host provides none, so a scenario with fixtures is `real` or `engine` only. |
 | `setup.system` | Fields of the host's `system` section the scenario needs (`max_machines`, `max_archive_bytes`, and `nat`, a boolean: a fresh host offers NAT unless the scenario says `false`; and `faults`, below). Every scenario starts a fresh host, so none sees what another left. |
 | `steps` | Run in order; the first step that does not hold fails the scenario. |
 
@@ -152,7 +152,7 @@ refused or silent endpoint as `connected: false`, which is what a released forwa
 ## Host kinds
 
 A run uses one host kind and says so in its report; a claim of conformance names it.
-Both kinds are the real `nestletd` binary, started fresh for each scenario.
+External fake and real runs start a fresh `nestletd` for each scenario. Embedded runs create a private in-process runtime.
 
 - **fake**: a placeholder install directory (`XDG_DATA_HOME`) and a stand-in for QEMU that exits at once (the same host as
   `test/support/fake-host.mjs`). No guest boots, so it serves what the host decides alone: the
@@ -169,8 +169,12 @@ the reason, when its `host` lacks the host kind, when the host does not provide 
 or when the host does not report a `requires` capability (the capability is named). Nothing is
 skipped silently, and a failed scenario fails the SDK's verification.
 
-The TypeScript runner prints a summary and writes JSON:
-`{host, sdk, startedAt, outcomes: [{id, title, verifies, host, status, cause?, reason?, notes, durationMs}]}`.
+Both SDK runners print a summary and write JSON:
+`{host, execution, sdk, startedAt, outcomes: [{id, title, verifies, host, execution, status, cause?, reason?, notes, durationMs}]}`.
+
+`execution` describes the configured path, including for skipped scenarios: `mode`, `transport`,
+`connection`, and `host`. Fake and real runs use an explicit Unix socket. An `engine` run lets
+the SDK select the host, so its reported host is `unknown`; it does not prove which host ran.
 
 ## Running
 
@@ -245,4 +249,4 @@ No scenario verifies, and no run claims conformance for:
 
 ## The `engine` host kind
 
-`--host engine` runs only the scenarios that name it. The runner does not start a host: the **SDK** does, through its own default resolution, in an environment with no system install. The runner sets `PATH` to an empty directory, `HOME`, `XDG_RUNTIME_DIR`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` to empty private directories, and makes the engine in `NESTLET_ENGINE_DIR` (an unpacked engine directory) available where the SDK looks for it: TypeScript through `node_modules/@nestlet/engine-linux-x64`, Go through `$XDG_CACHE_HOME/nestlet/engine/<version>/`. It provides the fixture `oci_archive` from `NESTLET_OCI_ARCHIVE`, and skips the scenarios when either variable is missing. Its client is the SDK's zero-argument client, closed at the end of the scenario.
+For embedded runs use `--host embedded` in TypeScript or `--host engine` in Go. The SDK creates an in-process runtime without a daemon in an isolated environment with an empty `PATH` and XDG directories. It uses its packaged engine; `NESTLET_OCI_ARCHIVE` supplies the OCI fixture and `NESTLET_TEST_SYSTEM_DISK` supplies a standalone QCOW2 with the Nestlet guest agent. Each applicable system-disk scenario imports that image into its own client. Unsupported setup or missing fixtures are reported as skips. Each client closes at the end of its scenario.

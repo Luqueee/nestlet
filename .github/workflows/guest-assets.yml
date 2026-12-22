@@ -150,6 +150,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
+      - name: Build the in-process Node addon for glibc 2.28
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal
+          cd scripts && bun run setup:ci protoc zig zigbuild && cd ..
+          rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
       - run: bun scripts/engine/build.ts dist/engine/third-party dist/engine/sources
       - run: cd scripts && bun run engine:pack --third-party dist/engine/third-party --sources dist/engine/sources
       - name: The engine is complete, its programs are static and its host starts
@@ -157,6 +162,11 @@ jobs:
         run: |
           sha256sum --check ./*.sha256
           mkdir unpacked && tar -xzf nestlet-engine-*-x86_64-linux.tar.gz -C unpacked
+          cmp MANIFEST.json unpacked/MANIFEST.json
+          cmp unpacked/lib/nestlet.node nestlet-addon-*-x86_64-linux.node
+          ldd unpacked/lib/nestlet.node | tee dependencies.txt
+          ! grep -Eq 'not found|libnestlet_ffi' dependencies.txt
+          node -e "if (typeof require('./unpacked/lib/nestlet.node').open !== 'function') process.exit(1)"
           for b in nestletd qemu-system-x86_64 qemu-img passt virtiofsd mkfs.ext4 debugfs; do
             file "unpacked/bin/$b" | grep -Eq 'statically linked|static-pie linked'
           done
@@ -173,7 +183,9 @@ jobs:
           path: |
             dist/engine/${{ steps.version.outputs.version }}/*.tar.gz
             dist/engine/${{ steps.version.outputs.version }}/*.tar
+            dist/engine/${{ steps.version.outputs.version }}/*.node
             dist/engine/${{ steps.version.outputs.version }}/*.sha256
+            dist/engine/${{ steps.version.outputs.version }}/MANIFEST.json
           if-no-files-found: error
 
   release:
@@ -211,6 +223,9 @@ jobs:
             binaries/install.sh
             engine/*.tar.gz
             engine/*.tar
+            engine/*.node
+            engine/MANIFEST.json
+            engine/MANIFEST.json.sha256
       - name: Attach the files to the release of the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -220,6 +235,8 @@ jobs:
           (cd assets && sha256sum --check SHA256SUMS)
           (cd binaries && sha256sum --check ./*.sha256)
           (cd engine && sha256sum --check ./*.sha256)
+          tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz MANIFEST.json | cmp - engine/MANIFEST.json
+          tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz lib/nestlet.node | cmp - engine/nestlet-addon-*-x86_64-linux.node
           [ "${{ needs.build.outputs.version }}" = "${{ needs.engine.outputs.version }}" ]
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
@@ -227,4 +244,4 @@ jobs:
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
-            ../engine/*.tar.gz ../engine/*.tar ../engine/*.sha256
+            ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.sha256 ../engine/MANIFEST.json

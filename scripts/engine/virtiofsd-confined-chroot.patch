@@ -1,0 +1,85 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -179,6 +179,10 @@
+     override_usage = "virtiofsd --shared-dir <SHARED_DIR> --socket-path <SOCKET_PATH> [OPTIONS]"
+ )]
+ struct Opt {
++    /// Use the pre-isolated Nestlet anonymous-storage chroot.
++    #[arg(long)]
++    nestlet_confined_chroot: bool,
++
+     /// Shared directory path
+     #[arg(long, required_unless_present_any = &["compat_options", "print_capabilities"])]
+     shared_dir: Option<String>,
+@@ -903,10 +907,24 @@
+         opt.gid_map,
+     );
+ 
+-    let mountinfo_prefix = sandbox.get_mountinfo_prefix().unwrap_or_else(|error| {
+-        error!("Error getting mountinfo prefix: {error}");
+-        process::exit(1)
+-    });
++    if opt.nestlet_confined_chroot
++        && (opt.connected_fd.is_none()
++            || opt.sandbox != SandboxMode::Chroot
++            || opt.inode_file_handles != InodeFileHandlesCommandLineMode::Never
++            || opt.migration_mode == MigrationMode::FileHandles)
++    {
++        error!("--nestlet-confined-chroot requires a connected fd, chroot, and no file handles");
++        process::exit(1);
++    }
++    sandbox.confined_chroot = opt.nestlet_confined_chroot;
++    let mountinfo_prefix = if sandbox.confined_chroot {
++        None
++    } else {
++        sandbox.get_mountinfo_prefix().unwrap_or_else(|error| {
++            error!("Error getting mountinfo prefix: {error}");
++            process::exit(1)
++        })
++    };
+ 
+     // Enter the sandbox, from this point the process will be isolated (or not)
+     // as chosen in '--sandbox'.
+--- a/src/sandbox.rs
++++ b/src/sandbox.rs
+@@ -151,6 +151,7 @@
+     /// The directory that is going to be shared with the VM. The sandbox will be constructed on top
+     /// of this directory.
+     shared_dir: String,
++    pub confined_chroot: bool,
+     /// A `File` object for `/proc/self/fd` obtained from the sandboxed context.
+     proc_self_fd: Option<File>,
+     /// A `File` object for `/proc/self/mountinfo` obtained from the sandboxed context.
+@@ -172,6 +173,7 @@
+     ) -> Self {
+         Sandbox {
+             shared_dir,
++            confined_chroot: false,
+             proc_self_fd: None,
+             mountinfo_fd: None,
+             sandbox_mode,
+@@ -549,6 +551,24 @@
+     }
+ 
+     pub fn enter_chroot(&mut self) -> Result<(), Error> {
++        if self.confined_chroot {
++            oslib::mount("/proc/self/fd".into(), "/proc", None, libc::MS_BIND)
++                .map_err(Error::BindMountProcSelfFd)?;
++            let fd =
++                unsafe { libc::open(b"/proc\0".as_ptr().cast(), libc::O_PATH | libc::O_CLOEXEC) };
++            if fd < 0 {
++                return Err(Error::OpenProcSelfFd(std::io::Error::last_os_error()));
++            }
++            self.proc_self_fd = Some(unsafe { File::from_raw_fd(fd) });
++            let c_shared_dir = CString::new(self.shared_dir.clone()).unwrap();
++            if unsafe { libc::chroot(c_shared_dir.as_ptr()) } != 0 {
++                return Err(Error::Chroot(std::io::Error::last_os_error()));
++            }
++            if unsafe { libc::chdir(b"/\0".as_ptr().cast()) } != 0 {
++                return Err(Error::ChrootChdir(std::io::Error::last_os_error()));
++            }
++            return Ok(());
++        }
+         let c_proc_self_fd = CString::new("/proc/self/fd").unwrap();
+         let proc_self_fd = unsafe { libc::open(c_proc_self_fd.as_ptr(), libc::O_PATH) };
+         if proc_self_fd < 0 {

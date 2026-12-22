@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 use nestlet_images::{
     GuestArch, LayerInfo, MaterializeLimits, OciError, OciLimits, describe_oci_layout,
-    scan_oci_layers,
+    describe_oci_layout_at, scan_oci_layers_at,
 };
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
@@ -256,11 +256,28 @@ impl ImageCatalog {
     /// Open or create the catalog under a system disk store root. Staging of hosts that are
     /// gone is swept; staging of running hosts is left alone.
     pub fn open(store_root: &Path, limits: ImageLimits) -> io::Result<Self> {
+        Self::open_at(store_root, limits, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_volatile(
+        storage: &crate::RuntimeStorage,
+        limits: ImageLimits,
+    ) -> io::Result<Self> {
+        storage.create_dir_all(Path::new("store"))?;
+        Self::open_at(&storage.logical_path(Path::new("store"))?, limits, false)
+    }
+
+    fn open_at(store_root: &Path, limits: ImageLimits, canonicalize: bool) -> io::Result<Self> {
         let root = store_root.join("images");
         for sub in ["layouts", "pins", "tmp"] {
             private_dir(&root.join(sub))?;
         }
-        let root = fs::canonicalize(root)?;
+        let root = if canonicalize {
+            fs::canonicalize(root)?
+        } else {
+            root
+        };
         let staging = StagingArea::open(&root.join("sessions"))?;
         let mut catalog = Self {
             root,
@@ -530,10 +547,14 @@ impl ImageCatalog {
 
     fn publish(&self, staging: &Path, tag: Option<&str>, actor: Actor) -> io::Result<ImageInfo> {
         let arch = GuestArch::native();
+        let layout = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(staging)?;
         let described =
-            describe_oci_layout(staging, arch, OciLimits::default()).map_err(verification)?;
-        scan_oci_layers(
-            staging,
+            describe_oci_layout_at(&layout, arch, OciLimits::default()).map_err(verification)?;
+        scan_oci_layers_at(
+            &layout,
             arch,
             OciLimits::default(),
             MaterializeLimits::default(),

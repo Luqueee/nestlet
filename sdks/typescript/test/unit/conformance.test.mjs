@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { conformanceDir, conformanceProblems } from '../../scripts/check-conformance.mjs';
 import { runSteps } from '../conformance/steps.mjs';
+import { embeddedLimitation, executionMode, summary } from '../conformance/report.ts';
 import { mismatches, resolve } from '../conformance/values.mjs';
 import { MachineError } from '../../dist/index.js';
 
@@ -38,6 +39,66 @@ const valid = {
   host: ['fake'],
   steps: [{ call: 'openVolume', args: { volume: 'x' }, error: { reason: 'not_found' } }],
 };
+
+await test('reports distinguish explicit external hosts from an in-process runtime', () => {
+  for (const [kind, connection, host] of [
+    ['fake', 'explicit-socket', 'fake'],
+    ['real', 'explicit-socket', 'real'],
+  ]) {
+    assert.deepEqual(executionMode(kind), {
+      mode: 'external',
+      transport: 'unix-socket',
+      connection,
+      host,
+    });
+    assert.match(summary(kind, [], 'report.json'), new RegExp(`${connection}, ${host}`));
+  }
+  assert.deepEqual(executionMode('embedded'), {
+    mode: 'embedded',
+    transport: 'in-process',
+    connection: 'private-runtime',
+    host: 'embedded',
+  });
+  assert.throws(() => executionMode('unknown'), /unknown host kind/);
+});
+
+await test('embedded skips only scenarios that require an external-host lifecycle or configuration', () => {
+  const scenario = { host: ['real'], steps: [{ call: 'start' }] };
+  assert.equal(embeddedLimitation(scenario), undefined);
+  assert.match(
+    embeddedLimitation({ ...scenario, steps: [{ call: 'host.restart' }] }),
+    /volatile runtimes/,
+  );
+  assert.match(
+    embeddedLimitation({ ...scenario, steps: [{ call: 'client.connect' }] }),
+    /volatile runtimes/,
+  );
+  assert.match(
+    embeddedLimitation({ ...scenario, steps: [{ call: 'start', args: { detached: true } }] }),
+    /cannot outlive/,
+  );
+  assert.equal(
+    embeddedLimitation({
+      ...scenario,
+      steps: [{ call: 'start', args: { detached: true }, error: { reason: 'invalid_argument' } }],
+    }),
+    undefined,
+  );
+  assert.match(
+    embeddedLimitation({ ...scenario, setup: { system: { nat: false } } }),
+    /configuration: nat/,
+  );
+  assert.match(embeddedLimitation({ ...scenario, host: ['fake'] }), /not embedded/);
+  assert.equal(embeddedLimitation({ ...scenario, host: ['engine'] }), undefined);
+  assert.match(
+    embeddedLimitation({
+      ...scenario,
+      setup: { system: { max_machines: 1 } },
+      steps: [{ error: { reason: 'resource_exhausted' } }],
+    }),
+    /max_machines/,
+  );
+});
 
 await test('every scenario of the repository is valid and names an OpenSpec scenario that exists', () => {
   assert.deepEqual(conformanceProblems(), []);

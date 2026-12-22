@@ -54,6 +54,148 @@ fn child(store: &SystemDiskStore, id: &str, parent: &str, payload: &str) {
     store.finish(&staging, id, Some(parent), "node-a").unwrap();
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn embedded_import_publication_capacity_errors_are_resource_exhausted() {
+    for errno in [libc::ENOSPC, libc::EDQUOT] {
+        let status = crate::host_grpc::machines::status_of(io::Error::from_raw_os_error(errno));
+        assert_eq!(status.code(), tonic::Code::ResourceExhausted);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[allow(clippy::result_large_err)]
+fn embedded_import_cancelled_before_copy_does_not_publish() {
+    let (dir, store) = store();
+    let source = dir.0.join("source");
+    qcow2(&source, None, "data");
+    let backend = crate::QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into());
+    let result = store.import_embedded(
+        File::open(&source).unwrap(),
+        "base",
+        "node-a",
+        &backend,
+        &|| true,
+        &mut |_| panic!("cancelled import must not publish"),
+    );
+    assert_eq!(result.unwrap_err().code(), tonic::Code::Cancelled);
+    assert!(!store.manifest_path("base").exists());
+    assert_eq!(fs::read_dir(&store.staging.dir).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[allow(clippy::result_large_err)]
+fn embedded_import_cancelled_after_copy_starts_cleans_staging() {
+    use std::sync::atomic::AtomicUsize;
+    let (dir, store) = store();
+    let source = dir.0.join("large");
+    let file = File::create(&source).unwrap();
+    file.set_len(2 << 20).unwrap();
+    drop(file);
+    let original = fs::read(&source).unwrap();
+    let calls = AtomicUsize::new(0);
+    let backend = crate::QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into());
+    let result = store.import_embedded(
+        File::open(&source).unwrap(),
+        "base",
+        "node-a",
+        &backend,
+        &|| calls.fetch_add(1, Ordering::Relaxed) != 0,
+        &mut |_| panic!("cancelled import must not publish"),
+    );
+    assert_eq!(result.unwrap_err().code(), tonic::Code::Cancelled);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    assert!(!store.manifest_path("base").exists());
+    assert_eq!(fs::read_dir(&store.staging.dir).unwrap().count(), 0);
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[allow(clippy::result_large_err)]
+fn embedded_import_exhausted_storage_cleans_staging() {
+    let dir = Dir::new();
+    let source = dir.0.join("large");
+    let file = File::create(&source).unwrap();
+    file.set_len(2 << 20).unwrap();
+    drop(file);
+    let original = fs::read(&source).unwrap();
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let store = SystemDiskStore::open_volatile(&storage).unwrap();
+    let backend = crate::QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into());
+    let result = store.import_embedded(
+        File::open(&source).unwrap(),
+        "base",
+        "node-a",
+        &backend,
+        &|| false,
+        &mut |_| panic!("exhausted import must not publish"),
+    );
+    assert_eq!(result.unwrap_err().code(), tonic::Code::ResourceExhausted);
+    assert!(!store.manifest_path("base").exists());
+    assert_eq!(fs::read_dir(&store.staging.dir).unwrap().count(), 0);
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires qemu-img"]
+#[allow(clippy::result_large_err)]
+fn embedded_import_validates_and_copies_without_changing_source() {
+    use std::io::{Seek, SeekFrom};
+    let (dir, store) = store();
+    let source = dir.0.join("source.qcow2");
+    assert!(
+        std::process::Command::new("qemu-img")
+            .args(["create", "-f", "qcow2"])
+            .arg(&source)
+            .arg("1M")
+            .status()
+            .unwrap()
+            .success()
+    );
+    let original = fs::read(&source).unwrap();
+    let backend = crate::QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into());
+    let mut file = File::open(&source).unwrap();
+    file.seek(SeekFrom::Start(7)).unwrap();
+    let run = |file: File, id: &str| {
+        store.import_embedded(file, id, "node-a", &backend, &|| false, &mut |publish| {
+            let manifest = publish().map_err(crate::host_grpc::machines::status_of)?;
+            Ok(manifest.id.into_bytes())
+        })
+    };
+    assert_eq!(run(file.try_clone().unwrap(), "base").unwrap(), b"base");
+    assert_eq!(file.stream_position().unwrap(), 7);
+    assert_eq!(
+        run(File::open(&source).unwrap(), "base")
+            .unwrap_err()
+            .code(),
+        tonic::Code::AlreadyExists
+    );
+    fs::write(&source, b"changed").unwrap();
+    assert_eq!(
+        run(File::open(&source).unwrap(), "base")
+            .unwrap_err()
+            .code(),
+        tonic::Code::AlreadyExists
+    );
+    assert_eq!(fs::read(store.verify("base").unwrap()).unwrap(), original);
+    assert!(run(File::open(&source).unwrap(), "broken").is_err());
+    let backing = dir.0.join("backing");
+    qcow2(&backing, Some(Path::new("/outside")), "data");
+    assert!(run(File::open(backing).unwrap(), "backed").is_err());
+    assert!(!store.manifest_path("broken").exists());
+    assert!(!store.manifest_path("backed").exists());
+    let external = dir.0.join("external");
+    let mut image = original;
+    image[79] |= 4;
+    fs::write(&external, image).unwrap();
+    assert!(run(File::open(external).unwrap(), "external").is_err());
+    assert!(!store.manifest_path("external").exists());
+}
+
 #[test]
 fn a_base_is_published_read_only_and_alteration_is_detected() {
     let (dir, store) = store();

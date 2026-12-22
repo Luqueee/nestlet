@@ -49,6 +49,44 @@ pub(crate) fn accept_resync(
     }
 }
 
+/// Send restore resynchronization without blocking past the startup deadline.
+pub(crate) fn resync_connected(
+    mut stream: UnixStream,
+    machine: &mut dyn Machine,
+    timeout: Duration,
+    backend: &str,
+) -> io::Result<UnixStream> {
+    stream.set_nonblocking(true)?;
+    let started = Instant::now();
+    let mut sent = 0;
+    while sent < RESYNC.len() {
+        if let Some(status) = machine.exited()? {
+            return Err(io::Error::other(format!(
+                "{backend} exited before resynchronization: {status}"
+            )));
+        }
+        if started.elapsed() >= timeout {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "resynchronization deadline exceeded",
+            ));
+        }
+        match stream.write(&RESYNC[sent..]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "resynchronization channel disconnected",
+                ));
+            }
+            Ok(count) => sent += count,
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => thread::sleep(POLL),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(stream)
+}
+
 /// Skip whatever the old session still sent and wait for the agent's readiness message.
 pub(crate) fn wait_ready_after_resync(
     stream: &mut UnixStream,
@@ -116,8 +154,27 @@ pub(crate) fn wait(
     backend: &str,
 ) -> io::Result<UnixStream> {
     listener.set_nonblocking(true)?;
+    wait_inner(Some(listener), None, machine, timeout, backend)
+}
+
+pub(crate) fn wait_connected(
+    stream: UnixStream,
+    machine: &mut dyn Machine,
+    timeout: Duration,
+    backend: &str,
+) -> io::Result<UnixStream> {
+    stream.set_nonblocking(true)?;
+    wait_inner(None, Some(stream), machine, timeout, backend)
+}
+
+fn wait_inner(
+    listener: Option<&UnixListener>,
+    mut stream: Option<UnixStream>,
+    machine: &mut dyn Machine,
+    timeout: Duration,
+    backend: &str,
+) -> io::Result<UnixStream> {
     let started = Instant::now();
-    let mut stream: Option<UnixStream> = None;
     let mut received = 0;
     loop {
         if machine.guest_network_failed() {
@@ -135,7 +192,10 @@ pub(crate) fn wait(
             ));
         }
         if stream.is_none() {
-            match listener.accept() {
+            match listener
+                .expect("listener is present until a connection is accepted")
+                .accept()
+            {
                 Ok((connection, _)) => {
                     connection.set_nonblocking(true)?;
                     stream = Some(connection);

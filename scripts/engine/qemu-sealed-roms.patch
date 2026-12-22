@@ -1,0 +1,103 @@
+--- a/util/datadir.c
++++ b/util/datadir.c
+@@ -26,4 +26,5 @@
+ #include "qemu/osdep.h"
+ #include "qemu/datadir.h"
+ #include "qemu/cutils.h"
++#include "qemu/error-report.h"
+ #include "trace.h"
+@@ -30,5 +30,60 @@
+ static const char *data_dir[16];
+ static int data_dir_idx;
+ 
++#ifdef CONFIG_LINUX
++/* Embedded engines supply sealed firmware without a mutable data directory. */
++static const char *const nestlet_roms[] = {
++    "bios-256k.bin", "kvmvapic.bin", "linuxboot_dma.bin", "efi-virtio.rom",
++};
++static int nestlet_rom_fds[G_N_ELEMENTS(nestlet_roms)];
++static bool nestlet_rom_mode;
++
++static void nestlet_set_rom_fds(const char *arg)
++{
++    const int required = F_SEAL_WRITE | F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL;
++    int raw_fds[G_N_ELEMENTS(nestlet_roms)];
++    size_t i;
++
++    if (nestlet_rom_mode) {
++        error_report("duplicate sealed ROM map");
++        exit(EXIT_FAILURE);
++    }
++    for (i = 0; i < G_N_ELEMENTS(nestlet_roms); i++) {
++        char *end;
++        unsigned long value;
++        struct stat st;
++        int seals, fd;
++
++        errno = 0;
++        if (!g_ascii_isdigit(*arg)) {
++            error_report("invalid sealed ROM descriptor");
++            exit(EXIT_FAILURE);
++        }
++        value = strtoul(arg, &end, 10);
++        if (errno || value > INT_MAX ||
++            *end != (i + 1 == G_N_ELEMENTS(nestlet_roms) ? '\0' : ',')) {
++            error_report("invalid sealed ROM descriptor");
++            exit(EXIT_FAILURE);
++        }
++        fd = (int)value;
++        seals = fcntl(fd, F_GET_SEALS);
++        if (fstat(fd, &st) < 0 || !S_ISREG(st.st_mode) || seals < 0 ||
++            (seals & required) != required) {
++            error_report("ROM %s is not a sealed memfd", nestlet_roms[i]);
++            exit(EXIT_FAILURE);
++        }
++        raw_fds[i] = fd;
++        arg = *end ? end + 1 : end;
++    }
++    for (i = 0; i < G_N_ELEMENTS(nestlet_roms); i++) {
++        nestlet_rom_fds[i] = fcntl(raw_fds[i], F_DUPFD_CLOEXEC, 3);
++        if (nestlet_rom_fds[i] < 0) {
++            error_report("cannot retain sealed ROM %s", nestlet_roms[i]);
++            exit(EXIT_FAILURE);
++        }
++    }
++    nestlet_rom_mode = true;
++}
++#endif
+ char *qemu_find_file(QemuFileType type, const char *name)
+ {
+@@ -37,6 +92,19 @@
+     const char *subdir;
+     char *buf;
+ 
++#ifdef CONFIG_LINUX
++    if (nestlet_rom_mode) {
++        for (i = 0; i < G_N_ELEMENTS(nestlet_roms); i++) {
++            if (type == QEMU_FILE_TYPE_BIOS && !strcmp(name, nestlet_roms[i])) {
++                buf = g_strdup_printf("/proc/self/fd/%d", nestlet_rom_fds[i]);
++                trace_load_file(name, buf);
++                return buf;
++            }
++        }
++        error_report("ROM %s is not in the sealed ROM map", name);
++        exit(EXIT_FAILURE);
++    }
++#endif
+     /* Try the name as a straight path first */
+     if (access(name, R_OK) == 0) {
+         trace_load_file(name, name);
+@@ -73,6 +141,13 @@
+     if (path == NULL) {
+         return;
+     }
++#ifdef CONFIG_LINUX
++    if (g_str_has_prefix(path, "nestlet-fd-map=")) {
++        nestlet_set_rom_fds(path + strlen("nestlet-fd-map="));
++        g_free(path);
++        return;
++    }
++#endif
+     if (data_dir_idx == ARRAY_SIZE(data_dir)) {
+         return;
+     }

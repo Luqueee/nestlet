@@ -11,6 +11,7 @@ import { toMachineReply } from '../facade/machine_wire';
 import { attachment, networkPlan } from './network';
 import { MachineConfigError, mapped, replayed } from './errors';
 import { workloadCalls } from './workload';
+import { nonEmpty } from './references';
 import type { CreateMachineOptions } from '../model/workload';
 import type { Transport } from './transport';
 
@@ -105,6 +106,7 @@ export function machineClient(
   host: () => Promise<HostConnection>,
   closing: AbortSignal,
   lifecycle?: Lifecycle,
+  embedded = false,
 ): { readonly client: MachineClient; close(): Promise<void> } {
   const machines = async () => (await host()).machines;
   const transport = { machines, signal: closing };
@@ -119,6 +121,19 @@ export function machineClient(
   const owner = owned(transport, negotiate, live, { operations, lifecycle });
   return {
     client: {
+      async importSystemDisk(source) {
+        if (!embedded)
+          throw new MachineConfigError('importSystemDisk', 'requires an embedded client');
+        const path = nonEmpty('path', source?.path);
+        const id = nonEmpty('id', source?.id);
+        const role = nonEmpty('role', source?.role);
+        closing.throwIfAborted();
+        const connection = await host();
+        const importDisk = connection.importDisk;
+        if (!importDisk)
+          throw new MachineConfigError('importSystemDisk', 'requires an embedded client');
+        return mapped('importSystemDisk', () => importDisk({ path, id, role }, closing));
+      },
       negotiate,
       ...operations,
       open: (id) => openObserver(transport, id, negotiate),

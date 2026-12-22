@@ -178,6 +178,34 @@ fn guest_platform(backend: &dyn Backend) -> io::Result<Platform> {
 }
 
 impl Host {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn new_volatile(
+        storage: &crate::RuntimeStorage,
+        engine: &crate::VerifiedEngine,
+        backend: Arc<dyn Backend>,
+        engine_root: &Path,
+    ) -> io::Result<Self> {
+        storage.create_dir_all(Path::new("guest"))?;
+        storage.create_dir_all(Path::new("cache"))?;
+        for name in ["boot.qcow2", "blank.qcow2"] {
+            storage.copy_engine_asset(
+                engine,
+                &format!("guest/{name}"),
+                &Path::new("guest").join(name),
+            )?;
+        }
+        Ok(Self {
+            platform: guest_platform(backend.as_ref())?,
+            backend,
+            kernel: engine_root.join("guest/kernel"),
+            initramfs: engine_root.join("guest/initramfs.cpio.gz"),
+            boot_image: storage.logical_path(Path::new("guest/boot.qcow2"))?,
+            blank_disk: storage.logical_path(Path::new("guest/blank.qcow2"))?,
+            cache_dir: storage.logical_path(Path::new("cache"))?,
+            mkfs_ext4: engine_root.join("bin/mkfs.ext4"),
+        })
+    }
+
     /// Check every asset and resolve every tool before anything is created.
     ///
     /// Fails with [`io::ErrorKind::NotFound`] or [`io::ErrorKind::InvalidInput`]

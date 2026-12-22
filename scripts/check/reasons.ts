@@ -2,7 +2,7 @@
 // `except`, `ignore`, `ignore_only` or `excludes` in buf.yaml, a top-level entry of
 // api-linter.yaml, or an in-proto `(-- api-linter: ... --)` directive without
 // `aip.dev/not-precedent:` text. A reason is a comment on the line above the entry
-// (or after it on the same line). Usage: bun api/reasons.ts [root]
+// (or after it on the same line). Usage: bun check/reasons.ts [root]
 import { root as repoRoot } from '../lib/root';
 
 const hasReason = (prev: string, line: string) =>

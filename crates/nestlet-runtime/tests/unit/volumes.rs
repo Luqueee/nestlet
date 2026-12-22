@@ -69,6 +69,26 @@ fn recovery_identifies_the_live_creator_without_guessing_from_pid_alone() {
 }
 
 #[test]
+fn explicitly_user_mode_stores_keep_data_and_ownership_isolated() {
+    let first = Dir::new("explicit-mode-first");
+    let second = Dir::new("explicit-mode-second");
+    let a = VolumeStore::open_for_mode(&first.0, false).unwrap();
+    let b = VolumeStore::open_for_mode(&second.0, false).unwrap();
+
+    let volume = a.create(uid(), "data", None).unwrap();
+    fs::write(text(&volume.path).join("value"), b"first").unwrap();
+    let other = b.create(uid(), "data", None).unwrap();
+    assert_ne!(volume.path, other.path);
+    assert!(!text(&other.path).join("value").exists());
+    let another_uid = uid().wrapping_add(1);
+    let external = first.external("wrong-owner");
+    assert_eq!(
+        kind(a.create(another_uid, "outside", Some(external.to_str().unwrap()))),
+        ErrorKind::PermissionDenied
+    );
+}
+
+#[test]
 fn independent_copy_directories_are_private_and_not_reused() {
     let dir = Dir::new("copies");
     let store = store(&dir);

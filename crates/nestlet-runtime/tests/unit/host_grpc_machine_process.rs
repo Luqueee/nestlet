@@ -378,6 +378,114 @@ async fn only_a_running_known_machine_with_a_capable_guest_starts_a_process() {
 }
 
 #[tokio::test]
+async fn shutdown_cancels_a_full_process_relay_without_signalling_an_unrelated_child() {
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut unrelated = ChildGuard(
+        std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap(),
+    );
+    let (f, _id, feed, mut out, guest) = running().await;
+    for _ in 0..4 {
+        says(&guest, guest::process_event::Event::Stdout(vec![1])).await;
+    }
+    tokio::time::timeout(WAIT, async {
+        while out.as_ref().len() < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("process output did not fill");
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full process output")
+    .unwrap()
+    .unwrap();
+
+    assert!(unrelated.0.try_wait().unwrap().is_none());
+    assert_eq!(*f.probe.process_stops.lock().unwrap(), [1]);
+    tokio::time::timeout(WAIT, feed.closed())
+        .await
+        .expect("process input task remained open");
+    guest_stream_ended(&guest).await;
+    tokio::time::timeout(WAIT, async { while out.next().await.is_some() {} })
+        .await
+        .expect("process output remained open");
+}
+
+#[tokio::test]
+async fn shutdown_reports_an_unconfirmed_process_relay_and_can_retry() {
+    let (f, _id, _feed, _out, guest) = running().await;
+    f.probe.stop_hold.store(true, Ordering::SeqCst);
+    let service = f.service.clone();
+    let result = tokio::time::timeout(
+        Duration::from_secs(15),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown did not bound its wait")
+    .unwrap();
+    assert!(result.unwrap_err().contains("stream producer cleanup"));
+    f.probe.stop_hold.store(false, Ordering::SeqCst);
+    guest_stream_ended(&guest).await;
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown retry did not complete")
+    .unwrap()
+    .unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_process_request_waiting_for_its_header() {
+    let f = fixture(&[], 1);
+    let (_feed, receiver) = mpsc::channel(1);
+    let service = f.service.clone();
+    let task = tokio::spawn(async move {
+        service
+            .run_machine_process_stream(me(), ReceiverStream::new(receiver))
+            .await
+    });
+    let inner = f.service.inner().unwrap();
+    tokio::time::timeout(WAIT, async {
+        while inner.gate.lock().unwrap().streams == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("process request was not admitted");
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited for a process header")
+    .unwrap()
+    .unwrap();
+    let error = task
+        .await
+        .unwrap()
+        .expect_err("process request survived shutdown");
+    assert_eq!(error.code(), Code::Unavailable);
+}
+
+#[tokio::test]
 async fn cancelling_ends_the_guest_process_and_frees_the_machine() {
     let (f, id, feed, out, guest) = running().await;
     drop(out);

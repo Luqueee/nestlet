@@ -7,6 +7,40 @@ import (
 	"time"
 )
 
+func TestExecutionReportsConfiguredExternalPath(t *testing.T) {
+	for _, tc := range []struct {
+		kind       string
+		connection string
+		host       string
+	}{
+		{"fake", "explicit-socket", "fake"},
+		{"real", "explicit-socket", "real"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			want := executionMode{"external", "unix-socket", tc.connection, tc.host}
+			if got := executionFor(tc.kind); got != want {
+				t.Fatalf("executionFor(%q) = %+v, want %+v", tc.kind, got, want)
+			}
+			if got := summary(tc.kind, nil, "report.json"); !strings.Contains(got, tc.connection+", "+tc.host) {
+				t.Fatalf("summary does not identify execution: %s", got)
+			}
+			skipped := outcomeOf(scenario{ID: "test"}, tc.kind, "", nil)
+			if skipped.Status != "skipped" || skipped.Reason == "" || skipped.Execution != want {
+				t.Fatalf("skipped scenario lost its execution or reason: %+v", skipped)
+			}
+		})
+	}
+	t.Run("engine", func(t *testing.T) {
+		want := executionMode{"embedded", "in-process", "private-runtime", "embedded"}
+		if got := executionFor("engine"); got != want {
+			t.Fatalf("executionFor(engine) = %+v, want %+v", got, want)
+		}
+		if got := summary("engine", nil, "report.json"); !strings.Contains(got, "private-runtime, embedded") {
+			t.Fatalf("summary does not identify embedded execution: %s", got)
+		}
+	})
+}
+
 func TestWaitForSeesOutputThatArrivesLater(t *testing.T) {
 	r, w := io.Pipe()
 	c := newOutput()

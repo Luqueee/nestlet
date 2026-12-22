@@ -4,7 +4,7 @@ use std::{
     io,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
@@ -58,7 +58,7 @@ pub struct GuestOciError {
     pub start: Option<Box<StartError>>,
     /// Preparation VM retained because its termination or cleanup was unconfirmed.
     pub workspace: Option<Box<Workspace>>,
-    child: Option<Box<Child>>,
+    child: Option<Box<nestlet_vmm::ManagedChild>>,
     input: Option<Box<InputDirectory>>,
 }
 
@@ -351,15 +351,47 @@ fn prepare(
         return Err(discard_input(e, input));
     }
     let timeout = config.startup_timeout;
-    let mut child = match Command::new(request.mkfs_ext4)
-        .args(["-q", "-F", "-d"])
-        .arg(&staging)
-        .arg(&disk)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+    let mut command = Command::new(request.mkfs_ext4);
+    #[cfg(target_os = "linux")]
+    let paths = if let Some((owner, storage)) = config.backend.process_owner().and_then(|owner| {
+        owner
+            .root::<crate::RuntimeStorage>()
+            .map(|storage| (owner, storage))
+    }) {
+        let target = match owner.mapped_target() {
+            Some(target) => target,
+            None => {
+                return Err(discard_input(
+                    "embedded process owner has no storage descriptor",
+                    input,
+                ));
+            }
+        };
+        let root = PathBuf::from(format!("/proc/self/fd/{target}"));
+        let relative_staging = match storage.relative_path(&staging) {
+            Ok(path) => path,
+            Err(error) => return Err(discard_input(error, input)),
+        };
+        let relative_disk = match storage.relative_path(&disk) {
+            Ok(path) => path,
+            Err(error) => return Err(discard_input(error, input)),
+        };
+        (root.join(relative_staging), root.join(relative_disk))
+    } else {
+        (staging.clone(), disk.clone())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let paths = (staging.clone(), disk.clone());
+    command.args(["-q", "-F", "-d"]).arg(&paths.0).arg(&paths.1);
+    let mut child = match nestlet_vmm::spawn_configured(
+        config.backend.process_owner(),
+        command,
+        nestlet_vmm::ProcessRedirect::Null,
+        nestlet_vmm::ProcessRedirect::Null,
+        nestlet_vmm::ProcessRedirect::Null,
+        &[],
+        false,
+    ) {
         Ok(child) => child,
         Err(e) => return Err(discard_input(format!("start mkfs.ext4: {e}"), input)),
     };
@@ -517,25 +549,77 @@ fn guest_arch(platform: Platform) -> Result<GuestArch, String> {
     }
 }
 
-fn cache_entry(
+fn validate_cache_location(
     config: &WorkspaceConfig,
-    request: &GuestOciPreparation<'_>,
-    staging: &Path,
-) -> Result<(cache::CacheEntry, VerifiedOci), String> {
-    let layout = request
-        .layout
+    layout: &Path,
+    destination: &Path,
+) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some(storage) = config
+        .backend
+        .process_owner()
+        .and_then(|owner| owner.root::<crate::RuntimeStorage>())
+    {
+        let layout = storage
+            .relative_path(layout)
+            .map_err(|e| format!("resolve layout: {e}"))?;
+        let root = storage
+            .relative_path(destination)
+            .map_err(|e| format!("resolve cache: {e}"))?;
+        storage
+            .open_dir(layout)
+            .map_err(|e| format!("resolve layout: {e}"))?;
+        storage
+            .open_dir(root)
+            .map_err(|e| format!("resolve cache: {e}"))?;
+        if root.starts_with(layout) {
+            return Err("cache directory must be outside the OCI layout".into());
+        }
+        return Ok(());
+    }
+    let layout = layout
         .canonicalize()
         .map_err(|e| format!("resolve layout: {e}"))?;
-    let root = request
-        .destination
+    let root = destination
         .canonicalize()
         .map_err(|e| format!("resolve cache: {e}"))?;
     if root.starts_with(&layout) {
         return Err("cache directory must be outside the OCI layout".into());
     }
+    Ok(())
+}
+
+fn cache_entry(
+    config: &WorkspaceConfig,
+    request: &GuestOciPreparation<'_>,
+    staging: &Path,
+) -> Result<(cache::CacheEntry, VerifiedOci), String> {
+    validate_cache_location(config, request.layout, request.destination)?;
     let arch = guest_arch(config.platform)?;
     let image = verify_oci_layout(staging, arch, request.oci_limits)
         .map_err(|e| format!("verify cache input: {e}"))?;
+    #[cfg(target_os = "linux")]
+    if let Some((owner, storage)) = config.backend.process_owner().and_then(|owner| {
+        owner
+            .root::<crate::RuntimeStorage>()
+            .map(|storage| (owner, storage))
+    }) {
+        return cache::CacheEntry::new_volatile(
+            cache::CacheInputs {
+                root: request.destination,
+                manifest_digest: &image.manifest_digest,
+                output_base: request.output_base,
+                limits: request.materialize_limits,
+                guest_inputs: &[&config.kernel, &config.initramfs, &config.base_image],
+                arch,
+                format: config.backend.disks().overlay_format(),
+            },
+            &storage,
+            owner,
+        )
+        .map(|entry| (entry, image))
+        .map_err(|e| format!("compute cache key: {e}"));
+    }
     cache::CacheEntry::new(
         request.destination,
         &image.manifest_digest,

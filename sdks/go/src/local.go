@@ -46,7 +46,7 @@ func localBegin(ctx context.Context) (*localSession, error) {
 		pending := make(chan struct{})
 		local.pending = pending
 		local.Unlock()
-		client, err := startLocal(ctx)
+		client, err := Connect(ctx)
 		local.Lock()
 		var session *localSession
 		if err == nil {

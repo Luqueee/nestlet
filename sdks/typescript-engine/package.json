@@ -1,7 +1,7 @@
 {
   "name": "@nestlet/engine-linux-x64",
   "version": "0.0.0",
-  "description": "Nestlet engine for Linux x86-64: the host, QEMU, firmware and guest assets the nestlet package starts when nothing is installed",
+  "description": "Nestlet embedded runtime for Linux x86-64: native addon, QEMU, firmware and guest assets",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Luqueee/nestlet.git",
@@ -18,6 +18,9 @@
     "bin",
     "firmware",
     "guest",
+    "lib",
+    "share",
+    "MANIFEST.json",
     "NOTICE",
     "SOURCES.txt"
   ]

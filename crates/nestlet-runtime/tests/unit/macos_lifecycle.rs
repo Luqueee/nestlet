@@ -123,7 +123,12 @@ impl Backend for FakeMac {
         })?;
         Ok(instance)
     }
-    fn launch(&self, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Box<dyn Machine>> {
+    fn launch(
+        &self,
+        spec: &MachineSpec<'_>,
+        socket: &Path,
+        _timeout: std::time::Duration,
+    ) -> io::Result<Box<dyn Machine>> {
         let nestlet_vmm::Boot::MacOs(boot) = &spec.boot else {
             return Err(io::Error::other("not a macOS boot description"));
         };
