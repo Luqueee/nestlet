@@ -125,6 +125,7 @@ impl Backend for VzBackend {
         &self,
         spec: &MachineSpec<'_>,
         control_socket: &Path,
+        _timeout: std::time::Duration,
     ) -> io::Result<Box<dyn Machine>> {
         if !spec.filesystems.is_empty() {
             return Err(io::Error::new(

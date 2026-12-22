@@ -81,6 +81,9 @@ fn tar_bytes(entries: &[Entry]) -> Vec<u8> {
             old.linkname[..link.len()].copy_from_slice(link.as_bytes());
         }
         header.set_mode(0o644);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mtime(0);
         header.set_size(body.len() as u64);
         header.set_entry_type(tar::EntryType::new(kind));
         header.set_cksum();

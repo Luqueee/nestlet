@@ -19,7 +19,7 @@ await requireVersion(
   `api-linter ${pins.apiLinter} required`,
 );
 
-await steps.run('reasons for rule decisions', [process.execPath, 'scripts/api/reasons.ts']);
+await steps.run('reasons for rule decisions', [process.execPath, 'scripts/check/reasons.ts']);
 await steps.run('reasons check fixtures', [
   process.execPath,
   'test',

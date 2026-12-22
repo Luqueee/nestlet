@@ -11,7 +11,7 @@ use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
     fs::{self, File},
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     os::{
         fd::OwnedFd,
         unix::{
@@ -21,12 +21,13 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Command, Stdio},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
+use nestlet_vmm::spawn_owned;
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, openat, readlinkat, statat};
 
 const READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -38,16 +39,41 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
+struct PendingChild(Option<nestlet_vmm::ManagedChild>);
+
+impl Drop for PendingChild {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 /// A running `virtiofsd` exporting one directory. Stopped and cleaned up on drop.
 pub struct Share {
-    socket: PathBuf,
+    socket: Option<PathBuf>,
+    connected: Option<std::os::unix::net::UnixStream>,
     dir: Option<tempfile::TempDir>,
     run: Run,
 }
 
 enum Run {
-    Process(Child),
+    Process(nestlet_vmm::ManagedChild),
+    #[cfg(target_os = "linux")]
+    Owned(nestlet_vmm::ManagedChild),
     Unit(String),
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct OwnedShareSpec<'a> {
+    pub owner: u32,
+    pub source: &'a Path,
+    pub read_only: bool,
+    pub guest_uid: u32,
+    pub guest_gid: u32,
+    pub virtiofsd: &'a Path,
+    pub timeout: Duration,
 }
 
 impl Share {
@@ -95,8 +121,15 @@ impl Share {
                 .arg("--")
                 .arg(std::env::current_exe()?)
                 .args(args.drain(..));
-            let out = command.stdin(Stdio::null()).output()?;
+            let out = match command.stdin(Stdio::null()).output() {
+                Ok(out) => out,
+                Err(error) => {
+                    stop_unit(&unit);
+                    return Err(error);
+                }
+            };
             if !out.status.success() {
+                stop_unit(&unit);
                 return Err(io::Error::other(format!(
                     "systemd-run failed: {}",
                     String::from_utf8_lossy(&out.stderr).trim()
@@ -105,19 +138,20 @@ impl Share {
             Run::Unit(unit)
         } else {
             require_self(owner)?;
-            let child = Command::new(std::env::current_exe()?)
+            let mut command = Command::new(std::env::current_exe()?);
+            command
                 .args(&args)
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .spawn()?;
-            Run::Process(child)
+                .stdout(Stdio::null());
+            Run::Process(spawn_owned(command)?)
         };
+        let ready = socket.with_file_name("ready");
         let mut share = Share {
-            socket,
+            socket: Some(socket),
+            connected: None,
             dir: Some(dir),
             run,
         };
-        let ready = share.socket.with_file_name("ready");
         let deadline = Instant::now() + READY_TIMEOUT;
         loop {
             if fs::symlink_metadata(&ready).is_ok_and(|m| m.is_file()) {
@@ -138,14 +172,257 @@ impl Share {
         }
     }
 
-    pub fn socket(&self) -> &Path {
-        &self.socket
+    /// Start the verified virtiofsd as an owned child on an anonymous socketpair.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_owned(
+        owner: &std::sync::Arc<nestlet_vmm::ProcessOwner>,
+        spec: OwnedShareSpec<'_>,
+    ) -> io::Result<Share> {
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::net::UnixStream;
+
+        require_self(spec.owner)?;
+        if !spec.source.is_absolute() || !spec.virtiofsd.is_absolute() {
+            return Err(invalid("share source and virtiofsd paths must be absolute"));
+        }
+        let storage = owner
+            .root::<crate::RuntimeStorage>()
+            .ok_or_else(|| invalid("owned share needs runtime storage"))?;
+        let (root, internal) = match storage.relative_path(spec.source) {
+            Ok(relative) => (storage.open_dir(relative)?, true),
+            Err(_) => {
+                let slash = File::open("/")?;
+                let name = std::ffi::CString::new(spec.source.as_os_str().as_bytes())
+                    .map_err(|_| invalid("share path contains NUL"))?;
+                #[repr(C)]
+                struct OpenHow {
+                    flags: u64,
+                    mode: u64,
+                    resolve: u64,
+                }
+                let how = OpenHow {
+                    flags: (libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC) as u64,
+                    mode: 0,
+                    resolve: 0x10 | 0x02,
+                };
+                let fd = unsafe {
+                    libc::syscall(
+                        libc::SYS_openat2,
+                        slash.as_raw_fd(),
+                        name.as_ptr(),
+                        &how,
+                        std::mem::size_of::<OpenHow>(),
+                    )
+                };
+                if fd < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                (unsafe { File::from_raw_fd(fd as i32) }, false)
+            }
+        };
+        let root = if Some(root.as_raw_fd()) == owner.mapped_target() {
+            root.try_clone()?
+        } else {
+            root
+        };
+        let (client, server) = UnixStream::pair()?;
+        let server = if Some(server.as_raw_fd()) == owner.mapped_target() {
+            server.try_clone()?
+        } else {
+            server
+        };
+        let (mut logs, writer) = UnixStream::pair()?;
+        logs.set_nonblocking(true)?;
+        let mut command = Command::new(spec.virtiofsd);
+        command
+            .current_dir(format!("/proc/self/fd/{}", root.as_raw_fd()))
+            .arg(format!("--connected-fd={}", server.as_raw_fd()))
+            .args([
+                "--shared-dir=.",
+                if internal {
+                    "--sandbox=chroot"
+                } else {
+                    "--sandbox=namespace"
+                },
+                "--inode-file-handles=never",
+                "--modcaps=-dac_override:-dac_read_search:-fowner",
+                "--cache=auto",
+                "--log-level=info",
+                "--translate-uid=squash-guest:0:0:4294967295",
+                "--translate-gid=squash-guest:0:0:4294967295",
+            ])
+            .arg(format!("--translate-uid=host:0:{}:1", spec.guest_uid))
+            .arg(format!("--translate-gid=host:0:{}:1", spec.guest_gid));
+        if spec.read_only {
+            command.arg("--readonly");
+        }
+        if internal {
+            command.arg("--nestlet-confined-chroot");
+        }
+        let mut configured = nestlet_vmm::ProcessCommand::from_std(&command);
+        configured.environment.clear();
+        configured.isolate_share();
+        if !internal {
+            configured.set_verified_cwd(spec.source, root.try_clone()?.into());
+        }
+        configured.stderr = nestlet_vmm::ProcessRedirect::Fd(writer.into());
+        configured.inherit.push(server.as_raw_fd());
+        let mut child = nestlet_vmm::spawn_embedded(owner, configured)?;
+        drop(server);
+        drop(root);
+        let started = Instant::now();
+        let mut output = Vec::new();
+        let result = (|| -> io::Result<()> {
+            loop {
+                let mut buffer = [0; 4096];
+                match logs.read(&mut buffer) {
+                    Ok(0) => {
+                        return Err(io::Error::other("virtiofsd exited before becoming ready"));
+                    }
+                    Ok(count) => {
+                        output.extend_from_slice(&buffer[..count]);
+                        if output
+                            .windows(READY_LINE.len())
+                            .any(|window| window == READY_LINE)
+                        {
+                            logs.set_nonblocking(false)?;
+                            thread::Builder::new()
+                                .name("nestlet-share-log".into())
+                                .spawn(move || {
+                                    let _ = io::copy(&mut logs, &mut io::sink());
+                                })?;
+                            return Ok(());
+                        }
+                        if output.len() > 65536 {
+                            return Err(io::Error::other(
+                                "virtiofsd produced excessive startup diagnostics",
+                            ));
+                        }
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => return Err(error),
+                }
+                if let Some(status) = child.try_wait()? {
+                    return Err(io::Error::other(format!(
+                        "virtiofsd exited before readiness: {status}: {}",
+                        String::from_utf8_lossy(&output)
+                    )));
+                }
+                if started.elapsed() >= spec.timeout {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "virtiofsd readiness deadline exceeded",
+                    ));
+                }
+                thread::sleep(
+                    Duration::from_millis(10).min(spec.timeout.saturating_sub(started.elapsed())),
+                );
+            }
+        })();
+        if let Err(error) = result {
+            let kill_error = child.kill().err();
+            let cleanup = match child.try_wait() {
+                Ok(Some(_)) => None,
+                wait => {
+                    let wait_error = wait.err();
+                    let reaper = match child.defer_reap() {
+                        Ok(()) => "cleanup remains unconfirmed; a temporary reaper is collecting the child".to_owned(),
+                        Err(failure) => format!(
+                            "child could not be collected and may remain a zombie: {failure}"
+                        ),
+                    };
+                    Some(format!(
+                        "{reaper}{}{}",
+                        kill_error.map_or_else(String::new, |failure| format!(
+                            "; kill failed: {failure}"
+                        )),
+                        wait_error.map_or_else(String::new, |failure| format!(
+                            "; wait failed: {failure}"
+                        )),
+                    ))
+                }
+            };
+            return Err(io::Error::new(
+                error.kind(),
+                match cleanup {
+                    Some(cleanup) => format!("{error}; {cleanup}"),
+                    None => error.to_string(),
+                },
+            ));
+        }
+        Ok(Share {
+            socket: None,
+            connected: Some(client),
+            dir: None,
+            run: Run::Owned(child),
+        })
+    }
+
+    /// Transfer the single connected endpoint, or describe the daemon's named socket.
+    pub fn take_endpoint(&mut self) -> io::Result<nestlet_vmm::FilesystemSocket> {
+        if let Some(stream) = self.connected.take() {
+            Ok(nestlet_vmm::FilesystemSocket::connected(stream))
+        } else if let Some(path) = &self.socket {
+            Ok(nestlet_vmm::FilesystemSocket::Path(path.clone()))
+        } else {
+            Err(io::Error::other("share endpoint has already been consumed"))
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stop_owned(&mut self, timeout: Duration) -> io::Result<()> {
+        let Run::Owned(child) = &mut self.run else {
+            return Ok(());
+        };
+        drop(self.connected.take());
+        let wait = |child: &mut nestlet_vmm::ManagedChild| {
+            child.try_wait().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("virtiofsd cleanup is unconfirmed: {error}"),
+                )
+            })
+        };
+        if wait(child)?.is_some() {
+            return Ok(());
+        }
+        if let Err(error) = child.kill() {
+            if wait(child)?.is_some() {
+                return Ok(());
+            }
+            return Err(io::Error::new(
+                error.kind(),
+                format!("virtiofsd cleanup is unconfirmed; kill failed: {error}"),
+            ));
+        }
+        let started = Instant::now();
+        loop {
+            if wait(child)?.is_some() {
+                return Ok(());
+            }
+            if started.elapsed() >= timeout {
+                return match child.defer_reap() {
+                    Ok(()) => Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "virtiofsd cleanup is unconfirmed; a temporary reaper is collecting it",
+                    )),
+                    Err(error) => Err(io::Error::other(format!(
+                        "virtiofsd could not be collected and may remain a zombie: {error}"
+                    ))),
+                };
+            }
+            thread::sleep(Duration::from_millis(10).min(timeout.saturating_sub(started.elapsed())));
+        }
     }
 
     /// `false` once the worker (and so `virtiofsd`) is gone.
     pub fn is_alive(&mut self) -> io::Result<bool> {
         match &mut self.run {
             Run::Process(child) => Ok(child.try_wait()?.is_none()),
+            #[cfg(target_os = "linux")]
+            Run::Owned(child) => Ok(child.try_wait()?.is_none()),
             Run::Unit(unit) => {
                 let out = Command::new("systemctl")
                     .args(["show", "--property=ActiveState", "--value", unit])
@@ -164,29 +441,38 @@ impl Drop for Share {
     fn drop(&mut self) {
         match &mut self.run {
             Run::Process(child) => {
-                // SAFETY: plain signal to our own child; the worker kills virtiofsd on SIGTERM.
-                unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
-                let deadline = Instant::now() + Duration::from_secs(3);
-                while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(10));
+                if matches!(child.try_wait(), Ok(None)) {
+                    let _ = child.terminate();
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(10));
+                    }
+                    if matches!(child.try_wait(), Ok(None)) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                    }
                 }
+            }
+            #[cfg(target_os = "linux")]
+            Run::Owned(child) => {
                 if matches!(child.try_wait(), Ok(None)) {
                     let _ = child.kill();
-                    let _ = child.wait();
                 }
             }
-            Run::Unit(unit) => {
-                for verb in ["stop", "reset-failed"] {
-                    let _ = Command::new("systemctl")
-                        .args([verb, unit])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .status();
-                }
-            }
+            Run::Unit(unit) => stop_unit(unit),
         }
         drop(self.dir.take());
+    }
+}
+
+fn stop_unit(unit: &str) {
+    for verb in ["stop", "reset-failed"] {
+        let _ = Command::new("systemctl")
+            .args([verb, unit])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 }
 
@@ -217,13 +503,31 @@ pub fn copy_as_owner(
         require_self(owner)?;
         Command::new(std::env::current_exe()?)
     };
-    let out = command
+    command
         .arg("--copy-worker")
         .arg(owner.to_string())
         .arg(source)
         .arg(destination)
-        .stdin(Stdio::null())
-        .output()?;
+        .stdin(Stdio::null());
+    let out = if system {
+        command.output()?
+    } else {
+        command.stdout(Stdio::null()).stderr(Stdio::piped());
+        let mut child = PendingChild(Some(spawn_owned(command)?));
+        let process = child.0.as_mut().expect("pending child is present");
+        let mut stderr = Vec::new();
+        process
+            .take_stderr()
+            .expect("stderr is piped")
+            .read_to_end(&mut stderr)?;
+        let status = process.wait()?;
+        child.0.take();
+        std::process::Output {
+            status,
+            stdout: Vec::new(),
+            stderr,
+        }
+    };
     if !out.status.success() {
         let log = String::from_utf8_lossy(&out.stderr);
         let log: String = log.chars().take(4096).collect();
@@ -459,11 +763,17 @@ fn share_worker(a: &[OsString]) -> io::Result<i32> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    // SAFETY: only async-signal-safe prctl between fork and exec.
+    let parent_pid = std::process::id() as libc::pid_t;
+    // SAFETY: only prctl and getppid run between fork and exec.
     unsafe {
-        command.pre_exec(|| {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+        command.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if libc::getppid() != parent_pid {
+                return Err(io::Error::other(
+                    "the worker exited while starting virtiofsd",
+                ));
             }
             Ok(())
         });
@@ -487,46 +797,72 @@ fn share_worker(a: &[OsString]) -> io::Result<i32> {
     let socket_path = Path::new(socket);
     let ready_path = socket_path.with_file_name("ready");
     let mut announced = false;
-    let code = loop {
-        if TERM.load(Ordering::Relaxed)
-            || (parent != 0
-                && rustix::process::getppid()
-                    .is_none_or(|p| p.as_raw_nonzero().get() != parent as i32))
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-            break 0;
-        }
-        if let Some(status) = child.try_wait()? {
-            break status.code().filter(|c| *c != 0).unwrap_or(1);
-        }
-        if !announced
-            && ready_seen.load(Ordering::SeqCst)
-            && fs::symlink_metadata(socket_path)
-                .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type()))
-        {
-            // Create-new with no following: the marker says "sandbox entered and listening".
-            fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&ready_path)?;
-            announced = true;
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
+    let result = (|| -> io::Result<i32> {
+        let code = loop {
+            if TERM.load(Ordering::Relaxed)
+                || (parent != 0
+                    && rustix::process::getppid()
+                        .is_none_or(|p| p.as_raw_nonzero().get() != parent as i32))
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+                break 0;
+            }
+            if let Some(status) = child.try_wait()? {
+                break status.code().filter(|c| *c != 0).unwrap_or(1);
+            }
+            if !announced
+                && ready_seen.load(Ordering::SeqCst)
+                && fs::symlink_metadata(socket_path)
+                    .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type()))
+            {
+                // Create-new with no following: the marker says "sandbox entered and listening".
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&ready_path)?;
+                announced = true;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        Ok(code)
+    })();
+    if result.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
     let _ = log.join();
-    Ok(code)
+    result
 }
 
 fn copy_worker(a: &[OsString]) -> io::Result<()> {
     let [owner, source, destination] = a else {
         return Err(invalid("copy worker takes three arguments"));
     };
-    let owner = number(owner)?;
+    copy_in_process(number(owner)?, Path::new(source), Path::new(destination))
+}
+
+pub(crate) fn copy_in_process(owner: u32, source: &Path, destination: &Path) -> io::Result<()> {
     check_identity(owner)?;
-    let root = open_source(Path::new(source))?;
-    let dest = open_source(Path::new(destination))?;
+    copy_directories(owner, open_source(source)?, open_source(destination)?)
+}
+
+pub(crate) fn copy_in_storage(
+    storage: &crate::RuntimeStorage,
+    owner: u32,
+    source: &Path,
+    destination: &Path,
+) -> io::Result<()> {
+    check_identity(owner)?;
+    let open = |path: &Path| match storage.relative_path(path) {
+        Ok(relative) => storage.open_dir(relative).map(Into::into),
+        Err(_) => open_source(path),
+    };
+    copy_directories(owner, open(source)?, open(destination)?)
+}
+
+fn copy_directories(owner: u32, root: OwnedFd, dest: OwnedFd) -> io::Result<()> {
     let meta = rustix::fs::fstat(&dest)?;
     if meta.st_uid != owner || meta.st_mode as u32 & 0o7777 != 0o700 {
         return Err(invalid(

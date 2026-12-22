@@ -139,6 +139,15 @@ function build(client, args) {
   return steps.build(tag, options);
 }
 
+/** @param {NestletClient['machines']} machines @param {Args} args @param {any} handle */
+function forkMachine(machines, { source, options }, handle) {
+  const opts =
+    options?.network === undefined
+      ? options
+      : { ...options, network: networkInput(options.network) };
+  return handle ? handle.fork(opts) : machines.fork(source, opts);
+}
+
 /**
  * The operations by neutral name. `handle` is the captured machine of a step with `on`.
  * @param {NestletClient} client @returns {Record<string, Operation>}
@@ -148,6 +157,7 @@ export function operations(client) {
   return {
     negotiate: () => machines.negotiate(),
     openDisk: ({ id }) => machines.openDisk(id),
+    'disks.import': ({ path, id, role }) => machines.importSystemDisk({ path, id, role }),
     start: (args) => start(client, args),
     inspect: settled((handle) => handle.refresh()),
     refresh: settled((handle) => handle.refresh()),
@@ -164,13 +174,7 @@ export function operations(client) {
       handle ? handle.destroy().then(() => handle) : machines.deleteMachine(id),
     restart: settled((handle, { options }) => handle.restart(options)),
     seal: ({ diskId }, handle) => handle.seal(diskId),
-    fork: ({ source, options }, handle) => {
-      const opts =
-        options?.network === undefined
-          ? options
-          : { ...options, network: networkInput(options.network) };
-      return handle ? handle.fork(opts) : machines.fork(source, opts);
-    },
+    fork: (args, handle) => forkMachine(machines, args, handle),
     snapshot: ({ name, options }, handle) => handle.snapshot(name, options),
     commit: ({ tag, options }, handle) => handle.commit(tag, options),
     openSnapshot: ({ snapshot }) => machines.openSnapshot(snapshot),

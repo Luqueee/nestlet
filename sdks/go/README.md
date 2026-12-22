@@ -1,23 +1,24 @@
 # Go SDK
 
-Go client for a Nestlet host: machines booted from sealed system disks, volumes, OCI images,
-snapshots and image builds, over the host's gRPC API on a Unix socket.
+Go SDK for Nestlet machines, volumes, OCI images, snapshots and image builds. It can run its
+runtime in-process or connect to an explicitly selected host.
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
+go get github.com/Luqueee/nestlet/sdks/go/src
 ```
 
 The package is `nestlet`. See [`../README.md`](../README.md) for the contract every SDK meets.
 
 ## Example
 
-Install `nestletd` on `PATH` and its guest assets (`nestlet daemon install --user`); nothing else is needed.
-
-Without an installed host the SDK can use an **engine**: one directory holding `nestletd`, QEMU, firmware and the guest assets, downloaded once from the GitHub release matching this SDK (SHA-256 checked before extraction) into `<user cache>/nestlet/engine/<version>/`. A client with no socket picks, in order: the standard shared socket, `nestletd` on `PATH` (a system install is never shadowed), the engine; else a `*SetupError`. Linux x86-64 only, and `/dev/kvm` is still required. A development build pins no engine and downloads nothing, but uses one already in the cache.
-An optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`)
-sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local
-startup is supported on Linux. The SDK starts a host for the application and stops it when its last
-operation, client, machine and snapshot are released.
+The embedded runtime requires Linux x86-64, cgo, access to `/dev/kvm` and user namespaces. An embedded build contains
+its matching native library and engine assets; the SDK adds roughly 130 MiB of build inputs and increases
+the application binary size. Running the application does not download them or require `nestletd`.
+The repository includes development artifacts so a clean checkout can build the Go SDK. To refresh them
+after changing the native runtime, build `nestlet-ffi`, then run
+`bun scripts/engine/embed-go.ts --dev ENGINE_DIR target/release/libnestlet_ffi.a` from the repository root.
+Release preparation replaces development artifacts with an attested engine; development artifacts are
+not accepted for release.
 
 ```go
 package main
@@ -49,10 +50,10 @@ func main() {
 
 The same code is `src/example_test.go`, which `go vet` compiles, so it cannot drift from the API.
 
-Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for the opt-in real-host test, skipped unless `NESTLET_REAL_MANAGED=1`). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
+Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for opt-in embedded KVM tests). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
 
-- `OpenLocal(ctx)` exposes the full client API, including `LoadImage` and `CreateVolume`, on the same managed host without a socket. Close it when finished, and keep it open while using machines started through its builder.
-- `Connect(ctx)` returns a client for the host this user would use: the standard socket (the system host's `/run/nestlet/host.sock` when root owns it and something answers there, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something accepts connections there (a borrowed host: closing the client never stops it), else a private `nestletd --managed` from `PATH`, stopped by `Close`. When no host can run (`nestletd` missing, guest assets not installed, `/dev/kvm` unusable) it returns a `*SetupError` naming `nestlet daemon install --user`; nothing is downloaded. The former `Launch(HostConfig)` with its `HostAssets` and `Backend` fields is gone: a host's assets, store, firmware and limits are its own (install location and optional `host.json`), so there is nothing for the SDK to pass.
+- `OpenLocal(ctx)` exposes the full client API on an in-process runtime shared with local machines and snapshots. Close it when finished, and keep it open while using machines started through its builder.
+- `Connect(ctx)` creates a client with its own in-process runtime, initialized on the first RPC. It does not look for a daemon or fall back to a socket. Local setup errors include the missing prerequisite or artifact. Close the client when finished; `Close` waits for runtime shutdown.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
@@ -61,19 +62,21 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
 - `client.OpenMachine(ctx, id)` returns a read-only `*MachineObserver` (`ID`, `Name`, `State`, `Mounts`,
   `Network`, `IP`, `ImageDigest`, `Refresh`, `Workload`, `Spawn`) with no owner stream: closing the client or the observer never
   changes the machine, and an unknown or reclaimed ID is a `KindNotFound` error. `machine.Abandon()` stops
-  keeping an owned machine alive without destroying it: `Close` no longer destroys it and the host reclaims
-  it within `MachineLeaseMs`; calls on the handle keep working until the host says otherwise.
-- A `CreateMachineRequest` with `OwnershipMode: wire.OwnershipMode_OWNERSHIP_MODE_DETACHED` creates a detached
-  machine: no owner stream and no lease, and `Close` does not destroy it. It lives until `DeleteMachine` (or
-  `Machine.Destroy`). A detached machine booted from an image is kept when the host stops and the next host lists it
-  `STOPPED`, where `RestartMachine` boots it again with its files. `OwnMachine` and `RenewMachineLease`
-  on it are `FailedPrecondition`. Another client finds it with `ListMachines` and enters it with
-  `OpenMachine(...).Spawn`.
+  keeping an owned machine alive; the host reclaims it within `MachineLeaseMs`. An embedded runtime also
+  releases its machines when the client closes.
+- Embedded runtimes reject detached machines because their resources cannot outlive the client.
+  An explicitly selected external host retains its existing detached-machine behavior.
+- `client.ImportSystemDisk(ctx, nestlet.SystemDiskSource{Path: "./ubuntu.qcow2", ID: "base", Role: "server"})`
+  copies a standalone QCOW2 into the embedded runtime. It must contain a bootable system with the
+  Nestlet guest agent. The original file is not changed; the imported disk and its snapshots disappear
+  on client close. Snapshot and fork require a system-disk machine. Explicit external hosts use their
+  own disk stores and reject this local import.
 - Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
   `LoadImage` / `PullImage` / `BuildImage`.
 - Volumes are named host directories: `CreateVolume(ctx, name, &VolumeOptions{Path: "/srv/data"})` registers
-  one, a nil or empty `Path` makes the host create a managed directory, and `Volume.Path` reports it (a path
-  on the host's machine). `Builder.Mount(volume, "/data", &MountOptions{ReadOnly: true, GuestUID: 1000,
+  one, a nil or empty `Path` makes the runtime create a managed directory, and `Volume.Path` reports it.
+  An explicitly selected directory remains after shutdown; an embedded managed directory is volatile.
+  `Builder.Mount(volume, "/data", &MountOptions{ReadOnly: true, GuestUID: 1000,
   GuestGID: 1000})` mounts it; a nil option is read-write with guest owner 0:0. Any number of machines mount
   one volume. `RemoveVolume` only unregisters it. `Snapshot` and `Fork` of a machine with mounts need
   `VolumeMode: nestlet.VolumeCheckpointModeShared` (the same live directories) or
@@ -91,7 +94,7 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
     `network_plan.go` aliases it.
   - `*_gen.go`: generated by `crates/nestlet-codegen` (`lang=go`) from `api/`: the model
     aliases and the reason-to-kind table. Never edit.
-  - `client.go`, `machine.go`, `errors.go`, `host.go`, `local.go`, `local_host.go`, `build.go`: the hand-written runtime.
+  - `client.go`, `machine.go`, `errors.go`, `host.go`, `local.go`, `build.go`: the hand-written runtime.
 - `wire/`: public messages and gRPC stubs from `protoc-gen-go` and `protoc-gen-go-grpc`,
   committed so `go get` works. Direct callers manage ownership streams, request IDs,
   cancellation and cleanup through the protocol.

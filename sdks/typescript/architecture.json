@@ -188,25 +188,23 @@
   ],
   "src/host/errors.ts": [],
   "src/host/index.ts": [
-    "node:net",
     "node:path",
-    "src/host/managed.ts",
+    "src/host/embedded.ts",
     "src/model/core.ts",
     "src/rpc/channel.ts",
     "src/rpc/connection.ts"
   ],
-  "src/host/managed.ts": [
-    "node:child_process",
+  "src/host/embedded.ts": [
+    "@nestlet/engine-linux-x64/package.json",
+    "node:crypto",
     "node:fs",
     "node:fs/promises",
     "node:module",
-    "node:net",
-    "node:os",
     "node:path",
-    "node:stream",
+    "src/generated/machines_pb.ts",
     "src/host/errors.ts",
-    "src/rpc/channel.ts",
-    "src/rpc/connection.ts"
+    "src/rpc/connection.ts",
+    "src/rpc/embedded.ts"
   ],
   "src/index.ts": [
     "src/client/index.ts",
@@ -353,6 +351,7 @@
     "src/machine/machine.ts",
     "src/machine/network.ts",
     "src/machine/operations.ts",
+    "src/machine/references.ts",
     "src/machine/transport.ts",
     "src/machine/workload.ts",
     "src/model/client.ts",
@@ -376,7 +375,7 @@
     "src/machine/transport.ts",
     "src/model/core.ts"
   ],
-  "src/machine/local.ts": ["src/client/index.ts", "src/host/managed.ts", "src/model/client.ts"],
+  "src/machine/local.ts": ["src/client/index.ts", "src/host/embedded.ts", "src/model/client.ts"],
   "src/machine/machine.ts": [
     "src/facade/machine.ts",
     "src/machine/calls.ts",
@@ -518,6 +517,7 @@
   ],
   "src/model/build.ts": ["src/facade/build.ts", "src/facade/capabilities.ts"],
   "src/model/client.ts": [
+    "src/facade/system_disk.ts",
     "src/machine/api.ts",
     "src/machine/builder.ts",
     "src/model/build.ts",
@@ -556,7 +556,18 @@
     "src/rpc/reason.ts",
     "src/rpc/streams.ts"
   ],
-  "src/rpc/connection.ts": ["src/rpc/call.ts"],
+  "src/rpc/connection.ts": ["src/facade/system_disk.ts", "src/rpc/call.ts"],
+  "src/rpc/embedded.ts": [
+    "@bufbuild/protobuf",
+    "@grpc/grpc-js",
+    "src/facade/system_disk.ts",
+    "src/facade/system_disk_wire.ts",
+    "src/generated/machines_pb.ts",
+    "src/rpc/call.ts",
+    "src/rpc/connection.ts",
+    "src/rpc/machines.ts",
+    "src/rpc/reason.ts"
+  ],
   "src/rpc/machines.ts": ["@bufbuild/protobuf", "src/rpc/call.ts", "src/rpc/connection.ts"],
   "src/rpc/reason.ts": [
     "@bufbuild/protobuf",

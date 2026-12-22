@@ -1,7 +1,7 @@
 // `release:prepare` must move every crate together and never reuse or skip back a version.
 import { expect, test } from 'bun:test';
 import { root } from '../lib/root';
-import { bumpCargoToml, bumpManifest, checkNewer, parseVersion } from '../release/version';
+import { bumpCargoToml, bumpManifest, checkNewer, parseVersion, pinNpmEngine } from '../release/version';
 
 const crate = `[package]
 name = "nestlet-runtime"
@@ -31,6 +31,14 @@ test('every checked-in crate is at the runtime version, so a bump moves them all
   }
   const manifest = await Bun.file(`${root}/crates/nestlet-runtime/guest-assets.json`).text();
   expect(bumpManifest(manifest, current, '99.0.0')).toContain('"version": "99.0.0"');
+});
+
+test('npm engine pins both release assets and its exact platform package', () => {
+  const manifest = 'a'.repeat(64), addon = 'b'.repeat(64);
+  const pkg = JSON.parse(pinNpmEngine('{"name":"nestlet"}', '0.6.1', manifest, addon));
+  expect(pkg.nestletEmbedded).toEqual({ version: '0.6.1', manifestSha256: manifest, addonSha256: addon });
+  expect(pkg.optionalDependencies['@nestlet/engine-linux-x64']).toBe('0.6.1');
+  expect(() => pinNpmEngine('{}', '0.6.1', 'bad', addon)).toThrow('SHA-256');
 });
 
 test('versions are X.Y.Z and only move forward', () => {

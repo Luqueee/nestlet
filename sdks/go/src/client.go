@@ -6,6 +6,7 @@ package nestlet
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -22,7 +23,7 @@ const cleanup = 30 * time.Second
 // Client talks to one host. It is safe for concurrent use. Close it: that destroys the machines
 // it still holds.
 type Client struct {
-	conn *grpc.ClientConn
+	conn clientConnection
 	wire wire.MachinesServiceClient
 	// stop ends the host this client launched; nil for a host it did not start.
 	stop func() error
@@ -33,9 +34,11 @@ type Client struct {
 	owners context.Context
 	closed context.CancelFunc
 
-	mu       sync.Mutex
-	machines map[*Machine]struct{}
-	done     bool
+	mu        sync.Mutex
+	machines  map[*Machine]struct{}
+	done      bool
+	closeDone chan struct{}
+	closeErr  error
 }
 
 // Dial connects to a host listening on the Unix socket at path.
@@ -47,16 +50,25 @@ func Dial(path string) (*Client, error) { return connect("unix:"+path, nil) }
 // only sees the forwarder). Prefer Dial.
 func DialTCP(address string) (*Client, error) { return connect(address, nil) }
 
+type clientConnection interface {
+	grpc.ClientConnInterface
+	io.Closer
+}
+
 func connect(target string, stop func() error) (*Client, error) {
 	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return nil, err
 	}
+	return newClient(conn, stop), nil
+}
+
+func newClient(conn clientConnection, stop func() error) *Client {
 	owners, closed := context.WithCancel(context.Background())
 	return &Client{
 		conn: conn, wire: wire.NewMachinesServiceClient(conn), stop: stop,
-		owners: owners, closed: closed, machines: map[*Machine]struct{}{},
-	}, nil
+		owners: owners, closed: closed, machines: map[*Machine]struct{}{}, closeDone: make(chan struct{}),
+	}
 }
 
 // Close destroys the machines the client still holds, then closes the connection and stops the
@@ -64,8 +76,10 @@ func connect(target string, stop func() error) (*Client, error) {
 func (c *Client) Close() error {
 	c.mu.Lock()
 	if c.done {
+		done := c.closeDone
 		c.mu.Unlock()
-		return nil
+		<-done
+		return c.closeErr
 	}
 	c.done = true
 	live := make([]*Machine, 0, len(c.machines))
@@ -84,7 +98,12 @@ func (c *Client) Close() error {
 	if c.stop != nil {
 		errs = append(errs, c.stop())
 	}
-	return errors.Join(errs...)
+	err := errors.Join(errs...)
+	c.mu.Lock()
+	c.closeErr = err
+	close(c.closeDone)
+	c.mu.Unlock()
+	return err
 }
 
 // gate refuses an operation the host does not offer, before any request: the failed-precondition

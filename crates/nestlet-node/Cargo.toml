@@ -1,0 +1,18 @@
+[package]
+name = "nestlet-node"
+version = "0.6.1"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+nestlet-ffi = { path = "../nestlet-ffi", version = "=0.6.1" }
+napi = { version = "=3.17.0", features = ["tokio_rt", "napi6"] }
+napi-derive = "=3.8.0"
+libc = "=0.2.191"
+tokio = { version = "=1.54.1", features = ["net", "rt-multi-thread", "sync"] }
+
+[build-dependencies]
+napi-build = "=2.7.0"

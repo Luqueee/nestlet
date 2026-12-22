@@ -8,8 +8,8 @@ One command runs them all: `cd scripts && bun run check:api`.
 
 | Check | Config | Rule |
 |---|---|---|
-| Reasons | `scripts/api/reasons.ts` | every disabled rule or exception in `buf.yaml`, `api-linter.yaml` and in-proto `api-linter:` directives has a written reason |
-| `buf format` | none | a file under `api/` is in `buf format` style; the files listed in `scripts/api/check.ts` are exempt, with the reason |
+| Reasons | `scripts/check/reasons.ts` | every disabled rule or exception in `buf.yaml`, `api-linter.yaml` and in-proto `api-linter:` directives has a written reason |
+| `buf format` | none | a file under `api/` is in `buf format` style; the files listed in `scripts/check/api.ts` are exempt, with the reason |
 | `buf lint` | `buf.yaml` | STANDARD, minus the written exceptions |
 | `api-linter` | `api-linter.yaml` | AIP design rules; zero findings, every exception written down |
 | `buf breaking` | `buf.yaml` | `WIRE_JSON` and no deleted or renamed service or method, against the base branch |

@@ -97,7 +97,31 @@ fn version(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("PRAGMA user_version", [], |row| row.get(0))
 }
 
+fn migrate(tx: &Transaction<'_>, current: i64) -> rusqlite::Result<()> {
+    for migration in &MIGRATIONS[current as usize..] {
+        tx.execute_batch(migration)?;
+    }
+    tx.pragma_update(None, "user_version", SCHEMA_VERSION)
+}
+
 impl Database {
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn in_memory() -> io::Result<Self> {
+        let mut conn = Connection::open_in_memory().map_err(sql)?;
+        conn.pragma_update(None, "temp_store", "MEMORY")
+            .map_err(sql)?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(sql)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(sql)?;
+        migrate(&tx, 0).map_err(sql)?;
+        tx.commit().map_err(sql)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
     /// Open or create `<store_root>/nestlet.db`, migrating it forward. A file that is not a
     /// database, or one written by a newer host, is an error and is left as it was.
     pub fn open(store_root: &Path) -> io::Result<Self> {
@@ -144,10 +168,7 @@ impl Database {
                         ));
                     }
                 }
-                for migration in &MIGRATIONS[current as usize..] {
-                    tx.execute_batch(migration)?;
-                }
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+                migrate(&tx, current)?;
                 tx.commit()?;
             }
             conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
@@ -173,6 +194,28 @@ impl Database {
         }
         Ok(Self {
             conn: Mutex::new(conn),
+        })
+    }
+
+    pub(crate) fn set_disk_owner(&self, id: &str, owner: u32) -> io::Result<()> {
+        self.write(|tx| {
+            tx.execute(
+                "INSERT OR REPLACE INTO disk_owners (id, owner_uid) VALUES (?1, ?2)",
+                rusqlite::params![id, owner],
+            )
+            .map_err(sql)
+            .map(|_| ())
+        })
+    }
+
+    pub(crate) fn disk_owner(&self, id: &str) -> io::Result<Option<u32>> {
+        self.read(|conn| {
+            rusqlite::OptionalExtension::optional(conn.query_row(
+                "SELECT owner_uid FROM disk_owners WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            ))
+            .map_err(sql)
         })
     }
 

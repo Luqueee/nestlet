@@ -57,6 +57,7 @@ impl crate::Backend for AlternateBackend {
         &self,
         spec: &crate::MachineSpec<'_>,
         socket: &std::path::Path,
+        _timeout: std::time::Duration,
     ) -> std::io::Result<Box<dyn crate::Machine>> {
         *self.launch_cmdline.lock().unwrap() =
             Some(spec.boot.direct("alternate")?.cmdline.to_owned());
@@ -188,8 +189,9 @@ fn a_direct_boot_backend_without_a_console_is_refused_before_preparation() {
             &self,
             spec: &crate::MachineSpec<'_>,
             socket: &std::path::Path,
+            timeout: std::time::Duration,
         ) -> std::io::Result<Box<dyn crate::Machine>> {
-            self.0.launch(spec, socket)
+            self.0.launch(spec, socket, timeout)
         }
     }
     let fixture = Fixture::new("ready");
@@ -579,7 +581,7 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
                 "-netdev",
                 &netdev,
                 "-device",
-                "virtio-net-pci,netdev=net0",
+                "virtio-net-pci,netdev=net0,mac=52:54:00:12:34:56",
                 "-serial",
                 "stdio",
             ]);
@@ -723,9 +725,28 @@ fn invalid_bridge_requests_fail_before_launch() {
 }
 
 fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceConfig {
+    let mut header = [0u8; 104];
+    header[..4].copy_from_slice(b"QFI\xfb");
+    header[4..8].copy_from_slice(&3u32.to_be_bytes());
+    header[20..24].copy_from_slice(&16u32.to_be_bytes());
+    header[24..32].copy_from_slice(&(1u64 << 30).to_be_bytes());
+    header[36..40].copy_from_slice(&1u32.to_be_bytes());
+    header[40..48].copy_from_slice(&(2u64 << 16).to_be_bytes());
+    header[48..56].copy_from_slice(&(1u64 << 16).to_be_bytes());
+    header[56..60].copy_from_slice(&1u32.to_be_bytes());
+    header[96..100].copy_from_slice(&4u32.to_be_bytes());
+    header[100..104].copy_from_slice(&104u32.to_be_bytes());
+    fs::write(fixture.0.join("base"), header).unwrap();
+    let info = if cfg!(target_os = "linux") {
+        r#"{"filename":"base","format":"qcow2"}"#
+    } else {
+        r#"[{"filename":"base","format":"qcow2"}]"#
+    };
     super::test_support::write_executable(
         &fixture.0.join("img"),
-        "#!/bin/sh\nif [ \"$1\" = info ]; then echo '[{\"filename\":\"base\",\"format\":\"qcow2\"}]'; elif [ \"$1\" = check ]; then :; else printf overlay > \"$8\"; fi\n",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = info ]; then echo '{info}'; elif [ \"$1\" = check ]; then :; else printf overlay > \"$8\"; fi\n"
+        ),
     );
     fs::write(fixture.0.join("OVMF_CODE.fd"), b"code").unwrap();
     fs::write(fixture.0.join("OVMF_VARS.fd"), b"vars").unwrap();
@@ -887,7 +908,7 @@ fn networking_is_opt_in_and_rules_reach_qemu() {
         "{passt}"
     );
     assert!(passt.contains("--no-map-gw\n"), "{passt}");
-    assert!(args.contains("-device\nvirtio-net-pci,netdev=net0\n"));
+    assert!(args.contains("-device\nvirtio-net-pci,netdev=net0,mac=52:54:00:12:34:56\n"));
     assert_eq!(
         online.forwarded_endpoints(),
         &["127.0.0.2:31234".parse().unwrap()]

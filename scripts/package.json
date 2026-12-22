@@ -6,10 +6,10 @@
   "engines": { "bun": "1.4.2" },
   "scripts": {
     "check": "bun check/index.ts",
-    "check:api": "bun api/check.ts",
+    "check:api": "bun check/api.ts",
     "check:shell": "cd .. && git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning",
-    "test:vm": "bun vm/tests.ts",
-    "test:rig": "bun rig/run.ts",
+    "test:vm": "bun test/vm.ts",
+    "test:rig": "bun test/rig.ts",
     "setup:ci": "bun ci/tools.ts",
     "guest:build": "bun guest/build.ts",
     "guest:pin": "bun guest/pin.ts",

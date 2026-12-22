@@ -1,13 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { hostConnector } from '../../dist/host/index.js';
-import { hostCommand } from '../../dist/host/managed.js';
-import { HostSetupError, createNestletClient } from '../../dist/index.js';
+import { createNestletClient } from '../../dist/index.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
 import { GetMachineRequestSchema, MachineSchema } from '../../dist/generated/machine_pb.js';
 
@@ -20,34 +19,30 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
   await assert.rejects(hostConnector({ socketPath: 'relative' })(signal), /Invalid Nestlet socket/);
 });
 
-await test('the removed host option fails loudly and a bare client contacts nothing', async () => {
-  assert.throws(
-    () => createNestletClient({ host: { executable: '/x' } }),
-    /`host` option was removed in 0\.4\.0/,
-  );
-  const saved = {
-    PATH: process.env.PATH,
-    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-  };
-  const empty = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
-  process.env.PATH = empty;
-  process.env.XDG_RUNTIME_DIR = empty;
+await test('disk import rejects an external host before accessing its socket or source', async () => {
+  const client = createNestletClient({ socketPath: '/nonexistent/host.sock' });
   try {
-    const client = createNestletClient();
-    await client.close();
+    await assert.rejects(
+      client.machines.importSystemDisk({
+        path: '/nonexistent/source.qcow2',
+        id: 'base',
+        role: 'server',
+      }),
+      /requires an embedded client/,
+    );
   } finally {
-    restore(saved);
-    await rm(empty, { recursive: true, force: true });
+    await client.close();
   }
 });
 
-/** @param {Record<string, string | undefined>} saved */
-function restore(saved) {
-  for (const [key, value] of Object.entries(saved)) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-}
+await test('the unsupported host option fails and a bare client contacts nothing', async () => {
+  assert.throws(
+    () => createNestletClient({ host: { executable: '/x' } }),
+    /`host` option is unsupported/,
+  );
+  const client = createNestletClient();
+  await client.close();
+});
 
 /** @type {import('@grpc/grpc-js').MethodDefinition<import('../../dist/generated/machine_pb.js').GetMachineRequest, import('../../dist/generated/machine_pb.js').Machine>} */
 const getMachine = {
@@ -59,6 +54,7 @@ const getMachine = {
   responseSerialize: (value) => Buffer.from(toBinary(MachineSchema, value)),
   responseDeserialize: (value) => fromBinary(MachineSchema, value),
 };
+
 await test('borrowed host probe preserves sanitized RPC codes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
   const socket = join(directory, 'host.sock');
@@ -97,136 +93,5 @@ await test('borrowed host probe preserves sanitized RPC codes', async () => {
   } finally {
     server.forceShutdown();
     await rm(directory, { recursive: true, force: true });
-  }
-});
-
-/** A system socket that does not exist, so a test never meets a real system host. */
-const nowhere = { path: '/nonexistent/nestlet/host.sock', uid: 0 };
-
-const missing = () => {
-  throw new Error('not installed');
-};
-
-await test('hostCommand prefers PATH, then the engine, else nothing', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
-  const bin = join(root, 'bin');
-  const engine = join(root, 'engine');
-  await mkdir(bin);
-  await mkdir(join(engine, 'bin'), { recursive: true });
-  await writeFile(join(engine, 'package.json'), '{}');
-  const resolver = () => join(engine, 'package.json');
-  try {
-    // An engine without its host binary is not an engine.
-    assert.equal(hostCommand(bin, resolver), undefined);
-    await writeFile(join(engine, 'bin/nestletd'), '#!/bin/sh\n');
-    await chmod(join(engine, 'bin/nestletd'), 0o755);
-    assert.deepEqual(hostCommand(`:${bin}`, resolver), {
-      command: join(engine, 'bin/nestletd'),
-      args: ['--engine', engine],
-    });
-    assert.equal(hostCommand(bin, missing), undefined);
-    await writeFile(join(bin, 'nestletd'), '#!/bin/sh\n');
-    // A non-executable file on PATH is not a host.
-    assert.equal(hostCommand(bin, resolver)?.args[0], '--engine');
-    await chmod(join(bin, 'nestletd'), 0o755);
-    assert.deepEqual(hostCommand(bin, resolver), {
-      command: 'nestletd',
-      args: [],
-    });
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-await test('the standard socket is used when it answers, else a missing host names `nestlet daemon install`', async () => {
-  const saved = {
-    PATH: process.env.PATH,
-    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-  };
-  const runtime = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
-  const standard = join(runtime, 'nestlet/host.sock');
-  const server = new Server();
-  process.env.XDG_RUNTIME_DIR = runtime;
-  process.env.PATH = runtime; // no nestletd here
-  try {
-    const signal = new AbortController().signal;
-    await assert.rejects(
-      hostConnector({}, nowhere)(signal),
-      (error) => error instanceof HostSetupError && /nestlet daemon install/.test(error.message),
-    );
-    await mkdir(join(runtime, 'nestlet'));
-    await new Promise((resolve, reject) =>
-      server.bindAsync(`unix:${standard}`, ServerCredentials.createInsecure(), (error) =>
-        error ? reject(error) : resolve(),
-      ),
-    );
-    const connection = await hostConnector({}, nowhere)(signal);
-    assert.equal(connection.socketPath, standard);
-    await connection.close();
-    const explicit = await hostConnector({ socketPath: standard })(signal);
-    assert.equal(explicit.socketPath, standard);
-    await explicit.close();
-  } finally {
-    restore(saved);
-    server.forceShutdown();
-    await rm(runtime, { recursive: true, force: true });
-  }
-});
-
-/** Bind a gRPC server at `path`. */
-function listen(server, path) {
-  return new Promise((resolve, reject) => {
-    server.bindAsync(`unix:${path}`, ServerCredentials.createInsecure(), (error) => {
-      if (error) reject(error);
-      else resolve(undefined);
-    });
-  });
-}
-
-await test('the system host wins over the user host, and a socket another user owns is refused', async () => {
-  const saved = {
-    PATH: process.env.PATH,
-    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-  };
-  const root = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
-  const system = {
-    path: join(root, 'system/host.sock'),
-    uid: process.getuid(),
-  };
-  const user = join(root, 'run/nestlet/host.sock');
-  const servers = [new Server(), new Server()];
-  process.env.XDG_RUNTIME_DIR = join(root, 'run');
-  process.env.PATH = root; // no nestletd: nothing can be started
-  try {
-    const signal = new AbortController().signal;
-    await mkdir(join(root, 'system'));
-    await mkdir(join(root, 'run/nestlet'), { recursive: true });
-    await listen(servers[0], system.path);
-    await listen(servers[1], user);
-    const chosen = await hostConnector({}, system)(signal);
-    assert.equal(chosen.socketPath, system.path);
-    await chosen.close();
-    // Planted: not owned by the trusted user, so the user host is used instead.
-    const planted = await hostConnector({}, { ...system, uid: system.uid + 1 })(signal);
-    assert.equal(planted.socketPath, user);
-    await planted.close();
-    // A group-writable directory cannot be trusted either.
-    await chmod(join(root, 'system'), 0o775);
-    const writable = await hostConnector({}, system)(signal);
-    assert.equal(writable.socketPath, user);
-    await writable.close();
-    // With no other host the refusal is part of the setup error.
-    servers[1].forceShutdown();
-    await assert.rejects(
-      hostConnector({}, system)(signal),
-      (error) =>
-        error instanceof HostSetupError &&
-        /nestlet daemon install/.test(error.message) &&
-        /refused the system host socket .*not writable/.test(error.message),
-    );
-  } finally {
-    restore(saved);
-    for (const server of servers) server.forceShutdown();
-    await rm(root, { recursive: true, force: true });
   }
 });

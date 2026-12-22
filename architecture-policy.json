@@ -3,6 +3,8 @@
   "packages": [
     { "name": "workspace-inventory", "classification": "repository-tool", "owner": "Nestlet maintainers" },
     { "name": "nestlet-runtime", "classification": "runtime", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-ffi", "classification": "sdk-binding", "owner": "Nestlet maintainers" },
+    { "name": "nestlet-node", "classification": "sdk-binding", "owner": "Nestlet maintainers" },
     { "name": "nestlet-protocol", "classification": "protocol", "owner": "Nestlet maintainers" },
     { "name": "nestlet-agent", "classification": "guest-agent", "owner": "Nestlet maintainers" },
     { "name": "nestlet-vmm", "classification": "vmm", "owner": "Nestlet maintainers" },
@@ -11,6 +13,8 @@
     { "name": "nestlet-rig", "classification": "repository-tool", "owner": "Nestlet maintainers" }
   ],
   "allow": [
+    { "from": "nestlet-ffi", "to": "nestlet-runtime", "kind": "normal", "target": null },
+    { "from": "nestlet-node", "to": "nestlet-ffi", "kind": "normal", "target": null },
     { "from": "nestlet-runtime", "to": "nestlet-protocol", "kind": "normal", "target": null },
     { "from": "nestlet-runtime", "to": "nestlet-vmm", "kind": "normal", "target": null },
     { "from": "nestlet-runtime", "to": "nestlet-images", "kind": "normal", "target": null },

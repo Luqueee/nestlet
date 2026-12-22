@@ -6,10 +6,10 @@
 //! A process is identified by its pid *and* its start time (`/proc/<pid>/stat`, field 22), so a
 //! recycled pid is never signalled.
 
+use crate::ManagedChild;
 use std::fs;
 use std::io;
 use std::path::Path;
-use std::process::Child;
 use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -80,7 +80,11 @@ pub fn claim(dir: &Path) -> io::Result<()> {
 }
 
 /// Record `child`, a machine of this host, and its `passt` in the instance directory `dir`.
-pub(crate) fn record(child: &Child, passt: Option<&Child>, dir: &Path) -> io::Result<()> {
+pub(crate) fn record(
+    child: &ManagedChild,
+    passt: Option<&ManagedChild>,
+    dir: &Path,
+) -> io::Result<()> {
     if !cfg!(target_os = "linux") {
         return Ok(());
     }
@@ -164,7 +168,7 @@ pub fn reap_dead_hosts(root: &Path) -> io::Result<usize> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::process::{Child, Command};
 
     fn sleeper() -> Child {
         Command::new("sleep").arg("300").spawn().unwrap()

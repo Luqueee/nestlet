@@ -109,13 +109,21 @@ On a tag `v*` the workflow's `release` job attaches the four guest assets, their
 
 ## The engine
 
-The engine is what lets an SDK start a host on a machine with nothing installed: the static `nestletd`, a static `qemu-system-x86_64` (KVM only) and `qemu-img`, `passt`, `mkfs.ext4` (a copy of `mke2fs`), `debugfs`, the OVMF firmware and the guest assets, in `bin/`, `firmware/` and `guest/`, plus `NOTICE` (the licence texts) and `SOURCES.txt`. `nestletd --engine DIR` (or `NESTLET_ENGINE=DIR`) takes everything from that directory and from nowhere else, refuses an engine with a file missing and checks its guest assets against the digests compiled into the host.
+The engine supplies the native addon, QEMU, helpers, OVMF firmware and guest assets for embedded SDK execution. Its manifest identifies the files; SDK release metadata pins the manifest and native artifact. It also includes the standalone `nestletd` for external-host use, plus `NOTICE` and `SOURCES.txt`.
 
 - `bun scripts/engine/build.ts OUT SOURCES` builds the third-party programs in an Alpine image pinned by digest, from the source archives pinned by SHA-256 in `scripts/engine/versions.env` (needs Docker; about 15 minutes).
 - `cd scripts && bun run engine:pack --third-party OUT --sources SOURCES` writes `dist/engine/<version>/nestlet-engine-<version>-x86_64-linux.tar.gz`, `nestlet-engine-<version>-sources.tar` (the source archives, which the GPL programs require) and their `.sha256`. It needs `release:binaries` and `guest:build` to have run for the same version.
 - The `engine` job of `guest-assets.yml` does both on every run and checks that the programs are static and that QEMU has the devices the host uses; a tag attaches the files to the release with build provenance.
-- npm: `gh workflow run engine-package.yml -f version=<host version> -f dry-run=false` publishes `@nestlet/engine-linux-x64` from that release (npm must trust the repository for the package). The TypeScript SDK depends on it by exact version, and the Go SDK downloads the release file and checks its SHA-256 before it extracts anything; `release:prepare sdk` writes both pins from the host version in the tree and refuses when that engine is not published. Order: host release, `engine-package`, `release:prepare sdk`, `sdk-release`.
-- Real checks: `--host engine` of each SDK's conformance runner (`NESTLET_ENGINE_DIR` = an unpacked engine, `NESTLET_OCI_ARCHIVE`), which runs the SDK's own zero-argument client with an empty `PATH` and empty XDG directories.
+- npm: `gh workflow run engine-package.yml -f version=<host version> -f dry-run=false` publishes `@nestlet/engine-linux-x64` from that release (npm must trust the repository for the package). SDK release preparation verifies the attested engine, pins the TypeScript package and embeds the engine and static library in the Go module. Go applications do not download an engine at runtime. Order: host release, `engine-package`, `release:prepare sdk`, review and merge, `sdk-release`.
+- Real checks: use `--host embedded` in TypeScript or `--host engine` in Go with `NESTLET_OCI_ARCHIVE`; each uses the SDK's zero-argument client and an isolated `PATH` and XDG directories.
+
+### Adding an SDK
+
+Generate wire messages and service definitions from [`api/nestlet/machines/v1`](../../api/nestlet/machines/v1), and reuse the canonical error reasons and conformance operations rather than maintaining a second protocol. The public builders, lifecycle and error types should follow the target language's conventions. The existing generation entry points are `npm run generate` in `sdks/typescript` and `make generate` in `sdks/go`.
+
+Use the versioned C interface in [`nestlet.h`](../../crates/nestlet-ffi/include/nestlet.h); the Node adapter and Go cgo adapter are examples. Open a runtime with the packaged manifest, its pinned digest and matching version. Pass protobuf messages to calls using canonical method names. Poll the borrowed readiness descriptors without reading or closing them, handle backpressure and terminal status, and free returned buffers and handles as specified by the header. Close and cancel without blocking an event loop or racing a handle's destruction. System-disk import borrows a read-only descriptor only until the call starts.
+
+Package the matching native library and engine with the SDK: do not download them on first use or silently switch to a host. Verify the manifest, version, architecture and artifacts before execution; retain the engine's notices and source distribution. Follow the [shared conformance instructions](../../api/conformance/README.md), run both external and embedded modes where applicable, and test cleanup and process death with KVM. Supply `NESTLET_TEST_SYSTEM_DISK` to exercise system-disk import, snapshot and fork.
 
 ## Versioning
 
@@ -200,7 +208,7 @@ Prepare all inputs once, offline from this repository's revision, on a trusted b
 | `legacy-control` | pre-v3 control fixture: build the control recipe at commit `ac4cdd0200e802c010eefb6cbae6e204541b367e` (the parent of `0a794f6`, which introduced control v3) | initramfs `b0baa3f5…290e` (agent `5dc0556b…753a`), checked by the script. Rebuilt twice at that commit on 2026-12-13 with the control recipe, identical; the earlier pins (`13c0fb1a…d238`, agent `95d3cdaf…9acb`) did not reproduce, and the commit's own `control/build.sh` still carries the old agent pin, so that one line must be edited to the new agent hash to build it |
 | `busybox` | trusted static BusyBox with the `sh`, `nslookup` and `wget` applets | applets checked by the script; digest recorded in `environment.txt`. No source or digest is pinned yet |
 
-The full hashes are in the fixture READMEs and `scripts/vm/tests.ts`. A matching checksum identifies bytes; it is not an audit of them. The script does not download fixtures, pull images or use mocks.
+The full hashes are in the fixture READMEs and `scripts/test/vm.ts`. A matching checksum identifies bytes; it is not an audit of them. The script does not download fixtures, pull images or use mocks.
 
 ### Runner isolation and permissions
 

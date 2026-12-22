@@ -726,6 +726,380 @@ impl Instance for FakeInstance {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires KVM; set NESTLET_TEST_ENGINE_DIR and NESTLET_TEST_SHARE_PROCESS"]
+async fn volatile_service_starts_real_image_machine() {
+    real_machine(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires KVM; set NESTLET_TEST_ENGINE_DIR, NESTLET_TEST_SHARE_PROCESS and NESTLET_TEST_SYSTEM_DISK"]
+async fn volatile_service_snapshots_and_forks_real_system_machine() {
+    real_machine(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn real_machine(checkpoint: bool) {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let engine_dir = PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
+    let manifest = fs::read(engine_dir.join("MANIFEST.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let engine = crate::VerifiedEngine::open(
+        &engine_dir,
+        value["version"].as_str().unwrap(),
+        Sha256::digest(&manifest).into(),
+        1 << 32,
+    )
+    .unwrap();
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 33).unwrap());
+    let owner = storage.process_owner().unwrap();
+    let (service, _) =
+        crate::host_grpc::embedded_service(&storage, &engine, &owner, 8, Duration::from_secs(30))
+            .unwrap();
+    let executable = fs::read(std::env::var_os("NESTLET_TEST_SHARE_PROCESS").unwrap()).unwrap();
+    let mut layer = tar::Builder::new(Vec::new());
+    if checkpoint {
+        let disk = PathBuf::from(std::env::var_os("NESTLET_TEST_SYSTEM_DISK").unwrap());
+        service
+            .inner()
+            .unwrap()
+            .store
+            .import_base("testbase", "system", &disk)
+            .unwrap();
+    }
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o755);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header.set_size(executable.len() as u64);
+    header.set_cksum();
+    layer
+        .append_data(&mut header, "process", executable.as_slice())
+        .unwrap();
+    let layer = layer.into_inner().unwrap();
+    let (archive, _) = crate::images::tests::archive(&[layer], crate::images::tests::CREATED);
+    let archive_path = storage.logical_path(Path::new("image.tar")).unwrap();
+    storage
+        .open_file(Path::new("image.tar"), crate::StorageFileMode::CreateNew)
+        .unwrap()
+        .write_all(&archive)
+        .unwrap();
+    service
+        .inner()
+        .unwrap()
+        .images
+        .load(&archive_path, Some("app"), Actor::Unrestricted)
+        .unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let nested = external.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    struct Mounted(Option<std::ffi::CString>);
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            if let Some(path) = &self.0 {
+                unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH) };
+            }
+        }
+    }
+    let _mount = if std::env::var_os("NESTLET_TEST_SUBMOUNT").is_some() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(nested.as_os_str().as_bytes()).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::mount(
+                    c"tmpfs".as_ptr(),
+                    path.as_ptr(),
+                    c"tmpfs".as_ptr(),
+                    0,
+                    c"size=1m,mode=755".as_ptr().cast(),
+                )
+            },
+            0,
+            "{}",
+            io::Error::last_os_error()
+        );
+        Mounted(Some(path))
+    } else {
+        Mounted(None)
+    };
+    fs::write(nested.join("marker"), b"hello").unwrap();
+    let external_volume = service
+        .op_create_volume(
+            me(),
+            wire::CreateVolumeRequest {
+                name: "external".into(),
+                path: Some(external.path().to_str().unwrap().into()),
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    let internal_volume = service
+        .op_create_volume(
+            me(),
+            wire::CreateVolumeRequest {
+                name: "internal".into(),
+                path: None,
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    let machine = service
+        .op_create_machine(
+            me(),
+            wire::CreateMachineRequest {
+                mounts: vec![
+                    wire::Mount {
+                        volume: external_volume.name,
+                        volume_id: external_volume.id,
+                        path: "/external".into(),
+                        read_only: Some(true),
+                        ..Default::default()
+                    },
+                    wire::Mount {
+                        volume: internal_volume.name,
+                        volume_id: internal_volume.id,
+                        path: "/internal".into(),
+                        read_only: Some(false),
+                        ..Default::default()
+                    },
+                ],
+                request_id: "real-image".into(),
+                disk_id: if checkpoint {
+                    "testbase".into()
+                } else {
+                    String::new()
+                },
+                image: (!checkpoint).then(|| wire::ImageRef {
+                    host_id: String::new(),
+                    reference: "app".into(),
+                }),
+                ..request()
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!machine.machine_id.is_empty());
+    let result = service
+        .op_exec_machine_command(
+            me(),
+            wire::ExecMachineCommandRequest {
+                machine_id: machine.machine_id.clone(),
+                argv: if checkpoint {
+                    vec!["/bin/sh".into(), "-c".into(), "test \"$(cat /external/nested/marker)\" = hello && printf ok > /internal/result".into()]
+                } else {
+                    vec!["/process".into(), "share-probe".into()]
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        result.outcome,
+        Some(wire::exec_machine_command_response::Outcome::Code(0))
+    );
+    assert_eq!(
+        fs::read(Path::new(&internal_volume.path).join("result")).unwrap(),
+        b"ok"
+    );
+    if checkpoint {
+        for (name, mode) in [
+            ("shared", wire::VolumeCheckpointMode::Shared),
+            ("copy", wire::VolumeCheckpointMode::Copy),
+        ] {
+            let snapshot = service
+                .op_create_snapshot(
+                    me(),
+                    wire::CreateSnapshotRequest {
+                        request_id: format!("snapshot-{name}"),
+                        source: machine.machine_id.clone(),
+                        name: name.into(),
+                        timeout_ms: 0,
+                        volume_mode: mode as i32,
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner();
+            let restored = service
+                .op_restore_snapshot(
+                    me(),
+                    wire::RestoreSnapshotRequest {
+                        request_id: format!("restore-{name}"),
+                        snapshot: snapshot.name,
+                        snapshot_id: snapshot.id,
+                        name: String::new(),
+                        start_timeout_ms: 0,
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner()
+                .machine
+                .unwrap();
+            let fork = service
+                .op_fork_machine(
+                    me(),
+                    wire::ForkMachineRequest {
+                        request_id: format!("fork-{name}"),
+                        source: machine.machine_id.clone(),
+                        volume_mode: mode as i32,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner();
+            for derived in [restored, fork] {
+                let result = service.op_exec_machine_command(me(), wire::ExecMachineCommandRequest {
+                    machine_id: derived.machine_id.clone(),
+                    argv: vec!["/bin/sh".into(), "-c".into(), "test \"$(cat /internal/result)\" = ok && test \"$(cat /external/nested/marker)\" = hello && printf child > /internal/result".into()],
+                    ..Default::default()
+                }).await.unwrap().into_inner();
+                assert_eq!(
+                    result.outcome,
+                    Some(wire::exec_machine_command_response::Outcome::Code(0))
+                );
+                let source = Path::new(&internal_volume.path).join("result");
+                let expected: &[u8] = if mode == wire::VolumeCheckpointMode::Shared {
+                    b"child"
+                } else {
+                    b"ok"
+                };
+                assert_eq!(fs::read(&source).unwrap(), expected);
+                fs::write(source, b"ok").unwrap();
+                service
+                    .op_delete_machine(
+                        me(),
+                        wire::DeleteMachineRequest {
+                            machine_id: derived.machine_id,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    if std::env::var_os("NESTLET_TEST_HOLD_OWNED").is_some() {
+        println!("NESTLET_OWNED_READY");
+        std::io::stdout().flush().unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+    service.shutdown(&AtomicBool::new(false)).unwrap();
+    drop(service);
+    owner.kill().unwrap();
+    owner.wait_all(Duration::from_secs(10)).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a packaged engine and KVM; set NESTLET_TEST_ENGINE_DIR and NESTLET_TEST_SHARE_PROCESS"]
+fn sigkill_reaps_real_vm_and_share_helpers() {
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::process::{Command, Stdio};
+
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "host_grpc::machines::tests::volatile_service_starts_real_image_machine",
+                "--nocapture",
+            ])
+            .env("NESTLET_TEST_HOLD_OWNED", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let mut ready = false;
+    for line in BufReader::new(stdout).lines() {
+        let line = line.unwrap();
+        if line.contains("NESTLET_OWNED_READY") {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "child exited before the real machine was ready");
+    let tasks = format!("/proc/{}/task", child.0.id());
+    let mut owned = Vec::new();
+    for task in fs::read_dir(tasks).unwrap() {
+        let children = fs::read_to_string(task.unwrap().path().join("children")).unwrap();
+        for pid in children.split_whitespace() {
+            let pid: libc::pid_t = pid.parse().unwrap();
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 };
+            assert!(fd >= 0, "pidfd_open: {}", io::Error::last_os_error());
+            owned.push(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+    }
+    assert!(owned.len() >= 3, "expected QEMU and two virtiofsd children");
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    for fd in owned {
+        let mut poll = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(
+            unsafe { libc::poll(&mut poll, 1, 10_000) },
+            1,
+            "owned child survived SIGKILL"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn volatile_service_refuses_detached_machines_before_start() {
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let store = SystemDiskStore::open_volatile(&storage).unwrap();
+    let probe = Arc::new(Probe::default());
+    let runtime = FakeRuntime(probe.clone(), store.root().to_owned());
+    let service = Service::new_volatile(
+        Box::new(runtime),
+        store,
+        VolumeStore::open_volatile(&storage).unwrap(),
+        ImageCatalog::open_volatile(&storage, crate::ImageLimits::default()).unwrap(),
+        1,
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let error = service
+        .op_create_machine(
+            me(),
+            wire::CreateMachineRequest {
+                request_id: "detached".into(),
+                ownership_mode: wire::OwnershipMode::Detached as i32,
+                ..request()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(error.message().contains("detached"));
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     store: PathBuf,
@@ -782,7 +1156,8 @@ impl Fixture {
         &self,
         request: wire::CreateMachineRequest,
     ) -> Result<wire::Machine, Status> {
-        MachinesService::create_machine(&self.service, Request::new(request))
+        self.service
+            .op_create_machine(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -803,7 +1178,8 @@ impl Fixture {
     }
 
     async fn fork_with(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
-        MachinesService::fork_machine(&self.service, Request::new(request))
+        self.service
+            .op_fork_machine(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -865,7 +1241,8 @@ impl Fixture {
     }
 
     async fn open_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
-        MachinesService::get_snapshot(&self.service, Request::new(snapshot_ref(name)))
+        self.service
+            .op_get_snapshot(me(), snapshot_ref(name))
             .await
             .map(Response::into_inner)
     }
@@ -902,7 +1279,8 @@ impl Fixture {
     }
 
     async fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
-        MachinesService::delete_machine(&self.service, Request::new(machine_ref(id)))
+        self.service
+            .op_delete_machine(me(), machine_ref(id))
             .await
             .map(Response::into_inner)
     }
@@ -917,7 +1295,8 @@ impl Fixture {
         &self,
         request: wire::ExecMachineCommandRequest,
     ) -> Result<wire::ExecMachineCommandResponse, Status> {
-        MachinesService::exec_machine_command(&self.service, Request::new(request))
+        self.service
+            .op_exec_machine_command(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -3863,6 +4242,267 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
     );
 }
 
+fn install_stream_image(f: &Fixture) {
+    let payload = vec![b'x'; 8 << 20];
+    let layer = crate::images::tests::layer(&[("large", Some(&payload))]);
+    let (archive, _) = crate::images::tests::archive(&[layer], crate::images::tests::CREATED);
+    let path = f._dir.path().join("stream-image.tar");
+    fs::write(&path, archive).unwrap();
+    ImageCatalog::open(&f.store, crate::ImageLimits::default())
+        .unwrap()
+        .load(&path, Some("stream-image"), Actor::Unrestricted)
+        .unwrap();
+}
+
+async fn full_save_stream(
+    f: &Fixture,
+) -> tokio::sync::mpsc::Receiver<Result<wire::SaveImageResponse, Status>> {
+    install_stream_image(f);
+    let receiver = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .into_inner();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while receiver.len() < 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("image stream did not fill");
+    receiver
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_image_stream() {
+    let f = fixture(&[], 2);
+    let mut receiver = full_save_stream(&f).await;
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full image stream")
+    .unwrap()
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.recv().await.is_some() {}
+    })
+    .await
+    .expect("image stream stayed open after shutdown");
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    catalog.remove("stream-image", Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn dropping_a_full_image_stream_releases_the_image() {
+    let f = fixture(&[], 2);
+    let receiver = full_save_stream(&f).await;
+    drop(receiver);
+    let inner = f.service.inner().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while inner.gate.lock().unwrap().streams != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("image producer did not exit after receiver cancellation");
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    catalog.remove("stream-image", Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_file_download() {
+    let f = fixture(&[], 2);
+    let machine = f
+        .start("download-shutdown", "download-shutdown")
+        .await
+        .unwrap();
+    f.probe
+        .files
+        .lock()
+        .unwrap()
+        .insert("/tmp/large".into(), vec![b'x'; FILE_CHUNK * 8]);
+    let mut receiver = f
+        .service
+        .op_download_machine_file(
+            me(),
+            wire::DownloadMachineFileRequest {
+                machine_id: machine.machine_id,
+                path: "/tmp/large".into(),
+                max_bytes: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner()
+        .into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("file download did not fill");
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full file download")
+    .unwrap()
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.recv().await.is_some() {}
+    })
+    .await
+    .expect("file download stayed open after shutdown");
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_owner_stream() {
+    let f = fixture(&[], 2);
+    let machine = f.start("owner-shutdown", "owner-shutdown").await.unwrap();
+    let mut receiver = f.own(&machine.machine_id).await.into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("owner stream did not fill");
+    f.stop(&machine.machine_id).await.unwrap();
+    tokio::task::yield_now().await;
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full owner stream")
+    .unwrap()
+    .unwrap();
+    assert!(receiver.recv().await.is_some());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+            .await
+            .expect("owner stream stayed open after shutdown")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn dropping_a_full_owner_stream_releases_ownership() {
+    let f = fixture_with_lease(&[], 2, Duration::from_millis(100));
+    let machine = f.start("owner-drop", "owner-drop").await.unwrap();
+    let receiver = f.own(&machine.machine_id).await.into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("owner stream did not fill");
+    drop(receiver);
+    let inner = f.service.inner().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while inner.gate.lock().unwrap().streams != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("owner producer did not exit after receiver cancellation");
+    f.sweep_after(Duration::from_millis(150)).await;
+    let state =
+        MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
+            .await
+            .unwrap()
+            .into_inner()
+            .state;
+    assert_eq!(state, MachineState::Destroyed as i32);
+}
+
+#[tokio::test]
+async fn image_admission_racing_shutdown_is_cancelled_or_refused() {
+    let f = fixture(&[], 2);
+    install_stream_image(&f);
+    let service = f.service.clone();
+    let shutdown = tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false)));
+    let admitted = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await;
+    tokio::time::timeout(Duration::from_secs(10), shutdown)
+        .await
+        .expect("shutdown did not settle the racing image stream")
+        .unwrap()
+        .unwrap();
+    match admitted {
+        Ok(response) => {
+            let mut receiver = response.into_inner().into_inner();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while receiver.recv().await.is_some() {}
+            })
+            .await
+            .expect("racing image stream stayed open after shutdown");
+        }
+        Err(error) => assert_eq!(error.code(), Code::Unavailable),
+    }
+    let error = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await
+        .expect_err("shutdown accepted a new image stream");
+    assert_eq!(error.code(), Code::Unavailable);
+}
+
+#[tokio::test]
+async fn owner_admission_racing_shutdown_is_cancelled_or_refused() {
+    let f = fixture(&[], 2);
+    let machine = f.start("owner-race", "owner-race").await.unwrap();
+    let service = f.service.clone();
+    let shutdown = tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false)));
+    let admitted = f
+        .service
+        .op_own_machine(me(), machine_ref(&machine.machine_id))
+        .await;
+    tokio::time::timeout(Duration::from_secs(10), shutdown)
+        .await
+        .expect("shutdown did not settle the racing stream")
+        .unwrap()
+        .unwrap();
+    match admitted {
+        Ok(response) => {
+            let mut receiver = response.into_inner().into_inner();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while receiver.recv().await.is_some() {}
+            })
+            .await
+            .expect("racing owner stream stayed open after shutdown");
+        }
+        Err(error) => assert_eq!(error.code(), Code::Unavailable),
+    }
+    let error = f
+        .service
+        .op_own_machine(me(), machine_ref(&machine.machine_id))
+        .await
+        .expect_err("shutdown accepted a new owner stream");
+    assert_eq!(error.code(), Code::Unavailable);
+}
+
 #[tokio::test]
 async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
     let f = fixture(&[], 4);
@@ -4251,6 +4891,55 @@ fn build_fixture(networks: &[&str]) -> Fixture {
         memory_mib: 256,
     });
     f
+}
+
+#[tokio::test]
+async fn local_streams_reject_missing_headers_and_preserve_input_errors() {
+    let f = build_fixture(&[]);
+    let load = f
+        .service
+        .load_image_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::LoadImageRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(load.code(), Code::InvalidArgument);
+
+    let build = f
+        .service
+        .build_image_stream(
+            me(),
+            tokio_stream::iter([Err(Status::unavailable("input lost"))]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(build.code(), Code::Unavailable);
+    assert_eq!(build.message(), "input lost");
+
+    let upload = f
+        .service
+        .upload_machine_file_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::UploadMachineFileRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(upload.code(), Code::InvalidArgument);
+
+    let process = f
+        .service
+        .run_machine_process_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::RunMachineProcessRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(process.code(), Code::InvalidArgument);
 }
 
 fn build_header(dockerfile: &str) -> wire::BuildHeader {
@@ -4706,8 +5395,8 @@ async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
         })
         .await
         .unwrap();
-    // NAT is the backend's user-mode netdev: no bridge, no MAC of the host's making, no TAP.
-    assert!(nat.mac.is_empty());
+    // NAT is the backend's user-mode netdev, with no bridge or TAP.
+    assert_eq!(nat.mac, nestlet_vmm::USER_NETWORK_MAC);
     let networks = f.probe.networks.lock().unwrap();
     assert!(networks[0].is_none());
     assert!(
@@ -5442,7 +6131,18 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
         .await
         .unwrap();
     assert_eq!(status_of_machine(&nat).mode, "nat");
-    assert!(status_of_machine(&nat).mac.is_empty());
+    assert_eq!(status_of_machine(&nat).mac, nestlet_vmm::USER_NETWORK_MAC);
+    assert_eq!(nat.mac, nestlet_vmm::USER_NETWORK_MAC);
+    let stopped = f.stop(&nat.machine_id).await.unwrap();
+    assert_eq!(
+        status_of_machine(&stopped).mac,
+        nestlet_vmm::USER_NETWORK_MAC
+    );
+    let destroyed = f.destroy(&nat.machine_id).await.unwrap();
+    assert_eq!(
+        status_of_machine(&destroyed).mac,
+        nestlet_vmm::USER_NETWORK_MAC
+    );
     assert!(inspect(&f, &fixed.machine_id).await.network.is_some());
     let none = f
         .start_with(wire::CreateMachineRequest {
@@ -5869,6 +6569,129 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn direct_and_grpc_operations_share_state_errors_and_caller_scope() {
+    let f = fixture(&[], 4);
+    let create = wire::CreateMachineRequest {
+        request_id: "shared".into(),
+        name: "web".into(),
+        ..request()
+    };
+    let created = f
+        .service
+        .op_create_machine(Caller(1000), create.clone())
+        .await
+        .unwrap()
+        .into_inner();
+    let grpc = MachinesService::create_machine(&f.service, by(1000, create))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(created.machine_id, grpc.machine_id);
+    assert_eq!(created.state, MachineState::Running as i32);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
+
+    for uid in [1000, 1001] {
+        let local = f
+            .service
+            .op_list_machines(Caller(uid), wire::ListMachinesRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        let grpc = MachinesService::list_machines(
+            &f.service,
+            by(uid, wire::ListMachinesRequest::default()),
+        )
+        .await
+        .unwrap()
+        .into_inner();
+        let ids = |response: wire::ListMachinesResponse| {
+            response
+                .machines
+                .into_iter()
+                .map(|machine| machine.machine_id)
+                .collect::<Vec<_>>()
+        };
+        let local_ids = ids(local);
+        assert_eq!(local_ids, ids(grpc));
+        assert_eq!(
+            local_ids,
+            if uid == 1000 {
+                vec![created.machine_id.clone()]
+            } else {
+                vec![]
+            }
+        );
+    }
+
+    for (uid, id) in [(1001, created.machine_id.as_str()), (1000, "missing")] {
+        let local_error = f
+            .service
+            .op_get_machine(Caller(uid), machine_ref(id))
+            .await
+            .unwrap_err();
+        let grpc_error = MachinesService::get_machine(&f.service, by(uid, machine_ref(id)))
+            .await
+            .unwrap_err();
+        assert_eq!(local_error.code(), Code::NotFound);
+        assert_eq!(local_error.code(), grpc_error.code());
+        assert_eq!(local_error.message(), grpc_error.message());
+        assert_eq!(local_error.details(), grpc_error.details());
+    }
+}
+
+#[tokio::test]
+async fn direct_and_grpc_owner_streams_share_ownership_and_changes() {
+    let f = fixture(&[], 4);
+    let machine = f.start_as(1000, "stream", "web").await.unwrap();
+    let id = &machine.machine_id;
+
+    let local_error = f
+        .service
+        .op_own_machine(Caller(1001), machine_ref(id))
+        .await
+        .err()
+        .unwrap();
+    let grpc_error = MachinesService::own_machine(&f.service, by(1001, machine_ref(id)))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(local_error.code(), Code::NotFound);
+    assert_eq!(local_error.code(), grpc_error.code());
+    assert_eq!(local_error.message(), grpc_error.message());
+    assert_eq!(local_error.details(), grpc_error.details());
+
+    let mut local = f
+        .service
+        .op_own_machine(Caller(1000), machine_ref(id))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        next_state(&mut local).await.unwrap().unwrap(),
+        MachineState::Running as i32
+    );
+    let mut grpc = MachinesService::own_machine(&f.service, by(1000, machine_ref(id)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        next_state(&mut grpc).await.unwrap().unwrap(),
+        MachineState::Running as i32
+    );
+    assert_eq!(
+        next_state(&mut local).await.unwrap().unwrap_err().code(),
+        Code::Aborted
+    );
+    MachinesService::stop_machine(&f.service, by(1000, machine_ref(id)))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_state(&mut grpc).await.unwrap().unwrap(),
+        MachineState::Stopped as i32
+    );
+}
+
+#[tokio::test]
 async fn a_machine_is_unknown_to_every_user_but_its_creator() {
     let f = fixture(&[], 4);
     let mine = f.start_as(1000, "r1", "web").await.unwrap();
@@ -5897,6 +6720,20 @@ async fn a_machine_is_unknown_to_every_user_but_its_creator() {
     assert_eq!(
         (error.code(), error.message()),
         (never.code(), never.message())
+    );
+    let direct = f
+        .service
+        .op_get_machine(
+            Caller(1001),
+            wire::GetMachineRequest {
+                machine_id: id.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (direct.code(), direct.message()),
+        (error.code(), error.message())
     );
     for result in [
         f.service

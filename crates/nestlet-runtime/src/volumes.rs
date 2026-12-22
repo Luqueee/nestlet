@@ -5,6 +5,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, params};
@@ -100,20 +101,43 @@ impl VolumeLease {
 pub struct VolumeStore {
     locks: PathBuf,
     data: PathBuf,
-    db: Database,
+    db: Arc<Database>,
+    system: bool,
     boot_id: String,
     process_start: u64,
 }
 
 impl VolumeStore {
     pub fn open(store_root: &Path) -> io::Result<Self> {
-        let db = Database::open(store_root)?;
+        Self::open_for_mode(store_root, crate::install::is_system())
+    }
+
+    pub(crate) fn open_for_mode(store_root: &Path, system: bool) -> io::Result<Self> {
+        Self::open_with_database(store_root, system, |root| {
+            Database::open(root).map(Arc::new)
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_volatile(storage: &crate::RuntimeStorage) -> io::Result<Self> {
+        storage.create_dir_all(Path::new("store"))?;
+        Self::open_with_database(&storage.logical_path(Path::new("store"))?, false, |_| {
+            Ok(storage.database())
+        })
+    }
+
+    pub(crate) fn open_with_database(
+        store_root: &Path,
+        system: bool,
+        open_database: impl FnOnce(&Path) -> io::Result<Arc<Database>>,
+    ) -> io::Result<Self> {
+        let db = open_database(store_root)?;
         let locks = store_root.join("volume-locks");
         fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
             .create(&locks)?;
-        let data = if crate::install::is_system() {
+        let data = if system {
             PathBuf::from("/var/lib/nestlet-shared-volumes")
         } else {
             store_root.join("volume-data")
@@ -122,7 +146,7 @@ impl VolumeStore {
             .recursive(true)
             .mode(0o711)
             .create(&data)?;
-        if crate::install::is_system() {
+        if system {
             protect_parent(&data)?;
         }
         let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
@@ -139,6 +163,7 @@ impl VolumeStore {
             locks,
             data,
             db,
+            system,
             boot_id,
             process_start,
         };
@@ -162,7 +187,7 @@ impl VolumeStore {
                     Err(error)
                 }
             })?;
-        if crate::install::is_system() {
+        if self.system {
             protect_parent(&parent)?;
         }
         Ok(parent)
@@ -186,7 +211,7 @@ impl VolumeStore {
                     Err(error)
                 }
             })?;
-        if crate::install::is_system() {
+        if self.system {
             protect_parent(&parent)?;
         }
         Ok(parent.join(id))
@@ -197,7 +222,7 @@ impl VolumeStore {
         let id = random_id()?;
         let path = self.copy_path(owner, &id)?;
         fs::DirBuilder::new().mode(0o700).create(&path)?;
-        if crate::install::is_system()
+        if self.system
             && let Err(error) = chown(&path, Some(owner), None)
         {
             let _ = fs::remove_dir(&path);
@@ -302,13 +327,13 @@ impl VolumeStore {
             let parent = self.owner_dir(owner)?;
             let path = parent.join(&id);
             fs::DirBuilder::new().mode(0o700).create(&path)?;
-            if crate::install::is_system() {
+            if self.system {
                 chown(&path, Some(owner), None)?;
             }
             path
         };
         let result = (|| {
-            validate_as_owner(owner, &directory)?;
+            validate_as_owner(owner, &directory, self.system)?;
             let path = directory
                 .to_str()
                 .ok_or_else(|| {
@@ -424,8 +449,8 @@ fn remove_copy_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-fn validate_as_owner(owner: u32, path: &Path) -> io::Result<()> {
-    if !crate::install::is_system() {
+fn validate_as_owner(owner: u32, path: &Path, system: bool) -> io::Result<()> {
+    if !system {
         if owner != rustix::process::geteuid().as_raw() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,

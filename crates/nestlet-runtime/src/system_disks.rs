@@ -16,7 +16,10 @@ use std::io::{self, Read, Write};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 use nestlet_vmm::Backend;
@@ -342,6 +345,23 @@ fn remove_tree(path: &Path) -> io::Result<()> {
 }
 
 impl HostScratch {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_volatile(store_root: &Path) -> io::Result<Self> {
+        let parent = store_root.join("hosts");
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&parent)?;
+        loop {
+            let dir = parent.join(random_hex(8)?);
+            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => return Ok(Self { dir, private: true }),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     /// Make this host's directory under `store_root` and remove those of supervised hosts
     /// that are proven gone. `session` is the runtime session directory, when there is one;
     /// its `lock` must exist and be held by this host's group.
@@ -515,7 +535,10 @@ pub(crate) fn is_current(file: &File, path: &Path) -> io::Result<bool> {
     }
 }
 
-/// One published, immutable disk generation.
+#[cfg(target_os = "linux")]
+type DiskImportCommit<'a> =
+    dyn FnMut(&mut dyn FnMut() -> io::Result<DiskManifest>) -> Result<Vec<u8>, tonic::Status> + 'a;
+
 /// One published, immutable disk generation.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiskManifest {
@@ -555,8 +578,10 @@ impl DiskLease {
 pub struct SystemDiskStore {
     root: PathBuf,
     staging: StagingArea,
+    #[cfg(target_os = "linux")]
+    storage: Option<Arc<crate::RuntimeStorage>>,
     /// Who sealed which disk; see [`SystemDiskStore::visible_to`].
-    owners: crate::state::Database,
+    owners: Arc<crate::state::Database>,
 }
 
 fn hash_file(path: &Path) -> io::Result<(String, u64)> {
@@ -620,44 +645,62 @@ fn exists(id: &str) -> io::Error {
 impl SystemDiskStore {
     /// Open or create a store at `root` (owner-only directories).
     pub fn open(root: &Path) -> io::Result<Self> {
+        Self::open_with_database(root, |root| {
+            crate::state::Database::open(root).map(Arc::new)
+        })
+    }
+
+    pub(crate) fn open_with_database(
+        root: &Path,
+        open_database: impl FnOnce(&Path) -> io::Result<Arc<crate::state::Database>>,
+    ) -> io::Result<Self> {
+        Self::open_at(root, open_database, true)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_volatile(storage: &Arc<crate::RuntimeStorage>) -> io::Result<Self> {
+        storage.create_dir_all(Path::new("store"))?;
+        let root = storage.logical_path(Path::new("store"))?;
+        let mut store = Self::open_at(&root, |_| Ok(storage.database()), false)?;
+        store.storage = Some(storage.clone());
+        Ok(store)
+    }
+
+    fn open_at(
+        root: &Path,
+        open_database: impl FnOnce(&Path) -> io::Result<Arc<crate::state::Database>>,
+        canonicalize: bool,
+    ) -> io::Result<Self> {
         for sub in ["disks", "stages"] {
             fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
                 .create(root.join(sub))?;
         }
-        let root = fs::canonicalize(root)?;
+        let root = if canonicalize {
+            fs::canonicalize(root)?
+        } else {
+            root.to_owned()
+        };
         Ok(Self {
             staging: StagingArea::open(&root.join("staging"))?,
-            owners: crate::state::Database::open(&root)?,
+            owners: open_database(&root)?,
+            #[cfg(target_os = "linux")]
+            storage: None,
             root,
         })
     }
 
     /// Record that the user `owner` sealed disk `id`.
     pub(crate) fn set_owner(&self, id: &str, owner: u32) -> io::Result<()> {
-        self.owners.write(|tx| {
-            tx.execute(
-                "INSERT OR REPLACE INTO disk_owners (id, owner_uid) VALUES (?1, ?2)",
-                rusqlite::params![id, owner],
-            )
-            .map_err(crate::state::sql)
-            .map(|_| ())
-        })
+        self.owners.set_disk_owner(id, owner)
     }
 
     /// Whether `user` may see disk `id`: one a user sealed is that user's alone, and one without
     /// an owner (the operator's base disks) is everyone's. Another user's disk is as unknown as
     /// a disk that does not exist.
     pub(crate) fn visible_to(&self, id: &str, user: u32) -> io::Result<()> {
-        let owner: Option<u32> = self.owners.read(|conn| {
-            rusqlite::OptionalExtension::optional(conn.query_row(
-                "SELECT owner_uid FROM disk_owners WHERE id = ?1",
-                [id],
-                |row| row.get(0),
-            ))
-            .map_err(crate::state::sql)
-        })?;
+        let owner = self.owners.disk_owner(id)?;
         match owner {
             Some(owner) if owner != user => Err(io::Error::new(
                 io::ErrorKind::NotFound,
@@ -684,6 +727,26 @@ impl SystemDiskStore {
 
     fn disk_path(&self, id: &str) -> PathBuf {
         self.root.join("disks").join(format!("{id}.qcow2"))
+    }
+
+    fn matches_backing(&self, backing: &Path, parent: &str) -> io::Result<bool> {
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = &self.storage {
+            let expected = self.disk_path(parent);
+            let relative = storage.relative_path(&expected)?;
+            let alias = PathBuf::from(format!(
+                "/proc/self/fd/{}",
+                crate::RuntimeStorage::CHILD_ROOT_FD
+            ));
+            if backing != alias.join(relative) {
+                return Ok(false);
+            }
+            return storage
+                .open_file(relative, crate::StorageFileMode::Read)
+                .and_then(|file| file.metadata())
+                .map(|metadata| metadata.is_file());
+        }
+        Ok(fs::canonicalize(backing)? == self.disk_path(parent))
     }
 
     fn manifest_path(&self, id: &str) -> PathBuf {
@@ -750,6 +813,86 @@ impl SystemDiskStore {
         result
     }
 
+    #[cfg(target_os = "linux")]
+    #[allow(clippy::result_large_err)]
+    pub(crate) fn import_embedded(
+        &self,
+        source: File,
+        id: &str,
+        role: &str,
+        backend: &dyn Backend,
+        cancelled: &dyn Fn() -> bool,
+        commit: &mut DiskImportCommit<'_>,
+    ) -> Result<Vec<u8>, tonic::Status> {
+        use std::os::unix::fs::FileExt;
+        use tonic::Status;
+
+        valid_name(id).map_err(|e| Status::invalid_argument(e.to_string()))?;
+        valid_name(role).map_err(|e| Status::invalid_argument(e.to_string()))?;
+        if self.manifest_path(id).exists() {
+            return Err(Status::already_exists(format!("disk {id} already exists")));
+        }
+        let metadata = source
+            .metadata()
+            .map_err(|e| Status::invalid_argument(e.to_string()))?;
+        if !metadata.is_file() {
+            return Err(Status::invalid_argument("source must be a regular file"));
+        }
+        let staging = self.staging_path(id);
+        let storage_error = |e: io::Error| {
+            if e.kind() == io::ErrorKind::StorageFull || e.raw_os_error() == Some(libc::EDQUOT) {
+                Status::resource_exhausted(e.to_string())
+            } else {
+                Status::internal(e.to_string())
+            }
+        };
+        let result = (|| {
+            let mut to = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&staging)
+                .map_err(storage_error)?;
+            let mut buffer = vec![0u8; 1024 * 1024];
+            let mut offset = 0u64;
+            loop {
+                if cancelled() {
+                    return Err(Status::cancelled("call cancelled"));
+                }
+                let n = source
+                    .read_at(&mut buffer, offset)
+                    .map_err(|e| Status::invalid_argument(e.to_string()))?;
+                if n == 0 {
+                    break;
+                }
+                to.write_all(&buffer[..n]).map_err(storage_error)?;
+                offset += n as u64;
+            }
+            drop(to);
+            let mut header = [0u8; 20];
+            File::open(&staging)
+                .and_then(|f| f.read_exact_at(&mut header, 0))
+                .map_err(|e| Status::invalid_argument(e.to_string()))?;
+            if &header[..4] != b"QFI\xfb" || header[8..20].iter().any(|byte| *byte != 0) {
+                return Err(Status::invalid_argument("a base must be standalone qcow2"));
+            }
+            if cancelled() {
+                return Err(Status::cancelled("call cancelled"));
+            }
+            backend
+                .verify_system_disk(&staging, &self.root, Duration::from_secs(120))
+                .map_err(|e| Status::invalid_argument(format!("{}: {}", e.stage, e.source)))?;
+            if cancelled() {
+                return Err(Status::cancelled("call cancelled"));
+            }
+            commit(&mut || self.finish(&staging, id, None, role))
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&staging);
+        }
+        result
+    }
+
     /// Hash `staging`, make it read-only, move it into place and publish its manifest.
     ///
     /// The disk and then its manifest are linked under the store lock, so another host sees
@@ -798,7 +941,7 @@ impl SystemDiskStore {
         })();
         let _ = fs::remove_file(&staged_manifest);
         published?;
-        fs::remove_file(staging)?;
+        let _ = fs::remove_file(staging);
         Ok(manifest)
     }
 
@@ -836,7 +979,7 @@ impl SystemDiskStore {
             }
             let backing =
                 backing_of(&staging)?.ok_or_else(|| invalid("overlay has no backing file"))?;
-            if fs::canonicalize(&backing)? != self.disk_path(parent) {
+            if !self.matches_backing(&backing, parent)? {
                 return Err(invalid(format!(
                     "overlay is backed by {}, not by parent {parent}",
                     backing.display()
@@ -877,7 +1020,7 @@ impl SystemDiskStore {
             match (&manifest.parent, backing) {
                 (None, None) => return Ok(self.disk_path(id)),
                 (Some(parent), Some(backing)) => {
-                    if fs::canonicalize(&backing)? != self.disk_path(parent) {
+                    if !self.matches_backing(&backing, parent)? {
                         return Err(invalid(format!(
                             "disk {current} is backed by {}, not by parent {parent}",
                             backing.display()

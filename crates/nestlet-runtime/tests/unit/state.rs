@@ -41,6 +41,130 @@ fn a_new_store_gets_a_private_database_at_the_current_version() {
 }
 
 #[test]
+fn in_memory_stores_share_one_database_without_sharing_with_other_runtimes_or_daemon() {
+    use std::sync::{Arc, Barrier, mpsc};
+    use std::time::Duration;
+
+    fn schema(db: &Database) -> Vec<(String, String, String)> {
+        db.read(|conn| {
+            let mut query = conn
+                .prepare(
+                    "SELECT type, name, coalesce(sql, '') FROM sqlite_master \
+                     WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+                )
+                .map_err(sql)?;
+            let rows = query
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .map_err(sql)?;
+            rows.collect::<rusqlite::Result<_>>().map_err(sql)
+        })
+        .unwrap()
+    }
+
+    let first = Dir::new("memory-first");
+    let second = Dir::new("memory-second");
+    let daemon = Dir::new("memory-daemon");
+    let db = Arc::new(Database::in_memory().unwrap());
+    let other_db = Arc::new(Database::in_memory().unwrap());
+    let daemon_db = Database::open(&daemon.0).unwrap();
+    assert_eq!(schema(&db), schema(&daemon_db));
+    assert_eq!(
+        db.read(|conn| version(conn).map_err(sql)).unwrap(),
+        SCHEMA_VERSION
+    );
+
+    let disks =
+        Arc::new(crate::SystemDiskStore::open_with_database(&first.0, |_| Ok(db.clone())).unwrap());
+    let volumes = Arc::new(
+        crate::VolumeStore::open_with_database(&first.0, false, |_| Ok(db.clone())).unwrap(),
+    );
+    let machines =
+        crate::kept::MachineStore::open_with_database(&first.0, |_| Ok(db.clone())).unwrap();
+    let other =
+        crate::VolumeStore::open_with_database(&second.0, false, |_| Ok(other_db.clone())).unwrap();
+    let daemon_volumes = crate::VolumeStore::open_for_mode(&daemon.0, false).unwrap();
+    let owner = rustix::process::geteuid().as_raw();
+
+    let barrier = Arc::new(Barrier::new(3));
+    let (done, completed) = mpsc::channel();
+    {
+        let (barrier, done, disks) = (barrier.clone(), done.clone(), disks.clone());
+        std::thread::spawn(move || {
+            barrier.wait();
+            for index in 0..16 {
+                let id = format!("disk{index}");
+                disks.set_owner(&id, owner).unwrap();
+                disks.visible_to(&id, owner).unwrap();
+                assert_eq!(
+                    disks
+                        .visible_to(&id, owner.wrapping_add(1))
+                        .unwrap_err()
+                        .kind(),
+                    io::ErrorKind::NotFound
+                );
+            }
+            done.send(()).unwrap();
+        });
+    }
+    {
+        let (barrier, done, volumes) = (barrier.clone(), done.clone(), volumes.clone());
+        std::thread::spawn(move || {
+            barrier.wait();
+            for index in 0..16 {
+                let name = format!("volume{index}");
+                let volume = volumes.create(owner, &name, None).unwrap();
+                assert_eq!(volumes.manifest(owner, &name).unwrap(), volume);
+            }
+            done.send(()).unwrap();
+        });
+    }
+    {
+        let (barrier, done, machines) = (barrier, done, machines.clone());
+        std::thread::spawn(move || {
+            barrier.wait();
+            for index in 0..16 {
+                let id = format!("machine{index}");
+                let machine = machines
+                    .create(&id, owner, &id, Vec::new(), "", "")
+                    .unwrap();
+                machine.publish().unwrap();
+            }
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..3 {
+        completed.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    assert_eq!(
+        other.manifest(owner, "volume0").unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(
+        daemon_volumes
+            .manifest(owner, "volume0")
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::NotFound
+    );
+    db.read(|conn| {
+        for table in ["machines", "volumes", "disk_owners"] {
+            let count: i64 = conn
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .map_err(sql)?;
+            assert_eq!(count, 16, "{table}");
+        }
+        Ok(())
+    })
+    .unwrap();
+    assert!(!first.0.join("nestlet.db").exists());
+    assert!(!second.0.join("nestlet.db").exists());
+    assert!(daemon.0.join("nestlet.db").is_file());
+}
+
+#[test]
 fn an_older_database_with_image_volumes_is_refused_without_losing_data() {
     let dir = Dir::new("older");
     {

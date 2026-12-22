@@ -1,19 +1,6 @@
 # `nestlet`
 
-TypeScript client for Nestlet machines. Importing the package does not start a host. This package is experimental.
-
-## Breaking changes in 0.4.0
-
-- `createNestletClient()` takes no host configuration. The `host: { executable, assets, backend, system, leaseMs }` option is removed (a JavaScript caller that still passes it gets a `TypeError`), and so are the `HostAssets`, `HostBackend`, `SystemOptions`, `BuildHostOptions` and `RegistryPolicy` types. Guest assets, store, firmware, limits, registries and the backend are the host's own business: it finds the assets in its install location and reads an optional `host.json` (see the [runtime guide](../../docs/runtime/README.md)).
-- Resolution order with no arguments: `socketPath` (never launches), then the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when it accepts a connection, then a private `nestletd --managed` from `PATH`. When no host can run (`nestletd` missing, or the host reports missing guest assets or `/dev/kvm`) the call fails with `HostSetupError`, whose message names `nestlet daemon install --user`. The SDK downloads nothing.
-- Migration: delete the `host` option; callers that pass `socketPath` are unchanged. Move limits you passed in `host.system` (for example `maxMachines`, `bridges`, `registries`) into the host's `host.json` with snake_case names, at the top level.
-- Rollback: reinstall `nestlet@0.3.0` together with a host that still reads `assets`.
-
-## Breaking changes in 0.3.0
-
-- The workspace lease API is removed: `client.acquire`, `WorkspaceLease`, `WorkspaceOptions`, `WorkspaceState`, `WorkspaceFailure` and `WorkspaceStatus`. The host no longer serves `nestlet.host.v1.WorkspacesService`, so 0.3.0 needs a host of the same release and `nestlet@0.2.0` needs a host that still serves it. Use machines: see [Machines from system disks](#machines-from-system-disks). `Machine.start('base', { network: Network.nat(), forward: 8080 })` then `machine.spawn(argv)` replaces `acquire({ imageId, argv, guestTcpPort })` and `machine.destroy()` (or `await using`) replaces `lease.release()`; `machine.forward` is the forwarded loopback endpoint.
-- `createNestletClient` stays, with `.machines` and `close()`. The host options `maxRecords` and `maxActive` are removed (the host rejects `max_records` and `max_active`); `leaseMs` remains and is the grace a machine without an owner stream gets.
-- Rollback: reinstall the previous host binary and `nestlet@0.2.0`.
+TypeScript client for Nestlet machines. Importing the package does not start a runtime. This package is experimental.
 
 ## Build and pack locally
 
@@ -37,7 +24,7 @@ The package is published as `nestlet` by the `sdk-release` workflow, through npm
 
 ## Start a machine
 
-Install `nestletd` on `PATH` and its guest assets (`nestlet daemon install --user` installs them). Nothing else is required; an optional `host.json` (`$NESTLET_CONFIG`, else `${XDG_CONFIG_HOME:-$HOME/.config}/nestlet/host.json`) sets limits for the host. A missing image is pulled from Docker Hub by the host. Managed local startup is supported on Linux.
+The embedded runtime requires Linux x86-64, accessible `/dev/kvm`, and user namespaces. The matching engine package contains QEMU, helpers, firmware and guest assets, so it adds tens of MiB to the download. A missing image is pulled from Docker Hub.
 
 ```ts
 import { Machine } from 'nestlet';
@@ -47,7 +34,7 @@ const result = await machine.exec(['uname', '-a']);
 console.log(result.stdout);
 ```
 
-The SDK starts a private host for the application on first use and destroys the machine when the scope exits. It stops that host after the last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`; it exposes the wire protocol directly rather than the machine facade.
+The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.
 
 ## Explicit host client
 
@@ -64,13 +51,13 @@ try {
 }
 ```
 
-Without `socketPath`, `createNestletClient()` uses the standard socket (the system host's `/run/nestlet/host.sock` when root owns it, else `$XDG_RUNTIME_DIR/nestlet/host.sock`) when something answers there (a borrowed host), else starts a private `nestletd --managed` found on `PATH`, else one from the engine (below). Creating and closing a client contacts nothing; the host is reached on the first machine call. `HostSetupError` means no host can run here (`nestletd` missing, guest assets not installed, or `/dev/kvm` unusable) and names `nestlet daemon install --user`. There is no option for assets, backend or limits: a private host reads the same optional `host.json` as any other host.
+Without `socketPath`, `createNestletClient()` owns an embedded runtime. Creating and closing an unused client starts nothing; the first machine operation initializes it. The SDK does not select a system socket or `nestletd` from `PATH`, and it does not fall back to either if initialization fails. `HostSetupError` reports missing or incompatible artifacts and unavailable prerequisites.
 
-Closing a client destroys the machines it still owns and stops its private host only after confirmed shutdown; it never stops a borrowed host. If shutdown is unconfirmed, the error names the retained directory: do not infer cleanup or force-stop a retained host. Hard host or process crashes are not covered. The runtime requires trusted local inputs. QEMU/KVM on Linux x86-64 is the only configuration that has been exercised.
+Closing a client destroys the machines it still owns and waits for runtime shutdown. An explicitly addressed host is borrowed and is not stopped by `close()`. Embedded image data, disks, snapshots and scratch storage last only for the runtime. An explicitly selected host directory remains after shutdown. The OS may retain data in swap, core dumps or logs.
 
 ### Engine
 
-An engine is a directory with everything a host needs (`nestletd`, QEMU, firmware, guest assets), published as the package `@nestlet/engine-linux-x64` (Linux x86-64 only; source in `sdks/typescript-engine`). Installing it next to `nestlet` lets a machine with nothing else installed start a private host. The order is: the standard socket, `nestletd` on `PATH` (a system install is never shadowed), the engine package, else `HostSetupError`. The engine is only looked up, never downloaded at runtime. It does not remove the need for KVM: `/dev/kvm` must still be usable.
+The version-matched `@nestlet/engine-linux-x64` package contains the native addon and engine assets. Installation supplies them; the SDK does not download them on first use. Linux x86-64 and usable `/dev/kvm` are required.
 
 ## Generated gRPC client
 
@@ -81,14 +68,18 @@ request IDs, cancellation and cleanup themselves.
 
 ## Machines from system disks
 
-`client.machines` is the entry point for machines booted from sealed QCOW2 system disks or OCI images. It is a lazy accessor on the client object: nothing connects until its first call. Enable it on a private host with `host.system` (QEMU backend only; every path absolute): `{ store, firmware: { code, varsTemplate }, bridges?, defaultBridge?, nat?, maxMachines?, maxVolumeBytes?, volumeQuotaBytes?, maxArchiveBytes? }` (`defaultBridge` must be one of `bridges`; the byte limits are positive integers; absent ones leave the host's own defaults). A host without it answers every machine call with `UnsupportedHostError`.
+`client.machines` starts machines from system disks or OCI images. For an embedded client, import a standalone QCOW2 containing a bootable system with the Nestlet guest agent. Nestlet copies it into volatile storage without changing the source; the imported disk and its snapshots disappear when the client closes. Snapshot and fork require a system-disk machine. An explicitly connected external host uses its own disk store and cannot import a local disk through this method.
 
 ```ts
 import { Network, createNestletClient } from 'nestlet';
 
 const { machines } = client;
 const { bridges } = await machines.negotiate(); // also defaultBridge? and natNetwork
-const disk = await machines.openDisk('base');
+const disk = await machines.importSystemDisk({
+  path: './ubuntu.qcow2',
+  id: 'base',
+  role: 'server',
+});
 await using machine = await machines
   .builder('web') // the name is optional and unique among live machines
   .system(disk) // a SystemDisk or its id
@@ -213,7 +204,7 @@ const child = await machine.fork({ volumeMode: 'copy' });
 // Remove the snapshot and stop every machine using the volume before unregistering it.
 ```
 
-A volume is a named host directory. With `path` the host registers an existing absolute directory after checking the caller's own access; without it the host creates a managed one and reports it in `Volume.path`. Removing a volume only unregisters the name and never deletes the directory or its contents. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
+A volume is a named directory. With `path`, the runtime registers an existing absolute directory after checking the caller's access; that directory remains after shutdown. Without `path`, an embedded runtime creates a directory in volatile storage, which disappears when the runtime closes. Removing a volume unregisters its name without deleting the directory during the runtime's lifetime. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
 
 A shared snapshot keeps referring to the live directory; restoring it does not roll back its contents. A copied snapshot gives each restore its own copy; each copied fork also gets its own directory. Stop other host writers while copying if the copy needs to represent a consistent instant. A copy fails if the host user cannot reproduce the source ownership or extended attributes. The guest UID and GID select one visible owner per mount; they do not preserve distinct ownership for different guest users. Virtio-fs uses automatic cache policy.
 
@@ -263,7 +254,7 @@ await client.machines.listImages();
 
 Archives are OCI layout tars. `loadImage` streams the file in chunks of at most 1 MiB; the path must be an existing regular file no larger than `negotiate().maxArchiveBytes`, both checked before anything is sent. The host verifies the archive and adds nothing when it fails (`kind: 'image-verification-failed'`; the host's text is not exposed). `saveImage` writes the exact archive to a temporary file beside the destination and moves it into place only on success; it refuses an existing path and leaves no file when it fails or is aborted. Both take `{ signal }` to cancel the transfer, and `loadImage` takes `{ tag }`. Nothing is retried after a lost connection.
 
-An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to its catalog: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. The catalog retains its identity when a managed host restarts. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
+An `Image` is plain frozen data (`kind: 'image'`, `hostId`, `digest`, `tags`, `sizeBytes: bigint`, `createdAt` or `undefined`, `os`, `architecture`) and is scoped to its catalog: a handle whose `hostId` differs from the connected host's rejects with `MachineConfigError` (`field === 'image'`) before any request. An embedded catalog and its identity last for the runtime's lifetime. A string is only ever a tag (`name` or `name:tag`) or a digest resolved by the host, which answers `kind: 'not-found'` for anything it does not know. Removing content a machine uses rejects with `kind: 'image-in-use'`. `ImageDetail.config` is the image config parsed from JSON; it is data and is never executed.
 
 ### Pulling
 
@@ -310,15 +301,15 @@ machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
 - `seal`, `fork` and `snapshot` of an image machine fail with `kind: 'unsupported-for-image-machines'`.
 - `exec` runs inside the image's root with the image's environment and user. The image's entrypoint and commands are never run.
 - The first start of an image can take noticeably longer while the host prepares its filesystem.
-- Preparation publishes its cached filesystem by hard link, so the host's `cacheDir` must be on the same filesystem as its temporary directory (`TMPDIR`); otherwise the first start fails with `internal`.
+- An external host's image cache and temporary directory must be on the same filesystem.
 
 This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapshot, restore, volumes, the local image catalog, registry pulls, files and destroy. It cannot build images and has no static IPs.
 
 ## High-level machine API
 
-The root package and `nestlet/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts a private host using the profile described above; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
+The root package and `nestlet/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts an embedded runtime; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
 
-Use `await using` or `destroy()` for machines and explicitly remove snapshots. The managed host stops after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` is rejected with `MachineConfigError`.
+Use `await using` or `destroy()` for machines and explicitly remove snapshots. The runtime closes after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` is rejected with `MachineConfigError`.
 
 ```ts
 import { Machine } from 'nestlet/machines';
@@ -490,8 +481,9 @@ Effect manages asynchronous lifetimes internally. The public entry point only ex
 
 - `npm run check:conformance`: the schema, unique ids, and that every `verifies` is a real `#### Scenario:` heading, every operation, capability and reason exists. Part of `npm run verify`.
 - `npm run conformance:fake`: runs them against a fake host, the built `nestletd` (`NESTLET_HOST_BIN`, or `../../target/debug/nestletd`) with a placeholder install directory and a QEMU stand-in, so no VM boots. Part of `npm run verify`.
-- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.ts --host fake|real|engine [--report FILE] [--only TEXT]`) go after `--`.
-- `node test/conformance/run.ts --host engine`: the zero-argument client with an empty `PATH` and empty XDG directories, so the engine is the only host available. Needs `NESTLET_ENGINE_DIR` (an unpacked engine; it is linked as `node_modules/@nestlet/engine-linux-x64` for the run) and `NESTLET_OCI_ARCHIVE`; skipped without them.
+- `npm run conformance:real`: the same against a real host; opt in, with the variables of the real-host tests below. Options (`node test/conformance/run.ts --host fake|real|embedded [--report FILE] [--only TEXT]`) go after `--`.
+- `npm run conformance:embedded`: run applicable scenarios with the installed embedded engine, an empty `PATH` and isolated XDG directories. Set `NESTLET_OCI_ARCHIVE` for image scenarios.
+- `npm run test:embedded`: exercise a real embedded VM, volume and cleanup with the same OCI fixture and usable KVM.
 
 Both write `conformance-report.<host>.json` and print a summary: per scenario passed, failed or skipped, and the host kind. A scenario is skipped, never silently, when it is for the other host kind, when a fixture is missing, or when the host does not report a capability it needs (named). Run `npm run build` first. The format and what it cannot express: `api/conformance/README.md`.
 

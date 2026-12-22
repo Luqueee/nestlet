@@ -38,6 +38,8 @@ pub struct FrozenDisk {
     path: PathBuf,
     /// The view this one's backing chain passes through.
     _parent: Option<Arc<FrozenDisk>>,
+    #[cfg(target_os = "linux")]
+    storage: Option<Arc<crate::RuntimeStorage>>,
 }
 
 impl FrozenDisk {
@@ -74,6 +76,34 @@ impl FrozenDisk {
         Ok(Arc::new(Self {
             path,
             _parent: parent,
+            #[cfg(target_os = "linux")]
+            storage: None,
+        }))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn link_owned(
+        storage: Arc<crate::RuntimeStorage>,
+        root: &Path,
+        layer: &Path,
+        parent: Option<Arc<FrozenDisk>>,
+    ) -> io::Result<Arc<Self>> {
+        let directory = root.join("captures");
+        storage.create_dir_all(storage.relative_path(&directory)?)?;
+        let source = storage.relative_path(layer)?;
+        let path = loop {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!("{}-{id}.frozen", std::process::id()));
+            match storage.link_file(source, storage.relative_path(&path)?) {
+                Ok(()) => break path,
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        };
+        Ok(Arc::new(Self {
+            path,
+            _parent: parent,
+            storage: Some(storage),
         }))
     }
 
@@ -90,6 +120,15 @@ impl FrozenDisk {
 
 impl Drop for FrozenDisk {
     fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = &self.storage {
+            for path in [self.path.clone(), self.top_path()] {
+                if let Ok(relative) = storage.relative_path(&path) {
+                    let _ = storage.remove_tree(relative);
+                }
+            }
+            return;
+        }
         let _ = fs::remove_file(&self.path);
         // The `.top` name only exists to give the live layer a stable place; the layer's
         // data stays reachable through the next view's link or the machine itself.

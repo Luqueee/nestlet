@@ -197,7 +197,8 @@ type runResult struct {
 // its end. `killAfterMs` closes the process through the SDK; any other failure stays a failure.
 func runProcess(ctx context.Context, m interface {
 	Spawn(context.Context, []string, *nestlet.ProcessOptions) (*nestlet.Process, error)
-}, a args) (any, error) {
+}, a args,
+) (any, error) {
 	o := a.obj("options")
 	options := &nestlet.ProcessOptions{ImageDefault: o["imageDefault"] == true, Cwd: o.str("cwd"), User: o.str("user"), Stdin: a.has("input")}
 	if t := o.obj("terminal"); t != nil {
@@ -466,6 +467,9 @@ func operations(socket string) map[string]operation {
 		"negotiate": func(ctx context.Context, c *nestlet.Client, _ args, _ any) (any, error) { return c.Negotiate(ctx) },
 		"openDisk": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
 			return c.OpenDisk(ctx, a.str("id"))
+		},
+		"disks.import": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
+			return c.ImportSystemDisk(ctx, nestlet.SystemDiskSource{Path: a.str("path"), ID: a.str("id"), Role: a.str("role")})
 		},
 		"start":   func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) { return start(ctx, c, a) },
 		"inspect": settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Refresh(ctx) }),

@@ -54,6 +54,7 @@ export async function buildContainer(
       'bash',
       'coreutils',
       'build-base',
+      'patch',
       'linux-headers',
       'python3',
       'py3-setuptools',
@@ -96,6 +97,7 @@ export async function buildContainer(
 
     const qemu = `/work/qemu-${v.QEMU_VERSION}`;
     await unpack(`qemu-${v.QEMU_VERSION}.tar.xz`);
+    await run('QEMU sealed ROM patch', ['patch', '-p1', '-i', '/src/qemu-sealed-roms.patch'], qemu);
     await run('QEMU build directory', ['mkdir', '/work/qemu-build']);
     await run(
       'QEMU configure',

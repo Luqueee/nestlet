@@ -32,21 +32,17 @@ export function bumpManifest(text: string, from: string, to: string): string {
   return text.replace(field, `"version": "${to}"`);
 }
 
-const goPin = /^const engineVersion = "[^"]*"\nconst engineSHA256 = "[^"]*"$/m;
-
-/** sdks/go/src/engine_pin.go with the engine release the SDK downloads and the digest it must have. */
-export function pinGoEngine(text: string, version: string, sha256: string): string {
-  parseVersion(version);
-  if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error(`${JSON.stringify(sha256)} is not a SHA-256`);
-  if (!goPin.test(text)) throw new Error('engine_pin.go has no engineVersion and engineSHA256 lines');
-  return text.replace(goPin, `const engineVersion = "${version}"\nconst engineSHA256 = "${sha256}"`);
-}
-
 /** The package.json text of the TypeScript SDK with its engine package pinned to `version`, exactly. */
-export function pinNpmEngine(text: string, version: string): string {
+export function pinNpmEngine(text: string, version: string, manifestSha256: string, addonSha256: string): string {
   parseVersion(version);
-  const pkg = JSON.parse(text) as { optionalDependencies?: Record<string, string> };
+  for (const digest of [manifestSha256, addonSha256])
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('engine pins must be SHA-256 digests');
+  const pkg = JSON.parse(text) as {
+    optionalDependencies?: Record<string, string>;
+    nestletEmbedded?: { version: string; manifestSha256: string; addonSha256: string };
+  };
   pkg.optionalDependencies = { ...pkg.optionalDependencies, '@nestlet/engine-linux-x64': version };
+  pkg.nestletEmbedded = { version, manifestSha256, addonSha256 };
   return `${JSON.stringify(pkg, null, 2)}\n`;
 }
 

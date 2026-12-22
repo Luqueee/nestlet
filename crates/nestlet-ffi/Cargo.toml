@@ -1,0 +1,19 @@
+[package]
+name = "nestlet-ffi"
+version = "0.6.1"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+nestlet-runtime = { path = "../nestlet-runtime", version = "=0.6.1" }
+futures-util = { version = "=0.3.34", default-features = false, features = ["std"] }
+libc = "=0.2.191"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+tokio-stream = "=0.1.19"
+tonic = "=0.12.3"
+
+[dev-dependencies]
+sha2 = "=0.10.9"

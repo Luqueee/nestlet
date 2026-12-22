@@ -24,6 +24,64 @@ pub(crate) mod reason;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+#[cfg(target_os = "linux")]
+pub(crate) fn embedded_service(
+    storage: &Arc<crate::RuntimeStorage>,
+    engine: &crate::VerifiedEngine,
+    owner: &Arc<nestlet_vmm::ProcessOwner>,
+    max_machines: usize,
+    grace: Duration,
+) -> io::Result<(machines::Service, Arc<QemuBackend>)> {
+    let prefix = Path::new("/verified-engine");
+    engine.install_engine(owner, prefix)?;
+    let firmware = Firmware {
+        code: prefix.join("firmware/OVMF_CODE.fd"),
+        vars_template: prefix.join("firmware/OVMF_VARS.fd"),
+    };
+    let backend = Arc::new(
+        QemuBackend::new(
+            prefix.join("bin/qemu-system-x86_64"),
+            prefix.join("bin/qemu-img"),
+        )
+        .with_firmware(firmware)
+        .with_data_dir(prefix.join("share/qemu"))
+        .with_passt(prefix.join("bin/passt"))
+        .with_qmp_stream()
+        .with_passt_stream()
+        .with_process_owner(owner.clone()),
+    );
+    let host = Arc::new(Host::new_volatile(
+        storage,
+        engine,
+        backend.clone(),
+        prefix,
+    )?);
+    let store = SystemDiskStore::open_volatile(storage)?;
+    let runtime = machines::QemuRuntime::new(
+        backend.clone(),
+        store.root().to_owned(),
+        host,
+        prefix.join("bin/qemu-img"),
+    );
+    let volumes = crate::VolumeStore::open_volatile(storage)?;
+    let images = crate::ImageCatalog::open_volatile(storage, crate::ImageLimits::default())?;
+    let registries = crate::Registries::new(&[crate::RegistryPolicy::docker_hub()])?;
+    Ok((
+        machines::Service::new_volatile(
+            Box::new(runtime),
+            store,
+            volumes,
+            images,
+            max_machines,
+            grace,
+        )?
+        .with_registries(registries)
+        .with_networks(None, machines::Nat::Available, true)
+        .with_foreground_guest_statistics(true),
+        backend,
+    ))
+}
+
 /// The optional host configuration: every field has a default, a present file is strict.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -377,6 +435,7 @@ impl Config {
             return Ok(machines::Service::unconfigured());
         };
         let (qemu, qemu_img) = (qemu.clone(), qemu_img.clone());
+        let system = install::is_system();
         let store_dir = self.store_path()?;
         faults::install(self.faults);
         let (code, vars_template) = match self.firmware {
@@ -414,7 +473,7 @@ impl Config {
         };
         if let Some(passt) = passt {
             backend = backend.with_passt(passt);
-            if install::is_system() {
+            if system {
                 backend = backend.with_passt_dir(install::private_passt_dir()?);
             }
         }
@@ -435,7 +494,7 @@ impl Config {
             host,
             tool("qemu-img", qemu_img.clone())?,
         );
-        let volumes = crate::VolumeStore::open(store.root())?;
+        let volumes = crate::VolumeStore::open_for_mode(store.root(), system)?;
         let image_defaults = crate::ImageLimits::default();
         let images = crate::ImageCatalog::open(
             store.root(),
@@ -493,7 +552,7 @@ impl Config {
         )
         .map(|service| {
             let service = service
-                .with_system(install::is_system())
+                .with_system(system)
                 .with_user_machine_limit(self.max_machines_per_user)
                 .with_registries(registries)
                 .with_networks(self.default_bridge, nat, forwards);

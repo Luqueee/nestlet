@@ -1,16 +1,15 @@
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-use super::QemuMachine;
 use super::passt::{self, Passt};
+use super::{Monitor, QemuMachine};
 use crate::diagnostics::Diagnostics;
-use crate::tap::Tap;
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
@@ -33,14 +32,31 @@ fn monitored(spec: &MachineSpec<'_>) -> bool {
 }
 
 /// `tap` is the open device of a bridge attachment; QEMU receives its descriptor number.
+enum PasstEndpoint<'a> {
+    Path(&'a Path),
+    Fd(RawFd),
+}
+
 fn command(
     executable: &Path,
     spec: &MachineSpec<'_>,
     socket: &Path,
-    tap: Option<&Tap>,
-    passt_socket: Option<&Path>,
+    tap_fd: Option<RawFd>,
+    passt_endpoint: Option<PasstEndpoint<'_>>,
+    assets: (
+        Option<&Path>,
+        Option<&super::confined_launch::ConfinedLaunch>,
+    ),
+    descriptors: (Option<RawFd>, &[Option<RawFd>], Option<RawFd>),
 ) -> io::Result<Command> {
+    let (data_dir, confined) = assets;
+    let (qmp_fd, filesystem_fds, control_fd) = descriptors;
     let mut command = Command::new(executable);
+    if let Some(confined) = confined {
+        command.arg("-L").arg(&confined.roms);
+    } else if let Some(data_dir) = data_dir {
+        command.arg("-L").arg(data_dir);
+    }
     command
         .args(["-enable-kvm", "-cpu", "host", "-m"])
         .arg(spec.resources.memory_mib.to_string())
@@ -69,13 +85,18 @@ fn command(
         use std::fmt::Write;
         let mut device = String::from("virtio-net-pci,netdev=net0");
         let netdev = if let Some(bridge) = &network.bridge {
-            let tap = tap.ok_or_else(|| io::Error::other("a bridge attachment needs its TAP"))?;
+            let tap =
+                tap_fd.ok_or_else(|| io::Error::other("a bridge attachment needs its TAP"))?;
             write!(device, ",mac={}", bridge.mac_string()).unwrap();
-            OsString::from(format!("tap,id=net0,fd={}", tap.fd().as_raw_fd()))
+            OsString::from(format!("tap,id=net0,fd={tap}"))
         } else {
-            let socket = passt_socket
-                .ok_or_else(|| io::Error::other("user-mode networking needs its passt socket"))?;
-            passt::netdev(socket)
+            write!(device, ",mac={}", crate::USER_NETWORK_MAC).unwrap();
+            match passt_endpoint
+                .ok_or_else(|| io::Error::other("user-mode networking needs its passt socket"))?
+            {
+                PasstEndpoint::Path(socket) => passt::netdev(socket),
+                PasstEndpoint::Fd(fd) => passt::netdev_fd(fd),
+            }
         };
         command
             .arg("-netdev")
@@ -88,9 +109,17 @@ fn command(
         Boot::Direct(boot) => {
             command
                 .arg("-kernel")
-                .arg(boot.kernel)
+                .arg(
+                    confined
+                        .and_then(|assets| assets.kernel.as_deref())
+                        .map_or(boot.kernel, Path::new),
+                )
                 .arg("-initrd")
-                .arg(boot.initramfs)
+                .arg(
+                    confined
+                        .and_then(|assets| assets.initrd.as_deref())
+                        .map_or(boot.initramfs, Path::new),
+                )
                 .args(["-append", boot.cmdline]);
         }
         Boot::SystemDisk(boot) => {
@@ -98,13 +127,17 @@ fn command(
                 .arg("-drive")
                 .arg(path_option(
                     "if=pflash,format=raw,unit=0,readonly=on,file=",
-                    boot.code,
+                    confined
+                        .and_then(|assets| assets.code.as_deref())
+                        .map_or(boot.code, Path::new),
                     "",
                 ))
                 .arg("-drive")
                 .arg(path_option(
                     "if=pflash,format=raw,unit=1,file=",
-                    boot.vars,
+                    confined
+                        .and_then(|assets| assets.vars.as_deref())
+                        .map_or(boot.vars, Path::new),
                     "",
                 ));
         }
@@ -119,75 +152,108 @@ fn command(
         command.args(["-incoming", "defer"]);
     }
     if monitored(spec) {
-        command.arg("-qmp").arg(path_option(
-            "unix:",
-            &socket.with_extension("qmp"),
-            ",server=on,wait=off",
-        ));
+        if let Some(fd) = qmp_fd {
+            command
+                .arg("-chardev")
+                .arg(format!("socket,id=nestlet-qmp,fd={fd}"))
+                .args(["-mon", "chardev=nestlet-qmp,mode=control"]);
+        } else {
+            command.arg("-qmp").arg(path_option(
+                "unix:",
+                &socket.with_extension("qmp"),
+                ",server=on,wait=off",
+            ));
+        }
     }
-    let mut volumes = 0;
-    for (index, disk) in spec.disks.iter().enumerate() {
-        if disk.role == DiskRole::Volume {
-            if disk.format != DiskFormat::Raw || disk.read_only {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "volumes are writable raw disks",
-                ));
+    if let Some(confined) = confined {
+        for (graph, device) in &confined.disks {
+            command
+                .arg("-blockdev")
+                .arg(graph)
+                .arg("-device")
+                .arg(device);
+        }
+    } else {
+        let mut volumes = 0;
+        for (index, disk) in spec.disks.iter().enumerate() {
+            if disk.role == DiskRole::Volume {
+                if disk.format != DiskFormat::Raw || disk.read_only {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "volumes are writable raw disks",
+                    ));
+                }
+                command
+                    .arg("-drive")
+                    .arg(path_option(
+                        "if=none,format=raw,file=",
+                        disk.path,
+                        &format!(",id=nstvol{volumes}"),
+                    ))
+                    .args([
+                        "-device",
+                        &format!("virtio-blk-pci,drive=nstvol{volumes},serial=nstvol{volumes}"),
+                    ]);
+                volumes += 1;
+                continue;
             }
+            // The root disk of a system machine is named so a live capture can address it.
+            let name = if index == 0 && matches!(spec.boot, Boot::SystemDisk(_)) {
+                ",id=system"
+            } else {
+                ""
+            };
+            let suffix = match (disk.format, disk.read_only) {
+                (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
+                (DiskFormat::Qcow2, true) => ",if=virtio,format=qcow2,readonly=on",
+                (DiskFormat::Raw, false) => ",if=virtio,format=raw",
+                (DiskFormat::Raw, true) => ",if=virtio,format=raw,readonly=on",
+            };
             command
                 .arg("-drive")
-                .arg(path_option(
-                    "if=none,format=raw,file=",
-                    disk.path,
-                    &format!(",id=nstvol{volumes}"),
-                ))
-                .args([
-                    "-device",
-                    &format!("virtio-blk-pci,drive=nstvol{volumes},serial=nstvol{volumes}"),
-                ]);
-            volumes += 1;
-            continue;
+                .arg(path_option("file=", disk.path, &format!("{suffix}{name}")));
         }
-        // The root disk of a system machine is named so a live capture can address it.
-        let name = if index == 0 && matches!(spec.boot, Boot::SystemDisk(_)) {
-            ",id=system"
-        } else {
-            ""
-        };
-        let suffix = match (disk.format, disk.read_only) {
-            (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
-            (DiskFormat::Qcow2, true) => ",if=virtio,format=qcow2,readonly=on",
-            (DiskFormat::Raw, false) => ",if=virtio,format=raw",
-            (DiskFormat::Raw, true) => ",if=virtio,format=raw,readonly=on",
-        };
-        command
-            .arg("-drive")
-            .arg(path_option("file=", disk.path, &format!("{suffix}{name}")));
     }
     // One vhost-user filesystem per daemon; the daemon, not QEMU, decides how it caches.
     for (index, filesystem) in spec.filesystems.iter().enumerate() {
         filesystem.validate()?;
-        command
-            .arg("-chardev")
-            .arg(path_option(
-                &format!("socket,id=nstfs{index},path="),
-                &filesystem.socket,
-                "",
-            ))
-            .arg("-device")
-            .arg(format!(
-                "vhost-user-fs-pci,chardev=nstfs{index},tag={}",
-                filesystem.tag
-            ));
+        command.arg("-chardev");
+        match &filesystem.socket {
+            crate::FilesystemSocket::Path(path) => {
+                command.arg(path_option(
+                    &format!("socket,id=nstfs{index},path="),
+                    path,
+                    "",
+                ));
+            }
+            crate::FilesystemSocket::Connected(_) => {
+                let fd = filesystem_fds
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| {
+                        io::Error::other("connected filesystem endpoint was already consumed")
+                    })?;
+                command.arg(format!("socket,id=nstfs{index},fd={fd}"));
+            }
+        }
+        command.arg("-device").arg(format!(
+            "vhost-user-fs-pci,chardev=nstfs{index},tag={}",
+            filesystem.tag
+        ));
     }
     command
         .args(["-device", "virtio-serial-pci"])
-        .arg("-chardev")
-        .arg(path_option("socket,id=control,path=", socket, ""))
-        .args([
-            "-device",
-            "virtserialport,chardev=control,name=nestlet.control",
-        ]);
+        .arg("-chardev");
+    if let Some(fd) = control_fd {
+        command.arg(format!("socket,id=control,fd={fd}"));
+    } else {
+        command.arg(path_option("socket,id=control,path=", socket, ""));
+    }
+    command.args([
+        "-device",
+        "virtserialport,chardev=control,name=nestlet.control",
+    ]);
     Ok(command)
 }
 
@@ -196,16 +262,88 @@ pub(super) fn launch(
     executable: &Path,
     passt: Option<&Path>,
     passt_dir: Option<&Path>,
+    monitor_options: (
+        Option<&Path>,
+        bool,
+        bool,
+        Option<&std::fs::File>,
+        &Path,
+        std::time::Duration,
+    ),
+    owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
     spec: &MachineSpec<'_>,
-    socket: &Path,
+    control: (&Path, Option<UnixStream>),
 ) -> io::Result<QemuMachine> {
+    let (socket, control_stream) = control;
+    let (data_dir, qmp_stream, passt_stream, sealed_executable, image_tool, timeout) =
+        monitor_options;
+    #[cfg(target_os = "linux")]
+    let confined = if let Some(owner) = owner.filter(|owner| owner.mapped_descriptor().is_some()) {
+        if control_stream.is_none() || !qmp_stream || (spec.network.is_some() && !passt_stream) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "confined launch needs connected control, QMP and network streams",
+            ));
+        }
+        if spec
+            .filesystems
+            .iter()
+            .any(|filesystem| !matches!(&filesystem.socket, crate::FilesystemSocket::Connected(_)))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "confined launch needs connected filesystem streams",
+            ));
+        }
+        let rom_dir = data_dir.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "confined launch needs verified ROMs",
+            )
+        })?;
+        Some(super::confined_launch::ConfinedLaunch::prepare(
+            owner, image_tool, rom_dir, spec, timeout,
+        )?)
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let confined: Option<super::confined_launch::ConfinedLaunch> = {
+        let _ = (image_tool, timeout);
+        None
+    };
+    if owner.is_some() {
+        use std::os::unix::ffi::OsStrExt;
+        if control_stream.is_none() && socket.as_os_str().as_bytes().len() >= 108
+            || !qmp_stream
+                && monitored(spec)
+                && socket.with_extension("qmp").as_os_str().as_bytes().len() >= 108
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("QEMU Unix socket path is too long: {}", socket.display()),
+            ));
+        }
+    }
     // Dropped on every exit, so the device exists only while the child holds it.
     let tap = match spec.network.and_then(|network| network.bridge.as_ref()) {
         Some(bridge) => Some((bridge.tap_source)(&bridge.bridge)?),
         None => None,
     };
+    #[cfg(target_os = "linux")]
+    let target = owner.and_then(|owner| owner.mapped_descriptor().map(|(_, target)| target));
+    #[cfg(not(target_os = "linux"))]
+    let target: Option<RawFd> = None;
+    let tap_duplicate = match tap.as_ref() {
+        Some(tap) if Some(tap.fd().as_raw_fd()) == target => Some(tap.fd().try_clone()?),
+        _ => None,
+    };
+    let tap_fd = tap_duplicate
+        .as_ref()
+        .map(AsRawFd::as_raw_fd)
+        .or_else(|| tap.as_ref().map(|tap| tap.fd().as_raw_fd()));
     // Dropped with the machine, or here if the launch fails: a passt never outlives its QEMU.
-    let passt = match (spec.network, passt, socket.parent()) {
+    let mut passt = match (spec.network, passt, socket.parent()) {
         (Some(network), passt, dir) if network.bridge.is_none() => {
             let passt =
                 passt.ok_or_else(|| io::Error::other("user-mode networking needs passt"))?;
@@ -216,6 +354,8 @@ pub(super) fn launch(
                 passt_dir,
                 &network.forwards,
                 network.host_loopback,
+                owner,
+                passt_stream,
             )?)
         }
         _ => None,
@@ -224,24 +364,115 @@ pub(super) fn launch(
         .as_ref()
         .and_then(|_| socket.parent())
         .map(|dir| passt::files(dir, passt_dir).0);
+    if let Some(process) = passt.as_mut()
+        && let Some(stream) = process.qemu_peer.as_mut()
+        && Some(stream.as_raw_fd()) == target
+    {
+        *stream = stream.try_clone()?;
+    }
+    let passt_fd = passt
+        .as_ref()
+        .and_then(|process| process.qemu_peer.as_ref())
+        .map(AsRawFd::as_raw_fd);
+    let passt_endpoint = match (passt_fd, passt_socket.as_deref()) {
+        (Some(fd), _) => Some(PasstEndpoint::Fd(fd)),
+        (None, Some(socket)) => Some(PasstEndpoint::Path(socket)),
+        (None, None) => None,
+    };
+    let (qmp_host, mut qmp_child) = if qmp_stream && monitored(spec) {
+        let (host, child) = UnixStream::pair()?;
+        (Some(host), Some(child))
+    } else {
+        (None, None)
+    };
+    if let Some(stream) = qmp_child.as_mut()
+        && Some(stream.as_raw_fd()) == target
+    {
+        *stream = stream.try_clone()?;
+    }
+    let mut control_stream = control_stream;
+    if let Some(stream) = control_stream.as_mut()
+        && Some(stream.as_raw_fd()) == target
+    {
+        *stream = stream.try_clone()?;
+    }
+    let qmp_fd = qmp_child.as_ref().map(AsRawFd::as_raw_fd);
+    let control_fd = control_stream.as_ref().map(AsRawFd::as_raw_fd);
+    for filesystem in spec.filesystems {
+        filesystem.validate()?;
+    }
+    let mut filesystem_streams = Vec::with_capacity(spec.filesystems.len());
+    for filesystem in spec.filesystems {
+        let stream = match &filesystem.socket {
+            crate::FilesystemSocket::Path(_) => None,
+            crate::FilesystemSocket::Connected(stream) => Some(
+                stream
+                    .lock()
+                    .map_err(|_| io::Error::other("filesystem endpoint lock was poisoned"))?
+                    .take()
+                    .ok_or_else(|| {
+                        io::Error::other("connected filesystem endpoint was already consumed")
+                    })?,
+            ),
+        };
+        let stream = match stream {
+            Some(stream) if Some(stream.as_raw_fd()) == target => Some(stream.try_clone()?),
+            other => other,
+        };
+        filesystem_streams.push(stream);
+    }
+    let filesystem_fds: Vec<_> = filesystem_streams
+        .iter()
+        .map(|stream| stream.as_ref().map(AsRawFd::as_raw_fd))
+        .collect();
     let mut command = command(
         executable,
         spec,
         socket,
-        tap.as_ref(),
-        passt_socket.as_deref(),
+        tap_fd,
+        passt_endpoint,
+        (data_dir, confined.as_ref()),
+        (qmp_fd, &filesystem_fds, control_fd),
     )?;
-    if let Some(tap) = &tap {
-        let fd = tap.fd().as_raw_fd();
-        // SAFETY: only fcntl runs between fork and exec; it is async-signal-safe.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+    let mut base_fds = [-1; 4];
+    let mut base_count = 0;
+    for fd in tap_fd
+        .into_iter()
+        .chain(qmp_fd)
+        .chain(passt_fd)
+        .chain(control_fd)
+    {
+        base_fds[base_count] = fd;
+        base_count += 1;
+    }
+    let extra_fds: Vec<_> = filesystem_fds
+        .iter()
+        .copied()
+        .flatten()
+        .chain(confined.iter().flat_map(|assets| assets.descriptors()))
+        .collect();
+    let mut all_fds = Vec::new();
+    if !extra_fds.is_empty() {
+        all_fds.reserve(base_count + extra_fds.len());
+        all_fds.extend_from_slice(&base_fds[..base_count]);
+        all_fds.extend_from_slice(&extra_fds);
+    }
+    let inherited = if extra_fds.is_empty() {
+        &base_fds[..base_count]
+    } else {
+        &all_fds
+    };
+    // SAFETY: fcntl is async-signal-safe and the descriptors remain open through spawn.
+    unsafe {
+        command.pre_exec(move || {
+            for &fd in base_fds[..base_count].iter().chain(&extra_fds) {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
                     return Err(io::Error::last_os_error());
                 }
-                Ok(())
-            });
-        }
+            }
+            Ok(())
+        });
     }
     let (reader, writer) = UnixStream::pair()?;
     let stderr = Diagnostics::start(reader)?;
@@ -249,18 +480,60 @@ pub(super) fn launch(
         let (reader, writer) = UnixStream::pair()?;
         (
             Some(Diagnostics::start_network(reader)?),
-            Stdio::from(OwnedFd::from(writer)),
+            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
         )
     } else {
-        (None, Stdio::null())
+        (None, crate::ProcessRedirect::Null)
     };
-    command
-        .stdin(Stdio::null())
-        .stdout(stdout)
-        .stderr(Stdio::from(OwnedFd::from(writer)));
-    let mut child = crate::spawner::spawn(command)?;
+    #[cfg(target_os = "linux")]
+    let mut child = if let Some(executable) = sealed_executable {
+        let owner =
+            owner.ok_or_else(|| io::Error::other("sealed executable has no process owner"))?;
+        crate::spawner::spawn_with_executable(
+            owner,
+            &command,
+            executable,
+            (
+                crate::ProcessRedirect::Null,
+                stdout,
+                crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            ),
+            inherited,
+            false,
+        )?
+    } else {
+        crate::spawner::spawn_configured(
+            owner,
+            command,
+            crate::ProcessRedirect::Null,
+            stdout,
+            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            inherited,
+            false,
+        )?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let mut child = {
+        let _ = sealed_executable;
+        crate::spawner::spawn_configured(
+            owner,
+            command,
+            crate::ProcessRedirect::Null,
+            stdout,
+            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            inherited,
+            false,
+        )?
+    };
+    drop(filesystem_streams);
+    drop(control_stream);
+    drop(qmp_child);
+    if let Some(passt) = &mut passt {
+        drop(passt.qemu_peer.take());
+    }
     // The record is how a later host finds this machine if the kernel did not kill it with us.
-    if let Some(dir) = socket.parent()
+    if confined.is_none()
+        && let Some(dir) = socket.parent()
         && let Err(error) =
             crate::orphans::record(&child, passt.as_ref().map(|passt| &passt.child), dir)
     {
@@ -273,15 +546,72 @@ pub(super) fn launch(
         passt,
         stderr,
         network,
-        qmp: monitored(spec).then(|| socket.with_extension("qmp")),
+        qmp: if monitored(spec) {
+            Some(match qmp_host {
+                Some(stream) => Monitor::Stream {
+                    pending: Some(stream),
+                    ready: None,
+                },
+                None => Monitor::Path(socket.with_extension("qmp")),
+            })
+        } else {
+            None
+        },
+        #[cfg(target_os = "linux")]
+        owner: owner.cloned(),
         captures: 0,
+        system_node: if confined.is_some() && matches!(spec.boot, Boot::SystemDisk(_)) {
+            Some("nestlet-disk-0".to_owned())
+        } else {
+            None
+        },
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tap::Tap;
     use crate::{BridgeAttachment, DirectBoot, MachineResources, NetworkConfig, Platform};
+
+    #[test]
+    fn explicit_rom_directory_is_passed_without_changing_default() {
+        let path = Path::new("/x");
+        let spec = MachineSpec {
+            platform: Platform::LINUX_X86_64,
+            resources: MachineResources::default(),
+            boot: Boot::Direct(DirectBoot {
+                kernel: path,
+                initramfs: path,
+                cmdline: "",
+            }),
+            disks: &[],
+            network: None,
+            filesystems: &[],
+            restore: false,
+        };
+        let build = |dir| {
+            command(
+                path,
+                &spec,
+                path,
+                None,
+                None,
+                (dir, None),
+                (None, &[], None),
+            )
+            .unwrap()
+            .get_args()
+            .map(|arg| arg.to_owned())
+            .collect::<Vec<_>>()
+        };
+        assert!(!build(None).iter().any(|arg| arg == "-L"));
+        let args = build(Some(Path::new("/verified/roms")));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-L" && pair[1] == "/verified/roms")
+        );
+    }
 
     fn stand_in(_: &str) -> io::Result<Tap> {
         Ok(Tap::from_parts(
@@ -306,11 +636,19 @@ mod tests {
             restore: false,
         };
         let tap = (network.bridge.as_ref().unwrap().tap_source)("br0").unwrap();
-        command(path, &spec, path, Some(&tap), None)
-            .unwrap()
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect()
+        command(
+            path,
+            &spec,
+            path,
+            Some(tap.fd().as_raw_fd()),
+            None,
+            (None, None),
+            (None, &[], None),
+        )
+        .unwrap()
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect()
     }
 
     fn args_with(
@@ -331,7 +669,16 @@ mod tests {
             filesystems,
             restore,
         };
-        command(path, &spec, Path::new("/run/control.sock"), None, None).map(|command| {
+        command(
+            path,
+            &spec,
+            Path::new("/run/control.sock"),
+            None,
+            None,
+            (None, None),
+            (None, &[], None),
+        )
+        .map(|command| {
             command
                 .get_args()
                 .map(|arg| arg.to_string_lossy().into_owned())

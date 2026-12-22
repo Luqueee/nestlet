@@ -73,14 +73,19 @@ pub(crate) fn try_lock_cache(root: &Path) -> io::Result<Option<CacheLock>> {
     Ok(try_lock(file)?.map(CacheLock))
 }
 
-fn run(command: &mut Command) -> io::Result<()> {
-    let output = command.output()?;
+fn run(mut command: Command) -> io::Result<()> {
+    let program = command.get_program().to_owned();
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let output = nestlet_vmm::spawn_owned(command)?.wait_with_output()?;
     if output.status.success() {
         return Ok(());
     }
     Err(io::Error::other(format!(
         "{:?} failed: {}",
-        command.get_program(),
+        program,
         String::from_utf8_lossy(&output.stderr).trim()
     )))
 }
@@ -113,25 +118,29 @@ pub(crate) fn image_of(directory: &Path, image: &Path) -> io::Result<()> {
     let bytes = tree_bytes(directory)?;
     // Room for the file system's own structures and some slack.
     sparse_file(image, (bytes + bytes / 4 + 64 * MIB).next_multiple_of(MIB))?;
-    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
+    let mut command = Command::new(crate::host::tool("mkfs.ext4", None)?);
+    command
         .args(["-q", "-F", "-m", "0", "-d"])
         .arg(directory)
-        .arg(image))
+        .arg(image);
+    run(command)
 }
 
 pub(crate) fn blank_image(image: &Path, bytes: u64) -> io::Result<()> {
     sparse_file(image, bytes)?;
-    run(Command::new(crate::host::tool("mkfs.ext4", None)?)
-        .args(["-q", "-F", "-m", "0"])
-        .arg(image))
+    let mut command = Command::new(crate::host::tool("mkfs.ext4", None)?);
+    command.args(["-q", "-F", "-m", "0"]).arg(image);
+    run(command)
 }
 
 /// Copies `/<name>` out of an ext4 image.
 pub(crate) fn extract(image: &Path, name: &str, to: &Path) -> io::Result<()> {
-    run(Command::new(crate::host::tool("debugfs", None)?)
+    let mut command = Command::new(crate::host::tool("debugfs", None)?);
+    command
         .arg("-R")
         .arg(format!("dump -p /{name} {}", to.display()))
-        .arg(image))?;
+        .arg(image);
+    run(command)?;
     if to.is_file() {
         Ok(())
     } else {

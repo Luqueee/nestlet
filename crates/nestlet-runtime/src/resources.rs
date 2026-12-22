@@ -1,11 +1,11 @@
+use nestlet_vmm::ManagedChild;
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, DirBuilder, File};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -25,8 +25,14 @@ pub struct PreparationError {
     source: io::Error,
     cleanup: Option<io::Error>,
     unverified: bool,
-    pending: Option<Box<(Child, OwnedDirectory)>>,
-    removal: Option<(OwnedDirectory, Option<Receiver<io::Result<()>>>)>,
+    pending: Option<Box<(ManagedChild, OwnedDirectory)>>,
+    removal: Option<Box<Removal>>,
+}
+
+#[derive(Debug)]
+struct Removal {
+    directory: OwnedDirectory,
+    worker: Option<Receiver<io::Result<()>>>,
 }
 
 impl PreparationError {
@@ -46,10 +52,13 @@ impl PreparationError {
                     "image helper is still running",
                 ));
             }
-            self.removal = Some((directory.clone(), None));
+            self.removal = Some(Box::new(Removal {
+                directory: directory.clone(),
+                worker: None,
+            }));
             self.pending = None;
         }
-        if let Some((directory, worker)) = &mut self.removal {
+        if let Some(Removal { directory, worker }) = self.removal.as_deref_mut() {
             if worker.is_none() {
                 *worker = Some(remove_in_background(directory.clone()));
             }
@@ -78,10 +87,23 @@ impl PreparationError {
 struct OwnedDirectory {
     path: PathBuf,
     handle: Arc<File>,
+    #[cfg(target_os = "linux")]
+    storage: Option<(Arc<crate::RuntimeStorage>, PathBuf)>,
 }
 
 impl OwnedDirectory {
     fn remove(&self) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, relative)) = &self.storage {
+            let original = self.handle.metadata()?;
+            let current = storage.open_dir(relative)?.metadata()?;
+            if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
+                return Err(io::Error::other(
+                    "directory ownership could not be confirmed",
+                ));
+            }
+            return storage.remove_tree(relative);
+        }
         let remove = || {
             let unconfirmed = |error: io::Error| {
                 io::Error::new(
@@ -138,7 +160,7 @@ impl fmt::Display for PreparationError {
                 directory.path.display()
             )?;
         }
-        if let Some((directory, _)) = &self.removal {
+        if let Some(Removal { directory, .. }) = self.removal.as_deref() {
             write!(f, "; cleanup incomplete at {}", directory.path.display())?;
         }
         Ok(())
@@ -193,9 +215,21 @@ impl Resources {
         run_root: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
+        #[cfg(target_os = "linux")]
+        let confined = disks
+            .process_owner()
+            .and_then(|owner| owner.root::<crate::RuntimeStorage>())
+            .is_some();
+        #[cfg(not(target_os = "linux"))]
+        let confined = false;
         let workspace_base = workspace_base
             .map(|path| {
-                fs::canonicalize(path).map_err(|source| PreparationError {
+                (if confined {
+                    Ok(path.to_owned())
+                } else {
+                    fs::canonicalize(path)
+                })
+                .map_err(|source| PreparationError {
                     stage: "resolve workspace image",
                     path: path.to_owned(),
                     source,
@@ -206,7 +240,12 @@ impl Resources {
                 })
             })
             .transpose()?;
-        let base = fs::canonicalize(base).map_err(|source| PreparationError {
+        let base = (if confined {
+            Ok(base.to_owned())
+        } else {
+            fs::canonicalize(base)
+        })
+        .map_err(|source| PreparationError {
             stage: "resolve base image",
             path: base.to_owned(),
             source,
@@ -216,9 +255,13 @@ impl Resources {
             removal: None,
         })?;
         let extension = disks.overlay_format().extension();
-        Self::prepare_in_new_directory(extension, run_root, timeout, |resources| {
-            resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout)
-        })
+        Self::prepare_in_new_directory(
+            extension,
+            run_root,
+            timeout,
+            disks.process_owner(),
+            |resources| resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout),
+        )
     }
 
     /// Create a private directory, a listening control socket and the per-instance files of
@@ -229,7 +272,7 @@ impl Resources {
         bundle: &Bundle,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
-        Self::prepare_in_new_directory("img", None, timeout, |resources| {
+        Self::prepare_in_new_directory("img", None, timeout, None, |resources| {
             resources.bind_control_socket()?;
             let instance = backend.prepare_macos_instance(bundle, resources.directory())?;
             resources.macos = Some(instance);
@@ -246,39 +289,72 @@ impl Resources {
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
         let extension = backend.disks().overlay_format().extension();
-        Self::prepare_in_new_directory(extension, run_root, timeout, |resources| {
-            let firmware = backend.firmware().ok_or_else(|| ImageError {
-                stage: "locate firmware",
-                path: disk.to_owned(),
-                source: io::Error::new(io::ErrorKind::Unsupported, "backend declares no firmware"),
-                child: None,
-                cleanup: None,
-            })?;
-            resources.bind_control_socket()?;
-            backend
-                .disks()
-                .create_overlay(disk, resources.overlay_path(), timeout)?;
-            let vars = resources.directory.path.join("vars.fd");
-            let copy = || -> io::Result<()> {
-                use std::os::unix::fs::OpenOptionsExt;
-                let mut source = File::open(&firmware.vars_template)?;
-                let mut target = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&vars)?;
-                io::copy(&mut source, &mut target).map(|_| ())
-            };
-            copy().map_err(|source| ImageError {
-                stage: "copy firmware variables",
-                path: vars.clone(),
-                source,
-                child: None,
-                cleanup: None,
-            })?;
-            resources.firmware_vars = Some(vars);
-            Ok(())
-        })
+        Self::prepare_in_new_directory(
+            extension,
+            run_root,
+            timeout,
+            backend.process_owner(),
+            |resources| {
+                let firmware = backend.firmware().ok_or_else(|| ImageError {
+                    stage: "locate firmware",
+                    path: disk.to_owned(),
+                    source: io::Error::new(
+                        io::ErrorKind::Unsupported,
+                        "backend declares no firmware",
+                    ),
+                    child: None,
+                    cleanup: None,
+                })?;
+                resources.bind_control_socket()?;
+                backend
+                    .disks()
+                    .create_overlay(disk, resources.overlay_path(), timeout)?;
+                let vars = resources.directory.path.join("vars.fd");
+                let copy = || -> io::Result<()> {
+                    #[cfg(target_os = "linux")]
+                    if let Some((storage, relative)) = &resources.directory.storage {
+                        let owner = backend.process_owner().ok_or_else(|| {
+                            io::Error::other("embedded firmware needs a process owner")
+                        })?;
+                        use std::io::Write;
+                        use std::os::unix::fs::FileExt;
+                        let source = owner.engine_asset(&firmware.vars_template)?;
+                        let mut target = storage.open_file(
+                            &relative.join("vars.fd"),
+                            crate::StorageFileMode::CreateNew,
+                        )?;
+                        let mut offset = 0;
+                        let mut buffer = [0; 65536];
+                        loop {
+                            let count = source.read_at(&mut buffer, offset)?;
+                            if count == 0 {
+                                break;
+                            }
+                            target.write_all(&buffer[..count])?;
+                            offset += count as u64;
+                        }
+                        return Ok(());
+                    }
+                    use std::os::unix::fs::OpenOptionsExt;
+                    let mut source = File::open(&firmware.vars_template)?;
+                    let mut target = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .mode(0o600)
+                        .open(&vars)?;
+                    io::copy(&mut source, &mut target).map(|_| ())
+                };
+                copy().map_err(|source| ImageError {
+                    stage: "copy firmware variables",
+                    path: vars.clone(),
+                    source,
+                    child: None,
+                    cleanup: None,
+                })?;
+                resources.firmware_vars = Some(vars);
+                Ok(())
+            },
+        )
     }
 
     /// Take over the instance directory of a machine a previous host kept: its overlays are
@@ -290,6 +366,8 @@ impl Resources {
             directory: OwnedDirectory {
                 path: directory.to_owned(),
                 handle: Arc::new(handle),
+                #[cfg(target_os = "linux")]
+                storage: None,
             },
             listener: None,
             workspace_overlay: None,
@@ -363,8 +441,86 @@ impl Resources {
         disk_extension: &'static str,
         run_root: Option<&Path>,
         timeout: Duration,
+        owner: Option<&Arc<nestlet_vmm::ProcessOwner>>,
         populate: impl FnOnce(&mut Resources) -> Result<(), ImageError>,
     ) -> Result<Self, PreparationError> {
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = owner.and_then(|owner| owner.root::<crate::RuntimeStorage>()) {
+            let root = if let Some(run_root) = run_root {
+                let relative = storage
+                    .relative_path(run_root)
+                    .and_then(|relative| {
+                        storage.create_dir_all(relative)?;
+                        Ok(relative.to_owned())
+                    })
+                    .map_err(|source| PreparationError {
+                        stage: "resolve instance root",
+                        path: run_root.to_owned(),
+                        source,
+                        cleanup: None,
+                        unverified: false,
+                        pending: None,
+                        removal: None,
+                    })?;
+                Some(relative)
+            } else {
+                None
+            };
+            let directory = loop {
+                let id = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
+                let name = format!("nestlet-{}-{id}", std::process::id());
+                let relative = root
+                    .as_ref()
+                    .map_or_else(|| PathBuf::from(&name), |root| root.join(&name));
+                let path = storage
+                    .logical_path(&relative)
+                    .map_err(|source| PreparationError {
+                        stage: "resolve instance directory",
+                        path: relative.clone(),
+                        source,
+                        cleanup: None,
+                        unverified: false,
+                        pending: None,
+                        removal: None,
+                    })?;
+                match storage.create_dir(&relative) {
+                    Ok(()) => {
+                        let handle =
+                            storage
+                                .open_dir(&relative)
+                                .map_err(|source| PreparationError {
+                                    stage: "open instance directory",
+                                    path: path.clone(),
+                                    source,
+                                    cleanup: storage.remove_tree(&relative).err(),
+                                    unverified: false,
+                                    pending: None,
+                                    removal: None,
+                                })?;
+                        break OwnedDirectory {
+                            path,
+                            handle: Arc::new(handle),
+                            storage: Some((storage, relative)),
+                        };
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                    Err(source) => {
+                        return Err(PreparationError {
+                            stage: "create instance directory",
+                            path,
+                            source,
+                            cleanup: None,
+                            unverified: false,
+                            pending: None,
+                            removal: None,
+                        });
+                    }
+                }
+            };
+            return Self::populate_directory(disk_extension, timeout, directory, populate);
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = owner;
         let base = run_root.map_or_else(std::env::temp_dir, Path::to_owned);
         let root = fs::DirBuilder::new()
             .recursive(true)
@@ -410,11 +566,23 @@ impl Resources {
             pending: None,
             removal: None,
         })?;
+        let directory = OwnedDirectory {
+            path: directory,
+            handle: Arc::new(handle),
+            #[cfg(target_os = "linux")]
+            storage: None,
+        };
+        Self::populate_directory(disk_extension, timeout, directory, populate)
+    }
+
+    fn populate_directory(
+        disk_extension: &'static str,
+        timeout: Duration,
+        directory: OwnedDirectory,
+        populate: impl FnOnce(&mut Resources) -> Result<(), ImageError>,
+    ) -> Result<Self, PreparationError> {
         let mut resources = Self {
-            directory: OwnedDirectory {
-                path: directory,
-                handle: Arc::new(handle),
-            },
+            directory,
             listener: None,
             workspace_overlay: None,
             disk_extension,
@@ -424,14 +592,22 @@ impl Resources {
             pins: Vec::new(),
             cleaned: false,
         };
-        let claimed =
-            nestlet_vmm::orphans::claim(&resources.directory.path).map_err(|source| ImageError {
-                stage: "record instance owner",
-                path: resources.directory.path.clone(),
-                source,
-                child: None,
-                cleanup: None,
-            });
+        #[cfg(target_os = "linux")]
+        let embedded = resources.directory.storage.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let embedded = false;
+        let claimed = if embedded {
+            Ok(())
+        } else {
+            nestlet_vmm::orphans::claim(&resources.directory.path)
+        }
+        .map_err(|source| ImageError {
+            stage: "record instance owner",
+            path: resources.directory.path.clone(),
+            source,
+            child: None,
+            cleanup: None,
+        });
         match claimed.and_then(|()| populate(&mut resources)) {
             Ok(()) => Ok(resources),
             Err(ImageError {
@@ -456,7 +632,10 @@ impl Resources {
                                 Some(first) => io::Error::other(format!("{first}; {error}")),
                                 None => error,
                             });
-                            removal = Some((directory, None));
+                            removal = Some(Removal {
+                                directory,
+                                worker: None,
+                            });
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {
                             let error = io::Error::new(
@@ -467,14 +646,20 @@ impl Resources {
                                 Some(first) => io::Error::other(format!("{first}; {error}")),
                                 None => error,
                             });
-                            removal = Some((directory, Some(receiver)));
+                            removal = Some(Removal {
+                                directory,
+                                worker: Some(receiver),
+                            });
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
                             cleanup = Some(io::Error::other(format!(
                                 "removal worker disconnected for {}",
                                 directory.path.display()
                             )));
-                            removal = Some((directory, Some(receiver)));
+                            removal = Some(Removal {
+                                directory,
+                                worker: Some(receiver),
+                            });
                         }
                     }
                     None
@@ -486,7 +671,7 @@ impl Resources {
                     cleanup,
                     unverified: false,
                     pending,
-                    removal,
+                    removal: removal.map(Box::new),
                 })
             }
         }
@@ -513,6 +698,9 @@ impl Resources {
     }
 
     fn bind_control_socket(&mut self) -> Result<(), ImageError> {
+        if self.private_control() {
+            return Ok(());
+        }
         let socket = self.socket_path();
         self.listener = Some(UnixListener::bind(&socket).map_err(|source| ImageError {
             stage: "bind control socket",
@@ -549,6 +737,99 @@ impl Resources {
     /// The bound control listener, available until cleanup is attempted.
     pub fn listener(&self) -> Option<&UnixListener> {
         self.listener.as_ref()
+    }
+    #[cfg(target_os = "linux")]
+    pub(crate) fn storage(&self) -> Option<Arc<crate::RuntimeStorage>> {
+        self.directory
+            .storage
+            .as_ref()
+            .map(|(storage, _)| storage.clone())
+    }
+
+    pub(crate) fn private_control(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.directory.storage.is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn create_private_dir(&self, path: &Path) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, _)) = &self.directory.storage {
+            return storage.create_dir(storage.relative_path(path)?);
+        }
+        DirBuilder::new().mode(0o700).create(path)
+    }
+
+    pub(crate) fn create_private_file(&self, path: &Path) -> io::Result<File> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, _)) = &self.directory.storage {
+            return storage.open_file(
+                storage.relative_path(path)?,
+                crate::StorageFileMode::CreateNew,
+            );
+        }
+        use std::os::unix::fs::OpenOptionsExt;
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+    }
+
+    pub(crate) fn remove_private(&self, path: &Path, directory: bool) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, _)) = &self.directory.storage {
+            return storage.remove_tree(storage.relative_path(path)?);
+        }
+        if directory {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        }
+    }
+
+    pub(crate) fn copy_new_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        let mut input = if let Some((storage, _)) = &self.directory.storage {
+            storage.open_file(storage.relative_path(source)?, crate::StorageFileMode::Read)?
+        } else {
+            File::open(source)?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let mut input = File::open(source)?;
+        let mut output = self.create_private_file(destination)?;
+        io::copy(&mut input, &mut output)?;
+        output.sync_all()
+    }
+
+    pub(crate) fn restore_firmware(&self, source: &Path, target: &Path) -> io::Result<()> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, _)) = &self.directory.storage {
+            let mut input =
+                storage.open_file(storage.relative_path(source)?, crate::StorageFileMode::Read)?;
+            let mut output = storage.open_file(
+                storage.relative_path(target)?,
+                crate::StorageFileMode::Write,
+            )?;
+            output.set_len(0)?;
+            io::copy(&mut input, &mut output)?;
+            return Ok(());
+        }
+        fs::copy(source, target)?;
+        Ok(())
+    }
+
+    pub(crate) fn control_pair(&self) -> io::Result<Option<(UnixStream, UnixStream)>> {
+        if self.private_control() {
+            UnixStream::pair().map(Some)
+        } else {
+            Ok(None)
+        }
     }
     pub(crate) fn retain_directory(&mut self) {
         self.listener.take();

@@ -35,13 +35,12 @@ type runningHost struct {
 	fixtures map[string]string
 }
 
-func (h *runningHost) stop() {
-	_ = h.client.Close()
-	_ = h.terminate()
-	_ = os.RemoveAll(filepath.Dir(h.socket))
+func (h *runningHost) stop() error {
+	err := errors.Join(h.client.Close(), h.terminate(), os.RemoveAll(filepath.Dir(h.socket)))
 	if h.dir != "" {
-		_ = os.RemoveAll(h.dir)
+		err = errors.Join(err, os.RemoveAll(h.dir))
 	}
+	return err
 }
 
 // restart ends the host with SIGTERM, requires a clean exit, and starts a new one on the same

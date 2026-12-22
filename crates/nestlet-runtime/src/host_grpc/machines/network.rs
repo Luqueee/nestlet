@@ -61,7 +61,7 @@ impl Mode {
 #[derive(Clone, Debug)]
 pub(super) struct Plan {
     pub(super) mode: Mode,
-    /// Empty for NAT, whose NIC has no MAC of the host's choosing.
+    /// The NIC's MAC, retained when the guest is not running.
     pub(super) mac: String,
     pub(super) request: ConfigureLanRequest,
 }
