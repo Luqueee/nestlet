@@ -29,6 +29,7 @@ pub(super) enum VolumeMode {
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
+    Version,
     Help,
     HelpFor(String),
     Completion(String),
@@ -101,6 +102,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
             "help",
             "--host",
             "--help",
+            "--version",
         ],
     ),
     (
@@ -436,6 +438,13 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             Err(invalid())
         };
     }
+    if command == "--version" {
+        return if args.next().is_none() {
+            Ok(Command::Version)
+        } else {
+            Err(invalid())
+        };
+    }
     let mut args = args.peekable();
     if args
         .peek()
@@ -630,7 +639,7 @@ fn reference(value: String) -> io::Result<String> {
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        "usage: nestlet [--host SOCKET] run [-i|-t|-it] [--rm] [--name NAME] [--network] IMAGE [COMMAND [ARG...]] | run [--rm] [--name NAME] [--network] | exec [-i|-t|-it] MACHINE COMMAND [ARG...] | stop MACHINE | start MACHINE | rm [-f] MACHINE | run ... [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... | volume create NAME [--path DIR] | volume open NAME | volume rm NAME | snapshot MACHINE NAME [--volume-mode shared|copy] | fork MACHINE [--name NAME] [--volume-mode shared|copy] | ps | list | setup [--assets DIR] [--no-units] [--linger] | help",
+        "invalid arguments; run `nestlet --help` for usage",
     )
 }
 
