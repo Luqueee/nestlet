@@ -11,6 +11,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -65,11 +66,30 @@ type expectedError struct {
 	Detail   any            `json:"detail"`
 }
 
+type executionMode struct {
+	Mode       string `json:"mode"`
+	Transport  string `json:"transport"`
+	Connection string `json:"connection"`
+	Host       string `json:"host"`
+}
+
+func executionFor(kind string) executionMode {
+	switch kind {
+	case "fake", "real":
+		return executionMode{"external", "unix-socket", "explicit-socket", kind}
+	case "engine":
+		return executionMode{"embedded", "in-process", "private-runtime", "embedded"}
+	default:
+		panic("unknown host kind: " + kind)
+	}
+}
+
 type outcome struct {
 	ID         string         `json:"id"`
 	Title      string         `json:"title"`
 	Verifies   map[string]any `json:"verifies"`
 	Host       string         `json:"host"`
+	Execution  executionMode  `json:"execution"`
 	Status     string         `json:"status"`
 	Cause      string         `json:"cause,omitempty"`
 	Reason     string         `json:"reason,omitempty"`
@@ -366,6 +386,13 @@ func runSteps(ctx context.Context, c *nestlet.Client, table map[string]operation
 			}
 			dialed = append(dialed, next)
 			c = next
+		case s.Call == "host.restart":
+			next, err := cx.restart(ctx)
+			if err != nil {
+				return fail(where, "%v", err)
+			}
+			dialed = append(dialed, next)
+			c = next
 		default:
 			if err := attempt(ctx, c, table, s, cx, where); err != nil {
 				return err
@@ -377,22 +404,83 @@ func runSteps(ctx context.Context, c *nestlet.Client, table map[string]operation
 
 type starter func(ctx context.Context, limits map[string]any) (*runningHost, error)
 
+func embeddedLimitation(sc scenario) (string, error) {
+	if !slices.Contains(sc.Host, "real") && !slices.Contains(sc.Host, "engine") {
+		return fmt.Sprintf("the scenario runs on %s hosts, not embedded", strings.Join(sc.Host, " and ")), nil
+	}
+	steps, err := json.Marshal(sc.Steps)
+	if err != nil {
+		return "", err
+	}
+	calls := string(steps)
+	if strings.Contains(calls, `"call":"host.restart"`) || strings.Contains(calls, `"call":"client.connect"`) {
+		return "embedded clients have independent volatile runtimes, not a shared persistent host", nil
+	}
+	for _, step := range sc.Steps {
+		if step.Call == "start" && step.Args["detached"] == true && step.Error == nil {
+			return "embedded machines cannot outlive their runtime", nil
+		}
+	}
+	var unsupported []string
+	for key := range sc.Setup.System {
+		if key != "max_machines" {
+			unsupported = append(unsupported, key)
+		}
+	}
+	sort.Strings(unsupported)
+	if len(unsupported) > 0 {
+		return "embedded runtime cannot apply host configuration: " + strings.Join(unsupported, ", "), nil
+	}
+	if _, ok := sc.Setup.System["max_machines"]; ok && strings.Contains(calls, `"resource_exhausted"`) {
+		return "embedded runtime does not expose the requested max_machines limit", nil
+	}
+	return "", nil
+}
+
+func missingFixture(sc scenario, kind string, fixtures map[string]string) *outcome {
+	for _, name := range sc.Fixtures {
+		if fixtures[name] == "" {
+			reason := fmt.Sprintf("the %s host provides no %s", kind, name)
+			if kind == "engine" && (name == "system_disk" || name == "system_disk_image") {
+				reason += " (set NESTLET_TEST_SYSTEM_DISK)"
+			}
+			return &outcome{Status: "skipped", Cause: "fixture", Reason: reason}
+		}
+	}
+	return nil
+}
+
 func execute(ctx context.Context, sc scenario, kind, files string, start starter) (o outcome, err error) {
 	host, err := start(ctx, sc.Setup.System)
 	if err != nil {
 		return o, err
 	}
-	defer host.stop()
-	for _, name := range sc.Fixtures {
-		if host.fixtures[name] == "" {
-			return outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no %s", kind, name)}, nil
+	defer func() { err = errors.Join(err, host.stop()) }()
+	needsDisk := kind == "engine" && slices.Contains(sc.Fixtures, "system_disk")
+	if needsDisk {
+		host.fixtures["system_disk"] = host.fixtures["system_disk_image"]
+	}
+	if absent := missingFixture(sc, kind, host.fixtures); absent != nil {
+		return *absent, nil
+	}
+	if needsDisk {
+		var suffix [8]byte
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return o, fmt.Errorf("generating system disk fixture ID: %w", err)
 		}
+		disk, err := host.client.ImportSystemDisk(ctx, nestlet.SystemDiskSource{
+			Path: host.fixtures["system_disk_image"], ID: fmt.Sprintf("conformance-%x", suffix), Role: "system",
+		})
+		if err != nil {
+			return o, fmt.Errorf("importing system disk fixture: %w", err)
+		}
+		host.fixtures["system_disk"] = disk.ID
 	}
 	scratch, err := os.MkdirTemp("", "nc-scratch-")
 	if err != nil {
 		return o, err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
 	capabilities, err := host.client.Negotiate(ctx)
 	if err != nil {
 		return o, err
@@ -406,21 +494,36 @@ func execute(ctx context.Context, sc scenario, kind, files string, start starter
 			return outcome{Status: "skipped", Cause: "capability", Reason: "the host does not report " + name}, nil
 		}
 	}
-	cx := &scope{vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
-		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }}
-	table := operations()
+	cx := &scope{
+		vars: map[string]any{}, unique: map[string]string{}, scratch: scratch, fixtures: host.fixtures, files: files,
+		dial: func() (*nestlet.Client, error) { return nestlet.Dial(host.socket) }, restart: host.restart,
+	}
+	table := operations(host.socket)
 	if err := runSteps(ctx, host.client, table, sc.Steps, cx); err != nil {
 		return o, err
 	}
-	return outcome{Status: "passed"}, nil
+	o = outcome{Status: "passed"}
+	if max, ok := sc.Setup.System["max_machines"]; kind == "engine" && ok {
+		o.Notes = append(o.Notes, fmt.Sprintf("embedded runtime uses its own capacity, not setup.max_machines=%v", max))
+	}
+	return o, nil
 }
 
 func outcomeOf(sc scenario, kind, files string, start starter) outcome {
 	began := time.Now()
 	var o outcome
-	if slices.Contains(sc.Fixtures, "fault_host") && (kind != "real" || os.Getenv("NESTLET_FAULT_HOST_BIN") == "") {
+	var limitation string
+	var classificationErr error
+	if kind == "engine" {
+		limitation, classificationErr = embeddedLimitation(sc)
+	}
+	if classificationErr != nil {
+		o = outcome{Status: "failed", Reason: classificationErr.Error()}
+	} else if limitation != "" {
+		o = outcome{Status: "skipped", Cause: "execution mode", Reason: limitation}
+	} else if slices.Contains(sc.Fixtures, "fault_host") && (kind != "real" || os.Getenv("NESTLET_FAULT_HOST_BIN") == "") {
 		o = outcome{Status: "skipped", Cause: "fixture", Reason: fmt.Sprintf("the %s host provides no fault_host (set NESTLET_FAULT_HOST_BIN)", kind)}
-	} else if !slices.Contains(sc.Host, kind) {
+	} else if kind != "engine" && !slices.Contains(sc.Host, kind) {
 		o = outcome{Status: "skipped", Cause: "host kind", Reason: fmt.Sprintf("the scenario runs on %s hosts, not %s", strings.Join(sc.Host, " and "), kind)}
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -431,6 +534,7 @@ func outcomeOf(sc scenario, kind, files string, start starter) outcome {
 		}
 	}
 	o.ID, o.Title, o.Verifies, o.Host = sc.ID, sc.Title, sc.Verifies, kind
+	o.Execution = executionFor(kind)
 	if o.Notes == nil {
 		o.Notes = []string{}
 	}
@@ -455,17 +559,29 @@ func summary(kind string, outcomes []outcome, file string) string {
 	if counts["skipped"] > 0 {
 		skipped = " (" + strings.Join(by, ", ") + ")"
 	}
-	return fmt.Sprintf("\nconformance (go) on a %s host: %d passed, %d failed, %d skipped%s\nreport: %s",
-		kind, counts["passed"], counts["failed"], counts["skipped"], skipped, file)
+	execution := executionFor(kind)
+	text := fmt.Sprintf("\nconformance (go) on a %s host (%s, %s, %s, %s): %d passed, %d failed, %d skipped%s",
+		kind, execution.Mode, execution.Transport, execution.Connection, execution.Host,
+		counts["passed"], counts["failed"], counts["skipped"], skipped)
+	var notes []string
+	for _, o := range outcomes {
+		for _, note := range o.Notes {
+			notes = append(notes, "  "+o.ID+" "+note)
+		}
+	}
+	if len(notes) > 0 {
+		text += "\nscenario notes:\n" + strings.Join(notes, "\n")
+	}
+	return text + "\nreport: " + file
 }
 
 func hostBinary() (string, error) {
 	bin := os.Getenv("NESTLET_HOST_BIN")
 	if bin == "" {
-		bin, _ = filepath.Abs("../../target/debug/nestlet-host")
+		bin, _ = filepath.Abs("../../target/debug/nestletd")
 	}
 	if _, err := os.Stat(bin); err != nil {
-		return "", fmt.Errorf("nestlet-host not found at %s: build it (cargo build -p nestlet-runtime --bin nestlet-host) or set NESTLET_HOST_BIN", bin)
+		return "", fmt.Errorf("nestletd not found at %s: build it (cargo build -p nestlet-runtime --bin nestletd) or set NESTLET_HOST_BIN", bin)
 	}
 	return bin, nil
 }
@@ -479,7 +595,7 @@ func parseShard(text string) (index, count int, err error) {
 }
 
 func run() (int, error) {
-	kind := flag.String("host", "", "host kind: fake or real (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
+	kind := flag.String("host", "", "host kind: fake, real or engine (the lab of the real tests, NESTLET_* variables; needs QEMU/KVM)")
 	reportFile := flag.String("report", "", "where to write the JSON report")
 	only := flag.String("only", "", "run the scenarios whose id contains this text")
 	id := flag.String("id", "", "run only the scenario with exactly this id")
@@ -503,8 +619,10 @@ func run() (int, error) {
 		}
 	case "real":
 		start = startReal
+	case "engine":
+		start = startEngine
 	default:
-		return 1, errors.New("--host fake|real is required")
+		return 1, errors.New("--host fake|real|engine is required")
 	}
 	scenarios, err := load(*dir)
 	if err != nil {
@@ -533,7 +651,7 @@ func run() (int, error) {
 		fmt.Println(line)
 	}
 	file := cmp(*reportFile, "conformance-report."+*kind+".json")
-	report := map[string]any{"host": *kind, "sdk": "go", "startedAt": time.Now().UTC().Format(time.RFC3339Nano), "outcomes": outcomes}
+	report := map[string]any{"host": *kind, "execution": executionFor(*kind), "sdk": "go", "startedAt": time.Now().UTC().Format(time.RFC3339Nano), "outcomes": outcomes}
 	data, _ := json.MarshalIndent(report, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return 1, err

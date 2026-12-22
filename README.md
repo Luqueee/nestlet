@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet` (0.4.0); the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v0.4.0`; the guest assets `nestlet setup` downloads are in the [v0.1.0 release](https://github.com/Luqueee/nestlet/releases/tag/v0.1.0); the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet` (0.4.0); the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v0.4.0`; the guest assets `nestlet daemon install` downloads are in the [v0.1.0 release](https://github.com/Luqueee/nestlet/releases/tag/v0.1.0); the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -39,17 +39,19 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 
 ## Run a command
 
-Install the static Linux x86-64 `nestlet` and `nestlet-host` from the latest release (into `~/.local/bin`, or `NESTLET_INSTALL_DIR`; `NESTLET_VERSION=0.2.0` picks a release; the download is checked against the release's SHA-256), then:
+Install the static Linux x86-64 `nestlet` and `nestletd` from the latest release (into `~/.local/bin`, or `NESTLET_INSTALL_DIR`; `NESTLET_VERSION=0.2.0` picks a release; the download is checked against the release's SHA-256), then:
 
 ```sh
 curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
-nestlet setup                # once: checks /dev/kvm, OVMF and QEMU, installs the guest assets and the systemd user units
+nestlet daemon install --user         # without root: a host for your user only
 nestlet run -it alpine /bin/sh
 ```
 
 To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 
-`nestlet setup` needs no root. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestlet.socket` and `nestlet.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`; nobody starts a second terminal. It reports what is still missing (`/dev/kvm` access, OVMF, QEMU, `loginctl enable-linger` so the service survives logout; `nestlet setup --linger` runs it for you) and exits nonzero until nothing is. `nestlet setup --assets DIR` installs the four files from a local directory (offline, lab or development; verified against the digests when the build has published ones, otherwise accepted and reported as unverified) and `--no-units` skips systemd (then run `nestlet-host` in a terminal). Until a release publishes its assets, `nestlet setup` without `--assets` stops with `no published guest assets for version X; use --assets DIR`.
+`nestlet daemon install` installs one [system host](docs/runtime/README.md#system-host) shared by the machine's users. From an unprivileged CLI it verifies the matching release's signed provenance, then requests sudo; GitHub CLI is not required. Run it only if you trust your installed CLI: a compromised CLI could change the commands it asks sudo to run. The matching signed release must exist; a development build without one cannot use automatic system installation.
+ 
+`nestlet daemon install --user` needs no root and installs a host for your user alone. It downloads the guest assets for its own version (a kernel, an initramfs with a foreground-capable guest agent, a boot image and a blank disk) into `$XDG_DATA_HOME/nestlet/guest/<version>/`, checks them against the SHA-256 digests compiled into the binary, installs `nestletd.socket` and `nestletd.service` in `$XDG_CONFIG_HOME/systemd/user/` and starts the socket. systemd then starts the host on the first connection to `$XDG_RUNTIME_DIR/nestlet/host.sock`. It reports missing prerequisites and exits nonzero until they are available. `nestlet daemon install --user --linger` enables lingering; `--assets DIR` uses a local asset directory and `--no-units` skips systemd.
 
 The host needs no configuration file and keeps its state under `$XDG_STATE_HOME/nestlet/`. An optional `host.json` sets limits and the like for the operator of a shared host (see the [host configuration](docs/runtime/README.md#host-grpc-wire-contract)). `nestlet run <image>` starts the image from the host's catalog and, when the catalog lacks it, the host pulls it (Docker Hub, anonymously, by default; see the registry policy there).
 
@@ -58,14 +60,40 @@ nestlet run                  # enter a new microVM: alpine with /bin/sh
 nestlet run --network        # enable outbound networking and DNS for this run
 nestlet run -it debian /bin/bash
 nestlet run alpine           # pull alpine if missing, run its OCI ENTRYPOINT + CMD
-nestlet ps                   # active microVMs on this host
+nestlet run --rm alpine      # delete the microVM when the command ends
+nestlet run --name box alpine sleep 1000
+nestlet exec -it box /bin/sh # enter a microVM that is already running (ID or name)
+nestlet stop box             # also: nestlet start box, nestlet rm [-f] box
+nestlet ps                   # name, status, image, uptime and guest CPU/memory usage
 nestlet list                 # same inventory
 nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
 ```
 
-The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks that the socket and its directory are private to you. It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet setup` and the foreground `nestlet-host`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Exit the guest command to release its workspace. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else the system host at `/run/nestlet/host.sock` when one answers, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks who owns the socket and its directory (root for the system socket, you for the user one). It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet daemon install` and the foreground `nestletd`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Like Docker, the microVM keeps running when the command ends: `run` prints `machine <id> keeps running: nestlet exec -it <id> /bin/sh to enter, nestlet rm -f <id> to remove` on stderr. Pass `--rm` to delete it instead when the command ends. A running microVM does not survive a restart of the host (`systemctl --user restart nestletd.service`, a reboot, a crash): the host deletes every machine it holds when it stops. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
-Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables NAT (served by `passt`, which `nestlet setup` checks for) and DNS but no port forwarding. A networked VM reaches the outside, including the host's LAN addresses and the LAN, but not services that listen only on the host's loopback. Use trusted workloads; this is not an egress firewall.
+Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables NAT (served by `passt`, which `nestlet daemon install` checks for) and DNS but no port forwarding. A networked VM reaches the outside, including the host's LAN addresses and the LAN, but not services that listen only on the host's loopback. Use trusted workloads; this is not an egress firewall.
+
+### Daemon and shell completion
+
+`nestlet daemon status` reports `READY` when the socket can activate the host, `RUNNING` when the daemon is running, and `STOPPED` when both units are inactive. Add `--verbose` for systemd unit states and `--user` for the user host. `nestlet daemon start`, `stop`, `restart` and `logs [--follow]` use the same scope. Stopping or restarting the host can interrupt or destroy running machines. Installation does not stop or disable `nestlet.socket` or `nestlet.service`; manage those units explicitly if present.
+
+The release installer configures completion for Bash, Zsh and Fish found on `PATH`. Open a new shell session to use it. It stores Bash and Zsh scripts under `${XDG_DATA_HOME:-~/.local/share}/nestlet`, adds entries to `~/.bashrc` and `${ZDOTDIR:-$HOME}/.zshrc`, and puts Fish completion in `${XDG_CONFIG_HOME:-~/.config}/fish/completions/nestlet.fish`. Shells configured not to read their usual startup files need manual configuration.
+ 
+For a source build, or to activate completion in the current shell, use the unprivileged CLI:
+
+```sh
+# Bash (bash-completion may be needed)
+source <(nestlet completion bash)
+# Zsh
+autoload -Uz compinit && compinit
+source <(nestlet completion zsh)
+# Fish
+nestlet completion fish | source
+```
+
+For future sessions with a source build, add the matching command to your shell's startup file.
+
+`nestlet ps` shows name, status, image, uptime and guest CPU/memory consumption. Metrics are sampled inside running guests; `—` means unavailable, including for stopped guests or hosts that do not provide metrics. Redirected output is tab-separated and uncolored.
 
 ### Rust API
 
@@ -108,7 +136,7 @@ Nestlet does not evict cached disks or recover instances after a controller cras
 
 ## Contributing
 
-The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend and the [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), which has run on one Mac only. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). Existing launchers must move their QEMU tool overrides to the [required backend configuration](docs/runtime/README.md#backend-configuration).
+The [runtime](crates/nestlet-runtime) owns instance resources and guest readiness. The [VMM crate](crates/nestlet-vmm) provides the QEMU backend and the [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon), which has run on one Mac only. The [agent](crates/nestlet-agent) runs inside the guest and speaks the [versioned protocol](crates/nestlet-protocol). QEMU tool overrides belong in the [backend configuration](docs/runtime/README.md#backend-configuration).
 
 Read the [contributor instructions](AGENTS.md) and [OpenSpec changes](openspec/changes) before changing behavior. The [development guide](docs/development/README.md) covers tool versions, dependency rules and the architecture checker. With those tools installed, run:
 

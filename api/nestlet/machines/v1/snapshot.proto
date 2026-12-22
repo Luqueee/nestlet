@@ -4,6 +4,7 @@ package nestlet.machines.v1;
 import "google/api/field_info.proto";
 import "google/protobuf/timestamp.proto";
 import "nestlet/machines/v1/machine.proto";
+import "nestlet/machines/v1/volume.proto";
 import "nestlet/options.proto";
 
 // Captures a running machine's disk and memory as a named snapshot.
@@ -21,6 +22,8 @@ message CreateSnapshotRequest {
   }];
   // Bounds the pause, disk capture and memory save; absent selects the host default.
   uint32 timeout_ms = 4;
+  // Required when the machine has directory mounts: whether the snapshot shares them live or copies them.
+  VolumeCheckpointMode volume_mode = 5;
 }
 // Selects the snapshot GetSnapshot resolves by name, optionally pinned to the id the host issued for it.
 message GetSnapshotRequest {

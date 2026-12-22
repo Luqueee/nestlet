@@ -63,6 +63,69 @@ impl Client {
         }
     }
 
+    pub(super) async fn metrics(
+        &mut self,
+        name: String,
+    ) -> Result<wire::GetMachineMetricsResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/GetMachineMetrics",
+            wire::GetMachineMetricsRequest { name },
+        )
+        .await
+    }
+
+    pub(super) async fn create_volume(
+        &mut self,
+        request: wire::CreateVolumeRequest,
+    ) -> Result<wire::Volume, Box<Status>> {
+        self.unary("/nestlet.machines.v1.MachinesService/CreateVolume", request)
+            .await
+    }
+
+    pub(super) async fn get_volume(&mut self, name: String) -> Result<wire::Volume, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/GetVolume",
+            wire::GetVolumeRequest {
+                name,
+                id: String::new(),
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn delete_volume(
+        &mut self,
+        name: String,
+    ) -> Result<wire::Volume, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/DeleteVolume",
+            wire::DeleteVolumeRequest {
+                name,
+                id: String::new(),
+            },
+        )
+        .await
+    }
+
+    pub(super) async fn snapshot(
+        &mut self,
+        request: wire::CreateSnapshotRequest,
+    ) -> Result<wire::Snapshot, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/CreateSnapshot",
+            request,
+        )
+        .await
+    }
+
+    pub(super) async fn fork(
+        &mut self,
+        request: wire::ForkMachineRequest,
+    ) -> Result<wire::Machine, Box<Status>> {
+        self.unary("/nestlet.machines.v1.MachinesService/ForkMachine", request)
+            .await
+    }
+
     pub(super) async fn create(
         &mut self,
         request: wire::CreateMachineRequest,
@@ -81,6 +144,25 @@ impl Client {
         self.unary(
             "/nestlet.machines.v1.MachinesService/DeleteMachine",
             wire::DeleteMachineRequest { machine_id },
+        )
+        .await
+    }
+
+    pub(super) async fn stop(&mut self, machine_id: String) -> Result<wire::Machine, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/StopMachine",
+            wire::StopMachineRequest { machine_id },
+        )
+        .await
+    }
+
+    pub(super) async fn restart(
+        &mut self,
+        request: wire::RestartMachineRequest,
+    ) -> Result<wire::Machine, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/RestartMachine",
+            request,
         )
         .await
     }

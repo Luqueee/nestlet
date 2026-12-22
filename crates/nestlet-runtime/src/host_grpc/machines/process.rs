@@ -328,12 +328,16 @@ pub(super) async fn image_default_argv(
     inner: &Arc<Inner>,
     digest: &str,
     probe: &wire::ProcessStart,
+    guard: Option<StreamGuard>,
 ) -> Result<Vec<String>, Status> {
     let (catalog, digest) = (inner.clone(), digest.to_owned());
-    let detail = tokio::task::spawn_blocking(move || catalog.images.inspect(&digest))
-        .await
-        .map_err(|_| reason::internal("image default task failed"))?
-        .map_err(status_of)?;
+    let detail = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        catalog.images.inspect(&digest)
+    })
+    .await
+    .map_err(|_| reason::internal("image default task failed"))?
+    .map_err(status_of)?;
     let argv = serde_json::from_str(&detail.config_json)
         .ok()
         .and_then(|config| crate::host::default_argv(&config))
@@ -435,9 +439,13 @@ pub(super) fn guest_status(status: &Status) -> Status {
 
 /// Registers a process on a running machine and returns how to reach its guest. The machine's
 /// lock is held only for this.
-pub(super) async fn begin(slot: &Arc<Slot>) -> Result<(Arc<dyn ProcessHost>, Live), Status> {
+pub(super) async fn begin(
+    slot: &Arc<Slot>,
+    guard: Option<StreamGuard>,
+) -> Result<(Arc<dyn ProcessHost>, Live), Status> {
     let slot = slot.clone();
     tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         let mut owned = slot.resources.lock().unwrap();
         slot.reconcile(&mut owned)?;
         let host = owned
@@ -519,8 +527,9 @@ where
 
 /// The reply for a guest that went away mid-process: a guest the VM of which exited is a
 /// stopped machine, as for a unary command; any other loss is the guest's.
-pub(super) async fn lost(slot: Arc<Slot>) -> (Status, bool) {
+pub(super) async fn lost(slot: Arc<Slot>, guard: Option<StreamGuard>) -> (Status, bool) {
     let gone = tokio::task::spawn_blocking(move || {
+        let _guard = guard;
         let end = Instant::now() + EXIT_GRACE;
         loop {
             // A machine in the middle of another operation is that operation's to settle.
@@ -562,14 +571,20 @@ fn reply(message: wire::run_machine_process_response::Message) -> wire::RunMachi
 /// Starts the process the first message of `input` asks for, and relays it until it ends.
 pub(super) async fn run<S>(
     inner: Arc<Inner>,
+    caller: Caller,
     mut input: S,
 ) -> Result<ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>, Status>
 where
     S: Stream<Item = Result<wire::RunMachineProcessRequest, Status>> + Unpin + Send + 'static,
 {
     use wire::run_machine_process_request::Message;
-    let first = tokio::time::timeout(HEADER_TIMEOUT, input.next())
-        .await
+    let guard = inner.enter_stream()?;
+    let mut shutdown = inner.stream_shutdown.subscribe();
+    let first = tokio::select! {
+        biased;
+        () = stopping(&mut shutdown) => return Err(reason::unavailable("the host is shutting down")),
+        first = tokio::time::timeout(HEADER_TIMEOUT, input.next()) => first,
+    }
         .map_err(|_| {
             reason::status(
                 Code::DeadlineExceeded,
@@ -595,7 +610,7 @@ where
     } else {
         validate(&start)?;
     }
-    let slot = inner.slot(&start.machine_id)?;
+    let slot = inner.slot(&start.machine_id, caller)?;
     if start.image_default {
         if slot.image_digest.is_empty() {
             return Err(reason::status(
@@ -605,9 +620,17 @@ where
                 &[("action", "ran the image's default command")],
             ));
         }
-        start.argv = image_default_argv(&inner, &slot.image_digest, &start).await?;
+        start.argv = tokio::select! {
+            biased;
+            () = stopping(&mut shutdown) => return Err(reason::unavailable("the host is shutting down")),
+            argv = image_default_argv(&inner, &slot.image_digest, &start, Some(guard.clone())) => argv?,
+        };
     }
-    let (host, mut live) = begin(&slot).await?;
+    let (host, mut live) = tokio::select! {
+        biased;
+        () = stopping(&mut shutdown) => return Err(reason::unavailable("the host is shutting down")),
+        started = begin(&slot, Some(guard.clone())) => started?,
+    };
     let (stdin, terminal) = (start.stdin, start.terminal.is_some());
     let (tx, rx) = mpsc::channel(QUEUE);
     // Only an image's root has a workspace context to isolate the process in.
@@ -617,6 +640,7 @@ where
         .expect("the receiver is held");
     let opened = tokio::select! {
         biased;
+        () = stopping(&mut shutdown) => return Err(reason::unavailable("the host is shutting down")),
         opened = host.run(rx, guest_statistics) => opened,
         // The guest may have started it already: this process is unconfirmed.
         () = stopping(&mut live.stopped) => return Err(reason::aborted("the machine is stopping")),
@@ -631,7 +655,11 @@ where
             return Err(guest_status(&status));
         }
     };
-    let (id, early) = first_event(&mut events, &mut live).await;
+    let (id, early) = tokio::select! {
+        biased;
+        () = stopping(&mut shutdown) => return Err(reason::unavailable("the host is shutting down")),
+        event = first_event(&mut events, &mut live) => event,
+    };
     let Some(id) = id.filter(|_| !early) else {
         // Without a start the process's life is uncertain; only a seen id can be confirmed.
         if let Some(id) = id {
@@ -646,7 +674,16 @@ where
     let (output, receiver) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         let input_task = tokio::spawn(forward_input(input, tx, stdin, terminal));
-        let (last, ended) = relay(&mut events, &mut live, &output, input_task, &slot).await;
+        let (last, ended) = relay(
+            &mut events,
+            &mut live,
+            &output,
+            input_task,
+            &slot,
+            &mut shutdown,
+            &guard,
+        )
+        .await;
         match ended {
             // The guest's own exit event follows the reap.
             Ended::Confirmed => live.confirm(),
@@ -658,6 +695,7 @@ where
             // end of the process takes priority over delivering this.
             tokio::select! {
                 biased;
+                () = stopping(&mut shutdown) => {}
                 _ = output.send(last) => {}
                 () = stopping(&mut live.stopped) => {}
             }
@@ -708,6 +746,8 @@ async fn relay(
     output: &Output,
     mut input_task: tokio::task::JoinHandle<Option<Status>>,
     slot: &Arc<Slot>,
+    shutdown: &mut watch::Receiver<bool>,
+    guard: &StreamGuard,
 ) -> (
     Option<Result<wire::RunMachineProcessResponse, Status>>,
     Ended,
@@ -718,6 +758,8 @@ async fn relay(
     let mut pending = Some(reply(Message::Started(true)));
     let end = loop {
         tokio::select! {
+            biased;
+            () = stopping(shutdown) => break (None, Ended::Unconfirmed),
             _ = output.closed() => break (None, Ended::Unconfirmed),
             () = stopping(&mut live.stopped) => {
                 break (Some(Err(stopped_while_running())), Ended::Unconfirmed);
@@ -751,8 +793,9 @@ async fn relay(
                     Some(Err(_)) | None => {
                         let lost = tokio::select! {
                             biased;
+                            () = stopping(shutdown) => (reason::unavailable("the host is shutting down"), false),
                             () = stopping(&mut live.stopped) => (stopped_while_running(), false),
-                            lost = lost(slot.clone()) => lost,
+                            lost = lost(slot.clone(), Some(guard.clone())) => lost,
                         };
                         // A VM that ended took the process with it.
                         let ended = if lost.1 { Ended::Confirmed } else { Ended::Unconfirmed };
@@ -763,15 +806,22 @@ async fn relay(
             }
         }
     };
-    input_task.abort();
+    if input_open {
+        input_task.abort();
+        let _ = input_task.await;
+    }
     end
 }
 
 impl Service {
-    pub(super) async fn run_machine_process_stream(
+    pub(crate) async fn run_machine_process_stream<S>(
         &self,
-        input: tonic::Streaming<wire::RunMachineProcessRequest>,
-    ) -> Result<ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>, Status> {
-        run(self.inner()?, input).await
+        caller: Caller,
+        input: S,
+    ) -> Result<ReceiverStream<Result<wire::RunMachineProcessResponse, Status>>, Status>
+    where
+        S: Stream<Item = Result<wire::RunMachineProcessRequest, Status>> + Unpin + Send + 'static,
+    {
+        run(self.inner()?, caller, input).await
     }
 }

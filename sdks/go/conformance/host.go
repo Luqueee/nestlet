@@ -18,26 +18,58 @@ import (
 
 const mib = 1024 * 1024
 
-// runningHost is a real nestlet-host over a placeholder install directory, with a stand-in for QEMU that exits at
+// runningHost is a real nestletd over a placeholder install directory, with a stand-in for QEMU that exits at
 // once: nothing boots, so only what the host decides on its own (catalog, volumes, refusals) is
-// served. It approves the bridge `br0`, sets no default bridge and allows 64 MiB volumes.
+// served. It approves the bridge `br0` and sets no default bridge.
 type runningHost struct {
 	client *nestlet.Client
+	// restarted: `client` may still own machines that the earlier host destroyed when it ended, and
+	// cannot confirm their cleanup.
+	restarted bool
 	// socket is the host's Unix socket: a second client of the scenario dials it.
 	socket string
-	// terminate ends the host this runner started and removes its directory.
-	terminate func()
-	dir       string
+	// terminate ends the host this runner started; its error is a host that did not exit by
+	// itself on SIGTERM with status 0. The directory of its socket and host.json outlives it.
+	terminate func() error
+	// spec starts the host again (host.restart); nil on a fake host.
+	spec *hostSpec
+	dir  string
 	// fixtures are the values the host provides to `$fixture` (none on a fake host).
 	fixtures map[string]string
 }
 
-func (h *runningHost) stop() {
-	_ = h.client.Close()
-	h.terminate()
-	if h.dir != "" {
-		_ = os.RemoveAll(h.dir)
+func (h *runningHost) stop() error {
+	closed := h.client.Close()
+	if h.restarted {
+		closed = nil
 	}
+	err := errors.Join(closed, h.terminate(), os.RemoveAll(filepath.Dir(h.socket)))
+	if h.dir != "" {
+		err = errors.Join(err, os.RemoveAll(h.dir))
+	}
+	return err
+}
+
+// restart ends the host with SIGTERM, requires a clean exit, and starts a new one on the same
+// configuration, store, data directory and cache. The first client stays the caller's to close.
+func (h *runningHost) restart(ctx context.Context) (*nestlet.Client, error) {
+	if h.spec == nil {
+		return nil, errors.New("host.restart needs a real host")
+	}
+	if err := h.terminate(); err != nil {
+		return nil, err
+	}
+	h.restarted = true
+	spec := *h.spec
+	spec.dir = filepath.Dir(h.socket)
+	_ = os.Remove(h.socket) // a host that exited cleanly removes it; a stale one would fool the wait
+	client, _, terminate, err := launchHost(ctx, spec)
+	if err != nil {
+		h.terminate = func() error { return nil }
+		return nil, fmt.Errorf("restarting nestletd: %w", err)
+	}
+	h.terminate = terminate
+	return client, nil
 }
 
 func startFake(ctx context.Context, bin string, limits map[string]any) (*runningHost, error) {
@@ -76,21 +108,20 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 		return fail(err)
 	}
 	config := map[string]any{
-		"backend":          map[string]string{"kind": "qemu", "qemu": tool, "qemu_img": tool},
-		"cache_dir":        filepath.Join(dir, "cache"),
-		"store":            filepath.Join(dir, "system-disks"),
-		"firmware":         map[string]string{"code": filepath.Join(dir, "ovmf-code"), "vars_template": filepath.Join(dir, "ovmf-vars")},
-		"bridges":          []string{"br0"},
-		"nat":              true,
-		"max_volume_bytes": 64 * mib,
-		"lease_ms":         1000,
+		"backend":   map[string]string{"kind": "qemu", "qemu": tool, "qemu_img": tool},
+		"cache_dir": filepath.Join(dir, "cache"),
+		"store":     filepath.Join(dir, "system-disks"),
+		"firmware":  map[string]string{"code": filepath.Join(dir, "ovmf-code"), "vars_template": filepath.Join(dir, "ovmf-vars")},
+		"bridges":   []string{"br0"},
+		"nat":       true,
+		"lease_ms":  1000,
 	}
 	for key, value := range limits {
 		config[key] = setting(value)
 	}
 	client, socket, terminate, err := launchHost(ctx, hostSpec{executable: bin, config: config, dataHome: filepath.Join(dir, "data")})
 	if err != nil {
-		return fail(fmt.Errorf("starting nestlet-host: %w", err))
+		return fail(fmt.Errorf("starting nestletd: %w", err))
 	}
 	return &runningHost{client: client, socket: socket, terminate: terminate, dir: dir, fixtures: map[string]string{}}, nil
 }
@@ -123,15 +154,26 @@ type hostSpec struct {
 	executable string
 	config     map[string]any
 	dataHome   string
+	// dir is an existing directory holding the socket and host.json (a restart); empty makes one.
+	dir string
 }
 
-// launchHost starts a nestlet-host with a per-scenario host.json and keeps the socket and the host
+// launchHost starts a nestletd with a per-scenario host.json and keeps the socket and the host
 // apart from the client: a scenario with two clients closes one and dials the other while the host
 // stays. The SDK's private host has no such seam, and it may not grow a public API for tests.
-func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, func(), error) {
-	dir, err := os.MkdirTemp("", "nestlet-")
-	if err != nil {
-		return nil, "", nil, err
+func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, func() error, error) {
+	dir := spec.dir
+	if dir == "" {
+		var err error
+		if dir, err = os.MkdirTemp("", "nestlet-"); err != nil {
+			return nil, "", nil, err
+		}
+	}
+	// A failed start leaves a directory it did not make to the host that owns it.
+	discard := func() {
+		if spec.dir == "" {
+			_ = os.RemoveAll(dir)
+		}
 	}
 	socket := filepath.Join(dir, "host.sock")
 	body := map[string]any{"socket": socket}
@@ -140,36 +182,42 @@ func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, fu
 	}
 	data, err := json.Marshal(body)
 	if err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	config := filepath.Join(dir, "host.json")
 	if err := os.WriteFile(config, data, 0o600); err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	cmd := exec.Command(spec.executable, config)
 	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+spec.dataHome)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a guest runner the host starts goes with it
 	if err := cmd.Start(); err != nil {
-		_ = os.RemoveAll(dir)
+		discard()
 		return nil, "", nil, err
 	}
 	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	terminate := func() {
+	var waited error
+	go func() { waited = cmd.Wait(); close(exited) }()
+	terminate := func() (err error) {
 		select {
 		case <-exited:
+			err = fmt.Errorf("nestletd had already exited: %v", waited)
 		default:
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) // the host stops its machines and exits
 			select {
 			case <-exited:
+				if waited != nil {
+					err = fmt.Errorf("nestletd did not exit with status 0: %v", waited)
+				}
 			case <-time.After(10 * time.Second):
+				err = errors.New("nestletd did not exit within 10 s of SIGTERM")
 			}
 		}
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the host left running
 		<-exited
-		_ = os.RemoveAll(dir)
+		return err
 	}
 	deadline := time.After(20 * time.Second)
 	for {
@@ -179,20 +227,24 @@ func launchHost(ctx context.Context, spec hostSpec) (*nestlet.Client, string, fu
 		}
 		select {
 		case <-exited:
-			terminate()
-			return nil, "", nil, errors.New("nestlet-host exited during startup")
+			_ = terminate()
+			discard()
+			return nil, "", nil, errors.New("nestletd exited during startup")
 		case <-deadline:
-			terminate()
-			return nil, "", nil, errors.New("nestlet-host did not create its socket")
+			_ = terminate()
+			discard()
+			return nil, "", nil, errors.New("nestletd did not create its socket")
 		case <-ctx.Done():
-			terminate()
+			_ = terminate()
+			discard()
 			return nil, "", nil, ctx.Err()
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
 	client, err := nestlet.Dial(socket)
 	if err != nil {
-		terminate()
+		_ = terminate()
+		discard()
 		return nil, "", nil, err
 	}
 	return client, socket, terminate, nil

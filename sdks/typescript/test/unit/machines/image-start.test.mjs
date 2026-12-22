@@ -114,7 +114,7 @@ await test('an unknown image is not-found', async () => {
   });
 });
 
-await test('a host refusal of network or mounts is unsupported-for-image-machines', async () => {
+await test('a host refusal of bridge network is unsupported-for-image-machines', async () => {
   const host = await imageHost(undefined, {
     start: () => {
       throw new Fail(

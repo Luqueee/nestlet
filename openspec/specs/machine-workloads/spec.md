@@ -45,7 +45,7 @@ The host SHALL support one explicit, host-owned primary image workload per machi
 - **THEN** the host records the confirmed result, performs any requested workspace-equivalent machine cleanup, and reports unconfirmed cleanup separately from the workload result
 
 ### Requirement: Interactive process streams
-The machine service SHALL support bounded streaming of stdin, stdout, stderr and exit status, optional PTY allocation and resize, cancellation and backpressure. It SHALL report setup and runtime errors without claiming a successful exit.
+The machine service SHALL support bounded streaming of stdin, stdout, stderr and exit status, optional PTY allocation and resize, cancellation and backpressure. It SHALL report setup and runtime errors without claiming a successful exit. A process start SHALL be able to ask for the image's default command, resolved by the host as for the primary workload.
 
 #### Scenario: Interactive terminal
 - **WHEN** a caller starts a PTY workload, sends input and resizes its terminal
@@ -54,6 +54,14 @@ The machine service SHALL support bounded streaming of stdin, stdout, stderr and
 #### Scenario: Disconnect during execution
 - **WHEN** an interactive execution stream is cancelled or the client disconnects
 - **THEN** the host stops that stream's associated process and reports or retains any cleanup failure rather than claiming successful cleanup
+
+#### Scenario: Image default process
+- **WHEN** a caller starts a process on a running image machine with the image default and no argument vector
+- **THEN** the host runs the image's configured entrypoint followed by its command, and the caller receives its output and exit status
+
+#### Scenario: Image default refused
+- **WHEN** a process start has both an argument vector and the image default, asks for it on a system-disk machine, or asks for it on an image without a valid nonempty command
+- **THEN** the host runs nothing and refuses with `INVALID_ARGUMENT`, `FAILED_PRECONDITION` with `UNSUPPORTED_FOR_IMAGE_MACHINES`, or `FAILED_PRECONDITION` respectively
 
 ### Requirement: Explicit loopback forwarding
 The host SHALL support explicitly requested guest TCP forwarding to a host loopback endpoint for eligible machines, without exposing the endpoint on a non-loopback interface by default. A returned endpoint SHALL NOT imply application readiness.
@@ -236,3 +244,56 @@ A machine creation request SHALL specify exactly one source: a catalog image ref
 #### Scenario: Removed configured image field
 - **WHEN** a request sets the reserved `configured_image_id` field
 - **THEN** the host rejects it before creating a machine and names the catalog as the replacement
+
+### Requirement: Detached ownership
+A machine created with detached ownership SHALL live until it is deleted or until its host stops without being able to keep it, with no owner stream, grace period or lease.
+
+#### Scenario: Detached machine outlives its creator
+- **WHEN** a client creates a detached machine and then closes its connection or exits
+- **THEN** the machine keeps running, other clients can list it, run processes in it, stop, restart and delete it, and the host never reclaims it on a timer
+
+#### Scenario: Detached machine refuses owner and lease calls
+- **WHEN** a caller opens an owner stream for a detached machine or renews its lease
+- **THEN** the host refuses with FAILED_PRECONDITION and the machine's lifetime does not change
+
+#### Scenario: Detached machine and host shutdown
+- **WHEN** the host stops while a detached machine that cannot be kept is running
+- **THEN** the machine is ended as any other machine of that host and is not listed by the next host session
+
+### Requirement: Keepable machines survive a host stop
+A detached machine booted from an image, with no volume, not created by a fork or snapshot restore, and offline or on the NAT network SHALL be kept when its host stops. Its guest SHALL be powered off gracefully and its disks and registry row retained, with no process of it left. The next host SHALL list it as `stopped` with the same ID, name, image reference and resources, and `RestartMachine` SHALL boot it again.
+
+#### Scenario: Restart of the host
+- **WHEN** a detached image machine has files written by a process in it and the host is stopped and started again
+- **THEN** the machine is listed as `stopped` with its ID, name and image, restarts, and the files are there
+
+#### Scenario: Machine that cannot be kept
+- **WHEN** the host stops while a stream machine, a lease machine, a machine with a volume or a fork is running
+- **THEN** each is destroyed and none is listed by the next host
+
+#### Scenario: Guest that does not power off
+- **WHEN** a detached machine's guest does not power off within the shutdown bound
+- **THEN** the host kills it, destroys the machine and exits nonzero, keeping no doubtful disk
+
+#### Scenario: Never started by itself
+- **WHEN** a kept machine was running when its host stopped
+- **THEN** the next host lists it as `stopped` and starts it only on a `RestartMachine`
+
+#### Scenario: Host killed
+- **WHEN** the host process ends without its shutdown while a detached machine runs and another was stopped
+- **THEN** the next host removes the running one with the dead host's other leftovers and keeps the stopped one
+
+#### Scenario: Damaged machine
+- **WHEN** a kept machine's row is unreadable or its disk files are missing at host start
+- **THEN** the host removes it, logs why and starts normally
+
+### Requirement: Kept machines are self-contained
+A kept machine SHALL NOT depend on the image cache or on the guest assets version it was created with: clearing the cache or removing an old guest version SHALL NOT stop it from starting.
+
+#### Scenario: Cache cleared
+- **WHEN** the image cache is deleted while the host is stopped
+- **THEN** kept machines are still listed as `stopped` and start from their own disks
+
+#### Scenario: Image removed
+- **WHEN** a caller removes the image of a kept machine
+- **THEN** the host removes it as for any image no running machine uses, and the machine still starts

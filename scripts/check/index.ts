@@ -33,7 +33,7 @@ if (Bun.version !== bun) fail(`Bun ${bun} required`);
 console.log(`Tools: Rust ${rust}; cargo-deny ${cargoDeny}; OpenSpec ${openspec}; Bun ${bun}`);
 
 const rustup = ['rustup', 'run', rust];
-const host = { NESTLET_HOST_BIN: `${root}/target/debug/nestlet-host` };
+const host = { NESTLET_HOST_BIN: `${root}/target/debug/nestletd` };
 await steps.run('Rust formatting', [...rustup, 'cargo', 'fmt', '--all', '--', '--check']);
 await steps.run('Rust compilation', [
   ...rustup,
@@ -64,7 +64,7 @@ await steps.run('Rust and architecture tests', [
 await steps.run('dependency bans', ['cargo-deny', 'deny', '--locked', 'check', 'bans'], {
   env: { RUSTUP_TOOLCHAIN: rust },
 });
-await steps.run('nestlet-host build', [
+await steps.run('nestletd build', [
   ...rustup,
   'cargo',
   'build',
@@ -76,7 +76,7 @@ await steps.run(
   'TypeScript client checks',
   ['npm', '--prefix', 'sdks/typescript', 'run', 'verify'],
   {
-    env: { ...host, NESTLET_REQUIRE_REAL_HOST: '1' },
+    env: host,
   },
 );
 await steps.run('Go client checks', ['make', '-C', 'sdks/go', 'verify'], { env: host });

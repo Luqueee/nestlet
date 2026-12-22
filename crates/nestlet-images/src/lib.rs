@@ -390,21 +390,32 @@ fn supported(p: &Platform, arch: GuestArch) -> bool {
         && p.variant.as_deref().is_none_or(|v| v.is_empty())
 }
 
-fn metadata(
-    path: &Path,
-    arch: GuestArch,
-    limits: OciLimits,
-) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
-    let root = File::from(
+fn open_layout(path: &Path) -> Result<File, OciError> {
+    Ok(File::from(
         open(
             path,
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(|e| io_error("OCI layout", e))?,
-    );
+    ))
+}
+
+fn metadata(
+    path: &Path,
+    arch: GuestArch,
+    limits: OciLimits,
+) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
+    metadata_at(&open_layout(path)?, arch, limits)
+}
+
+fn metadata_at(
+    root: &File,
+    arch: GuestArch,
+    limits: OciLimits,
+) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
     let layout: Layout = parse(
-        &bounded(file(&root, "oci-layout")?, 4096, "oci-layout")?,
+        &bounded(file(root, "oci-layout")?, 4096, "oci-layout")?,
         "oci-layout",
     )?;
     if layout.version != "1.0.0" {
@@ -414,7 +425,7 @@ fn metadata(
         });
     }
     let index: Index = parse(
-        &bounded(file(&root, "index.json")?, limits.index_bytes, "index.json")?,
+        &bounded(file(root, "index.json")?, limits.index_bytes, "index.json")?,
         "index.json",
     )?;
     schema(
@@ -423,7 +434,7 @@ fn metadata(
         INDEX,
         "index",
     )?;
-    let blobs = dir(&dir(&root, "blobs")?, "sha256")?;
+    let blobs = dir(&dir(root, "blobs")?, "sha256")?;
     let mut total = 0;
     let mut selected = None;
     let mut seen: Vec<&Descriptor> = Vec::new();
@@ -563,7 +574,10 @@ pub fn verify_oci_layout(
 mod limits;
 pub use limits::MaterializeLimits;
 mod describe;
-pub use describe::{Described, LayerInfo, describe_oci_layout, scan_oci_layers};
+pub use describe::{
+    Described, LayerInfo, describe_oci_layout, describe_oci_layout_at, scan_oci_layers,
+    scan_oci_layers_at,
+};
 // Extraction needs Linux `openat2`; it runs only inside the Linux guest.
 #[cfg(target_os = "linux")]
 mod materialize;

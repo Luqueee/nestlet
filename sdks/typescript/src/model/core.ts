@@ -23,12 +23,7 @@ export type {
   Volume,
 };
 
-/**
- * Where the host is: `socketPath` of a host you run, else the standard socket
- * (`$XDG_RUNTIME_DIR/nestlet/host.sock`) when something listens there, else a private host the
- * client starts from `nestlet-host` on `PATH` and stops on close. Nothing else configures a host:
- * limits and backend belong to the host's own optional `host.json`.
- */
+/** A socket to an external host. Without one, the client owns an embedded runtime. */
 export interface NestletClientOptions {
   readonly socketPath?: string;
 }
@@ -56,9 +51,8 @@ export interface Machine extends AsyncDisposable, MachineHandleOps<Machine> {
   /** Set only on a machine made by `restore`. A restored machine cannot be sealed. */
   readonly restored?: RestoreReport;
   /**
-   * Stops keeping the machine alive without destroying it: cancels the owner stream and leaves
-   * the machine to the host's reclaim, and closing the client no longer destroys it. Calls on the
-   * handle keep working until the host has reclaimed the machine.
+   * Stops keeping the machine alive and leaves it for reclamation. An embedded runtime also
+   * releases its machines when its client closes.
    */
   abandon(): void;
   /** Starts the primary workload. */
@@ -92,6 +86,8 @@ export interface MachineObserver {
   readonly imageDigest?: string;
   /** Reads the primary workload status from the host. */
   workload(): Promise<WorkloadStatus | undefined>;
+  /** Runs a process in the machine, as `Machine.spawn` does; it owns nothing, so another client can enter a machine this way. */
+  spawn(argv: readonly string[], options?: ProcessOptions): Promise<MachineProcess>;
   /** Asks the host again. A machine that is gone fails with `not_found`. */
   refresh(): Promise<void>;
 }

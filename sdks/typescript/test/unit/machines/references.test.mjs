@@ -25,7 +25,7 @@ await test('a handle sends name and id; its string sends the name only', async (
   try {
     const { machines } = host.client;
     const disk = await machines.openDisk('base');
-    const volume = await machines.createVolume('data', 1n << 20n);
+    const volume = await machines.createVolume('data');
     const base = machines.builder().cpus(1).memoryMiB(1);
     const first = await base.system(disk).mount(volume, '/a').start();
     await first.stop();
@@ -164,7 +164,7 @@ await test('wrong kinds throw InvalidReferenceError before any request, even neg
   try {
     const { machines } = host.client;
     const disk = await machines.openDisk('base');
-    const volume = await machines.createVolume('v', 1n << 20n);
+    const volume = await machines.createVolume('v');
     const running = await source(host.client);
     const snapshot = await running.snapshot('s');
     const sent = () => Object.values(host.requests).reduce((sum, list) => sum + list.length, 0);
@@ -233,9 +233,9 @@ await test('the host\u2019s stale, ambiguous and duplicate refusals map to kinds
   });
   try {
     const { machines } = host.client;
-    const old = await machines.createVolume('data', 1n << 20n);
+    const old = await machines.createVolume('data');
     await machines.removeVolume(old);
-    const current = await machines.createVolume('data', 1n << 20n);
+    const current = await machines.createVolume('data');
     assert.notEqual(old.id, current.id);
     const stale = [
       () => machines.openVolume(old),
@@ -254,7 +254,7 @@ await test('the host\u2019s stale, ambiguous and duplicate refusals map to kinds
       assert.doesNotMatch(error.message, /secret|stale/);
       return true;
     });
-    await assert.rejects(machines.createVolume('data', 1n << 20n), kind('already-exists'));
+    await assert.rejects(machines.createVolume('data'), kind('already-exists'));
   } finally {
     await host.close();
   }
@@ -303,7 +303,7 @@ await test('a retry after a lost connection resends the same ids and request id'
   });
   try {
     const { machines } = host.client;
-    const volume = await machines.createVolume('data', 1n << 20n);
+    const volume = await machines.createVolume('data');
     const running = await machines
       .builder()
       .system('base')

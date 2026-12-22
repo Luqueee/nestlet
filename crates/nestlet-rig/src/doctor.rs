@@ -10,7 +10,7 @@ const PROBE: &str = r#"
 echo cpus=$(nproc)
 echo mem_available_mb=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo)
 if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm=yes; else echo kvm=no; fi
-PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin:/usr/libexec:/usr/lib"
 for t in qemu-system-x86_64 qemu-img mkfs.ext4 debugfs rsync cpio gzip tar jq sha256sum timeout flock passt; do
   if command -v $t >/dev/null 2>&1; then echo "tool_$t=yes"; else echo "tool_$t=no"; fi
 done
@@ -18,15 +18,15 @@ if unshare -Urm true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
 if grep -qw overlay /proc/filesystems; then echo overlay=yes; else echo overlay=no; fi
 if [ -r "$1" ]; then echo env_file=yes; else echo env_file=no; fi
 if [ -d "$2" ]; then echo workdir=yes; else echo workdir=no; fi
-if [ -x "$2/bin/nestlet-host" ]; then
+if [ -x "$2/bin/nestletd" ]; then
   echo host_bin=yes
   # a missing library or glibc symbol version shows up as "not found"
-  echo host_libs_missing=$(ldd "$2/bin/nestlet-host" 2>&1 | grep -c "not found")
+  echo host_libs_missing=$(ldd "$2/bin/nestletd" 2>&1 | grep -c "not found")
 else
   echo host_bin=no
 fi
-if [ -x "$2/bin/nestlet-host-fault" ]; then
-  echo fault_host_libs_missing=$(ldd "$2/bin/nestlet-host-fault" 2>&1 | grep -c "not found")
+if [ -x "$2/bin/nestletd-fault" ]; then
+  echo fault_host_libs_missing=$(ldd "$2/bin/nestletd-fault" 2>&1 | grep -c "not found")
 fi
 echo glibc=$(ldd --version 2>&1 | head -1)
 echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
@@ -34,7 +34,7 @@ echo qemu_running=$(pgrep -c qemu-system 2>/dev/null || true)
 
 /// Tools every node needs besides QEMU and e2fsprogs: check name and probe key. `flock` guards the
 /// remote cache, so only SSH nodes need it.
-const TOOLS: [(&str, &str); 9] = [
+const TOOLS: [(&str, &str); 10] = [
     ("tool-rsync", "rsync"),
     ("tool-cpio", "cpio"),
     ("tool-gzip", "gzip"),
@@ -45,6 +45,8 @@ const TOOLS: [(&str, &str); 9] = [
     ("tool-flock", "flock"),
     // The user-mode network of NAT scenarios (sbin included through the e2fsprogs PATH).
     ("tool-passt", "passt"),
+    // The directory mounts of volume scenarios (looked up like the host does, outside PATH too).
+    ("tool-virtiofsd", "virtiofsd"),
 ];
 
 pub struct Check {
@@ -180,7 +182,7 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
             "host-binary",
             yes(facts, "host_bin"),
             format!(
-                "{}/bin/nestlet-host installed (run `nestlet-rig sync`)",
+                "{}/bin/nestletd installed (run `nestlet-rig sync`)",
                 node.workdir
             ),
         );
@@ -189,7 +191,7 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
             "host-libraries",
             missing == Some(0),
             format!(
-                "nestlet-host resolves its libraries and glibc symbols here ({})",
+                "nestletd resolves its libraries and glibc symbols here ({})",
                 facts.get("glibc").map_or("glibc unknown", String::as_str)
             ),
         );
@@ -201,7 +203,7 @@ pub fn evaluate(node: &Node, facts: &HashMap<String, String>) -> Vec<Check> {
         add(
             "fault-host-libraries",
             missing == 0,
-            "nestlet-host-fault resolves its libraries and glibc symbols here".to_string(),
+            "nestletd-fault resolves its libraries and glibc symbols here".to_string(),
         );
     }
     let cpus = number(facts, "cpus");

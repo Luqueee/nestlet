@@ -10,7 +10,8 @@ use std::{
 
 use nestlet_images::GuestArch;
 use nestlet_runtime::{
-    ImageCatalog, ImageLimits, PullLimits, Reference, Registries, RegistryPolicy, pull_layout,
+    Actor, ImageCatalog, ImageLimits, PullLimits, Reference, Registries, RegistryPolicy,
+    pull_layout,
 };
 use rustls::{ServerConfig, crypto::aws_lc_rs};
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
@@ -306,7 +307,11 @@ async fn pull(
     let limits = PullLimits { max_bytes: 1 << 30 };
     let result = pull_layout(&registries, &reference, platform, &staging, limits).await;
     match result {
-        Ok(()) => catalog.import_layout(&staging, reference.tag_name().as_deref()),
+        Ok(()) => catalog.import_layout(
+            &staging,
+            reference.tag_name().as_deref(),
+            Actor::Unrestricted,
+        ),
         Err(error) => {
             let _ = std::fs::remove_dir_all(&staging);
             Err(error)

@@ -1,7 +1,7 @@
-// Fixture test of api/reasons.ts: the repository passes, each kind of unexplained
+// Fixture test of check/reasons.ts: the repository passes, each kind of unexplained
 // decision fails and is named.
 import { afterAll, expect, test } from 'bun:test';
-import { checkReasons } from '../api/reasons';
+import { checkReasons } from '../check/reasons';
 import { mkdtemp, rmrf } from '../lib/fs';
 import { root } from '../lib/root';
 
@@ -33,7 +33,7 @@ test('an explained fixture passes', async () =>
   expect(await checkReasons(await fixture('ok', goodBuf, goodLinter, goodProto))).toEqual([]));
 test('the command exits 1 on an unexplained decision', async () => {
   const dir = await fixture('exit', 'lint:\n  except:\n    - X', goodLinter, '');
-  const p = Bun.spawn([process.execPath, `${root}/scripts/api/reasons.ts`, dir], {
+  const p = Bun.spawn([process.execPath, `${root}/scripts/check/reasons.ts`, dir], {
     stdout: 'pipe',
   });
   expect(await p.exited).toBe(1);

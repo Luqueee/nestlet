@@ -1,9 +1,15 @@
 use super::*;
-use crate::VolumeLimits;
+use crate::Actor;
 use nestlet_protocol::v3::{ConfigureLanRequest, LanObservation, lan_observation::State as Guest};
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
+
+/// The user the tests call as: the one running them, like a call made inside the host.
+fn me() -> Caller {
+    Caller(rustix::process::geteuid().as_raw())
+}
 
 /// Stand-in TAP devices: the peer end of a socket pair reads end of file once the machine
 /// has dropped its end, as a real TAP disappears with its last descriptor.
@@ -134,6 +140,13 @@ struct Probe {
     parents: Mutex<Vec<String>>,
     /// The volume mounts of each boot as (image file name, guest path).
     mounts: Mutex<Vec<Vec<(String, String)>>>,
+    /// The directories each boot, image boot, view boot and restore was asked to serve, with the
+    /// kind of boot.
+    directories: Mutex<Vec<(&'static str, Vec<DirectoryMount>)>>,
+    /// Directory mounts are unavailable on this host.
+    no_directories: AtomicBool,
+    /// Copying a directory fails.
+    copy_directory_fails: AtomicBool,
     /// Guest commands run so far, joined by spaces.
     commands: Mutex<Vec<String>>,
     /// Guest commands containing this text exit with code 1.
@@ -289,19 +302,59 @@ impl Drop for FakeInstance {
 }
 
 impl Runtime for FakeRuntime {
+    fn kill_processes(&self) -> io::Result<()> {
+        Ok(())
+    }
+
     fn use_scratch(&mut self, dir: &Path) {
         self.1 = dir.to_owned();
     }
 
-    fn boot(
+    fn directories(&self) -> io::Result<()> {
+        if self.0.no_directories.load(Ordering::SeqCst) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "directory mounts are unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    fn copy_directory(&self, _: u32, source: &Path, destination: &Path) -> io::Result<()> {
+        fn tree(from: &Path, to: &Path) -> io::Result<()> {
+            for entry in fs::read_dir(from)? {
+                let entry = entry?;
+                let target = to.join(entry.file_name());
+                if entry.file_type()?.is_dir() {
+                    fs::create_dir(&target)?;
+                    tree(&entry.path(), &target)?;
+                } else {
+                    fs::copy(entry.path(), target)?;
+                }
+            }
+            Ok(())
+        }
+        if self.0.copy_directory_fails.load(Ordering::SeqCst) {
+            return Err(io::Error::other("no space left"));
+        }
+        tree(source, destination)
+    }
+
+    fn boot_system(
         &self,
         disk: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         volumes: &[VolumeMount],
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("boot", directories.to_vec()));
         self.0.boot_shapes.lock().unwrap().push(resources);
         // The VM creates its TAP when it launches, before it can fail for any other reason.
         let tap = match network.as_ref().and_then(|network| network.bridge.as_ref()) {
@@ -350,9 +403,16 @@ impl Runtime for FakeRuntime {
         layout: &Path,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
+        _: Option<&Path>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("image", directories.to_vec()));
         self.0.networks.lock().unwrap().push(network);
         self.0
             .image_boots
@@ -390,9 +450,15 @@ impl Runtime for FakeRuntime {
         view: Arc<FrozenDisk>,
         image: MemoryImage,
         resources: MachineResources,
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("restore", directories.to_vec()));
         self.0.restores.fetch_add(1, Ordering::SeqCst);
         self.0.restore_args.lock().unwrap().push(resources);
         let path = view.path().to_owned();
@@ -419,9 +485,15 @@ impl Runtime for FakeRuntime {
         view: Arc<FrozenDisk>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
         self.0.boots.fetch_add(1, Ordering::SeqCst);
+        self.0
+            .directories
+            .lock()
+            .unwrap()
+            .push(("view", directories.to_vec()));
         self.0
             .view_boot_args
             .lock()
@@ -658,6 +730,380 @@ impl Instance for FakeInstance {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires KVM; set NESTLET_TEST_ENGINE_DIR and NESTLET_TEST_SHARE_PROCESS"]
+async fn volatile_service_starts_real_image_machine() {
+    real_machine(false).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires KVM; set NESTLET_TEST_ENGINE_DIR, NESTLET_TEST_SHARE_PROCESS and NESTLET_TEST_SYSTEM_DISK"]
+async fn volatile_service_snapshots_and_forks_real_system_machine() {
+    real_machine(true).await;
+}
+
+#[cfg(target_os = "linux")]
+async fn real_machine(checkpoint: bool) {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+
+    let engine_dir = PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
+    let manifest = fs::read(engine_dir.join("MANIFEST.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let engine = crate::VerifiedEngine::open(
+        &engine_dir,
+        value["version"].as_str().unwrap(),
+        Sha256::digest(&manifest).into(),
+        1 << 32,
+    )
+    .unwrap();
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 33).unwrap());
+    let owner = storage.process_owner().unwrap();
+    let (service, _) =
+        crate::host_grpc::embedded_service(&storage, &engine, &owner, 8, Duration::from_secs(30))
+            .unwrap();
+    let executable = fs::read(std::env::var_os("NESTLET_TEST_SHARE_PROCESS").unwrap()).unwrap();
+    let mut layer = tar::Builder::new(Vec::new());
+    if checkpoint {
+        let disk = PathBuf::from(std::env::var_os("NESTLET_TEST_SYSTEM_DISK").unwrap());
+        service
+            .inner()
+            .unwrap()
+            .store
+            .import_base("testbase", "system", &disk)
+            .unwrap();
+    }
+    let mut header = tar::Header::new_gnu();
+    header.set_mode(0o755);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header.set_size(executable.len() as u64);
+    header.set_cksum();
+    layer
+        .append_data(&mut header, "process", executable.as_slice())
+        .unwrap();
+    let layer = layer.into_inner().unwrap();
+    let (archive, _) = crate::images::tests::archive(&[layer], crate::images::tests::CREATED);
+    let archive_path = storage.logical_path(Path::new("image.tar")).unwrap();
+    storage
+        .open_file(Path::new("image.tar"), crate::StorageFileMode::CreateNew)
+        .unwrap()
+        .write_all(&archive)
+        .unwrap();
+    service
+        .inner()
+        .unwrap()
+        .images
+        .load(&archive_path, Some("app"), Actor::Unrestricted)
+        .unwrap();
+    let external = tempfile::tempdir().unwrap();
+    let nested = external.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    struct Mounted(Option<std::ffi::CString>);
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            if let Some(path) = &self.0 {
+                unsafe { libc::umount2(path.as_ptr(), libc::MNT_DETACH) };
+            }
+        }
+    }
+    let _mount = if std::env::var_os("NESTLET_TEST_SUBMOUNT").is_some() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(nested.as_os_str().as_bytes()).unwrap();
+        assert_eq!(
+            unsafe {
+                libc::mount(
+                    c"tmpfs".as_ptr(),
+                    path.as_ptr(),
+                    c"tmpfs".as_ptr(),
+                    0,
+                    c"size=1m,mode=755".as_ptr().cast(),
+                )
+            },
+            0,
+            "{}",
+            io::Error::last_os_error()
+        );
+        Mounted(Some(path))
+    } else {
+        Mounted(None)
+    };
+    fs::write(nested.join("marker"), b"hello").unwrap();
+    let external_volume = service
+        .op_create_volume(
+            me(),
+            wire::CreateVolumeRequest {
+                name: "external".into(),
+                path: Some(external.path().to_str().unwrap().into()),
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    let internal_volume = service
+        .op_create_volume(
+            me(),
+            wire::CreateVolumeRequest {
+                name: "internal".into(),
+                path: None,
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    let machine = service
+        .op_create_machine(
+            me(),
+            wire::CreateMachineRequest {
+                mounts: vec![
+                    wire::Mount {
+                        volume: external_volume.name,
+                        volume_id: external_volume.id,
+                        path: "/external".into(),
+                        read_only: Some(true),
+                        ..Default::default()
+                    },
+                    wire::Mount {
+                        volume: internal_volume.name,
+                        volume_id: internal_volume.id,
+                        path: "/internal".into(),
+                        read_only: Some(false),
+                        ..Default::default()
+                    },
+                ],
+                request_id: "real-image".into(),
+                disk_id: if checkpoint {
+                    "testbase".into()
+                } else {
+                    String::new()
+                },
+                image: (!checkpoint).then(|| wire::ImageRef {
+                    host_id: String::new(),
+                    reference: "app".into(),
+                }),
+                ..request()
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    assert!(!machine.machine_id.is_empty());
+    let result = service
+        .op_exec_machine_command(
+            me(),
+            wire::ExecMachineCommandRequest {
+                machine_id: machine.machine_id.clone(),
+                argv: if checkpoint {
+                    vec!["/bin/sh".into(), "-c".into(), "test \"$(cat /external/nested/marker)\" = hello && printf ok > /internal/result".into()]
+                } else {
+                    vec!["/process".into(), "share-probe".into()]
+                },
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        result.outcome,
+        Some(wire::exec_machine_command_response::Outcome::Code(0))
+    );
+    assert_eq!(
+        fs::read(Path::new(&internal_volume.path).join("result")).unwrap(),
+        b"ok"
+    );
+    if checkpoint {
+        for (name, mode) in [
+            ("shared", wire::VolumeCheckpointMode::Shared),
+            ("copy", wire::VolumeCheckpointMode::Copy),
+        ] {
+            let snapshot = service
+                .op_create_snapshot(
+                    me(),
+                    wire::CreateSnapshotRequest {
+                        request_id: format!("snapshot-{name}"),
+                        source: machine.machine_id.clone(),
+                        name: name.into(),
+                        timeout_ms: 0,
+                        volume_mode: mode as i32,
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner();
+            let restored = service
+                .op_restore_snapshot(
+                    me(),
+                    wire::RestoreSnapshotRequest {
+                        request_id: format!("restore-{name}"),
+                        snapshot: snapshot.name,
+                        snapshot_id: snapshot.id,
+                        name: String::new(),
+                        start_timeout_ms: 0,
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner()
+                .machine
+                .unwrap();
+            let fork = service
+                .op_fork_machine(
+                    me(),
+                    wire::ForkMachineRequest {
+                        request_id: format!("fork-{name}"),
+                        source: machine.machine_id.clone(),
+                        volume_mode: mode as i32,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner();
+            for derived in [restored, fork] {
+                let result = service.op_exec_machine_command(me(), wire::ExecMachineCommandRequest {
+                    machine_id: derived.machine_id.clone(),
+                    argv: vec!["/bin/sh".into(), "-c".into(), "test \"$(cat /internal/result)\" = ok && test \"$(cat /external/nested/marker)\" = hello && printf child > /internal/result".into()],
+                    ..Default::default()
+                }).await.unwrap().into_inner();
+                assert_eq!(
+                    result.outcome,
+                    Some(wire::exec_machine_command_response::Outcome::Code(0))
+                );
+                let source = Path::new(&internal_volume.path).join("result");
+                let expected: &[u8] = if mode == wire::VolumeCheckpointMode::Shared {
+                    b"child"
+                } else {
+                    b"ok"
+                };
+                assert_eq!(fs::read(&source).unwrap(), expected);
+                fs::write(source, b"ok").unwrap();
+                service
+                    .op_delete_machine(
+                        me(),
+                        wire::DeleteMachineRequest {
+                            machine_id: derived.machine_id,
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+    }
+    if std::env::var_os("NESTLET_TEST_HOLD_OWNED").is_some() {
+        println!("NESTLET_OWNED_READY");
+        std::io::stdout().flush().unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
+    service.shutdown(&AtomicBool::new(false)).unwrap();
+    drop(service);
+    owner.kill().unwrap();
+    owner.wait_all(Duration::from_secs(10)).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires a packaged engine and KVM; set NESTLET_TEST_ENGINE_DIR and NESTLET_TEST_SHARE_PROCESS"]
+fn sigkill_reaps_real_vm_and_share_helpers() {
+    use std::io::{BufRead, BufReader};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::process::{Command, Stdio};
+
+    struct ChildGuard(std::process::Child);
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "host_grpc::machines::tests::volatile_service_starts_real_image_machine",
+                "--nocapture",
+            ])
+            .env("NESTLET_TEST_HOLD_OWNED", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let mut ready = false;
+    for line in BufReader::new(stdout).lines() {
+        let line = line.unwrap();
+        if line.contains("NESTLET_OWNED_READY") {
+            ready = true;
+            break;
+        }
+    }
+    assert!(ready, "child exited before the real machine was ready");
+    let tasks = format!("/proc/{}/task", child.0.id());
+    let mut owned = Vec::new();
+    for task in fs::read_dir(tasks).unwrap() {
+        let children = fs::read_to_string(task.unwrap().path().join("children")).unwrap();
+        for pid in children.split_whitespace() {
+            let pid: libc::pid_t = pid.parse().unwrap();
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) as i32 };
+            assert!(fd >= 0, "pidfd_open: {}", io::Error::last_os_error());
+            owned.push(unsafe { OwnedFd::from_raw_fd(fd) });
+        }
+    }
+    assert!(owned.len() >= 3, "expected QEMU and two virtiofsd children");
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    for fd in owned {
+        let mut poll = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        assert_eq!(
+            unsafe { libc::poll(&mut poll, 1, 10_000) },
+            1,
+            "owned child survived SIGKILL"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn volatile_service_refuses_detached_machines_before_start() {
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let store = SystemDiskStore::open_volatile(&storage).unwrap();
+    let probe = Arc::new(Probe::default());
+    let runtime = FakeRuntime(probe.clone(), store.root().to_owned());
+    let service = Service::new_volatile(
+        Box::new(runtime),
+        store,
+        VolumeStore::open_volatile(&storage).unwrap(),
+        ImageCatalog::open_volatile(&storage, crate::ImageLimits::default()).unwrap(),
+        1,
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let error = service
+        .op_create_machine(
+            me(),
+            wire::CreateMachineRequest {
+                request_id: "detached".into(),
+                ownership_mode: wire::OwnershipMode::Detached as i32,
+                ..request()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(error.message().contains("detached"));
+}
+
 struct Fixture {
     _dir: tempfile::TempDir,
     store: PathBuf,
@@ -685,7 +1131,7 @@ fn fixture_with_lease(bridges: &[&str], max_machines: usize, lease: Duration) ->
     let service = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&root).unwrap(),
-        VolumeStore::open(&root, VolumeLimits::default()).unwrap(),
+        VolumeStore::open(&root).unwrap(),
         ImageCatalog::open(&root, crate::ImageLimits::default()).unwrap(),
         bridges.iter().map(|b| (*b).to_owned()).collect(),
         max_machines,
@@ -714,7 +1160,8 @@ impl Fixture {
         &self,
         request: wire::CreateMachineRequest,
     ) -> Result<wire::Machine, Status> {
-        MachinesService::create_machine(&self.service, Request::new(request))
+        self.service
+            .op_create_machine(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -735,7 +1182,8 @@ impl Fixture {
     }
 
     async fn fork_with(&self, request: wire::ForkMachineRequest) -> Result<wire::Machine, Status> {
-        MachinesService::fork_machine(&self.service, Request::new(request))
+        self.service
+            .op_fork_machine(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -746,6 +1194,22 @@ impl Fixture {
         source: &str,
         name: &str,
     ) -> Result<wire::Snapshot, Status> {
+        self.snapshot_mode(
+            request_id,
+            source,
+            name,
+            wire::VolumeCheckpointMode::Unspecified,
+        )
+        .await
+    }
+
+    async fn snapshot_mode(
+        &self,
+        request_id: &str,
+        source: &str,
+        name: &str,
+        volume_mode: wire::VolumeCheckpointMode,
+    ) -> Result<wire::Snapshot, Status> {
         MachinesService::create_snapshot(
             &self.service,
             Request::new(wire::CreateSnapshotRequest {
@@ -753,6 +1217,7 @@ impl Fixture {
                 source: source.into(),
                 name: name.into(),
                 timeout_ms: 0,
+                volume_mode: volume_mode as i32,
             }),
         )
         .await
@@ -780,7 +1245,8 @@ impl Fixture {
     }
 
     async fn open_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
-        MachinesService::get_snapshot(&self.service, Request::new(snapshot_ref(name)))
+        self.service
+            .op_get_snapshot(me(), snapshot_ref(name))
             .await
             .map(Response::into_inner)
     }
@@ -817,7 +1283,8 @@ impl Fixture {
     }
 
     async fn destroy(&self, id: &str) -> Result<wire::Machine, Status> {
-        MachinesService::delete_machine(&self.service, Request::new(machine_ref(id)))
+        self.service
+            .op_delete_machine(me(), machine_ref(id))
             .await
             .map(Response::into_inner)
     }
@@ -832,7 +1299,8 @@ impl Fixture {
         &self,
         request: wire::ExecMachineCommandRequest,
     ) -> Result<wire::ExecMachineCommandResponse, Status> {
-        MachinesService::exec_machine_command(&self.service, Request::new(request))
+        self.service
+            .op_exec_machine_command(me(), request)
             .await
             .map(Response::into_inner)
     }
@@ -1398,14 +1866,17 @@ async fn files_are_bounded_and_need_a_running_machine() {
         mode,
     };
     let read = |machine_id: &str, path: &str, max_bytes: u64| {
-        inner.read_file(wire::DownloadMachineFileRequest {
-            machine_id: machine_id.into(),
-            path: path.into(),
-            max_bytes,
-        })
+        inner.read_file(
+            me(),
+            wire::DownloadMachineFileRequest {
+                machine_id: machine_id.into(),
+                path: path.into(),
+                max_bytes,
+            },
+        )
     };
     let blob: Vec<u8> = (0..=255).collect();
-    let written = inner.write_file(header(&id, "/tmp/blob", 0o600), blob.clone());
+    let written = inner.write_file(me(), header(&id, "/tmp/blob", 0o600), blob.clone());
     assert_eq!(written.unwrap().size_bytes, 256);
     assert_eq!(read(&id, "/tmp/blob", 0).unwrap(), blob);
     assert_eq!(
@@ -1433,7 +1904,7 @@ async fn files_are_bounded_and_need_a_running_machine() {
     );
     assert_eq!(
         inner
-            .write_file(header(&id, "/tmp/blob", 0o40000), Vec::new())
+            .write_file(me(), header(&id, "/tmp/blob", 0o40000), Vec::new())
             .unwrap_err()
             .code(),
         Code::InvalidArgument
@@ -1445,7 +1916,7 @@ async fn files_are_bounded_and_need_a_running_machine() {
     );
     assert_eq!(
         inner
-            .write_file(header(&id, "/tmp/blob", 0), Vec::new())
+            .write_file(me(), header(&id, "/tmp/blob", 0), Vec::new())
             .unwrap_err()
             .code(),
         Code::FailedPrecondition
@@ -2120,7 +2591,12 @@ async fn a_snapshot_records_the_machine_and_keeps_it_running() {
         .collect();
     assert_eq!(recorded, [("cpu", "host"), ("qemu", "11.0")]);
     assert_eq!(f.open_snapshot("snap").await.unwrap(), snap);
-    assert!(f.scratch().join("snapshots/snap/memory.img").is_file());
+    let uid = me().0;
+    assert!(
+        f.scratch()
+            .join(format!("snapshots/{uid}+snap/memory.img"))
+            .is_file()
+    );
     assert_eq!(f.probe.commands.lock().unwrap()[0], "sync");
     assert_eq!(f.state(&web.machine_id).await, MachineState::Running as i32);
     // The machine moved onto a new layer, so it can no longer be sealed.
@@ -2531,7 +3007,7 @@ async fn a_second_host_on_the_same_store_keeps_its_own_private_scratch_and_touch
     let second = Service::new(
         Box::new(runtime),
         SystemDiskStore::open(&f.store).unwrap(),
-        VolumeStore::open(&f.store, VolumeLimits::default()).unwrap(),
+        VolumeStore::open(&f.store).unwrap(),
         ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap(),
         vec![],
         1,
@@ -2571,15 +3047,26 @@ fn a_runtime_session_must_be_an_absolute_existing_directory() {
     assert!(session_from(Some(dir.path().join("..").join("x").into())).is_err());
 }
 
-const MIB: u64 = 1 << 20;
+/// A read-write mount owned by the default guest owner, as the host reports it.
+fn mount(volume: &str, path: &str) -> wire::Mount {
+    wire::Mount {
+        volume: volume.into(),
+        volume_id: String::new(),
+        path: path.into(),
+        read_only: Some(false),
+        guest_uid: Some(0),
+        guest_gid: Some(0),
+    }
+}
 
 impl Fixture {
-    async fn create_volume(&self, name: &str, size: u64) -> Result<wire::Volume, Status> {
+    /// A volume over `path`, or a managed directory without one.
+    async fn create_volume(&self, name: &str, path: Option<&str>) -> Result<wire::Volume, Status> {
         MachinesService::create_volume(
             &self.service,
             Request::new(wire::CreateVolumeRequest {
                 name: name.into(),
-                size_bytes: size,
+                path: path.map(Into::into),
             }),
         )
         .await
@@ -2614,16 +3101,24 @@ impl Fixture {
         request_id: &str,
         mounts: &[(&str, &str)],
     ) -> Result<wire::Machine, Status> {
+        self.start_mounts(
+            request_id,
+            mounts
+                .iter()
+                .map(|(volume, path)| mount(volume, path))
+                .collect(),
+        )
+        .await
+    }
+
+    async fn start_mounts(
+        &self,
+        request_id: &str,
+        mounts: Vec<wire::Mount>,
+    ) -> Result<wire::Machine, Status> {
         self.start_with(wire::CreateMachineRequest {
             request_id: request_id.into(),
-            mounts: mounts
-                .iter()
-                .map(|(volume, path)| wire::Mount {
-                    volume: (*volume).into(),
-                    volume_id: String::new(),
-                    path: (*path).into(),
-                })
-                .collect(),
+            mounts,
             ..request()
         })
         .await
@@ -2631,53 +3126,169 @@ impl Fixture {
 }
 
 #[tokio::test]
-async fn a_volume_is_created_mounted_exclusively_and_released_by_stop() {
-    let f = fixture(&[], 4);
-    let created = f.create_volume("data", 32 * MIB).await.unwrap();
-    assert_eq!((created.size_bytes, created.mounted), (32 * MIB, false));
-    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+async fn volumes_register_a_supplied_directory_or_create_a_managed_one_and_removal_keeps_both() {
+    let f = fixture(&[], 1);
+    let managed = f.create_volume("managed", None).await.unwrap();
+    assert!(!managed.mounted);
+    assert!(Path::new(&managed.path).is_absolute());
+    assert!(Path::new(&managed.path).is_dir());
+    assert_eq!(fs::read_dir(&managed.path).unwrap().count(), 0);
+    assert_eq!(f.volume("managed").await.unwrap(), managed);
+
+    let external = f._dir.path().join("external");
+    fs::create_dir(&external).unwrap();
+    fs::write(external.join("keep"), b"mine").unwrap();
+    let supplied = f
+        .create_volume("supplied", Some(external.to_str().unwrap()))
+        .await
+        .unwrap();
+    assert_eq!(Path::new(&supplied.path), external);
+    assert_eq!(f.volume("supplied").await.unwrap().path, supplied.path);
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
+
+    // Removal reports the registration it ended and touches neither directory.
+    fs::write(Path::new(&managed.path).join("data"), b"kept").unwrap();
+    for removed in [&managed, &supplied] {
+        let reply = f.remove_volume(&removed.name).await.unwrap();
+        assert_eq!(
+            (reply.id, reply.path),
+            (removed.id.clone(), removed.path.clone())
+        );
+        assert_eq!(
+            f.volume(&removed.name).await.unwrap_err().code(),
+            Code::NotFound
+        );
+    }
+    assert_eq!(fs::read(external.join("keep")).unwrap(), b"mine");
     assert_eq!(
-        a.mounts,
-        [wire::Mount {
-            volume: "data".into(),
-            volume_id: String::new(),
-            path: "/data".into()
-        }]
+        fs::read(Path::new(&managed.path).join("data")).unwrap(),
+        b"kept"
     );
+
+    // The name is free again, and is a new volume over a new directory.
+    let again = f.create_volume("managed", None).await.unwrap();
+    assert_ne!(again.id, managed.id);
+    assert_ne!(again.path, managed.path);
+    assert_eq!(fs::read_dir(&again.path).unwrap().count(), 0);
+    assert!(Path::new(&managed.path).is_dir());
+}
+
+#[tokio::test]
+async fn volume_creation_reports_duplicates_and_bad_input_and_the_host_offers_volumes() {
+    let f = fixture(&[], 1);
+    let first = f.create_volume("data", None).await.unwrap();
+    let external = f._dir.path().join("other");
+    fs::create_dir(&external).unwrap();
+    for path in [None, Some(external.to_str().unwrap())] {
+        assert_eq!(
+            f.create_volume("data", path).await.unwrap_err().code(),
+            Code::AlreadyExists
+        );
+    }
+    assert_eq!(f.volume("data").await.unwrap(), first);
     assert_eq!(
-        f.probe.mounts.lock().unwrap().last().unwrap(),
-        &[("data.img".to_owned(), "/data".to_owned())]
+        f.create_volume(".x", None).await.unwrap_err().code(),
+        Code::InvalidArgument
     );
-    assert!(f.volume("data").await.unwrap().mounted);
-    // A second owner and a removal are refused, naming the volume and nothing else.
-    for refused in [
-        f.start_mounting("b", &[("data", "/mnt")])
-            .await
-            .unwrap_err(),
-        f.remove_volume("data").await.unwrap_err(),
+    let file = f._dir.path().join("file");
+    fs::write(&file, b"x").unwrap();
+    let missing = f._dir.path().join("missing");
+    for (path, code) in [
+        ("", Code::InvalidArgument),
+        ("relative/dir", Code::InvalidArgument),
+        ("/a/../b", Code::InvalidArgument),
+        (file.to_str().unwrap(), Code::InvalidArgument),
+        (missing.to_str().unwrap(), Code::NotFound),
     ] {
-        assert_eq!(refused.code(), Code::FailedPrecondition);
-        assert_eq!(refused.message(), "volume in use: data");
-        assert_reason(&refused, "volume_in_use", &[("volume", "data")]);
+        let error = f.create_volume("bad", Some(path)).await.unwrap_err();
+        assert_eq!(error.code(), code, "{path:?}");
+        assert_eq!(
+            f.volume("bad").await.unwrap_err().code(),
+            Code::NotFound,
+            "{path:?}"
+        );
     }
-    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
-    // The failed start left no machine and no reservation: capacity is intact.
-    for n in 0..2 {
-        f.start(&format!("plain{n}"), "").await.unwrap();
-    }
-    let stopped = f.stop(&a.machine_id).await.unwrap();
-    assert!(stopped.mounts.is_empty());
-    assert!(f.unmounted("data").await);
-    // The stopped machine still exists, and a new one takes over the volume.
-    let b = f.start_mounting("b", &[("data", "/srv")]).await.unwrap();
-    assert_eq!(b.mounts.len(), 1);
+    let negotiated = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(negotiated.volumes);
+}
+
+#[tokio::test]
+async fn machines_share_a_volume_and_its_removal_waits_for_the_last_of_them() {
+    let f = fixture(&[], 4);
+    let created = f.create_volume("data", None).await.unwrap();
+    assert!(!created.mounted);
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    assert_eq!(a.mounts, [mount("data", "/data")]);
     assert!(f.volume("data").await.unwrap().mounted);
+    // A second machine mounts it at once; only the removal is refused, naming the volume.
+    let b = f.start_mounting("b", &[("data", "/mnt")]).await.unwrap();
+    assert_eq!(b.mounts, [mount("data", "/mnt")]);
+    let refused = f.remove_volume("data").await.unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+    assert_eq!(refused.message(), "volume in use: data");
+    assert_reason(&refused, "volume_in_use", &[("volume", "data")]);
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+    assert_eq!(f.state(&b.machine_id).await, MachineState::Running as i32);
+
+    assert!(f.stop(&a.machine_id).await.unwrap().mounts.is_empty());
+    assert!(f.volume("data").await.unwrap().mounted, "b still has it");
+    assert_eq!(
+        f.remove_volume("data").await.unwrap_err().message(),
+        "volume in use: data"
+    );
+    f.stop(&b.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+    // A stopped machine still exists, and a new one mounts the volume.
+    let c = f.start_mounting("c", &[("data", "/srv")]).await.unwrap();
+    assert_eq!(c.mounts.len(), 1);
+    f.destroy(&c.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+    let removed = f.remove_volume("data").await.unwrap();
+    assert!(
+        Path::new(&removed.path).is_dir(),
+        "removal kept the directory"
+    );
+}
+
+#[tokio::test]
+async fn a_mount_states_its_access_and_the_selected_guest_owner_is_reported() {
+    let f = fixture(&[], 4);
+    f.create_volume("a", None).await.unwrap();
+    f.create_volume("b", None).await.unwrap();
+    let read_only = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: Some(1002),
+        ..mount("a", "/ro")
+    };
+    let machine = f
+        .start_mounts("owners", vec![read_only.clone(), mount("b", "/rw")])
+        .await
+        .unwrap();
+    assert_eq!(machine.mounts, [read_only, mount("b", "/rw")]);
+    // Whether a mount is read-only must be stated: absence is not read-write.
+    let unstated = wire::Mount {
+        read_only: None,
+        ..mount("a", "/other")
+    };
+    let error = f
+        .start_mounts("unstated", vec![unstated])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert_eq!(f.probe.live.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
     let f = fixture(&[], 2);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
     f.destroy(&a.machine_id).await.unwrap();
     assert!(f.unmounted("data").await);
@@ -2695,8 +3306,8 @@ async fn destroying_a_machine_releases_its_volumes_and_removal_then_succeeds() {
 #[tokio::test]
 async fn a_failed_boot_or_mount_set_releases_every_volume() {
     let f = fixture(&[], 2);
-    f.create_volume("one", 16 * MIB).await.unwrap();
-    f.create_volume("two", 16 * MIB).await.unwrap();
+    f.create_volume("one", None).await.unwrap();
+    f.create_volume("two", None).await.unwrap();
     // The second volume is missing: the first lease taken is dropped again.
     let missing = f
         .start_mounting("a", &[("one", "/one"), ("absent", "/absent")])
@@ -2725,14 +3336,13 @@ async fn a_failed_boot_or_mount_set_releases_every_volume() {
 #[tokio::test]
 async fn mount_lists_are_validated_before_anything_is_reserved() {
     let f = fixture(&[], 2);
-    f.create_volume("a", 16 * MIB).await.unwrap();
-    f.create_volume("b", 16 * MIB).await.unwrap();
-    let bad: [&[(&str, &str)]; 6] = [
+    f.create_volume("a", None).await.unwrap();
+    f.create_volume("b", None).await.unwrap();
+    let bad: [&[(&str, &str)]; 5] = [
         &[("a", "data")],
         &[("a", "/data/../x")],
         &[("a", "/data"), ("b", "/data")],
         &[("a", "/data"), ("b", "/data/sub")],
-        &[("a", "/x"), ("a", "/y")],
         &[("a", "/")],
     ];
     for (n, mounts) in bad.iter().enumerate() {
@@ -2749,20 +3359,14 @@ async fn mount_lists_are_validated_before_anything_is_reserved() {
 }
 
 #[tokio::test]
-async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
+async fn a_checkpoint_of_a_machine_with_mounts_needs_an_explicit_volume_mode() {
     let f = fixture(&[], 4);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
     let fork = f.fork("f1", &a.machine_id, "child").await.unwrap_err();
     let snapshot = f.snapshot("s1", &a.machine_id, "snap").await.unwrap_err();
     for error in [fork, snapshot] {
-        assert_eq!(error.code(), Code::FailedPrecondition);
-        assert_eq!(reason_of(&error), "unsupported_with_volumes");
-        assert!(
-            error.message().starts_with("unsupported with volumes"),
-            "{}",
-            error.message()
-        );
+        assert_eq!(error.code(), Code::InvalidArgument);
     }
     // Nothing was captured or created, and the machine keeps running with its volume.
     assert_eq!(f.probe.captures.load(Ordering::SeqCst), 0);
@@ -2773,39 +3377,312 @@ async fn a_machine_with_a_volume_cannot_be_forked_or_snapshotted() {
 }
 
 #[tokio::test]
-async fn volume_creation_reports_duplicates_quota_and_bad_input() {
-    let f = fixture(&[], 1);
-    f.create_volume("data", 16 * MIB).await.unwrap();
-    assert_eq!(
-        f.create_volume("data", 16 * MIB).await.unwrap_err().code(),
-        Code::AlreadyExists
+async fn shared_and_copy_checkpoints_keep_the_mounts_and_their_access_modes() {
+    let f = fixture(&[], 4);
+    f.create_volume("data", None).await.unwrap();
+    let source = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: Some(1001),
+        ..mount("data", "/data")
+    };
+    let a = f.start_mounts("a", vec![source.clone()]).await.unwrap();
+    for (n, mode) in [
+        wire::VolumeCheckpointMode::Shared,
+        wire::VolumeCheckpointMode::Copy,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        f.snapshot_mode(&format!("s{n}"), &a.machine_id, &format!("snap{n}"), mode)
+            .await
+            .unwrap();
+        let child = f
+            .fork_with(wire::ForkMachineRequest {
+                request_id: format!("f{n}"),
+                source: a.machine_id.clone(),
+                volume_mode: mode as i32,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(child.mounts.len(), 1, "{mode:?}");
+        assert_eq!(child.mounts[0].read_only, Some(true), "{mode:?}");
+        assert_eq!(child.mounts[0].guest_uid, Some(1001), "{mode:?}");
+    }
+    assert_eq!(f.state(&a.machine_id).await, MachineState::Running as i32);
+}
+
+impl Fixture {
+    /// The directories served to the boots of `kind`, one list per boot, oldest first.
+    fn served(&self, kind: &str) -> Vec<Vec<DirectoryMount>> {
+        self.probe
+            .directories
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(boot, _)| *boot == kind)
+            .map(|(_, directories)| directories.clone())
+            .collect()
+    }
+
+    async fn delete_snapshot(&self, name: &str) -> Result<wire::Snapshot, Status> {
+        MachinesService::delete_snapshot(
+            &self.service,
+            Request::new(wire::DeleteSnapshotRequest {
+                name: name.into(),
+                id: String::new(),
+            }),
+        )
+        .await
+        .map(Response::into_inner)
+    }
+}
+
+#[tokio::test]
+async fn the_directories_a_machine_mounts_reach_the_runtime_with_their_access_and_owner() {
+    let f = fixture(&[], 4);
+    let data = f.create_volume("data", None).await.unwrap();
+    let read_only = wire::Mount {
+        read_only: Some(true),
+        guest_uid: Some(1001),
+        guest_gid: None,
+        ..mount("data", "/data")
+    };
+    let machine = f.start_mounts("a", vec![read_only]).await.unwrap();
+    // The host reports the default group it applies.
+    assert_eq!(machine.mounts[0].guest_gid, Some(0));
+    let served = f.served("boot");
+    let [directory] = served[0].as_slice() else {
+        panic!("one directory: {served:?}");
+    };
+    assert_eq!(directory.source, Path::new(&data.path));
+    assert_eq!(directory.guest_path, "/data");
+    assert!(directory.read_only);
+    assert_eq!((directory.guest_uid, directory.guest_gid), (1001, 0));
+    // The daemons end with the VM: the registration is only locked while it lives.
+    f.stop(&machine.machine_id).await.unwrap();
+    assert!(f.unmounted("data").await);
+}
+
+#[tokio::test]
+async fn a_host_that_cannot_serve_directories_refuses_the_mount_without_taking_the_volume() {
+    let f = fixture(&[], 2);
+    f.create_volume("data", None).await.unwrap();
+    f.probe.no_directories.store(true, Ordering::SeqCst);
+    let error = f
+        .start_mounting("a", &[("data", "/data")])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("directory mounts"), "{error}");
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+    assert!(!f.volume("data").await.unwrap().mounted);
+    // A machine without mounts is not affected.
+    f.start("plain", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn an_image_machine_mounts_directories() {
+    let f = fixture(&[], 2);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, _) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
     );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
+    let data = f.create_volume("data", None).await.unwrap();
+    let machine = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "img".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            mounts: vec![mount("data", "/data")],
+            ..request()
+        })
+        .await
+        .unwrap();
+    assert_eq!(machine.mounts, [mount("data", "/data")]);
+    let served = f.served("image");
+    assert_eq!(served[0][0].source, Path::new(&data.path));
+    assert!(f.volume("data").await.unwrap().mounted);
+    // A host that cannot serve directories refuses an image's mount too.
+    f.probe.no_directories.store(true, Ordering::SeqCst);
+    let refused = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "img2".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            mounts: vec![mount("data", "/data")],
+            ..request()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code(), Code::FailedPrecondition);
+}
+
+#[tokio::test]
+async fn a_shared_snapshot_keeps_the_live_directory_registered_and_restores_onto_it() {
+    let f = fixture(&[], 4);
+    let data = f.create_volume("data", None).await.unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    f.snapshot_mode(
+        "s",
+        &a.machine_id,
+        "snap",
+        wire::VolumeCheckpointMode::Shared,
+    )
+    .await
+    .unwrap();
+    f.destroy(&a.machine_id).await.unwrap();
+    // Only the snapshot depends on the registration now.
     assert_eq!(
-        f.create_volume(".x", 16 * MIB).await.unwrap_err().code(),
-        Code::InvalidArgument
+        f.remove_volume("data").await.unwrap_err().message(),
+        "volume in use: data"
     );
+    fs::write(Path::new(&data.path).join("later"), b"x").unwrap();
+    let restored = f
+        .restore("r", "snap", "back")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    assert_eq!(restored.mounts, [mount("data", "/data")]);
+    let served = f.served("restore");
+    assert_eq!(served[0][0].source, Path::new(&data.path));
+    assert!(Path::new(&data.path).join("later").is_file(), "no rollback");
+    f.destroy(&restored.machine_id).await.unwrap();
+    f.delete_snapshot("snap").await.unwrap();
+    assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
+    assert!(Path::new(&data.path).is_dir(), "the directory is kept");
+}
+
+#[tokio::test]
+async fn each_restore_of_a_copy_snapshot_gets_its_own_copy_and_the_source_is_untouched() {
+    let f = fixture(&[], 6);
+    let data = f.create_volume("data", None).await.unwrap();
+    let live = Path::new(&data.path);
+    fs::write(live.join("seed"), b"one").unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    f.snapshot_mode("s", &a.machine_id, "snap", wire::VolumeCheckpointMode::Copy)
+        .await
+        .unwrap();
+    // Later writes to the live directory do not reach the snapshot.
+    fs::write(live.join("seed"), b"two").unwrap();
+    let first = f
+        .restore("r1", "snap", "one")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    let second = f
+        .restore("r2", "snap", "two")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
+    assert_eq!(first.mounts, a.mounts);
+    let served = f.served("restore");
+    let (one, two) = (&served[0][0].source, &served[1][0].source);
+    assert_ne!(one, two);
+    for copy in [one, two] {
+        assert_ne!(copy.as_path(), live);
+        assert_eq!(fs::read(copy.join("seed")).unwrap(), b"one");
+    }
+    fs::write(one.join("seed"), b"changed").unwrap();
+    fs::write(one.join("new"), b"x").unwrap();
+    assert_eq!(fs::read(two.join("seed")).unwrap(), b"one");
+    assert!(!two.join("new").exists());
+    assert_eq!(fs::read(live.join("seed")).unwrap(), b"two");
+    assert!(!live.join("new").exists());
+    // Copies depend on nothing registered: the volume can go while the snapshot lives.
+    f.destroy(&a.machine_id).await.unwrap();
+    assert_eq!(f.remove_volume("data").await.unwrap().name, "data");
+    // A restore's copy goes with its machine; the live directory never does.
+    f.destroy(&first.machine_id).await.unwrap();
+    assert!(!one.exists());
+    assert!(two.exists());
+    f.destroy(&second.machine_id).await.unwrap();
+    assert!(!two.exists());
+    // The baseline stays for more restores until the snapshot is deleted.
+    let third = f
+        .restore("r3", "snap", "three")
+        .await
+        .unwrap()
+        .machine
+        .unwrap();
     assert_eq!(
-        f.create_volume("tiny", 10).await.unwrap_err().code(),
-        Code::InvalidArgument
+        fs::read(f.served("restore")[2][0].source.join("seed")).unwrap(),
+        b"one"
     );
-    let limits = VolumeLimits::default();
+    f.destroy(&third.machine_id).await.unwrap();
+    f.delete_snapshot("snap").await.unwrap();
+    assert!(live.join("seed").is_file());
+}
+
+#[tokio::test]
+async fn fork_children_in_copy_mode_each_get_independent_data_and_a_failed_copy_publishes_nothing()
+{
+    let f = fixture(&[], 6);
+    let data = f.create_volume("data", None).await.unwrap();
+    let live = Path::new(&data.path);
+    fs::write(live.join("seed"), b"one").unwrap();
+    let a = f.start_mounting("a", &[("data", "/data")]).await.unwrap();
+    let fork = |id: &str, mode: wire::VolumeCheckpointMode| {
+        f.fork_with(wire::ForkMachineRequest {
+            request_id: id.into(),
+            source: a.machine_id.clone(),
+            volume_mode: mode as i32,
+            ..Default::default()
+        })
+    };
+    // A copy that fails creates no child and freezes nothing.
+    f.probe.copy_directory_fails.store(true, Ordering::SeqCst);
     assert_eq!(
-        f.create_volume("huge", limits.max_volume_bytes + 1)
+        fork("bad", wire::VolumeCheckpointMode::Copy)
             .await
             .unwrap_err()
             .code(),
-        Code::ResourceExhausted
+        Code::Internal
     );
-    assert_eq!(f.volume("data").await.unwrap().size_bytes, 16 * MIB);
-    let negotiated = MachinesService::negotiate_capabilities(
-        &f.service,
-        Request::new(wire::NegotiateCapabilitiesRequest {}),
-    )
-    .await
-    .unwrap()
-    .into_inner();
-    assert!(negotiated.volumes);
-    assert_eq!(negotiated.max_volume_bytes, limits.max_volume_bytes);
+    assert_eq!(f.probe.captures.load(Ordering::SeqCst), 0);
+    f.probe.copy_directory_fails.store(false, Ordering::SeqCst);
+    let c1 = fork("f1", wire::VolumeCheckpointMode::Copy).await.unwrap();
+    let c2 = fork("f2", wire::VolumeCheckpointMode::Copy).await.unwrap();
+    let served = f.served("view");
+    // Each child boots twice from its view, always on the same directory.
+    let [(a1, a2), (b1, b2)] = [(&served[0], &served[1]), (&served[2], &served[3])];
+    assert_eq!(a1[0].source, a2[0].source);
+    assert_eq!(b1[0].source, b2[0].source);
+    assert_ne!(a1[0].source, b1[0].source);
+    for directory in [&a1[0], &b1[0]] {
+        assert_ne!(directory.source, live);
+        assert_eq!(fs::read(directory.source.join("seed")).unwrap(), b"one");
+    }
+    fs::write(a1[0].source.join("seed"), b"child").unwrap();
+    assert_eq!(fs::read(b1[0].source.join("seed")).unwrap(), b"one");
+    assert_eq!(fs::read(live.join("seed")).unwrap(), b"one");
+    // A shared fork refers to the live directory itself.
+    let shared = fork("f3", wire::VolumeCheckpointMode::Shared)
+        .await
+        .unwrap();
+    assert_eq!(f.served("view")[4][0].source, live);
+    for child in [&c1, &c2, &shared] {
+        f.destroy(&child.machine_id).await.unwrap();
+    }
+    assert!(!a1[0].source.exists());
+    assert!(!b1[0].source.exists());
+    assert!(live.join("seed").is_file());
 }
 
 #[tokio::test]
@@ -2818,7 +3695,9 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let image = |reference: &str| wire::ImageRef {
         host_id: String::new(),
         reference: reference.into(),
@@ -2838,7 +3717,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     assert_eq!(f.probe.image_boots.lock().unwrap()[0].1.cpus, 2);
     let second = started("r2", &digest).await.unwrap();
     assert_eq!(second.image_digest, digest);
-    let error = catalog.remove(&digest).unwrap_err();
+    let error = catalog.remove(&digest, Actor::Unrestricted).unwrap_err();
     assert_eq!(error.to_string(), format!("image in use: {digest}"));
     assert_reason(
         &reason::from_io(Code::FailedPrecondition, &error),
@@ -2862,17 +3741,13 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
             .unwrap_err();
         assert_eq!(error.code(), code, "{disk:?} {reference:?}");
     }
-    // An image machine has no network, volumes, seal, snapshot or fork.
+    // An image machine has no bridge network, seal, snapshot or fork.
     let error = f
         .start_with(wire::CreateMachineRequest {
             request_id: "net".into(),
             disk_id: String::new(),
             image: Some(image("app")),
-            mounts: vec![wire::Mount {
-                volume: "v".into(),
-                volume_id: String::new(),
-                path: "/data".into(),
-            }],
+            network: Some(dhcp("br0")),
             ..request()
         })
         .await
@@ -2916,11 +3791,116 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
     MachinesService::delete_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
         .await
         .unwrap();
-    assert!(catalog.remove(&digest).is_err());
+    assert!(catalog.remove(&digest, Actor::Unrestricted).is_err());
     MachinesService::delete_machine(&f.service, Request::new(machine_ref(&second.machine_id)))
         .await
         .unwrap();
-    catalog.remove(&digest).unwrap();
+    catalog.remove(&digest, Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn metrics_are_private_and_uptime_follows_the_current_run() {
+    let f = fixture(&[], 4);
+    let machine = f.start("metrics-start", "metrics-box").await.unwrap();
+    let metrics = |name: &str| {
+        MachinesService::get_machine_metrics(
+            &f.service,
+            Request::new(wire::GetMachineMetricsRequest { name: name.into() }),
+        )
+    };
+    let slot = f
+        .service
+        .inner()
+        .unwrap()
+        .slot(&machine.machine_id, me())
+        .unwrap();
+    slot.info.lock().unwrap().started = Some(Instant::now() - Duration::from_secs(30));
+    let observed = metrics("metrics-box").await.unwrap().into_inner();
+    assert!(observed.uptime_ms.unwrap() >= 30_000);
+    assert_eq!(
+        (
+            observed.cpu_percent,
+            observed.memory_used_bytes,
+            observed.memory_total_bytes
+        ),
+        (None, None, None)
+    );
+
+    let denied = MachinesService::get_machine_metrics(
+        &f.service,
+        by(
+            me().0.wrapping_add(1),
+            wire::GetMachineMetricsRequest {
+                name: machine.machine_id.clone(),
+            },
+        ),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(denied.code(), Code::NotFound);
+
+    slot.set(MachineState::Unspecified, String::new());
+    let unknown = metrics(&machine.machine_id).await.unwrap().into_inner();
+    assert_eq!(
+        (
+            unknown.uptime_ms,
+            unknown.cpu_percent,
+            unknown.memory_used_bytes,
+            unknown.memory_total_bytes
+        ),
+        (None, None, None, None)
+    );
+    slot.set(MachineState::Running, String::new());
+
+    f.snapshot("metrics-snapshot", &machine.machine_id, "metrics-snap")
+        .await
+        .unwrap();
+    let restored = f
+        .restore("metrics-restore", "metrics-snap", "metrics-copy")
+        .await
+        .unwrap();
+    let restored = restored.machine.unwrap();
+    assert!(
+        metrics(&restored.machine_id)
+            .await
+            .unwrap()
+            .into_inner()
+            .uptime_ms
+            .unwrap()
+            < 30_000
+    );
+
+    f.stop(&machine.machine_id).await.unwrap();
+    let stopped = metrics(&machine.machine_id).await.unwrap().into_inner();
+    assert_eq!(
+        (
+            stopped.uptime_ms,
+            stopped.cpu_percent,
+            stopped.memory_used_bytes,
+            stopped.memory_total_bytes
+        ),
+        (None, None, None, None)
+    );
+
+    MachinesService::restart_machine(
+        &f.service,
+        Request::new(wire::RestartMachineRequest {
+            machine_id: machine.machine_id.clone(),
+            start_timeout_ms: 0,
+            request_id: "metrics-restart".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert!(
+        metrics(&machine.machine_id)
+            .await
+            .unwrap()
+            .into_inner()
+            .uptime_ms
+            .unwrap()
+            < 30_000
+    );
 }
 
 #[tokio::test]
@@ -3134,7 +4114,7 @@ async fn a_new_machine_has_one_lease_to_get_its_first_owner() {
 #[tokio::test]
 async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() {
     let f = fixture_with_lease(&[], 4, Duration::from_millis(200));
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let machine = f.start_mounting("v1", &[("data", "/data")]).await.unwrap();
     let owner = f.own(&machine.machine_id).await;
     f.probe.stop_fails.store(true, Ordering::SeqCst);
@@ -3266,6 +4246,267 @@ async fn expiry_that_cannot_confirm_the_exit_stays_visible_and_is_retried() {
     );
 }
 
+fn install_stream_image(f: &Fixture) {
+    let payload = vec![b'x'; 8 << 20];
+    let layer = crate::images::tests::layer(&[("large", Some(&payload))]);
+    let (archive, _) = crate::images::tests::archive(&[layer], crate::images::tests::CREATED);
+    let path = f._dir.path().join("stream-image.tar");
+    fs::write(&path, archive).unwrap();
+    ImageCatalog::open(&f.store, crate::ImageLimits::default())
+        .unwrap()
+        .load(&path, Some("stream-image"), Actor::Unrestricted)
+        .unwrap();
+}
+
+async fn full_save_stream(
+    f: &Fixture,
+) -> tokio::sync::mpsc::Receiver<Result<wire::SaveImageResponse, Status>> {
+    install_stream_image(f);
+    let receiver = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner()
+        .into_inner();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while receiver.len() < 4 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("image stream did not fill");
+    receiver
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_image_stream() {
+    let f = fixture(&[], 2);
+    let mut receiver = full_save_stream(&f).await;
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full image stream")
+    .unwrap()
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.recv().await.is_some() {}
+    })
+    .await
+    .expect("image stream stayed open after shutdown");
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    catalog.remove("stream-image", Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn dropping_a_full_image_stream_releases_the_image() {
+    let f = fixture(&[], 2);
+    let receiver = full_save_stream(&f).await;
+    drop(receiver);
+    let inner = f.service.inner().unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while inner.gate.lock().unwrap().streams != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("image producer did not exit after receiver cancellation");
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    catalog.remove("stream-image", Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_file_download() {
+    let f = fixture(&[], 2);
+    let machine = f
+        .start("download-shutdown", "download-shutdown")
+        .await
+        .unwrap();
+    f.probe
+        .files
+        .lock()
+        .unwrap()
+        .insert("/tmp/large".into(), vec![b'x'; FILE_CHUNK * 8]);
+    let mut receiver = f
+        .service
+        .op_download_machine_file(
+            me(),
+            wire::DownloadMachineFileRequest {
+                machine_id: machine.machine_id,
+                path: "/tmp/large".into(),
+                max_bytes: 0,
+            },
+        )
+        .await
+        .unwrap()
+        .into_inner()
+        .into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() < 4 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("file download did not fill");
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full file download")
+    .unwrap()
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.recv().await.is_some() {}
+    })
+    .await
+    .expect("file download stayed open after shutdown");
+}
+
+#[tokio::test]
+async fn shutdown_cancels_a_full_owner_stream() {
+    let f = fixture(&[], 2);
+    let machine = f.start("owner-shutdown", "owner-shutdown").await.unwrap();
+    let mut receiver = f.own(&machine.machine_id).await.into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("owner stream did not fill");
+    f.stop(&machine.machine_id).await.unwrap();
+    tokio::task::yield_now().await;
+    let service = f.service.clone();
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false))),
+    )
+    .await
+    .expect("shutdown waited on a full owner stream")
+    .unwrap()
+    .unwrap();
+    assert!(receiver.recv().await.is_some());
+    assert!(
+        tokio::time::timeout(Duration::from_secs(3), receiver.recv())
+            .await
+            .expect("owner stream stayed open after shutdown")
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn dropping_a_full_owner_stream_releases_ownership() {
+    let f = fixture_with_lease(&[], 2, Duration::from_millis(100));
+    let machine = f.start("owner-drop", "owner-drop").await.unwrap();
+    let receiver = f.own(&machine.machine_id).await.into_inner();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while receiver.len() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("owner stream did not fill");
+    drop(receiver);
+    let inner = f.service.inner().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while inner.gate.lock().unwrap().streams != 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("owner producer did not exit after receiver cancellation");
+    f.sweep_after(Duration::from_millis(150)).await;
+    let state =
+        MachinesService::get_machine(&f.service, Request::new(machine_ref(&machine.machine_id)))
+            .await
+            .unwrap()
+            .into_inner()
+            .state;
+    assert_eq!(state, MachineState::Destroyed as i32);
+}
+
+#[tokio::test]
+async fn image_admission_racing_shutdown_is_cancelled_or_refused() {
+    let f = fixture(&[], 2);
+    install_stream_image(&f);
+    let service = f.service.clone();
+    let shutdown = tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false)));
+    let admitted = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await;
+    tokio::time::timeout(Duration::from_secs(10), shutdown)
+        .await
+        .expect("shutdown did not settle the racing image stream")
+        .unwrap()
+        .unwrap();
+    match admitted {
+        Ok(response) => {
+            let mut receiver = response.into_inner().into_inner();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while receiver.recv().await.is_some() {}
+            })
+            .await
+            .expect("racing image stream stayed open after shutdown");
+        }
+        Err(error) => assert_eq!(error.code(), Code::Unavailable),
+    }
+    let error = f
+        .service
+        .op_save_image(wire::SaveImageRequest {
+            host_id: String::new(),
+            reference: "stream-image".into(),
+        })
+        .await
+        .expect_err("shutdown accepted a new image stream");
+    assert_eq!(error.code(), Code::Unavailable);
+}
+
+#[tokio::test]
+async fn owner_admission_racing_shutdown_is_cancelled_or_refused() {
+    let f = fixture(&[], 2);
+    let machine = f.start("owner-race", "owner-race").await.unwrap();
+    let service = f.service.clone();
+    let shutdown = tokio::task::spawn_blocking(move || service.shutdown(&AtomicBool::new(false)));
+    let admitted = f
+        .service
+        .op_own_machine(me(), machine_ref(&machine.machine_id))
+        .await;
+    tokio::time::timeout(Duration::from_secs(10), shutdown)
+        .await
+        .expect("shutdown did not settle the racing stream")
+        .unwrap()
+        .unwrap();
+    match admitted {
+        Ok(response) => {
+            let mut receiver = response.into_inner().into_inner();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while receiver.recv().await.is_some() {}
+            })
+            .await
+            .expect("racing owner stream stayed open after shutdown");
+        }
+        Err(error) => assert_eq!(error.code(), Code::Unavailable),
+    }
+    let error = f
+        .service
+        .op_own_machine(me(), machine_ref(&machine.machine_id))
+        .await
+        .expect_err("shutdown accepted a new owner stream");
+    assert_eq!(error.code(), Code::Unavailable);
+}
+
 #[tokio::test]
 async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
     let f = fixture(&[], 4);
@@ -3288,6 +4529,27 @@ async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
     let refused = f.start("s3", "three").await.unwrap_err();
     assert_eq!(refused.code(), Code::Unavailable, "{refused:?}");
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn ending_embedded_machines_leaves_the_applications_children_alone() {
+    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let owner = storage.process_owner().unwrap();
+    let backend =
+        crate::QemuBackend::new("unused".into(), "unused".into()).with_process_owner(owner.clone());
+    let mut application = std::process::Command::new("sleep")
+        .arg("30")
+        .spawn()
+        .unwrap();
+    let ended = kill_processes(&backend);
+    std::thread::sleep(Duration::from_millis(50));
+    let alive = application.try_wait().unwrap().is_none();
+    let _ = application.kill();
+    let _ = application.wait();
+    ended.unwrap();
+    assert!(owner.is_closing());
+    assert!(alive, "closing the runtime killed the application's child");
 }
 
 #[tokio::test]
@@ -3508,10 +4770,10 @@ async fn a_source_that_is_one_machines_id_and_anothers_name_is_ambiguous() {
 #[tokio::test]
 async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
     let f = fixture(&[], 4);
-    let first = f.create_volume("data", 16 * MIB).await.unwrap();
+    let first = f.create_volume("data", None).await.unwrap();
     assert!(!first.id.is_empty());
     f.remove_volume("data").await.unwrap();
-    let second = f.create_volume("data", 16 * MIB).await.unwrap();
+    let second = f.create_volume("data", None).await.unwrap();
     assert_ne!(first.id, second.id);
     let open =
         |id: &str| MachinesService::get_volume(&f.service, Request::new(volume_key("data", id)));
@@ -3519,9 +4781,8 @@ async fn a_volume_handle_goes_stale_when_its_name_is_created_again() {
     assert_eq!(open(&second.id).await.unwrap().into_inner().id, second.id);
     assert_eq!(open("").await.unwrap().into_inner().id, second.id);
     let mount = |id: &str| wire::Mount {
-        volume: "data".into(),
         volume_id: id.into(),
-        path: "/data".into(),
+        ..mount("data", "/data")
     };
     let stale = f
         .start_with(wire::CreateMachineRequest {
@@ -3595,7 +4856,7 @@ async fn a_snapshot_handle_goes_stale_when_its_name_is_taken_again() {
 #[tokio::test]
 async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     let f = fixture(&[], 4);
-    f.create_volume("data", 16 * MIB).await.unwrap();
+    f.create_volume("data", None).await.unwrap();
     let first = f
         .start_mounting("with-volume", &[("data", "/data")])
         .await
@@ -3617,7 +4878,9 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let request = wire::CreateMachineRequest {
         request_id: "image".into(),
         disk_id: String::new(),
@@ -3629,7 +4892,7 @@ async fn a_replayed_start_returns_its_machine_after_what_it_named_is_gone() {
     };
     let original = f.start_with(request.clone()).await.unwrap();
     assert_eq!(original.image_digest, digest);
-    catalog.remove("app").unwrap();
+    catalog.remove("app", Actor::Unrestricted).unwrap();
     let boots = f.probe.boots.load(Ordering::SeqCst);
     let replay = f.start_with(request).await.unwrap();
     assert_eq!(replay.machine_id, original.machine_id);
@@ -3655,6 +4918,55 @@ fn build_fixture(networks: &[&str]) -> Fixture {
     f
 }
 
+#[tokio::test]
+async fn local_streams_reject_missing_headers_and_preserve_input_errors() {
+    let f = build_fixture(&[]);
+    let load = f
+        .service
+        .load_image_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::LoadImageRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(load.code(), Code::InvalidArgument);
+
+    let build = f
+        .service
+        .build_image_stream(
+            me(),
+            tokio_stream::iter([Err(Status::unavailable("input lost"))]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(build.code(), Code::Unavailable);
+    assert_eq!(build.message(), "input lost");
+
+    let upload = f
+        .service
+        .upload_machine_file_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::UploadMachineFileRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(upload.code(), Code::InvalidArgument);
+
+    let process = f
+        .service
+        .run_machine_process_stream(
+            me(),
+            tokio_stream::iter([Ok(wire::RunMachineProcessRequest::default())]),
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(process.code(), Code::InvalidArgument);
+}
+
 fn build_header(dockerfile: &str) -> wire::BuildHeader {
     wire::BuildHeader {
         tag: "app:1".into(),
@@ -3672,7 +4984,7 @@ fn run_build(
     let inner = f.service.inner().unwrap();
     let dir = inner.begin_build()?;
     fs::write(dir.input().join("context.tar"), [0u8; 1024]).unwrap();
-    inner.build(header, &dir, cancel)
+    inner.build(me(), header, &dir, cancel)
 }
 
 #[tokio::test]
@@ -3863,7 +5175,9 @@ async fn list_images_walks_pages_by_digest_even_when_a_returned_image_is_removed
         );
         let file = f._dir.path().join(format!("{i}.tar"));
         fs::write(&file, bytes).unwrap();
-        catalog.load(&file, Some(&format!("t{i}"))).unwrap();
+        catalog
+            .load(&file, Some(&format!("t{i}")), Actor::Unrestricted)
+            .unwrap();
         digests.push(digest);
     }
     digests.sort();
@@ -3892,7 +5206,7 @@ async fn list_images_walks_pages_by_digest_even_when_a_returned_image_is_removed
     let first = page(2, "").await.unwrap().into_inner();
     assert_eq!(digests_of(&first), digests[..2]);
     // The image the token names is removed before the next page.
-    catalog.remove(&digests[1]).unwrap();
+    catalog.remove(&digests[1], Actor::Unrestricted).unwrap();
     let second = page(2, &first.next_page_token).await.unwrap().into_inner();
     assert_eq!(digests_of(&second), digests[2..4]);
     let third = page(2, &second.next_page_token).await.unwrap().into_inner();
@@ -3919,7 +5233,9 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
     let machine = f
         .start_with(wire::CreateMachineRequest {
             request_id: "img".into(),
@@ -3937,6 +5253,7 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
 
 fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> {
     f.service.inner().unwrap().commit(
+        me(),
         wire::PublishMachineImageRequest {
             machine_id: machine.into(),
             tag: tag.into(),
@@ -4103,8 +5420,8 @@ async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
         })
         .await
         .unwrap();
-    // NAT is the backend's user-mode netdev: no bridge, no MAC of the host's making, no TAP.
-    assert!(nat.mac.is_empty());
+    // NAT is the backend's user-mode netdev, with no bridge or TAP.
+    assert_eq!(nat.mac, nestlet_vmm::USER_NETWORK_MAC);
     let networks = f.probe.networks.lock().unwrap();
     assert!(networks[0].is_none());
     assert!(
@@ -4130,7 +5447,9 @@ fn with_image(f: &Fixture) {
     );
     let file = f._dir.path().join("app.tar");
     fs::write(&file, bytes).unwrap();
-    catalog.load(&file, Some("app")).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
 }
 
 async fn get(f: &Fixture, id: &str) -> wire::Machine {
@@ -4837,7 +6156,18 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
         .await
         .unwrap();
     assert_eq!(status_of_machine(&nat).mode, "nat");
-    assert!(status_of_machine(&nat).mac.is_empty());
+    assert_eq!(status_of_machine(&nat).mac, nestlet_vmm::USER_NETWORK_MAC);
+    assert_eq!(nat.mac, nestlet_vmm::USER_NETWORK_MAC);
+    let stopped = f.stop(&nat.machine_id).await.unwrap();
+    assert_eq!(
+        status_of_machine(&stopped).mac,
+        nestlet_vmm::USER_NETWORK_MAC
+    );
+    let destroyed = f.destroy(&nat.machine_id).await.unwrap();
+    assert_eq!(
+        status_of_machine(&destroyed).mac,
+        nestlet_vmm::USER_NETWORK_MAC
+    );
     assert!(inspect(&f, &fixed.machine_id).await.network.is_some());
     let none = f
         .start_with(wire::CreateMachineRequest {
@@ -5222,3 +6552,297 @@ mod workload_tests;
 
 #[path = "host_grpc_autopull.rs"]
 mod autopull;
+
+/// A request made by the user `uid`, as the host sees one from its socket.
+fn by<T>(uid: u32, message: T) -> Request<T> {
+    let mut request = Request::new(message);
+    request.extensions_mut().insert(Caller(uid));
+    request
+}
+
+impl Fixture {
+    async fn start_as(
+        &self,
+        uid: u32,
+        request_id: &str,
+        name: &str,
+    ) -> Result<wire::Machine, Status> {
+        self.service
+            .create_machine(by(
+                uid,
+                wire::CreateMachineRequest {
+                    request_id: request_id.into(),
+                    name: name.into(),
+                    ..request()
+                },
+            ))
+            .await
+            .map(Response::into_inner)
+    }
+
+    async fn machines_of(&self, uid: u32) -> Vec<String> {
+        self.service
+            .list_machines(by(uid, wire::ListMachinesRequest::default()))
+            .await
+            .unwrap()
+            .into_inner()
+            .machines
+            .into_iter()
+            .map(|machine| machine.machine_id)
+            .collect()
+    }
+}
+
+#[tokio::test]
+async fn direct_and_grpc_operations_share_state_errors_and_caller_scope() {
+    let f = fixture(&[], 4);
+    let create = wire::CreateMachineRequest {
+        request_id: "shared".into(),
+        name: "web".into(),
+        ..request()
+    };
+    let created = f
+        .service
+        .op_create_machine(Caller(1000), create.clone())
+        .await
+        .unwrap()
+        .into_inner();
+    let grpc = MachinesService::create_machine(&f.service, by(1000, create))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(created.machine_id, grpc.machine_id);
+    assert_eq!(created.state, MachineState::Running as i32);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 1);
+
+    for uid in [1000, 1001] {
+        let local = f
+            .service
+            .op_list_machines(Caller(uid), wire::ListMachinesRequest::default())
+            .await
+            .unwrap()
+            .into_inner();
+        let grpc = MachinesService::list_machines(
+            &f.service,
+            by(uid, wire::ListMachinesRequest::default()),
+        )
+        .await
+        .unwrap()
+        .into_inner();
+        let ids = |response: wire::ListMachinesResponse| {
+            response
+                .machines
+                .into_iter()
+                .map(|machine| machine.machine_id)
+                .collect::<Vec<_>>()
+        };
+        let local_ids = ids(local);
+        assert_eq!(local_ids, ids(grpc));
+        assert_eq!(
+            local_ids,
+            if uid == 1000 {
+                vec![created.machine_id.clone()]
+            } else {
+                vec![]
+            }
+        );
+    }
+
+    for (uid, id) in [(1001, created.machine_id.as_str()), (1000, "missing")] {
+        let local_error = f
+            .service
+            .op_get_machine(Caller(uid), machine_ref(id))
+            .await
+            .unwrap_err();
+        let grpc_error = MachinesService::get_machine(&f.service, by(uid, machine_ref(id)))
+            .await
+            .unwrap_err();
+        assert_eq!(local_error.code(), Code::NotFound);
+        assert_eq!(local_error.code(), grpc_error.code());
+        assert_eq!(local_error.message(), grpc_error.message());
+        assert_eq!(local_error.details(), grpc_error.details());
+    }
+}
+
+#[tokio::test]
+async fn direct_and_grpc_owner_streams_share_ownership_and_changes() {
+    let f = fixture(&[], 4);
+    let machine = f.start_as(1000, "stream", "web").await.unwrap();
+    let id = &machine.machine_id;
+
+    let local_error = f
+        .service
+        .op_own_machine(Caller(1001), machine_ref(id))
+        .await
+        .err()
+        .unwrap();
+    let grpc_error = MachinesService::own_machine(&f.service, by(1001, machine_ref(id)))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(local_error.code(), Code::NotFound);
+    assert_eq!(local_error.code(), grpc_error.code());
+    assert_eq!(local_error.message(), grpc_error.message());
+    assert_eq!(local_error.details(), grpc_error.details());
+
+    let mut local = f
+        .service
+        .op_own_machine(Caller(1000), machine_ref(id))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        next_state(&mut local).await.unwrap().unwrap(),
+        MachineState::Running as i32
+    );
+    let mut grpc = MachinesService::own_machine(&f.service, by(1000, machine_ref(id)))
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(
+        next_state(&mut grpc).await.unwrap().unwrap(),
+        MachineState::Running as i32
+    );
+    assert_eq!(
+        next_state(&mut local).await.unwrap().unwrap_err().code(),
+        Code::Aborted
+    );
+    MachinesService::stop_machine(&f.service, by(1000, machine_ref(id)))
+        .await
+        .unwrap();
+    assert_eq!(
+        next_state(&mut grpc).await.unwrap().unwrap(),
+        MachineState::Stopped as i32
+    );
+}
+
+#[tokio::test]
+async fn a_machine_is_unknown_to_every_user_but_its_creator() {
+    let f = fixture(&[], 4);
+    let mine = f.start_as(1000, "r1", "web").await.unwrap();
+    let id = mine.machine_id.clone();
+    assert_eq!(f.machines_of(1000).await, std::slice::from_ref(&id));
+    assert!(f.machines_of(1001).await.is_empty());
+
+    // The same answer as for an ID that never existed, from every call that names a machine.
+    let never = f
+        .service
+        .get_machine(by(
+            1000,
+            wire::GetMachineRequest {
+                machine_id: "nope".into(),
+            },
+        ))
+        .await
+        .unwrap_err();
+    let other = by(
+        1001,
+        wire::GetMachineRequest {
+            machine_id: id.clone(),
+        },
+    );
+    let error = f.service.get_machine(other).await.unwrap_err();
+    assert_eq!(
+        (error.code(), error.message()),
+        (never.code(), never.message())
+    );
+    let direct = f
+        .service
+        .op_get_machine(
+            Caller(1001),
+            wire::GetMachineRequest {
+                machine_id: id.clone(),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (direct.code(), direct.message()),
+        (error.code(), error.message())
+    );
+    for result in [
+        f.service
+            .stop_machine(by(
+                1001,
+                wire::StopMachineRequest {
+                    machine_id: id.clone(),
+                },
+            ))
+            .await
+            .map(|_| ()),
+        f.service
+            .delete_machine(by(
+                1001,
+                wire::DeleteMachineRequest {
+                    machine_id: id.clone(),
+                },
+            ))
+            .await
+            .map(|_| ()),
+        f.service
+            .exec_machine_command(by(
+                1001,
+                wire::ExecMachineCommandRequest {
+                    machine_id: id.clone(),
+                    ..argv(&["true"])
+                },
+            ))
+            .await
+            .map(|_| ()),
+    ] {
+        assert_eq!(result.unwrap_err().code(), Code::NotFound);
+    }
+    assert_eq!(f.machines_of(1000).await, std::slice::from_ref(&id));
+
+    // Names and request IDs are the user's own: the same ones create a second machine.
+    let theirs = f.start_as(1001, "r1", "web").await.unwrap();
+    assert_ne!(theirs.machine_id, id);
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 2);
+    assert_eq!(f.machines_of(1001).await, [theirs.machine_id]);
+    assert_eq!(
+        f.start_as(1001, "r2", "web").await.unwrap_err().code(),
+        Code::AlreadyExists
+    );
+}
+
+#[tokio::test]
+async fn a_user_cannot_hold_more_machines_than_the_per_user_limit() {
+    let f = fixture(&[], 4);
+    let f = Fixture {
+        service: f.service.with_user_machine_limit(Some(1)),
+        ..f
+    };
+    f.start_as(1000, "r1", "").await.unwrap();
+    let error = f.start_as(1000, "r2", "").await.unwrap_err();
+    assert_eq!(error.code(), Code::ResourceExhausted, "{error}");
+    f.start_as(1001, "r1", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_disk_a_user_sealed_is_unknown_to_others() {
+    let f = fixture(&[], 4);
+    f.service
+        .inner()
+        .unwrap()
+        .store
+        .set_owner("base", 1000)
+        .unwrap();
+    let get = |uid| {
+        by(
+            uid,
+            wire::GetDiskRequest {
+                disk_id: "base".into(),
+            },
+        )
+    };
+    assert!(f.service.get_disk(get(1000)).await.is_ok());
+    assert_eq!(
+        f.service.get_disk(get(1001)).await.unwrap_err().code(),
+        Code::NotFound
+    );
+    assert_eq!(
+        f.start_as(1001, "r1", "").await.unwrap_err().code(),
+        Code::NotFound
+    );
+    f.start_as(1000, "r1", "").await.unwrap();
+}

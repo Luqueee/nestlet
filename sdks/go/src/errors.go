@@ -101,11 +101,23 @@ func refuse(operation string, code codes.Code, kind ErrorKind) *Error {
 // invalidReply is the error for a host reply that does not have the shape the API promises.
 func invalidReply(what string) error { return model.InvalidReply(what) }
 
+type embeddedSetupError struct{ cause error }
+
+func (e *embeddedSetupError) Error() string {
+	return "nestlet: cannot start embedded runtime: " + status.Convert(e.cause).Message()
+}
+
+func (e *embeddedSetupError) Unwrap() error { return e.cause }
+
 // failure gives a failed call its typed form. It is nil for no error, the caller's own error when
 // ctx ended, and the error itself when it did not come from the host.
 func failure(ctx context.Context, operation string, err error) error {
 	if err == nil {
 		return nil
+	}
+	var setup *embeddedSetupError
+	if errors.As(err, &setup) {
+		return err
 	}
 	st, ok := status.FromError(err)
 	if !ok {

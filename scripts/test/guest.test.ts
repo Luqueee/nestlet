@@ -1,4 +1,4 @@
-// guest-assets.json is what `nestlet setup` verifies: it must be well formed and pin real files.
+// guest-assets.json is what `nestlet daemon install` verifies: it must be well formed and pin real files.
 import { expect, test } from 'bun:test';
 import { guestFiles, parseManifest, readManifest, renderManifest } from '../guest/manifest';
 import { root } from '../lib/root';

@@ -1,4 +1,5 @@
 // The public option types of the machines client and the `ByteSize` they share.
+import type { VolumeCheckpointMode } from '../facade/volume';
 import type { NetworkInput } from './plans';
 
 /** Bytes as a number or bigint, or a string like `"512MiB"` or `"2GB"` (`B`, `KB`..`TB`, `KiB`..`TiB`). */
@@ -35,6 +36,11 @@ export interface ForkOptions {
    * to a bridge is rejected with FAILED_PRECONDITION.
    */
   readonly network?: NetworkInput;
+  /**
+   * What the child does with the source's directory mounts: `'shared'` mounts the same live
+   * directories, `'copy'` gives it independent copies. Required when the source has mounts.
+   */
+  readonly volumeMode?: VolumeCheckpointMode;
 }
 
 export interface ImageOptions {
@@ -73,4 +79,28 @@ export interface RestoreOptions {
 export interface SnapshotOptions {
   /** Bounds the pause, disk capture and memory save; absent selects the host default. */
   readonly timeoutMs?: number;
+  /**
+   * What the snapshot does with the machine's directory mounts: `'shared'` keeps referring to the
+   * same live directories, `'copy'` takes independent copies. Required when the machine has mounts.
+   */
+  readonly volumeMode?: VolumeCheckpointMode;
+}
+
+/** Options of `createVolume`. */
+export interface VolumeOptions {
+  /**
+   * Absolute host directory to register; the host checks it against the caller's own access.
+   * Absent creates a managed directory, whose path the returned volume reports.
+   */
+  readonly path?: string;
+}
+
+/** How one volume is mounted. */
+export interface MountOptions {
+  /** Mount read-only; default read-write. */
+  readonly readOnly?: boolean;
+  /** Owner the guest sees on the files; default 0. */
+  readonly guestUid?: number;
+  /** Group the guest sees on the files; default 0. */
+  readonly guestGid?: number;
 }

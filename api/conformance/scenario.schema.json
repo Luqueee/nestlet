@@ -62,7 +62,8 @@
           "items": {
             "enum": [
               "fake",
-              "real"
+              "real",
+              "engine"
             ]
           }
         },
@@ -73,6 +74,7 @@
           "items": {
             "enum": [
               "system_disk",
+              "system_disk_image",
               "oci_archive",
               "fault_host"
             ]
@@ -127,10 +129,6 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 64
-            },
-            "max_volume_bytes": {
-              "type": "integer",
-              "minimum": 1
             },
             "max_archive_bytes": {
               "type": "integer",

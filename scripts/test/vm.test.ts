@@ -1,4 +1,4 @@
-// Deterministic checks of vm/tests.ts with simulated tools, fixtures and a fake KVM device.
+// Deterministic checks of test/vm.ts with simulated tools, fixtures and a fake KVM device.
 // They need no KVM and are NOT real-VM coverage.
 import { $ } from 'bun';
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
@@ -44,8 +44,9 @@ beforeAll(async () => {
     `${project}/crates/nestlet-runtime/tests/fixtures/control`,
   ])
     await mkdirp(d);
-  for (const d of ['vm', 'lib'])
-    await $`cp -r ${root}/scripts/${d} ${project}/scripts/${d}`.quiet();
+  await $`cp -r ${root}/scripts/lib ${project}/scripts/lib`.quiet();
+  await mkdirp(`${project}/scripts/test`);
+  await $`cp ${root}/scripts/test/vm.ts ${project}/scripts/test/vm.ts`.quiet();
   for (const tool of [
     'bash',
     'env',
@@ -77,7 +78,7 @@ beforeAll(async () => {
     'id',
   ])
     await $`ln -s ${Bun.which(tool)} ${bin}/${tool}`;
-  for (const tool of ['unshare', 'mount', 'ip', 'gcc', 'tar', 'jq', 'mkfs.ext4', 'debugfs'])
+  for (const tool of ['unshare', 'mount', 'ip', 'gcc', 'tar', 'jq', 'mkfs.ext4', 'debugfs', 'passt'])
     await stub(tool, 'echo "$0 stub"');
   await stub('qemu-system-x86_64', 'echo "QEMU emulator version 0.0 (stub)"');
   await stub('qemu-img', 'echo "qemu-img version 0.0 (stub)"');
@@ -163,7 +164,7 @@ beforeEach(async () => {
 
 let out = '';
 async function run(extra: Record<string, string> = {}, args: string[] = []): Promise<number> {
-  const p = Bun.spawn([process.execPath, `${project}/scripts/vm/tests.ts`, ...args], {
+  const p = Bun.spawn([process.execPath, `${project}/scripts/test/vm.ts`, ...args], {
     env: { ...baseEnv, NESTLET_REAL_VM_DIAGNOSTICS: diag, ...extra },
     stdout: 'pipe',
     stderr: 'pipe',

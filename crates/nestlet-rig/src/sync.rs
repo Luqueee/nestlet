@@ -1,4 +1,4 @@
-//! Installs what a remote node needs under its work directory: `bin/` (this rig, `nestlet-host`,
+//! Installs what a remote node needs under its work directory: `bin/` (this rig, `nestletd`,
 //! the Go runner), `api/conformance/` and, with `lab`, the pieces of the lab the environment file
 //! points at, with an environment file rewritten to the node's paths.
 
@@ -10,7 +10,7 @@ use std::process::Command;
 pub struct Sources {
     pub rig: PathBuf,
     pub host: PathBuf,
-    /// The host built with `--features fault-injection`, installed as `nestlet-host-fault`.
+    /// The host built with `--features fault-injection`, installed as `nestletd-fault`.
     pub fault_host: Option<PathBuf>,
     pub go_runner: PathBuf,
     pub scenarios: PathBuf,
@@ -151,17 +151,17 @@ fn run_node_in(
     )?;
     for (source, name) in [
         (&sources.rig, "nestlet-rig"),
-        (&sources.host, "nestlet-host"),
+        (&sources.host, "nestletd"),
         (&sources.go_runner, "nestlet-conformance-go"),
     ] {
         rsync(destination, &[source], &format!("{workdir}/bin/{name}"))?;
     }
-    let fault = quote(&format!("{workdir}/bin/nestlet-host-fault"));
+    let fault = quote(&format!("{workdir}/bin/nestletd-fault"));
     match &sources.fault_host {
         Some(host) => rsync(
             destination,
             &[host],
-            &format!("{workdir}/bin/nestlet-host-fault"),
+            &format!("{workdir}/bin/nestletd-fault"),
         )?,
         // A copy from an earlier run must not serve this one's fault scenarios.
         None => ssh(destination, &format!("rm -f {fault}"))?,
@@ -202,7 +202,7 @@ fn run_node_in(
     for (name, value) in &variables {
         let path = Path::new(value);
         let remote = if name == "NESTLET_HOST_BIN" {
-            format!("{workdir}/bin/nestlet-host")
+            format!("{workdir}/bin/nestletd")
         } else if path.is_absolute() && path.exists() {
             let base = path
                 .file_name()

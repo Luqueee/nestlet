@@ -1,4 +1,4 @@
-//! The guest assets `nestlet setup` installs: the manifest compiled into the binary, the
+//! The guest assets `nestlet daemon install` installs: the manifest compiled into the binary, the
 //! download or copy that fills a staging directory, and the atomic move into
 //! `guest/<version>/`.
 //!
@@ -196,6 +196,20 @@ fn matches(dir: &Path, manifest: &Manifest) -> bool {
     })
 }
 
+/// Whether the four guest files in `dir` are the ones this binary pins. A binary whose manifest holds
+/// placeholder digests (a build that has no published assets) cannot check and accepts them.
+pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
+    let manifest = Manifest::embedded()?;
+    if manifest.published() && !matches(dir, &manifest) {
+        return Err(invalid(format!(
+            "the guest assets in {} are not the ones pinned by nestletd {}",
+            dir.display(),
+            install::VERSION
+        )));
+    }
+    Ok(())
+}
+
 /// Swap the staged directory in for `target`, restoring the previous one if the swap fails.
 fn replace(stage: PathBuf, target: &Path) -> io::Result<()> {
     fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))?;
@@ -218,15 +232,14 @@ fn replace(stage: PathBuf, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Install the guest assets under `data_home`. Nothing is moved into place before every file
+/// Install the guest assets into the directory `target`. Nothing is moved into place before every file
 /// matched; any failure removes the staging directory and leaves a previous installation as it
 /// was.
 pub(super) async fn install(
     manifest: &Manifest,
-    data_home: &Path,
+    target: &Path,
     source: Source<'_>,
 ) -> io::Result<Outcome> {
-    let target = install::guest_dir(data_home);
     let root = target.parent().expect("a guest directory has a parent");
     let published = manifest.published();
     if matches!(source, Source::Download) {
@@ -239,7 +252,7 @@ pub(super) async fn install(
                 ),
             ));
         }
-        if matches(&target, manifest) {
+        if matches(target, manifest) {
             return Ok(Outcome::Current);
         }
     }
@@ -273,7 +286,7 @@ pub(super) async fn install(
         .and_then(|()| staged.finish(entry, published))
         .map_err(named(entry))?;
     }
-    replace(stage.keep(), &target)?;
+    replace(stage.keep(), target)?;
     Ok(Outcome::Installed {
         verified: published,
     })
@@ -372,6 +385,17 @@ mod tests {
     }
 
     #[test]
+    fn guest_files_that_are_not_the_pinned_ones_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in install::GUEST_FILES {
+            fs::write(dir.path().join(name), b"not the asset").unwrap();
+        }
+        let error = verify_dir(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("not the ones pinned"), "{error}");
+        assert!(error.contains(&dir.path().display().to_string()), "{error}");
+    }
+
+    #[test]
     fn the_embedded_manifest_is_valid_for_this_version() {
         let manifest = Manifest::embedded().unwrap();
         assert_eq!(manifest.version(), install::VERSION);
@@ -389,9 +413,13 @@ mod tests {
         let (base, requests) = serve(CONTENT).await;
         let manifest = manifest(&base, &CONTENT);
         let data = tempfile::tempdir().unwrap();
-        let outcome = install(&manifest, data.path(), Source::Download)
-            .await
-            .unwrap();
+        let outcome = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, Outcome::Installed { verified: true });
         let target = install::guest_dir(data.path());
         for (name, body) in install::GUEST_FILES.iter().zip(CONTENT) {
@@ -399,9 +427,13 @@ mod tests {
         }
         assert_eq!(listing(target.parent().unwrap()), [install::VERSION]);
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 4);
-        let again = install(&manifest, data.path(), Source::Download)
-            .await
-            .unwrap();
+        let again = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap();
         assert_eq!(again, Outcome::Current);
         assert_eq!(
             requests.load(std::sync::atomic::Ordering::SeqCst),
@@ -417,9 +449,13 @@ mod tests {
         let (base, _) = serve(served).await;
         let manifest = manifest(&base, &CONTENT);
         let data = tempfile::tempdir().unwrap();
-        let error = install(&manifest, data.path(), Source::Download)
-            .await
-            .unwrap_err();
+        let error = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("boot.qcow2"), "{error}");
         assert_eq!(
             listing(&data.path().join("nestlet/guest")),
@@ -429,9 +465,13 @@ mod tests {
         let target = install::guest_dir(data.path());
         fs::create_dir_all(&target).unwrap();
         fs::write(target.join("kernel"), "previous").unwrap();
-        install(&manifest, data.path(), Source::Download)
-            .await
-            .unwrap_err();
+        install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(
             fs::read_to_string(target.join("kernel")).unwrap(),
             "previous"
@@ -445,9 +485,13 @@ mod tests {
         let mut manifest = manifest(&base, &CONTENT);
         manifest.base_url = format!("{}other/", base.trim_end_matches("dl/"));
         let data = tempfile::tempdir().unwrap();
-        let error = install(&manifest, data.path(), Source::Download)
-            .await
-            .unwrap_err();
+        let error = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().starts_with("kernel: "), "{error}");
     }
 
@@ -464,9 +508,13 @@ mod tests {
         .unwrap();
         assert!(!placeholder.published());
         let data = tempfile::tempdir().unwrap();
-        let error = install(&placeholder, data.path(), Source::Download)
-            .await
-            .unwrap_err();
+        let error = install(
+            &placeholder,
+            &install::guest_dir(data.path()),
+            Source::Download,
+        )
+        .await
+        .unwrap_err();
         assert!(
             error.to_string().contains("no published guest assets"),
             "{error}"
@@ -478,9 +526,13 @@ mod tests {
         for (name, body) in install::GUEST_FILES.iter().zip(CONTENT) {
             fs::write(local.path().join(name), body).unwrap();
         }
-        let outcome = install(&placeholder, data.path(), Source::Directory(local.path()))
-            .await
-            .unwrap();
+        let outcome = install(
+            &placeholder,
+            &install::guest_dir(data.path()),
+            Source::Directory(local.path()),
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, Outcome::Installed { verified: false });
         let target = install::guest_dir(data.path());
         assert_eq!(
@@ -497,14 +549,22 @@ mod tests {
             fs::write(local.path().join(name), body).unwrap();
         }
         let data = tempfile::tempdir().unwrap();
-        let outcome = install(&manifest, data.path(), Source::Directory(local.path()))
-            .await
-            .unwrap();
+        let outcome = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Directory(local.path()),
+        )
+        .await
+        .unwrap();
         assert_eq!(outcome, Outcome::Installed { verified: true });
         fs::write(local.path().join("kernel"), "other").unwrap();
-        let error = install(&manifest, data.path(), Source::Directory(local.path()))
-            .await
-            .unwrap_err();
+        let error = install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Directory(local.path()),
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().starts_with("kernel: "), "{error}");
         let target = install::guest_dir(data.path());
         assert_eq!(
@@ -512,8 +572,12 @@ mod tests {
             "kernel bytes"
         );
         fs::remove_file(local.path().join("kernel")).unwrap();
-        install(&manifest, data.path(), Source::Directory(local.path()))
-            .await
-            .unwrap_err();
+        install(
+            &manifest,
+            &install::guest_dir(data.path()),
+            Source::Directory(local.path()),
+        )
+        .await
+        .unwrap_err();
     }
 }

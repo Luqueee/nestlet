@@ -107,16 +107,6 @@ func mebibytes(field string, size uint64) (uint32, error) {
 	return uint32(mib), nil
 }
 
-// registryOf is the registry a reference names: docker's rule, a first component with `.` or
-// `:` or `localhost`.
-func registryOf(reference string) string {
-	first, _, found := strings.Cut(reference, "/")
-	if found && (strings.ContainsAny(first, ".:") || first == "localhost") {
-		return first
-	}
-	return "docker.io"
-}
-
 // deadlineOf is how long the SDK waits for the host: `base`, or the request's own timeout plus
 // `grace` when that is longer (or, with fieldOrBase, whenever it is set).
 func deadlineOf(base uint64, field uint32, grace uint64, fieldOrBase bool) time.Duration {

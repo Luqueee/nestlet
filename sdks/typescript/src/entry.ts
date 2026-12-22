@@ -2,6 +2,7 @@ import { isAbsolute } from 'node:path';
 import { managedClient } from './client/index';
 import { hostConnector } from './host/index';
 import { localMachines } from './machine/local';
+import type { MountOptions, VolumeOptions } from './machine/options';
 import {
   InvalidReferenceError,
   MachineConfigError,
@@ -76,7 +77,8 @@ export type {
 } from './model/files';
 
 export type { ExecResult } from './facade/exec';
-export type { ExecOptions, RestartOptions } from './machine/options';
+export type { ExecOptions, MountOptions, RestartOptions, VolumeOptions } from './machine/options';
+export type { VolumeCheckpointMode } from './facade/volume';
 
 export type Machine = MachineHandle;
 export type SystemDisk = SystemDiskHandle;
@@ -104,7 +106,11 @@ export interface StartOptions {
   readonly networkTimeoutMs?: number;
   /** Publishes this guest TCP port (1 to 65535) on a host loopback endpoint; needs `Network.nat()`. */
   readonly forward?: number;
-  readonly mounts?: readonly { readonly volume: Volume | string; readonly path: string }[];
+  /** Directory volumes to mount; `readOnly` and the guest owner are as in `MachineBuilder.mount`. */
+  readonly mounts?: readonly ({
+    readonly volume: Volume | string;
+    readonly path: string;
+  } & MountOptions)[];
 }
 
 // One client per socket value. shortcut: entries are never evicted, so a process that cycles
@@ -144,7 +150,8 @@ function configured(plan: MachineBuilder, options: StartOptions): MachineBuilder
   if (network !== undefined) result = result.network(network);
   if (networkTimeoutMs !== undefined) result = result.networkTimeoutMs(networkTimeoutMs);
   if (forward !== undefined) result = result.forward(forward);
-  for (const mount of mounts) result = result.mount(mount.volume, mount.path);
+  for (const { volume, path, ...mountOptions } of mounts)
+    result = result.mount(volume, path, mountOptions);
   return result;
 }
 
@@ -161,8 +168,8 @@ export const Machine = {
   builder,
   /**
    * Boots a system disk (a handle or id string) or a local image (an `Image` handle, which pins
-   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take no bridge network or mounts;
-   * `Network.nat()` is allowed.
+   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take directory mounts and NAT,
+   * but not bridge networking.
    */
   async start(
     source: SystemDisk | Image | ImageReference | string,
@@ -214,8 +221,8 @@ export const Image = {
 };
 
 export const Volume = {
-  create: async (name: string, size: ByteSize): Promise<Volume> =>
-    machines().createVolume(name, size),
+  create: async (name: string, options?: VolumeOptions): Promise<Volume> =>
+    machines().createVolume(name, options),
   open: async (volume: Volume | string): Promise<Volume> => machines().openVolume(volume),
   remove: async (volume: Volume | string): Promise<Volume> => machines().removeVolume(volume),
 };

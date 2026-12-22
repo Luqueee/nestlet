@@ -1,0 +1,93 @@
+name: engine-package
+
+# Publishes @nestlet/engine-linux-x64 to npm: the engine archive of the host release v<version>, checked
+# against its published SHA-256, unpacked next to sdks/typescript-engine/package.json. Run by hand from
+# main after the host release (guest-assets.yml) and before `release:prepare sdk`, which pins this
+# package in the `nestlet` SDK. npm must trust this repository and this file for the package
+# (npmjs.com, package settings, Trusted publisher): no token is stored.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Host version whose release carries the engine (X.Y.Z)
+        required: true
+        type: string
+      dry-run:
+        description: Pack only; publish nothing
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: engine-package
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: From main, a released host, not yet on npm
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "run it from main, not $GITHUB_REF" >&2; exit 1; }
+          echo "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if npm view "@nestlet/engine-linux-x64@$VERSION" version >/dev/null 2>&1; then
+            echo "::warning::@nestlet/engine-linux-x64@$VERSION is already on npm"
+            echo "ON_NPM=true" >> "$GITHUB_ENV"
+          fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or later.
+      - run: npm install -g npm@11.21.3
+      - name: The package is the release's engine, checked against its SHA-256
+        run: |
+          file="nestlet-engine-$VERSION-x86_64-linux.tar.gz"
+          gh release download "v$VERSION" --pattern "$file" --pattern "$file.sha256"
+          sha256sum --check "$file.sha256"
+          gh attestation verify "$file" --repo "$GH_REPO" \
+            --signer-workflow "$GH_REPO/.github/workflows/guest-assets.yml" \
+            --source-ref "refs/tags/v$VERSION"
+          mkdir package
+          tar -xzf "$file" -C package
+          jq --arg v "$VERSION" '.version = $v' sdks/typescript-engine/package.json > package/package.json
+          cp sdks/typescript-engine/README.md package/README.md
+          test -x package/bin/nestletd && test -f package/lib/nestlet.node
+          node -e "if (typeof require('./package/lib/nestlet.node').open !== 'function') process.exit(1)"
+      - name: Verify the exact offline npm tarball
+        working-directory: package
+        run: |
+          npm pack --offline --ignore-scripts --pack-destination "$RUNNER_TEMP"
+          tarball="$RUNNER_TEMP/nestlet-engine-linux-x64-$VERSION.tgz"
+          test -f "$tarball"
+          tar -xOzf "$tarball" package/MANIFEST.json | cmp - MANIFEST.json
+          tar -xOzf "$tarball" package/lib/nestlet.node | cmp - lib/nestlet.node
+          tar -xOzf "$tarball" package/NOTICE | cmp - NOTICE
+          tar -xOzf "$tarball" package/SOURCES.txt | cmp - SOURCES.txt
+          mkdir "$RUNNER_TEMP/engine-npm-unpacked"
+          tar -xzf "$tarball" -C "$RUNNER_TEMP/engine-npm-unpacked"
+          jq -r '.files | to_entries[] | "\(.value)  \(.key)"' MANIFEST.json |
+            (cd "$RUNNER_TEMP/engine-npm-unpacked/package" && sha256sum --check)
+      - name: Publish
+        working-directory: package
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        # npm refuses even a dry-run publish of a version it has; `pack` checks the same tarball.
+        run: |
+          if [ "$DRY_RUN" != true ] && [ "${ON_NPM:-}" = true ]; then echo "::error::$VERSION is already published"; exit 1
+          elif [ "$DRY_RUN" != true ]; then npm publish "$RUNNER_TEMP/nestlet-engine-linux-x64-$VERSION.tgz" --access public --provenance
+          elif [ "${ON_NPM:-}" = true ]; then echo "verified the packed tarball"
+          else npm publish "$RUNNER_TEMP/nestlet-engine-linux-x64-$VERSION.tgz" --dry-run --access public
+          fi

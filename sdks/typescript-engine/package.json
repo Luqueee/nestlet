@@ -1,0 +1,27 @@
+{
+  "name": "@nestlet/engine-linux-x64",
+  "version": "0.0.0",
+  "description": "Nestlet embedded runtime for Linux x86-64: native addon, QEMU, firmware and guest assets",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Luqueee/nestlet.git",
+    "directory": "sdks/typescript-engine"
+  },
+  "license": "SEE LICENSE IN NOTICE",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "bin",
+    "firmware",
+    "guest",
+    "lib",
+    "share",
+    "MANIFEST.json",
+    "NOTICE",
+    "SOURCES.txt"
+  ]
+}

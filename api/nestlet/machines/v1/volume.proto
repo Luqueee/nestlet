@@ -3,16 +3,17 @@ package nestlet.machines.v1;
 
 import "nestlet/options.proto";
 
-// Creates a durable data volume of a fixed size on the host.
+// Registers a named host directory that machines can mount, or creates a managed one.
 message CreateVolumeRequest {
+  reserved 2;
+  reserved "size_bytes";
   // 1-64 of [A-Za-z0-9_.-], not starting with a dot. Unique on the host.
   string name = 1 [(nestlet.field) = {
     validate: {required: true}
   }];
-  // Capacity in bytes: at least 1 and at most the host's `max_volume_bytes`.
-  uint64 size_bytes = 2 [(nestlet.field) = {
-    validate: {required: true}
-  }];
+  // Optional absolute directory on the host, checked by the host against the caller's own access.
+  // Absent creates a managed directory owned by the caller, whose path is reported in Volume.path.
+  optional string path = 3;
 }
 // Selects the volume GetVolume resolves by name, optionally pinned to the id the host issued for it.
 message GetVolumeRequest {
@@ -34,8 +35,10 @@ message DeleteVolumeRequest {
   // a volume removed and created again under the same name is NOT_FOUND, not a match.
   string id = 2 [(nestlet.field) = {internal: "set from the Volume handle when one is given"}];
 }
-// A durable host-scoped data disk (ext4), mounted by at most one running machine at a time.
+// A named host directory registered by its owner, which any number of machines can mount.
 message Volume {
+  reserved 2;
+  reserved "size_bytes";
   option (nestlet.handle) = {
     kind: "volume"
     id_field: "id"
@@ -49,14 +52,14 @@ message Volume {
   string name = 1 [(nestlet.field) = {
     validate: {required: true}
   }];
-  // Capacity in bytes.
-  uint64 size_bytes = 2 [(nestlet.field) = {
-    validate: {required: true}
-  }];
-  // Some running machine currently owns the volume.
+  // Some running machine currently mounts the volume.
   bool mounted = 3;
   // Issued by the host when the volume is created; never reused.
   string id = 4 [(nestlet.field) = {
+    validate: {required: true}
+  }];
+  // Directory on the host that the volume serves: the supplied path, or the managed one.
+  string path = 5 [(nestlet.field) = {
     validate: {required: true}
   }];
 }
@@ -73,4 +76,20 @@ message Mount {
   string path = 2 [(nestlet.field) = {
     validate: {required: true}
   }];
+  // Presence is required: false mounts read-write, true read-only. The host always reports it.
+  optional bool read_only = 4;
+  // Owner the guest sees on the mounted files. Absent is 0; the host always reports it.
+  optional uint32 guest_uid = 5;
+  // Group the guest sees on the mounted files. Absent is 0; the host always reports it.
+  optional uint32 guest_gid = 6;
+}
+// How a snapshot or fork treats the directories its machine has mounted.
+enum VolumeCheckpointMode {
+  option (nestlet.enum_model) = {};
+  // Not chosen. Rejected when the machine has directory mounts.
+  VOLUME_CHECKPOINT_MODE_UNSPECIFIED = 0;
+  // The checkpoint keeps referring to the same live directories; restoring does not revert their contents.
+  VOLUME_CHECKPOINT_MODE_SHARED = 1;
+  // The checkpoint takes independent copies of the directories' contents.
+  VOLUME_CHECKPOINT_MODE_COPY = 2;
 }

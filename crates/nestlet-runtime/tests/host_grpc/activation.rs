@@ -1,5 +1,5 @@
 //! Socket activation end to end: a pre-bound listener handed down as descriptor 3 with
-//! `LISTEN_PID`/`LISTEN_FDS`, the way systemd starts `nestlet.service`, and the CLI reaching it.
+//! `LISTEN_PID`/`LISTEN_FDS`, the way systemd starts `nestletd.service`, and the CLI reaching it.
 
 use std::{
     fs,
@@ -61,7 +61,7 @@ fn listen(socket: &std::path::Path) -> UnixListener {
     listener
 }
 
-/// Start `nestlet-host CONFIG` with `listener` as descriptor 3, as systemd would.
+/// Start `nestletd CONFIG` with `listener` as descriptor 3, as systemd would.
 fn activate(
     listener: &UnixListener,
     config: &std::path::Path,
@@ -73,7 +73,7 @@ fn activate(
     // `$$` is the shell's PID and `exec` keeps it, so LISTEN_PID names the host.
     command
         .args(["-c", r#"LISTEN_PID=$$ LISTEN_FDS=1 exec "$0" "$1""#])
-        .arg(env!("CARGO_BIN_EXE_nestlet-host"))
+        .arg(env!("CARGO_BIN_EXE_nestletd"))
         .arg(config)
         .env("XDG_DATA_HOME", data)
         .env("XDG_RUNTIME_DIR", dir.join("no-runtime"))
@@ -127,7 +127,7 @@ fn the_host_serves_a_socket_passed_as_descriptor_three() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(output.stdout, b"MACHINE ID\tIMAGE\tSTATE\n");
+    assert_eq!(output.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
     assert!(
         !dir.path().join("no-runtime").exists(),
         "no socket was bound of its own"
@@ -152,7 +152,7 @@ fn the_cli_shows_why_an_activated_host_died() {
         .unwrap();
     assert!(!died.status.success());
     let journal = String::from_utf8_lossy(&died.stderr);
-    assert!(journal.starts_with("nestlet-host: "), "{journal}");
+    assert!(journal.starts_with("nestletd: "), "{journal}");
     assert!(
         !journal.contains("Custom {"),
         "Display, not Debug: {journal}"

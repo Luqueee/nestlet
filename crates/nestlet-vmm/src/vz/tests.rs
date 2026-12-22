@@ -72,6 +72,7 @@ fn spec<'a>(cmdline: &'a str, disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
         }),
         disks,
         network: None,
+        filesystems: &[],
         restore: false,
     }
 }
@@ -199,6 +200,7 @@ fn launch_passes_the_arguments_to_the_helper() {
         .launch(
             &spec("console=hvc0", &disks),
             Path::new("/run/control.sock"),
+            Duration::from_secs(10),
         )
         .unwrap();
     assert!(wait_exit(machine.as_mut()).success());
@@ -207,6 +209,32 @@ fn launch_passes_the_arguments_to_the_helper() {
         recorded.lines().collect::<Vec<_>>(),
         helper_args_for_strings(&spec("console=hvc0", &disks))
     );
+}
+
+#[test]
+fn directory_mounts_are_refused_before_the_helper_runs() {
+    let dir = Dir::new();
+    let record = dir.0.join("ran");
+    let helper = dir.script("helper", &format!("touch '{}'", record.display()));
+    let backend = VzBackend::new(helper);
+    let disks = [disk("/d/root.raw", false)];
+    let filesystems = [crate::FilesystemAttach {
+        socket: "/run/fs.sock".into(),
+        tag: "data".into(),
+    }];
+    let mut with = spec("console=hvc0", &disks);
+    with.filesystems = &filesystems;
+    let error = backend
+        .launch(
+            &with,
+            Path::new("/run/control.sock"),
+            Duration::from_secs(10),
+        )
+        .err()
+        .unwrap();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(error.to_string().contains("directory mounts"), "{error}");
+    assert!(!record.exists(), "the helper was started");
 }
 
 fn helper_args_for_strings(spec: &MachineSpec<'_>) -> Vec<String> {
@@ -218,7 +246,9 @@ fn a_helper_that_fails_before_ready_reports_its_status_and_stderr() {
     let dir = Dir::new();
     let helper = dir.script("helper", "echo 'framework refused to start' >&2\nexit 3");
     let backend = VzBackend::new(helper);
-    let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
+    let mut machine = backend
+        .launch(&spec("c", &[]), Path::new("/s"), Duration::from_secs(10))
+        .unwrap();
     let status = wait_exit(machine.as_mut());
     assert_eq!(status.code(), Some(3));
     assert_eq!(machine.diagnostics(true), "framework refused to start");
@@ -229,7 +259,9 @@ fn a_helper_that_fails_before_ready_reports_its_status_and_stderr() {
 fn a_helper_that_exits_zero_is_a_machine_that_stopped_itself() {
     let dir = Dir::new();
     let backend = VzBackend::new(dir.script("helper", "exit 0"));
-    let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
+    let mut machine = backend
+        .launch(&spec("c", &[]), Path::new("/s"), Duration::from_secs(10))
+        .unwrap();
     assert!(wait_exit(machine.as_mut()).success());
     assert_eq!(machine.diagnostics(true), "");
 }
@@ -239,7 +271,9 @@ fn terminating_the_machine_stops_the_helper() {
     use std::os::unix::process::ExitStatusExt;
     let dir = Dir::new();
     let backend = VzBackend::new(dir.script("helper", "exec sleep 60"));
-    let mut machine = backend.launch(&spec("c", &[]), Path::new("/s")).unwrap();
+    let mut machine = backend
+        .launch(&spec("c", &[]), Path::new("/s"), Duration::from_secs(10))
+        .unwrap();
     assert!(machine.exited().unwrap().is_none());
     machine.terminate().unwrap();
     // `exited` reaps the child, so a status means the process is gone.
@@ -250,7 +284,7 @@ fn terminating_the_machine_stops_the_helper() {
 fn a_missing_helper_names_it() {
     let backend = VzBackend::new("/nonexistent/helper".into());
     let error = backend
-        .launch(&spec("c", &[]), Path::new("/s"))
+        .launch(&spec("c", &[]), Path::new("/s"), Duration::from_secs(10))
         .unwrap_err();
     assert!(error.to_string().contains("/nonexistent/helper"));
 }
@@ -437,7 +471,7 @@ fn a_boot_kind_the_guest_does_not_use_is_refused_before_any_process_starts() {
     let socket = Path::new("/run/control.sock");
     let linux = VzBackend::new("/nonexistent/helper".into());
     let error = linux
-        .launch(&macos_spec(&disks), socket)
+        .launch(&macos_spec(&disks), socket, Duration::from_secs(10))
         .map(|_| ())
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
@@ -445,7 +479,11 @@ fn a_boot_kind_the_guest_does_not_use_is_refused_before_any_process_starts() {
 
     let macos = VzBackend::macos("/nonexistent/helper".into(), "/bundle".into());
     let error = macos
-        .launch(&spec("console=hvc0", &disks), socket)
+        .launch(
+            &spec("console=hvc0", &disks),
+            socket,
+            Duration::from_secs(10),
+        )
         .map(|_| ())
         .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);

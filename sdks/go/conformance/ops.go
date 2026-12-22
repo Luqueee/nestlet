@@ -12,10 +12,14 @@ import (
 
 	nestlet "github.com/Luqueee/nestlet/sdks/go/src"
 	"github.com/Luqueee/nestlet/sdks/go/wire"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 )
 
 // The Go SDK as the scenarios see it: each neutral operation name mapped to a call of the public
-// SDK. Nothing here reaches below the exported surface.
+// SDK. Nothing here reaches below the exported surface, except `machines.own` and `machines.ownership`,
+// which read what the SDK leaves to the generated gRPC client.
 
 type args map[string]any
 
@@ -24,6 +28,7 @@ func (a args) u64(k string) uint64 { f, _ := a[k].(float64); return uint64(f) }
 func (a args) u32(k string) uint32 { return uint32(a.u64(k)) }
 func (a args) obj(k string) args   { m, _ := a[k].(map[string]any); return m }
 func (a args) has(k string) bool   { _, ok := a[k]; return ok }
+func (a args) flag(k string) bool  { b, _ := a[k].(bool); return b }
 func (a args) list(k string) []any { l, _ := a[k].([]any); return l }
 
 func volumeRef(v any) nestlet.VolumeRef {
@@ -87,12 +92,15 @@ func networkPlan(v any) (nestlet.NetworkPlan, error) {
 	return nestlet.Bridge(n.str("bridge")).DHCP()
 }
 
-// created starts a machine with `lease: true` through the generated request: the builder has no
-// lease, and the host alone enforces it.
+// created starts a machine with `lease: true` or `detached: true` through the generated request: the
+// builder has neither, and the host alone enforces them.
 func created(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 	req := &wire.CreateMachineRequest{Name: a.str("name")}
 	if a["lease"] == true {
 		req.OwnershipMode = wire.OwnershipMode_OWNERSHIP_MODE_LEASE
+	}
+	if a["detached"] == true {
+		req.OwnershipMode = wire.OwnershipMode_OWNERSHIP_MODE_DETACHED
 	}
 	switch s := a["system"].(type) {
 	case string:
@@ -137,7 +145,7 @@ func listMachines(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 }
 
 func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
-	if a["lease"] == true {
+	if a["lease"] == true || a["detached"] == true {
 		return created(ctx, c, a)
 	}
 	b := c.Builder(a.str("name"))
@@ -165,7 +173,9 @@ func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 	}
 	for _, m := range a.list("mounts") {
 		mount := args(m.(map[string]any))
-		b.Mount(volumeRef(mount["volume"]), mount.str("path"))
+		b.Mount(volumeRef(mount["volume"]), mount.str("path"), &nestlet.MountOptions{
+			ReadOnly: mount.flag("readOnly"), GuestUID: mount.u32("guestUid"), GuestGID: mount.u32("guestGid"),
+		})
 	}
 	if a.has("forward") { // after the network: a forward needs a NAT plan
 		b.Forward(a.u32("forward"))
@@ -185,7 +195,10 @@ type runResult struct {
 
 // runProcess spawns a process, feeds `input` in order ({stdin}, {resize}, {eof}) and reads it to
 // its end. `killAfterMs` closes the process through the SDK; any other failure stays a failure.
-func runProcess(ctx context.Context, m *nestlet.Machine, a args) (any, error) {
+func runProcess(ctx context.Context, m interface {
+	Spawn(context.Context, []string, *nestlet.ProcessOptions) (*nestlet.Process, error)
+}, a args,
+) (any, error) {
 	o := a.obj("options")
 	options := &nestlet.ProcessOptions{ImageDefault: o["imageDefault"] == true, Cwd: o.str("cwd"), User: o.str("user"), Stdin: a.has("input")}
 	if t := o.obj("terminal"); t != nil {
@@ -428,7 +441,7 @@ func settled(run func(ctx context.Context, m *nestlet.Machine, a args) error) op
 
 func forkOptions(a args) (*nestlet.ForkOptions, error) {
 	o := a.obj("options")
-	options := &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB")}
+	options := &nestlet.ForkOptions{Name: o.str("name"), Cpus: o.u32("cpus"), MemoryMiB: o.u32("memoryMiB"), VolumeMode: nestlet.VolumeCheckpointMode(o.str("volumeMode"))}
 	if o.has("network") {
 		plan, err := networkPlan(o["network"])
 		if err != nil {
@@ -439,11 +452,24 @@ func forkOptions(a args) (*nestlet.ForkOptions, error) {
 	return options, nil
 }
 
-func operations() map[string]operation {
+// rawMachines is the generated gRPC client of the host at socket, for what the SDK leaves to it: the
+// ownership mode of a machine and the owner stream of a machine that is not the caller's.
+func rawMachines(socket string) (wire.MachinesServiceClient, func(), error) {
+	conn, err := grpc.NewClient("unix:"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		return nil, nil, err
+	}
+	return wire.NewMachinesServiceClient(conn), func() { _ = conn.Close() }, nil
+}
+
+func operations(socket string) map[string]operation {
 	return map[string]operation{
 		"negotiate": func(ctx context.Context, c *nestlet.Client, _ args, _ any) (any, error) { return c.Negotiate(ctx) },
 		"openDisk": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
 			return c.OpenDisk(ctx, a.str("id"))
+		},
+		"disks.import": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
+			return c.ImportSystemDisk(ctx, nestlet.SystemDiskSource{Path: a.str("path"), ID: a.str("id"), Role: a.str("role")})
 		},
 		"start":   func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) { return start(ctx, c, a) },
 		"inspect": settled(func(ctx context.Context, m *nestlet.Machine, _ args) error { return m.Refresh(ctx) }),
@@ -468,6 +494,9 @@ func operations() map[string]operation {
 			return m.Restart(ctx, &nestlet.RestartOptions{StartTimeoutMs: a.obj("options").u32("startTimeoutMs")})
 		}),
 		"run": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
+			if o, ok := on.(*nestlet.MachineObserver); ok {
+				return runProcess(ctx, o, a)
+			}
 			return runProcess(ctx, on.(*nestlet.Machine), a)
 		},
 		"machines.list": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
@@ -486,6 +515,33 @@ func operations() map[string]operation {
 				return nil, err
 			}
 			return map[string]any{"leaseRemainingMs": reply.GetLeaseRemainingMs()}, nil
+		},
+		// The code the host answers an owner stream for the machine with; the stream is closed at once.
+		"machines.own": func(ctx context.Context, _ *nestlet.Client, a args, _ any) (any, error) {
+			raw, done, err := rawMachines(socket)
+			if err != nil {
+				return nil, err
+			}
+			defer done()
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			stream, err := raw.OwnMachine(ctx, &wire.OwnMachineRequest{MachineId: a.str("id")})
+			if err == nil {
+				_, err = stream.Recv()
+			}
+			return map[string]any{"code": status.Code(err).String()}, nil
+		},
+		"machines.ownership": func(ctx context.Context, _ *nestlet.Client, a args, _ any) (any, error) {
+			raw, done, err := rawMachines(socket)
+			if err != nil {
+				return nil, err
+			}
+			defer done()
+			reply, err := raw.GetMachine(ctx, &wire.GetMachineRequest{MachineId: a.str("id")})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"ownershipMode": reply.GetOwnershipMode().String()}, nil
 		},
 		"machines.startWorkload": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			var argv []string
@@ -543,7 +599,7 @@ func operations() map[string]operation {
 			return c.Fork(ctx, machineRef(a["source"]), options)
 		},
 		"snapshot": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
-			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs")})
+			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs"), VolumeMode: nestlet.VolumeCheckpointMode(a.obj("options").str("volumeMode"))})
 		},
 		"commit": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			return on.(*nestlet.Machine).Commit(ctx, a.str("tag"))
@@ -558,7 +614,7 @@ func operations() map[string]operation {
 			return c.Restore(ctx, snapshotRef(a["snapshot"]), &nestlet.RestoreOptions{Name: a.obj("options").str("name"), StartTimeoutMs: a.obj("options").u32("startTimeoutMs")})
 		},
 		"createVolume": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
-			return c.CreateVolume(ctx, a.str("name"), a.u64("sizeBytes"))
+			return c.CreateVolume(ctx, a.str("name"), &nestlet.VolumeOptions{Path: a.str("path")})
 		},
 		"openVolume": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
 			return c.OpenVolume(ctx, volumeRef(a["volume"]))

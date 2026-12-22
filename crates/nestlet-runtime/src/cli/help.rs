@@ -1,0 +1,131 @@
+use std::io;
+
+fn emit(text: &str) {
+    use std::io::IsTerminal;
+    let width = if io::stdout().is_terminal() {
+        let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
+        // SAFETY: size points to writable winsize storage.
+        let result =
+            unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) };
+        if result == 0 {
+            // SAFETY: a successful ioctl initializes the structure.
+            usize::from(unsafe { size.assume_init() }.ws_col)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let width = if width > 0 {
+        width
+    } else {
+        std::env::var("COLUMNS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .filter(|v| *v > 0)
+            .unwrap_or(80)
+    };
+    for line in text.split('\n') {
+        if line.chars().count() <= width {
+            println!("{line}");
+            continue;
+        }
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let prefix = " ".repeat(indent);
+        let mut length = 0;
+        for word in line.split_whitespace() {
+            let needed = word.chars().count() + usize::from(length > indent);
+            if length == 0 {
+                print!("{prefix}");
+                length = indent;
+            }
+            if length > indent && length + needed > width {
+                print!("\n{prefix}");
+                length = indent;
+            }
+            if length > indent {
+                print!(" ");
+                length += 1;
+            }
+            print!("{word}");
+            length += word.chars().count();
+        }
+        println!();
+    }
+}
+
+pub(super) fn main() {
+    println!("{}", super::style("NESTLET", "1;32"));
+    emit("Run and manage lightweight virtual machines.\n");
+    println!("{}", super::style("MACHINES", "1"));
+    emit(
+        "  run         Start a machine\n  exec        Run a command in a machine\n  ps, list    List machines and resource usage\n  start       Start a stopped machine\n  stop        Stop a machine\n  rm          Remove a machine\n  snapshot    Create a machine snapshot\n  fork        Fork a machine\n  volume      Manage shared volumes",
+    );
+    println!("\n{}", super::style("SYSTEM", "1"));
+    emit(
+        "  daemon      Install and manage the local host\n  completion  Generate shell completion\n  help        Show this help",
+    );
+    emit(
+        "\nUse `nestlet <command> --help` for details.\nGlobal option before the command: --host SOCKET\n\nExamples:\n  nestlet daemon install --user\n  nestlet run alpine\n  nestlet daemon status",
+    );
+}
+
+pub(super) fn command(topic: &str) -> io::Result<()> {
+    let body = match topic {
+        "daemon" => {
+            "Usage: nestlet daemon <install|status|start|stop|restart|logs> [OPTIONS]\n\nUse `nestlet daemon <command> --help` for details."
+        }
+        "daemon install" => {
+            "Usage: nestlet daemon install [--user] [--assets DIR] [--no-units] [--linger]\n\nInstall the host and guest assets. System scope is the default and requests sudo after verifying the release.\n  --user       Install for the current user without root\n  --assets DIR Use guest assets from DIR instead of downloading\n  --no-units   Do not install systemd units\n  --linger     Keep the user service after logout (requires --user)"
+        }
+        "daemon status" => {
+            "Usage: nestlet daemon status [--user] [--verbose]\n\nShow READY, RUNNING or STOPPED. --verbose includes socket and service states."
+        }
+        "daemon start" => {
+            "Usage: nestlet daemon start [--user]\n\nStart the socket for on-demand host activation."
+        }
+        "daemon stop" => {
+            "Usage: nestlet daemon stop [--user]\n\nStop the socket and service. Running machines may be interrupted or destroyed."
+        }
+        "daemon restart" => {
+            "Usage: nestlet daemon restart [--user]\n\nRestart the socket and service. Running machines may be interrupted or destroyed."
+        }
+        "daemon logs" => {
+            "Usage: nestlet daemon logs [--user] [--follow]\n\nShow the host journal. --follow streams new entries."
+        }
+        "run" => {
+            "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network]\n  [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n\nA bare `nestlet run` opens an Alpine shell. Without --rm the machine stays running.\nVolumes default to read-write and guest owner 0:0; multiple machines may mount one."
+        }
+        "exec" => "Usage: nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]",
+        "ps" | "list" => {
+            "Usage: nestlet ps | list\n\nShow name, status, image, uptime and guest CPU/memory consumption."
+        }
+        "stop" => "Usage: nestlet stop MACHINE",
+        "start" => "Usage: nestlet start MACHINE",
+        "rm" => "Usage: nestlet rm [-f] MACHINE",
+        "volume" => {
+            "Usage: nestlet volume <create|open|rm> [OPTIONS]\n\nUse `nestlet volume <command> --help` for details."
+        }
+        "volume create" => {
+            "Usage: nestlet volume create NAME [--path DIR]\n\nRegister DIR or create a managed directory. Prints name, host path and mount state."
+        }
+        "volume open" => {
+            "Usage: nestlet volume open NAME\n\nPrint name, host path and mount state."
+        }
+        "volume rm" => {
+            "Usage: nestlet volume rm NAME\n\nUnregister the volume without deleting its directory."
+        }
+        "snapshot" => {
+            "Usage: nestlet snapshot MACHINE NAME [--volume-mode shared|copy]\n\nMounted volumes require shared (live directories) or copy (independent copies)."
+        }
+        "fork" => {
+            "Usage: nestlet fork MACHINE [--name NAME] [--volume-mode shared|copy]\n\nMounted volumes require shared (live directories) or copy (independent copies)."
+        }
+        "completion" => {
+            "Usage: nestlet completion <bash|zsh|fish>\n\nPrint a static shell completion script. See the installation documentation for activation."
+        }
+        _ => return Err(io::Error::other(format!("unknown command: {topic}"))),
+    };
+    emit(body);
+    Ok(())
+}

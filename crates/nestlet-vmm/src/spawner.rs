@@ -5,13 +5,242 @@
 //! with it, so every such child is forked by the single `nestlet-spawner` thread, which only
 //! ends with the process. If the host is killed, the kernel kills the children.
 
-use std::io;
-use std::process::{Child, Command};
+#[cfg(target_os = "linux")]
+mod isolated;
+#[cfg(target_os = "linux")]
+pub use isolated::{Command as ProcessCommand, Owner as ProcessOwner};
+
+use std::io::{self, Read};
+use std::os::fd::{OwnedFd, RawFd};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+
+/// The subprocess redirects used by Nestlet's machine tools.
+pub enum ProcessRedirect {
+    Null,
+    Pipe,
+    Fd(OwnedFd),
+}
+
+impl ProcessRedirect {
+    fn host(self) -> Stdio {
+        match self {
+            Self::Null => Stdio::null(),
+            Self::Pipe => Stdio::piped(),
+            Self::Fd(fd) => Stdio::from(fd),
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug)]
+pub struct ProcessOwner;
+
+#[cfg(not(target_os = "linux"))]
+impl ProcessOwner {
+    pub fn is_closing(&self) -> bool {
+        false
+    }
+
+    pub fn kill(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "embedded subprocesses require Linux",
+        ))
+    }
+
+    pub fn wait_all(&self, _timeout: std::time::Duration) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "embedded subprocesses require Linux",
+        ))
+    }
+}
+
+/// Spawn a known engine command with explicit redirects and inherited descriptors.
+pub fn spawn_configured(
+    owner: Option<&std::sync::Arc<ProcessOwner>>,
+    mut command: Command,
+    stdin: ProcessRedirect,
+    stdout: ProcessRedirect,
+    stderr: ProcessRedirect,
+    inherit: &[RawFd],
+    clear_environment: bool,
+) -> io::Result<ManagedChild> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(owner) = owner {
+            let mut configured = ProcessCommand::from_std(&command);
+            if clear_environment {
+                configured.environment.clear();
+            }
+            configured.stdin = stdin;
+            configured.stdout = stdout;
+            configured.stderr = stderr;
+            configured.inherit.extend_from_slice(inherit);
+            return spawn_embedded(owner, configured);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        if owner.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "embedded subprocesses require Linux",
+            ));
+        }
+        let _ = (inherit, clear_environment);
+    }
+    command
+        .stdin(stdin.host())
+        .stdout(stdout.host())
+        .stderr(stderr.host());
+    spawn(command)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn spawn_with_executable(
+    owner: &std::sync::Arc<ProcessOwner>,
+    command: &Command,
+    executable: &std::fs::File,
+    redirects: (ProcessRedirect, ProcessRedirect, ProcessRedirect),
+    inherit: &[RawFd],
+    clear_environment: bool,
+) -> io::Result<ManagedChild> {
+    let mut configured = ProcessCommand::from_std(command);
+    configured.set_executable(executable.try_clone()?.into());
+    if clear_environment {
+        configured.environment.clear();
+    }
+    (configured.stdin, configured.stdout, configured.stderr) = redirects;
+    configured.inherit.extend_from_slice(inherit);
+    spawn_embedded(owner, configured)
+}
+
+#[derive(Debug)]
+enum ChildKind {
+    Host(Child),
+    #[cfg(target_os = "linux")]
+    Embedded(isolated::Child),
+}
+
+/// A child retained until its termination is confirmed.
+#[derive(Debug)]
+pub struct ManagedChild {
+    inner: ChildKind,
+}
+
+impl ManagedChild {
+    #[cfg(target_os = "linux")]
+    fn embedded(child: isolated::Child) -> Self {
+        Self {
+            inner: ChildKind::Embedded(child),
+        }
+    }
+
+    fn host(child: Child) -> Self {
+        Self {
+            inner: ChildKind::Host(child),
+        }
+    }
+
+    pub fn id(&self) -> u32 {
+        match &self.inner {
+            ChildKind::Host(child) => child.id(),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.id(),
+        }
+    }
+
+    pub fn kill(&mut self) -> io::Result<()> {
+        match &mut self.inner {
+            ChildKind::Host(child) => child.kill(),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.kill(),
+        }
+    }
+
+    pub fn terminate(&mut self) -> io::Result<()> {
+        match &mut self.inner {
+            ChildKind::Host(child) => {
+                if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                }
+            }
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.terminate(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    /// Hand collection of an owned child to a temporary reaper after a bounded wait fails.
+    pub fn defer_reap(&mut self) -> io::Result<()> {
+        match &mut self.inner {
+            ChildKind::Embedded(child) => child.defer_reap(),
+            ChildKind::Host(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "only an owned child may be reaped asynchronously",
+            )),
+        }
+    }
+
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        match &mut self.inner {
+            ChildKind::Host(child) => child.try_wait(),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.try_wait(),
+        }
+    }
+
+    pub fn wait(&mut self) -> io::Result<ExitStatus> {
+        match &mut self.inner {
+            ChildKind::Host(child) => child.wait(),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.wait(),
+        }
+    }
+
+    pub fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
+        match &mut self.inner {
+            ChildKind::Host(child) => child.stdout.take().map(|stream| Box::new(stream) as _),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.stdout.take().map(|stream| Box::new(stream) as _),
+        }
+    }
+
+    pub fn take_stderr(&mut self) -> Option<Box<dyn Read + Send>> {
+        match &mut self.inner {
+            ChildKind::Host(child) => child.stderr.take().map(|stream| Box::new(stream) as _),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.stderr.take().map(|stream| Box::new(stream) as _),
+        }
+    }
+
+    pub fn wait_with_output(self) -> io::Result<Output> {
+        match self.inner {
+            ChildKind::Host(child) => child.wait_with_output(),
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.wait_with_output(),
+        }
+    }
+}
 use std::sync::LazyLock;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
-type Job = (Command, Sender<io::Result<Child>>);
+struct PendingChild(Option<Child>);
+
+impl Drop for PendingChild {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.0 {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+type Job = (Command, Sender<io::Result<PendingChild>>);
 
 static SPAWNER: LazyLock<io::Result<Sender<Job>>> = LazyLock::new(|| {
     let (jobs, requests) = channel::<Job>();
@@ -19,7 +248,7 @@ static SPAWNER: LazyLock<io::Result<Sender<Job>>> = LazyLock::new(|| {
         .name("nestlet-spawner".into())
         .spawn(move || {
             for (mut command, reply) in requests {
-                let child = command.spawn();
+                let child = command.spawn().map(|child| PendingChild(Some(child)));
                 // Release the descriptors the command holds before the caller continues.
                 drop(command);
                 let _ = reply.send(child);
@@ -34,8 +263,16 @@ fn sender() -> io::Result<&'static Sender<Job>> {
         .map_err(|error| io::Error::new(error.kind(), error.to_string()))
 }
 
+#[cfg(target_os = "linux")]
+pub fn spawn_embedded(
+    owner: &std::sync::Arc<ProcessOwner>,
+    command: ProcessCommand,
+) -> io::Result<ManagedChild> {
+    owner.spawn(command).map(ManagedChild::embedded)
+}
+
 /// Spawn `command` so that the child is killed when this process ends, however it ends.
-pub(crate) fn spawn(mut command: Command) -> io::Result<Child> {
+pub fn spawn(mut command: Command) -> io::Result<ManagedChild> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
@@ -68,6 +305,7 @@ pub(crate) fn spawn(mut command: Command) -> io::Result<Child> {
     answer
         .recv()
         .map_err(|_| io::Error::other("the spawner thread ended"))?
+        .map(|mut child| ManagedChild::host(child.0.take().expect("pending child is present")))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -112,6 +350,30 @@ mod tests {
         child.kill().unwrap();
         child.wait().unwrap();
         assert!(running, "the child ended with the thread that requested it");
+    }
+
+    #[test]
+    fn abandoned_spawn_kills_and_reaps_the_child() {
+        for drop_before_send in [true, false] {
+            let child = sleeper().spawn().unwrap();
+            let pid = child.id();
+            let (reply, answer) = channel::<io::Result<PendingChild>>();
+            if drop_before_send {
+                drop(answer);
+                let _ = reply.send(Ok(PendingChild(Some(child))));
+            } else {
+                assert!(reply.send(Ok(PendingChild(Some(child)))).is_ok());
+                drop(answer);
+            }
+            assert!(gone_within(pid, Duration::from_secs(5)));
+            let result =
+                unsafe { libc::waitpid(pid as libc::pid_t, std::ptr::null_mut(), libc::WNOHANG) };
+            assert_eq!(result, -1, "the abandoned child was not reaped");
+            assert_eq!(
+                io::Error::last_os_error().raw_os_error(),
+                Some(libc::ECHILD)
+            );
+        }
     }
 
     const PID_FILE: &str = "NESTLET_SPAWNER_TEST_PID_FILE";

@@ -115,6 +115,9 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
             );
             // passt is optional: without it a machine has no user-mode network.
             Arc::new(match tool("passt", None) {
+                Ok(passt) if crate::install::is_system() => backend
+                    .with_passt(passt)
+                    .with_passt_dir(crate::install::private_passt_dir()?),
                 Ok(passt) => backend.with_passt(passt),
                 Err(_) => backend,
             })
@@ -175,6 +178,34 @@ fn guest_platform(backend: &dyn Backend) -> io::Result<Platform> {
 }
 
 impl Host {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn new_volatile(
+        storage: &crate::RuntimeStorage,
+        engine: &crate::VerifiedEngine,
+        backend: Arc<dyn Backend>,
+        engine_root: &Path,
+    ) -> io::Result<Self> {
+        storage.create_dir_all(Path::new("guest"))?;
+        storage.create_dir_all(Path::new("cache"))?;
+        for name in ["boot.qcow2", "blank.qcow2"] {
+            storage.copy_engine_asset(
+                engine,
+                &format!("guest/{name}"),
+                &Path::new("guest").join(name),
+            )?;
+        }
+        Ok(Self {
+            platform: guest_platform(backend.as_ref())?,
+            backend,
+            kernel: engine_root.join("guest/kernel"),
+            initramfs: engine_root.join("guest/initramfs.cpio.gz"),
+            boot_image: storage.logical_path(Path::new("guest/boot.qcow2"))?,
+            blank_disk: storage.logical_path(Path::new("guest/blank.qcow2"))?,
+            cache_dir: storage.logical_path(Path::new("cache"))?,
+            mkfs_ext4: engine_root.join("bin/mkfs.ext4"),
+        })
+    }
+
     /// Check every asset and resolve every tool before anything is created.
     ///
     /// Fails with [`io::ErrorKind::NotFound`] or [`io::ErrorKind::InvalidInput`]
@@ -269,6 +300,7 @@ impl Host {
 
     pub(crate) fn workspace_config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
+            filesystems: Vec::new(),
             backend: self.backend.clone(),
             platform: self.platform,
             resources: MachineResources::default(),
@@ -404,6 +436,8 @@ fn is_executable(m: &fs::Metadata) -> bool {
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
 /// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
 const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
+/// Where distributions install virtiofsd, outside every `PATH`: Debian and Fedora, then Arch.
+const VIRTIOFSD_DIRS: &[&str] = &["/usr/libexec", "/usr/lib"];
 
 /// The first executable `name` in the `path` directories, then in `extra`.
 fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
@@ -416,13 +450,21 @@ fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -
 
 /// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4`, `debugfs`
 /// and `passt` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
-/// `PATH` (Debian's) omits.
+/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`].
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    let extra = if SBIN_TOOLS.contains(&name) {
+    // An engine is complete or refused (`install::check_engine`): nothing is taken from outside it.
+    if let Some(engine) = crate::install::engine() {
+        let path = engine.join("bin").join(name);
+        expect(name, &path, is_executable, "an executable file")?;
+        return Ok(path);
+    }
+    let extra = if name == "virtiofsd" {
+        VIRTIOFSD_DIRS
+    } else if SBIN_TOOLS.contains(&name) {
         SBIN
     } else {
         &[]
@@ -432,7 +474,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
-                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`; run `nestlet setup` to check) or set its path in host.json"
+                    "{name} not found on PATH (or /usr/sbin, /sbin for e2fsprogs tools and passt, /usr/libexec, /usr/lib for virtiofsd); install its package (`e2fsprogs` for mkfs.ext4 and debugfs, QEMU for qemu-*, `passt`, `virtiofsd`; run `nestlet daemon install` to check) or set its path in host.json"
                 ),
             )
         })

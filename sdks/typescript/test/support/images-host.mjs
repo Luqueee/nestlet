@@ -24,10 +24,7 @@ const method = methods;
 /** @typedef {{ loads: { tag?: string, parts: string[], chunks: Buffer[] }[], state: { cancelled: number, savedChunks: number } }} Record */
 /** @typedef {{ onLoadChunk?: (count: number) => void, saveFault?: number, holdSave?: Promise<void>, pageSize?: number, stuckToken?: boolean }} Hooks */
 
-/**
- * @param {{ name: string, input: DescMessage, output: DescMessage }} m
- * @param {boolean} requestStream @param {boolean} responseStream
- */
+/** @param {{ name: string, input: DescMessage, output: DescMessage }} m @param {boolean} requestStream @param {boolean} responseStream */
 export const definition = (m, requestStream, responseStream) => ({
   path: `/${typeName}/${m.name}`,
   requestStream,
@@ -46,7 +43,6 @@ const unverified = new Fail(
 );
 
 /**
- * A unary handler as the service implementation, mapping `Fail` to a status.
  * @template {{ input: DescMessage, output: DescMessage }} M
  * @param {M} m
  * @param {(request: MessageShape<M['input']>) => import('@bufbuild/protobuf').MessageInitShape<M['output']>} handler
@@ -151,12 +147,7 @@ function unaryHandlers(catalog, hooks) {
   };
 }
 
-/**
- * An in-memory image catalog with the host's error codes, as extra methods for `fakeHost`.
- * `hooks.onLoadChunk(count)` runs as each data chunk arrives; `hooks.saveFault` makes a save fail
- * after its first chunk; `hooks.holdSave` keeps a save open after its first chunk.
- * @param {Hooks} [hooks]
- */
+/** In-memory image catalog for `fakeHost`. @param {Hooks} [hooks] */
 export function imageCatalog(hooks = {}) {
   const catalog = new Catalog();
   /** @type {Record['loads']} */
@@ -194,8 +185,7 @@ const refuse = (/** @type {string} */ what) => {
 };
 
 /**
- * Start from an image with the host's codes: exactly one of disk and image, an unknown image is
- * NOT_FOUND, an image machine takes no network or mounts and cannot be sealed, forked or snapshotted.
+ * Image machines reject bridge networking, seal, fork and snapshot.
  * @param {Catalog} catalog
  * @returns {Partial<import('./machines-host.mjs').Handlers>}
  */
@@ -216,16 +206,21 @@ export function imageMachineHandlers(catalog) {
         throw new Fail(status.INVALID_ARGUMENT, 'exactly one of disk_id and image');
       if (!r.image) return wire('m-disk', MachineState.RUNNING, r.name);
       const digest = catalog.resolve(r.image);
-      if (r.network || r.mounts.length > 0)
+      if (r.network)
         throw new Fail(
           status.FAILED_PRECONDITION,
-          'unsupported for image machines: network, mounts',
+          'unsupported for image machines: network',
           'unsupported_for_image_machines',
         );
       const id = `m-image-${fromImage.size + 1}`;
       fromImage.add(id);
       catalog.markInUse(digest);
-      return { ...wire(id, MachineState.RUNNING, r.name), diskId: '', imageDigest: digest };
+      return {
+        ...wire(id, MachineState.RUNNING, r.name),
+        diskId: '',
+        imageDigest: digest,
+        mounts: r.mounts,
+      };
     },
     seal: (r) =>
       fromImage.has(r.machineId)
@@ -238,7 +233,6 @@ export function imageMachineHandlers(catalog) {
 }
 
 /**
- * A fake host that serves the image catalog.
  * @param {Hooks} [hooks]
  * @param {Partial<import('./machines-host.mjs').Handlers> | ((catalog: Catalog) => Partial<import('./machines-host.mjs').Handlers>)} [handlers]
  */

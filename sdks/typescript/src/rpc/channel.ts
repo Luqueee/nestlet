@@ -49,7 +49,6 @@ export function channel(socketPath: string): HostConnection {
   const client = new Client(`unix:${socketPath}`, credentials.createInsecure());
   const machines = machinesApi(createRpc(client), createStreams(client));
   return {
-    socketPath,
     machines,
     probe: (signal) =>
       machines.call(MachinesService.method.getMachine, { machineId: probeId }, signal, 250),

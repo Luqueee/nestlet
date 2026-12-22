@@ -10,6 +10,8 @@ import "nestlet/options.proto";
 // for people and never a contract; SDKs derive their error kind from the reason alone, through
 // the `error_kind` annotation. No detail carries guest output, credentials or host paths.
 enum ErrorReason {
+  reserved 25;
+  reserved "ERROR_REASON_UNSUPPORTED_WITH_VOLUMES";
   // No reason given; SDKs report it as an internal failure.
   ERROR_REASON_UNSPECIFIED = 0 [(nestlet.error_kind) = "internal"];
 
@@ -52,8 +54,6 @@ enum ErrorReason {
   ERROR_REASON_ADDRESS_IN_USE = 23 [(nestlet.error_kind) = "address-in-use"];
   // INVALID_ARGUMENT. Metadata: `bridge`.
   ERROR_REASON_BRIDGE_NOT_APPROVED = 24 [(nestlet.error_kind) = "bridge-not-approved"];
-  // FAILED_PRECONDITION. Metadata: `action`.
-  ERROR_REASON_UNSUPPORTED_WITH_VOLUMES = 25 [(nestlet.error_kind) = "unsupported-with-volumes"];
   // FAILED_PRECONDITION. Metadata: `action`.
   ERROR_REASON_UNSUPPORTED_FOR_IMAGE_MACHINES = 26 [(nestlet.error_kind) = "unsupported-for-image-machines"];
   // FAILED_PRECONDITION. A machine that had a volume cannot restart.

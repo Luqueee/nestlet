@@ -123,7 +123,12 @@ impl Backend for FakeMac {
         })?;
         Ok(instance)
     }
-    fn launch(&self, spec: &MachineSpec<'_>, socket: &Path) -> io::Result<Box<dyn Machine>> {
+    fn launch(
+        &self,
+        spec: &MachineSpec<'_>,
+        socket: &Path,
+        _timeout: std::time::Duration,
+    ) -> io::Result<Box<dyn Machine>> {
         let nestlet_vmm::Boot::MacOs(boot) = &spec.boot else {
             return Err(io::Error::other("not a macOS boot description"));
         };
@@ -388,6 +393,7 @@ fn a_macos_platform_cannot_use_networks_workspace_disks_or_the_linux_start() {
     let bundle = Fixture::sealed();
     let backend = Arc::new(FakeMac::new(Some(bundle.0.clone()), Launch::Ready));
     let linux_config = |network: bool| crate::WorkspaceConfig {
+        filesystems: Vec::new(),
         run_root: None,
         backend: backend.clone(),
         platform: Platform::MACOS_AARCH64,

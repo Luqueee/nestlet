@@ -31,7 +31,7 @@ tests/fixtures/system-disk/build.sh debian-13-genericcloud-amd64.qcow2 \
 # then SystemDiskStore::open(STORE)?.import_base("a1", "node", that file) in a scratch test
 ```
 
-`lan-lab.sh` runs `lan-lab.mjs` in `unshare -Urn` with a disposable bridge `br0` (192.168.77.1/24, no uplink, `ip_forward=0`). The script starts its own `nestlet-host` (bridge `br0`, NAT offered), `dnsmasq` and a `tcpdump` on the bridge, and needs the environment of the real tests plus `NESTLET_SYSTEM_DISK_ID` set to the LAN-capable disk (`NESTLET_HOST_BIN` must be a current `nestlet-host`):
+`lan-lab.sh` runs `lan-lab.mjs` in `unshare -Urn` with a disposable bridge `br0` (192.168.77.1/24, no uplink, `ip_forward=0`). The script starts its own `nestletd` (bridge `br0`, NAT offered), `dnsmasq` and a `tcpdump` on the bridge, and needs the environment of the real tests plus `NESTLET_SYSTEM_DISK_ID` set to the LAN-capable disk (`NESTLET_HOST_BIN` must be a current `nestletd`):
 
 ```sh
 source /tmp/realenv2.sh; NESTLET_SYSTEM_DISK_ID=a1 tests/fixtures/system-disk/lan-lab.sh

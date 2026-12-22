@@ -7,15 +7,48 @@ import (
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
-// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
-// the size is above the host's per-volume limit or the total quota.
-func (c *Client) CreateVolume(ctx context.Context, name string, sizeBytes uint64) (*Volume, error) {
+// VolumeOptions are the optional arguments of CreateVolume; the zero value of a member
+// selects its default.
+type VolumeOptions struct {
+	// Path is an absolute directory on the host, which the host checks against the caller's own
+	// access. Empty creates a managed directory, whose path the returned Volume reports.
+	Path string
+}
+
+// MountOptions say how a volume is mounted; the zero value is a read-write mount whose files
+// the guest sees owned by 0:0.
+type MountOptions struct {
+	// ReadOnly mounts the volume read-only.
+	ReadOnly bool
+	// GuestUID and GuestGID are the owner and group the guest sees on the mounted files.
+	GuestUID uint32
+	GuestGID uint32
+}
+
+// volumeModeToWire is the host's value of a snapshot or fork volume mode; empty is unspecified,
+// which the host rejects when the machine has directory mounts.
+func volumeModeToWire(mode VolumeCheckpointMode) (wire.VolumeCheckpointMode, error) {
+	switch mode {
+	case "":
+		return wire.VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_UNSPECIFIED, nil
+	case VolumeCheckpointModeShared:
+		return wire.VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_SHARED, nil
+	case VolumeCheckpointModeCopy:
+		return wire.VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_COPY, nil
+	}
+	return 0, &ConfigError{Field: "volumeMode", Problem: "must be shared or copy"}
+}
+
+// Registers a host directory under name, or creates a managed one when options.Path is empty;
+// the returned Volume reports the directory's path. ALREADY_EXISTS for a taken name; the host
+// rejects paths the caller cannot access.
+func (c *Client) CreateVolume(ctx context.Context, name string, options *VolumeOptions) (*Volume, error) {
 	if err := checkText("name", name); err != nil {
 		return nil, err
 	}
-	req := &wire.CreateVolumeRequest{
-		Name:      name,
-		SizeBytes: sizeBytes,
+	req := &wire.CreateVolumeRequest{Name: name}
+	if options != nil && options.Path != "" {
+		req.Path = &options.Path
 	}
 	if _, err := c.gate(ctx, "createVolume", func(h *HostCapabilities) bool { return h.Volumes }, ""); err != nil {
 		return nil, err
@@ -54,7 +87,8 @@ func (c *Client) OpenVolume(ctx context.Context, volume VolumeRef) (*Volume, err
 	return volumeFromWire(reply)
 }
 
-// Deletes an unmounted volume and its data. FAILED_PRECONDITION "volume in use" while mounted.
+// Removes the registration; the directory and its contents are never deleted. FAILED_PRECONDITION
+// "volume in use" while mounted.
 func (c *Client) RemoveVolume(ctx context.Context, volume VolumeRef) (*Volume, error) {
 	var volumeName, volumeID string
 	if volume != nil {

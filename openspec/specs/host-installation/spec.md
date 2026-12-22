@@ -78,11 +78,11 @@ Guest asset paths SHALL NOT be named by CLI flags, SDK options or the host confi
 - **THEN** the host rejects it, starts nothing and names `nestlet setup` as the replacement
 
 ### Requirement: Optional host configuration
-The host SHALL start with no configuration file, applying a default to every field. The file is for the operator of a shared host: limits, bridges, NAT, registries, build, tool and firmware overrides and the store location. Machines SHALL always be served; the former `system` fields are top-level. A present file SHALL be validated strictly: unknown, removed and former fields SHALL be rejected naming the replacement, and no resource created. The CLI and SDKs SHALL NOT read it.
+The host SHALL start with no configuration file, applying a default to every field. The file is for the operator of a shared host: limits, bridges, NAT (allowed by default), registries, build, tool and firmware overrides and the store location. Machines SHALL always be served; the former `system` fields are top-level. A present file SHALL be validated strictly: unknown, removed and former fields SHALL be rejected naming the replacement. The CLI and SDKs SHALL NOT read it.
 
 #### Scenario: No file
 - **WHEN** the host starts with no configuration file
-- **THEN** it serves machines with the documented defaults, pulling allowed from Docker Hub only, no bridges, NAT off and no build
+- **THEN** it serves machines with the documented defaults, pulling allowed from Docker Hub only, no bridges, NAT allowed (needs passt) and no build
 
 #### Scenario: Operator limits
 - **WHEN** the file sets `max_machines` and `registries`
@@ -155,3 +155,36 @@ Each release `v<version>` SHALL carry `nestlet-<version>-x86_64-linux-musl.tar.g
 #### Scenario: Version not greater
 - **WHEN** the owner runs `release:prepare host 0.2.3` with the crates at 0.2.3
 - **THEN** it exits nonzero naming both versions and no file changes
+
+### Requirement: Release files carry build provenance
+The release job SHALL record signed SLSA build provenance for the four guest assets, the binaries tarball and `install.sh` before uploading them, so that `gh attestation verify FILE --repo Luqueee/nestlet` succeeds for each published file.
+
+#### Scenario: Verifying a downloaded tarball
+- **WHEN** a user runs `gh attestation verify` on a tarball downloaded from a release made after this change
+- **THEN** it reports provenance from the `guest-assets` workflow at that release's tag
+
+#### Scenario: Attestation fails
+- **WHEN** recording the provenance fails
+- **THEN** the release job stops before uploading any file
+
+### Requirement: The engine is published with each release
+Each release `v<version>` SHALL carry `nestlet-engine-<version>-x86_64-linux.tar.gz`, its SHA-256 in a `.sha256` file and a build attestation, built from the release's commit, together with the source archives of the third-party programs it holds. Every source archive SHALL be checked against a SHA-256 pinned in the repository, the third-party programs SHALL be built in an image pinned by digest, and packing SHALL be deterministic.
+
+#### Scenario: Release files
+- **WHEN** a release is created
+- **THEN** it holds the engine, its checksum and the source archives next to the host tarball
+
+#### Scenario: Pinned inputs
+- **WHEN** a source archive does not match its pinned SHA-256
+- **THEN** the build fails before compiling anything
+
+#### Scenario: Deterministic packing
+- **WHEN** the same third-party programs, host and guest assets are packed twice in different directories
+- **THEN** the two archives are byte-identical
+
+### Requirement: The host takes an engine directory
+The host SHALL accept `--engine DIR` and `NESTLET_ENGINE`. When given, the directory SHALL be the first place it looks for programs, firmware and guest assets, and it SHALL NOT write into it.
+
+#### Scenario: Read-only engine
+- **WHEN** the engine directory is read-only
+- **THEN** the host starts and runs a machine

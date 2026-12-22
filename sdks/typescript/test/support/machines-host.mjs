@@ -84,13 +84,13 @@ export const stored = (/** @type {string} */ name, source = 'm-1', id = `s-${nam
 export const mib = 1n << 20n;
 export const volumeReply = (
   /** @type {string} */ name,
-  size = 64n * mib,
+  /** @type {string | undefined} */ path,
   mounted = false,
   id = `v-${name}`,
 ) => ({
   name,
   id,
-  sizeBytes: size,
+  path: path ?? `/srv/nestlet/volumes/${name}`,
   mounted,
 });
 
@@ -106,13 +106,12 @@ const defaults = {
     liveDiskCapture: true,
     memoryCheckpoint: true,
     volumes: true,
-    maxVolumeBytes: 1024n * mib,
     images: false,
     hostId: '',
     maxArchiveBytes: 0n,
     machineLeaseMs: 0,
   }),
-  createVolume: (r) => volumeReply(r.name, r.sizeBytes),
+  createVolume: (r) => volumeReply(r.name, r.path),
   openVolume: (r) => volumeReply(r.name),
   removeVolume: (r) => volumeReply(r.name),
   openDisk: (r) => ({ diskId: r.diskId, parentId: 'root', digest: 'ab12' }),

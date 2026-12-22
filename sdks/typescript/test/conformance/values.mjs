@@ -18,6 +18,7 @@ export const fixturesDir = fileURLToPath(
  *   scratch: string,
  *   fixtures: Record<string, string | undefined>,
  *   connect: () => import('../../dist/index.js').NestletClient,
+ *   restart: () => Promise<void>,
  * }} Context
  */
 

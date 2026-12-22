@@ -305,10 +305,11 @@ impl End {
 /// that a caller that goes away leaves it to the host.
 pub(super) async fn start(
     inner: Arc<Inner>,
+    caller: Caller,
     request: wire::StartMachineWorkloadRequest,
 ) -> Result<wire::Machine, Status> {
     check_shape(&request)?;
-    let slot = inner.slot(&request.machine_id)?;
+    let slot = inner.slot(&request.machine_id, caller)?;
     let id = request.request_id.clone();
     if !slot.reserve_workload(&id, &fingerprint(&request), request.release_on_exit)? {
         return replay(&slot).await;
@@ -339,13 +340,14 @@ pub(super) async fn start(
             &inner,
             &slot.image_digest,
             &process_start(&request, Vec::new()),
+            None,
         )
         .await
         .map_err(abandon)?
     } else {
         request.argv.clone()
     };
-    let (host, mut live) = process::begin(&slot).await.map_err(abandon)?;
+    let (host, mut live) = process::begin(&slot, None).await.map_err(abandon)?;
     let (tx, rx) = tokio::sync::mpsc::channel(1);
     tx.send(guest_start(&request, argv, inner.guest_statistics))
         .await
@@ -481,7 +483,8 @@ async fn watch(
         return;
     }
     let id = slot.id.clone();
-    let released = tokio::task::spawn_blocking(move || inner.destroy(&id)).await;
+    let owner = Caller(slot.uid);
+    let released = tokio::task::spawn_blocking(move || inner.destroy(owner, &id)).await;
     let failure = match released {
         Ok(Ok(machine)) if machine.state == MachineState::Destroyed as i32 => return,
         Ok(Ok(machine)) if !machine.cleanup_failure.is_empty() => machine.cleanup_failure,
@@ -532,7 +535,7 @@ async fn relay(events: &mut process::Events, live: &mut Live, slot: &Arc<Slot>) 
                         ),
                         false,
                     ),
-                    lost = process::lost(slot.clone()) => lost,
+                    lost = process::lost(slot.clone(), None) => lost,
                 };
                 return End {
                     exit: None,
@@ -546,8 +549,8 @@ async fn relay(events: &mut process::Events, live: &mut Live, slot: &Arc<Slot>) 
 
 impl Inner {
     /// Extends the lease of a live leased machine.
-    pub(super) fn renew_lease(&self, id: &str) -> Result<wire::Machine, Status> {
-        let slot = self.slot(id)?;
+    pub(super) fn renew_lease(&self, caller: Caller, id: &str) -> Result<wire::Machine, Status> {
+        let slot = self.slot(id, caller)?;
         if !slot.lease.is_set() {
             return Err(reason::failed_precondition("machine is not leased"));
         }
@@ -567,6 +570,7 @@ impl Inner {
     /// One page of the machines the host session knows, by machine ID.
     pub(super) fn list_machines(
         &self,
+        caller: Caller,
         request: wire::ListMachinesRequest,
     ) -> Result<wire::ListMachinesResponse, Status> {
         // A machine still booting is not there yet.
@@ -576,7 +580,7 @@ impl Inner {
             .unwrap()
             .machines
             .values()
-            .filter(|slot| slot.state() != MachineState::Unspecified)
+            .filter(|slot| slot.uid == caller.0 && slot.state() != MachineState::Unspecified)
             .cloned()
             .collect();
         let (page, next_page_token) = crate::host_grpc::paging::page(

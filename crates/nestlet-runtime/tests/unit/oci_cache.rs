@@ -29,6 +29,22 @@ fn entry(
 }
 
 #[test]
+fn digest_does_not_consume_shared_descriptor_offset() {
+    use std::io::{Read, Seek, SeekFrom};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("guest");
+    fs::write(&path, b"guest contents").unwrap();
+    let mut file = File::open(path).unwrap();
+    file.seek(SeekFrom::Start(3)).unwrap();
+    let first = digest_file(file.try_clone().unwrap()).unwrap();
+    assert_eq!(first, digest_file(file.try_clone().unwrap()).unwrap());
+    assert_eq!(file.stream_position().unwrap(), 3);
+    let mut tail = String::new();
+    file.read_to_string(&mut tail).unwrap();
+    assert_eq!(tail, "st contents");
+}
+
+#[test]
 fn key_and_checksum_record_are_stable() {
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");

@@ -1,0 +1,93 @@
+// Runs inside the pinned builder image. /in is read-only and /out holds the resulting assets.
+import { spawn, spawnSync } from 'node:child_process';
+import { createWriteStream, existsSync, writeFileSync } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
+
+Object.assign(process.env, {
+  DEBIAN_FRONTEND: 'noninteractive', LC_ALL: 'C', TZ: 'UTC', SOURCE_DATE_EPOCH: '1765756800',
+  KBUILD_BUILD_TIMESTAMP: 'Mon Dec 15 00:00:00 UTC 2025',
+  KBUILD_BUILD_USER: 'nestlet', KBUILD_BUILD_HOST: 'fixture', KBUILD_BUILD_VERSION: '1',
+});
+
+function run(args: string[], options: { cwd?: string; quiet?: boolean; capture?: boolean } = {}): string {
+  const result = spawnSync(args[0]!, args.slice(1), {
+    cwd: options.cwd,
+    encoding: 'utf8',
+    stdio: options.capture ? 'pipe' : ['inherit', options.quiet ? 'ignore' : 'inherit', 'inherit'],
+  });
+  if (result.error || result.status !== 0) {
+    throw new Error(`${args[0]} failed: ${result.error?.message ?? result.status}\n${result.stderr ?? ''}`);
+  }
+  return options.capture ? (result.stdout + result.stderr).trimEnd() : '';
+}
+
+const required = (name: string): string => {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is required`);
+  return value;
+};
+const kernel = `/tmp/k/linux-${required('KERNEL_VERSION')}`;
+const config = `${kernel}/.config`;
+const options = [
+  'BLK_DEV_INITRD', 'DEVTMPFS', 'SYSFS', 'PCI', 'VIRTIO', 'VIRTIO_PCI',
+  'VIRTIO_CONSOLE', 'VIRTIO_BLK', 'FUSE_FS', 'VIRTIO_FS',
+];
+
+run(['apt-get', 'update', '-qq'], { quiet: true });
+run(['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', 'qemu-utils'], { quiet: true });
+// build.ts mounts a kernel here when it reuses one of the same recipe.
+if (existsSync('/in/kernel')) {
+  run(['cp', '/in/kernel/kernel', '/in/kernel/kernel.config', '/out/']);
+} else {
+  run(['mkdir', '-p', '/tmp/k']);
+  run(['tar', '-xJf', '/in/linux.tar.xz', '-C', '/tmp/k']);
+  run(['make', '-C', kernel, '-s', 'x86_64_defconfig']);
+  run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
+    '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
+    '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
+  run(['make', '-C', kernel, '-s', 'olddefconfig']);
+  for (const name of options) run(['grep', '-qx', `CONFIG_${name}=y`, config]);
+  run(['make', '-C', kernel, '-s', `-j${run(['nproc'], { capture: true })}`, 'bzImage']);
+  run(['cp', `${kernel}/arch/x86/boot/bzImage`, '/out/kernel']);
+  run(['cp', config, '/out/kernel.config']);
+}
+
+run(['cp', '-a', '/in/root', '/tmp/root']);
+run(['mkdir', '-p', '/tmp/root/dev', '/tmp/root/sys', '/tmp/root/etc']);
+run(['chmod', '0755', '/tmp/root', '/tmp/root/dev', '/tmp/root/sys', '/tmp/root/etc']);
+run(['find', '/tmp/root', '-exec', 'touch', '-h', '-d', `@${required('SOURCE_DATE_EPOCH')}`, '{}', '+']);
+const find = spawn('find', ['.'], { cwd: '/tmp/root', stdio: ['ignore', 'pipe', 'inherit'] });
+const sort = spawn('sort', [], { stdio: ['pipe', 'pipe', 'inherit'] });
+const cpio = spawn('cpio', ['--quiet', '--reproducible', '--owner=0:0', '-o', '-H', 'newc'], { cwd: '/tmp/root', stdio: ['pipe', 'pipe', 'inherit'] });
+const gzip = spawn('gzip', ['-n'], { stdio: ['pipe', 'pipe', 'inherit'] });
+const processes = [find, sort, cpio, gzip];
+try {
+  await Promise.all([
+    pipeline(find.stdout, sort.stdin),
+    pipeline(sort.stdout, cpio.stdin),
+    pipeline(cpio.stdout, gzip.stdin),
+    pipeline(gzip.stdout, createWriteStream('/out/initramfs.cpio.gz')),
+    ...processes.map((child) => new Promise<void>((resolve, reject) => {
+      child.once('error', reject);
+      child.once('exit', (code, signal) =>
+        code === 0 ? resolve() : reject(new Error(`${child.spawnfile} failed: ${signal ?? code}`)));
+    })),
+  ]);
+} catch (error) {
+  for (const child of processes) child.kill();
+  throw error;
+}
+
+const uuid = '6e657374-6c65-4000-8000-000000000001';
+run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', '/out/boot.qcow2', '16M']);
+run(['truncate', '-s', `${required('BLANK_MIB')}M`, '/tmp/blank.raw']);
+process.env.E2FSPROGS_FAKE_TIME = required('SOURCE_DATE_EPOCH');
+run(['mke2fs', '-q', '-F', '-t', 'ext4', '-U', uuid, '-E', `hash_seed=${uuid},root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1`, '/tmp/blank.raw']);
+run(['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', '/tmp/blank.raw', '/out/blank.qcow2']);
+
+const versions = [`builder image: ${required('BUILDER')}`];
+for (const command of [['gcc', '--version'], ['ld', '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ['qemu-img', '--version'], ['mke2fs', '-V']]) {
+  versions.push(run(command, { capture: true }).split('\n')[0]!);
+}
+writeFileSync('/out/tool-versions.txt', `${versions.join('\n')}\n`);
+run(['chown', '-R', `${required('HOST_UID')}:${required('HOST_GID')}`, '/out']);

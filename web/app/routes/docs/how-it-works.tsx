@@ -40,7 +40,7 @@ export default function HowItWorks() {
         <p>
           The CLI sends your command to the host over a Unix socket. If the host isn't running,
           systemd starts it on that first connection, using the user service{" "}
-          <code>nestlet setup</code> installed. The host boots a machine with QEMU and waits for
+          <code>nestlet daemon install --user</code> installed. The host boots a machine with QEMU and waits for
           Nestlet's agent, a small program that runs inside every guest and carries out commands for
           the host. The agent runs yours and streams the output back to your terminal.
         </p>

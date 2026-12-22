@@ -1,6 +1,6 @@
 {
   "name": "nestlet",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "description": "TypeScript client for Nestlet machines",
   "repository": {
     "type": "git",
@@ -37,10 +37,12 @@
     "check:generated": "node scripts/generate.mjs --check",
     "check:api-layout": "node scripts/check-api-layout.mjs",
     "check:conformance": "node scripts/check-conformance.mjs",
-    "conformance:fake": "node test/conformance/run.mjs --host fake",
-    "conformance:real": "node test/conformance/run.mjs --host real",
+    "conformance:fake": "node test/conformance/run.ts --host fake",
+    "conformance:real": "node test/conformance/run.ts --host real",
+    "conformance:embedded": "node test/conformance/run.ts --host embedded",
+    "test:embedded": "node --test test/conformance/embedded.test.ts",
     "check:architecture": "node scripts/architecture.mjs",
-    "test": "npm run build && node --test \"test/unit/**/*.test.mjs\"",
+    "test": "npm run build && node --test \"test/unit/**/*.test.mjs\" \"test/unit/**/*.test.ts\"",
     "check:types-examples": "node scripts/check-types-examples.mjs",
     "verify": "npm test && npm run check:types-examples && npm run format:check && npm run lint && npm run check:architecture && npm run check:generated && npm run check:api-layout && npm run check:conformance && npm run conformance:fake",
     "prepack": "npm run build",
@@ -50,18 +52,35 @@
     "@bufbuild/protobuf": "2.10.2",
     "@connectrpc/connect": "2.4.1",
     "@connectrpc/connect-node": "2.4.1",
-    "@grpc/grpc-js": "1.14.3",
+    "@grpc/grpc-js": "1.14.7",
     "effect": "4.2.0"
   },
   "devDependencies": {
     "@bufbuild/protoc-gen-es": "2.10.2",
     "@types/node": "24.10.1",
-    "ajv": "8.17.1",
+    "ajv": "8.20.0",
     "oxfmt": "0.81.0",
     "oxlint": "1.96.0",
     "oxlint-tsgolint": "7.0.2009",
     "tinfra": "0.2.0",
     "tsdown": "0.23.10",
     "typescript": "6.0.3"
+  },
+  "optionalDependencies": {
+    "@nestlet/engine-linux-x64": "0.6.3"
+  },
+  "overrides": {
+    "tinfra": {
+      "ajv": "8.20.0",
+      "mongodb": "7.9.0",
+      "testcontainers": "12.2.3",
+      "yaml": "2.9.1",
+      "@grpc/grpc-js": "$@grpc/grpc-js"
+    }
+  },
+  "nestletEmbedded": {
+    "version": "0.6.3",
+    "manifestSha256": "4446027405d92dd143d7ebaf8e87fbf145379398bc2649f51b8dbc7c211fdb3b",
+    "addonSha256": "4491eddb3d8642e5e42d5a869aff04de11870ebb3f4a851aecc50032dbb53ecd"
   }
 }

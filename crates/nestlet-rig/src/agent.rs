@@ -26,9 +26,9 @@ pub struct AgentConfig {
     pub commands: HashMap<Runner, RunnerCommand>,
     /// Sourced (by `sh`) before the runner, to set the lab's `NESTLET_*` variables.
     pub env_file: Option<PathBuf>,
-    /// The `nestlet-host` to use whatever the environment file says (it exports it for the lab).
+    /// The `nestletd` to use whatever the environment file says (it exports it for the lab).
     pub host_binary: Option<PathBuf>,
-    /// The `nestlet-host` built with `fault-injection`, exported to runners as `NESTLET_FAULT_HOST_BIN`.
+    /// The `nestletd` built with `fault-injection`, exported to runners as `NESTLET_FAULT_HOST_BIN`.
     pub fault_host_binary: Option<PathBuf>,
     /// Run each unit through `nestlet-rig sandbox`.
     pub sandbox: bool,
