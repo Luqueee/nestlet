@@ -125,9 +125,6 @@ export const failedPrecondition = 9;
 /** gRPC RESOURCE_EXHAUSTED. */
 export const resourceExhausted = 8;
 
-/** gRPC PERMISSION_DENIED. */
-export const permissionDenied = 7;
-
 /** Runs one machines RPC and gives its failures their typed form. */
 export async function mapped<T>(operation: string, run: () => Promise<T>): Promise<T> {
   try {

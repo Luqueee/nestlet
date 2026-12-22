@@ -100,6 +100,6 @@ Wall time 555 s (TypeScript) and 503 s (Go), both running at once on one machine
 - `bridge_network` on a real guest: no bridge was configured, so the three `network` scenarios skipped. Bridge networking has only the manual `lan-lab` script.
 - Hosts other than QEMU/KVM on Linux x86-64 (the VZ backend, macOS guests) and guests other than the Debian 13 system disk and busybox: not run.
 - A machine whose owner process is killed (as opposed to `abandon`): `real/owner-reclaim.test.mjs` in TypeScript only, last run before this record (machine destroyed after 3159 ms, QEMU gone after 3175 ms, advertised bound 6250 ms).
-- The fake-host run is the CI job `client`/`go`; the real-guest runs are not part of CI (the `client-real` job builds `nestlet-host` and runs the TypeScript `npm test` against it, with no QEMU guest).
+- The fake-host run is the CI job `client`/`go`; the real-guest runs are not part of CI.
 
 **Combinations refused in that historical run** included image mounts and mounting the same image-backed volume twice. Those restrictions do not describe the current directory-volume design; the real-guest coverage above predates it.
