@@ -6,6 +6,9 @@
 // (setup:ci), the linux tarball below by SHA-256, and the builder image by digest. The guest binaries are
 // static musl (the rig's recipe, crates/nestlet-rig/src/guest_build.rs); the initramfs holds what the
 // control fixture's does (init, process, agent) plus nestlet-oci-prepare, as the rig lays it out.
+//
+// NESTLET_GUEST_KERNEL_DIR=DIR reuses the kernel in DIR, or builds it and leaves it there. Only CI sets it:
+// its cache key covers the recipe and guest:check compares the kernel with the pinned digest.
 import { chmod, mkdirp, rmrf } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
@@ -39,6 +42,8 @@ const out = opts.get('--out') ?? `${root}/dist/guest/${version}`;
 const work = opts.get('--work') ?? `${root}/dist/guest/.work`;
 const cache = Bun.env.NESTLET_GUEST_CACHE ?? `${Bun.env.HOME}/.cache/nestlet-guest`;
 const abs = (p: string) => (p.startsWith('/') ? p : `${process.cwd()}/${p}`);
+const kernelDir = Bun.env.NESTLET_GUEST_KERNEL_DIR ? abs(Bun.env.NESTLET_GUEST_KERNEL_DIR) : undefined;
+const reuseKernel = kernelDir !== undefined && (await Bun.file(`${kernelDir}/kernel`).exists());
 
 const steps = new Steps((step, status) => `guest build failed at: ${step} (exit ${status})`);
 requireTools(['rustup', 'cargo-zigbuild', 'zig', 'docker', 'curl']);
@@ -55,7 +60,7 @@ await mkdirp(cache);
 // 1. The kernel source, checked against its pinned digest.
 steps.begin('kernel source');
 const tarball = `${cache}/linux-${kernelVersion}.tar.xz`;
-if (!(await Bun.file(tarball).exists()) || (await sha256File(tarball)) !== kernel.sha256) {
+if (!reuseKernel && (!(await Bun.file(tarball).exists()) || (await sha256File(tarball)) !== kernel.sha256)) {
   await steps.run('download the kernel source', ['curl', '-fsSL', '--retry', '3', '-o', tarball, kernel.url]);
   if ((await sha256File(tarball)) !== kernel.sha256) fail(`${tarball}: SHA-256 differs from the pinned one`);
 }
@@ -90,7 +95,7 @@ for (const name of ['init', 'process', 'agent', 'nestlet-oci-prepare']) await ch
 // 3. Kernel, initramfs archive and disks, in the pinned image (network only for its apt tools).
 await steps.run('kernel, initramfs and disks (builder image)', [
   'docker', 'run', '--rm', '--pull=missing',
-  '-v', `${tarball}:/in/linux.tar.xz:ro`,
+  '-v', reuseKernel ? `${kernelDir}:/in/kernel:ro` : `${tarball}:/in/linux.tar.xz:ro`,
   '-v', `${workDir}/root:/in/root:ro`,
   '-v', `${import.meta.dir}/container.ts:/container.ts:ro`,
   '-v', `${workDir}/out:/out`,
@@ -100,6 +105,11 @@ await steps.run('kernel, initramfs and disks (builder image)', [
 ]);
 
 steps.begin('result');
+if (kernelDir && !reuseKernel) {
+  await mkdirp(kernelDir);
+  for (const name of ['kernel.config', 'kernel'])
+    await Bun.write(`${kernelDir}/${name}`, Bun.file(`${workDir}/out/${name}`));
+}
 const files = ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2'];
 for (const name of [...files, 'kernel.config', 'tool-versions.txt'])
   await Bun.write(`${outDir}/${name}`, Bun.file(`${workDir}/out/${name}`));

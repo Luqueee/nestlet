@@ -1,6 +1,6 @@
 // Runs inside the pinned builder image. /in is read-only and /out holds the resulting assets.
 import { spawn, spawnSync } from 'node:child_process';
-import { createWriteStream, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, writeFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 
 Object.assign(process.env, {
@@ -35,16 +35,22 @@ const options = [
 
 run(['apt-get', 'update', '-qq'], { quiet: true });
 run(['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', 'qemu-utils'], { quiet: true });
-run(['mkdir', '-p', '/tmp/k']);
-run(['tar', '-xJf', '/in/linux.tar.xz', '-C', '/tmp/k']);
-run(['make', '-C', kernel, '-s', 'x86_64_defconfig']);
-run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
-  '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
-  '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
-run(['make', '-C', kernel, '-s', 'olddefconfig']);
-for (const name of options) run(['grep', '-qx', `CONFIG_${name}=y`, config]);
-run(['make', '-C', kernel, '-s', `-j${run(['nproc'], { capture: true })}`, 'bzImage']);
-run(['cp', `${kernel}/arch/x86/boot/bzImage`, '/out/kernel']);
+// build.ts mounts a kernel here when it reuses one of the same recipe.
+if (existsSync('/in/kernel')) {
+  run(['cp', '/in/kernel/kernel', '/in/kernel/kernel.config', '/out/']);
+} else {
+  run(['mkdir', '-p', '/tmp/k']);
+  run(['tar', '-xJf', '/in/linux.tar.xz', '-C', '/tmp/k']);
+  run(['make', '-C', kernel, '-s', 'x86_64_defconfig']);
+  run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
+    '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
+    '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
+  run(['make', '-C', kernel, '-s', 'olddefconfig']);
+  for (const name of options) run(['grep', '-qx', `CONFIG_${name}=y`, config]);
+  run(['make', '-C', kernel, '-s', `-j${run(['nproc'], { capture: true })}`, 'bzImage']);
+  run(['cp', `${kernel}/arch/x86/boot/bzImage`, '/out/kernel']);
+  run(['cp', config, '/out/kernel.config']);
+}
 
 run(['cp', '-a', '/in/root', '/tmp/root']);
 run(['mkdir', '-p', '/tmp/root/dev', '/tmp/root/sys', '/tmp/root/etc']);
@@ -84,5 +90,4 @@ for (const command of [['gcc', '--version'], ['ld', '--version'], ['make', '--ve
   versions.push(run(command, { capture: true }).split('\n')[0]!);
 }
 writeFileSync('/out/tool-versions.txt', `${versions.join('\n')}\n`);
-run(['cp', config, '/out/kernel.config']);
 run(['chown', '-R', `${required('HOST_UID')}:${required('HOST_GID')}`, '/out']);
