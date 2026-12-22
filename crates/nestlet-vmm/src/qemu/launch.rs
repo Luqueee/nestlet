@@ -342,6 +342,12 @@ pub(super) fn launch(
         .as_ref()
         .map(AsRawFd::as_raw_fd)
         .or_else(|| tap.as_ref().map(|tap| tap.fd().as_raw_fd()));
+    // A socket whose path does not fit an address is connected here and inherited instead.
+    let qmp_stream = qmp_stream || !crate::fits_socket_address(&socket.with_extension("qmp"));
+    let passt_stream = passt_stream
+        || socket
+            .parent()
+            .is_some_and(|dir| !crate::fits_socket_address(&passt::files(dir, passt_dir).0));
     // Dropped with the machine, or here if the launch fails: a passt never outlives its QEMU.
     let mut passt = match (spec.network, passt, socket.parent()) {
         (Some(network), passt, dir) if network.bridge.is_none() => {
