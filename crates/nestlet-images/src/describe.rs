@@ -160,6 +160,9 @@ fn scan_tar(
                     .ok_or_else(|| unsafe_entry("hardlink without target"))?;
                 relative(&target)?;
             }
+            // Materialization skips them: the guest mounts its own /dev over the image's.
+            T::Char | T::Block | T::Fifo
+                if path.strip_prefix(".").unwrap_or(&path).starts_with("dev") => {}
             other => {
                 return Err(unsafe_entry(format!(
                     "unsupported entry type {other:?} at {}",
@@ -172,7 +175,7 @@ fn scan_tar(
 }
 
 /// Reject a layer entry that escapes the root: absolute or `..` paths, links that resolve
-/// outside it, hard links to absolute targets, and special files. Reads every layer once.
+/// outside it, hard links to absolute targets, and special files outside `dev`. Reads every layer once.
 pub fn scan_oci_layers(
     path: impl AsRef<Path>,
     arch: GuestArch,

@@ -22,18 +22,30 @@ The system SHALL accept a self-contained local OCI image layout and select a Lin
 - **THEN** preparation fails naming the required platform and publishes nothing
 
 ### Requirement: Verify image inputs
-The system SHALL verify the selected manifest, configuration and layer descriptors and content digests before using them. Missing content, malformed descriptors, unsupported media types and incompatible or ambiguous platform selection SHALL fail with actionable context without publishing or using a partial image.
+The system SHALL verify the selected manifest, configuration and layer descriptors and content digests before using them. Missing content, malformed descriptors, unsupported media types and incompatible or ambiguous platform selection SHALL fail with actionable context without publishing or using a partial image. Content embedded in a descriptor SHALL be ignored in favor of the verified blob.
 
 #### Scenario: Invalid or incompatible input
 - **WHEN** a required blob is absent, malformed, has a digest mismatch, or no unambiguous supported Linux/amd64 image exists
 - **THEN** preparation reports the relevant failure and does not publish or use a partial image
 
+#### Scenario: Embedded config
+- **WHEN** a manifest embeds a copy of its config in the descriptor, as Debian's does
+- **THEN** the config blob is read and verified, and the embedded copy has no effect
+
 ### Requirement: Ordered image layer materialization
-The system SHALL apply verified layers in manifest order, including OCI whiteout and opaque-directory semantics, to form the image filesystem.
+The system SHALL apply verified layers in manifest order, including OCI whiteout and opaque-directory semantics, to form the image filesystem. It SHALL ignore the file times that layers carry, and SHALL skip device nodes and FIFOs under `dev`, where the guest provides its own.
 
 #### Scenario: Whiteout removes lower-layer content
 - **WHEN** a later layer whiteouts a file present in an earlier layer
 - **THEN** the resulting workspace filesystem does not contain that file while unrelated lower-layer files remain
+
+#### Scenario: Distribution layer
+- **WHEN** a layer has PAX times on its entries, or device nodes under `dev`
+- **THEN** the image is prepared with its files and without those nodes
+
+#### Scenario: Device node elsewhere
+- **WHEN** a layer has a device node or a FIFO outside `dev`
+- **THEN** preparation fails without publishing a result
 
 ### Requirement: Bounded untrusted image processing
 Processing untrusted layouts SHALL reject unsafe paths, links or unsupported filesystem entries that could escape or affect paths outside the designated staging area, and SHALL apply documented resource limits to compressed and expanded content, individual files and entry counts. It SHALL report limit and validation failures and not publish partial results. These controls do not establish an approved security boundary.
@@ -117,7 +129,7 @@ Every reuse of a cached disk SHALL verify it against a record bound to its cache
 - **THEN** reuse fails with an error and the entry is neither modified nor replaced
 
 ### Requirement: Independent workspace resources
-Each workspace SHALL have independent writable instance resources. Stopping an instance SHALL NOT delete shared cached data, another instance, or the source layout; cleanup failures SHALL be reported and not represented as success.
+Each workspace SHALL have independent writable instance resources, on a disk of 16 GiB that takes host space only as it fills. Stopping an instance SHALL NOT delete shared cached data, another instance, or the source layout; cleanup failures SHALL be reported and not represented as success.
 
 #### Scenario: Independent instances and reuse
 - **WHEN** two workspaces use the same cached image and one modifies its filesystem and stops
@@ -126,6 +138,10 @@ Each workspace SHALL have independent writable instance resources. Stopping an i
 #### Scenario: Failed preparation or cleanup
 - **WHEN** preparation or instance cleanup fails
 - **THEN** the primary error and any cleanup failure are reported and only resources owned by that attempt are eligible for removal
+
+#### Scenario: Large image
+- **WHEN** an image that unpacks to more than 1 GiB is started
+- **THEN** it is prepared and its machine can still write files
 
 ### Requirement: Separate controlled guest and image commands
 The controlled Linux guest and Nestlet agent SHALL remain separate from the OCI root filesystem; the image SHALL NOT be treated as a boot image. Preparing or starting an image-backed workspace SHALL NOT run its OCI ENTRYPOINT or CMD. Guest control readiness does not establish application readiness.

@@ -85,6 +85,9 @@ use sink::{Action, Attributes, Sink};
 type PaxPaths = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 fn pax_paths(data: &[u8]) -> Result<PaxPaths, OciError> {
+    if data.is_empty() {
+        return Err(malformed("PAX", "empty record"));
+    }
     let mut name = None;
     let mut link = None;
     let mut remaining = data;
@@ -116,6 +119,11 @@ fn pax_paths(data: &[u8]) -> Result<PaxPaths, OciError> {
         let slot = match &record[..equals] {
             b"path" => &mut name,
             b"linkpath" => &mut link,
+            // Times are not preserved, whatever header carries them.
+            b"mtime" | b"atime" | b"ctime" => {
+                remaining = &remaining[length..];
+                continue;
+            }
             _ => {
                 return Err(OciError::Unsupported {
                     context: "PAX attribute".into(),
@@ -128,9 +136,6 @@ fn pax_paths(data: &[u8]) -> Result<PaxPaths, OciError> {
         }
         *slot = Some(value.to_vec());
         remaining = &remaining[length..];
-    }
-    if name.is_none() && link.is_none() {
-        return Err(malformed("PAX", "empty record"));
     }
     Ok((name, link))
 }
@@ -155,9 +160,11 @@ fn path(bytes: &[u8]) -> Result<PathBuf, OciError> {
 /// and skippable frames, subject to the configured decoding window limit;
 /// invalid trailing bytes and truncated frames are rejected. GNU long-name and
 /// long-link records and local PAX `path`/`linkpath` are supported, bounded by
-/// `MaterializeLimits::tar_metadata_bytes`. Other PAX attributes (including
+/// `MaterializeLimits::tar_metadata_bytes`. File times, PAX ones included, are
+/// ignored. Other PAX attributes (including
 /// size, ownership and xattrs), global PAX, mixed GNU/PAX metadata, sparse
-/// records, special files, setuid directories and sticky non-directories are rejected.
+/// records, special files outside `dev` (there they are skipped: the guest mounts
+/// its own), setuid directories and sticky non-directories are rejected.
 /// Directory sticky and setgid bits are preserved and checked after ownership
 /// and mode changes. Set-id bits on regular files and hardlinks are stripped
 /// before comparing hardlink modes; symlink modes must remain 0777. The destination
@@ -343,7 +350,14 @@ pub fn materialize_oci_layout(
                     *slot = Some(data);
                     continue;
                 }
-                if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() && !kind.is_hard_link() {
+                let device =
+                    kind.is_character_special() || kind.is_block_special() || kind.is_fifo();
+                if !kind.is_file()
+                    && !kind.is_dir()
+                    && !kind.is_symlink()
+                    && !kind.is_hard_link()
+                    && !device
+                {
                     return Err(OciError::Unsupported {
                         context: "tar entry".into(),
                         detail: format!("type {:?}", kind),
@@ -361,6 +375,16 @@ pub fn materialize_oci_layout(
                     return Err(malformed("tar path", "empty file path"));
                 }
                 charge(p.as_os_str().len())?;
+                if device {
+                    // The guest mounts its own /dev over the image's.
+                    if p.starts_with("dev") {
+                        continue;
+                    }
+                    return Err(OciError::Unsupported {
+                        context: "tar entry".into(),
+                        detail: format!("type {:?} outside /dev", kind),
+                    });
+                }
                 let size = entry.size();
                 if size > limits.file_bytes {
                     return Err(OciError::Limit {

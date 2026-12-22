@@ -24,7 +24,8 @@ const kernel = {
 // The image the control and readiness fixtures pin; compiler, linker, gzip and mke2fs come from it.
 const builder =
   'catthehacker/ubuntu@sha256:a17ca1ab0676e450e5383024da90a53521edbbcf1e85b13a4d4a20bd5663eaa9';
-const blankMiB = 128;
+// What an image and everything its machine writes can use. Sparse: the file is about 6 MB, 50 KB compressed.
+const blankMiB = 16 * 1024;
 const target = 'x86_64-unknown-linux-musl';
 const epoch = '1765756800';
 

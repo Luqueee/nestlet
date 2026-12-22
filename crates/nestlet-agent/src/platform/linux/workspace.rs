@@ -77,7 +77,8 @@ fn mount_workspace() -> io::Result<()> {
             target.as_ptr(),
             c"ext4".as_ptr(),
             libc::MS_NOSUID | libc::MS_NODEV,
-            std::ptr::null(),
+            // Else the kernel writes the unused inode tables, and the disk's overlay grows by them.
+            c"noinit_itable".as_ptr().cast(),
         )
     } != 0
     {

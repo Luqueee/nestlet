@@ -43,7 +43,7 @@ export default function FirstMachine() {
             <Note title="Other images">
               Pass an image and a command:{" "}
               <code>nestlet run python:3.13-alpine python3 --version</code> prints{" "}
-              <code>Python 3.13.18</code>. In Nestlet 0.6.3, <code>debian</code> and{" "}
+              <code>Python 3.13.18</code>. In Nestlet 0.6.3 and earlier, <code>debian</code> and{" "}
               <code>ubuntu</code> fail with <code>machine failed to start</code>; Alpine-based
               images work.
             </Note>
