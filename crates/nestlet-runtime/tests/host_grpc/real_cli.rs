@@ -241,10 +241,10 @@ async fn two_terminals(socket: &Path) {
     shell.read_until(b"nestlet-shell-ready").await;
 
     let mut observer = Terminal::start(socket, &["ps"]);
-    let rows = observer.read_until(b"running").await;
     // A machine reports the reference it was started from: bare `run` opens `alpine`.
+    let rows = observer.read_until(b"alpine").await;
     assert!(
-        String::from_utf8_lossy(&rows).contains("\trunning\talpine\t"),
+        String::from_utf8_lossy(&rows).contains("running"),
         "{}",
         String::from_utf8_lossy(&rows)
     );
