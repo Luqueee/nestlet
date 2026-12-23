@@ -380,8 +380,9 @@ async fn real_qemu_nestlet_net_stops_a_root_guest_that_forges_packets() {
 
     // A flow for every port fills its memory limit: the guest loses its network, and only that.
     assert_eq!(fx.network_programs().len(), 1);
-    fx.exec(&id, &["/workload", "forge", "0.0.0.0", "udp", "1", "65535"])
-        .await;
+    // Sending blocks once nothing takes the packets, hence the timeout.
+    let flood = "/bin/busybox timeout -s KILL 10 /workload forge 0.0.0.0 udp 1 65535; true";
+    fx.exec(&id, &["/bin/busybox", "sh", "-c", flood]).await;
     no_network_program_within(fx.root.path(), "a flood").await;
     let (code, output) = fx.exec(&id, &["/workload", "explicit", "argument"]).await;
     assert_eq!(code, 0, "{output}");
