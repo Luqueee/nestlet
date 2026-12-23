@@ -101,10 +101,6 @@ impl Manifest {
         Ok(manifest)
     }
 
-    pub(super) fn version(&self) -> &str {
-        &self.version
-    }
-
     /// Whether the digests are real: every file has a size and a digest other than the placeholder.
     pub(super) fn published(&self) -> bool {
         self.files
@@ -266,7 +262,7 @@ pub(super) async fn install(
         match &source {
             Source::Download => {
                 println!("downloading {} ({} bytes)", entry.name, entry.size);
-                registry::download(&manifest.url(&entry.name), |chunk| {
+                registry::download(&manifest.url(&entry.name), None, |chunk| {
                     staged.write(chunk, limit)
                 })
                 .await
@@ -398,7 +394,7 @@ mod tests {
     #[test]
     fn the_embedded_manifest_is_valid_for_this_version() {
         let manifest = Manifest::embedded().unwrap();
-        assert_eq!(manifest.version(), install::VERSION);
+        assert_eq!(manifest.version, install::VERSION);
         // A binary is released only with the digests of the published files (`bun run guest:pin`).
         assert!(manifest.published());
         assert!(

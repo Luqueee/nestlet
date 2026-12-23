@@ -102,6 +102,25 @@ impl Rig {
         .unwrap();
     }
 
+    /// Publish a build of a branch, next to the releases of `publish`.
+    fn publish_branch(&self, branch: &str, version: &str, state: i64) {
+        self.publish(&[(version, Some(state)), (VERSION, Some(STATE))]);
+        let releases = self.path("releases");
+        fs::write(
+            releases.join("releases.json"),
+            serde_json::json!([{
+                "tag_name": format!("v{VERSION}"), "draft": false, "assets": [asset(VERSION, "uploaded")]
+            }])
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(
+            releases.join("branches.json"),
+            serde_json::json!({ branch: version }).to_string(),
+        )
+        .unwrap();
+    }
+
     fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(self.path("home/bin/nestlet"));
         command
@@ -389,4 +408,63 @@ fn a_version_that_cannot_open_the_state_is_refused() {
             "{failure}"
         );
     }
+}
+
+#[test]
+fn a_branch_is_installed_followed_and_left() {
+    let first = format!("{VERSION}+1a2b3c4d");
+    let rig = Rig::new();
+    rig.publish_branch("feat/x", &first, STATE);
+    // The same number published is still another build.
+    rig.system_daemon(VERSION, Some(STATE));
+    success(&rig.update(&["--branch", "feat/x"]));
+    rig.assert_version(&first);
+    assert_eq!(rig.channel().as_deref(), Some("branch feat/x\n"));
+    assert!(rig.log().ends_with("nestlet daemon install\n"));
+
+    // Without options it takes the newest build of the remembered branch.
+    let rig = Rig::new();
+    let second = format!("{VERSION}+5e6f7a8b");
+    rig.publish_branch("feat/x", &second, STATE);
+    let state = rig.path("home/.local/state/nestlet");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("channel"), "branch feat/x\n").unwrap();
+    success(&rig.update(&[]));
+    rig.assert_version(&second);
+
+    // Back to the published version, whose number is the same.
+    let rig = Rig::new();
+    rig.publish_branch("feat/x", &first, STATE);
+    rig.daemon("home/bin/nestletd", &first, Some(STATE));
+    success(&rig.update(&["--channel", "stable"]));
+    rig.assert_version(VERSION);
+    assert_eq!(rig.channel().as_deref(), Some("stable\n"));
+}
+
+#[test]
+fn a_branch_without_a_build_or_a_wrong_choice_changes_nothing() {
+    let rig = Rig::new();
+    rig.publish_branch("feat/x", &format!("{VERSION}+1a2b3c4d"), STATE);
+    for args in [
+        &["--branch", "feat/y"][..],
+        &["--branch", ""],
+        &["--branch", "a b"],
+        &["--branch"],
+        &["--branch", "feat/x", "--channel", "dev"],
+    ] {
+        rig.assert_unchanged(&rig.update(args));
+    }
+}
+
+#[test]
+fn a_branch_with_a_newer_state_database_asks_even_without_a_daemon() {
+    let version = format!("{VERSION}+1a2b3c4d");
+    let rig = Rig::new();
+    rig.publish_branch("feat/x", &version, STATE + 1);
+    let output = rig.update(&["--branch", "feat/x"]);
+    rig.assert_unchanged(&output);
+    assert!(text(&output.stdout).contains("state database"));
+    assert!(text(&output.stderr).contains("--yes"));
+    success(&rig.update(&["--branch", "feat/x", "--yes"]));
+    rig.assert_version(&version);
 }

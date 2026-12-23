@@ -467,7 +467,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
     let args::Invocation { host, command } = args::parse(args)?;
     let socket = match command {
         args::Command::Version => {
-            println!("nestlet {}", install::VERSION);
+            println!("nestlet {}", install::build_version());
             return Ok(0);
         }
         args::Command::Help => {

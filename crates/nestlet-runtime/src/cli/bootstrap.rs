@@ -132,10 +132,21 @@ pub(super) async fn install(options: &Options) -> Result<u8, Box<dyn Error>> {
     }
     let args = root_arguments(Path::new("/placeholder"), options)?;
     eprintln!(
-        "Verifying the official Nestlet {} release before requesting administrator privileges.",
-        install::VERSION
+        "Verifying the official Nestlet {} {} before requesting administrator privileges.",
+        install::build_version(),
+        if install::BRANCH_BUILD.is_some() {
+            "branch build"
+        } else {
+            "release"
+        }
     );
-    let mut archive = provenance::verified_release(install::VERSION).await?;
+    let mut archive = match install::BRANCH_BUILD {
+        Some((branch, commit)) => {
+            let build = provenance::branch_build(branch, Some(commit)).await?;
+            provenance::verified_branch(&build).await?
+        }
+        None => provenance::verified_release(install::VERSION).await?,
+    };
     validate_archive(&mut archive)?;
     eprintln!(
         "Administrator privileges are required. Continue only if you trust this Nestlet CLI."
