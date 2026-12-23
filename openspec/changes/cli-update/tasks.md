@@ -25,7 +25,11 @@
 
 ## 4. Verification with published versions
 
-- [ ] 4.1 After the owner approves each publication, publish 0.7.1-dev.1 and 0.7.1-dev.2; check that `releases/latest` and `install.sh` still give 0.7.0.
-- [ ] 4.2 Update from dev.1 to dev.2 on a user host and on a system host in the VM, with kept machines and the question answered both ways; record the results.
-- [ ] 4.3 After the owner approves publishing 0.7.1, update from `dev` to it, and return from `dev` to `stable` with the same database. Check the refusal of a newer database with a local build, because no published pair differs.
-- [ ] 4.4 Run the repository checks and `openspec validate --all --strict` on the final commit.
+- [x] 4.1 After the owner approves each publication, publish 0.7.1-dev.1 and 0.7.1-dev.2; check that `releases/latest` and `install.sh` still give 0.7.0.
+  - Both are prereleases with their 16 files; `releases/latest` stayed at v0.7.0 until 0.7.1.
+- [x] 4.2 Update from dev.1 to dev.2 on a user host and on a system host in the VM, with kept machines and the question answered both ways; record the results.
+  - One update replaced the CLI and both daemons in 8 seconds. Answering no, or having no terminal, changed nothing. The kept machine of each daemon stopped, started again and had its file.
+- [x] 4.3 After the owner approves publishing 0.7.1, update from `dev` to it, and return from `dev` to `stable` with the same database. Check the refusal of a newer database with a local build, because no published pair differs.
+  - `dev` went from 0.7.1-dev.2 to 0.7.1, and `stable` then had nothing to install. A build of `main` returned to the published 0.7.1 with `--channel stable`, with the kept machines intact.
+  - A local build with state database 6 was refused 0.7.1, which uses 5, and nothing changed.
+- [x] 4.4 Run the repository checks and `openspec validate --all --strict` on the final commit.
