@@ -265,7 +265,12 @@ fn updates_the_programs_the_user_daemon_and_the_installed_completion() {
 fn nothing_newer_changes_nothing() {
     let rig = Rig::new();
     // Neither the draft nor the release still uploading that `publish` adds counts.
-    rig.publish(&[(VERSION, Some(STATE)), ("99.0.0-dev.1", Some(STATE))]);
+    // The crate may be at a development version, which `stable` does not offer: it is then ahead.
+    rig.publish(&[
+        ("0.0.1", Some(STATE)),
+        (VERSION, Some(STATE)),
+        ("99.0.0-dev.1", Some(STATE)),
+    ]);
     rig.system_daemon(VERSION, Some(STATE));
     let output = rig.update(&[]);
     success(&output);
@@ -337,7 +342,7 @@ fn a_daemon_that_could_not_be_updated_is_named_and_the_next_run_finishes() {
 
     // The same state seen by the CLI under test: it is current and the system daemon is not.
     let rig = Rig::new();
-    rig.publish(&[(VERSION, Some(STATE))]);
+    rig.publish(&[("0.0.1", Some(STATE)), (VERSION, Some(STATE))]);
     rig.system_daemon("0.0.1", None);
     fs::write(rig.path("running-system"), "").unwrap();
     let output = rig.update(&[]);
@@ -436,9 +441,14 @@ fn a_branch_is_installed_followed_and_left() {
     let rig = Rig::new();
     rig.publish_branch("feat/x", &first, STATE);
     rig.daemon("home/bin/nestletd", &first, Some(STATE));
-    success(&rig.update(&["--channel", "stable"]));
+    let channel = if VERSION.contains("-dev.") {
+        "dev"
+    } else {
+        "stable"
+    };
+    success(&rig.update(&["--channel", channel]));
     rig.assert_version(VERSION);
-    assert_eq!(rig.channel().as_deref(), Some("stable\n"));
+    assert_eq!(rig.channel(), Some(format!("{channel}\n")));
 }
 
 #[test]
