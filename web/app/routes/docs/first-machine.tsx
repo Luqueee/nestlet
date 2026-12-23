@@ -78,9 +78,7 @@ export default function FirstMachine() {
         <CodeBlock
           lang="Shell"
           label="Terminal"
-          code={
-            "$ nestlet ps\nNAME                 STATUS         IMAGE                    UPTIME       RESOURCES"
-          }
+          code={"$ nestlet ps\nNAME   STATUS   IMAGE   UPTIME   RESOURCES"}
         />
       </Lesson>
     </>

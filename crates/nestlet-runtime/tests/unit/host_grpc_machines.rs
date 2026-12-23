@@ -1692,6 +1692,26 @@ async fn names_are_unique_among_live_machines_only() {
 }
 
 #[tokio::test]
+async fn machine_ids_are_short_and_a_repeated_one_is_refused() {
+    let f = fixture(&[], 4);
+    let id = f.start("r1", "web").await.unwrap().machine_id;
+    assert_eq!(id.len(), 12);
+    assert!(
+        id.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    );
+    // The registered slot itself, offered again under another request, is a repeated ID.
+    let inner = f.service.inner.as_ref().unwrap();
+    let mut registry = inner.registry.lock().unwrap();
+    let slot = registry.machines[&id].clone();
+    slot.set(MachineState::Destroyed, String::new());
+    let refused = inner.admit(&mut registry, &slot, "r2", String::new());
+    assert_eq!(refused.err().unwrap().code(), Code::Aborted);
+    assert!(Arc::ptr_eq(&registry.machines[&id], &slot));
+    slot.set(MachineState::Running, String::new());
+}
+
+#[tokio::test]
 async fn start_validates_input_before_booting() {
     let f = fixture(&["br0"], 4);
     let bad = [
