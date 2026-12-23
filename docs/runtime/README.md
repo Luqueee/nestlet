@@ -258,7 +258,7 @@ A running daemon restarts and its machines stop, so the command asks first. Kept
 - A branch that changes the guest files has no build, and the `branch-build` run says so.
 - Two branches can use the same state database version for different contents. When a branch changes the database, the command asks first, even without a daemon. Use a test machine for those.
 
-When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`: run `install.sh`, then `nestlet daemon install`.
+When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`, and `update` refuses to return to them because they do not say which state database they use: run `install.sh`, then `nestlet daemon install`.
 
 When upgrading an older installation, stop and disable `nestlet.socket` and `nestlet.service` explicitly in the affected system or user scope before installing the new units. Doing so can interrupt or destroy running machines. Installation refuses while the old units are active or enabled and does not stop them for you. The socket paths do not change.
 

@@ -13,4 +13,6 @@
 - [x] 2.3 Add `--branch`, remember it, follow it and return with `--channel`; tests cover each scenario of `cli-update`, including the same version number and the warning for a higher database.
 - [x] 2.4 Install the system daemon from the build of the CLI's own commit; tests cover the verified archive and an expired build.
 - [x] 2.5 Add help, completion and documentation, and open the pull request with green CI.
-- [ ] 2.6 On the VM, install a branch on a user host and a system host, follow it to a second build and return to `stable`; record the results.
+- [x] 2.6 On the VM, install a branch on a user host and a system host, follow it to a second build and return to `stable`; record the results.
+  - From 0.7.0 to `0.7.0+8d47b64a` and then `0.7.0+baadc47f`: both daemons ran the new build, and a kept machine on each started again with its file.
+  - Returning to the published 0.7.0 is refused, because it has no `--state-version`; `install.sh` and `nestlet daemon install` returned to it with the machines intact. 0.7.1 is the first version that `--channel stable` can return to.
