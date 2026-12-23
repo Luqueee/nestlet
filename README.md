@@ -47,7 +47,7 @@ nestlet daemon install --user         # without root: a host for your user only
 nestlet run -it alpine /bin/sh
 ```
 
-`nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. Versions up to 0.7.0 do not have it: run `install.sh` again. See [Updating](docs/runtime/README.md#updating).
+`nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. Versions up to 0.7.0 do not have it: run `install.sh` again. `nestlet update --branch NAME` installs a branch without a release, with a GitHub session. See [Updating](docs/runtime/README.md#updating).
 
 To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 

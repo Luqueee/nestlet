@@ -28,10 +28,11 @@ pub(super) enum VolumeMode {
 }
 
 /// Which releases `update` offers.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Channel {
     Stable,
     Dev,
+    Branch(String),
 }
 
 impl Channel {
@@ -43,11 +44,23 @@ impl Channel {
         }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub(super) fn name(self) -> &'static str {
+    /// A branch name GitHub could have; everything else is refused before it reaches a URL.
+    pub(super) fn branch(name: &str) -> Option<Self> {
+        let valid = !name.is_empty()
+            && name.len() <= 255
+            && !name.starts_with(['-', '/'])
+            && !name.contains(|c: char| c.is_whitespace() || c.is_control());
+        valid.then(|| Self::Branch(name.to_owned()))
+    }
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl std::fmt::Display for Channel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Stable => "stable",
-            Self::Dev => "dev",
+            Self::Stable => f.write_str("stable channel"),
+            Self::Dev => f.write_str("dev channel"),
+            Self::Branch(name) => write!(f, "branch {name}"),
         }
     }
 }
@@ -179,7 +192,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
     ("snapshot", &["--memory", "--volume-mode", "--help"]),
     ("snapshots", &["rm", "--help"]),
     ("fork", &["--name", "--volume-mode", "--help"]),
-    ("update", &["--channel", "--yes", "--help"]),
+    ("update", &["--channel", "--branch", "--yes", "--help"]),
     ("completion", &["bash", "zsh", "fish", "--help"]),
 ];
 
@@ -245,18 +258,26 @@ fn parse_update(mut args: impl Iterator<Item = OsString>) -> io::Result<Command>
             yes = true;
             continue;
         }
-        let value = match arg.strip_prefix("--channel") {
-            Some("") => args
-                .next()
-                .and_then(|value| value.into_string().ok())
-                .unwrap_or_default(),
-            Some(value) if value.starts_with('=') => value[1..].to_owned(),
+        let (option, value) = match arg.split_once('=') {
+            Some((option, value)) => (option, value.to_owned()),
+            None => (
+                arg.as_str(),
+                args.next()
+                    .and_then(|value| value.into_string().ok())
+                    .unwrap_or_default(),
+            ),
+        };
+        let chosen = match option {
+            "--channel" => Channel::parse(&value)
+                .ok_or_else(|| io::Error::other("the channel is `stable` or `dev`"))?,
+            "--branch" => Channel::branch(&value)
+                .ok_or_else(|| io::Error::other("--branch needs the name of a branch"))?,
             _ => return Err(invalid()),
         };
-        let chosen = Channel::parse(&value)
-            .ok_or_else(|| io::Error::other("the channel is `stable` or `dev`"))?;
         if channel.replace(chosen).is_some() {
-            return Err(invalid());
+            return Err(io::Error::other(
+                "choose one --channel or one --branch, not several",
+            ));
         }
     }
     Ok(Command::Update { channel, yes })

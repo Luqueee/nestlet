@@ -37,14 +37,14 @@ The token is read from `GH_TOKEN`, then `GITHUB_TOKEN`, then `gh auth token`. It
 
 The workflow compiles in the branch and the commit. `--version` adds `+<commit>` and the rest of the program keeps `0.7.0`, so guest files, the engine check and the SDKs see no new version.
 
-`nestlet update` already treats a daemon with an unknown version as different, so returning to `stable` replaces it even when the number is the same.
+`nestlet update` compares what `--version` prints, so returning to `stable` replaces a build even when the number is the same. A branch build without a saved choice follows its own branch.
 
 The system daemon keeps its rule: sudo only runs a verified archive. For a branch build, `daemon install` verifies the build of its own commit instead of a release.
 
 ### 4. What is refused
 
 - **A lower state database version**, as in any update.
-- **A branch that changes the guest files.** The workflow compares `guest-assets.json` with the one of the published version and fails naming the reason. Supporting them needs the 15 MB of guest files in each build and a directory per commit.
+- **A branch that changes the guest files.** The workflow compares `guest-assets.json` with the one of the published version and, if they differ, finishes without a build and with a warning. A failed run would turn the pull request red for a change that is correct. Supporting them needs the 15 MB of guest files in each build and a directory per commit.
 
 ## Risks / Trade-offs
 

@@ -250,6 +250,14 @@ A running daemon restarts and its machines stop, so the command asks first. Kept
 
 `nestlet update --channel dev` also offers development versions (`X.Y.Z-dev.N`), and `--channel stable` goes back to the newest stable one. The choice is kept in `$XDG_STATE_HOME/nestlet/channel`, or in `/var/lib/nestlet/channel` for root. Without `--channel` the command never installs a lower version. It also refuses a version whose daemon could not open the current state database.
 
+`nestlet update --branch NAME` installs the newest build of a branch of the Nestlet repository, `main` included, without waiting for a release. Later updates follow that branch until `nestlet update --channel stable` returns to published versions. `nestlet --version` then ends in the commit, as in `0.7.0+1a2b3c4d`. On a machine without Nestlet, run `install.sh` first.
+
+- GitHub gives these builds only to signed-in users: run `gh auth login`, or set `GH_TOKEN`. Installing a branch as the system daemon needs it too.
+- The build must be signed for that branch and commit. Forks have no builds.
+- GitHub deletes a build after 30 days. The installed programs keep working; `nestlet daemon install` for the system daemon downloads the build again and needs it.
+- A branch that changes the guest files has no build, and the `branch-build` run says so.
+- Two branches can use the same state database version for different contents. When a branch changes the database, the command asks first, even without a daemon. Use a test machine for those.
+
 When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`: run `install.sh`, then `nestlet daemon install`.
 
 When upgrading an older installation, stop and disable `nestlet.socket` and `nestlet.service` explicitly in the affected system or user scope before installing the new units. Doing so can interrupt or destroy running machines. Installation refuses while the old units are active or enabled and does not stop them for you. The socket paths do not change.

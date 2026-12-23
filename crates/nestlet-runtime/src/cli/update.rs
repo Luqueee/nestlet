@@ -1,4 +1,4 @@
-//! `nestlet update`: replace `nestlet` and `nestletd` with a verified release and bring the installed
+//! `nestlet update`: replace `nestlet` and `nestletd` with a verified release or branch build and bring the installed
 //! daemons to it. Nothing changes until the release is verified and the user has agreed.
 
 use std::{
@@ -28,11 +28,11 @@ fn parse(text: &str) -> Option<Version> {
     parts.next().is_none().then_some(version)
 }
 
-fn newest(releases: Vec<String>, channel: Channel) -> Option<(Version, String)> {
+fn newest(releases: Vec<String>, channel: &Channel) -> Option<(Version, String)> {
     releases
         .into_iter()
         .filter_map(|text| Some((parse(&text)?, text)))
-        .filter(|(version, _)| channel == Channel::Dev || version.3 == u64::MAX)
+        .filter(|(version, _)| *channel == Channel::Dev || version.3 == u64::MAX)
         .max()
 }
 
@@ -42,10 +42,6 @@ fn ask(program: &Path, flag: &str) -> Option<String> {
     let text = String::from_utf8(output.stdout).ok()?;
     let word = text.split_whitespace().last()?.to_owned();
     output.status.success().then_some(word)
-}
-
-fn version_of(program: &Path) -> Option<Version> {
-    parse(&ask(program, "--version")?)
 }
 
 fn state_version_of(program: &Path) -> Option<i64> {
@@ -68,10 +64,20 @@ fn channel_file() -> io::Result<PathBuf> {
 
 fn read_channel(file: &Path) -> io::Result<Channel> {
     let text = match fs::read_to_string(file) {
-        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(Channel::Stable),
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => {
+            return Ok(match install::BRANCH_BUILD {
+                Some((branch, _)) => Channel::Branch(branch.to_owned()),
+                None => Channel::Stable,
+            });
+        }
         text => text?,
     };
-    Channel::parse(text.trim()).ok_or_else(|| {
+    let text = text.trim();
+    let channel = match text.strip_prefix("branch ") {
+        Some(branch) => Channel::branch(branch),
+        None => Channel::parse(text),
+    };
+    channel.ok_or_else(|| {
         error(format!(
             "{} does not name a channel: choose one with `nestlet update --channel stable` or `--channel dev`",
             file.display()
@@ -79,12 +85,17 @@ fn read_channel(file: &Path) -> io::Result<Channel> {
     })
 }
 
-fn write_channel(file: &Path, channel: Channel) -> io::Result<()> {
+fn write_channel(file: &Path, channel: &Channel) -> io::Result<()> {
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(file.parent().expect("the channel file has a parent"))?;
-    fs::write(file, format!("{}\n", channel.name()))
+    let text = match channel {
+        Channel::Stable => "stable\n",
+        Channel::Dev => "dev\n",
+        Channel::Branch(name) => &format!("branch {name}\n"),
+    };
+    fs::write(file, text)
 }
 
 /// `bin/<name>` of the archive as an executable file in `dir`, deleted unless it is persisted.
@@ -132,12 +143,14 @@ fn refresh_completions(cli: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the user agrees to stop the machines of the running daemons.
+/// Whether the user agrees to stop the machines of the running daemons and to a new state database.
 fn confirm(user: bool, system: bool) -> io::Result<bool> {
     if !io::stdin().is_terminal() {
-        return Err(error(
-            "the update restarts a running daemon, which stops its machines: pass `--yes` to accept",
-        ));
+        return Err(error(if user || system {
+            "the update restarts a running daemon, which stops its machines: pass `--yes` to accept"
+        } else {
+            "the update may not be reversible: pass `--yes` to accept"
+        }));
     }
     if user {
         eprintln!("The user daemon will restart and its machines will stop.");
@@ -147,9 +160,10 @@ fn confirm(user: bool, system: bool) -> io::Result<bool> {
             "The system daemon will restart and its machines will stop, including those of other users."
         );
     }
-    eprint!(
-        "Machines started with --rm are lost; the others can be started again. Continue? [y/N] "
-    );
+    if user || system {
+        eprintln!("Machines started with --rm are lost; the others can be started again.");
+    }
+    eprint!("Continue? [y/N] ");
     io::stderr().flush()?;
     let mut answer = String::new();
     io::stdin().read_line(&mut answer)?;
@@ -194,30 +208,45 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
     })?;
     let channel_file = channel_file()?;
     let saved = read_channel(&channel_file);
-    let channel = match choice {
-        Some(channel) => channel,
-        None => saved.as_ref().copied().map_err(|e| error(e.to_string()))?,
+    let channel = match (&choice, &saved) {
+        (Some(channel), _) | (None, Ok(channel)) => channel,
+        (None, Err(failure)) => return Err(error(failure.to_string()).into()),
     };
 
+    let own = install::build_version();
     let installed = parse(install::VERSION).ok_or_else(|| error("this build has no version"))?;
-    let (mut target, mut name) = newest(provenance::releases().await?, channel)
-        .ok_or_else(|| error(format!("no {} version is published", channel.name())))?;
-    if choice.is_none() && target < installed {
+    let (mut target, mut name, build) = if let Channel::Branch(branch) = channel {
+        let build = provenance::branch_build(branch, None).await?;
+        let base = build.version.split('+').next().and_then(parse);
+        let target = base.ok_or_else(|| error("the build of the branch has no version"))?;
+        (target, build.version.clone(), Some(build))
+    } else {
+        let (target, name) = newest(provenance::releases().await?, channel)
+            .ok_or_else(|| error(format!("no version is published in the {channel}")))?;
+        (target, name, None)
+    };
+    // A branch build is not a version of a channel, so it is never ahead of one.
+    if choice.is_none() && build.is_none() && install::BRANCH_BUILD.is_none() && target < installed
+    {
         println!(
-            "nestlet {} is ahead of the {} channel ({name}): `nestlet update --channel {1}` goes back",
-            install::VERSION,
-            channel.name()
+            "nestlet {own} is ahead of the {channel} ({name}): `nestlet update --channel {}` goes back",
+            if *channel == Channel::Dev {
+                "dev"
+            } else {
+                "stable"
+            }
         );
-        (target, name) = (installed, install::VERSION.to_owned());
+        (target, name) = (installed, own.clone());
     }
 
     let host = dir.join("nestletd");
-    let replace = installed != target || version_of(&host) != Some(target);
+    let replace = own != name || ask(&host, "--version").as_ref() != Some(&name);
     // Only an explicit channel takes a daemon back: another user may have updated the system one.
     let system_host = setup::system_host();
     let system = system_host.exists()
-        && version_of(&system_host)
-            .is_none_or(|found| found < target || (choice.is_some() && found != target));
+        && ask(&system_host, "--version").is_none_or(|found| {
+            found != name && (choice.is_some() || parse(&found).is_none_or(|found| found <= target))
+        });
     let units = install::config_home()
         .is_ok_and(|config| mine(&config.join("systemd/user/nestletd.service")));
     // Without units, guest assets tell that the user runs `nestletd` by hand.
@@ -229,15 +258,20 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
         if choice.is_some() {
             write_channel(&channel_file, channel)?;
         }
-        println!("nestlet {name} is up to date ({} channel)", channel.name());
+        println!("nestlet {name} is up to date ({channel})");
         return Ok(0);
     }
 
     let mut archive = None;
     let mut state = Some(crate::SCHEMA_VERSION);
     if replace {
-        println!("Verifying the official Nestlet {name} release.");
-        let mut file = provenance::verified_release(&name).await?;
+        let mut file = if let Some(build) = &build {
+            println!("Verifying the build {name} of the {channel}.");
+            provenance::verified_branch(build).await?
+        } else {
+            println!("Verifying the official Nestlet {name} release.");
+            provenance::verified_release(&name).await?
+        };
         bootstrap::validate_archive(&mut file)?;
         state = state_version_of(&extract(&mut file, "nestletd", dir)?);
         archive = Some(file);
@@ -247,7 +281,7 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
         .flatten()
         .filter_map(|program| state_version_of(program))
         .fold(crate::SCHEMA_VERSION, i64::max);
-    match state {
+    let new_state = match state {
         None => {
             return Err(error(format!(
                 "nestlet {name} does not say which state database it uses, so it may be unable to open yours; nothing changed"
@@ -256,27 +290,30 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
         }
         Some(state) if state < current => {
             return Err(error(format!(
-                "nestlet {name} uses version {state} of the state database and yours may already be at version {current}: its daemon would not start. Wait for a {} version that reads it; nothing changed",
-                channel.name()
+                "nestlet {name} uses version {state} of the state database and yours may already be at version {current}: its daemon would not start. Wait for a version that reads it; nothing changed"
             ))
             .into());
         }
-        Some(_) => {}
-    }
+        Some(state) => state > current,
+    };
 
-    println!(
-        "Update from nestlet {} to {name} ({} channel).",
-        install::VERSION,
-        channel.name()
-    );
+    println!("Update from nestlet {own} to {name} ({channel}).");
     if choice == Some(Channel::Dev) && !matches!(saved, Ok(Channel::Dev)) {
         println!(
             "Development versions may change the state database. Going back can then have to wait for a stable version that reads it."
         );
     }
+    // Two branches can give the same number to different databases, so this one is always asked.
+    let risky = build.is_some() && new_state;
+    if risky {
+        println!(
+            "This branch changes the state database, and a branch can still change it again: other versions may be unable to open it. Use a test machine."
+        );
+    }
     let user_running = user && units && daemon::active(true)?;
     let system_running = system && daemon::active(false)?;
-    if (user_running || system_running) && !yes && !confirm(user_running, system_running)? {
+    if (risky || user_running || system_running) && !yes && !confirm(user_running, system_running)?
+    {
         eprintln!("Nothing changed.");
         return Ok(1);
     }
@@ -354,7 +391,8 @@ mod tests {
     #[test]
     fn channels_choose_the_highest_version_they_offer() {
         let releases = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        let pick = |names: &[&str], channel| newest(releases(names), channel).map(|(_, name)| name);
+        let pick =
+            |names: &[&str], channel| newest(releases(names), &channel).map(|(_, name)| name);
         let all = ["0.7.0", "0.7.1-dev.10", "0.7.1-dev.9", "0.6.10"];
         assert_eq!(pick(&all, Channel::Stable).unwrap(), "0.7.0");
         assert_eq!(pick(&all, Channel::Dev).unwrap(), "0.7.1-dev.10");
@@ -380,8 +418,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("nestlet/channel");
         assert_eq!(read_channel(&file).unwrap(), Channel::Stable);
-        write_channel(&file, Channel::Dev).unwrap();
-        assert_eq!(read_channel(&file).unwrap(), Channel::Dev);
+        for channel in [Channel::Dev, Channel::Branch("feat/x".into())] {
+            write_channel(&file, &channel).unwrap();
+            assert_eq!(read_channel(&file).unwrap(), channel);
+        }
         fs::write(&file, "beta\n").unwrap();
         let failure = read_channel(&file).unwrap_err().to_string();
         assert!(failure.contains(file.to_str().unwrap()), "{failure}");

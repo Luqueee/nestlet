@@ -266,7 +266,7 @@ pub(super) async fn install(
         match &source {
             Source::Download => {
                 println!("downloading {} ({} bytes)", entry.name, entry.size);
-                registry::download(&manifest.url(&entry.name), |chunk| {
+                registry::download(&manifest.url(&entry.name), None, |chunk| {
                     staged.write(chunk, limit)
                 })
                 .await

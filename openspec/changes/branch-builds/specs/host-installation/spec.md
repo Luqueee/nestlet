@@ -11,7 +11,7 @@ Each push to a branch of the repository that changes the programs SHALL produce 
 
 #### Scenario: Changed guest files
 - **WHEN** the branch changes `guest-assets.json` without a published version that carries those files
-- **THEN** the run fails with that reason and leaves no build
+- **THEN** the run leaves no build and its summary gives that reason
 
 ### Requirement: Branch builds identify their commit
 `nestlet --version` and `nestletd --version` of a branch build SHALL print the version followed by `+` and the first eight characters of its commit. Published versions SHALL print the version alone.

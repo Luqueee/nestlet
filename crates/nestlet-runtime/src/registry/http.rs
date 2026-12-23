@@ -213,9 +213,11 @@ pub(super) async fn get(
 
 /// GET `url` and hand every piece of the body to `sink`. The URL's own host is the only one
 /// trusted with plain HTTP (when the URL is `http`) and with its own roots; redirects follow
-/// the same rules as a registry's (HTTPS on public addresses). A status other than 200 fails.
+/// the same rules as a registry's (HTTPS on public addresses). `authorization` is not sent to a
+/// redirect target. A status other than 200 fails.
 pub(crate) async fn download(
     url: &str,
+    authorization: Option<&str>,
     mut sink: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     let uri: Uri = url.parse().map_err(|_| denied("the URL is not valid"))?;
@@ -237,7 +239,7 @@ pub(crate) async fn download(
     let home = registries
         .find(&name)
         .ok_or_else(|| denied("the URL host is not a valid name"))?;
-    let mut response = get(&registries, home, uri, None, None).await?;
+    let mut response = get(&registries, home, uri, None, authorization).await?;
     if response.status().as_u16() != 200 {
         return Err(unavailable(format!("HTTP status {}", response.status())));
     }
