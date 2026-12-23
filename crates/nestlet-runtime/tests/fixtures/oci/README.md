@@ -73,6 +73,9 @@ HTTP-capable workload. Its `index.json` SHA-256 is
 The workload's explicit `serve-http` mode listens on guest port 8080 and
 returns `EXTRA` followed by a newline for the host gRPC smoke. The earlier
 index hash `e0648c2b…` identifies the fixture before that mode was added.
+Both hashes are older than `forge ADDRESS tcp|udp FIRST LAST`, which hands the
+gateway raw packets for any address, `127.0.0.1` included, and prints the TCP
+ports that answer.
 
 ## Controlled guest and agent
 

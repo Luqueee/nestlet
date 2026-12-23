@@ -15,6 +15,7 @@
     "guest:build": "bun guest/build.ts",
     "guest:pin": "bun guest/pin.ts",
     "guest:check": "bun guest/pin.ts --check",
+    "net:build": "bun net/build.ts",
     "release:binaries": "bun release/binaries.ts",
     "engine:third-party": "bun engine/build.ts",
     "engine:pack": "bun engine/pack.ts",

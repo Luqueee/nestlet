@@ -2,6 +2,8 @@ mod confined_launch;
 mod image;
 mod launch;
 #[cfg(target_os = "linux")]
+mod nestlet_net;
+#[cfg(target_os = "linux")]
 mod passt;
 mod qmp;
 
@@ -29,6 +31,9 @@ pub struct QemuBackend {
     passt: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     passt_dir: Option<PathBuf>,
+    /// `nestlet-net`, used instead of `passt` when set.
+    #[cfg(target_os = "linux")]
+    nestlet_net: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     #[cfg(target_os = "linux")]
     qmp_stream: bool,
@@ -49,6 +54,8 @@ impl QemuBackend {
             passt: None,
             #[cfg(target_os = "linux")]
             passt_dir: None,
+            #[cfg(target_os = "linux")]
+            nestlet_net: None,
             data_dir: None,
             #[cfg(target_os = "linux")]
             qmp_stream: false,
@@ -72,6 +79,15 @@ impl QemuBackend {
     #[cfg(target_os = "linux")]
     pub fn with_passt_dir(mut self, dir: PathBuf) -> Self {
         self.passt_dir = Some(dir);
+        self
+    }
+
+    /// Offer user-mode networking, served by the `nestlet-net` at `executable` instead of passt.
+    /// Linux machines use passt; the tests run them with the program of the other systems.
+    #[cfg(target_os = "linux")]
+    #[doc(hidden)]
+    pub fn with_nestlet_net(mut self, executable: PathBuf) -> Self {
+        self.nestlet_net = Some(executable);
         self
     }
 
@@ -141,7 +157,7 @@ impl QemuBackend {
     ) -> io::Result<QemuMachine> {
         launch::launch(
             &self.executable,
-            self.passt.as_deref(),
+            (self.passt.as_deref(), self.nestlet_net.as_deref()),
             self.passt_dir.as_deref(),
             (
                 self.data_dir.as_deref(),
@@ -173,8 +189,13 @@ impl Backend for QemuBackend {
             },
             console: Some("ttyS0"),
             #[cfg(target_os = "linux")]
-            user_network: self.passt.is_some().then_some(UserNetwork {
-                dns: passt::RESOLVER,
+            user_network: match (&self.nestlet_net, &self.passt) {
+                (Some(_), _) => Some(passt::GATEWAY),
+                (None, Some(_)) => Some(passt::RESOLVER),
+                (None, None) => None,
+            }
+            .map(|dns| UserNetwork {
+                dns,
                 host_forwards: true,
             }),
             #[cfg(not(target_os = "linux"))]
@@ -439,6 +460,8 @@ struct QemuMachine {
     /// Declared after `child`: it ends with the machine.
     #[cfg(target_os = "linux")]
     passt: Option<passt::Passt>,
+    #[cfg(target_os = "linux")]
+    nestlet_net: Option<nestlet_net::NestletNet>,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
     qmp: Option<Monitor>,
@@ -457,6 +480,7 @@ impl Machine for QemuMachine {
         #[cfg(target_os = "linux")]
         {
             self.passt = None;
+            self.nestlet_net = None;
         }
         result
     }
@@ -842,5 +866,8 @@ mod tests {
         let network = caps.user_network.unwrap();
         assert_eq!(network.dns, std::net::Ipv4Addr::new(10, 0, 2, 3));
         assert!(network.host_forwards);
+        let backend = backend.with_nestlet_net("nestlet-net".into());
+        let network = backend.capabilities().user_network.unwrap();
+        assert_eq!(network.dns, std::net::Ipv4Addr::new(10, 0, 2, 2));
     }
 }

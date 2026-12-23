@@ -81,6 +81,9 @@ await steps.run(
 );
 await steps.run('Go client checks', ['make', '-C', 'sdks/go', 'verify'], { env: host });
 await steps.run('Python client checks', ['make', '-C', 'sdks/python', 'verify'], { env: host });
+await steps.run('network helper vet', ['go', '-C', 'helpers/net', 'vet', './...']);
+await steps.run('network helper tests', ['go', '-C', 'helpers/net', 'test', './...']);
+await steps.run('network helper builds', ['bun', 'scripts/net/build.ts']);
 await steps.run('OpenSpec validation', [
   'openspec',
   'validate',

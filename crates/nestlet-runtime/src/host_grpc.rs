@@ -498,6 +498,8 @@ impl Config {
             Some(passt) => backend.with_passt(passt),
             None => backend,
         };
+        #[cfg(target_os = "linux")]
+        let backend = crate::host::with_test_network(backend);
         let nat = match (
             self.nat,
             nestlet_vmm::Backend::capabilities(&backend).user_network,

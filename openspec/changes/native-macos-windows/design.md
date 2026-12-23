@@ -52,7 +52,7 @@ Before any port, a throwaway Rust program ran the guest files of `v0.7.1-dev.2` 
 - The kernel's console messages took about half of the boot, which fell to 10 s with `quiet`.
 - QEMU's software emulation booted in 5.5 s in the same virtual machine, faster than WHPX.
 
-We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Phase 5 starts after that measurement. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
+We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Phase 5 starts after that measurement, and nobody can take it yet: on 2026-12-23 the user said that they have no such computer. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
 
 ### 2. QEMU on Windows, not a new backend
 
@@ -67,7 +67,7 @@ Its ready-made program, `gvproxy`, does not fit: it always serves an API on port
 `nestlet-net` is a small Go program on the library, one process per machine:
 
 - It takes a configuration on standard input: subnet, addresses, forwards. It serves no API, to the guest or to the host.
-- Its address table has one entry, which sends `0.0.0.0` to an address that never answers. The library drops packets to `127.0.0.0/8` by itself but would dial `0.0.0.0`, which means `localhost` on macOS and Linux.
+- Its address table has two entries, and both send to an address that never answers: `0.0.0.0` and the gateway. The library drops packets to `127.0.0.0/8` by itself but would send a UDP packet for `0.0.0.0`, which means `localhost` on macOS and Linux. It would also dial the gateway's address for a port that the gateway does not serve, and the host's own network may have a computer with that address.
 - It listens for forwards only on `127.0.0.1`.
 - It ends when its standard input closes: the host closes it with the machine, and the system closes it if the host dies. A datagram socket does not always report that its other end is gone.
 

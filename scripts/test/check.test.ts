@@ -58,7 +58,8 @@ if [[ $FAIL_TYPESCRIPT == yes ]]; then exit 8; fi`,
 if [[ $FAIL_GO == yes && $* == *sdks/go* ]]; then exit 9; fi
 if [[ $FAIL_PYTHON == yes && $* == *sdks/python* ]]; then exit 10; fi`,
   );
-  await stub('go', 'exit 0');
+  await stub('go', String.raw`printf 'go %s\n' "$*" >>"$LOG"`);
+  await stub('bun', String.raw`printf 'bun %s\n' "$*" >>"$LOG"`);
   await stub('uv', 'exit 0');
   await stub(
     'cargo',
@@ -123,6 +124,8 @@ test('local checks pass and never start the rig', async () => {
     'npm --prefix sdks/typescript run verify',
     'make -C sdks/go verify',
     'make -C sdks/python verify',
+    'go -C helpers/net test ./...',
+    'bun scripts/net/build.ts',
   ]) {
     expect(calls).toContain(line);
   }

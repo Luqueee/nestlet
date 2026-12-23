@@ -63,7 +63,10 @@ impl Harness {
                 let backend = QemuBackend::new(system, images.clone());
                 // passt serves the user-mode network: required, so no network case skips.
                 #[cfg(target_os = "linux")]
-                let backend = backend.with_passt(crate::registry::executable("passt"));
+                let backend = match std::env::var_os("NESTLET_TEST_NETWORK_HELPER") {
+                    Some(helper) => backend.with_nestlet_net(helper.into()),
+                    None => backend.with_passt(crate::registry::executable("passt")),
+                };
                 Self {
                     backend: Arc::new(backend),
                     platform: Platform::LINUX_X86_64,
