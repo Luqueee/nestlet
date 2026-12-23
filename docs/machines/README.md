@@ -88,7 +88,7 @@ nestletd /etc/nestlet/host.json
 **Go** (module `github.com/Luqueee/nestlet/sdks/go`, package `nestlet`; Go 1.26 per `go.mod`):
 
 ```sh
-go get github.com/Luqueee/nestlet/sdks/go/src@v0.4.0
+go get github.com/Luqueee/nestlet/sdks/go/src
 ```
 
 Releases are tagged `sdks/go/v<version>` (the module lives in `sdks/go`); `@latest` resolves the newest tag. From a checkout, use a `replace` directive to `sdks/go`.
