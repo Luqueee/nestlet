@@ -116,7 +116,8 @@ if (kind === 'sdk') {
   await steps.run('npm version', ['npm', 'version', version, '--no-git-tag-version'], { cwd: 'sdks/typescript' });
   const pin = 'sdks/typescript/package.json';
   await Bun.write(pin, pinNpmEngine(await Bun.file(pin).text(), host, manifestSha256, addonSha256));
-  await steps.run('package-lock.json', ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: 'sdks/typescript' });
+  // A cached answer from before the engine was published drops the optional engine without an error.
+  await steps.run('package-lock.json', ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--prefer-online', '--no-audit', '--no-fund'], { cwd: 'sdks/typescript' });
   await Bun.write(pyproject, bumped);
   await Bun.write('sdks/python/src/nestlet/_engine_pin.py', pythonEnginePin({ version: host, manifestSha256, librarySha256: digests[library] }));
   await steps.run('uv.lock', ['uv', 'lock'], { cwd: 'sdks/python' });
