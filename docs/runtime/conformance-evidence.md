@@ -1,6 +1,6 @@
 # Conformance evidence
 
-Which test proves each capability that `MachinesService.NegotiateCapabilities` advertises (`api/nestlet/machines/v1/machines.proto`). The tables map capabilities to tests and record no results: nothing in them was run when they were written. What actually ran is in [Recorded run](#recorded-run-2026-12-15) below, in the evidence tables of [the runtime guide](README.md) and in [macOS guests](../macos/README.md).
+Which test proves each capability that `MachinesService.NegotiateCapabilities` advertises (`api/nestlet/machines/v1/machines.proto`). The tables map capabilities to tests and record no results: nothing in them was run when they were written. What actually ran is in [Recorded run](#recorded-run-2026-12-15) and [Python SDK](#recorded-run-of-the-python-sdk-2026-12-23) below, in the evidence tables of [the runtime guide](README.md) and in [macOS guests](../macos/README.md).
 
 Levels:
 
@@ -27,8 +27,8 @@ Every row's host assumption includes QEMU with KVM on Linux x86-64 and a host st
 | `images`, `max_archive_bytes` | an empty image catalog for the host | `real/images.test.mjs`, `real/image-start.test.mjs`, `real/volumes.test.mjs` | `crates/nestlet-runtime/tests/unit/images.rs`, `oci_cache.rs`; `unit/machines/images.test.mjs`, `image-start.test.mjs` | none stated |
 | `image_pull`, `registries`             | network access from the host to a permitted registry                                                                     | `real/pull.test.mjs` (a permitted registry; a public Docker Hub image)                                                                                                                                                                                        | `crates/nestlet-runtime/tests/registry_pull.rs`; `unit/machines/pull.test.mjs`                                                                                       | registries outside `registries` are refused                                                                                                                      |
 | `build`, `build_networks`              | the build VM                                                                                                             | `real/build.test.mjs`                                                                                                                                                                                                                                         | `crates/nestlet-runtime/tests/unit/build_stage.rs`, `dockerfile.rs`; `unit/machines/build*.test.mjs`                                                                 | a build asks only for networks listed in `build_networks`                                                                                                        |
-| `commit`                               | the build VM                                                                                                             | `real/commit.test.mjs`; conformance `images.commit-keeps-machine-running`, `images.commit-refused`, `images.commit-system-disk-machine-refused`, `builds.build-commit-reuse` (both SDKs, real host)                                                                                                                                                                                                                                        | `unit/machines/commit.test.mjs`                                                                                                                                      | none stated                                                                                                                                                      |
-| `machine_lease_ms`                     | none                                                                                                                     | `real/restart.test.mjs` ("a machine whose owner goes silent is reclaimed by the host, stopped or not"), `real/owner-reclaim.test.mjs`; conformance `machines.abandon-is-reclaimed` (both SDKs, real host)                                                                                                                                                        | `unit/machines/owner.test.mjs`                                                                                                                                       | none stated                                                                                                                                                      |
+| `commit`                               | the build VM                                                                                                             | `real/commit.test.mjs`; conformance `images.commit-keeps-machine-running`, `images.commit-refused`, `images.commit-system-disk-machine-refused`, `builds.build-commit-reuse` (Go and TypeScript, real host)                                                                                                                                                                                                                                        | `unit/machines/commit.test.mjs`                                                                                                                                      | none stated                                                                                                                                                      |
+| `machine_lease_ms`                     | none                                                                                                                     | `real/restart.test.mjs` ("a machine whose owner goes silent is reclaimed by the host, stopped or not"), `real/owner-reclaim.test.mjs`; conformance `machines.abandon-is-reclaimed` (Go and TypeScript, real host)                                                                                                                                                        | `unit/machines/owner.test.mjs`                                                                                                                                       | none stated                                                                                                                                                      |
 
 Contract handling in the SDK (a peer that serves another service version, or advertises a capability it does not implement, is `UnsupportedHostError`) is unit-level only: `sdks/typescript/test/unit/host-contract.test.mjs`. `Negotiate` carries no version number.
 
@@ -71,7 +71,7 @@ Real-host scenarios have not run in CI; a claim of conformance names the host ki
 
 ## Recorded run (2026-12-15)
 
-One run of the conformance scenarios of `api/conformance/scenarios` through both SDKs against a real `nestlet-host`, on commit `3ad58bf` of `main`. It is a record of one lab machine on one day, not a claim about other hosts.
+One run of the conformance scenarios of `api/conformance/scenarios` through the Go and TypeScript SDKs against a real `nestlet-host`, on commit `3ad58bf` of `main`. It is a record of one lab machine on one day, not a claim about other hosts.
 
 **Host.** AMD Ryzen 7 9700X, Linux 7.3.8 (CachyOS), `/dev/kvm` accessible, QEMU and `qemu-img` 11.1.4, OVMF (`edk2` 4M code and vars), Rust 1.100.1, Go 1.26.0, Node 25.9.0. `nestlet-host` built in the dev profile.
 
@@ -104,3 +104,20 @@ Wall time 555 s (TypeScript) and 503 s (Go), both running at once on one machine
 - The fake-host run is the CI job `client`/`go`; the real-guest runs are not part of CI.
 
 **Combinations refused in that historical run** included image mounts and mounting the same image-backed volume twice. Those restrictions do not describe the current directory-volume design; the real-guest coverage above predates it.
+
+## Recorded run of the Python SDK (2026-12-23)
+
+The Python runner on both kinds of host, on the branch that added the SDK, compared with the Go and TypeScript runners on the same machine and the same guest and host builds. It is a record of one lab machine on one day.
+
+**Machine.** AMD Ryzen 7 9700X, Linux 7.3.9 (CachyOS), QEMU 11.1.4, Python 3.12.12. The embedded runs use the published 0.7.0 engine; for Python, with `libnestlet_ffi.so` built from the branch.
+
+| Host | Python | Go | TypeScript |
+| --- | --- | --- | --- |
+| Embedded engine, 108 scenarios | 78 passed, 0 failed, 30 skipped | 78 passed, 0 failed, 30 skipped | 78 passed, 0 failed, 30 skipped |
+| External `nestletd` 0.7.0, the 102 scenarios `nestlet-rig` runs | 98 passed, 0 failed, 4 skipped | 98 passed, 0 failed, 4 skipped | 98 passed, 0 failed, 4 skipped |
+
+Every scenario had the same status and the same cause of skip in the three SDKs.
+
+**How it ran.** Go and TypeScript on the external host: `nestlet-rig run --sdk go,ts` on one node. Python: one `nestlet-rig sandbox -- python -m conformance --host real --id <id>` per scenario, on the guests that run had prepared. Embedded: `make conformance-engine`, `go run ./conformance --host engine` and `node test/conformance/run.ts --host embedded`, with an empty `PATH` and no daemon.
+
+**Skips on the external host.** Two scenarios need a bridge, which was not configured. The two `forwarding` scenarios need `passt`, which is not in the `PATH` that the rig prepares; with `passt` added to it, both passed from Python.

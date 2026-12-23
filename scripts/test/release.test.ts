@@ -1,7 +1,9 @@
 // `release:prepare` must move every crate together and never reuse or skip back a version.
 import { expect, test } from 'bun:test';
 import { root } from '../lib/root';
-import { bumpCargoToml, bumpManifest, checkNewer, parseHostVersion, parseVersion, pinNpmEngine, sdkHostVersion } from '../release/version';
+import {
+  bumpCargoToml, bumpManifest, bumpPyproject, checkNewer, parseHostVersion, parseVersion, pinNpmEngine, pythonEngine, pythonEnginePin, sdkHostVersion,
+} from '../release/version';
 
 const crate = `[package]
 name = "nestlet-runtime"
@@ -39,6 +41,21 @@ test('npm engine pins both release assets and its exact platform package', () =>
   expect(pkg.nestletEmbedded).toEqual({ version: '0.6.1', manifestSha256: manifest, addonSha256: addon });
   expect(pkg.optionalDependencies['@nestlet/engine-linux-x64']).toBe('0.6.1');
   expect(() => pinNpmEngine('{}', '0.6.1', 'bad', addon)).toThrow('SHA-256');
+});
+
+test('the Python package moves its own version only, and shares it with npm', async () => {
+  const text = await Bun.file(`${root}/sdks/python/pyproject.toml`).text();
+  const { version } = await Bun.file(`${root}/sdks/typescript/package.json`).json();
+  const field = `\nversion = "${version}"\n`;
+  expect(text).toContain(field);
+  expect(bumpPyproject(text, '99.0.0')).toBe(text.replace(field, '\nversion = "99.0.0"\n'));
+  expect(() => bumpPyproject('[tool.x]\nversion = "1.0.0"\n', '99.0.0')).toThrow('no project version');
+});
+
+test('the Python engine pin reads back, and refuses a missing digest', () => {
+  const pin = { version: '0.7.1', manifestSha256: 'a'.repeat(64), librarySha256: 'b'.repeat(64) };
+  expect(pythonEngine(pythonEnginePin(pin))).toEqual(pin);
+  expect(() => pythonEnginePin({ ...pin, librarySha256: '' })).toThrow('SHA-256');
 });
 
 test('development versions sort by number and before their final version', () => {

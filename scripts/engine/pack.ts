@@ -3,6 +3,7 @@
 // With the static `nestletd`, the Node addon and guest assets it makes
 //   nestlet-engine-<version>-x86_64-linux.tar.gz (+ .sha256): bin/ firmware/ guest/ lib/ share/ MANIFEST.json NOTICE SOURCES.txt
 //   nestlet-engine-<version>-sources.tar (+ .sha256): the source archives of the third-party programs
+//   nestlet-ffi-<version>-x86_64-linux.so (+ .sha256): the C library that the Python SDK loads
 //   MANIFEST.json (+ .sha256): the same manifest as in the engine archive, for independent pinning
 // into --out (default dist/engine/<version>). Names are sorted and owner, mode and mtime fixed under
 // `gzip -n`, so the same inputs give the same bytes; the third-party programs themselves are built
@@ -41,6 +42,7 @@ const workDir = abs(opts.get('--work') ?? `${root}/dist/engine/.work`);
 const name = `nestlet-engine-${version}-x86_64-linux.tar.gz`;
 const sourcesName = `nestlet-engine-${version}-sources.tar`;
 const addonName = `nestlet-addon-${version}-x86_64-linux.node`;
+const libraryName = `nestlet-ffi-${version}-x86_64-linux.so`;
 
 requireTools(['tar', 'gzip', 'cargo']);
 const steps = new Steps((step, status) => `engine pack failed at: ${step} (exit ${status})`);
@@ -128,6 +130,7 @@ await Bun.write(`${outDir}/MANIFEST.json.sha256`, `${await sha256File(`${outDir}
 // The addon is pinned separately: it must not be copied into every sealed engine asset set.
 await copy(addon, `${workDir}/stage/lib/nestlet.node`, '755');
 await copy(addon, `${outDir}/${addonName}`, '755');
+await copy(`${root}/target/x86_64-unknown-linux-gnu/release/libnestlet_ffi.so`, `${outDir}/${libraryName}`, '755');
 
 const tar = (dir: string, file: string, members: string[]) => [
   'tar', '--sort=name', `--mtime=@${epoch}`, '--owner=0', '--group=0', '--numeric-owner', '--format=gnu',
@@ -138,7 +141,7 @@ await steps.run('gzip -n', ['gzip', '-n', '-9', `${workDir}/${name.slice(0, -3)}
 const archives = [...new Bun.Glob('*').scanSync({ cwd: sources })].sort();
 await steps.run('sources tar', [...tar(sources, `${outDir}/${sourcesName}`, archives), '-C', root, 'Cargo.lock']);
 await Bun.write(`${outDir}/${name}`, Bun.file(`${workDir}/${name}`));
-for (const file of [name, sourcesName, addonName]) {
+for (const file of [name, sourcesName, addonName, libraryName]) {
   const line = `${await sha256File(`${outDir}/${file}`)}  ${file}\n`;
   await Bun.write(`${outDir}/${file}.sha256`, line);
   console.log(line.trim());

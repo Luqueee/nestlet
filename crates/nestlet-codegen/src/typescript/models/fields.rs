@@ -66,16 +66,9 @@ pub(super) fn map_field(
         checks: Vec::new(),
         local: None,
     };
-    let values: Vec<String> = validate
+    let values = validate
         .as_ref()
-        .and_then(|v| v.get_field_by_name("values"))
-        .and_then(|v| {
-            v.as_list().map(|l| {
-                l.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect()
-            })
-        })
+        .map(|v| strings(v, "values"))
         .unwrap_or_default();
     let mut mapped = match (repr.as_str(), f.kind()) {
         ("map", Kind::Message(entry)) if f.is_list() => {

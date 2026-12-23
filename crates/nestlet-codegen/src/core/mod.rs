@@ -8,7 +8,7 @@ mod names;
 mod params;
 
 pub(crate) use context::{Context, Docs, stem};
-pub(crate) use names::upper_snake;
+pub(crate) use names::{quote, upper_snake};
 pub use params::Params;
 
 use prost_reflect::DescriptorPool;

@@ -1,6 +1,8 @@
-// Rules of `release:check-sdk` without I/O (except the TypeScript surface reader), so they are testable.
+// Rules of `release:check-sdk` without I/O (except the two readers of source code), so they are testable.
 import { createRequire } from 'node:module';
 import type * as TS from 'typescript';
+import { root } from '../lib/root';
+import { exec } from '../lib/run';
 import { parseVersion } from './version';
 
 export type Verdict = 'none' | 'compatible' | 'incompatible';
@@ -53,6 +55,25 @@ export function parseGorelease(text: string): Report {
   if (found.incompatible.length) return { verdict: 'incompatible', changes: found.incompatible };
   if (found.compatible.length) return { verdict: 'compatible', changes: found.compatible };
   return { verdict: 'none', changes: [] };
+}
+
+/**
+ * What griffe finds incompatible in `sdks/python` of the repository `repo` since `ref`. It does not
+ * report additions. A base without the package has nothing to compare. Needs uv.
+ */
+export async function pythonReport(repo: string, ref: string): Promise<Report> {
+  const run = (cmd: string[]) => exec(cmd, { cwd: repo, stdout: 'pipe', stderr: 'pipe' });
+  const base = await run(['git', 'ls-tree', '--name-only', ref, 'sdks/python/src/nestlet']);
+  if (base.status) throw new Error(`git ls-tree failed:\n${base.stderr}`);
+  if (!base.stdout) return { verdict: 'none', changes: [] };
+  const { status, stdout, stderr } = await run([
+    'uv', 'run', '--project', `${root}/sdks/python`, '--locked', '--quiet',
+    'griffe', 'check', 'nestlet', '--against', ref, '--search', 'sdks/python/src', '--format', 'oneline',
+  ]);
+  if (!status) return { verdict: 'none', changes: [] };
+  const changes = `${stdout}\n${stderr}`.split('\n').filter((line) => /^\S+:\d+: /.test(line));
+  if (!changes.length) throw new Error(`griffe failed:\n${stdout}${stderr}`);
+  return { verdict: 'incompatible', changes };
 }
 
 /** exported name -> normalized declaration text; the conservative rule of the TypeScript SDK. */

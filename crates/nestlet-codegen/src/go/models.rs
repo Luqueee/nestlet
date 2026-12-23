@@ -6,9 +6,12 @@ use prost_reflect::{
     MessageDescriptor,
 };
 
-use super::{Member, exported, literal, local, member, pb_field, pb_message, quote, struct_decl};
-use crate::core::model::{Extensions, field_options_type, flag, option, option_message, text};
-use crate::core::{Context, upper_snake};
+use super::{Member, exported, literal, local, member, pb_field, pb_message, struct_decl};
+use crate::core::model::{
+    Extensions, enum_values, field_options, flag, gate, option, option_message, strings, synthetic,
+    text,
+};
+use crate::core::{Context, quote};
 
 pub fn go_scalar(kind: &Kind) -> Option<&'static str> {
     Some(match kind {
@@ -36,30 +39,6 @@ fn is_zero(f: &FieldDescriptor, get: &str) -> String {
     }
 }
 
-fn field_opts(cx: &Context, f: &FieldDescriptor) -> DynamicMessage {
-    option(&f.options(), &cx.ext.field)
-        .unwrap_or_else(|| DynamicMessage::new(field_options_type(cx.ext)))
-}
-
-fn synthetic(o: &prost_reflect::OneofDescriptor) -> bool {
-    o.fields()
-        .next()
-        .is_some_and(|f| f.field_descriptor_proto().proto3_optional())
-}
-
-/// The strings of a repeated string option.
-fn strings(m: &DynamicMessage, name: &str) -> Vec<String> {
-    m.get_field_by_name(name)
-        .and_then(|v| {
-            v.as_list().map(|l| {
-                l.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
-}
-
 /// One field of a model: its member, the statements that compute it and its value.
 struct Part {
     member: Member,
@@ -67,35 +46,6 @@ struct Part {
     /// Key of the composite literal.
     key: String,
     value: String,
-}
-
-struct Gate {
-    state_field: String,
-    state: String,
-    requires: String,
-    otherwise: String,
-    fields: Vec<String>,
-}
-
-fn gate(m: &MessageDescriptor, o: &DynamicMessage) -> Result<Option<Gate>, String> {
-    let Some(g) = option_message(o, "gate") else {
-        return Ok(None);
-    };
-    let field = |role: &str, name: String| {
-        m.get_field_by_name(&name)
-            .map(|f| f.name().to_owned())
-            .ok_or_else(|| format!("{}: gate {role} `{name}` is not a field", m.full_name()))
-    };
-    Ok(Some(Gate {
-        state_field: field("state_field", text(&g, "state_field"))?,
-        state: text(&g, "state"),
-        requires: field("requires", text(&g, "requires"))?,
-        otherwise: text(&g, "otherwise"),
-        fields: strings(&g, "fields")
-            .into_iter()
-            .map(|f| field("field", f))
-            .collect::<Result<_, _>>()?,
-    }))
 }
 
 /// The model a message becomes: its name below the package, or `name` of its option.
@@ -123,19 +73,7 @@ fn enum_model(cx: &Context, e: &EnumDescriptor) -> Result<Option<String>, String
     let Some(name) = cx.enum_name(e) else {
         return Ok(None);
     };
-    let prefix = format!("{}_", upper_snake(e.name()));
-    let mut values = Vec::new();
-    for v in e.values() {
-        let Some(suffix) = v.name().strip_prefix(&prefix) else {
-            return Err(format!(
-                "{}: value does not start with `{prefix}`",
-                v.full_name()
-            ));
-        };
-        if suffix != "UNSPECIFIED" {
-            values.push((v.name().to_owned(), suffix.to_lowercase().replace('_', "-")));
-        }
-    }
+    let values = enum_values(e)?;
     let width = values
         .iter()
         .map(|(_, s)| format!("{name}{}", member(s)).len())
@@ -157,10 +95,10 @@ fn enum_model(cx: &Context, e: &EnumDescriptor) -> Result<Option<String>, String
         local(&name),
         wire_enum(e)
     );
-    for (wire_name, s) in &values {
+    for (v, s) in &values {
         out += &format!(
             "\tcase {}:\n\t\treturn {name}{}, true\n",
-            wire_value(e, wire_name),
+            wire_value(e, v.name()),
             member(s)
         );
     }
@@ -352,7 +290,7 @@ fn model(cx: &Context, m: &MessageDescriptor, split: bool) -> Result<String, Str
     let mut parts: Vec<Part> = Vec::new();
     let mut checks: Vec<String> = Vec::new();
     for f in m.fields() {
-        let opts = field_opts(cx, &f);
+        let opts = field_options(cx.ext, &f);
         if !text(&opts, "internal").is_empty()
             || f.containing_oneof().is_some_and(|o| !synthetic(&o))
         {
@@ -374,17 +312,14 @@ fn model(cx: &Context, m: &MessageDescriptor, split: bool) -> Result<String, Str
         let mut value = mapped.value;
         let mut ty = mapped.ty;
         if let Some(g) = &gate {
-            if f.name() == g.state_field {
-                let required = m
-                    .get_field_by_name(&g.requires)
-                    .map(|r| format!("v.Get{}() != \"\"", pb_field(r.name())))
-                    .unwrap_or_default();
+            if f == g.state_field {
+                let required = format!("v.Get{}() != \"\"", pb_field(g.requires.name()));
                 let constant = format!("{ty}{}", member(&g.state));
                 let other = format!("{ty}{}", member(&g.otherwise));
                 pre += &format!(
                     "confirmed := {value} == {constant} && {required}\nif {value} == {constant} && !confirmed {{\n\t{value} = {other}\n}}\n"
                 );
-            } else if g.fields.contains(&f.name().to_owned()) {
+            } else if g.fields.contains(&f) {
                 if !pre.is_empty() && !f.is_list() {
                     return Err(format!("{}: a gated field must be plain", f.full_name()));
                 }
@@ -427,7 +362,7 @@ fn model(cx: &Context, m: &MessageDescriptor, split: bool) -> Result<String, Str
         let access = format!("v.Get{}()", pb_field(oneof.name()));
         checks.push(format!("{access} == nil"));
         for f in oneof.fields() {
-            let opts = field_opts(cx, &f);
+            let opts = field_options(cx.ext, &f);
             let public = text(&opts, "public_name");
             if public.is_empty() {
                 return Err(format!(

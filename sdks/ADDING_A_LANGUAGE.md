@@ -81,4 +81,11 @@ Reading the guide against the Go SDK, these were needed in practice and were not
 - **Toolchain prerequisites.** Every local `verify` needs the language toolchain, `make`, the pinned plugins on `PATH` (or a documented variable) and `cargo` (or a built plugin).
 - **Process cleanup.** The launcher must not leave the host or QEMU running after a failed run.
 
-What this list is based on: the Go SDK that exists, not a second language written from this guide. The first person who follows it for a third language will find more.
+The Python SDK was the first written from this guide. It added these:
+
+- **An event loop needs to know which ABI calls block.** Loading the library, opening a runtime and closing one do. The rest return at once and signal a descriptor, so they can run on the loop's thread. That also keeps a call from being freed while another thread uses it.
+- **The embedded transport needs no gRPC library.** The ABI takes the method path and the message bytes, so an SDK can commit the messages without service stubs and load gRPC only for an external host.
+- **A forked child inherits a runtime it cannot use.** Refuse operations in a process other than the one that opened the client.
+- **The release has to find the engine.** Beside the wrapper itself: the pin in `scripts/release/prepare.ts`, the version and API checks in `scripts/release/version.ts` and `sdk-api.ts`, the registry in the `sdk-release` workflow, and the shared library in the assets of the host release.
+
+This list comes from two SDKs. The next language will find more.

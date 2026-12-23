@@ -1,10 +1,10 @@
 # Running machines
 
-Operator and SDK guide for **machines**: VMs booted from sealed system disks (or local OCI images) and driven through `nestlet.machines.v1.MachinesService` with the [Go](../../sdks/go/README.md) or [TypeScript](../../sdks/typescript/README.md) SDK. It covers installing and configuring a host with a `system` section, who owns a machine, what is exposed to a network, which files hold secrets, how to go back, and what replaced the workspace service. It states only what the code or the repository's own docs show; anything else is marked `TO CONFIRM` with the file that was read.
+Operator and SDK guide for **machines**: VMs booted from sealed system disks (or local OCI images) and driven through `nestlet.machines.v1.MachinesService` with the [Go](../../sdks/go/README.md), [TypeScript](../../sdks/typescript/README.md) or [Python](../../sdks/python/README.md) SDK. It covers installing and configuring a host with a `system` section, who owns a machine, what is exposed to a network, which files hold secrets, how to go back, and what replaced the workspace service. It states only what the code or the repository's own docs show; anything else is marked `TO CONFIRM` with the file that was read.
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
-**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
+**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Python SDK has no release yet; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
 
 ## Installation
 
@@ -107,6 +107,14 @@ npm ci --ignore-scripts && npm run verify && npm pack   # needs protoc 36.2 and 
 npm install /path/to/nestlet-*.tgz               # in the consumer
 ```
 
+**Python** (`nestlet`, Python 3.11 or later): not on PyPI yet. From a checkout, build the wheel and install it. It has no engine, so it can only connect to a host:
+
+```sh
+cd sdks/python
+uv build --wheel                       # writes dist/nestlet-<version>-py3-none-any.whl
+pip install dist/nestlet-*.whl         # in the consumer
+```
+
 ### Connect to a host, or use the embedded runtime
 
 An operator-run host is used only when you name its socket (`/run/nestlet/host.sock` for a system host):
@@ -119,7 +127,11 @@ client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
 const client = createNestletClient({ socketPath: '/run/user/1000/nestlet/host.sock' });
 ```
 
-With nothing configured, the client runs its own runtime inside your process, with the engine that comes with the SDK. It does not look for a host or for `nestletd`. In TypeScript, its images stay in `~/.local/state/nestlet/sdk` for later runs ([what stays on disk](../../sdks/typescript/README.md#what-stays-on-disk)); in Go they are kept in memory and go with the client:
+```python
+client = nestlet.connect(socket_path="/run/user/1000/nestlet/host.sock")
+```
+
+With nothing configured, the client runs its own runtime inside your process, with the engine that comes with the SDK. It does not look for a host or for `nestletd`. Its images stay in `~/.local/state/nestlet/sdk` for later runs ([what stays on disk](../../sdks/typescript/README.md#what-stays-on-disk)):
 
 ```go
 client, err := nestlet.Connect(ctx)
@@ -129,7 +141,11 @@ client, err := nestlet.Connect(ctx)
 const client = createNestletClient();
 ```
 
-The runtime starts on the first operation and reads no `host.json`. Its imported disks, memory snapshots and scratch files last until the client closes. Images and disk snapshots stay in the data directory (`$XDG_STATE_HOME/nestlet/sdk`, `dataDir` or `NESTLET_DATA_DIR`) for later runs, and nothing is downloaded except the images you ask for. A missing engine artifact or an unusable `/dev/kvm` fails that first operation with an error that names it, never by falling back to a host. The [TypeScript](../../sdks/typescript/README.md) and [Go](../../sdks/go/README.md) READMEs list the requirements.
+```python
+client = nestlet.connect()
+```
+
+The runtime starts on the first operation and reads no `host.json`. Its imported disks, memory snapshots and scratch files last until the client closes. Images and disk snapshots stay in the data directory (`$XDG_STATE_HOME/nestlet/sdk`, `dataDir`, `data_dir` in Python, or `NESTLET_DATA_DIR`) for later runs, and nothing is downloaded except the images you ask for. A missing engine artifact or an unusable `/dev/kvm` fails that first operation with an error that names it, never by falling back to a host. The [TypeScript](../../sdks/typescript/README.md), [Go](../../sdks/go/README.md) and [Python](../../sdks/python/README.md) READMEs list the requirements.
 
 ## Ownership
 
@@ -314,4 +330,4 @@ Refusals: `unsupported-for-image-machines` (a bridge on an image machine), `netw
 
 ## Where this was checked
 
-`crates/nestlet-runtime/src/host_grpc.rs` (configuration), `host_grpc/machines.rs` (owner, grace, identity), `host_grpc/machines/snapshots.rs`, `system_disks.rs`, `volumes.rs`, `images.rs`, `captures.rs`, `build/`, `registry/policy.rs`, `lifecycle.rs`, `crates/nestlet-vmm/src/tap.rs`, `api/nestlet/machines/v1/*.proto`, `sdks/go/src/host.go`, `sdks/typescript/src/host/`, and the READMEs of the runtime, the API and both SDKs. Evidence for each capability is tabulated in the [conformance evidence](../runtime/conformance-evidence.md).
+`crates/nestlet-runtime/src/host_grpc.rs` (configuration), `host_grpc/machines.rs` (owner, grace, identity), `host_grpc/machines/snapshots.rs`, `system_disks.rs`, `volumes.rs`, `images.rs`, `captures.rs`, `build/`, `registry/policy.rs`, `lifecycle.rs`, `crates/nestlet-vmm/src/tap.rs`, `api/nestlet/machines/v1/*.proto`, `sdks/go/src/host.go`, `sdks/typescript/src/host/`, `sdks/python/src/nestlet/_host.py`, and the READMEs of the runtime, the API and the SDKs. Evidence for each capability is tabulated in the [conformance evidence](../runtime/conformance-evidence.md).

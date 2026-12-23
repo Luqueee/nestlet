@@ -299,3 +299,85 @@ fn committed_go_output_is_current() {
         "run `make generate` in sdks/go: {stale:?}"
     );
 }
+
+/// The Python target over both fixtures: widgets has the field presentations, rigs the base class
+/// of `Image`.
+#[test]
+fn python_output_matches_golden() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = env!("CARGO_BIN_EXE_nestlet-codegen");
+    run(protoc()
+        .arg(format!("--plugin=protoc-gen-nestlet={plugin}"))
+        .arg(format!(
+            "--nestlet_out=lang=python,wire=..bindings:{}",
+            dir.path().display()
+        ))
+        .args(["rigs.proto", "widgets.proto"]));
+    let mut names: Vec<String> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["rigs.py", "widgets.py"]);
+    for name in names {
+        let actual = std::fs::read_to_string(dir.path().join(&name)).unwrap();
+        let path = root().join("tests/golden/python").join(&name);
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            actual,
+            "{name} differs from the Python golden; UPDATE_GOLDEN=1 rewrites it"
+        );
+    }
+}
+
+/// A misspelled parameter or language fails instead of generating something else.
+#[test]
+fn unknown_parameters_and_languages_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = descriptor_set(dir.path());
+    let fail = |parameter: &str| nestlet_codegen::check(&set, dir.path(), parameter).unwrap_err();
+    assert_eq!(
+        fail("lang=python,wires=..bindings"),
+        "unknown parameter `wires=..bindings`"
+    );
+    assert_eq!(
+        fail("lang=pyhton"),
+        "unknown language `pyhton`; one of typescript, go, python"
+    );
+}
+
+/// The files `make generate` commits for the Python SDK are what the generator writes now, within
+/// the line width no formatter enforces on them.
+#[test]
+fn committed_python_output_is_current() {
+    let dir = tempfile::tempdir().unwrap();
+    let set = dir.path().join("api.pb");
+    run(
+        Command::new(std::env::var("PROTOC").unwrap_or_else(|_| "protoc".into()))
+            .arg("-I")
+            .arg(root().join("../../api"))
+            .arg("--include_imports")
+            .arg("--include_source_info")
+            .arg(format!("--descriptor_set_out={}", set.display()))
+            .args(sdk_sources()),
+    );
+    let facade = root().join("../../sdks/python/src/nestlet/_facade");
+    let stale =
+        nestlet_codegen::check(&set, &facade, "lang=python,wire=nestlet.machines.v1").unwrap();
+    assert!(
+        stale.is_empty(),
+        "run `make generate` in sdks/python: {stale:?}"
+    );
+    for entry in std::fs::read_dir(facade).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "py") {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let long = source.lines().find(|line| line.chars().count() > 100);
+            assert_eq!(long, None, "{}", path.display());
+        }
+    }
+}

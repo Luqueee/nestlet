@@ -14,7 +14,7 @@ const steps = new Steps(
   (step, status) => `Verification incomplete or failed at: ${step} (exit ${status})`,
   (step) => `Verification interrupted at: ${step}`,
 );
-requireTools(['rustup', 'cargo-deny', 'openspec', 'npm', 'go', 'buf']);
+requireTools(['rustup', 'cargo-deny', 'openspec', 'npm', 'go', 'buf', 'uv']);
 steps.step = 'tool versions';
 const { rust, cargoDeny, openspec, bun } = pins;
 await requireVersion(
@@ -80,6 +80,7 @@ await steps.run(
   },
 );
 await steps.run('Go client checks', ['make', '-C', 'sdks/go', 'verify'], { env: host });
+await steps.run('Python client checks', ['make', '-C', 'sdks/python', 'verify'], { env: host });
 await steps.run('OpenSpec validation', [
   'openspec',
   'validate',

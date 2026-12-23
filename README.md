@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet` (0.4.0); the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v0.4.0`; the guest assets `nestlet daemon install` downloads are in the [v0.1.0 release](https://github.com/Luqueee/nestlet/releases/tag/v0.1.0); the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [VZ backend](docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon) for Apple Silicon has run on one Mac only. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet` (0.4.0); the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v0.4.0`; the experimental [Python SDK](sdks/python/README.md) has no release yet; the guest assets `nestlet daemon install` downloads are in the [v0.1.0 release](https://github.com/Luqueee/nestlet/releases/tag/v0.1.0); the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -133,7 +133,7 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 | Choose a user, command or working directory | [Workspace execution](docs/runtime/README.md#explicit-execution-in-a-prepared-workspace) |
 | Connect services inside a VM | [Loopback, devices, procfs and DNS](docs/runtime/README.md#linux-environment-and-dns) |
 | Reach a service from the host | [Networking, forwarding and proxies](docs/runtime/README.md#guest-networking) |
-| Run machines from system disks with the Go or TypeScript SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback |
+| Run machines from system disks with the Go, TypeScript or Python SDK | [Machines guide](docs/machines/README.md): installation, ownership, network exposure, sensitive artifacts, rollback |
 | Handle output, timeouts and termination | [Processes and logs](docs/runtime/README.md#boot-guest-processes-and-logs) |
 
 Nestlet does not evict cached disks or recover instances after a controller crash. A workspace changes the process root and mount view, not its PID namespace. Use a trusted guest and trusted workloads.

@@ -64,7 +64,7 @@
 
 # Sizes, counts and durations are `uint32`/`uint64` on purpose: the type says they are never
 # negative, the SDKs (Go, TypeScript with bigint) handle unsigned, and moving to signed integers
-# would change public Go types and need non-negative checks in the host and both SDKs for no
+# would change public Go types and need non-negative checks in the host and the SDKs for no
 # gain (the rule exists for languages without unsigned types). The test
 # `unsigned_integers_are_sizes_counts_and_durations` keeps the exception to those fields.
 - included_paths:

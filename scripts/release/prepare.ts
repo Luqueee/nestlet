@@ -3,9 +3,10 @@
 //                                            guest-assets.json, then guest:build, guest:pin, guest:check
 //                                            (needs Docker; after the merge, tag v<version>;
 //                                            X.Y.Z-dev.N is a development version, a GitHub prerelease)
-//   bun run release:prepare sdk <version>    sdks/typescript/package.json and its lock, and the engine pins
-//                                            (the published engine of the host version in the tree; after the
-//                                            merge, run the sdk-release workflow, which also tags the Go module)
+//   bun run release:prepare sdk <version>    sdks/typescript/package.json, sdks/python/pyproject.toml and their
+//                                            locks, and the engine pins (the published engine and C library of
+//                                            the host version in the tree; after the merge, run the sdk-release
+//                                            workflow, which also tags the Go module)
 import { lstat, mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,9 @@ import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
 import { Steps, exec } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
-import { bumpCargoToml, bumpManifest, checkNewer, engineDigest, parseHostVersion, parseVersion, pinNpmEngine, sdkHostVersion } from './version';
+import {
+  bumpCargoToml, bumpManifest, bumpPyproject, checkNewer, engineDigest, parseHostVersion, parseVersion, pinNpmEngine, pythonEnginePin, sdkHostVersion,
+} from './version';
 
 const usage = 'Usage: bun run release:prepare host|sdk <version>';
 const [kind, version, ...rest] = Bun.argv.slice(2);
@@ -35,7 +38,7 @@ const check = (current: string) => {
 };
 
 if (kind === 'sdk') {
-  requireTools(['npm', 'tar', 'gh']);
+  requireTools(['npm', 'tar', 'gh', 'uv']);
   const pkg = JSON.parse(await Bun.file('sdks/typescript/package.json').text()) as { version: string };
   check(pkg.version);
   // An SDK release needs the engine of the host version it is compatible with, published already.
@@ -48,24 +51,32 @@ if (kind === 'sdk') {
   // The API changes since the last release must justify the bump; nothing is written otherwise.
   if ((await exec(['bun', 'release/sdk-api.ts', version], { cwd: 'scripts', stdout: 'inherit', stderr: 'inherit' })).status)
     fail(`release:prepare sdk ${version}: refused by release:check-sdk`, 2);
+  const pyproject = 'sdks/python/pyproject.toml';
+  const bumped = bumpPyproject(await Bun.file(pyproject).text(), version);
   const engine = `nestlet-engine-${host}-x86_64-linux.tar.gz`;
-  const response = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${engine}.sha256`);
-  if (!response.ok) fail(`the engine of host ${host} is not published (${response.status}): release the host first`, 2);
-  const digest = engineDigest(await response.text(), engine);
+  const library = `nestlet-ffi-${host}-x86_64-linux.so`;
+  const digests: Record<string, string> = {};
+  for (const file of [engine, library]) {
+    const response = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${file}.sha256`);
+    if (!response.ok) fail(`the release of host ${host} has no ${file} (${response.status}): release a host with it first`, 2);
+    digests[file] = engineDigest(await response.text(), file);
+  }
   const temp = await mkdtemp(join(tmpdir(), 'nestlet-release-'));
   let manifestSha256: string;
   let addonSha256: string;
   try {
-    const asset = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${engine}`);
-    if (!asset.ok) fail(`cannot download ${engine} (${asset.status})`, 2);
+    for (const [file, digest] of Object.entries(digests)) {
+      const asset = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${file}`);
+      if (!asset.ok) fail(`cannot download ${file} (${asset.status})`, 2);
+      await Bun.write(join(temp, file), asset);
+      if (await sha256File(join(temp, file)) !== digest) fail(`${file} does not match the release checksum`, 2);
+      await steps.run(`verify the provenance of ${file}`, [
+        'gh', 'attestation', 'verify', join(temp, file), '--repo', 'Luqueee/nestlet',
+        '--signer-workflow', 'Luqueee/nestlet/.github/workflows/guest-assets.yml',
+        '--source-ref', `refs/tags/v${host}`,
+      ]);
+    }
     const archive = join(temp, engine);
-    await Bun.write(archive, asset);
-    if (await sha256File(archive) !== digest) fail(`${engine} does not match the release checksum`, 2);
-    await steps.run('verify engine provenance', [
-      'gh', 'attestation', 'verify', archive, '--repo', 'Luqueee/nestlet',
-      '--signer-workflow', 'Luqueee/nestlet/.github/workflows/guest-assets.yml',
-      '--source-ref', `refs/tags/v${host}`,
-    ]);
     const release = join(temp, 'release');
     const npm = join(temp, 'npm');
     await mkdir(release);
@@ -106,6 +117,9 @@ if (kind === 'sdk') {
   const pin = 'sdks/typescript/package.json';
   await Bun.write(pin, pinNpmEngine(await Bun.file(pin).text(), host, manifestSha256, addonSha256));
   await steps.run('package-lock.json', ['npm', 'install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: 'sdks/typescript' });
+  await Bun.write(pyproject, bumped);
+  await Bun.write('sdks/python/src/nestlet/_engine_pin.py', pythonEnginePin({ version: host, manifestSha256, librarySha256: digests[library] }));
+  await steps.run('uv.lock', ['uv', 'lock'], { cwd: 'sdks/python' });
   console.log(`nestlet ${pkg.version} -> ${version}: commit, merge, then run the sdk-release workflow`);
 } else {
   requireTools(['cargo', 'docker']);
