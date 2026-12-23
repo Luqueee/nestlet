@@ -58,10 +58,10 @@ fn input_staging_is_local_and_cleaned_up() {
 #[test]
 fn insufficient_space_is_reported_before_copying() {
     let required = 2 * 1024 + 64 * 1024 * 1024;
-    let failure = check_input_space(required - 1, 1024).unwrap_err();
+    let failure = check_input_space(required - 1, 1024, 2).unwrap_err();
     assert!(failure.to_string().contains("insufficient"));
     assert!(failure.to_string().contains("available"));
-    check_input_space(required, 1024).unwrap();
+    check_input_space(required, 1024, 2).unwrap();
 }
 
 #[test]
@@ -77,7 +77,61 @@ fn tiny_layout_does_not_require_the_default_limit_in_free_space() {
     .unwrap();
     let bytes = input_size(layout.path(), InputLimits::default()).unwrap();
     assert_eq!(bytes, 14);
-    check_input_space(64 * 1024 * 1024 + 28, bytes).unwrap();
+    check_input_space(64 * 1024 * 1024 + 28, bytes, 2).unwrap();
+}
+
+#[test]
+fn staging_links_blobs_and_leaves_what_it_cannot_link_to_the_copy() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let layout = dir.path().join("layout");
+    let blobs = layout.join("blobs/sha256");
+    fs::create_dir_all(&blobs).unwrap();
+    fs::write(layout.join("oci-layout"), b"small").unwrap();
+    fs::write(layout.join("index.json"), b"index").unwrap();
+    let blob = "a".repeat(64);
+    fs::write(blobs.join(&blob), b"blob").unwrap();
+    let staged = dir.path().join("staged");
+    let inode = |path: PathBuf| fs::metadata(path).unwrap().ino();
+
+    let bytes = stage_links(&layout, &staged, InputLimits::default()).unwrap();
+    assert_eq!(bytes, Some(14));
+    assert_eq!(
+        inode(staged.join("blobs/sha256").join(&blob)),
+        inode(blobs.join(&blob))
+    );
+    assert_ne!(
+        inode(staged.join("index.json")),
+        inode(layout.join("index.json"))
+    );
+    fs::remove_dir_all(&staged).unwrap();
+    assert_eq!(fs::read(blobs.join(&blob)).unwrap(), b"blob");
+
+    for limits in [
+        InputLimits {
+            bytes: 13,
+            ..Default::default()
+        },
+        InputLimits {
+            blobs: 0,
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(stage_links(&layout, &staged, limits).unwrap(), None);
+        assert!(!staged.exists());
+    }
+    fs::write(blobs.join("not-a-digest"), b"x").unwrap();
+    assert_eq!(
+        stage_links(&layout, &staged, InputLimits::default()).unwrap(),
+        None
+    );
+    fs::remove_file(blobs.join("not-a-digest")).unwrap();
+    symlink(blobs.join(&blob), blobs.join("b".repeat(64))).unwrap();
+    assert_eq!(
+        stage_links(&layout, &staged, InputLimits::default()).unwrap(),
+        None
+    );
+    assert!(!staged.exists());
 }
 
 #[test]

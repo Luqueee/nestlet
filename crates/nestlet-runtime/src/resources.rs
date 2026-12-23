@@ -182,6 +182,8 @@ pub struct Resources {
     directory: OwnedDirectory,
     listener: Option<UnixListener>,
     workspace_overlay: Option<PathBuf>,
+    /// The workspace disk has no backing image, so it can be published as it is.
+    independent: bool,
     /// Files of a macOS instance, when this is one.
     macos: Option<MacOsInstance>,
     /// Private UEFI variable store of a system disk instance.
@@ -205,13 +207,16 @@ impl Resources {
         base: &Path,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
-        Self::prepare_with_workspace(disks, base, None, None, timeout)
+        Self::prepare_with_workspace(disks, base, None, false, None, timeout)
     }
 
+    /// `independent` asks for a workspace disk without a backing image, to publish later. It
+    /// is made by copying the base, so it suits only a small one.
     pub(crate) fn prepare_with_workspace(
         disks: &dyn DiskStore,
         base: &Path,
         workspace_base: Option<&Path>,
+        independent: bool,
         run_root: Option<&Path>,
         timeout: Duration,
     ) -> Result<Self, PreparationError> {
@@ -260,7 +265,15 @@ impl Resources {
             run_root,
             timeout,
             disks.process_owner(),
-            |resources| resources.prepare_files(disks, &base, workspace_base.as_deref(), timeout),
+            |resources| {
+                resources.prepare_files(
+                    disks,
+                    &base,
+                    workspace_base.as_deref(),
+                    independent,
+                    timeout,
+                )
+            },
         )
     }
 
@@ -371,6 +384,7 @@ impl Resources {
             },
             listener: None,
             workspace_overlay: None,
+            independent: false,
             disk_extension,
             macos: None,
             firmware_vars: None,
@@ -585,6 +599,7 @@ impl Resources {
             directory,
             listener: None,
             workspace_overlay: None,
+            independent: false,
             disk_extension,
             macos: None,
             firmware_vars: None,
@@ -682,6 +697,7 @@ impl Resources {
         disks: &dyn DiskStore,
         base: &Path,
         workspace_base: Option<&Path>,
+        independent: bool,
         timeout: Duration,
     ) -> Result<(), ImageError> {
         self.bind_control_socket()?;
@@ -691,7 +707,21 @@ impl Resources {
                 .directory
                 .path
                 .join(format!("workspace.{}", self.disk_extension));
-            disks.create_overlay(base, overlay.clone(), timeout)?;
+            let failed = |source| ImageError {
+                stage: "copy workspace image",
+                path: base.to_owned(),
+                source,
+                child: None,
+                cleanup: None,
+            };
+            self.independent = independent
+                && disks.overlay_format() == crate::DiskFormat::Qcow2
+                && self.is_plain_qcow2(base).map_err(failed)?;
+            if self.independent {
+                self.copy_new_file(base, &overlay).map_err(failed)?;
+            } else {
+                disks.create_overlay(base, overlay.clone(), timeout)?;
+            }
             self.workspace_overlay = Some(overlay);
         }
         Ok(())
@@ -718,6 +748,30 @@ impl Resources {
 
     pub(crate) fn workspace_overlay(&self) -> Option<&Path> {
         self.workspace_overlay.as_deref()
+    }
+
+    pub(crate) fn independent_workspace(&self) -> bool {
+        self.independent
+    }
+
+    /// Whether a copy of this file is a complete qcow2 image: neither a backing image nor an
+    /// external data file, which an incompatible feature bit announces.
+    fn is_plain_qcow2(&self, path: &Path) -> io::Result<bool> {
+        use std::io::Read;
+        let mut header = Vec::new();
+        self.open_source(path)?.take(80).read_to_end(&mut header)?;
+        Ok(header.len() == 80
+            && header[..8] == *b"QFI\xfb\0\0\0\x03"
+            && header[8..16] == [0; 8]
+            && header[72..80] == [0; 8])
+    }
+
+    fn open_source(&self, path: &Path) -> io::Result<File> {
+        #[cfg(target_os = "linux")]
+        if let Some((storage, _)) = &self.directory.storage {
+            return storage.open_file(storage.relative_path(path)?, crate::StorageFileMode::Read);
+        }
+        File::open(path)
     }
 
     /// The private directory owned by this instance.
@@ -796,14 +850,7 @@ impl Resources {
     }
 
     pub(crate) fn copy_new_file(&self, source: &Path, destination: &Path) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
-        let mut input = if let Some((storage, _)) = &self.directory.storage {
-            storage.open_file(storage.relative_path(source)?, crate::StorageFileMode::Read)?
-        } else {
-            File::open(source)?
-        };
-        #[cfg(not(target_os = "linux"))]
-        let mut input = File::open(source)?;
+        let mut input = self.open_source(source)?;
         let mut output = self.create_private_file(destination)?;
         io::copy(&mut input, &mut output)?;
         output.sync_all()

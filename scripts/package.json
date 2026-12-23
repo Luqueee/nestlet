@@ -10,6 +10,7 @@
     "check:shell": "cd .. && git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning",
     "test:vm": "bun test/vm.ts",
     "test:rig": "bun test/rig.ts",
+    "test:image-storage": "bun test/image-storage.ts",
     "setup:ci": "bun ci/tools.ts",
     "guest:build": "bun guest/build.ts",
     "guest:pin": "bun guest/pin.ts",

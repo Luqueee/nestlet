@@ -473,6 +473,39 @@ fn workspace_disk_export_retries_and_never_replaces_destination() {
 }
 
 #[test]
+fn an_independent_workspace_disk_is_published_without_converting_it() {
+    let fixture = Fixture::new("ready");
+    super::test_support::write_executable(
+        &fixture.0.join("img"),
+        "#!/bin/sh\n[ \"$1\" = convert ] && exit 1\nprintf overlay > \"$8\"\n",
+    );
+    let base = fixture.0.join("workspace-base");
+    let input = fixture.0.join("input");
+    let destination = fixture.0.join("result");
+    let mut header = [0u8; 104];
+    header[..8].copy_from_slice(b"QFI\xfb\0\0\0\x03");
+    fs::write(&base, header).unwrap();
+    fs::write(&input, b"input").unwrap();
+    let mut workspace =
+        Workspace::start_inner(fixture.config(), Some(&base), Some(&input)).unwrap();
+    let directory = workspace.directory().to_owned();
+    fs::write(&destination, b"foreign").unwrap();
+    assert_eq!(
+        workspace
+            .finish_workspace_disk(&destination)
+            .unwrap_err()
+            .kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&destination).unwrap(), b"foreign");
+    fs::remove_file(&destination).unwrap();
+    workspace.finish_workspace_disk(&destination).unwrap();
+    assert_eq!(fs::read(&destination).unwrap(), header);
+    assert_eq!(fs::read(&base).unwrap(), header);
+    assert!(!directory.exists());
+}
+
+#[test]
 fn workspace_disk_export_timeout_retains_resources_for_retry() {
     let fixture = Fixture::new("ready");
     let base = fixture.0.join("workspace-base");

@@ -17,12 +17,14 @@ use crate::{
 use nestlet_images::{
     GuestArch, InputLimits, MaterializeLimits, OciLimits, VerifiedOci, stage, verify_oci_layout,
 };
+use rustix::fs::{Mode, OFlags, open};
 
 mod cache;
 
 /// Inputs to the offline guest preparation operation.
 pub struct GuestOciPreparation<'a> {
-    /// Local OCI layout copied into the private guest input disk; never modified.
+    /// Local OCI layout packed into the private guest input disk; never modified. Its blobs
+    /// must not change during the call.
     pub layout: &'a Path,
     /// Trusted qcow2 image containing an empty ext4 filesystem.
     pub output_base: &'a Path,
@@ -282,9 +284,10 @@ fn input_size(layout: &Path, limits: InputLimits) -> Option<u64> {
     Some(total)
 }
 
-fn check_input_space(available: u64, bytes: u64) -> io::Result<()> {
+/// `copies` is how many times the input is still to be written.
+fn check_input_space(available: u64, bytes: u64, copies: u64) -> io::Result<()> {
     let required = bytes
-        .checked_mul(2)
+        .checked_mul(copies)
         .and_then(|n| n.checked_add(64 * 1024 * 1024))
         .ok_or_else(|| io::Error::other("input staging size overflow"))?;
     if available < required {
@@ -293,6 +296,54 @@ fn check_input_space(available: u64, bytes: u64) -> io::Result<()> {
         )));
     }
     Ok(())
+}
+
+/// Stage a layout by linking its blobs instead of copying them. The index is copied, since
+/// it selects the image; the guest checks every blob against its digest, so one that changes
+/// later is refused. `Ok(None)` when it cannot be linked as it is, such as from another file
+/// system or beyond the limits: [`stage`] then copies it or reports what is wrong.
+fn stage_links(layout: &Path, destination: &Path, limits: InputLimits) -> io::Result<Option<u64>> {
+    let Some(bytes) = input_size(layout, limits) else {
+        return Ok(None);
+    };
+    fs::create_dir(destination)?;
+    let blobs = destination.join("blobs/sha256");
+    fs::create_dir_all(&blobs)?;
+    let linked = (|| -> io::Result<bool> {
+        for name in ["oci-layout", "index.json"] {
+            let source = open(
+                layout.join(name),
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            let mut copy = File::create_new(destination.join(name))?;
+            io::copy(&mut File::from(source), &mut copy)?;
+        }
+        for (count, entry) in fs::read_dir(layout.join("blobs/sha256"))?.enumerate() {
+            let entry = entry?;
+            let name = entry.file_name();
+            let digest = name.len() == 64
+                && name
+                    .as_encoded_bytes()
+                    .iter()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b));
+            if !digest || count >= limits.blobs {
+                return Ok(false);
+            }
+            let link = blobs.join(name);
+            fs::hard_link(entry.path(), &link)?;
+            // The link itself is checked, whatever its source is by now.
+            if !fs::symlink_metadata(&link)?.is_file() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    })();
+    if matches!(linked, Ok(true)) {
+        return Ok(Some(bytes));
+    }
+    fs::remove_dir_all(destination)?;
+    Ok(None)
 }
 
 fn prepare(
@@ -310,24 +361,30 @@ fn prepare(
             .unwrap_or(Path::new("."))
     };
     let input = InputDirectory::new(parent).map_err(|e| error(e, None))?;
-    let space = rustix::fs::fstatvfs(&input.handle)
-        .map_err(io::Error::from)
-        .and_then(|stat| {
-            if let Some(bytes) = input_size(request.layout, request.input_limits) {
-                check_input_space(stat.f_bavail.saturating_mul(stat.f_frsize), bytes)?;
-            }
-            Ok(())
-        });
-    if let Err(e) = space {
-        return Err(discard_input(
-            format!("check OCI input staging space: {e}"),
-            input,
-        ));
-    }
+    let check_space = |input: &InputDirectory, bytes, copies| {
+        rustix::fs::fstatvfs(&input.handle)
+            .map_err(io::Error::from)
+            .and_then(|stat| {
+                let available = stat.f_bavail.saturating_mul(stat.f_frsize);
+                check_input_space(available, bytes, copies)
+            })
+            .map_err(|e| format!("check OCI input staging space: {e}"))
+    };
     let staging = input.path().join("layout");
-    let bytes = match stage(request.layout, &staging, request.input_limits) {
-        Ok(bytes) => bytes,
-        Err(e) => return Err(discard_input(e, input)),
+    let bytes = match stage_links(request.layout, &staging, request.input_limits) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            if let Some(bytes) = input_size(request.layout, request.input_limits)
+                && let Err(e) = check_space(&input, bytes, 2)
+            {
+                return Err(discard_input(e, input));
+            }
+            match stage(request.layout, &staging, request.input_limits) {
+                Ok(bytes) => bytes,
+                Err(e) => return Err(discard_input(e, input)),
+            }
+        }
+        Err(e) => return Err(discard_input(format!("stage OCI input: {e}"), input)),
     };
     let (cache, image) = if cached {
         let (entry, image) = match cache_entry(&config, &request, &staging) {
@@ -346,6 +403,9 @@ fn prepare(
         Some(size) => size,
         None => return Err(discard_input("input disk size overflow", input)),
     };
+    if let Err(e) = check_space(&input, bytes, 1) {
+        return Err(discard_input(e, input));
+    }
     let disk = input.path().join("input.raw");
     if let Err(e) = File::create(&disk).and_then(|f| f.set_len(size)) {
         return Err(discard_input(e, input));
@@ -426,6 +486,10 @@ fn prepare(
             }
         }
     }
+    // The input disk holds everything from here on.
+    if let Err(e) = fs::remove_dir_all(&staging) {
+        return Err(discard_input(format!("remove staged layout: {e}"), input));
+    }
     let mut workspace = match Workspace::start_inner(config, Some(request.output_base), Some(&disk))
     {
         Ok(workspace) => workspace,
@@ -488,6 +552,11 @@ fn prepare(
                 .unwrap_or_default();
             return Err(format!("guest materializer {outcome:?}: {text}"));
         }
+        // The guest is done with its input: free it before the result is published.
+        workspace
+            .stop_child()
+            .and_then(|()| fs::remove_file(&disk))
+            .map_err(|e| format!("release input disk: {e}"))?;
         if let Some(entry) = cache {
             let staged = entry
                 .stage()
