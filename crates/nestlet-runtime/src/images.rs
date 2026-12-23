@@ -968,10 +968,15 @@ impl ImageCatalog {
     }
 
     /// Delete pulled images, least recently used first, until the catalog and the disks prepared
-    /// from it below `prepared` fit in `limit` bytes. Images in use, and those that a pull cannot
-    /// bring back as they were, stay even above the limit.
+    /// from it below `prepared` fit in `limit` bytes. Images in use, those of `held` digests, and
+    /// those that a pull cannot bring back as they were, stay even above the limit.
     #[cfg(target_os = "linux")]
-    pub(crate) fn evict(&self, prepared: &Path, limit: u64) -> io::Result<Vec<String>> {
+    pub(crate) fn evict(
+        &self,
+        prepared: &Path,
+        limit: u64,
+        held: &HashSet<String>,
+    ) -> io::Result<Vec<String>> {
         let _guard = self.guard()?;
         let mut disks: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
         let mut total = 0;
@@ -1014,7 +1019,7 @@ impl ImageCatalog {
                 break;
             }
             let hex = hex_of(&digest).expect("published digests are valid");
-            if self.pinned(hex)? {
+            if held.contains(&digest) || self.pinned(hex)? {
                 continue;
             }
             tags.forget(&digest);

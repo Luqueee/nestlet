@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { status } from '@grpc/grpc-js';
 import { MachineError } from '../../../dist/index.js';
 import { MachineState } from '../../../dist/generated/machines_pb.js';
+import { SnapshotKind } from '../../../dist/generated/snapshot_pb.js';
 import { Fail, fakeHost, field, kind } from '../../support/machines-host.mjs';
 
 const UNAVAILABLE = status.UNAVAILABLE;
@@ -30,17 +31,17 @@ await test('snapshots by object, id and name and returns frozen plain data', asy
   try {
     const { machines } = host.client;
     const source = await started(host.client);
-    const a = await source.snapshot('a', { timeoutMs: 9000 });
+    const a = await source.snapshot('a', { memory: true, timeoutMs: 9000 });
     const b = await machines.snapshot(source, 'b');
     const c = await machines.snapshot('src', 'c');
     const d = await machines.snapshot('m-1', 'd');
     assert.deepEqual(
-      host.requests.snapshot.map((r) => [r.source, r.name, r.timeoutMs]),
+      host.requests.snapshot.map((r) => [r.source, r.name, r.timeoutMs, r.kind]),
       [
-        ['m-1', 'a', 9000],
-        ['m-1', 'b', 0],
-        ['src', 'c', 0],
-        ['m-1', 'd', 0],
+        ['m-1', 'a', 9000, SnapshotKind.MEMORY],
+        ['m-1', 'b', 0, SnapshotKind.DISK],
+        ['src', 'c', 0, SnapshotKind.DISK],
+        ['m-1', 'd', 0, SnapshotKind.DISK],
       ],
     );
     assert.equal(new Set(host.requests.snapshot.map((r) => r.requestId)).size, 4);
@@ -59,9 +60,14 @@ await test('snapshots by object, id and name and returns frozen plain data', asy
       memoryMiB: 512,
       compatibility: { qemu: '11.0', cpu: 'host' },
       containsMemory: true,
+      sizeBytes: 4096,
     });
     assert.ok(Object.isFrozen(a) && Object.isFrozen(a.compatibility));
     assert.equal('remove' in a, false);
+    assert.deepEqual(
+      [b, c, d].map((s) => s.containsMemory),
+      [false, false, false],
+    );
     assert.equal(source.state, 'running');
   } finally {
     await host.close();
@@ -195,13 +201,20 @@ await test('retries snapshot and restore once with the same request id and never
 
 await test('checks checkpoint capability locally and lets the host reject terminal machines', async () => {
   const unsupported = await fakeHost({
-    negotiate: () => ({ systemDisks: true, liveDiskCapture: true, memoryCheckpoint: false }),
+    negotiate: () => ({
+      systemDisks: true,
+      liveDiskCapture: true,
+      memoryCheckpoint: false,
+      diskSnapshots: false,
+    }),
   });
   try {
     const { machines } = unsupported.client;
     const source = await started(unsupported.client);
     await assert.rejects(source.snapshot('s'), kind('failed-precondition'));
+    await assert.rejects(source.snapshot('s', { memory: true }), kind('failed-precondition'));
     await assert.rejects(machines.snapshot('src', 's'), kind('failed-precondition'));
+    await assert.rejects(machines.builder().snapshot('s').start(), kind('failed-precondition'));
     await assert.rejects(machines.restore('s'), kind('failed-precondition'));
     assert.deepEqual([unsupported.requests.snapshot, unsupported.requests.restore], [[], []]);
   } finally {

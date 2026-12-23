@@ -134,13 +134,12 @@ await test('a host refusal of bridge network is unsupported-for-image-machines',
   }
 });
 
-await test('seal, fork and snapshot of an image machine are unsupported-for-image-machines', async () => {
+await test('seal and a memory snapshot of an image machine are unsupported-for-image-machines', async () => {
   await withImage(async ({ host }) => {
     const machine = await host.client.machines.builder().image('app:1').start();
     const refused = kind('unsupported-for-image-machines');
     await assert.rejects(machine.seal('next'), refused);
-    await assert.rejects(machine.fork(), refused);
-    await assert.rejects(machine.snapshot('s'), refused);
+    await assert.rejects(machine.snapshot('s', { memory: true }), refused);
     assert.equal(machine.state, 'running');
   });
 });

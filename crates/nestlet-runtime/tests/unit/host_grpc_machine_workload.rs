@@ -821,9 +821,14 @@ async fn a_machine_has_exactly_one_source_checked_before_anything_is_created() {
         ..request()
     };
     // Both sources, or none, are refused before anything is created or pulled.
-    for conflicting in [with(Some("app"), "base"), with(None, "")] {
+    for (conflicting, fields) in [
+        (with(Some("app"), "base"), Some("disk_id,image")),
+        (with(None, ""), None),
+    ] {
         let error = f.start_with(conflicting).await.unwrap_err();
         assert_eq!(error.code(), Code::InvalidArgument, "{error}");
+        let (_, metadata) = reason::details(&error).unwrap();
+        assert_eq!(metadata.get("fields").map(String::as_str), fields);
     }
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
 }

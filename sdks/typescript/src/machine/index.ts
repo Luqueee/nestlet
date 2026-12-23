@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { MachinesService, OwnershipMode } from '../generated/machines_pb';
 import { toMachineReply } from '../facade/machine_wire';
 import { attachment, networkPlan } from './network';
-import { MachineConfigError, mapped, replayed } from './errors';
+import { MachineConfigError, MachineError, failedPrecondition, mapped, replayed } from './errors';
 import { workloadCalls } from './workload';
 import { nonEmpty } from './references';
 import type { CreateMachineOptions } from '../model/workload';
@@ -45,7 +45,8 @@ function scopedOperations(
     snapshot: (...args: Parameters<typeof base.snapshot>) =>
       scoped(async () => {
         const snapshot = await base.snapshot(...args);
-        lifecycle?.snapshotCreated(snapshot.id);
+        // A disk snapshot does not need this runtime to stay.
+        if (snapshot.containsMemory) lifecycle?.snapshotCreated(snapshot.id);
         return snapshot;
       }),
     async removeSnapshot(...args: Parameters<typeof base.removeSnapshot>) {
@@ -59,6 +60,7 @@ function scopedOperations(
 function primaryOperations(
   transport: Transport,
   owner: ReturnType<typeof owned>,
+  negotiate: ReturnType<typeof negotiator>,
   lifecycle?: Lifecycle,
 ) {
   return {
@@ -86,13 +88,16 @@ function primaryOperations(
         }[mode],
         requestId: options.requestId || randomUUID(),
       };
-      const create = () =>
-        replayed('start', async () => {
+      const create = async () => {
+        if (fields.snapshot && !(await negotiate()).diskSnapshots)
+          throw new MachineError('start', failedPrecondition);
+        return replayed('start', async () => {
           const reply = await (
             await transport.machines()
           ).call(MachinesService.method.createMachine, request, transport.signal, 180_000);
           return owner.adopt(toMachineReply(reply), undefined, mode);
         });
+      };
       return lifecycle ? lifecycle.run(create) : create();
     },
   };
@@ -137,7 +142,7 @@ export function machineClient(
       negotiate,
       ...operations,
       open: (id) => openObserver(transport, id, negotiate),
-      ...primaryOperations(transport, owner, lifecycle),
+      ...primaryOperations(transport, owner, negotiate, lifecycle),
       ...buildOps(transport, negotiate, uploadBuild),
     },
     async close() {

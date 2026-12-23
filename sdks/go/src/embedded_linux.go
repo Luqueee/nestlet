@@ -35,11 +35,12 @@ import (
 )
 
 const (
-	embeddedEngineLimit  = 2 << 30
-	embeddedStorageLimit = 16 << 30
+	embeddedABI         = 2
+	embeddedEngineLimit = 2 << 30
 )
 
 type embeddedConn struct {
+	options  storageOptions
 	mu       sync.Mutex
 	runtime  *C.nestlet_runtime_v1
 	starting *embeddedStartup
@@ -54,8 +55,8 @@ type embeddedStartup struct {
 	err  error
 }
 
-func newEmbeddedConn() (*embeddedConn, error) {
-	return &embeddedConn{calls: make(map[*embeddedStream]struct{}), closed: make(chan struct{})}, nil
+func newEmbeddedConn(options storageOptions) (*embeddedConn, error) {
+	return &embeddedConn{options: options, calls: make(map[*embeddedStream]struct{}), closed: make(chan struct{})}, nil
 }
 
 func nativeError(code C.int) error {
@@ -94,7 +95,7 @@ type engineManifest struct {
 }
 
 // The archive is embedded in the application; engine files only ever exist in memfds.
-func openEmbeddedRuntime() (*C.nestlet_runtime_v1, error) {
+func openEmbeddedRuntime(options storageOptions) (*C.nestlet_runtime_v1, error) {
 	gz, archive, err := engineArchive()
 	if err != nil {
 		return nil, err
@@ -206,13 +207,17 @@ func openEmbeddedRuntime() (*C.nestlet_runtime_v1, error) {
 	defer C.free(manifestPtr)
 	versionPtr := C.CString(embeddedVersion)
 	defer C.free(unsafe.Pointer(versionPtr))
+	dirPtr := C.CString(options.dataDir)
+	defer C.free(unsafe.Pointer(dirPtr))
 	var runtime *C.nestlet_runtime_v1
 	var result C.nestlet_status_v1
-	rc := C.nestlet_runtime_open_fds_v1(1,
+	rc := C.nestlet_runtime_open_fds_v1(embeddedABI,
 		C.nestlet_bytes_v1{data: (*C.uint8_t)(manifestPtr), len: C.size_t(len(manifest))},
 		C.nestlet_bytes_v1{data: (*C.uint8_t)(unsafe.Pointer(versionPtr)), len: C.size_t(len(embeddedVersion))},
 		(*C.uint8_t)(unsafe.Pointer(&embeddedManifestPin[0])), (*C.nestlet_asset_v1)(assets), C.size_t(len(files)),
-		embeddedEngineLimit, embeddedStorageLimit, &runtime, &result)
+		embeddedEngineLimit,
+		C.nestlet_bytes_v1{data: (*C.uint8_t)(unsafe.Pointer(dirPtr)), len: C.size_t(len(options.dataDir))},
+		C.uint64_t(options.imageCacheLimit), &runtime, &result)
 	if rc != C.NESTLET_OK {
 		if result.code != 0 {
 			return nil, nativeStatus(result)
@@ -237,7 +242,7 @@ func (c *embeddedConn) ensureRuntime(ctx context.Context) error {
 		starting = &embeddedStartup{done: make(chan struct{})}
 		c.starting = starting
 		go func() {
-			runtime, err := openEmbeddedRuntime()
+			runtime, err := openEmbeddedRuntime(c.options)
 			if err != nil {
 				err = &embeddedSetupError{cause: err}
 			}

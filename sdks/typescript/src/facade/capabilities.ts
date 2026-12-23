@@ -11,8 +11,8 @@ export interface HostCapabilities {
   /** A running machine's disk can be captured live, so ForkMachine is available. */
   readonly liveDiskCapture: boolean;
   /**
-   * A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
-   * available. Implies live_disk_capture.
+   * A running machine's memory can be saved and restored, so memory snapshots and
+   * RestoreSnapshot are available. Implies live_disk_capture.
    */
   readonly memoryCheckpoint: boolean;
   /** CreateVolume and mounts in CreateMachine are available. */
@@ -57,4 +57,6 @@ export interface HostCapabilities {
    * `unsupported_capability` naming `guest_foreground` (or `foreground`).
    */
   readonly machineProcess: boolean;
+  /** CreateSnapshot can take a disk snapshot, and CreateMachine starts machines from one. */
+  readonly diskSnapshots: boolean;
 }

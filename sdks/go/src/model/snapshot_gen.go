@@ -8,33 +8,42 @@ import (
 	"github.com/Luqueee/nestlet/sdks/go/wire"
 )
 
-// A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
+// A machine's disk, or its disk and memory, at one instant, kept by the host. It can hold credentials.
 type Snapshot struct {
-	// Name given by the caller; unique among live snapshots.
+	// Name given by the caller; unique among the caller's snapshots of both kinds.
 	Name string `json:"name"`
 	// ID of the machine the snapshot was taken from.
 	SourceMachineID string `json:"sourceMachineId"`
-	// The sealed generation the source was started from, empty for a fork or a restore.
+	// The sealed generation the source was started from; empty for any other source.
 	DiskID string `json:"diskId,omitempty"`
 	// Virtual CPUs of the source machine.
 	Cpus uint32 `json:"cpus"`
 	// Memory of the source machine, in MiB.
 	MemoryMiB uint32 `json:"memoryMiB"`
-	// What a restore must find unchanged on the host: backend, machine type, CPU, versions.
+	// What a restore must find unchanged on the host: backend, machine type, CPU, versions. Empty
+	// for a disk snapshot, which starts with a cold boot.
 	Compatibility map[string]string `json:"compatibility"`
-	// Always true: guest memory can contain credentials. The files are private to the host user.
+	// Whether guest memory is included: RestoreSnapshot starts machines from a snapshot with memory,
+	// and CreateMachine from one without. The files are private to the host user, but memory and
+	// disk can both contain credentials.
 	ContainsMemory bool `json:"containsMemory"`
 	// Issued by the host when the snapshot is taken; never reused.
 	ID string `json:"id"`
 	// When the snapshot was taken.
 	CreatedAt time.Time `json:"createdAt"`
+	// Space the snapshot's own files take on the host, in bytes. The disk of the image that a disk
+	// snapshot shares with others is not counted.
+	SizeBytes uint64 `json:"sizeBytes"`
+	// Digest of the image the source runs; empty for a system disk machine.
+	ImageDigest string `json:"imageDigest,omitempty"`
+	// The reference that image was started by; empty for a system disk machine.
+	ImageReference string `json:"imageReference,omitempty"`
 }
 
 func SnapshotFromWire(v *wire.Snapshot) (*Snapshot, error) {
 	if v == nil ||
 		v.GetName() == "" ||
 		v.GetSourceMachineId() == "" ||
-		!v.GetContainsMemory() ||
 		v.GetId() == "" ||
 		v.GetCreateTime() == nil {
 		return nil, InvalidReply("snapshot")
@@ -53,6 +62,9 @@ func SnapshotFromWire(v *wire.Snapshot) (*Snapshot, error) {
 		ContainsMemory:  v.GetContainsMemory(),
 		ID:              v.GetId(),
 		CreatedAt:       v.GetCreateTime().AsTime(),
+		SizeBytes:       v.GetSizeBytes(),
+		ImageDigest:     v.GetImageDigest(),
+		ImageReference:  v.GetImageReference(),
 	}, nil
 }
 

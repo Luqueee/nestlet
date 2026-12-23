@@ -39,6 +39,7 @@ const (
 	MachinesService_ForkMachine_FullMethodName           = "/nestlet.machines.v1.MachinesService/ForkMachine"
 	MachinesService_CreateSnapshot_FullMethodName        = "/nestlet.machines.v1.MachinesService/CreateSnapshot"
 	MachinesService_GetSnapshot_FullMethodName           = "/nestlet.machines.v1.MachinesService/GetSnapshot"
+	MachinesService_ListSnapshots_FullMethodName         = "/nestlet.machines.v1.MachinesService/ListSnapshots"
 	MachinesService_DeleteSnapshot_FullMethodName        = "/nestlet.machines.v1.MachinesService/DeleteSnapshot"
 	MachinesService_RestoreSnapshot_FullMethodName       = "/nestlet.machines.v1.MachinesService/RestoreSnapshot"
 	MachinesService_CreateVolume_FullMethodName          = "/nestlet.machines.v1.MachinesService/CreateVolume"
@@ -136,14 +137,17 @@ type MachinesServiceClient interface {
 	// RAM or processes, never publishes a disk or snapshot, and leaves the source running.
 	// Replay rules are those of CreateMachine.
 	ForkMachine(ctx context.Context, in *ForkMachineRequest, opts ...grpc.CallOption) (*Machine, error)
-	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
-	// and keeps the machine running. Snapshots live for the host session, not beyond it.
+	// Saves a running machine's disk, or its disk and memory at one paused instant, under a name of
+	// the caller and keeps the machine running. Disk snapshots stay until they are deleted; memory
+	// snapshots live for the host session, not beyond it.
 	CreateSnapshot(ctx context.Context, in *CreateSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
 	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
 	GetSnapshot(ctx context.Context, in *GetSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
-	// Deletes the snapshot. Machines already restored from it keep running.
+	// Lists the caller's snapshots of both kinds, one page at a time.
+	ListSnapshots(ctx context.Context, in *ListSnapshotsRequest, opts ...grpc.CallOption) (*ListSnapshotsResponse, error)
+	// Deletes the snapshot. Machines already started or restored from it keep running.
 	DeleteSnapshot(ctx context.Context, in *DeleteSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error)
-	// Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
+	// Starts a new machine from a memory snapshot's disk and memory. Never falls back to a cold boot.
 	RestoreSnapshot(ctx context.Context, in *RestoreSnapshotRequest, opts ...grpc.CallOption) (*RestoreSnapshotResponse, error)
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
@@ -434,6 +438,16 @@ func (c *machinesServiceClient) GetSnapshot(ctx context.Context, in *GetSnapshot
 	return out, nil
 }
 
+func (c *machinesServiceClient) ListSnapshots(ctx context.Context, in *ListSnapshotsRequest, opts ...grpc.CallOption) (*ListSnapshotsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListSnapshotsResponse)
+	err := c.cc.Invoke(ctx, MachinesService_ListSnapshots_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *machinesServiceClient) DeleteSnapshot(ctx context.Context, in *DeleteSnapshotRequest, opts ...grpc.CallOption) (*Snapshot, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Snapshot)
@@ -679,14 +693,17 @@ type MachinesServiceServer interface {
 	// RAM or processes, never publishes a disk or snapshot, and leaves the source running.
 	// Replay rules are those of CreateMachine.
 	ForkMachine(context.Context, *ForkMachineRequest) (*Machine, error)
-	// Saves a running machine's disk and memory at one paused instant under a host-scoped name
-	// and keeps the machine running. Snapshots live for the host session, not beyond it.
+	// Saves a running machine's disk, or its disk and memory at one paused instant, under a name of
+	// the caller and keeps the machine running. Disk snapshots stay until they are deleted; memory
+	// snapshots live for the host session, not beyond it.
 	CreateSnapshot(context.Context, *CreateSnapshotRequest) (*Snapshot, error)
 	// Resolves a snapshot by name, optionally pinned to the id it was issued for.
 	GetSnapshot(context.Context, *GetSnapshotRequest) (*Snapshot, error)
-	// Deletes the snapshot. Machines already restored from it keep running.
+	// Lists the caller's snapshots of both kinds, one page at a time.
+	ListSnapshots(context.Context, *ListSnapshotsRequest) (*ListSnapshotsResponse, error)
+	// Deletes the snapshot. Machines already started or restored from it keep running.
 	DeleteSnapshot(context.Context, *DeleteSnapshotRequest) (*Snapshot, error)
-	// Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
+	// Starts a new machine from a memory snapshot's disk and memory. Never falls back to a cold boot.
 	RestoreSnapshot(context.Context, *RestoreSnapshotRequest) (*RestoreSnapshotResponse, error)
 	// Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
 	// the size is above the host's per-volume limit or the total quota.
@@ -812,6 +829,9 @@ func (UnimplementedMachinesServiceServer) CreateSnapshot(context.Context, *Creat
 }
 func (UnimplementedMachinesServiceServer) GetSnapshot(context.Context, *GetSnapshotRequest) (*Snapshot, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetSnapshot not implemented")
+}
+func (UnimplementedMachinesServiceServer) ListSnapshots(context.Context, *ListSnapshotsRequest) (*ListSnapshotsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListSnapshots not implemented")
 }
 func (UnimplementedMachinesServiceServer) DeleteSnapshot(context.Context, *DeleteSnapshotRequest) (*Snapshot, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method DeleteSnapshot not implemented")
@@ -1203,6 +1223,24 @@ func _MachinesService_GetSnapshot_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _MachinesService_ListSnapshots_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListSnapshotsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MachinesServiceServer).ListSnapshots(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MachinesService_ListSnapshots_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MachinesServiceServer).ListSnapshots(ctx, req.(*ListSnapshotsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _MachinesService_DeleteSnapshot_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DeleteSnapshotRequest)
 	if err := dec(in); err != nil {
@@ -1514,6 +1552,10 @@ var MachinesService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSnapshot",
 			Handler:    _MachinesService_GetSnapshot_Handler,
+		},
+		{
+			MethodName: "ListSnapshots",
+			Handler:    _MachinesService_ListSnapshots_Handler,
 		},
 		{
 			MethodName: "DeleteSnapshot",

@@ -233,6 +233,7 @@ impl EmbeddedRuntime {
             "DeleteMachine" => owned!(op_delete_machine, DeleteMachineRequest),
             "CreateSnapshot" => owned!(op_create_snapshot, CreateSnapshotRequest),
             "GetSnapshot" => owned!(op_get_snapshot, GetSnapshotRequest),
+            "ListSnapshots" => owned!(op_list_snapshots, ListSnapshotsRequest),
             "DeleteSnapshot" => owned!(op_delete_snapshot, DeleteSnapshotRequest),
             "RestoreSnapshot" => owned!(op_restore_snapshot, RestoreSnapshotRequest),
             _ => return Err(Status::unimplemented("unknown unary method")),

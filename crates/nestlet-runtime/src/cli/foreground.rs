@@ -25,11 +25,16 @@ fn error(message: &'static str) -> Error {
 /// What `nestlet run` asks of the host: one machine from a catalog image reference (pulled by the
 /// host when missing), one process in it. An empty `argv` is the image's default command. Unless
 /// `remove`, the machine is detached: nothing owns it and the CLI never deletes it.
+pub(super) enum Source {
+    Image(String),
+    Snapshot(String),
+}
+
 pub(super) struct Start {
     pub(super) request_id: String,
     pub(super) name: String,
     pub(super) remove: bool,
-    pub(super) image: String,
+    pub(super) source: Source,
     pub(super) argv: Vec<String>,
     pub(super) env: HashMap<String, String>,
     pub(super) stdin: bool,
@@ -183,20 +188,28 @@ async fn execute(
         request_id,
         name,
         remove,
-        image,
+        source,
         argv,
         env,
         stdin,
         network,
         mounts,
     } = start;
+    let (image, snapshot) = match source {
+        Source::Image(reference) => (
+            Some(wire::ImageRef {
+                host_id: String::new(),
+                reference,
+            }),
+            String::new(),
+        ),
+        Source::Snapshot(name) => (None, name),
+    };
     let machine = client
         .create(wire::CreateMachineRequest {
             request_id,
-            image: Some(wire::ImageRef {
-                host_id: String::new(),
-                reference: image,
-            }),
+            image,
+            snapshot,
             name,
             mounts: mounts.clone(),
             nat: network.then_some(wire::NatNetwork {}),
@@ -343,7 +356,7 @@ async fn process(
 /// a refused image) is the message; anything else stays generic.
 fn start_failure(status: &tonic::Status, network: bool) -> Error {
     match status.code() {
-        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition => {
+        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition | tonic::Code::NotFound => {
             io::Error::other(status.message().to_owned()).into()
         }
         _ if network => error("network-enabled machine failed to start"),

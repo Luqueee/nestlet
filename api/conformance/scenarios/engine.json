@@ -48,7 +48,7 @@
         {"call": "disks.import", "args": {"path": {"$fixture": "system_disk_image"}, "id": "conformance-base", "role": "system"}, "capture": "disk"},
         {"call": "start", "args": {"system": {"$var": "disk"}, "cpus": 1, "memoryMiB": 1024}, "capture": "source", "expect": {"state": "running"}},
         {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo retained > /var/tmp/nestlet-conformance && sync"]}, "expect": {"exitCode": 0}},
-        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snapshot"}}, "capture": "snapshot", "expect": {"containsMemory": true}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snapshot"}, "options": {"memory": true}}, "capture": "snapshot", "expect": {"containsMemory": true}},
         {"call": "fork", "on": "source", "args": {"options": {"name": "copy"}}, "capture": "copy", "expect": {"state": "running"}},
         {"call": "exec", "on": "copy", "args": {"command": ["/bin/sh", "-c", "cat /var/tmp/nestlet-conformance"]}, "expect": {"stdout": {"$text": "retained\n"}}},
         {"call": "destroy", "on": "copy"},

@@ -25,7 +25,7 @@ test(
       await run(source, 'echo before > /dev/shm/value && sync');
       const pid = await run(source, 'nohup sleep 3600 >/dev/null 2>&1 & echo $!');
       const bootId = await run(source, 'cat /proc/sys/kernel/random/boot_id');
-      const snapshot = await source.snapshot(`sdk-snapshot-${Date.now()}`);
+      const snapshot = await source.snapshot(`sdk-snapshot-${Date.now()}`, { memory: true });
       assert.equal(snapshot.containsMemory, true);
       await run(source, 'echo after > /dev/shm/value');
       await using first = await client.machines.restore(snapshot);
@@ -60,14 +60,14 @@ test(
       const source = await client.machines.builder().system(disk).cpus(2).memoryMiB(1024).start();
       await run(source, 'echo before > /dev/shm/value && echo disk > /root/disk && sync');
       // One millisecond cannot cover a pause, a capture and a memory save.
-      await assert.rejects(source.snapshot('late', { timeoutMs: 1 }));
+      await assert.rejects(source.snapshot('late', { memory: true, timeoutMs: 1 }));
       assert.deepEqual(files('snapshots'), [], 'a failed snapshot left files');
       await assert.rejects(client.machines.openSnapshot('late'), { kind: 'not-found' });
       // The source recovered: it runs, keeps its RAM and can write.
       assert.equal(await run(source, 'cat /dev/shm/value'), 'before');
       await run(source, 'echo after > /root/disk && sync');
       // The name is free and the next snapshot works.
-      const snapshot = await source.snapshot('late');
+      const snapshot = await source.snapshot('late', { memory: true });
       const restored = await client.machines.restore(snapshot);
       assert.equal(await run(restored, 'cat /dev/shm/value'), 'before');
       // Identity that a restore shares with its source is reported, not hidden.

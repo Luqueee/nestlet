@@ -76,12 +76,23 @@ async function setup(state: State, oldDaemon: boolean): Promise<void> {
 const entries = (path: string) =>
   existsSync(path) ? readdir(path) : Promise.resolve<string[]>([]);
 
-/** What closed runtimes left behind, other than image data in the default data directory. */
+/** What closed runtimes left behind, other than image data and the database of snapshots. */
 async function leftovers(dir: string): Promise<string[]> {
-  const kept = ['images', 'prepared', 'run'];
+  const kept = [
+    'images',
+    'nestlet.db',
+    'nestlet.db-shm',
+    'nestlet.db-wal',
+    'prepared',
+    'run',
+    'snapshots',
+  ];
   const names = await Promise.all([
     ...['home', 'tmp', 'data', 'cache', 'state/nestlet/sdk/run'].map((name) =>
       entries(join(dir, name)),
+    ),
+    entries(join(dir, 'state/nestlet/sdk/snapshots')).then((found) =>
+      found.filter((name) => name !== '.staging'),
     ),
     entries(join(dir, 'state')).then((found) => found.filter((name) => name !== 'nestlet')),
     entries(join(dir, 'state/nestlet')).then((found) => found.filter((name) => name !== 'sdk')),

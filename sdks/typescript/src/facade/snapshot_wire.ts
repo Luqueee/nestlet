@@ -4,7 +4,7 @@ import type { RestoreReport, Snapshot } from "./snapshot";
 
 /** Reads the host's `Snapshot` as `Snapshot`. */
 export function toSnapshot(value: WireSnapshot): Snapshot {
-  if (!value.name || !value.sourceMachineId || !value.containsMemory || !value.id || !value.createTime) throw new Error("Invalid Nestlet snapshot");
+  if (!value.name || !value.sourceMachineId || !value.id || !value.createTime) throw new Error("Invalid Nestlet snapshot");
   return Object.freeze({
     kind: "snapshot",
     name: value.name,
@@ -13,9 +13,12 @@ export function toSnapshot(value: WireSnapshot): Snapshot {
     cpus: value.cpus,
     memoryMiB: value.memoryMib,
     compatibility: Object.freeze(Object.fromEntries(value.compatibility.map((e) => [e.property, e.value]))),
-    containsMemory: true,
+    containsMemory: value.containsMemory,
     id: value.id,
     createdAt: new Date(Number(value.createTime.seconds) * 1000 + Math.floor(value.createTime.nanos / 1e6)),
+    sizeBytes: Number(value.sizeBytes),
+    ...(value.imageDigest ? { imageDigest: value.imageDigest } : {}),
+    ...(value.imageReference ? { imageReference: value.imageReference } : {}),
   });
 }
 

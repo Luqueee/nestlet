@@ -1,9 +1,11 @@
-//! Memory snapshots: a running machine's disk and memory saved under a name, and the machines
-//! restored from them.
+//! Snapshots: a running machine's disk, or its disk and memory, saved under a name. Disk
+//! snapshots are in [`crate::disk_snapshots`] and start machines like an image does; memory
+//! snapshots live as long as this host, which restores machines from them.
 
 use std::{
-    path::PathBuf,
-    sync::{Arc, Mutex, atomic::Ordering},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, Weak, atomic::Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +18,7 @@ use super::{
     Resources, Slot, bounded, guest_succeeds, network, new_id, replayed, resolve, scoped,
     status_of, timestamp,
 };
+use crate::disk_snapshots::{DISK, DiskFiles, DiskSnapshot, Reservation};
 use crate::host_grpc::reason::{self, ErrorReason};
 use crate::{DiskLease, ExitStatus, FrozenDisk, MachineResources, MemoryImage};
 
@@ -56,7 +59,11 @@ pub(super) struct Saved {
     mounts: Vec<wire::Mount>,
     copied: bool,
     sources: Vec<MountSource>,
-    _lease: DiskLease,
+    /// Space of the files above.
+    bytes: u64,
+    _lease: Option<DiskLease>,
+    /// The files the view's chain runs through when the source started from a disk snapshot.
+    base: Option<Arc<DiskFiles>>,
 }
 
 impl Drop for Saved {
@@ -84,8 +91,67 @@ impl Saved {
                 .collect(),
             contains_memory: true,
             id: self.id.clone(),
+            size_bytes: self.bytes,
+            ..Default::default()
         }
     }
+}
+
+/// A finished snapshot of either kind.
+pub(super) enum Snapshot {
+    Disk(DiskSnapshot),
+    Memory(Arc<Saved>),
+}
+
+impl Snapshot {
+    fn id(&self) -> &str {
+        match self {
+            Self::Disk(snapshot) => &snapshot.id,
+            Self::Memory(saved) => &saved.id,
+        }
+    }
+
+    pub(super) fn wire(&self) -> wire::Snapshot {
+        let snapshot = match self {
+            Self::Disk(snapshot) => snapshot,
+            Self::Memory(saved) => return saved.wire(),
+        };
+        wire::Snapshot {
+            name: snapshot.name.clone(),
+            source_machine_id: snapshot.source_machine_id.clone(),
+            disk_id: snapshot.disk_id.clone(),
+            create_time: Some(timestamp(snapshot.created_unix_ms)),
+            cpus: snapshot.cpus,
+            memory_mib: snapshot.memory_mib,
+            id: snapshot.id.clone(),
+            size_bytes: snapshot.bytes,
+            image_digest: snapshot.image_digest.clone(),
+            image_reference: snapshot.image_reference.clone(),
+            ..Default::default()
+        }
+    }
+}
+
+/// What a repeated request_id returns.
+#[derive(Clone)]
+pub(super) enum SnapshotReplay {
+    Memory(Weak<SnapshotSlot>),
+    /// The snapshot's ID; `None` once taking it failed, and while it runs, which holds the lock.
+    Disk(Arc<Mutex<Option<String>>>),
+}
+
+fn not_retained() -> Status {
+    reason::failed_precondition("the snapshot of this request is not retained")
+}
+
+fn now_unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as i64)
+}
+
+fn allocated(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |file| file.blocks() * 512)
 }
 
 /// A snapshot name's reservation. Locked from admission to the end of the checkpoint, so a
@@ -153,12 +219,12 @@ impl Inner {
     }
 
     /// The finished snapshot called `name`; a non-empty `id` must be the one it was issued for.
-    pub(super) fn snapshot_ready(
+    pub(super) fn find_snapshot(
         &self,
         caller: Caller,
         name: &str,
         id: &str,
-    ) -> Result<Arc<Saved>, Status> {
+    ) -> Result<Snapshot, Status> {
         let saved = self
             .registry
             .lock()
@@ -166,56 +232,112 @@ impl Inner {
             .snapshots
             .get(&scoped(caller, name))
             .and_then(|slot| (*slot.saved.try_lock().ok()?).clone())
-            .ok_or_else(|| reason::not_found("unknown snapshot"))?;
-        if !id.is_empty() && saved.id != id {
+            // Another process may have a disk snapshot of this name; the handle tells which.
+            .filter(|saved| id.is_empty() || saved.id == id);
+        let snapshot = match saved {
+            Some(saved) => Snapshot::Memory(saved),
+            None => Snapshot::Disk(
+                self.disk_snapshots
+                    .get(caller.0, name)
+                    .map_err(status_of)?
+                    .ok_or_else(|| reason::not_found("unknown snapshot"))?,
+            ),
+        };
+        if !id.is_empty() && snapshot.id() != id {
             return Err(reason::not_found(
                 "the snapshot handle is stale: it was removed and taken again",
             ));
         }
-        Ok(saved)
+        Ok(snapshot)
     }
 
-    /// Reserve a snapshot name, or return the snapshot a request_id seen before created.
+    /// The disk snapshot to start a machine from.
+    pub(super) fn disk_snapshot_to_start(
+        &self,
+        caller: Caller,
+        name: &str,
+        id: &str,
+    ) -> Result<DiskSnapshot, Status> {
+        match self.find_snapshot(caller, name, id)? {
+            Snapshot::Disk(snapshot) => Ok(snapshot),
+            Snapshot::Memory(_) => Err(reason::failed_precondition(format!(
+                "snapshot {name} contains memory: restore it instead of starting a machine from it"
+            ))),
+        }
+    }
+
+    /// One page of the caller's snapshots of both kinds, by snapshot ID.
+    pub(super) fn list_snapshots(
+        &self,
+        caller: Caller,
+        request: wire::ListSnapshotsRequest,
+    ) -> Result<wire::ListSnapshotsResponse, Status> {
+        let mut snapshots: Vec<Snapshot> = self
+            .registry
+            .lock()
+            .unwrap()
+            .snapshots
+            .iter()
+            .filter_map(|(key, slot)| {
+                let saved = (*slot.saved.try_lock().ok()?).clone()?;
+                (*key == scoped(caller, &saved.name)).then_some(Snapshot::Memory(saved))
+            })
+            .collect();
+        let disks = self.disk_snapshots.list(caller.0).map_err(status_of)?;
+        snapshots.extend(disks.into_iter().map(Snapshot::Disk));
+        snapshots.sort_by(|a, b| a.id().cmp(b.id()));
+        let (page, next_page_token) = crate::host_grpc::paging::page(
+            "snapshots",
+            request.page_size,
+            &request.page_token,
+            snapshots,
+            Snapshot::id,
+        )
+        .map_err(|status| *status)?;
+        Ok(wire::ListSnapshotsResponse {
+            snapshots: page.iter().map(Snapshot::wire).collect(),
+            next_page_token,
+        })
+    }
+
+    /// Record a request that takes a new name, or return the outcome of a request_id seen before.
     fn admit_snapshot(
         &self,
         registry: &mut Registry,
-        slot: &Arc<SnapshotSlot>,
-        name: &str,
-        request_id: &str,
+        caller: Caller,
+        request: &wire::CreateSnapshotRequest,
         fingerprint: String,
-    ) -> Result<Option<Arc<SnapshotSlot>>, Status> {
-        if let Some((previous, original)) = registry.snapshot_replays.get(request_id) {
+        replay: SnapshotReplay,
+    ) -> Result<Option<SnapshotReplay>, Status> {
+        let request_id = scoped(caller, &request.request_id);
+        if let Some((previous, original)) = registry.snapshot_replays.get(&request_id) {
             if *previous != fingerprint {
                 return Err(reason::already_exists(
                     "request_id was used with different input",
                 ));
             }
-            return original.upgrade().map(Some).ok_or_else(|| {
-                reason::failed_precondition("the snapshot of this request is not retained")
-            });
+            return Ok(Some(original.clone()));
         }
-        if registry.snapshots.contains_key(name) {
+        // The names of both kinds are one set.
+        if registry
+            .snapshots
+            .contains_key(&scoped(caller, &request.name))
+            || self
+                .disk_snapshots
+                .taken(caller.0, &request.name)
+                .map_err(status_of)?
+        {
             return Err(reason::already_exists("snapshot name is in use"));
         }
-        registry.snapshots.insert(name.to_owned(), slot.clone());
         registry
             .snapshot_replays
-            .insert(request_id.to_owned(), (fingerprint, Arc::downgrade(slot)));
-        registry
-            .snapshot_replay_order
-            .push_back(request_id.to_owned());
+            .insert(request_id.clone(), (fingerprint, replay));
+        registry.snapshot_replay_order.push_back(request_id);
         if registry.snapshot_replay_order.len() > RETAINED {
             let oldest = registry.snapshot_replay_order.pop_front().unwrap();
             registry.snapshot_replays.remove(&oldest);
         }
         Ok(None)
-    }
-
-    fn discard_snapshot(&self, name: &str, request_id: &str) {
-        let mut registry = self.registry.lock().unwrap();
-        registry.snapshots.remove(name);
-        registry.snapshot_replays.remove(request_id);
-        registry.snapshot_replay_order.retain(|id| id != request_id);
     }
 
     pub(super) fn snapshot(
@@ -236,13 +358,27 @@ impl Inner {
             MAX_SNAPSHOT,
             "timeout_ms",
         )?;
-        self.checkpoints_available()?;
+        let of_disk = match wire::SnapshotKind::try_from(request.kind) {
+            Ok(wire::SnapshotKind::Disk) => true,
+            Ok(wire::SnapshotKind::Memory | wire::SnapshotKind::Unspecified) => false,
+            Err(_) => return Err(reason::invalid_argument("unknown snapshot kind")),
+        };
+        if !of_disk {
+            self.checkpoints_available()?;
+        } else if !self.runtime.live_disk_capture() {
+            return Err(reason::failed_precondition(
+                "disk snapshots are unavailable on this host",
+            ));
+        } else if request.volume_mode != wire::VolumeCheckpointMode::Unspecified as i32 {
+            return Err(reason::invalid_argument(
+                "a disk snapshot does not contain mounted directories and takes no volume_mode",
+            ));
+        }
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source, caller)?;
-        source.require_system_disk("snapshotted")?;
-        let slot = Arc::new(SnapshotSlot::default());
-        // Held from reservation to the end of the checkpoint, so a replay waits for it.
-        let mut saved = slot.saved.lock().unwrap();
+        if !of_disk {
+            source.require_system_disk("snapshotted with its memory")?;
+        }
         // The source is part of the input by identity, so a name that moved is a new request.
         let fingerprint = format!(
             "snapshot {} {:?}",
@@ -252,22 +388,85 @@ impl Inner {
                 ..request.clone()
             }
         );
-        let admitted = self.admit_snapshot(
-            &mut registry,
-            &slot,
-            &scoped(caller, &request.name),
-            &scoped(caller, &request.request_id),
-            fingerprint,
-        )?;
-        drop(registry);
-        if let Some(original) = admitted {
-            drop(saved);
+        let forget = |registry: &mut Registry| {
+            let request_id = scoped(caller, &request.request_id);
+            registry.snapshot_replays.remove(&request_id);
+            registry
+                .snapshot_replay_order
+                .retain(|id| *id != request_id);
+        };
+        let failed = || reason::aborted("the original snapshot of this request failed");
+        // Either outcome is locked from admission until the snapshot is complete, so a replay
+        // waits for it.
+        if of_disk {
+            let outcome = Arc::new(Mutex::new(None));
+            let mut done = outcome.lock().unwrap();
+            let replay = SnapshotReplay::Disk(outcome.clone());
+            if let Some(original) =
+                self.admit_snapshot(&mut registry, caller, &request, fingerprint, replay)?
+            {
+                drop(registry);
+                let SnapshotReplay::Disk(original) = original else {
+                    unreachable!("the fingerprint contains the kind")
+                };
+                let id = original.lock().unwrap().clone().ok_or_else(failed)?;
+                return self
+                    .find_snapshot(caller, &request.name, &id)
+                    .map(|snapshot| snapshot.wire())
+                    .map_err(|_| not_retained());
+            }
+            // Holds the name in this process: the database may make the reservation wait, which
+            // must not hold up every other operation.
+            let name = scoped(caller, &request.name);
+            registry.snapshots.insert(name.clone(), Arc::default());
+            drop(registry);
+            let reserved = new_id().and_then(|id| {
+                self.disk_snapshots.reserve(DiskSnapshot {
+                    id,
+                    owner: caller.0,
+                    name: request.name.clone(),
+                    source_machine_id: source.id.clone(),
+                    disk_id: source.reported_disk(),
+                    image_digest: source.image_digest.clone(),
+                    image_reference: source.image_reference.clone(),
+                    cpus: source.shape.cpus,
+                    memory_mib: source.shape.memory_mib,
+                    bytes: 0,
+                    created_unix_ms: now_unix_ms(),
+                })
+            });
+            let result = reserved
+                .map_err(status_of)
+                .and_then(|reserved| self.save_disk(&source, reserved, timeout));
+            *done = result.as_ref().ok().map(|snapshot| snapshot.id.clone());
+            drop(done);
+            let mut registry = self.registry.lock().unwrap();
+            registry.snapshots.remove(&name);
+            if result.is_err() {
+                forget(&mut registry);
+            }
+            return result.map(|snapshot| Snapshot::Disk(snapshot).wire());
+        }
+        let slot = Arc::new(SnapshotSlot::default());
+        let mut saved = slot.saved.lock().unwrap();
+        let replay = SnapshotReplay::Memory(Arc::downgrade(&slot));
+        if let Some(original) =
+            self.admit_snapshot(&mut registry, caller, &request, fingerprint, replay)?
+        {
+            drop(registry);
+            let SnapshotReplay::Memory(original) = original else {
+                unreachable!("the fingerprint contains the kind")
+            };
+            let original = original.upgrade().ok_or_else(not_retained)?;
             let original = original.saved.lock().unwrap();
             return original
                 .as_ref()
                 .map(|saved| saved.wire())
-                .ok_or_else(|| reason::aborted("the original snapshot of this request failed"));
+                .ok_or_else(failed);
         }
+        let name = scoped(caller, &request.name);
+        registry.snapshots.insert(name.clone(), slot.clone());
+        drop(registry);
         match self.save(&source, &request, timeout) {
             Ok(done) => {
                 let snapshot = done.wire();
@@ -276,13 +475,50 @@ impl Inner {
             }
             Err(status) => {
                 drop(saved);
-                self.discard_snapshot(
-                    &scoped(caller, &request.name),
-                    &scoped(caller, &request.request_id),
-                );
+                let mut registry = self.registry.lock().unwrap();
+                registry.snapshots.remove(&name);
+                forget(&mut registry);
                 Err(status)
             }
         }
+    }
+
+    /// Save the source's disk alone, locking it only while it is frozen or copied.
+    fn save_disk(
+        &self,
+        source: &Slot,
+        reserved: Reservation<'_>,
+        timeout: Duration,
+    ) -> Result<DiskSnapshot, Status> {
+        let view = {
+            let mut owned = source.resources.lock().unwrap();
+            source.reconcile(&mut owned)?;
+            let instance = owned
+                .instance
+                .as_mut()
+                .expect("a running machine has its instance");
+            if source.image_digest.is_empty() {
+                guest_succeeds(&**instance, &["sync"])?;
+                let view = instance.capture(timeout).map_err(status_of)?;
+                source.frozen.store(true, Ordering::SeqCst);
+                // The view reads the disks below it until it is copied, even if the source goes.
+                Some((view, self.base_lease(&source.disk_id)?, owned.base.clone()))
+            } else {
+                instance
+                    .export_image_disk(reserved.dir(), timeout)
+                    .map_err(status_of)?;
+                None
+            }
+        };
+        match &view {
+            Some((view, ..)) => {
+                self.runtime
+                    .flatten(view.path(), &reserved.dir().join(DISK), timeout)
+            }
+            None => self.runtime.settle_image_disk(reserved.dir(), timeout),
+        }
+        .and_then(|()| reserved.commit())
+        .map_err(status_of)
     }
 
     /// Quiesce the source and save its disk and memory, locking it for the checkpoint only.
@@ -309,7 +545,7 @@ impl Inner {
                 "a machine with NAT networking cannot be snapshotted",
             ));
         }
-        let lease = self.store.lease(&source.disk_id).map_err(status_of)?;
+        let lease = self.base_lease(&source.disk_id)?;
         // `+` is not a name character: no two users' snapshots share a directory.
         let directory = self
             .scratch
@@ -344,15 +580,14 @@ impl Inner {
             id,
             name: request.name.clone(),
             source_machine_id: source.id.clone(),
-            disk_id: if source.derived {
-                String::new()
-            } else {
-                source.disk_id.clone()
-            },
+            disk_id: source.reported_disk(),
             base_disk: source.disk_id.clone(),
-            created_unix_ms: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as i64),
+            created_unix_ms: now_unix_ms(),
+            bytes: [&checkpoint.memory, &checkpoint.vars, checkpoint.view.path()]
+                .into_iter()
+                .map(allocated)
+                .sum(),
+            base: owned.base.clone(),
             shape: source.shape,
             compatibility,
             directory,
@@ -373,7 +608,15 @@ impl Inner {
         caller: Caller,
         reference: wire::DeleteSnapshotRequest,
     ) -> Result<wire::Snapshot, Status> {
-        let saved = self.snapshot_ready(caller, &reference.name, &reference.id)?;
+        let saved = match self.find_snapshot(caller, &reference.name, &reference.id)? {
+            Snapshot::Memory(saved) => saved,
+            Snapshot::Disk(snapshot) => {
+                if !self.disk_snapshots.remove(&snapshot).map_err(status_of)? {
+                    return Err(reason::not_found("unknown snapshot"));
+                }
+                return Ok(Snapshot::Disk(snapshot).wire());
+            }
+        };
         let key = scoped(caller, &reference.name);
         let mut registry = self.registry.lock().unwrap();
         // The name may have been removed and taken again since the lookup.
@@ -409,7 +652,15 @@ impl Inner {
             "start_timeout_ms",
         )?;
         self.checkpoints_available()?;
-        let saved = self.snapshot_ready(caller, &request.snapshot, &request.snapshot_id)?;
+        let saved = match self.find_snapshot(caller, &request.snapshot, &request.snapshot_id)? {
+            Snapshot::Memory(saved) => saved,
+            Snapshot::Disk(_) => {
+                return Err(reason::failed_precondition(format!(
+                    "snapshot {} contains no memory: start a machine from it instead of restoring it",
+                    request.snapshot
+                )));
+            }
+        };
         let current = self.runtime.compatibility().map_err(status_of)?;
         if let Some(property) = incompatibility(&saved.compatibility, &current) {
             return Err(reason::status(
@@ -453,11 +704,11 @@ impl Inner {
             return Ok(result(&original));
         }
         let discard = || self.discard(&slot, &key);
-        let lease = match self.store.lease(&saved.base_disk) {
+        let lease = match self.base_lease(&saved.base_disk) {
             Ok(lease) => lease,
-            Err(error) => {
+            Err(status) => {
                 discard();
-                return Err(status_of(error));
+                return Err(status);
             }
         };
         // Each restore of a snapshot that copied its directories takes copies of its own.
@@ -487,7 +738,8 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     mounts: mounted.sources,
-                    _lease: Some(lease),
+                    _lease: lease,
+                    base: saved.base.clone(),
                     ..Resources::default()
                 };
                 *slot.mounts.lock().unwrap() = mounted.mounts;
@@ -513,7 +765,8 @@ impl Inner {
                 *owned = Resources {
                     instance: Some(instance),
                     mounts: mounted.sources,
-                    _lease: Some(lease),
+                    _lease: lease,
+                    base: saved.base.clone(),
                     ..Resources::default()
                 };
                 slot.set(MachineState::CleanupFailed, message.clone());

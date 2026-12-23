@@ -10,7 +10,7 @@ use std::{
     net::{Ipv4Addr, SocketAddrV4},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, Weak,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
@@ -25,6 +25,7 @@ use super::faults;
 use super::reason::{self, ErrorReason};
 use crate::build::BuildSettings;
 use crate::build::context::{ContextError, ContextWriter};
+use crate::disk_snapshots::{DiskFiles, SnapshotStore};
 use crate::kept::{KeptMachine, MachineStore};
 use crate::volumes::check_mount_paths;
 use crate::{
@@ -46,9 +47,9 @@ use qemu::Capture;
 #[cfg(test)]
 use shutdown::kill_processes;
 use shutdown::{Gate, StreamGuard};
-use snapshots::SnapshotSlot;
 #[cfg(test)]
 use snapshots::host_seconds;
+use snapshots::{SnapshotReplay, SnapshotSlot};
 use wire::{MachineState, machines_service_server::MachinesService};
 
 pub(crate) mod wire {
@@ -95,6 +96,15 @@ pub(super) struct VolumeMount {
     pub(super) guest_path: String,
 }
 
+/// What a machine that runs an image boots from.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ImageSource<'a> {
+    /// The OCI layout of the image, whose root filesystem is prepared when it is not yet.
+    Layout(&'a Path),
+    /// The disk of a snapshot, with its base beside it.
+    Disk(&'a Path),
+}
+
 /// The QEMU-facing part, replaceable in tests.
 pub(super) trait Runtime: Send + Sync + 'static {
     /// Keep run files and captured views under `dir`, this host's private scratch directory.
@@ -126,14 +136,13 @@ pub(super) trait Runtime: Send + Sync + 'static {
         directories: &[DirectoryMount],
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure>;
-    /// Boot the prepared root filesystem of the local OCI image at `layout`, offline unless
-    /// `network` asks for user-mode networking, and return once the guest accepts control,
-    /// within `timeout`. Commands run inside the image. With `kept`, the machine's disks
+    /// Boot the root filesystem of `source`, offline unless `network` asks for user-mode
+    /// networking, and return once the guest accepts control, within `timeout`. Commands run inside the image. With `kept`, the machine's disks
     /// live in that directory, with their base disks linked into it, so that the machine
     /// can outlive the host (see [`Instance::keep`]).
     fn boot_image(
         &self,
-        layout: &Path,
+        source: ImageSource<'_>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         directories: &[DirectoryMount],
@@ -163,6 +172,11 @@ pub(super) trait Runtime: Send + Sync + 'static {
         base: &Path,
         top: &Path,
     ) -> io::Result<()>;
+    /// Write what `view` shows as a disk that depends on no other at `to`, which must not exist.
+    fn flatten(&self, view: &Path, to: &Path, timeout: Duration) -> io::Result<()>;
+    /// Make the disk that [`Instance::export_image_disk`] left in `dir` depend only on the base
+    /// beside it.
+    fn settle_image_disk(&self, dir: &Path, timeout: Duration) -> io::Result<()>;
     /// Whether instances can freeze their running disk (see [`Instance::capture`]).
     fn live_disk_capture(&self) -> bool;
     /// Boot a machine that continues from `view`, which the machine keeps alive.
@@ -217,6 +231,9 @@ pub(super) trait Instance: Send {
     /// Tells the guest to flush what it has written, then copies the files system of a machine
     /// that runs an image to `to` at one paused instant and lets it run again.
     fn copy_image_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()>;
+    /// As [`Self::copy_image_disk`], into `dir` together with the disks the copy depends on.
+    /// [`Runtime::settle_image_disk`] finishes it, which does not need the machine.
+    fn export_image_disk(&mut self, dir: &Path, timeout: Duration) -> io::Result<()>;
     /// Graceful power off; the machine keeps its resources until `stop`.
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()>;
     fn seal(
@@ -291,6 +308,9 @@ struct Resources {
     _lease: Option<DiskLease>,
     /// Keeps the booted image from being deleted; after the instance, like the lease.
     _image: Option<ImagePin>,
+    /// The files of the snapshot or fork its disk continues from. Machines forked from this one
+    /// hold them too.
+    base: Option<Arc<DiskFiles>>,
 }
 
 /// A machine's network as requested.
@@ -630,6 +650,15 @@ impl Slot {
     }
 
     /// Seals, checkpoints and clones work on a sealed system disk, which an image machine lacks.
+    /// The sealed disk the machine itself was started from; empty for any other machine.
+    fn reported_disk(&self) -> String {
+        if self.derived {
+            String::new()
+        } else {
+            self.disk_id.clone()
+        }
+    }
+
     fn require_system_disk(&self, action: &str) -> Result<(), Status> {
         if self.image_digest.is_empty() {
             return Ok(());
@@ -663,7 +692,7 @@ struct Registry {
     machines: BTreeMap<String, Arc<Slot>>,
     snapshots: BTreeMap<String, Arc<SnapshotSlot>>,
     /// request_id to a fingerprint of its input and the snapshot it created.
-    snapshot_replays: BTreeMap<String, (String, Weak<SnapshotSlot>)>,
+    snapshot_replays: BTreeMap<String, (String, SnapshotReplay)>,
     snapshot_replay_order: VecDeque<String>,
     /// request_id to a fingerprint of its input and the machine it created.
     replays: BTreeMap<String, (String, String)>,
@@ -679,6 +708,7 @@ struct Inner {
     store: SystemDiskStore,
     volumes: Arc<VolumeStore>,
     images: ImageCatalog,
+    disk_snapshots: SnapshotStore,
     /// This host's large transient files (snapshots, run files, build work), in a directory of
     /// its own on the store's file system. Never shared with another host.
     scratch: PathBuf,
@@ -761,6 +791,15 @@ fn boot_status(message: String, network_unavailable: bool) -> Status {
     } else {
         reason::internal(message)
     }
+}
+
+fn bridge_for_image() -> Status {
+    reason::status(
+        Code::FailedPrecondition,
+        ErrorReason::UnsupportedForImageMachines,
+        "unsupported for image machines: bridge network",
+        &[("action", "started with a bridge network")],
+    )
 }
 
 /// How often the host pings an idle connection, and how long a ping may stay unanswered before
@@ -918,11 +957,13 @@ impl Service {
         // not touched.
         let session = crate::system_disks::runtime_session()?;
         let owner = crate::system_disks::HostScratch::open(store.root(), session.as_deref())?;
+        let disk_snapshots = SnapshotStore::open(store.root(), store.database())?;
         Self::new_with_scratch(
             runtime,
             store,
             volumes,
             images,
+            disk_snapshots,
             ServiceLimits {
                 bridges,
                 max_machines,
@@ -939,6 +980,7 @@ impl Service {
         store: SystemDiskStore,
         volumes: VolumeStore,
         images: ImageCatalog,
+        disk_snapshots: SnapshotStore,
         max_machines: usize,
         grace: Duration,
     ) -> io::Result<Self> {
@@ -948,6 +990,7 @@ impl Service {
             store,
             volumes,
             images,
+            disk_snapshots,
             ServiceLimits {
                 bridges: Vec::new(),
                 max_machines,
@@ -958,11 +1001,13 @@ impl Service {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn new_with_scratch(
         mut runtime: Box<dyn Runtime>,
         store: SystemDiskStore,
         volumes: VolumeStore,
         images: ImageCatalog,
+        disk_snapshots: SnapshotStore,
         limits: ServiceLimits,
         owner: crate::system_disks::HostScratch,
         ephemeral: bool,
@@ -985,6 +1030,7 @@ impl Service {
                 store,
                 volumes: Arc::new(volumes),
                 images,
+                disk_snapshots,
                 scratch,
                 scratch_owner: owner,
                 registries: Registries::new(&[])?,
@@ -1150,6 +1196,15 @@ impl From<Status> for Failed {
         Self {
             status,
             retained: None,
+        }
+    }
+}
+
+impl From<BootFailure> for Failed {
+    fn from(failure: BootFailure) -> Self {
+        Self {
+            status: boot_status(failure.message, failure.network_unavailable),
+            retained: failure.retained,
         }
     }
 }
@@ -1367,11 +1422,47 @@ impl Inner {
         if request.name.len() > 128 || request.name.chars().any(char::is_control) {
             return Err(reason::invalid_argument("invalid machine name"));
         }
-        if request.disk_id.is_empty() == request.image.is_none() {
-            return Err(reason::invalid_argument(
-                "exactly one of disk_id and image (a catalog reference) is required",
+        let given: Vec<&str> = [
+            (!request.disk_id.is_empty(), "disk_id"),
+            (request.image.is_some(), "image"),
+            (!request.snapshot.is_empty(), "snapshot"),
+        ]
+        .into_iter()
+        .filter_map(|(given, field)| given.then_some(field))
+        .collect();
+        let sources =
+            "exactly one of disk_id, image (a catalog reference) and snapshot is required";
+        if given.is_empty() {
+            return Err(reason::invalid_argument(sources));
+        }
+        if given.len() > 1 {
+            return Err(reason::status(
+                Code::InvalidArgument,
+                ErrorReason::InvalidArgument,
+                format!("{sources}, not {}", given.join(" and ")),
+                &[("fields", &given.join(","))],
             ));
         }
+        // A request seen before returns its machine even if the tag, the disk, the snapshot or
+        // the volume it named has changed or gone since: the replay pins what the first run
+        // resolved.
+        let fingerprint = format!("start {request:?}");
+        let key = scoped(caller, &request.request_id);
+        let seen = self.registry.lock().unwrap().replays.get(&key).cloned();
+        if let Some((previous, id)) = seen {
+            if previous != fingerprint {
+                return Err(reason::already_exists(
+                    "request_id was used with different input",
+                ));
+            }
+            let original = self.slot(&id, caller)?;
+            return replayed(&original);
+        }
+        let snapshot = if request.snapshot.is_empty() {
+            None
+        } else {
+            Some(self.disk_snapshot_to_start(caller, &request.snapshot, &request.snapshot_id)?)
+        };
         let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
             .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
         if self.ephemeral && ownership == wire::OwnershipMode::Detached {
@@ -1379,14 +1470,12 @@ impl Inner {
                 "detached machines are not available in an ephemeral runtime",
             ));
         }
-        let imaged = request.image.is_some();
+        let imaged = request.image.is_some()
+            || snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.image_digest.is_empty());
         if imaged && request.network.is_some() {
-            return Err(reason::status(
-                Code::FailedPrecondition,
-                ErrorReason::UnsupportedForImageMachines,
-                "unsupported for image machines: bridge network",
-                &[("action", "started with a bridge network")],
-            ));
+            return Err(bridge_for_image());
         }
         let forward = self.forward_request(&request)?;
         let image = match &request.image {
@@ -1394,9 +1483,12 @@ impl Inner {
             None => None,
         };
         // Absent selects the documented default; an explicit zero reaches validate and is rejected.
+        let (cpus, memory_mib) = snapshot
+            .as_ref()
+            .map_or((1, 512), |snapshot| (snapshot.cpus, snapshot.memory_mib));
         let resources = MachineResources {
-            cpus: request.cpus.unwrap_or(1),
-            memory_mib: request.memory_mib.unwrap_or(512),
+            cpus: request.cpus.unwrap_or(cpus),
+            memory_mib: request.memory_mib.unwrap_or(memory_mib),
         };
         resources.validate().map_err(status_of)?;
         let timeout = bounded(
@@ -1427,20 +1519,6 @@ impl Inner {
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err(reason::invalid_argument("a volume is mounted twice"));
         }
-        // A request seen before returns its machine even if the tag, the disk or the volume it
-        // named has changed or gone since: the replay pins what the first run resolved.
-        let fingerprint = format!("start {request:?}");
-        let key = scoped(caller, &request.request_id);
-        let seen = self.registry.lock().unwrap().replays.get(&key).cloned();
-        if let Some((previous, id)) = seen {
-            if previous != fingerprint {
-                return Err(reason::already_exists(
-                    "request_id was used with different input",
-                ));
-            }
-            let original = self.slot(&id, caller)?;
-            return replayed(&original);
-        }
         // The pin fixes the digest the machine runs, even if a tag moves meanwhile.
         let image_reference = image.clone().unwrap_or_default();
         let pin = match image {
@@ -1453,19 +1531,26 @@ impl Inner {
             }
             None => None,
         };
-        let slot = Slot::new(
-            caller.0,
-            request.name.clone(),
-            request.disk_id.clone(),
-            (
+        let running = match &snapshot {
+            Some(snapshot) => (
+                snapshot.image_digest.clone(),
+                snapshot.image_reference.clone(),
+            ),
+            None => (
                 pin.as_ref()
                     .map(|pin| pin.digest().to_owned())
                     .unwrap_or_default(),
                 image_reference,
             ),
+        };
+        let slot = Slot::new(
+            caller.0,
+            request.name.clone(),
+            request.disk_id.clone(),
+            running,
             Some(&planned),
             resources,
-            false,
+            snapshot.is_some(),
             self.grace,
         )
         .map_err(status_of)?;
@@ -1491,7 +1576,27 @@ impl Inner {
                 return Err(status);
             }
         };
-        let lease = if pin.is_some() {
+        // The machine's own names for the files, so that deleting the snapshot leaves it alone.
+        let base = match &snapshot {
+            Some(snapshot) => {
+                let dir = self.scratch.join(format!("disk-{}", slot.id));
+                match self.disk_snapshots.check_out(snapshot, dir) {
+                    Ok(files) => Some(Arc::new(files)),
+                    Err(error) => {
+                        discard();
+                        return Err(status_of(error));
+                    }
+                }
+            }
+            None => None,
+        };
+        // Needed only to commit the machine or to run the image's default command. The image may
+        // be gone, and the machine starts without it.
+        let pin = pin.or_else(|| {
+            let digest = &snapshot.as_ref()?.image_digest;
+            self.images.pin(digest).ok()
+        });
+        let lease = if request.disk_id.is_empty() {
             None
         } else {
             match self
@@ -1557,7 +1662,13 @@ impl Inner {
                 &slot.id,
                 caller.0,
                 &slot.name,
-                request.encode_to_vec(),
+                // What a snapshot decided is part of the machine from here on.
+                wire::CreateMachineRequest {
+                    cpus: Some(resources.cpus),
+                    memory_mib: Some(resources.memory_mib),
+                    ..request.clone()
+                }
+                .encode_to_vec(),
                 &slot.image_reference,
                 &slot.image_digest,
             ) {
@@ -1575,29 +1686,44 @@ impl Inner {
             }
         };
         let _faults = slot.faults.scope();
-        let booted = match (&pin, &lease) {
-            (Some(pin), _) => self.runtime.boot_image(
-                pin.layout(),
-                resources,
-                planned.config,
-                &directories,
-                record.as_ref().map(KeptMachine::dir),
-                timeout,
-            ),
-            (None, Some(lease)) => self.runtime.boot_system(
-                lease.path(),
-                resources,
-                planned.config,
-                &[],
-                &directories,
-                timeout,
-            ),
-            (None, None) => unreachable!("a start has an image or a disk"),
+        let disk = base.as_ref().map(|files| files.disk());
+        let source = match (&disk, &pin) {
+            (Some(disk), _) => Some(ImageSource::Disk(disk)),
+            (None, Some(pin)) => Some(ImageSource::Layout(pin.layout())),
+            (None, None) => None,
+        };
+        let booted = match (source, &disk, &lease) {
+            (Some(source), ..) if imaged => self
+                .runtime
+                .boot_image(
+                    source,
+                    resources,
+                    planned.config,
+                    &directories,
+                    record.as_ref().map(KeptMachine::dir),
+                    timeout,
+                )
+                .map_err(Failed::from),
+            (_, Some(disk), _) => self
+                .runtime
+                .boot_system(disk, resources, None, &[], &[], timeout)
+                .map_err(Failed::from)
+                .and_then(|first| {
+                    self.reidentify(first, resources, planned.config, &directories, timeout)
+                }),
+            (_, None, Some(lease)) => self
+                .runtime
+                .boot_system(
+                    lease.path(),
+                    resources,
+                    planned.config,
+                    &[],
+                    &directories,
+                    timeout,
+                )
+                .map_err(Failed::from),
+            (_, None, None) => unreachable!("a start has an image, a disk or a snapshot"),
         }
-        .map_err(|failure| Failed {
-            status: boot_status(failure.message, failure.network_unavailable),
-            retained: failure.retained,
-        })
         .and_then(|instance| settled(&slot, instance, settle));
         match booted {
             Ok(instance) => {
@@ -1611,8 +1737,9 @@ impl Inner {
                     mounts: sources,
                     address,
                     _lease: lease,
-                    // A kept machine has its own copy of the image disk.
+                    // A kept machine has its own copy of its disks.
                     _image: pin.filter(|_| record.is_none()),
+                    base: base.filter(|_| record.is_none()),
                 };
                 *slot.kept.lock().unwrap() = record;
                 *slot.mounts.lock().unwrap() = mounts;
@@ -1640,6 +1767,7 @@ impl Inner {
                     address,
                     _lease: lease,
                     _image: pin,
+                    base,
                 };
                 *slot.kept.lock().unwrap() = record;
                 let message = status.message().to_owned();
@@ -1672,10 +1800,17 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
-        let planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
+        let mut planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source, caller)?;
-        source.require_system_disk("forked")?;
+        let imaged = !source.image_digest.is_empty();
+        if imaged {
+            if request.network.is_some() {
+                return Err(bridge_for_image());
+            }
+            // An image guest configures its own user-mode network.
+            planned.lan = None;
+        }
         let shape = MachineResources {
             cpus: match request.cpus {
                 0 => source.shape.cpus,
@@ -1691,7 +1826,7 @@ impl Inner {
             caller.0,
             request.name.clone(),
             source.disk_id.clone(),
-            Default::default(),
+            (source.image_digest.clone(), source.image_reference.clone()),
             Some(&planned),
             shape,
             true,
@@ -1725,23 +1860,28 @@ impl Inner {
             }
         };
         // The child's chain runs through the source's base disk.
-        let lease = match self.store.lease(&source.disk_id) {
+        let lease = match self.base_lease(&source.disk_id) {
             Ok(lease) => lease,
-            Err(error) => {
+            Err(status) => {
                 discard();
-                return Err(status_of(error));
+                return Err(status);
             }
         };
+        let pin = imaged
+            .then(|| self.images.pin(&source.image_digest).ok())
+            .flatten();
         // What the child mounts is held from here on, whatever becomes of the boot.
         let mut mounted = Mounted::default();
+        let mut base = None;
+        let _faults = slot.faults.scope();
         let forked = self
             .fork_child(
-                caller,
+                &slot,
                 &source,
-                shape,
                 planned.config,
                 request.volume_mode,
                 &mut mounted,
+                &mut base,
                 timeout,
             )
             .and_then(|instance| settled(&slot, instance, DEFAULT_NETWORK));
@@ -1751,8 +1891,9 @@ impl Inner {
                     instance: Some(instance),
                     mounts: mounted.sources,
                     address,
-                    _lease: Some(lease),
-                    ..Resources::default()
+                    _lease: lease,
+                    _image: pin,
+                    base,
                 };
                 *slot.mounts.lock().unwrap() = mounted.mounts;
                 slot.set(MachineState::Running, String::new());
@@ -1774,8 +1915,9 @@ impl Inner {
                     instance: Some(instance),
                     mounts: mounted.sources,
                     address,
-                    _lease: Some(lease),
-                    ..Resources::default()
+                    _lease: lease,
+                    _image: pin,
+                    base,
                 };
                 slot.set(MachineState::CleanupFailed, status.message().to_owned());
                 Err(reason::internal(format!(
@@ -1787,19 +1929,28 @@ impl Inner {
         }
     }
 
-    /// Freeze the source's disk, then boot a child from it twice: first without a network to
-    /// give it a new identity, then for real. The source is locked only while it is frozen.
+    /// Hold the sealed disk that a machine's disk continues from, when there is one.
+    fn base_lease(&self, disk_id: &str) -> Result<Option<DiskLease>, Status> {
+        (!disk_id.is_empty())
+            .then(|| self.store.lease(disk_id))
+            .transpose()
+            .map_err(status_of)
+    }
+
+    /// Freeze or copy the source's disk, then boot `child` from it. The source is locked only
+    /// until then. `base` receives what the child's disk continues from.
     #[allow(clippy::too_many_arguments)]
     fn fork_child(
         &self,
-        caller: Caller,
+        child: &Slot,
         source: &Slot,
-        shape: MachineResources,
         network: Option<NetworkConfig>,
         volume_mode: i32,
         mounted: &mut Mounted,
+        base: &mut Option<Arc<DiskFiles>>,
         timeout: Duration,
     ) -> Result<Box<dyn Instance>, Failed> {
+        let (caller, shape) = (child.uid, child.shape);
         let view = {
             let mut owned = source.resources.lock().unwrap();
             source.reconcile(&mut owned)?;
@@ -1823,27 +1974,60 @@ impl Inner {
                 .instance
                 .as_mut()
                 .expect("a running machine has its instance");
-            guest_succeeds(&**instance, &["sync"])?;
+            if source.image_digest.is_empty() {
+                guest_succeeds(&**instance, &["sync"])?;
+            }
             // Before anything is frozen: a missing mode or a failed copy ends the fork here.
             let source_mounts = source.mounts.lock().unwrap().clone();
-            *mounted = self.derive_mounts(caller.0, &source_mounts, &owned.mounts, volume_mode)?;
+            *mounted = self.derive_mounts(caller, &source_mounts, &owned.mounts, volume_mode)?;
+            *base = owned.base.clone();
             let instance = owned
                 .instance
                 .as_mut()
                 .expect("a running machine has its instance");
-            let view = instance.capture(timeout).map_err(status_of)?;
-            source.frozen.store(true, Ordering::SeqCst);
-            view
+            if source.image_digest.is_empty() {
+                let view = instance.capture(timeout).map_err(status_of)?;
+                source.frozen.store(true, Ordering::SeqCst);
+                Some(view)
+            } else {
+                let dir = self.scratch.join(format!("disk-{}", child.id));
+                let files = DiskFiles::create(dir).map_err(status_of)?;
+                instance
+                    .export_image_disk(files.dir(), timeout)
+                    .map_err(status_of)?;
+                *base = Some(Arc::new(files));
+                None
+            }
         };
-        let boot = |failure: BootFailure| Failed {
-            status: boot_status(failure.message, failure.network_unavailable),
-            retained: failure.retained,
+        let directories = directories_of(caller, &mounted.mounts, &mounted.sources);
+        let Some(view) = view else {
+            let files = base.as_ref().expect("an image disk was exported");
+            self.runtime
+                .settle_image_disk(files.dir(), timeout)
+                .map_err(status_of)?;
+            let disk = files.disk();
+            let source = ImageSource::Disk(&disk);
+            return self
+                .runtime
+                .boot_image(source, shape, network, &directories, None, timeout)
+                .map_err(Failed::from);
         };
-        let directories = directories_of(caller.0, &mounted.mounts, &mounted.sources);
-        let mut first = self
+        let first = self
             .runtime
-            .boot_view(view, shape, None, &directories, timeout)
-            .map_err(boot)?;
+            .boot_view(view, shape, None, &directories, timeout)?;
+        self.reidentify(first, shape, network, &directories, timeout)
+    }
+
+    /// Give a machine that continues from another's system disk an identity of its own: reset
+    /// it in `first`, a boot without a network, and boot the resulting disk for real.
+    fn reidentify(
+        &self,
+        mut first: Box<dyn Instance>,
+        shape: MachineResources,
+        network: Option<NetworkConfig>,
+        directories: &[DirectoryMount],
+        timeout: Duration,
+    ) -> Result<Box<dyn Instance>, Failed> {
         let reset = guest_succeeds(&*first, &["/bin/sh", "-c", RESET_IDENTITY])
             .and_then(|()| first.shutdown(STOP_TIMEOUT).map_err(status_of))
             .and_then(|()| first.freeze_stopped().map_err(status_of));
@@ -1859,8 +2043,8 @@ impl Inner {
         }
         drop(first);
         self.runtime
-            .boot_view(reset, shape, network, &directories, timeout)
-            .map_err(boot)
+            .boot_view(reset, shape, network, directories, timeout)
+            .map_err(Failed::from)
     }
 
     fn exec(
@@ -2347,6 +2531,7 @@ impl Service {
                 .build
                 .as_ref()
                 .map_or(0, |settings| settings.max_context_bytes),
+            disk_snapshots: inner.runtime.live_disk_capture(),
         }))
     }
 
@@ -2799,8 +2984,21 @@ impl Service {
         request: wire::GetSnapshotRequest,
     ) -> Result<Response<wire::Snapshot>, Status> {
         let inner = self.inner()?;
-        let saved = inner.snapshot_ready(caller, &request.name, &request.id)?;
-        Ok(Response::new(saved.wire()))
+        blocking(move || {
+            inner
+                .find_snapshot(caller, &request.name, &request.id)
+                .map(|snapshot| snapshot.wire())
+        })
+        .await
+    }
+
+    pub(crate) async fn op_list_snapshots(
+        &self,
+        caller: Caller,
+        request: wire::ListSnapshotsRequest,
+    ) -> Result<Response<wire::ListSnapshotsResponse>, Status> {
+        let inner = self.inner()?;
+        blocking(move || inner.list_snapshots(caller, request)).await
     }
 
     pub(crate) async fn op_delete_snapshot(
@@ -3076,6 +3274,13 @@ impl MachinesService for Service {
         request: Request<wire::GetSnapshotRequest>,
     ) -> Result<Response<wire::Snapshot>, Status> {
         Service::op_get_snapshot(self, Caller::of(&request), request.into_inner()).await
+    }
+
+    async fn list_snapshots(
+        &self,
+        request: Request<wire::ListSnapshotsRequest>,
+    ) -> Result<Response<wire::ListSnapshotsResponse>, Status> {
+        Service::op_list_snapshots(self, Caller::of(&request), request.into_inner()).await
     }
 
     async fn delete_snapshot(

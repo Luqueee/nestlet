@@ -20,20 +20,20 @@
 
 ## 3. Disk snapshots and image machines
 
-- [ ] 3.1 Establish which identity an image machine writes to its disk and how to reset it without a shell; record the result in the design.
-- [ ] 3.2 Add the snapshot kind, the snapshot source, `ListSnapshots` and the capability to the API; regenerate both SDKs.
-- [ ] 3.3 Capture, publish, list, remove and recover disk snapshots of system and image machines; test interruption at each step.
-- [ ] 3.4 Start machines from a disk snapshot, with new resources, network and mounts; test after an engine change.
-- [ ] 3.5 Allow forks of image machines.
-- [ ] 3.6 Pin prepared disks used by snapshots; test eviction, `prune` and image removal from another process.
-- [ ] 3.7 Keep snapshot records in the data directory's database; refuse one written by a newer SDK, naming `dataDir`.
-- [ ] 3.8 Move Go to the new native ABI with `DataDir`, the cache limit and `NESTLET_DATA_DIR`.
-- [ ] 3.9 Expose everything in TypeScript, Go and the CLI, with completion and help.
+- [x] 3.1 Establish which identity an image machine writes to its disk and how to reset it without a shell; record the result in the design.
+- [x] 3.2 Add the snapshot kind, the snapshot source, `ListSnapshots` and the capability to the API; regenerate both SDKs.
+- [x] 3.3 Capture, publish, list, remove and recover disk snapshots of system and image machines; test interruption at each step.
+- [x] 3.4 Start machines from a disk snapshot, with new resources, network and mounts; test after an engine change.
+- [x] 3.5 Allow forks of image machines.
+- [x] 3.6 Pin prepared disks used by snapshots; test eviction, `prune` and image removal from another process.
+- [x] 3.7 Keep snapshot records in the data directory's database; refuse one written by a newer SDK, naming `dataDir`.
+- [x] 3.8 Move Go to the new native ABI with `DataDir`, the cache limit and `NESTLET_DATA_DIR`.
+- [x] 3.9 Expose everything in TypeScript, Go and the CLI, with completion and help.
 
 ## 4. Verification and documentation
 
-- [ ] 4.1 Add conformance scenarios: snapshot in one process and start in another, list, remove, wrong kind, and fork of an image machine. Run them in both SDKs, embedded and against a real host.
-- [ ] 4.2 Verify that an installed host's disk snapshots survive a daemon restart and stay private to their owner.
-- [ ] 4.3 Measure memory, disk use and start time for `alpine` and `python`: first run, cached image and snapshot.
-- [ ] 4.4 Document locations, limits, secrets on disk, the two breaking changes and what stays temporary.
-- [ ] 4.5 Run the repository checks, the real QEMU suite, the rig on both nodes and `openspec validate --all --strict`.
+- [x] 4.1 Add conformance scenarios: snapshot in one process and start in another, list, remove, wrong kind, and fork of an image machine. Run them in both SDKs, embedded and against a real host.
+- [x] 4.2 Verify that an installed host's disk snapshots survive a daemon restart and stay private to their owner.
+- [x] 4.3 Measure memory, disk use and start time for `alpine` and `python`: first run, cached image and snapshot.
+- [x] 4.4 Document locations, limits, secrets on disk, the two breaking changes and what stays temporary.
+- [x] 4.5 Run the repository checks, the real QEMU suite, the rig on both nodes and `openspec validate --all --strict`.

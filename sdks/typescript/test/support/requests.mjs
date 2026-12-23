@@ -1,0 +1,22 @@
+/** An empty log for each method the fake host records. @returns {import('./machines-host.mjs').Requests} */
+export const noRequests = () => ({
+  negotiate: [],
+  openDisk: [],
+  start: [],
+  inspect: [],
+  exec: [],
+  fork: [],
+  snapshot: [],
+  listSnapshots: [],
+  openSnapshot: [],
+  removeSnapshot: [],
+  restore: [],
+  stop: [],
+  restart: [],
+  seal: [],
+  destroy: [],
+  own: [],
+  createVolume: [],
+  openVolume: [],
+  removeVolume: [],
+});

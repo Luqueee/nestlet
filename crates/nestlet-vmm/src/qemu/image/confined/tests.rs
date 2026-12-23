@@ -231,17 +231,34 @@ fn real_owned_qemu_img_creates_and_converts_a_pinned_chain() {
         Some(&owner),
     )
     .unwrap();
-    let chain = pin_chain(tool, &overlay, &alias, timeout, Some(&owner), false).unwrap();
+    let chain = pin_chain(tool, &overlay, &alias, timeout, Some(&owner), false, true).unwrap();
     assert_eq!(chain.nodes.len(), 2);
     let output = alias.join("converted");
     super::super::convert_overlay(tool, &overlay, output.clone(), timeout, Some(&owner)).unwrap();
     assert_eq!(
-        pin_chain(tool, &output, &alias, timeout, Some(&owner), false)
+        pin_chain(tool, &output, &alias, timeout, Some(&owner), false, true)
             .unwrap()
             .nodes
             .len(),
         1
     );
+    // A machine starts with at most this many layers, so none can be created beyond them.
+    let mut top = overlay;
+    for layer in 3..=MAX_CHAIN_DEPTH {
+        let next = alias.join(format!("layer{layer}"));
+        super::super::create_overlay(tool, &top, next.clone(), timeout, Some(&owner)).unwrap();
+        top = next;
+    }
+    assert_eq!(
+        pin_chain(tool, &top, &alias, timeout, Some(&owner), false, true)
+            .unwrap()
+            .nodes
+            .len(),
+        MAX_CHAIN_DEPTH
+    );
+    let error = super::super::create_overlay(tool, &top, alias.join("over"), timeout, Some(&owner))
+        .unwrap_err();
+    assert_eq!(error.source.kind(), std::io::ErrorKind::Unsupported);
 }
 
 #[test]
@@ -353,7 +370,7 @@ fn real_qemu_img_enforces_backing_format_and_accepts_explicit_root_aliases() {
         "{failure:?}"
     );
 
-    let chain = pin_chain(tool, &child, &root, timeout, None, false).unwrap();
+    let chain = pin_chain(tool, &child, &root, timeout, None, false, true).unwrap();
     assert_eq!(chain.nodes.len(), 2);
     let held = root.join("held-base");
     std::fs::rename(&base, &held).unwrap();

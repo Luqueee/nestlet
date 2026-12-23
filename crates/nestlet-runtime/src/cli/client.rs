@@ -118,6 +118,55 @@ impl Client {
         .await
     }
 
+    pub(super) async fn negotiate(
+        &mut self,
+    ) -> Result<wire::NegotiateCapabilitiesResponse, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/NegotiateCapabilities",
+            wire::NegotiateCapabilitiesRequest {},
+        )
+        .await
+    }
+
+    pub(super) async fn list_snapshots(&mut self) -> Result<Vec<wire::Snapshot>, Box<Status>> {
+        let mut all = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut page_token = String::new();
+        loop {
+            let page: wire::ListSnapshotsResponse = self
+                .unary(
+                    "/nestlet.machines.v1.MachinesService/ListSnapshots",
+                    wire::ListSnapshotsRequest {
+                        page_size: 0,
+                        page_token,
+                    },
+                )
+                .await?;
+            all.extend(page.snapshots);
+            if page.next_page_token.is_empty() {
+                return Ok(all);
+            }
+            if !seen.insert(page.next_page_token.clone()) {
+                return Err(Box::new(Status::internal("host repeated a page token")));
+            }
+            page_token = page.next_page_token;
+        }
+    }
+
+    pub(super) async fn delete_snapshot(
+        &mut self,
+        name: String,
+    ) -> Result<wire::Snapshot, Box<Status>> {
+        self.unary(
+            "/nestlet.machines.v1.MachinesService/DeleteSnapshot",
+            wire::DeleteSnapshotRequest {
+                name,
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
     pub(super) async fn fork(
         &mut self,
         request: wire::ForkMachineRequest,

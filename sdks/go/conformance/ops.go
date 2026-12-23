@@ -155,6 +155,9 @@ func start(ctx context.Context, c *nestlet.Client, a args) (any, error) {
 	if a.has("image") {
 		b.Image(imageRef(a["image"]))
 	}
+	if a.has("snapshot") {
+		b.Snapshot(snapshotRef(a["snapshot"]))
+	}
 	if a.has("cpus") {
 		b.Cpus(a.u32("cpus"))
 	}
@@ -599,10 +602,13 @@ func operations(socket string) map[string]operation {
 			return c.Fork(ctx, machineRef(a["source"]), options)
 		},
 		"snapshot": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
-			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{TimeoutMs: a.obj("options").u32("timeoutMs"), VolumeMode: nestlet.VolumeCheckpointMode(a.obj("options").str("volumeMode"))})
+			return on.(*nestlet.Machine).Snapshot(ctx, a.str("name"), &nestlet.SnapshotOptions{Memory: a.obj("options").flag("memory"), TimeoutMs: a.obj("options").u32("timeoutMs"), VolumeMode: nestlet.VolumeCheckpointMode(a.obj("options").str("volumeMode"))})
 		},
 		"commit": func(ctx context.Context, _ *nestlet.Client, a args, on any) (any, error) {
 			return on.(*nestlet.Machine).Commit(ctx, a.str("tag"))
+		},
+		"listSnapshots": func(ctx context.Context, c *nestlet.Client, _ args, _ any) (any, error) {
+			return c.ListSnapshots(ctx)
 		},
 		"openSnapshot": func(ctx context.Context, c *nestlet.Client, a args, _ any) (any, error) {
 			return c.OpenSnapshot(ctx, snapshotRef(a["snapshot"]))

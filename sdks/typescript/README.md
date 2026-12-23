@@ -34,7 +34,7 @@ const result = await machine.exec(['uname', '-a']);
 console.log(result.stdout);
 ```
 
-The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and snapshot; remove snapshots explicitly when finished. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.
+The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and memory snapshot. Disk snapshots stay on disk until you remove them. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.
 
 ## Explicit host client
 
@@ -53,7 +53,7 @@ try {
 
 Without `socketPath`, `createNestletClient()` owns an embedded runtime. Creating and closing an unused client starts nothing; the first machine operation initializes it. The SDK does not select a system socket or `nestletd` from `PATH`, and it does not fall back to either if initialization fails. `HostSetupError` reports missing or incompatible artifacts and unavailable prerequisites.
 
-Closing a client destroys the machines it still owns and waits for runtime shutdown. An explicitly addressed host is borrowed and is not stopped by `close()`. Machine disks, imported disks and snapshots last only for the runtime. Images stay on disk for later runs. An explicitly selected host directory remains after shutdown. The OS may retain data in swap, core dumps, logs or freed disk blocks.
+Closing a client destroys the machines it still owns and waits for runtime shutdown. An explicitly addressed host is borrowed and is not stopped by `close()`. Machine disks, imported disks and memory snapshots last only for the runtime. Images and disk snapshots stay on disk for later runs. An explicitly selected host directory remains after shutdown. The OS may retain data in swap, core dumps, logs or freed disk blocks.
 
 ### What stays on disk
 
@@ -64,7 +64,7 @@ const client = createNestletClient({ dataDir: './.nestlet', imageCacheLimitMiB: 
 ```
 
 - `dataDir` selects another directory. It must be on a local disk and closed to other users; a missing one is created. Several programs can use one directory at the same time. For the `Machine` API, set `NESTLET_DATA_DIR` to an absolute path.
-- `imageCacheLimitMiB` is the space images may take, 20 GiB by default. Above it, a pull or a new runtime deletes pulled images, least recently used first. Images in use stay, and so do those you built, loaded or tagged.
+- `imageCacheLimitMiB` is the space images may take, 20 GiB by default. Above it, a pull or a new runtime deletes pulled images, least recently used first. Images in use stay, and so do those you built, loaded or tagged and those a disk snapshot uses. Disk snapshots have no limit of their own.
 
 To free everything, delete the directory while no program uses it. Neither option works with an external host. A machine that writes to a full disk gets an I/O error.
 
@@ -81,7 +81,7 @@ request IDs, cancellation and cleanup themselves.
 
 ## Machines from system disks
 
-`client.machines` starts machines from system disks or OCI images. For an embedded client, import a standalone QCOW2 containing a bootable system with the Nestlet guest agent. Nestlet copies it without changing the source; the imported disk and its snapshots disappear when the client closes. Snapshot and fork require a system-disk machine. An explicitly connected external host uses its own disk store and cannot import a local disk through this method.
+`client.machines` starts machines from system disks or OCI images. For an embedded client, import a standalone QCOW2 containing a bootable system with the Nestlet guest agent. Nestlet copies it without changing the source; the imported disk disappears when the client closes, and its disk snapshots stay. Memory snapshots require a system-disk machine. An explicitly connected external host uses its own disk store and cannot import a local disk through this method.
 
 ```ts
 import { Network, createNestletClient } from 'nestlet';
@@ -184,19 +184,41 @@ const child = await machine.fork({ name: 'worker', cpus: 1, memoryMiB: 512 }); /
 ### Snapshots and restore
 
 ```ts
-const snapshot = await machine.snapshot('before-upgrade'); // or client.machines.snapshot(machine | id | name, name, { timeoutMs })
-const copy = await client.machines.restore(snapshot, { name: 'copy' }); // a Snapshot or its name
-copy.restored; // { clockRefreshed: boolean, sharedIdentity: string[] }
-await client.machines.removeSnapshot(snapshot); // resolves with the removed snapshot; copies keep running
+const snapshot = await machine.snapshot('ready'); // or client.machines.snapshot(machine | id | name, name, { timeoutMs })
+const again = await client.machines.builder('again').snapshot('ready').start(); // a Snapshot or its name
+await client.machines.listSnapshots(); // the caller's snapshots of both kinds
+await client.machines.removeSnapshot(snapshot); // resolves with the removed snapshot; its machines keep running
 ```
 
-`snapshot` pauses a running machine, saves its disk and memory under a host-wide name and resumes it. `openSnapshot(name)` looks one up. A `Snapshot` is plain frozen data (`kind: 'snapshot'`, `id`, `sourceMachineId`, `diskId` when the source started from a sealed generation, `createdAt`, `cpus`, `memoryMiB`, `compatibility`, `containsMemory: true`); it is not a `SystemDisk` and neither is accepted in the other's place (`InvalidReferenceError`). Snapshots live for the host session and never beyond it. The files under the host hold the guest's memory, so they can contain credentials; treat them as secrets.
+`snapshot` saves the disk of a running machine under a name, without stopping its processes. It works for system-disk and image machines. The snapshot stays in the data directory, or in the host's store, until you remove it, so a later program can start from it even if the image was deleted.
 
-`restore` boots a new machine from the snapshot's disk and memory: processes and RAM continue where the snapshot was taken and it never cold boots. The machine takes the snapshot's CPU count and memory and gets no network (there are no `network`, `cpus` or `memoryMiB` options). It also keeps the source's identity: `machine-id`, SSH host keys, hostname, entropy and boot id are shared with the source and with every other restore of the same snapshot, apart from what the guest confirmed it changed. `restored.sharedIdentity` lists them and `restored.clockRefreshed` is true only when the guest confirmed that its clock was set to the host's time. Regenerate shared identity yourself before such a machine is used. A restored machine is an ordinary machine (exec, stop, fork, snapshot, destroy, `await using`), except that it cannot be sealed: `seal` rejects with `failed-precondition`. Removing a snapshot never stops machines restored from it, and they belong to the client like any machine.
+A machine started from a disk snapshot boots normally. It takes its own CPUs, memory, network and mounts, and has the files of the source but none of its processes. Directory mounts are not saved. A system-disk machine gets a new `machine-id` and SSH host keys. An image machine keeps every file the image or you wrote, so SSH host keys generated inside it are shared by all its copies; Nestlet itself writes no identity to its disk.
 
-Snapshot and restore need `negotiate().memoryCheckpoint`; without it, or with a stopped or destroyed handle, they reject with `failed-precondition` before any request. A source attached to a bridge, or one that is not running, is also rejected by the host with `failed-precondition`; an unknown name gives `not-found`, a duplicate snapshot or machine name `already-exists` and an ambiguous source `invalid-argument`. A restore refused because the host changed since the snapshot (QEMU version, CPU or machine type) rejects with `kind: 'incompatible-snapshot'` and `property` naming what changed. `snapshot` and `restore` are retried once after a lost connection with the same `request_id`; `openSnapshot` and `removeSnapshot` are never retried.
+A snapshot of a system-disk machine is a full copy of its disk. Each snapshot or fork also adds a layer to the disk of the running source. With an in-process runtime, a system-disk machine accepts 14 of them in its life, and the next one fails with `failed-precondition`. To go on, start a machine from the last snapshot. Image machines have no such limit.
 
-`snapshot` needs a guest agent that can resume a control session after a restore. A system disk sealed with an older agent is refused at snapshot time with `failed-precondition`, before the machine is paused; rebuild the disk with a current agent.
+After its image is removed, an image machine still starts from the snapshot, but the default command of the image is gone: pass the command yourself.
+
+Disk snapshots need `negotiate().diskSnapshots`. Without it the call fails before any request, because an older host would save the memory instead.
+
+#### Memory snapshots
+
+```ts
+const live = await machine.snapshot('live', { memory: true });
+const copy = await client.machines.restore(live, { name: 'copy' }); // a Snapshot or its name
+copy.restored; // { clockRefreshed: boolean, sharedIdentity: string[] }
+```
+
+With `memory: true` the snapshot also holds the RAM of a system-disk machine, and lasts only for the host session. `restore` continues its processes where they were and never cold boots. The machine takes the snapshot's CPU count and memory and gets no network (there are no `network`, `cpus` or `memoryMiB` options). It also keeps the source's identity: `machine-id`, SSH host keys, hostname, entropy and boot id are shared with the source and with every other restore of the same snapshot, apart from what the guest confirmed it changed. `restored.sharedIdentity` lists them and `restored.clockRefreshed` is true only when the guest confirmed that its clock was set to the host's time. Regenerate shared identity yourself before such a machine is used. A restored machine is an ordinary machine: it runs commands, forks and stops like any other.
+
+Saving and restoring memory need `negotiate().memoryCheckpoint`, and a guest agent that can resume a control session. A system disk sealed with an older agent is refused with `failed-precondition` before the machine is paused; rebuild the disk with a current agent. A restore refused because the host changed since the snapshot (QEMU version, CPU or machine type) rejects with `kind: 'incompatible-snapshot'` and `property` naming what changed.
+
+#### Rules for both kinds
+
+- A `Snapshot` is plain frozen data: `kind: 'snapshot'`, `id`, `name`, `containsMemory`, `sizeBytes`, `createdAt`, `sourceMachineId`, `cpus`, `memoryMiB`, `compatibility`, and `diskId` or `imageDigest` and `imageReference` depending on the source. It is not a `SystemDisk`, and neither is accepted in the other's place (`InvalidReferenceError`).
+- A name is unique across both kinds. A taken one gives `already-exists`; an unknown one gives `not-found`.
+- Restoring a disk snapshot, or starting a machine from a memory snapshot, fails with `failed-precondition`. Nothing is converted. `containsMemory` tells the kinds apart.
+- `snapshot` and `restore` are retried once after a lost connection with the same `request_id`. `openSnapshot`, `listSnapshots` and `removeSnapshot` are never retried.
+- The files can contain credentials: whatever the disk held and, with `memory: true`, whatever was in RAM. They are readable only by the host's user. Treat them as secrets.
 
 ### Volumes
 
@@ -212,14 +234,14 @@ await using machine = await client.machines
   .mount(volume, '/seed', { readOnly: true, guestUid: 1000, guestGid: 1000 })
   .start();
 machine.mounts; // [{ volume: 'data', path: '/data' }, { ..., path: '/seed', readOnly: true, guestUid: 1000, guestGid: 1000 }]; [] once it has stopped
-const snapshot = await machine.snapshot('s', { volumeMode: 'shared' }); // or 'copy'
+const snapshot = await machine.snapshot('s', { memory: true, volumeMode: 'shared' }); // or 'copy'
 const child = await machine.fork({ volumeMode: 'copy' });
 // Remove the snapshot and stop every machine using the volume before unregistering it.
 ```
 
 A volume is a named directory. With `path`, the runtime registers an existing absolute directory after checking the caller's access; that directory remains after shutdown. Without `path`, an embedded runtime creates a directory, which disappears when the runtime closes. Removing a volume unregisters its name without deleting the directory during the runtime's lifetime. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
 
-A shared snapshot keeps referring to the live directory; restoring it does not roll back its contents. A copied snapshot gives each restore its own copy; each copied fork also gets its own directory. Stop other host writers while copying if the copy needs to represent a consistent instant. A copy fails if the host user cannot reproduce the source ownership or extended attributes. The guest UID and GID select one visible owner per mount; they do not preserve distinct ownership for different guest users. Virtio-fs uses automatic cache policy.
+Disk snapshots leave mounts out and take no `volumeMode`. A shared memory snapshot keeps referring to the live directory; restoring it does not roll back its contents. A copied snapshot gives each restore its own copy; each copied fork also gets its own directory. Stop other host writers while copying if the copy needs to represent a consistent instant. A copy fails if the host user cannot reproduce the source ownership or extended attributes. The guest UID and GID select one visible owner per mount; they do not preserve distinct ownership for different guest users. Virtio-fs uses automatic cache policy.
 
 If `virtiofsd` exits while a machine is running, a guest process accessing that mount can block. Remove the machine with `nestlet rm -f MACHINE` and start it again; unregistering a volume does not remove its directory.
 
@@ -311,7 +333,7 @@ machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
 - Exactly one of `.system()` and `.image()`: both, or neither, reject `start()` with `MachineConfigError` before any request. `.network()` or `.mount()` with an image rejects the same way (`field === 'network'` / `'mounts'`); the host refuses them too (`kind: 'unsupported-for-image-machines'`). There is no network or volume support for image machines yet.
 - An `Image` handle from another host rejects with `field === 'image'` before any request; an image the host does not know fails with `kind: 'not-found'`. Starting needs `negotiate().images`.
 - The machine pins the image's digest until it is destroyed, so removing that image fails with `kind: 'image-in-use'`.
-- `seal`, `fork` and `snapshot` of an image machine fail with `kind: 'unsupported-for-image-machines'`.
+- `seal` and `snapshot` with `memory: true` of an image machine fail with `kind: 'unsupported-for-image-machines'`. Its disk can be saved, and it can be forked.
 - `exec` runs inside the image's root with the image's environment and user. The image's entrypoint and commands are never run.
 - The first start of an image can take noticeably longer while the host prepares its filesystem.
 - An external host's image cache and temporary directory must be on the same filesystem.
@@ -322,7 +344,7 @@ This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapsho
 
 The root package and `nestlet/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts an embedded runtime; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
 
-Use `await using` or `destroy()` for machines and explicitly remove snapshots. The runtime closes after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` or `NESTLET_DATA_DIR` is rejected with `MachineConfigError`, and so are both together.
+Use `await using` or `destroy()` for machines and remove the snapshots you no longer need. The runtime closes after its last operation, machine and memory snapshot. An empty or relative `NESTLET_SOCKET` or `NESTLET_DATA_DIR` is rejected with `MachineConfigError`, and so are both together.
 
 ```ts
 import { Machine } from 'nestlet/machines';
@@ -363,10 +385,13 @@ import { Machine, Snapshot } from 'nestlet/machines';
 
 await using source = await Machine.start('base');
 await using child = await Machine.fork(source, { memory: '1GiB' }); // or Machine.fork(source.id)
-const snapshot = await source.snapshot('before-upgrade');
-await using copy = await Machine.restore(snapshot); // or Machine.restore('before-upgrade')
-console.log(copy.restored);
-await Snapshot.remove(snapshot); // or Snapshot.remove('before-upgrade')
+const ready = await source.snapshot('ready');
+await using again = await Machine.start({ snapshot: 'ready' }); // or { snapshot: ready }
+const live = await source.snapshot('live', { memory: true });
+await using copy = await Machine.restore(live); // or Machine.restore('live')
+console.log(copy.restored, await Snapshot.list());
+await Snapshot.remove(live); // or Snapshot.remove('live')
+await Snapshot.remove(ready);
 await child.destroy();
 ```
 
@@ -466,12 +491,12 @@ Nothing is exposed by default: a machine has no network until a plan says otherw
 | `Network.nat()`    | user-mode NAT: the guest reaches the outside, nothing reaches the guest; there is no egress or DNS policy, so it may reach host and LAN services (runtime guide) | only where `negotiate().natNetwork` is true                                                                                         |
 | `Network.bridge()` | a per-machine TAP on the bridge: the guest holds an address on that bridge's network and is reachable from whatever the bridge connects                          | only bridges the administrator approved (`host.system.bridges`, listed by `negotiate().bridges`); others give `bridge-not-approved` |
 
-The SDK never falls back from one plan to another, and forks never inherit the source's network. A machine attached to a bridge cannot be snapshotted, and a machine that had volumes cannot be restarted (see "Snapshots and restore" and "Restart").
+The SDK never falls back from one plan to another, and forks never inherit the source's network. The memory of a machine with a bridge or NAT network cannot be saved, and a machine that had volumes cannot be restarted (see "Snapshots and restore" and "Restart").
 
 ## Rollback
 
 - **Previous system-disk stage:** `seal` never changes the disk it came from; it makes a new generation whose `parentId` is the old one. Start from the earlier generation: `Machine.start(disk.parentId)`, or `machines.openDisk(id)` then `builder().system(disk)`.
-- **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already restored from it keep running. A snapshot lives only for the host session.
+- **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already started or restored from it keep running. A disk snapshot stays until then; a memory snapshot lives only for the host session.
 - **Package:** pin the previous release (`npm install nestlet@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
 
 ## Source layout

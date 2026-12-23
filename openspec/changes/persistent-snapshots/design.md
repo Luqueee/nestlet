@@ -90,17 +90,19 @@ A snapshot of a machine that came from another snapshot stores its full differen
 
 Pinning the prepared disk by digest matters because its cache key includes the engine's guest files. After an SDK upgrade, a new preparation gets a new key while the snapshot keeps using the disk it was taken on.
 
-Files are staged in the data directory, synced and moved into place. The database row is written last, so a snapshot exists only when complete. A later runtime removes staged leftovers whose owner is gone.
+Files are staged in the data directory, synced and moved into place. The database row is inserted first, as `creating`, which reserves the name in every process, and becomes `ready` once the files are in place and synced; only then does the snapshot exist. Deletion removes the row first. A later runtime removes staged files and `creating` rows whose process is gone, and files without a row.
+
+Memory snapshots stay in the process that took them. Two processes can therefore hold a memory snapshot and a disk snapshot of one name; a process finds its own memory snapshot first.
 
 ### 6. Starting from a snapshot
 
 A snapshot is a third source in `CreateMachine`, next to a system disk and an image. It is a normal boot with new resources, network and mounts. `restore` keeps its meaning: continue the memory of a memory snapshot. Using one kind in the other's place is refused rather than converted.
 
-A snapshot of a system machine boots once to reset its identity and once for use, like a fork. Image machines are checked first for identity that reaches their disk. Many images have no shell, so the existing reset script cannot be assumed to run; if an identity must be reset, it is done without one.
+A snapshot of a system machine boots once to reset its identity and once for use, like a fork. Image machines boot once. Checked on real machines: Nestlet writes no identity to their disk. The hostname, boot ID and entropy live in RAM, and two machines started from one snapshot differ in the last two. What remains is what the image or the user wrote, such as SSH host keys. Those are kept, because a snapshot is expected to preserve the user's files, and the documentation says so.
 
 ### 7. Wire compatibility
 
-An older host ignores the snapshot kind and would save memory. Clients therefore require the `disk_snapshots` capability before asking for a disk snapshot or a machine from one, and fail otherwise.
+An older host ignores the snapshot kind and would save memory. `Snapshot.contains_memory` already tells the kinds apart, so the message has no second field for it. Clients therefore require the `disk_snapshots` capability before asking for a disk snapshot or a machine from one, and fail otherwise.
 
 Directory mounts are never part of a disk snapshot, like `commit`. The new machine names its own mounts.
 
@@ -113,7 +115,19 @@ Eviction runs after a pull and when a runtime opens. It removes pulled images th
 - **Two processes, one directory.** Races between eviction, snapshot removal and machine start could remove a disk in use. Pins are taken under the catalog lock, and tests run two processes against one directory.
 - **Secrets on disk.** A disk snapshot contains credentials the guest wrote. Files are private to the user but not encrypted, and freed blocks may be recoverable. Documentation says so.
 - **Disk growth.** Snapshots have no limit. Listing reports the size of each.
-- **Slow disks.** Startup may be slower than RAM. It is measured before release.
+- **Slow disks.** Startup may be slower than RAM. It is measured below.
+- **Layers of a system disk.** Each live capture of a system-disk machine, by a snapshot or a fork, adds a layer to the disk of the running source. The embedded launcher accepts 16 layers, so the fifteenth capture is refused with `FAILED_PRECONDITION` before it changes the source, which can still restart. Merging layers is left for later. Image machines are copied and add none.
+
+## Measurements
+
+Embedded TypeScript, one CPU and 512 MiB, on a local SSD (2026-12-23). The snapshot holds 50 MB of new data. Storage is the whole data directory. The SDK process peaked at 112 to 118 MiB in every case.
+
+| Image | First run | Cached image | From snapshot | Taking the snapshot | Storage without / with it |
+| --- | --- | --- | --- | --- | --- |
+| `alpine` | 4.9 s | 0.9 to 1.1 s | 0.9 to 1.0 s | 80 ms | 22 / 71 MiB |
+| `python` | 19.1 s | 1.6 to 1.7 s | 0.9 s | 84 ms | 1600 / 1649 MiB |
+
+A system-disk snapshot copies the disk: 0.9 to 1.3 s for one of 969 MiB.
 
 ## Rollout
 

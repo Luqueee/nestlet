@@ -279,6 +279,7 @@
   ],
   "src/machine/builder.ts": [
     "src/facade/image.ts",
+    "src/facade/snapshot.ts",
     "src/machine/options.ts",
     "src/facade/system_disk.ts",
     "src/facade/volume.ts",
@@ -469,6 +470,7 @@
     "src/facade/snapshot_wire.ts",
     "src/facade/snapshot.ts",
     "src/generated/machines_pb.ts",
+    "src/generated/snapshot_pb.ts",
     "src/machine/errors.ts",
     "src/machine/references.ts",
     "src/machine/transport.ts",

@@ -634,7 +634,7 @@ fn hash_file(path: &Path) -> io::Result<(String, u64)> {
 }
 
 /// The backing file name recorded in a qcow2 header, read without running any tool.
-fn backing_of(path: &Path) -> io::Result<Option<PathBuf>> {
+pub(crate) fn backing_of(path: &Path) -> io::Result<Option<PathBuf>> {
     let mut file = File::open(path)?;
     let mut header = [0u8; 20];
     file.read_exact(&mut header)?;
@@ -745,6 +745,10 @@ impl SystemDiskStore {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    pub(crate) fn database(&self) -> Arc<crate::state::Database> {
+        self.owners.clone()
     }
 
     /// Serializes every change to the store across threads and processes.

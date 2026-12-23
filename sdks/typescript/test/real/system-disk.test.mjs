@@ -170,7 +170,7 @@ test(
       const b = await boot();
       assert.deepEqual(b.mounts, [{ volume: volume.name, path: '/data' }]);
       assert.equal(await run(b, 'cat /data/marker'), 'kept');
-      await assert.rejects(b.snapshot(`sdk-volume-snapshot-${Date.now()}`), {
+      await assert.rejects(b.snapshot(`sdk-volume-snapshot-${Date.now()}`, { memory: true }), {
         kind: 'invalid-argument',
       });
       await assert.rejects(b.fork(), { kind: 'invalid-argument' });

@@ -20,6 +20,7 @@ await test('negotiates, opens a disk and drives a machine through its life', asy
       tcpForward: true,
       liveDiskCapture: true,
       memoryCheckpoint: true,
+      diskSnapshots: true,
       volumes: true,
       images: false,
       hostId: '',

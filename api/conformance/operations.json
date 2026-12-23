@@ -18,6 +18,7 @@
   "images.save",
   "images.tag",
   "inspect",
+  "listSnapshots",
   "loadImage",
   "machines.list",
   "machines.own",

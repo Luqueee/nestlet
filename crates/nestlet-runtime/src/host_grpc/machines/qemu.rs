@@ -14,9 +14,10 @@ use std::{
 use super::mounts::DirectoryMount;
 use super::shutdown::kill_processes;
 use super::{
-    BootFailure, DEFAULT_EXEC, DEFAULT_OUTPUT, Execution, GUEST_PATH, Instance, NEVER, ProcessHost,
-    Runtime, VolumeMount, files, guest_succeeds, network, process,
+    BootFailure, DEFAULT_EXEC, DEFAULT_OUTPUT, Execution, GUEST_PATH, ImageSource, Instance, NEVER,
+    ProcessHost, Runtime, VolumeMount, files, guest_succeeds, network, process,
 };
+use crate::disk_snapshots::{BASE, DISK, link};
 use crate::host_grpc::faults;
 use crate::shared_volume::{Share, copy_as_owner};
 use crate::{
@@ -25,6 +26,11 @@ use crate::{
     SystemWorkspaceConfig, Workspace, WorkspaceProcessRequest,
 };
 
+/// The disk of the snapshot a machine was started from, while a new snapshot of it is prepared.
+const LOWER: &str = "lower.qcow2";
+/// The links that a kept machine has to the root disk and to the disk of its image.
+const KEPT_ROOT: &str = "base-root";
+const KEPT_IMAGE: &str = "base-image";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often a running command looks at whether its caller is still there.
 const CANCEL_POLL: Duration = Duration::from_millis(100);
@@ -127,6 +133,69 @@ impl QemuRuntime {
             qemu_img,
         }
     }
+
+    /// `path` as a child process of this host opens it.
+    fn child_path(&self, path: &Path) -> io::Result<PathBuf> {
+        #[cfg(target_os = "linux")]
+        if let Some(storage) = self
+            .backend
+            .process_owner()
+            .and_then(|process| process.root::<crate::RuntimeStorage>())
+        {
+            return Ok(Path::new("/proc/self/fd")
+                .join(crate::RuntimeStorage::CHILD_ROOT_FD.to_string())
+                .join(storage.relative_path(path)?));
+        }
+        Ok(path.to_owned())
+    }
+
+    fn qemu_img(&self, args: &[&str], paths: &[&Path], timeout: Duration) -> io::Result<()> {
+        let mut command = std::process::Command::new(&self.qemu_img);
+        command.args(args);
+        for path in paths {
+            command.arg(self.child_path(path)?);
+        }
+        let mut child = nestlet_vmm::spawn_configured(
+            self.backend.process_owner(),
+            command,
+            nestlet_vmm::ProcessRedirect::Null,
+            nestlet_vmm::ProcessRedirect::Pipe,
+            nestlet_vmm::ProcessRedirect::Pipe,
+            &[],
+            false,
+        )?;
+        let started = Instant::now();
+        while child.try_wait()?.is_none() {
+            if started.elapsed() >= timeout {
+                child.kill()?;
+                child.wait()?;
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("qemu-img {} timed out", args[0]),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let output = child.wait_with_output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(tool_failure(format!(
+            "qemu-img {}: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// A failure that a disk tool reported in words only.
+fn tool_failure(message: String) -> io::Error {
+    let kind = if message.contains("No space left on device") {
+        io::ErrorKind::StorageFull
+    } else {
+        io::ErrorKind::Other
+    };
+    io::Error::new(kind, message)
 }
 
 /// What a launch continues from, besides the disk.
@@ -279,7 +348,7 @@ impl QemuRuntime {
             &self.qemu_img,
             timeout,
         )?;
-        let guest = |workspace, shares| Guest(workspace, self.session.clone(), false, shares);
+        let guest = |workspace, shares| Guest(workspace, self.session.clone(), None, shares);
         let started = Workspace::start_system(SystemWorkspaceConfig {
             backend: faults::backend(self.backend.clone()),
             resources,
@@ -368,8 +437,9 @@ impl Runtime for QemuRuntime {
             shutdown_timeout: faults::shutdown_timeout(config.shutdown_timeout),
             ..config
         };
+        let base = kept.join(KEPT_IMAGE);
         Workspace::adopt_stopped(config, &instance.path()).map(|w| {
-            Box::new(Guest(w, self.session.clone(), true, Vec::new())) as Box<dyn Instance>
+            Box::new(Guest(w, self.session.clone(), Some(base), Vec::new())) as Box<dyn Instance>
         })
     }
 
@@ -410,7 +480,7 @@ impl Runtime for QemuRuntime {
 
     fn boot_image(
         &self,
-        layout: &Path,
+        source: ImageSource<'_>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         directories: &[DirectoryMount],
@@ -423,10 +493,15 @@ impl Runtime for QemuRuntime {
             network_unavailable: false,
         };
         // A miss boots a preparation guest first; `timeout` bounds only the machine's own boot.
-        let prepared = self
-            .host
-            .prepare(layout)
-            .map_err(|error| gone(format!("prepare image: {error}")))?;
+        let mut disk = match source {
+            ImageSource::Layout(layout) => self
+                .host
+                .prepare(layout)
+                .map_err(|error| gone(format!("prepare image: {error}")))?
+                .disk()
+                .to_owned(),
+            ImageSource::Disk(disk) => disk.to_owned(),
+        };
         let (shares, filesystems) =
             serve(directories, self.backend.as_ref(), &self.qemu_img, timeout)?;
         let mut config = crate::WorkspaceConfig {
@@ -436,19 +511,20 @@ impl Runtime for QemuRuntime {
             startup_timeout: timeout,
             ..self.host.workspace_config()
         };
-        let mut disk = prepared.disk().to_owned();
         if let Some(dir) = kept {
             // The overlays back onto links inside the machine's directory, so that neither a
             // cleared cache nor an upgraded guest takes their bases away.
-            let link = |from: &Path, label: &str| -> io::Result<PathBuf> {
-                let to = dir.join(format!("base-{label}"));
-                fs::hard_link(from, &to).or_else(|_| fs::copy(from, &to).map(|_| ()))?;
-                Ok(to)
-            };
-            config.base_image = link(&config.base_image, "root")
+            let root = dir.join(KEPT_ROOT);
+            link(&config.base_image, &root)
                 .map_err(|error| gone(format!("keep the root disk: {error}")))?;
-            disk = link(prepared.disk(), "image")
-                .map_err(|error| gone(format!("keep the image disk: {error}")))?;
+            config.base_image = root;
+            let image = dir.join(KEPT_IMAGE);
+            let kept = link(&disk, &image).and_then(|()| match on_snapshot(&disk)? {
+                Some(base) => link(&base, &dir.join(BASE)),
+                None => Ok(()),
+            });
+            kept.map_err(|error| gone(format!("keep the image disk: {error}")))?;
+            disk = image;
             config.run_root = Some(dir.to_owned());
         }
         let config = crate::WorkspaceConfig {
@@ -458,7 +534,7 @@ impl Runtime for QemuRuntime {
         };
         match crate::host::start_workspace(config, &disk) {
             Ok(workspace) => mounted(
-                Guest(workspace, self.session.clone(), true, shares),
+                Guest(workspace, self.session.clone(), Some(disk), shares),
                 &[],
                 directories,
                 false,
@@ -467,7 +543,8 @@ impl Runtime for QemuRuntime {
                 network_unavailable: error.network_unavailable,
                 message: error.to_string(),
                 retained: error.pending.map(|w| {
-                    Box::new(Guest(*w, self.session.clone(), true, shares)) as Box<dyn Instance>
+                    Box::new(Guest(*w, self.session.clone(), Some(disk), shares))
+                        as Box<dyn Instance>
                 }),
             }),
         }
@@ -507,29 +584,40 @@ impl Runtime for QemuRuntime {
             .prepare(layout)
             .map_err(|error| io::Error::other(format!("prepare image: {error}")))?;
         for (source, target) in [(prepared.disk(), base), (overlay, top)] {
-            let mut command = std::process::Command::new(&self.qemu_img);
-            command
-                .args(["convert", "-f", "qcow2", "-O", "raw"])
-                .arg(source)
-                .arg(target);
-            let output = nestlet_vmm::spawn_configured(
-                self.backend.process_owner(),
-                command,
-                nestlet_vmm::ProcessRedirect::Null,
-                nestlet_vmm::ProcessRedirect::Pipe,
-                nestlet_vmm::ProcessRedirect::Pipe,
-                &[],
-                false,
-            )?
-            .wait_with_output()?;
-            if !output.status.success() {
-                return Err(io::Error::other(format!(
-                    "qemu-img convert: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )));
-            }
+            self.qemu_img(
+                &["convert", "-f", "qcow2", "-O", "raw"],
+                &[source, target],
+                Duration::MAX,
+            )?;
         }
         Ok(())
+    }
+
+    fn flatten(&self, view: &Path, to: &Path, timeout: Duration) -> io::Result<()> {
+        self.backend
+            .disks()
+            .convert_overlay(view, to.to_owned(), timeout)
+            .map_err(|error| tool_failure(format!("{}: {}", error.stage, error.source)))
+    }
+
+    fn settle_image_disk(&self, dir: &Path, timeout: Duration) -> io::Result<()> {
+        const NEW_BASE: [&str; 6] = ["rebase", "-f", "qcow2", "-F", "qcow2", "-b"];
+        let disk = dir.join(DISK);
+        let lower = dir.join(LOWER);
+        let rebase = |base: &str, unsafely: bool| {
+            let mut args = NEW_BASE.to_vec();
+            args.push(base);
+            args.extend(unsafely.then_some("-u"));
+            self.qemu_img(&args, &[&disk], timeout)
+        };
+        if !lower.exists() {
+            // The same base under its new name.
+            return rebase(BASE, true);
+        }
+        rebase(LOWER, true)?;
+        // Takes in what the lower disk changed, so that no snapshot depends on another.
+        rebase(BASE, false)?;
+        fs::remove_file(lower)
     }
 
     fn live_disk_capture(&self) -> bool {
@@ -585,10 +673,16 @@ impl Runtime for QemuRuntime {
     }
 }
 
-/// A booted workspace, the store root its frozen views live in, whether it runs an image, and
-/// the daemons that serve its directories. The daemons are the last thing dropped, after the
-/// VM, and are released as soon as the VM has exited.
-struct Guest(Workspace, PathBuf, bool, Vec<Share>);
+/// The base of `disk` when it is the disk of a snapshot of an image machine.
+fn on_snapshot(disk: &Path) -> io::Result<Option<PathBuf>> {
+    let backing = crate::system_disks::backing_of(disk)?;
+    Ok((backing.as_deref() == Some(Path::new(BASE))).then(|| disk.with_file_name(BASE)))
+}
+
+/// A booted workspace, the store root its frozen views live in, the disk it runs an image from
+/// (none for a system disk), and the daemons that serve its directories. The daemons are the
+/// last thing dropped, after the VM, and are released as soon as the VM has exited.
+struct Guest(Workspace, PathBuf, Option<PathBuf>, Vec<Share>);
 
 impl Guest {
     fn close_shares(&mut self, timeout: Duration) -> io::Result<()> {
@@ -638,7 +732,7 @@ impl Guest {
         }
         // An image's file root belongs to the agent, which mounts beneath it itself: a guest
         // path is resolved confined to that root, and nothing of the image is run.
-        if self.2 {
+        if self.2.is_some() {
             let session = self
                 .0
                 .foreground_session()
@@ -776,21 +870,21 @@ impl Instance for Guest {
         max_output: usize,
         cancel: &AtomicBool,
     ) -> io::Result<Execution> {
-        self.run(self.2, argv, timeout, max_output, cancel)
+        self.run(self.2.is_some(), argv, timeout, max_output, cancel)
     }
 
     fn read_file(&self, path: &str, max: u64) -> io::Result<Vec<u8>> {
         let session = self.0.foreground_session()?;
-        files::read(&session, self.2, path, max)
+        files::read(&session, self.2.is_some(), path, max)
     }
 
     fn write_file(&self, path: &str, mode: u32, data: Vec<u8>) -> io::Result<u64> {
         let session = self.0.foreground_session()?;
-        files::write(&session, self.2, path, mode, data)
+        files::write(&session, self.2.is_some(), path, mode, data)
     }
 
     fn copy_image_disk(&mut self, to: &Path, timeout: Duration) -> io::Result<()> {
-        if !self.2 {
+        if self.2.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "the machine does not run an image",
@@ -816,6 +910,23 @@ impl Instance for Guest {
             }
         }
         self.0.copy_workspace_disk(to, timeout)
+    }
+
+    fn export_image_disk(&mut self, dir: &Path, timeout: Duration) -> io::Result<()> {
+        let base = self.2.clone().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the machine does not run an image",
+            )
+        })?;
+        match on_snapshot(&base)? {
+            Some(image) => {
+                link(&image, &dir.join(BASE))?;
+                link(&base, &dir.join(LOWER))?;
+            }
+            None => link(&base, &dir.join(BASE))?,
+        }
+        self.copy_image_disk(&dir.join(DISK), timeout)
     }
 
     fn shutdown(&mut self, timeout: Duration) -> io::Result<()> {
@@ -890,7 +1001,7 @@ impl Instance for Guest {
     fn processes(&self) -> io::Result<Arc<dyn ProcessHost>> {
         Ok(Arc::new(process::GuestProcesses {
             session: self.0.foreground_session()?,
-            image: self.2,
+            image: self.2.is_some(),
         }))
     }
 }

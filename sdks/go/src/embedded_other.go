@@ -4,6 +4,6 @@ package nestlet
 
 import "errors"
 
-func newEmbeddedConn() (clientConnection, error) {
+func newEmbeddedConn(storageOptions) (clientConnection, error) {
 	return nil, errors.New("nestlet: embedded runtime requires Linux x86-64 and cgo; use Dial or DialTCP for an external host")
 }

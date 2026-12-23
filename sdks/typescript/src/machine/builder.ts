@@ -1,16 +1,17 @@
 import type { Machine } from '../model/core';
 import type { ByteSize, MountOptions } from './options';
+import type { Snapshot } from '../facade/snapshot';
 import type { SystemDisk } from '../facade/system_disk';
 import type { Volume } from '../facade/volume';
 import type { Image } from '../facade/image';
 import type { NetworkInput } from './plans';
-/** Boots a machine from a sealed system disk or from a local image. */
+/** Boots a machine from a sealed system disk, a local image or a disk snapshot: exactly one. */
 export interface MachineBuilder {
   /** The sealed disk to boot, from `openDisk` or `seal`, or its id. */
   system(disk: SystemDisk | string): MachineBuilder;
-  /** Virtual CPUs of the machine; absent defaults to 1. An explicit zero is INVALID_ARGUMENT. */
+  /** Virtual CPUs of the machine; absent defaults to 1, or to the snapshot's. An explicit zero is INVALID_ARGUMENT. */
   cpus(cpus: number): MachineBuilder;
-  /** Guest memory in MiB; absent defaults to 512. An explicit zero is INVALID_ARGUMENT. */
+  /** Guest memory in MiB; absent defaults to 512, or to the snapshot's. An explicit zero is INVALID_ARGUMENT. */
   memoryMiB(memoryMiB: number): MachineBuilder;
   /** Like `memoryMiB` but as a size, rounded up to whole MiB. */
   memory(size: ByteSize): MachineBuilder;
@@ -24,10 +25,15 @@ export interface MachineBuilder {
   mount(volume: Volume | string, path: string, options?: MountOptions): MachineBuilder;
   /**
    * Boot a catalog image instead of a system disk. The
-   * machine pins the image's digest until it is destroyed. No bridge network or mounts (`nat` is allowed), and the
-   * machine cannot be sealed, snapshotted or forked. Image commands are never run.
+   * machine pins the image's digest until it is destroyed. No bridge network (`nat` is allowed), and the
+   * machine cannot be sealed or snapshotted with its memory. Image commands are never run.
    */
   image(image: Image | string): MachineBuilder;
+  /**
+   * Boot from a snapshot taken without `memory`, or its name. The machine has a disk of its own, and
+   * removing the snapshot leaves it running.
+   */
+  snapshot(snapshot: Snapshot | string): MachineBuilder;
   /**
    * How long start waits for the guest to confirm its network when one was requested.
    * Zero selects the host default (30 s). On expiry the start fails with DEADLINE_EXCEEDED

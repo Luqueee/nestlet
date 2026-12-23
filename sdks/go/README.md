@@ -53,7 +53,7 @@ The same code is `src/example_test.go`, which `go vet` compiles, so it cannot dr
 Tests: those that need only the public API are in `tests/` (`tests/unit` against the fake gRPC host in `tests/fakehost`, which `src` tests share; `tests/real` for opt-in embedded KVM tests). The ones that touch unexported code stay beside it in `src/`, because Go compiles package-internal tests only from the package directory. `example_test.go` stays in `src/` so the examples appear in `go doc`.
 
 - `OpenLocal(ctx)` exposes the full client API on an in-process runtime shared with local machines and snapshots. Close it when finished, and keep it open while using machines started through its builder.
-- `Connect(ctx)` creates a client with its own in-process runtime, initialized on the first RPC. It does not look for a daemon or fall back to a socket. Local setup errors include the missing prerequisite or artifact. Close the client when finished; `Close` waits for runtime shutdown.
+- `Connect(ctx)` creates a client with its own in-process runtime, initialized on the first RPC. It does not look for a daemon or fall back to a socket. `DataDir(dir)` selects where images and disk snapshots are kept (`NESTLET_DATA_DIR` for local machines) and `ImageCacheLimitMiB(n)` how much space images may take. Local setup errors include the missing prerequisite or artifact. Close the client when finished; `Close` waits for runtime shutdown.
 - `Dial(path)` connects to the host's Unix socket, which only the host's user can reach. `DialTCP(address)` has no TLS or credentials: use it only toward a tunnel you trust.
 - A machine has no network unless the builder says so: `.Network(plan)` with `nestlet.Bridge("br0").DHCP()`,
   `.Static(...)` or `nestlet.NAT()` (check `client.Negotiate(ctx)` for what the host offers).
@@ -68,19 +68,29 @@ Tests: those that need only the public API are in `tests/` (`tests/unit` against
   An explicitly selected external host retains its existing detached-machine behavior.
 - `client.ImportSystemDisk(ctx, nestlet.SystemDiskSource{Path: "./ubuntu.qcow2", ID: "base", Role: "server"})`
   copies a standalone QCOW2 into the embedded runtime. It must contain a bootable system with the
-  Nestlet guest agent. The original file is not changed; the imported disk and its snapshots disappear
-  on client close. Snapshot and fork require a system-disk machine. Explicit external hosts use their
+  Nestlet guest agent. The original file is not changed; the imported disk disappears
+  on client close. Memory snapshots require a system-disk machine. Explicit external hosts use their
   own disk stores and reject this local import.
-- Also on the client: `Fork`, `Snapshot` / `Restore`, `CreateVolume` / `Builder.Mount`,
+- `machine.Snapshot(ctx, "ready", nil)` saves the disk of a system-disk or image machine. It stays in the
+  data directory, or in the host's store, until `RemoveSnapshot`. `client.Builder("again").Snapshot(ref)` or
+  `StartSnapshot(ctx, "ready")` boots a machine from it, with its own resources and network.
+  `ListSnapshots` returns both kinds. The files can contain the credentials the disk held.
+  A snapshot of a system-disk machine is a full copy of its disk. With an in-process runtime such a machine
+  accepts 14 snapshots or forks in its life, then fails with `KindFailedPrecondition`; start a machine from
+  the last snapshot to go on.
+- `SnapshotOptions{Memory: true}` also saves the RAM of a system-disk machine, for as long as the host runs.
+  `Restore` continues it. Neither kind is accepted in the other's place.
+- Also on the client: `Fork`, `CreateVolume` / `Builder.Mount`,
   `LoadImage` / `PullImage` / `BuildImage`.
 - Volumes are named host directories: `CreateVolume(ctx, name, &VolumeOptions{Path: "/srv/data"})` registers
   one, a nil or empty `Path` makes the runtime create a managed directory, and `Volume.Path` reports it.
   An explicitly selected directory remains after shutdown; an embedded managed directory is volatile.
   `Builder.Mount(volume, "/data", &MountOptions{ReadOnly: true, GuestUID: 1000,
   GuestGID: 1000})` mounts it; a nil option is read-write with guest owner 0:0. Any number of machines mount
-  one volume. `RemoveVolume` only unregisters it. `Snapshot` and `Fork` of a machine with mounts need
+  one volume. `RemoveVolume` only unregisters it. A memory snapshot or a `Fork` of a machine with mounts needs
   `VolumeMode: nestlet.VolumeCheckpointModeShared` (the same live directories) or
-  `VolumeCheckpointModeCopy` (independent copies); the host refuses without one.
+  `VolumeCheckpointModeCopy` (independent copies); the host refuses without one. A disk snapshot leaves
+  mounts out and takes no `VolumeMode`.
 
 ## Layout
 

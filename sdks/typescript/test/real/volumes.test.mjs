@@ -20,14 +20,20 @@ async function sh(machine, script) {
 
 /** @param {import('../../dist/entry.js').Machine} source @param {string} name */
 async function checkCheckpointModes(source, name) {
-  const sharedSnapshot = await source.snapshot(`${name}-shared`, { volumeMode: 'shared' });
+  const sharedSnapshot = await source.snapshot(`${name}-shared`, {
+    memory: true,
+    volumeMode: 'shared',
+  });
   const sharedRestore = await Machine.restore(sharedSnapshot);
   assert.equal((await sh(source, 'echo shared > /data/marker && sync')).code, 0);
   assert.equal((await sh(sharedRestore, 'cat /data/marker')).out, 'shared');
   await sharedRestore.destroy();
   await Snapshot.remove(sharedSnapshot);
 
-  const copiedSnapshot = await source.snapshot(`${name}-copy`, { volumeMode: 'copy' });
+  const copiedSnapshot = await source.snapshot(`${name}-copy`, {
+    memory: true,
+    volumeMode: 'copy',
+  });
   assert.equal((await sh(source, 'echo original > /data/marker && sync')).code, 0);
   const firstRestore = await Machine.restore(copiedSnapshot);
   const secondRestore = await Machine.restore(copiedSnapshot);
@@ -94,9 +100,9 @@ test(
 
       // Snapshots and forks of a machine with mounts need an explicit mode.
       const source = await boot();
-      await assert.rejects(source.snapshot(`${name}-s`), { kind: 'invalid-argument' });
+      await assert.rejects(source.snapshot('v', { memory: true }), { kind: 'invalid-argument' });
       await assert.rejects(source.fork(), { kind: 'invalid-argument' });
-      const child = await source.fork({ volumeMode: 'copy' });
+      const child = await source.fork({ memory: true, volumeMode: 'copy' });
       assert.equal((await sh(child, 'cat /data/marker')).out, 'kept');
       assert.equal((await sh(child, 'echo child > /data/marker')).code, 0);
       assert.equal((await sh(source, 'cat /data/marker')).out, 'kept');

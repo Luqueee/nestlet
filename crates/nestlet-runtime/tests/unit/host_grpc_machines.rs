@@ -400,13 +400,14 @@ impl Runtime for FakeRuntime {
 
     fn boot_image(
         &self,
-        layout: &Path,
+        source: ImageSource<'_>,
         resources: MachineResources,
         network: Option<NetworkConfig>,
         directories: &[DirectoryMount],
         _: Option<&Path>,
         _: Duration,
     ) -> Result<Box<dyn Instance>, BootFailure> {
+        let (ImageSource::Layout(source) | ImageSource::Disk(source)) = source;
         self.0.boots.fetch_add(1, Ordering::SeqCst);
         self.0
             .directories
@@ -418,8 +419,17 @@ impl Runtime for FakeRuntime {
             .image_boots
             .lock()
             .unwrap()
-            .push((layout.to_owned(), resources));
-        Ok(FakeInstance::boxed(self, layout, None))
+            .push((source.to_owned(), resources));
+        Ok(FakeInstance::boxed(self, source, None))
+    }
+
+    fn flatten(&self, view: &Path, to: &Path, _: Duration) -> io::Result<()> {
+        fs::copy(view, to).map(|_| ())
+    }
+
+    fn settle_image_disk(&self, dir: &Path, _: Duration) -> io::Result<()> {
+        assert!(dir.join("base.qcow2").is_file());
+        Ok(())
     }
 
     fn flatten_for_commit(
@@ -644,6 +654,11 @@ impl Instance for FakeInstance {
         }
         self.probe.copies.fetch_add(1, Ordering::SeqCst);
         fs::write(to, b"overlay")
+    }
+
+    fn export_image_disk(&mut self, dir: &Path, timeout: Duration) -> io::Result<()> {
+        fs::write(dir.join("base.qcow2"), b"base")?;
+        self.copy_image_disk(&dir.join("disk.qcow2"), timeout)
     }
 
     fn shutdown(&mut self, _: Duration) -> io::Result<()> {
@@ -935,6 +950,7 @@ async fn real_machine(checkpoint: bool) {
                         name: name.into(),
                         timeout_ms: 0,
                         volume_mode: mode as i32,
+                        ..Default::default()
                     },
                 )
                 .await
@@ -1091,6 +1107,8 @@ async fn volatile_service_refuses_detached_machines_before_start() {
         store,
         VolumeStore::open_volatile(&storage).unwrap(),
         ImageCatalog::open_embedded(&storage, crate::ImageLimits::default()).unwrap(),
+        crate::disk_snapshots::SnapshotStore::open(&storage.logical_root(), storage.kept())
+            .unwrap(),
         1,
         Duration::from_secs(30),
     )
@@ -1224,10 +1242,41 @@ impl Fixture {
                 name: name.into(),
                 timeout_ms: 0,
                 volume_mode: volume_mode as i32,
+                kind: wire::SnapshotKind::Memory as i32,
             }),
         )
         .await
         .map(Response::into_inner)
+    }
+
+    async fn disk_snapshot(
+        &self,
+        request_id: &str,
+        source: &str,
+        name: &str,
+    ) -> Result<wire::Snapshot, Status> {
+        self.service
+            .op_create_snapshot(
+                me(),
+                wire::CreateSnapshotRequest {
+                    request_id: request_id.into(),
+                    source: source.into(),
+                    name: name.into(),
+                    kind: wire::SnapshotKind::Disk as i32,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map(Response::into_inner)
+    }
+
+    async fn start_from(&self, request_id: &str, snapshot: &str) -> Result<wire::Machine, Status> {
+        self.start_with(wire::CreateMachineRequest {
+            request_id: request_id.into(),
+            snapshot: snapshot.into(),
+            ..Default::default()
+        })
+        .await
     }
 
     async fn restore(
@@ -3713,7 +3762,7 @@ async fn fork_children_in_copy_mode_each_get_independent_data_and_a_failed_copy_
 
 #[tokio::test]
 async fn a_machine_boots_a_local_image_and_pins_it() {
-    let f = fixture(&[], 4);
+    let f = fixture(&["br0"], 4);
     let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
     let (bytes, digest) = crate::images::tests::archive(
         &[crate::images::tests::rootfs()],
@@ -3767,7 +3816,7 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
             .unwrap_err();
         assert_eq!(error.code(), code, "{disk:?} {reference:?}");
     }
-    // An image machine has no bridge network, seal, snapshot or fork.
+    // An image machine has no bridge network, seal or memory snapshot.
     let error = f
         .start_with(wire::CreateMachineRequest {
             request_id: "net".into(),
@@ -3792,14 +3841,12 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .await
         .map(|_| ())
         .unwrap_err(),
-        MachinesService::fork_machine(
-            &f.service,
-            Request::new(wire::ForkMachineRequest {
-                request_id: "f".into(),
-                source: machine.machine_id.clone(),
-                ..Default::default()
-            }),
-        )
+        f.fork_with(wire::ForkMachineRequest {
+            request_id: "f".into(),
+            source: machine.machine_id.clone(),
+            network: Some(dhcp("br0")),
+            ..Default::default()
+        })
         .await
         .map(|_| ())
         .unwrap_err(),
@@ -3822,6 +3869,189 @@ async fn a_machine_boots_a_local_image_and_pins_it() {
         .await
         .unwrap();
     catalog.remove(&digest, Actor::Unrestricted).unwrap();
+}
+
+#[tokio::test]
+async fn a_disk_snapshot_of_an_image_machine_starts_machines_without_the_image() {
+    let f = fixture(&[], 8);
+    let catalog = ImageCatalog::open(&f.store, crate::ImageLimits::default()).unwrap();
+    let (bytes, digest) = crate::images::tests::archive(
+        &[crate::images::tests::rootfs()],
+        crate::images::tests::CREATED,
+    );
+    let file = f._dir.path().join("app.tar");
+    fs::write(&file, bytes).unwrap();
+    catalog
+        .load(&file, Some("app"), Actor::Unrestricted)
+        .unwrap();
+    let web = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "r1".into(),
+            name: "web".into(),
+            disk_id: String::new(),
+            image: Some(wire::ImageRef {
+                host_id: String::new(),
+                reference: "app".into(),
+            }),
+            ..request()
+        })
+        .await
+        .unwrap();
+    let taken = f.disk_snapshot("s1", "web", "ready").await.unwrap();
+    assert_eq!((taken.contains_memory, taken.disk_id.as_str()), (false, ""));
+    assert_eq!(taken.image_digest, digest);
+    assert!(!taken.image_reference.is_empty());
+    assert_eq!((taken.cpus, taken.memory_mib), (2, 512));
+    // A fork runs the same image on a disk of its own.
+    let child = f.fork("f1", "web", "child").await.unwrap();
+    assert_eq!(child.image_digest, digest);
+    // The source, its image and even the snapshot can go, and what was started stays.
+    let first = f.start_from("r2", "ready").await.unwrap();
+    assert_eq!(first.image_digest, digest);
+    for machine in [&web.machine_id, &child.machine_id, &first.machine_id] {
+        f.destroy(machine).await.unwrap();
+    }
+    catalog.remove(&digest, Actor::Unrestricted).unwrap();
+    let second = f.start_from("r3", "ready").await.unwrap();
+    assert_eq!(second.image_digest, digest);
+    let (disk, shape) = f.probe.image_boots.lock().unwrap().last().unwrap().clone();
+    assert_eq!((shape.cpus, shape.memory_mib), (2, 512));
+    assert_eq!(fs::read(&disk).unwrap(), b"overlay");
+    f.remove_snapshot("ready").await.unwrap();
+    assert!(disk.is_file());
+    // The replay of a start does not need the snapshot any more.
+    let replay = f.start_from("r3", "ready").await.unwrap();
+    assert_eq!(replay.machine_id, second.machine_id);
+    assert_eq!(code_of(f.start_from("r4", "ready").await), Code::NotFound);
+    f.destroy(&second.machine_id).await.unwrap();
+    assert!(!disk.exists());
+}
+
+#[tokio::test]
+async fn both_kinds_of_snapshot_share_names_and_lists_but_not_uses() {
+    let f = fixture(&[], 8);
+    f.start("r1", "web").await.unwrap();
+    f.snapshot("s1", "web", "memory").await.unwrap();
+    let disk = f.disk_snapshot("s2", "web", "disk").await.unwrap();
+    assert_eq!(disk.disk_id, "base");
+    assert!(disk.size_bytes > 0);
+    for (request_id, of_disk, name) in [("s3", true, "memory"), ("s4", false, "disk")] {
+        let taken = if of_disk {
+            f.disk_snapshot(request_id, "web", name).await
+        } else {
+            f.snapshot(request_id, "web", name).await
+        };
+        assert_eq!(code_of(taken), Code::AlreadyExists, "{name}");
+    }
+    let page = |page_token: String| {
+        f.service.op_list_snapshots(
+            me(),
+            wire::ListSnapshotsRequest {
+                page_size: 1,
+                page_token,
+            },
+        )
+    };
+    let first = page(String::new()).await.unwrap().into_inner();
+    let second = page(first.next_page_token).await.unwrap().into_inner();
+    assert_eq!(second.next_page_token, "");
+    let mut names: Vec<_> = first
+        .snapshots
+        .iter()
+        .chain(&second.snapshots)
+        .map(|snapshot| (snapshot.name.as_str(), snapshot.contains_memory))
+        .collect();
+    names.sort();
+    assert_eq!(names, [("disk", false), ("memory", true)]);
+    // Each kind names the call that starts it.
+    let error = f.restore("x1", "disk", "").await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("start a machine"), "{error}");
+    let error = f.start_from("r2", "memory").await.unwrap_err();
+    assert_eq!(error.code(), Code::FailedPrecondition);
+    assert!(error.message().contains("restore"), "{error}");
+    // A system disk is booted twice, the first time to reset its identity.
+    let boots = f.probe.boots.load(Ordering::SeqCst);
+    let started = f.start_from("r3", "disk").await.unwrap();
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), boots + 2);
+    assert_eq!(started.disk_id, "");
+    // What was started can be snapshotted, forked and saved with its memory.
+    f.disk_snapshot("s5", &started.machine_id, "again")
+        .await
+        .unwrap();
+    f.snapshot("s6", &started.machine_id, "again-memory")
+        .await
+        .unwrap();
+    f.fork("f1", &started.machine_id, "child").await.unwrap();
+    f.destroy(&started.machine_id).await.unwrap();
+    f.restore("x2", "again-memory", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_snapshot_handle_reaches_another_processes_disk_snapshot_of_the_same_name() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    let own = f.snapshot("s1", "web", "ready").await.unwrap();
+    let inner = f.service.inner.as_ref().unwrap();
+    let reserved = inner
+        .disk_snapshots
+        .reserve(crate::disk_snapshots::DiskSnapshot {
+            id: "other".into(),
+            owner: me().0,
+            name: "ready".into(),
+            source_machine_id: "m".into(),
+            disk_id: "base".into(),
+            image_digest: String::new(),
+            image_reference: String::new(),
+            cpus: 1,
+            memory_mib: 512,
+            bytes: 0,
+            created_unix_ms: 0,
+        })
+        .unwrap();
+    fs::write(reserved.dir().join(crate::disk_snapshots::DISK), "disk").unwrap();
+    reserved.commit().unwrap();
+    let id_of = |id: &str| {
+        inner
+            .find_snapshot(me(), "ready", id)
+            .map(|found| found.wire().id)
+    };
+    assert_eq!(id_of("").unwrap(), own.id);
+    assert_eq!(id_of(&own.id).unwrap(), own.id);
+    assert_eq!(id_of("other").unwrap(), "other");
+    assert_eq!(id_of("gone").unwrap_err().code(), Code::NotFound);
+}
+
+#[tokio::test]
+async fn a_disk_snapshot_replays_and_frees_its_name_when_it_fails() {
+    let f = fixture(&[], 4);
+    f.start("r1", "web").await.unwrap();
+    *f.probe.failing.lock().unwrap() = Some("sync");
+    f.disk_snapshot("s1", "web", "ready").await.unwrap_err();
+    *f.probe.failing.lock().unwrap() = None;
+    let taken = f.disk_snapshot("s1", "web", "ready").await.unwrap();
+    assert_eq!(f.disk_snapshot("s1", "web", "ready").await.unwrap(), taken);
+    assert_eq!(
+        code_of(f.disk_snapshot("s1", "web", "other").await),
+        Code::AlreadyExists
+    );
+    f.remove_snapshot("ready").await.unwrap();
+    assert_eq!(
+        code_of(f.disk_snapshot("s1", "web", "ready").await),
+        Code::FailedPrecondition
+    );
+    let mode = wire::CreateSnapshotRequest {
+        request_id: "s2".into(),
+        source: "web".into(),
+        name: "ready".into(),
+        kind: wire::SnapshotKind::Disk as i32,
+        volume_mode: wire::VolumeCheckpointMode::Copy as i32,
+        ..Default::default()
+    };
+    assert_eq!(
+        code_of(f.service.op_create_snapshot(me(), mode).await),
+        Code::InvalidArgument
+    );
 }
 
 #[tokio::test]

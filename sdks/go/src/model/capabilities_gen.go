@@ -16,8 +16,8 @@ type HostCapabilities struct {
 	Bridges []string `json:"bridges"`
 	// A running machine's disk can be captured live, so ForkMachine is available.
 	LiveDiskCapture bool `json:"liveDiskCapture"`
-	// A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
-	// available. Implies live_disk_capture.
+	// A running machine's memory can be saved and restored, so memory snapshots and
+	// RestoreSnapshot are available. Implies live_disk_capture.
 	MemoryCheckpoint bool `json:"memoryCheckpoint"`
 	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `json:"volumes"`
@@ -57,6 +57,8 @@ type HostCapabilities struct {
 	// processes in the machine's process root, which a guest that lacks it refuses as
 	// `unsupported_capability` naming `guest_foreground` (or `foreground`).
 	MachineProcess bool `json:"machineProcess"`
+	// CreateSnapshot can take a disk snapshot, and CreateMachine starts machines from one.
+	DiskSnapshots bool `json:"diskSnapshots"`
 }
 
 func HostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapabilities, error) {
@@ -83,5 +85,6 @@ func HostCapabilitiesFromWire(v *wire.NegotiateCapabilitiesResponse) (*HostCapab
 		NATNetwork:       v.GetNatNetwork(),
 		TCPForward:       v.GetTcpForward(),
 		MachineProcess:   v.GetMachineProcess(),
+		DiskSnapshots:    v.GetDiskSnapshots(),
 	}, nil
 }

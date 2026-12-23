@@ -7,7 +7,7 @@ import "nestlet/machines/v1/machine.proto";
 import "nestlet/machines/v1/volume.proto";
 import "nestlet/options.proto";
 
-// Captures a running machine's disk and memory as a named snapshot.
+// Captures a running machine's disk, or its disk and memory, as a named snapshot.
 message CreateSnapshotRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
   string request_id = 1 [
@@ -16,14 +16,18 @@ message CreateSnapshotRequest {
   ];
   // Machine ID or name of a RUNNING machine, resolved as in ForkMachine.
   string source = 2 [(nestlet.field) = {internal: "bound by the machine handle the operation is called on"}];
-  // Required, unique among live snapshots: ALREADY_EXISTS otherwise.
+  // Required, unique among the caller's snapshots of both kinds: ALREADY_EXISTS otherwise.
   string name = 3 [(nestlet.field) = {
     validate: {required: true}
   }];
-  // Bounds the pause, disk capture and memory save; absent selects the host default.
+  // Bounds the pause and the capture; absent selects the host default.
   uint32 timeout_ms = 4;
-  // Required when the machine has directory mounts: whether the snapshot shares them live or copies them.
+  // For a memory snapshot, required when the machine has directory mounts: whether the snapshot
+  // shares them live or copies them. A disk snapshot never contains mounted directories and takes
+  // no mode (INVALID_ARGUMENT).
   VolumeCheckpointMode volume_mode = 5;
+  // Needs NegotiateCapabilities.disk_snapshots for SNAPSHOT_KIND_DISK and memory_checkpoint otherwise.
+  SnapshotKind kind = 6 [(nestlet.field) = {internal: "the SDK asks for a disk snapshot unless the caller chooses memory"}];
 }
 // Selects the snapshot GetSnapshot resolves by name, optionally pinned to the id the host issued for it.
 message GetSnapshotRequest {
@@ -33,6 +37,21 @@ message GetSnapshotRequest {
   }];
   // Optional. When set, the snapshot named `name` must be the one this id was issued for.
   string id = 2 [(nestlet.field) = {internal: "set from the Snapshot handle when one is given"}];
+}
+// Lists the caller's snapshots of both kinds, one page at a time, in id order.
+message ListSnapshotsRequest {
+  // Most snapshots in one page; 0 selects the host default of 100 and the host caps it at 1000.
+  int32 page_size = 1 [(nestlet.field) = {internal: "the SDK follows next_page_token itself and asks for the host default size"}];
+  // The `next_page_token` of the previous reply; empty selects the first page. The token is
+  // opaque; a malformed token or one for another list is INVALID_ARGUMENT.
+  string page_token = 2 [(nestlet.field) = {internal: "the SDK sets it from the previous reply"}];
+}
+// One page of the caller's snapshots.
+message ListSnapshotsResponse {
+  // Snapshots in this page, ordered by id.
+  repeated Snapshot snapshots = 1;
+  // `page_token` of the request for the next page; empty on the last page.
+  string next_page_token = 2;
 }
 // Selects the snapshot DeleteSnapshot deletes by name, optionally pinned to the id the host issued for it.
 message DeleteSnapshotRequest {
@@ -50,7 +69,7 @@ message Fact {
   // Value the property had when the snapshot was taken.
   string value = 2;
 }
-// A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
+// A machine's disk, or its disk and memory, at one instant, kept by the host. It can hold credentials.
 message Snapshot {
   reserved 4;
   reserved "created_unix_ms";
@@ -63,7 +82,7 @@ message Snapshot {
     invalid: "snapshot"
     kind: "snapshot"
   };
-  // Name given by the caller; unique among live snapshots.
+  // Name given by the caller; unique among the caller's snapshots of both kinds.
   string name = 1 [(nestlet.field) = {
     validate: {required: true}
   }];
@@ -71,7 +90,7 @@ message Snapshot {
   string source_machine_id = 2 [(nestlet.field) = {
     validate: {required: true}
   }];
-  // The sealed generation the source was started from, empty for a fork or a restore.
+  // The sealed generation the source was started from; empty for any other source.
   string disk_id = 3 [(nestlet.field) = {omit_empty: true}];
   // When the snapshot was taken.
   google.protobuf.Timestamp create_time = 10 [(nestlet.field) = {
@@ -82,25 +101,34 @@ message Snapshot {
   uint32 cpus = 5;
   // Memory of the source machine, in MiB.
   uint32 memory_mib = 6 [(nestlet.field) = {public_name: "memoryMiB"}];
-  // What a restore must find unchanged on the host: backend, machine type, CPU, versions.
+  // What a restore must find unchanged on the host: backend, machine type, CPU, versions. Empty
+  // for a disk snapshot, which starts with a cold boot.
   repeated Fact compatibility = 7 [(nestlet.field) = {repr: "map"}];
-  // Always true: guest memory can contain credentials. The files are private to the host user.
-  bool contains_memory = 8 [(nestlet.field) = {
-    validate: {required: true}
-  }];
+  // Whether guest memory is included: RestoreSnapshot starts machines from a snapshot with memory,
+  // and CreateMachine from one without. The files are private to the host user, but memory and
+  // disk can both contain credentials.
+  bool contains_memory = 8;
   // Issued by the host when the snapshot is taken; never reused.
   string id = 9 [(nestlet.field) = {
     validate: {required: true}
   }];
+  // Space the snapshot's own files take on the host, in bytes. The disk of the image that a disk
+  // snapshot shares with others is not counted.
+  uint64 size_bytes = 11 [(nestlet.field) = {repr: "number"}];
+  // Digest of the image the source runs; empty for a system disk machine.
+  string image_digest = 12 [(nestlet.field) = {omit_empty: true}];
+  // The reference that image was started by; empty for a system disk machine.
+  string image_reference = 13 [(nestlet.field) = {omit_empty: true}];
 }
-// Boots a new machine from a snapshot's disk and memory.
+// Boots a new machine from a memory snapshot's disk and memory.
 message RestoreSnapshotRequest {
   // Caller-generated UUID, unique within the host session. Scopes replay.
   string request_id = 1 [
     (nestlet.field) = {internal: "generated by the SDK for every call and reused when the call is replayed"},
     (google.api.field_info).format = UUID4
   ];
-  // Name of the snapshot to restore, in the format of CreateSnapshotRequest.name.
+  // Name of the memory snapshot to restore, in the format of CreateSnapshotRequest.name. A disk
+  // snapshot is FAILED_PRECONDITION: CreateMachine starts machines from it.
   string snapshot = 2 [(nestlet.field) = {
     validate: {required: true}
   }];
@@ -122,4 +150,14 @@ message RestoreSnapshotResponse {
   // restores of the same snapshot, for example machine-id, ssh-host-keys, hostname,
   // entropy and boot-id. Only guest-confirmed changes are ever left out.
   repeated string shared_identity = 3;
+}
+
+// What a snapshot contains and how a machine starts from it.
+enum SnapshotKind {
+  // Not chosen: a memory snapshot, which is what clients older than disk snapshots ask for.
+  SNAPSHOT_KIND_UNSPECIFIED = 0;
+  // The machine's disk only. It outlives the host session, and CreateMachine starts machines from it.
+  SNAPSHOT_KIND_DISK = 1;
+  // Disk and memory. It lives for the host session, and RestoreSnapshot starts machines from it.
+  SNAPSHOT_KIND_MEMORY = 2;
 }

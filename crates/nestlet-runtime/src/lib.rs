@@ -4,6 +4,7 @@ mod build;
 mod captures;
 mod cli;
 mod control;
+mod disk_snapshots;
 #[cfg(target_os = "linux")]
 mod embedded;
 mod flock;

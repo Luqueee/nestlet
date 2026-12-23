@@ -30,7 +30,7 @@ func (h *localTestHost) CreateMachine(ctx context.Context, r *wire.CreateMachine
 }
 
 func (h *localTestHost) CreateSnapshot(_ context.Context, r *wire.CreateSnapshotRequest) (*wire.Snapshot, error) {
-	return &wire.Snapshot{Name: r.GetName(), Id: "snapshot-1", SourceMachineId: "m1", ContainsMemory: true, CreateTime: timestamppb.Now()}, nil
+	return &wire.Snapshot{Name: r.GetName(), Id: "snapshot-1", SourceMachineId: "m1", ContainsMemory: r.GetKind() == wire.SnapshotKind_SNAPSHOT_KIND_MEMORY, CreateTime: timestamppb.Now()}, nil
 }
 
 func (h *localTestHost) DeleteSnapshot(_ context.Context, r *wire.DeleteSnapshotRequest) (*wire.Snapshot, error) {
@@ -56,6 +56,7 @@ func localHelper(t *testing.T) (string, string) {
 	server := grpc.NewServer()
 	host := fakehost.Offering(false)
 	host.Caps.MemoryCheckpoint = true
+	host.Caps.DiskSnapshots = true
 	wire.RegisterMachinesServiceServer(server, &localTestHost{host})
 	go func() { _ = server.Serve(listener) }()
 	client, err := connect("unix:"+filepath.Join(dir, "host.sock"), func() error {
@@ -98,7 +99,7 @@ func TestLocalMachinesShareHostAndSnapshotKeepsItAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := first.Snapshot(ctx, "saved", nil)
+	snapshot, err := first.Snapshot(ctx, "saved", &SnapshotOptions{Memory: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,5 +174,25 @@ func TestLocalStartBootsImageWithoutSocket(t *testing.T) {
 	events, err := os.ReadFile(log)
 	if err != nil || string(events) != "start\nimage:app:latest\nstop\n" {
 		t.Fatalf("expected image request and confirmed shutdown: %q, %v", events, err)
+	}
+}
+
+func TestDiskSnapshotDoesNotKeepHostAlive(t *testing.T) {
+	_, log := localHelper(t)
+	ctx := context.Background()
+	machine, err := StartSystem(ctx, "base")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := machine.Snapshot(ctx, "saved", nil)
+	if err != nil || snapshot.ContainsMemory {
+		t.Fatalf("expected a disk snapshot: %+v, %v", snapshot, err)
+	}
+	if err := machine.Destroy(ctx); err != nil {
+		t.Fatal(err)
+	}
+	events, err := os.ReadFile(log)
+	if err != nil || string(events) != "start\nstop\n" {
+		t.Fatalf("a disk snapshot kept the host: %q, %v", events, err)
 	}
 }

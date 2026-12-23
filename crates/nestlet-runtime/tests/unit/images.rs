@@ -1115,12 +1115,18 @@ fn eviction_takes_unused_pulled_images_oldest_first_and_nothing_else() {
         used(digest, age);
     }
     let pin = catalog.pin("held").unwrap();
+    let none = HashSet::new();
     // A disk whose image is gone, and one still being written.
     let orphan = prepared.join("orphan");
     fs::create_dir(&orphan).unwrap();
     fs::write(orphan.join("image"), format!("sha256:{}", "0".repeat(64))).unwrap();
 
-    assert!(catalog.evict(&prepared, u64::MAX).unwrap().is_empty());
+    assert!(
+        catalog
+            .evict(&prepared, u64::MAX, &none)
+            .unwrap()
+            .is_empty()
+    );
     assert!(!orphan.exists());
     // Room for all but one: only the least recently used goes, with its disk and tag.
     let layouts: u64 = [&built, &old, &older, &held, &named, &fresh, &loaded]
@@ -1128,13 +1134,15 @@ fn eviction_takes_unused_pulled_images_oldest_first_and_nothing_else() {
         .map(|digest| dir_size(&catalog.layout(hex_of(digest).unwrap())))
         .sum();
     let limit = dir_size(&prepared) + layouts - 1;
-    assert_eq!(catalog.evict(&prepared, limit).unwrap(), [older]);
+    assert_eq!(catalog.evict(&prepared, limit, &none).unwrap(), [older]);
     assert!(!prepared.join("older-key").exists());
     assert!(!catalog.contains("older").unwrap());
     // Above any limit, what is in use, built, loaded or named by someone stays.
-    assert_eq!(catalog.evict(&prepared, 0).unwrap(), [old, fresh]);
+    let snapshots = HashSet::from([fresh.clone()]);
+    assert_eq!(catalog.evict(&prepared, 0, &snapshots).unwrap(), [old]);
+    assert_eq!(catalog.evict(&prepared, 0, &none).unwrap(), [fresh]);
     drop(pin);
-    assert_eq!(catalog.evict(&prepared, 0).unwrap(), [held]);
+    assert_eq!(catalog.evict(&prepared, 0, &none).unwrap(), [held]);
     for name in ["built", "named", "mine", "loaded"] {
         assert!(catalog.contains(name).unwrap(), "{name}");
     }

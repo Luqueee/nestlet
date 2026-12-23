@@ -10,10 +10,14 @@ import (
 // SnapshotOptions are the optional arguments of an operation; the zero value of a member
 // selects its default.
 type SnapshotOptions struct {
+	// Memory also saves the memory, so that Restore continues the machine where it was. Not
+	// available for a machine that runs an image.
+	Memory    bool
 	TimeoutMs uint32
-	// VolumeMode is what the snapshot does with the machine's directory mounts:
+	// VolumeMode is what a snapshot with memory does with the machine's directory mounts:
 	// VolumeCheckpointModeShared keeps referring to the same live directories,
-	// VolumeCheckpointModeCopy takes independent copies. Required when the machine has mounts.
+	// VolumeCheckpointModeCopy takes independent copies. Required then when the machine has
+	// mounts. A disk snapshot never contains them and takes no mode.
 	VolumeMode VolumeCheckpointMode
 }
 
@@ -24,8 +28,10 @@ type RestoreOptions struct {
 	StartTimeoutMs uint32
 }
 
-// Saves a running machine's disk and memory at one paused instant under a host-scoped name
-// and keeps the machine running. Snapshots live for the host session, not beyond it.
+// Saves a running machine's disk under a name and keeps the machine running. The snapshot stays
+// until it is removed, and [MachineBuilder.Snapshot] starts machines from it. With
+// [SnapshotOptions].Memory it also saves the memory, for Restore, and lives for the host session
+// only.
 func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, options *SnapshotOptions) (*Snapshot, error) {
 	sourceID, err := machineTarget("source", source)
 	if err != nil {
@@ -41,14 +47,20 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	if err != nil {
 		return nil, err
 	}
+	// A host without the capability would ignore the kind and save memory.
+	kind, offered := wire.SnapshotKind_SNAPSHOT_KIND_DISK, func(h *HostCapabilities) bool { return h.DiskSnapshots }
+	if options.Memory {
+		kind, offered = wire.SnapshotKind_SNAPSHOT_KIND_MEMORY, func(h *HostCapabilities) bool { return h.MemoryCheckpoint }
+	}
 	req := &wire.CreateSnapshotRequest{
 		RequestId:  newRequestID(),
 		Source:     sourceID,
 		Name:       name,
 		TimeoutMs:  options.TimeoutMs,
 		VolumeMode: volumeMode,
+		Kind:       kind,
 	}
-	if _, err := c.gate(ctx, "snapshot", func(h *HostCapabilities) bool { return h.MemoryCheckpoint }, ""); err != nil {
+	if _, err := c.gate(ctx, "snapshot", offered, ""); err != nil {
 		return nil, err
 	}
 	reply, err := replayed(ctx, func() (*wire.Snapshot, error) {
@@ -63,10 +75,42 @@ func (c *Client) Snapshot(ctx context.Context, source MachineRef, name string, o
 	return snapshotFromWire(reply)
 }
 
-// Saves a running machine's disk and memory at one paused instant under a host-scoped name
-// and keeps the machine running. Snapshots live for the host session, not beyond it.
+// Saves a running machine's disk under a name and keeps the machine running. The snapshot stays
+// until it is removed, and [MachineBuilder.Snapshot] starts machines from it. With
+// [SnapshotOptions].Memory it also saves the memory, for Restore, and lives for the host session
+// only.
 func (m *Machine) Snapshot(ctx context.Context, name string, options *SnapshotOptions) (*Snapshot, error) {
 	return m.client.Snapshot(ctx, m, name, options)
+}
+
+// Lists the snapshots of the host, in id order.
+func (c *Client) ListSnapshots(ctx context.Context) ([]Snapshot, error) {
+	req := &wire.ListSnapshotsRequest{}
+	items := make([]Snapshot, 0)
+	seen := map[string]struct{}{}
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, 5000*time.Millisecond)
+		reply, err := c.wire.ListSnapshots(callCtx, req)
+		cancel()
+		if err := failure(ctx, "listSnapshots", err); err != nil {
+			return nil, err
+		}
+		for _, entry := range reply.GetSnapshots() {
+			converted, err := snapshotFromWire(entry)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, *converted)
+		}
+		req.PageToken = reply.GetNextPageToken()
+		if req.PageToken == "" {
+			return items, nil
+		}
+		if _, repeated := seen[req.PageToken]; repeated {
+			return nil, invalidReply("page token")
+		}
+		seen[req.PageToken] = struct{}{}
+	}
 }
 
 // Resolves a snapshot by name, optionally pinned to the id it was issued for.
@@ -91,7 +135,7 @@ func (c *Client) OpenSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snaps
 	return snapshotFromWire(reply)
 }
 
-// Deletes the snapshot. Machines already restored from it keep running.
+// Deletes the snapshot. Machines already started or restored from it keep running.
 func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Snapshot, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {
@@ -113,7 +157,8 @@ func (c *Client) RemoveSnapshot(ctx context.Context, snapshot SnapshotRef) (*Sna
 	return snapshotFromWire(reply)
 }
 
-// Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
+// Starts a new machine from the disk and memory of a snapshot taken with [SnapshotOptions].Memory.
+// Never falls back to a cold boot.
 func (c *Client) Restore(ctx context.Context, snapshot SnapshotRef, options *RestoreOptions) (*Machine, error) {
 	var snapshotName, snapshotID string
 	if snapshot != nil {

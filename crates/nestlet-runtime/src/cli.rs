@@ -261,6 +261,20 @@ async fn resolve(
     Ok(pick(&response.machines, reference)?.clone())
 }
 
+/// An older host ignores what it does not know: it would save the memory of the machine, or start
+/// one from nothing.
+async fn requires_disk_snapshots(client: &mut client::Client) -> io::Result<()> {
+    let capabilities = client
+        .negotiate()
+        .await
+        .map_err(|status| refusal(&status))?;
+    if capabilities.disk_snapshots {
+        Ok(())
+    } else {
+        Err(error("this host does not support disk snapshots"))
+    }
+}
+
 /// The host owns the policy of a refusal: its message is the error.
 fn refusal(status: &tonic::Status) -> io::Error {
     error(status.message().to_owned())
@@ -303,15 +317,30 @@ fn mount(mount: args::Mount) -> wire::Mount {
 
 const INVENTORY_HEADER: [&str; 5] = ["NAME", "STATUS", "IMAGE", "UPTIME", "RESOURCES"];
 
+const SNAPSHOTS_HEADER: [&str; 5] = ["NAME", "KIND", "IMAGE", "CREATED", "SIZE"];
+
+/// Aligned on a terminal; tab-separated otherwise.
+fn print_rows(header: [&str; 5], rows: &[[String; 5]]) {
+    use std::io::IsTerminal;
+    if io::stdout().is_terminal() {
+        print!("{}", aligned_table(header, rows));
+    } else {
+        println!("{}", header.join("\t"));
+        for row in rows {
+            println!("{}", row.join("\t"));
+        }
+    }
+}
+
 /// Rows aligned to their widest cell, with colored states.
-fn inventory_table(rows: &[[String; 5]]) -> String {
+fn aligned_table(header: [&str; 5], rows: &[[String; 5]]) -> String {
     let widths: [usize; 4] = std::array::from_fn(|column| {
         rows.iter()
             .map(|row| row[column].chars().count())
-            .fold(INVENTORY_HEADER[column].len(), usize::max)
+            .fold(header[column].len(), usize::max)
     });
     let mut table = String::new();
-    for row in std::iter::once(INVENTORY_HEADER.map(str::to_owned)).chain(rows.iter().cloned()) {
+    for row in std::iter::once(header.map(str::to_owned)).chain(rows.iter().cloned()) {
         for (column, width) in widths.iter().enumerate() {
             let cell = &row[column];
             // Pad outside the color codes, which take no space on screen.
@@ -377,6 +406,32 @@ fn inventory_row(
     };
     let resources = format!("CPU {cpu}, RAM {memory}");
     Some([name, state.to_owned(), image, uptime, resources])
+}
+
+fn snapshot_row(snapshot: &wire::Snapshot) -> [String; 5] {
+    let kind = if snapshot.contains_memory {
+        "memory"
+    } else {
+        "disk"
+    };
+    let absent = || "—".to_owned();
+    [
+        safe(&snapshot.name),
+        kind.to_owned(),
+        if snapshot.image_reference.is_empty() {
+            absent()
+        } else {
+            safe(&snapshot.image_reference)
+        },
+        snapshot.create_time.map_or_else(absent, |mut time| {
+            time.nanos = 0;
+            time.to_string()
+        }),
+        match snapshot.size_bytes {
+            0 => absent(),
+            bytes => format!("{:.1} MiB", bytes as f64 / 1_048_576.0),
+        },
+    ]
 }
 
 fn format_uptime(seconds: u64) -> String {
@@ -459,7 +514,6 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 .await
                 .map_err(|_| error("host inventory timed out"))?
                 .map_err(|_| error("host inventory failed"))?;
-            use std::io::IsTerminal;
             let mut measurements = vec![None; response.machines.len()];
             let mut tasks = tokio::task::JoinSet::new();
             for (index, machine) in response.machines.iter().enumerate() {
@@ -490,18 +544,12 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 .zip(&measurements)
                 .filter_map(|(machine, metrics)| inventory_row(machine, metrics.as_ref()))
                 .collect();
-            if io::stdout().is_terminal() {
-                print!("{}", inventory_table(&rows));
-            } else {
-                println!("{}", INVENTORY_HEADER.join("\t"));
-                for row in &rows {
-                    println!("{}", row.join("\t"));
-                }
-            }
+            print_rows(INVENTORY_HEADER, &rows);
             Ok(0)
         }
         args::Command::Run {
             image,
+            snapshot,
             mut argv,
             mut stdin,
             mut tty,
@@ -510,16 +558,19 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
             name,
             mounts,
         } => {
-            let image = match image {
-                Some(image) => image,
-                None => {
+            let source = match (snapshot, image) {
+                (Some(snapshot), _) => foreground::Source::Snapshot(snapshot),
+                (None, Some(image)) => foreground::Source::Image(image),
+                (None, None) => {
                     stdin = true;
                     tty = true;
                     argv = vec![DEFAULT_SHELL.to_owned()];
-                    DEFAULT_IMAGE.to_owned()
+                    foreground::Source::Image(DEFAULT_IMAGE.to_owned())
                 }
             };
-            if image.is_empty() || image.len() > 128 {
+            if let foreground::Source::Image(image) = &source
+                && (image.is_empty() || image.len() > 128)
+            {
                 return Err(error("invalid image reference").into());
             }
             // An empty command is resolved by the run from the image's defaults, once pulled.
@@ -527,14 +578,17 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 return Err(error("command must have a valid executable and arguments").into());
             }
             let request_id = random_uuid().map_err(|_| error("cannot generate machine ID"))?;
-            let client = connect(&socket).await?;
+            let mut client = connect(&socket).await?;
+            if matches!(source, foreground::Source::Snapshot(_)) {
+                requires_disk_snapshots(&mut client).await?;
+            }
             foreground::run(
                 client,
                 foreground::Start {
                     request_id,
                     name: name.unwrap_or_default(),
                     remove,
-                    image,
+                    source,
                     argv,
                     env: terminal_env(tty, if tty { env::var_os("TERM") } else { None }),
                     stdin,
@@ -614,9 +668,13 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
         args::Command::Snapshot {
             machine,
             name,
+            memory,
             volume_mode,
         } => {
             let mut client = connect(&socket).await?;
+            if !memory {
+                requires_disk_snapshots(&mut client).await?;
+            }
             let machine = resolve(&mut client, &machine).await?;
             let request_id = random_uuid().map_err(|_| error("cannot generate request ID"))?;
             let snapshot = client
@@ -625,8 +683,33 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                     source: machine.machine_id,
                     name,
                     volume_mode: wire_mode(volume_mode),
+                    kind: if memory {
+                        wire::SnapshotKind::Memory
+                    } else {
+                        wire::SnapshotKind::Disk
+                    } as i32,
                     ..Default::default()
                 })
+                .await
+                .map_err(|status| refusal(&status))?;
+            println!("{}", safe(&snapshot.name));
+            Ok(0)
+        }
+        args::Command::Snapshots => {
+            let mut client = connect(&socket).await?;
+            let mut snapshots = client
+                .list_snapshots()
+                .await
+                .map_err(|status| refusal(&status))?;
+            snapshots.sort_by(|a, b| a.name.cmp(&b.name));
+            let rows: Vec<_> = snapshots.iter().map(snapshot_row).collect();
+            print_rows(SNAPSHOTS_HEADER, &rows);
+            Ok(0)
+        }
+        args::Command::SnapshotRm(name) => {
+            let mut client = connect(&socket).await?;
+            let snapshot = client
+                .delete_snapshot(name)
                 .await
                 .map_err(|status| refusal(&status))?;
             println!("{}", safe(&snapshot.name));
@@ -874,7 +957,7 @@ mod tests {
             machine("m", "web", wire::MachineState::CleanupFailed),
         ]
         .map(|machine| inventory_row(&machine, None).unwrap());
-        let table = inventory_table(&rows);
+        let table = aligned_table(INVENTORY_HEADER, &rows);
         // Drop the color codes: only what the screen shows has to line up.
         let shown: String = table
             .split('\u{1b}')
@@ -896,6 +979,30 @@ mod tests {
         );
         assert_eq!(column(lines[0], "RESOURCES"), column(lines[1], "CPU"));
         assert_eq!(column(lines[0], "RESOURCES"), column(lines[2], "CPU"));
+    }
+
+    #[test]
+    fn snapshots_show_their_kind_image_time_and_size() {
+        let disk = wire::Snapshot {
+            name: "ready".into(),
+            image_reference: "alpine".into(),
+            create_time: Some(prost_types::Timestamp {
+                seconds: 1_800_000_000,
+                nanos: 5,
+            }),
+            size_bytes: 1_572_864,
+            ..Default::default()
+        };
+        assert_eq!(
+            snapshot_row(&disk),
+            ["ready", "disk", "alpine", "2027-01-15T08:00:00Z", "1.5 MiB"]
+        );
+        let memory = wire::Snapshot {
+            name: "live".into(),
+            contains_memory: true,
+            ..Default::default()
+        };
+        assert_eq!(snapshot_row(&memory), ["live", "memory", "—", "—", "—"]);
     }
 
     #[test]

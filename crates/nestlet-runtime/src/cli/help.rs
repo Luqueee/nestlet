@@ -59,7 +59,7 @@ pub(super) fn main() {
     emit("Run and manage lightweight virtual machines.\n");
     println!("{}", super::style("MACHINES", "1"));
     emit(
-        "  run         Start a machine\n  exec        Run a command in a machine\n  ps, list    List machines and resource usage\n  start       Start a stopped machine\n  stop        Stop a machine\n  rm          Remove a machine\n  snapshot    Create a machine snapshot\n  fork        Fork a machine\n  volume      Manage shared volumes",
+        "  run         Start a machine\n  exec        Run a command in a machine\n  ps, list    List machines and resource usage\n  start       Start a stopped machine\n  stop        Stop a machine\n  rm          Remove a machine\n  snapshot    Save the disk of a machine under a name\n  snapshots   List or remove snapshots\n  fork        Fork a machine\n  volume      Manage shared volumes",
     );
     println!("\n{}", super::style("SYSTEM", "1"));
     emit(
@@ -94,7 +94,7 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
             "Usage: nestlet daemon logs [--user] [--follow]\n\nShow the host journal. --follow streams new entries."
         }
         "run" => {
-            "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network]\n  [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n\nA bare `nestlet run` opens an Alpine shell. Without --rm the machine stays running.\nVolumes default to read-write and guest owner 0:0; multiple machines may mount one."
+            "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network]\n  [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n       nestlet run [OPTIONS] --snapshot NAME [COMMAND [ARG...]]\n\n--snapshot starts from a disk snapshot instead of an image.\nA bare `nestlet run` opens an Alpine shell. Without --rm the machine stays running.\nVolumes default to read-write and guest owner 0:0; multiple machines may mount one."
         }
         "exec" => "Usage: nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]",
         "ps" | "list" => {
@@ -116,7 +116,10 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
             "Usage: nestlet volume rm NAME\n\nUnregister the volume without deleting its directory."
         }
         "snapshot" => {
-            "Usage: nestlet snapshot MACHINE NAME [--volume-mode shared|copy]\n\nMounted volumes require shared (live directories) or copy (independent copies)."
+            "Usage: nestlet snapshot MACHINE NAME [--memory] [--volume-mode shared|copy]\n\nSave the disk; start machines from it with `nestlet run --snapshot NAME`. It is kept until removed.\n--memory also saves the running processes of a machine without an image; that snapshot lasts as long as the host.\nMounted volumes require shared (live directories) or copy (independent copies)."
+        }
+        "snapshots" => {
+            "Usage: nestlet snapshots\n       nestlet snapshots rm NAME\n\nShow name, kind, image, creation time and size, or remove a snapshot. Machines started from it keep running."
         }
         "fork" => {
             "Usage: nestlet fork MACHINE [--name NAME] [--volume-mode shared|copy]\n\nMounted volumes require shared (live directories) or copy (independent copies)."

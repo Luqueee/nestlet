@@ -38,6 +38,7 @@ interface StartSpec {
   readonly network?: NetworkPlan;
   readonly mounts: readonly MountSpec[];
   readonly image?: Image | string;
+  readonly snapshot?: { readonly name: string; readonly id: string };
   readonly networkTimeoutMs?: number;
   readonly forward?: number;
 }
@@ -98,6 +99,7 @@ function setters(spec: StartSpec, next: Next): Omit<MachineBuilder, 'start'> {
       imageTarget('image', image);
       return next({ image });
     },
+    snapshot: (snapshot) => next({ snapshot: namedRef('snapshot', 'snapshot', snapshot) }),
     networkTimeoutMs: (ms) => next({ networkTimeoutMs: integer('networkTimeoutMs', ms, unsigned) }),
     forward: (forward) => next({ forward: integer('forward', forward, unsigned) }),
   };
@@ -119,6 +121,8 @@ async function startMachine(
     networkTimeoutMs: spec.networkTimeoutMs ?? 0,
     guestTcpPort: spec.forward ?? 0,
     diskId: spec.system,
+    snapshot: spec.snapshot?.name ?? '',
+    snapshotId: spec.snapshot?.id ?? '',
   };
   const send = (body: object) =>
     replayed('start', async () =>
@@ -131,6 +135,7 @@ async function startMachine(
       ),
     );
   await gate('start', 'systemDisks');
+  if (spec.snapshot !== undefined) await gate('start', 'diskSnapshots');
   if (spec.image === undefined) return send(request);
   const image = imageTarget('image', spec.image);
   await gate('start', 'images');
@@ -142,7 +147,7 @@ export function startBuilder(t: Transport, gate: Gate, hooks: Hooks) {
   const cx = { t, gate, hooks };
   return {
     /**
-     * Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
+     * Boots a machine from a sealed disk, an image or a disk snapshot on a fresh private overlay. A repeated request_id with
      * identical input returns the original machine; with different input, ALREADY_EXISTS.
      */
     builder(name?: string): MachineBuilder {

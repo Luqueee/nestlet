@@ -169,9 +169,9 @@
       "steps": [
         {"call": "createVolume", "args": {"name": {"$unique": "vol"}}, "capture": "volume"},
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024, "mounts": [{"volume": {"$var": "volume.name"}, "path": "/data"}]}, "capture": "a"},
-        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "snap"}}, "error": {"reason": "invalid_argument"}},
+        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "snap"}, "options": {"memory": true}}, "error": {"reason": "invalid_argument"}},
         {"call": "inspect", "on": "a", "expect": {"state": "running"}},
-        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "snap"}, "options": {"volumeMode": "shared"}}, "expect": {"name": {"$unique": "snap"}}},
+        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "snap"}, "options": {"memory": true, "volumeMode": "shared"}}, "expect": {"name": {"$unique": "snap"}}},
         {"call": "destroy", "on": "a"}
       ]
     },
