@@ -1,6 +1,7 @@
 use nestlet_vmm::Machine;
 use nestlet_vmm::sys::{LocalListener, LocalStream};
 use std::io::{self, Read, Write};
+use std::os::unix::fs::PermissionsExt as _;
 use std::thread;
 use std::time::{Duration, Instant};
 
