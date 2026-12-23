@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: A NAT guest cannot use the network program against the host
-The network program of a NAT machine SHALL give its guest no way to open, list or close ports of the host, and SHALL drop traffic that the guest addresses to a loopback or unspecified address.
+The network program of a NAT machine SHALL give its guest no way to open, list or close ports of the host, and SHALL drop traffic that the guest addresses to a loopback or unspecified address. `nestlet-net` SHALL end rather than keep more than 1 GiB of memory for its guest.
 
 #### Scenario: Forged destination
 - **WHEN** root in a NAT guest sends packets out of its network device to `127.0.0.1` or `0.0.0.0`, at a port where the host listens on its loopback
@@ -12,6 +12,10 @@ The network program of a NAT machine SHALL give its guest no way to open, list o
 #### Scenario: Guest asks the gateway for a port
 - **WHEN** a NAT guest connects to every TCP port of its gateway and sends HTTP requests to those that accept
 - **THEN** none of them opens, lists or closes a port, and the ports open on the host are only those its user published
+
+#### Scenario: Guest floods the network
+- **WHEN** root in a guest served by `nestlet-net` opens connections without end
+- **THEN** that `nestlet-net` ends, the machine keeps running without network until it starts again, and other machines keep theirs
 
 ## MODIFIED Requirements
 

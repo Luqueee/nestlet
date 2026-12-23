@@ -5,9 +5,12 @@ use std::os::{fd::AsRawFd, unix::net::UnixStream, unix::process::CommandExt};
 use std::path::Path;
 use std::process::Command;
 
-#[cfg(target_os = "linux")]
-use super::passt::{self, Passt};
 use super::{Monitor, QemuMachine};
+#[cfg(target_os = "linux")]
+use super::{
+    nestlet_net::NestletNet,
+    passt::{self, Passt},
+};
 use crate::diagnostics::Diagnostics;
 use crate::sys::{RawFd, output_pipe};
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
@@ -304,11 +307,12 @@ pub(super) fn launch(
     })
 }
 
-/// `passt` serves the NIC of a user-mode network; the machine owns the process it starts.
+/// `passt`, or `nestlet-net` when it is named, serves the NIC of a user-mode network; the machine
+/// owns the process it starts.
 #[cfg(target_os = "linux")]
 pub(super) fn launch(
     executable: &Path,
-    passt: Option<&Path>,
+    (passt, nestlet_net): (Option<&Path>, Option<&Path>),
     passt_dir: Option<&Path>,
     monitor_options: (
         Option<&Path>,
@@ -387,9 +391,15 @@ pub(super) fn launch(
         || socket
             .parent()
             .is_some_and(|dir| !crate::fits_socket_address(&passt::files(dir, passt_dir).0));
-    // Dropped with the machine, or here if the launch fails: a passt never outlives its QEMU.
+    // Dropped with the machine, or here if the launch fails: neither program outlives its QEMU.
+    let nestlet_net = match (spec.network, nestlet_net, socket.parent()) {
+        (Some(network), Some(executable), Some(dir)) if network.bridge.is_none() => {
+            Some(NestletNet::start(executable, dir, network, owner)?)
+        }
+        _ => None,
+    };
     let mut passt = match (spec.network, passt, socket.parent()) {
-        (Some(network), passt, dir) if network.bridge.is_none() => {
+        (Some(network), passt, dir) if network.bridge.is_none() && nestlet_net.is_none() => {
             let passt =
                 passt.ok_or_else(|| io::Error::other("user-mode networking needs passt"))?;
             let dir = dir.ok_or_else(|| io::Error::other("the control socket has no directory"))?;
@@ -422,7 +432,9 @@ pub(super) fn launch(
     let user_netdev = match (passt_fd, passt_socket.as_deref()) {
         (Some(fd), _) => Some(passt::netdev_fd(fd)),
         (None, Some(socket)) => Some(passt::netdev(socket)),
-        (None, None) => None,
+        (None, None) => nestlet_net
+            .as_ref()
+            .map(|helper| passt::netdev(&helper.socket)),
     };
     let (qmp_host, mut qmp_child) = if qmp_stream && monitored(spec) {
         let (host, child) = UnixStream::pair()?;
@@ -557,8 +569,14 @@ pub(super) fn launch(
     // The record is how a later host finds this machine if the kernel did not kill it with us.
     if confined.is_none()
         && let Some(dir) = socket.parent()
-        && let Err(error) =
-            crate::orphans::record(&child, passt.as_ref().map(|passt| &passt.child), dir)
+        && let Err(error) = crate::orphans::record(
+            &child,
+            passt
+                .as_ref()
+                .map(|passt| &passt.child)
+                .or(nestlet_net.as_ref().map(|helper| &helper.child)),
+            dir,
+        )
     {
         let _ = child.kill();
         let _ = child.wait();
@@ -567,6 +585,7 @@ pub(super) fn launch(
     Ok(QemuMachine {
         child,
         passt,
+        nestlet_net,
         stderr,
         network,
         qmp: if monitored(spec) {

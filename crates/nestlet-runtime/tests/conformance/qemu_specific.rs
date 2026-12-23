@@ -1,13 +1,16 @@
 use std::net::SocketAddrV4;
 
-/// The backend's own diagnostic for a forward whose host port is taken (passt's wording).
+/// The backend's own diagnostic for a forward whose host port is taken: the wording of passt, or
+/// of nestlet-net where the harness uses it.
 pub(crate) fn assert_forward_collision(cause: &str, collision: SocketAddrV4) {
-    assert!(
-        cause.contains(&format!(
+    let wording = if std::env::var_os("NESTLET_TEST_NETWORK_HELPER").is_some() {
+        format!("listen tcp {collision}: bind: address already in use")
+    } else {
+        format!(
             "Listen failed for HOST TCP port {}/{}",
             collision.ip(),
             collision.port()
-        )),
-        "{cause}"
-    );
+        )
+    };
+    assert!(cause.contains(&wording), "{cause}");
 }

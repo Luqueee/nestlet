@@ -1,5 +1,6 @@
-//! Opt-in real-QEMU tests of user-mode NAT served by passt: a NAT machine reaches the outside
-//! but not the loopback of the host, serves a forwarded port, and leaves no passt behind.
+//! Opt-in real-QEMU tests of user-mode NAT: a NAT machine reaches the outside but not the
+//! loopback of the host, serves a forwarded port, and leaves no network program behind. passt
+//! serves it, or the nestlet-net that `NESTLET_TEST_NETWORK_HELPER` names.
 
 use std::{
     env, fs,
@@ -16,7 +17,7 @@ use std::{
 use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UdpSocket},
     time::{sleep, timeout},
 };
 use tonic::{Request, client::Grpc, codec::ProstCodec, transport::Channel};
@@ -136,34 +137,40 @@ impl Fx {
             .await;
     }
 
-    /// The passt processes of this test: their command lines name its directory.
-    fn passts(&self) -> Vec<u32> {
-        passts_of(self.root.path())
+    /// The processes of this test that run the network program it uses.
+    fn network_programs(&self) -> Vec<u32> {
+        network_programs_of(self.root.path())
     }
 }
 
-fn passts_of(root: &Path) -> Vec<u32> {
+/// The command line of passt names the directory of its test; nestlet-net has no arguments, but
+/// the environment of its host.
+fn network_programs_of(root: &Path) -> Vec<u32> {
     let root = root.to_string_lossy().into_owned();
+    let (program, names_it) = match env::var_os("NESTLET_TEST_NETWORK_HELPER") {
+        Some(_) => ("nestlet-net", "environ"),
+        None => ("passt", "cmdline"),
+    };
     fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
             let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
             let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-            let cmdline = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
-            (comm.starts_with("passt") && String::from_utf8_lossy(&cmdline).contains(&root))
+            let content = fs::read(format!("/proc/{pid}/{names_it}")).ok()?;
+            (comm.starts_with(program) && String::from_utf8_lossy(&content).contains(&root))
                 .then_some(pid)
         })
         .collect()
 }
 
-async fn no_passt_within(root: &Path, what: &str) {
+async fn no_network_program_within(root: &Path, what: &str) {
     timeout(Duration::from_secs(10), async {
-        while !passts_of(root).is_empty() {
+        while !network_programs_of(root).is_empty() {
             sleep(POLL).await;
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("a passt outlived {what}"));
+    .unwrap_or_else(|_| panic!("a network program outlived {what}"));
 }
 
 /// The host's own IPv4 address on its route to the outside (not loopback).
@@ -203,7 +210,7 @@ async fn real_qemu_nat_reaches_the_outside_not_the_host_loopback_and_serves_a_fo
     let fx = Fx::new().await;
     let machine = fx.nat_machine(8080).await;
     let id = machine.machine_id.as_str();
-    assert_eq!(fx.passts().len(), 1, "one passt for the one NAT machine");
+    assert_eq!(fx.network_programs().len(), 1, "one per NAT machine");
 
     // (a) An address on the host's own interface is "outside": it answers.
     let outside = TcpListener::bind(SocketAddr::new(host_address().into(), 0))
@@ -290,9 +297,9 @@ async fn real_qemu_nat_reaches_the_outside_not_the_host_loopback_and_serves_a_fo
     assert!(reply.contains("200"), "{reply}");
     background.abort();
 
-    // (d) Destroying the machine takes its passt with it, and frees the forward.
+    // (d) Destroying the machine takes its network program with it, and frees the forward.
     fx.delete(id).await;
-    no_passt_within(fx.root.path(), "its machine").await;
+    no_network_program_within(fx.root.path(), "its machine").await;
     assert!(
         TcpListener::bind(&endpoint).await.is_ok(),
         "the forward was not released"
@@ -304,9 +311,79 @@ async fn real_qemu_nat_reaches_the_outside_not_the_host_loopback_and_serves_a_fo
 async fn real_qemu_sigkill_of_the_host_leaves_no_passt() {
     let mut fx = Fx::new().await;
     fx.nat_machine(0).await;
-    assert_eq!(fx.passts().len(), 1);
+    assert_eq!(fx.network_programs().len(), 1);
     // SAFETY: SIGKILL to the host this test started.
     unsafe { libc::kill(fx.host.child.id() as i32, libc::SIGKILL) };
     fx.host.child.wait().unwrap();
-    no_passt_within(fx.root.path(), "its killed host").await;
+    no_network_program_within(fx.root.path(), "its killed host").await;
+}
+
+#[tokio::test]
+#[ignore = "requires NESTLET_TEST_NETWORK_HELPER, real QEMU/KVM, pinned control fixture, static OCI helper, rebuilt static agent and static BusyBox shell"]
+async fn real_qemu_nestlet_net_stops_a_root_guest_that_forges_packets() {
+    assert!(
+        env::var_os("NESTLET_TEST_NETWORK_HELPER").is_some(),
+        "this test is about nestlet-net"
+    );
+    let fx = Fx::new().await;
+    let id = fx.nat_machine(0).await.machine_id;
+    let forge = async |address: &str, protocol: &str, first: u16, last: u16| {
+        let (first, last) = (first.to_string(), last.to_string());
+        let (code, open) = fx
+            .exec(
+                &id,
+                &["/workload", "forge", address, protocol, &first, &last],
+            )
+            .await;
+        assert_eq!(code, 0, "forging {protocol} for {address} failed: {open}");
+        open
+    };
+    let bind = async |address: Ipv4Addr| {
+        let tcp = TcpListener::bind((address, 0)).await.unwrap();
+        let udp = UdpSocket::bind((address, 0)).await.unwrap();
+        let ports = (
+            tcp.local_addr().unwrap().port(),
+            udp.local_addr().unwrap().port(),
+        );
+        (serve(tcp, "reached\n"), udp, ports)
+    };
+
+    // Packets forged like the ones below do arrive at the host's outside address.
+    let outside = host_address();
+    let (connections, datagrams, (tcp, udp)) = bind(outside).await;
+    assert_eq!(
+        forge(&outside.to_string(), "tcp", tcp, tcp).await,
+        format!("open {tcp}\n")
+    );
+    assert_eq!(connections.load(Ordering::SeqCst), 1);
+    forge(&outside.to_string(), "udp", udp, udp).await;
+    timeout(WAIT, datagrams.recv_from(&mut [0; 8]))
+        .await
+        .expect("no forged datagram reached the outside address")
+        .unwrap();
+
+    // At no address do they arrive at a service of the host's loopback.
+    let (connections, datagrams, (tcp, udp)) = bind(Ipv4Addr::LOCALHOST).await;
+    for address in ["127.0.0.1", "0.0.0.0", "10.0.2.2"] {
+        assert_eq!(forge(address, "tcp", tcp, tcp).await, "", "{address}");
+        forge(address, "udp", udp, udp).await;
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(connections.load(Ordering::SeqCst), 0, "TCP to {address}");
+        assert!(
+            datagrams.try_recv_from(&mut [0; 8]).is_err(),
+            "UDP to {address}"
+        );
+    }
+
+    // The gateway serves names and nothing else: no port of it could open a forward.
+    assert_eq!(forge("10.0.2.2", "tcp", 1, u16::MAX).await, "open 53\n");
+
+    // A flow for every port fills its memory limit: the guest loses its network, and only that.
+    assert_eq!(fx.network_programs().len(), 1);
+    // Sending blocks once nothing takes the packets, hence the timeout.
+    let flood = "/bin/busybox timeout -s KILL 10 /workload forge 0.0.0.0 udp 1 65535; true";
+    fx.exec(&id, &["/bin/busybox", "sh", "-c", flood]).await;
+    no_network_program_within(fx.root.path(), "a flood").await;
+    let (code, output) = fx.exec(&id, &["/workload", "explicit", "argument"]).await;
+    assert_eq!(code, 0, "{output}");
 }

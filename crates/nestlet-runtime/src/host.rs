@@ -106,6 +106,17 @@ pub struct Host {
     mkfs_ext4: PathBuf,
 }
 
+/// Debug builds (the integration tests) can run Linux guests on nestlet-net, the network program
+/// of the other systems. Release builds ignore the variable.
+#[cfg(target_os = "linux")]
+pub(crate) fn with_test_network(backend: QemuBackend) -> QemuBackend {
+    #[cfg(debug_assertions)]
+    if let Some(helper) = std::env::var_os("NESTLET_TEST_NETWORK_HELPER") {
+        return backend.with_nestlet_net(helper.into());
+    }
+    backend
+}
+
 /// Resolve the configured backend for a host of `os` and `arch` (the values of
 /// `std::env::consts`), failing before anything is created.
 fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<Arc<dyn Backend>> {
@@ -124,6 +135,8 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
                 Ok(passt) => backend.with_passt(passt),
                 Err(_) => backend,
             };
+            #[cfg(target_os = "linux")]
+            let backend = with_test_network(backend);
             Arc::new(backend)
         }
         BackendConfig::Vz { helper, guest } => {

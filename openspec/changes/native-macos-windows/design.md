@@ -52,7 +52,7 @@ Before any port, a throwaway Rust program ran the guest files of `v0.7.1-dev.2` 
 - The kernel's console messages took about half of the boot, which fell to 10 s with `quiet`.
 - QEMU's software emulation booted in 5.5 s in the same virtual machine, faster than WHPX.
 
-We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Phase 5 starts after that measurement. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
+We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Phase 5 starts after that measurement, and nobody can take it yet: on 2026-12-23 the user said that they have no such computer. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
 
 ### 2. QEMU on Windows, not a new backend
 
@@ -67,9 +67,10 @@ Its ready-made program, `gvproxy`, does not fit: it always serves an API on port
 `nestlet-net` is a small Go program on the library, one process per machine:
 
 - It takes a configuration on standard input: subnet, addresses, forwards. It serves no API, to the guest or to the host.
-- Its address table has one entry, which sends `0.0.0.0` to an address that never answers. The library drops packets to `127.0.0.0/8` by itself but would dial `0.0.0.0`, which means `localhost` on macOS and Linux.
+- Its address table has two entries, and both send to an address that never answers: `0.0.0.0` and the gateway. The library drops packets to `127.0.0.0/8` by itself but would send a UDP packet for `0.0.0.0`, which means `localhost` on macOS and Linux. It would also dial the gateway's address for a port that the gateway does not serve, and the host's own network may have a computer with that address.
 - It listens for forwards only on `127.0.0.1`.
 - It ends when its standard input closes: the host closes it with the machine, and the system closes it if the host dies. A datagram socket does not always report that its other end is gone.
+- It also ends when it uses more than 1 GiB, and the machine stays without network until it starts again. The library keeps memory for each flow and link address of a guest without a limit: in the review of phase 3, 40,000 small packets took 1.1 GB in 3 seconds. The limit is that high because the library also keeps several MiB for a fast download: with a real Linux guest, 100 at once took 750 MiB (34 MiB with `passt`), and 200 at once still ended well. Dropping only new flows would keep the network, but needs a parser of hostile packets in our code.
 
 The guest keeps `10.0.2.15/24` with gateway `10.0.2.2`. The library answers DNS only on the gateway, so the backend declares `10.0.2.2` as the resolver; the runtime already writes the resolver that the backend declares.
 
@@ -143,6 +144,7 @@ The capabilities a host reports already gate most of them. The change only adds 
 - **WHPX is too slow on real computers.** The test of decision 1 could not measure it. Phase 5 waits for that measurement.
 - **No Mac or Windows computer at hand.** GitHub's Apple Silicon runners do not support nested virtualization, so real macOS guests need the user's Mac. Without evidence the documentation does not list the platform as supported.
 - **The network helper lets a guest reach the host.** Four tests attack it with a real guest: the gateway's ports, the host's loopback, forged packets and `0.0.0.0`. They run on all three systems.
+- **A guest that stops reading keeps a core of a Mac busy.** While the datagram socket of the machine is full, the library sends again without a pause. This comes from reading the code: phase 4 tries it with a real guest.
 - **Windows does not delete or rename open files.** Removing a machine and replacing an image file can fail where Linux succeeds. Tests delete machines right after they stop, and retries are not added unless a test shows the need.
 - **A port changes Linux by accident.** Each phase moves code without changing behavior on Linux first, in its own commit, and runs the full Linux checks and the real guest tests.
 - **CI gets slower.** The two new jobs run beside the others; the phase that adds them records their time.

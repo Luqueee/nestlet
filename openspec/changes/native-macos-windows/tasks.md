@@ -20,10 +20,10 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 
 ## 3. Network helper
 
-- [ ] 3.1 Add `helpers/net` on a pinned `gvisor-tap-vsock`, with its configuration on standard input, DNS, loopback forwards, no API, and QEMU and datagram connections; Go tests cover the configuration, a refused `127.0.0.1` and `0.0.0.0`, and exit when standard input closes.
-- [ ] 3.2 Let the QEMU backend use it instead of `passt` when a test asks for it, with its resolver declared by the backend; real Linux guests pass the existing NAT and forward tests with it.
-- [ ] 3.3 Test the four attacks of `guest-networking` from a real guest: the host's loopback, the gateway's ports, packets forged to `127.0.0.1` and packets to `0.0.0.0`; each fails with the helper changed to allow it.
-- [ ] 3.4 Build it for macOS aarch64 and Windows x86-64 in CI, with the license notices of its modules.
+- [x] 3.1 Add `helpers/net` on a pinned `gvisor-tap-vsock`, with its configuration on standard input, DNS, loopback forwards, no API, and QEMU and datagram connections; Go tests cover the configuration, a refused `127.0.0.1` and `0.0.0.0`, and exit when standard input closes.
+- [x] 3.2 Let the QEMU backend use it instead of `passt` when a test asks for it, with its resolver declared by the backend; real Linux guests pass the existing NAT and forward tests with it.
+- [x] 3.3 Test the four attacks of `guest-networking` from a real guest: the host's loopback, the gateway's ports, packets forged to `127.0.0.1` and packets to `0.0.0.0`; each fails with the helper changed to allow it.
+- [x] 3.4 Build it for macOS aarch64 and Windows x86-64 in CI, with the license notices of its modules.
 
 ## 4. macOS host
 

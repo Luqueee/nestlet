@@ -17,6 +17,10 @@ rustup run 1.99.1 cargo run --locked -p workspace-inventory -- Cargo.toml archit
 rustup run 1.99.1 cargo run --locked -p workspace-inventory -- --json Cargo.toml architecture-policy.json
 ```
 
+`helpers/net` is a Go module outside the Cargo workspace: [`nestlet-net`](../../helpers/net/README.md), the network program of the systems without `passt`. The `network-helper` job of `verify.yml` tests it on Linux, macOS and Windows. `cd scripts && bun run net:build` builds it for macOS and Windows into `dist/net/<target>/`, with a `NOTICE` that holds the licences of its modules, and fails when a module has none.
+
+Linux hosts use `passt`, but the tests with real guests can run on `nestlet-net` instead: build it with `bun run net:build x86_64-linux` and put its absolute path in `NESTLET_TEST_NETWORK_HELPER`. Debug builds of the host and the conformance suite read that variable; release builds ignore it. The tests are `host_grpc real_qemu::nat`, with the inputs of `native_cli` [below](#real-vm-verification), and `conformance forwarding`, with those of `guest-conformance`. `real_qemu_nestlet_net_stops_a_root_guest_that_forges_packets` only runs with it. No CI job runs these tests.
+
 ## Architecture policy
 
 Register each new workspace package in `architecture-policy.json` with its classification and accountable owner. An owner is a role, not proof of human review.
