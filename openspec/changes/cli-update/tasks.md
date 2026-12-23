@@ -2,9 +2,9 @@
 
 ## 1. State version and development releases
 
-- [ ] 1.1 Accept and order `X.Y.Z-dev.N` in `release:prepare host`, and keep the SDK command on `X.Y.Z`; `bun test` covers the order, invalid forms and the refused SDK release.
-- [ ] 1.2 Create `-dev.N` releases with `--prerelease` in `guest-assets.yml`; review the generated command for a stable and a development tag, and run `bun run check`.
-- [ ] 1.3 Add `nestletd --state-version`; a test runs the binary without a store and checks the number and that no file appears.
+- [x] 1.1 Accept and order `X.Y.Z-dev.N` in `release:prepare host`, and keep the SDK command on `X.Y.Z`; `bun test` covers the order, invalid forms and the refused SDK release.
+- [x] 1.2 Create `-dev.N` releases with `--prerelease` in `guest-assets.yml`; review the generated command for a stable and a development tag, and run `bun run check`.
+- [x] 1.3 Add `nestletd --state-version`; a test runs the binary without a store and checks the number and that no file appears.
 - [ ] 1.4 Document the development release procedure in `docs/development/README.md` and open the pull request with green CI.
 
 ## 2. Update command

@@ -17,7 +17,7 @@ export function parseManifest(text: string): Manifest {
   const m = JSON.parse(text) as Manifest;
   const keys = (o: object) => Object.keys(o).sort().join();
   if (keys(m) !== 'base_url,files,version') throw new Error('guest-assets.json: unexpected keys');
-  if (!/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('guest-assets.json: bad version');
+  if (!/^\d+\.\d+\.\d+(-dev\.\d+)?$/.test(m.version)) throw new Error('guest-assets.json: bad version');
   if (!m.base_url.endsWith('/') || !m.base_url.includes('{version}'))
     throw new Error('guest-assets.json: base_url must contain {version} and end in `/`');
   if (m.files.map((f) => f.name).join() !== guestFiles.join())

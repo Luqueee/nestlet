@@ -149,7 +149,7 @@ active machines before replacing the host. To roll back, restore the older
 host together with its matching guest assets. Existing cache entries stay
 immutable; changed guest asset bytes select a different cache key.
 
-Run a host with `nestletd [CONFIG.json]` (or `cargo run --locked -p nestlet-runtime --bin nestletd`). `nestletd --version` prints its version, which names its guest assets (below). The configuration is optional: with no argument the host reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json` (`$HOME/.config` when unset), else it runs on the defaults. A file that exists is strict: it is a JSON object of at most 64 KiB, and unknown fields are rejected. Every field is optional:
+Run a host with `nestletd [CONFIG.json]` (or `cargo run --locked -p nestlet-runtime --bin nestletd`). `nestletd --version` prints its version, which names its guest assets (below). `nestletd --state-version` prints the version of the state database it writes; a host refuses a database with a higher one. The configuration is optional: with no argument the host reads `NESTLET_CONFIG`, else `$XDG_CONFIG_HOME/nestlet/host.json` (`$HOME/.config` when unset), else it runs on the defaults. A file that exists is strict: it is a JSON object of at most 64 KiB, and unknown fields are rejected. Every field is optional:
 
 | Field | Default |
 | --- | --- |

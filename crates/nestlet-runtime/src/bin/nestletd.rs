@@ -67,6 +67,11 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("nestletd {}", nestlet_runtime::install::VERSION);
         return Ok(());
     }
+    // Asked by an update before it installs this binary: an older version could not open the state.
+    if first.as_deref() == Some("--state-version".as_ref()) {
+        println!("{}", nestlet_runtime::SCHEMA_VERSION);
+        return Ok(());
+    }
     if first.as_deref() == Some("--managed".as_ref()) {
         std::process::exit(managed::run(&args.collect::<Vec<_>>()));
     }
@@ -75,7 +80,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         _ => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd [--engine DIR] --managed --socket <path> | nestletd [--engine DIR] --system | nestletd --version",
+                "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd [--engine DIR] --managed --socket <path> | nestletd [--engine DIR] --system | nestletd --version | nestletd --state-version",
             )
             .into());
         }

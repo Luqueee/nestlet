@@ -10,10 +10,10 @@ const development = args[0] === '--dev';
 if ((!development && args.length !== 2) || (development && args.length !== 3))
   throw new Error('usage: bun scripts/engine/embed-go.ts VERSION ATTESTED_ENGINE_TAR_GZ | --dev ENGINE_STAGE STATICLIB');
 const crate = await readFile(join(root, 'crates/nestlet-ffi/Cargo.toml'), 'utf8');
-const crateVersion = /^version = "(\d+\.\d+\.\d+)"$/m.exec(crate)?.[1];
+const crateVersion = /^version = "(\d+\.\d+\.\d+(?:-dev\.\d+)?)"$/m.exec(crate)?.[1];
 if (!crateVersion) throw new Error('FFI crate version is missing');
 const version = development ? crateVersion : args[0]!;
-if (!/^\d+\.\d+\.\d+$/.test(version) || version !== crateVersion)
+if (version !== crateVersion)
   throw new Error('FFI crate version does not match the engine');
 const archive = development ? undefined : resolve(args[1]!);
 const engineDir = development ? resolve(args[1]!) : undefined;

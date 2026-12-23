@@ -304,8 +304,11 @@ jobs:
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz MANIFEST.json | cmp - engine/MANIFEST.json
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz lib/nestlet.node | cmp - engine/nestlet-addon-*-x86_64-linux.node
           [ "${{ needs.build.outputs.version }}" = "${{ needs.engine.outputs.version }}" ]
+          # A prerelease is never the latest release, so install.sh does not pick a development version.
+          prerelease=()
+          case "$GITHUB_REF_NAME" in *-dev.*) prerelease=(--prerelease) ;; esac
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${prerelease[@]}" \
               --notes "nestlet ${GITHUB_REF_NAME#v}: install with install.sh (see README); guest assets are pinned by guest-assets.json."
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \

@@ -1,7 +1,8 @@
 // Prepare a release in the working tree; review, commit and open the pull request by hand.
 //   bun run release:prepare host <version>   every crate in crates/ and their `=` pins, Cargo.lock,
 //                                            guest-assets.json, then guest:build, guest:pin, guest:check
-//                                            (needs Docker; after the merge, tag v<version>)
+//                                            (needs Docker; after the merge, tag v<version>;
+//                                            X.Y.Z-dev.N is a development version, a GitHub prerelease)
 //   bun run release:prepare sdk <version>    sdks/typescript/package.json and its lock, and the engine pins
 //                                            (the published engine of the host version in the tree; after the
 //                                            merge, run the sdk-release workflow, which also tags the Go module)
@@ -12,13 +13,14 @@ import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
 import { Steps, exec } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
-import { bumpCargoToml, bumpManifest, checkNewer, engineDigest, parseVersion, pinNpmEngine } from './version';
+import { bumpCargoToml, bumpManifest, checkNewer, engineDigest, parseHostVersion, parseVersion, pinNpmEngine, sdkHostVersion } from './version';
 
 const usage = 'Usage: bun run release:prepare host|sdk <version>';
 const [kind, version, ...rest] = Bun.argv.slice(2);
 if (!['host', 'sdk'].includes(kind) || !version || rest.length) fail(usage, 2);
 try {
-  parseVersion(version);
+  if (kind === 'host') parseHostVersion(version);
+  else parseVersion(version);
 } catch (error) {
   fail(`${(error as Error).message}\n${usage}`, 2);
 }
@@ -36,12 +38,16 @@ if (kind === 'sdk') {
   requireTools(['npm', 'tar', 'gh']);
   const pkg = JSON.parse(await Bun.file('sdks/typescript/package.json').text()) as { version: string };
   check(pkg.version);
+  // An SDK release needs the engine of the host version it is compatible with, published already.
+  let host: string;
+  try {
+    host = sdkHostVersion(await Bun.file('crates/nestlet-runtime/Cargo.toml').text());
+  } catch (error) {
+    fail((error as Error).message, 2);
+  }
   // The API changes since the last release must justify the bump; nothing is written otherwise.
   if ((await exec(['bun', 'release/sdk-api.ts', version], { cwd: 'scripts', stdout: 'inherit', stderr: 'inherit' })).status)
     fail(`release:prepare sdk ${version}: refused by release:check-sdk`, 2);
-  // An SDK release needs the engine of the host version it is compatible with, published already.
-  const runtime = await Bun.file('crates/nestlet-runtime/Cargo.toml').text();
-  const host = /^version = "([^"]+)"/m.exec(runtime)?.[1] ?? fail('nestlet-runtime has no version');
   const engine = `nestlet-engine-${host}-x86_64-linux.tar.gz`;
   const response = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${engine}.sha256`);
   if (!response.ok) fail(`the engine of host ${host} is not published (${response.status}): release the host first`, 2);
