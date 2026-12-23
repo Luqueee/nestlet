@@ -482,6 +482,13 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             completion::print(&shell)?;
             return Ok(0);
         }
+        args::Command::CompletionMachines(state) => {
+            // The user is typing: no name is better than an error or a wait.
+            if let Ok(socket) = host_socket(host) {
+                completion::machines(&socket, state).await;
+            }
+            return Ok(0);
+        }
         args::Command::Daemon {
             action,
             user,
@@ -514,6 +521,7 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
         | args::Command::Help
         | args::Command::HelpFor(_)
         | args::Command::Completion(_)
+        | args::Command::CompletionMachines(_)
         | args::Command::Daemon { .. }
         | args::Command::Setup(_)
         | args::Command::Update { .. } => unreachable!(),

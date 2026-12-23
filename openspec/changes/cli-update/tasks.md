@@ -19,9 +19,9 @@
 
 ## 3. Machine names on Tab
 
-- [ ] 3.1 Add `nestlet completion machines [running|stopped]` with its time limit and name filter; tests cover states, machines without a name, names with spaces or `$(...)`, and a host that never answers.
-- [ ] 3.2 Use it in the three scripts for the six commands, passing on `--host`; run each shell for real against a fake host, including the words after the machine.
-- [ ] 3.3 Document it, including that Tab may start an idle daemon, and open the pull request with green CI.
+- [x] 3.1 Add `nestlet completion machines [running|stopped]` with its time limit and name filter; tests cover states, machines without a name, names with spaces or `$(...)`, and a host that never answers.
+- [x] 3.2 Use it in the three scripts for the six commands, passing on `--host`; run each shell for real against a fake host, including the words after the machine.
+- [x] 3.3 Document it, including that Tab may start an idle daemon, and open the pull request with green CI.
 
 ## 4. Verification with published versions
 

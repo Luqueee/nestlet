@@ -1,6 +1,6 @@
 use std::{ffi::OsString, io, path::PathBuf};
 
-use super::setup;
+use super::{setup, wire};
 
 /// A parsed command line: the host to talk to (`--host`, before the command) and the command.
 #[derive(Debug, PartialEq)]
@@ -58,6 +58,8 @@ pub(super) enum Command {
     Help,
     HelpFor(String),
     Completion(String),
+    /// The names shell completion offers, of the machines in this state or of all.
+    CompletionMachines(Option<wire::MachineState>),
     Daemon {
         action: String,
         user: bool,
@@ -499,6 +501,18 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             .ok_or_else(invalid)?
             .into_string()
             .map_err(|_| invalid())?;
+        if shell == "machines" {
+            let state = match args.next() {
+                None => None,
+                Some(state) if state == "running" => Some(wire::MachineState::Running),
+                Some(state) if state == "stopped" => Some(wire::MachineState::Stopped),
+                Some(_) => return Err(invalid()),
+            };
+            return match args.next() {
+                None => Ok(Command::CompletionMachines(state)),
+                Some(_) => Err(invalid()),
+            };
+        }
         return if args.next().is_none() {
             if shell == "--help" || shell == "-h" {
                 Ok(Command::HelpFor("completion".into()))

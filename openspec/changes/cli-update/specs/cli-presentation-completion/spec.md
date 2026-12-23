@@ -3,7 +3,7 @@
 ## ADDED Requirements
 
 ### Requirement: Machine name completion
-Bash, Zsh and Fish completion SHALL offer the caller's machine names where `exec`, `start`, `stop`, `rm`, `snapshot` and `fork` take a machine, asking the host the command would use. `exec` and `stop` SHALL offer running machines and `start` stopped ones. A machine whose name is empty or has characters other than letters, digits, `.`, `_` and `-` SHALL be offered by its short ID. The request SHALL end within one second, and a failure SHALL offer nothing and print nothing.
+Bash, Zsh and Fish completion SHALL offer the caller's machine names where `exec`, `start`, `stop`, `rm`, `snapshot` and `fork` take a machine, asking the host the command would use. `exec` and `stop` SHALL offer running machines and `start` stopped ones. A machine whose name is empty, starts with `-` or has characters other than letters, digits, `.`, `_` and `-` SHALL be offered by its short ID. The request SHALL end within one second, and a failure SHALL offer nothing and print nothing.
 
 #### Scenario: Complete a running machine
 - **WHEN** `web` is running, `old` is stopped and the user presses Tab after `nestlet exec `
