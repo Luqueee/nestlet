@@ -732,6 +732,7 @@ fn a_tap_that_cannot_be_created_fails_the_start_before_qemu_runs() {
     assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn invalid_bridge_requests_fail_before_launch() {
     let ok = crate::BridgeAttachment::new("br0").unwrap();
@@ -1094,7 +1095,9 @@ fn readiness_failures_are_distinct() {
     ] {
         let fixture = Fixture::new(mode);
         let mut config = fixture.config();
-        config.startup_timeout = Duration::from_millis(300);
+        // Only the last case waits for it: starting a new script can take longer on macOS.
+        config.startup_timeout =
+            Duration::from_millis(if mode == "timeout" { 300 } else { 10_000 });
         let error = Workspace::start(config).unwrap_err();
         if mode == "exit" {
             assert!(error.to_string().contains("controlled QEMU failure"));

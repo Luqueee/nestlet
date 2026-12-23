@@ -44,7 +44,13 @@ for (const tool of Bun.argv.slice(2)) {
         digest,
         `${tools}/protoc.zip`,
       );
-      await must(['unzip', '-q', `${tools}/protoc.zip`, '-d', `${tools}/protoc`]);
+      await mkdirp(`${tools}/protoc`);
+      // The Windows runners have no unzip, and the tar of Git does not read zip files.
+      await must(
+        process.platform === 'win32'
+          ? ['C:/Windows/System32/tar.exe', '-xf', `${tools}/protoc.zip`, '-C', `${tools}/protoc`]
+          : ['unzip', '-q', `${tools}/protoc.zip`, '-d', `${tools}/protoc`],
+      );
       await append(envFile, `PROTOC=${tools}/protoc/bin/protoc\n`);
       break;
     }

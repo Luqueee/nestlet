@@ -14,7 +14,13 @@ struct Fixture(PathBuf);
 
 impl Fixture {
     fn new(script: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
+        // The temporary directory of a macOS user takes half of a socket address.
+        let parent = if cfg!(target_os = "macos") {
+            "/tmp".into()
+        } else {
+            std::env::temp_dir()
+        };
+        let path = parent.join(format!(
             "nestlet-test-{}-{}",
             std::process::id(),
             NEXT_TEST.fetch_add(1, Ordering::Relaxed)

@@ -172,7 +172,11 @@ fn guest_inputs_must_be_regular_files() {
 
 fn staged(cache: &CacheEntry, data: &[u8]) -> tempfile::TempDir {
     let dir = cache.stage().unwrap();
-    assert_eq!(dir.path().parent(), Some(cache.root.as_path()));
+    let parent = dir.path().parent().unwrap();
+    assert_eq!(
+        fs::canonicalize(parent).unwrap(),
+        fs::canonicalize(&cache.root).unwrap()
+    );
     fs::write(dir.path().join("disk.qcow2"), data).unwrap();
     dir
 }
