@@ -58,4 +58,4 @@ The system daemon keeps its rule: sudo only runs a verified archive. For a branc
 1. Builds: workflow, signature and `--version`.
 2. `nestlet update --branch`.
 
-Each is a pull request. It is tested on the VM with a real branch and publishes nothing.
+Both go in one pull request, because the second is the test of the first. It is tested on the VM with a real branch and publishes nothing.

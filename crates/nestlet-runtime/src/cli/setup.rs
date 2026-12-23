@@ -386,7 +386,7 @@ pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
         None
     };
     let manifest = Manifest::embedded()?;
-    println!("nestlet daemon install (nestlet {})", manifest.version());
+    println!("nestlet daemon install (nestlet {})", install::build_version());
     let mut missing: Vec<String> = Vec::new();
 
     match check_kvm(Path::new("/dev/kvm")) {
