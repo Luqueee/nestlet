@@ -12,11 +12,11 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 
 ## 2. Workspace on macOS and Windows
 
-- [ ] 2.1 Move local streams, owned processes, private files and locks of `nestlet-vmm` into a `sys` module, with no change on Linux; the Linux checks and the real guest tests pass unchanged.
-- [ ] 2.2 Leave the Linux-only modules out of the other builds and make the workspace compile and pass clippy on macOS aarch64; `cargo test` without guests passes there.
-- [ ] 2.3 Add the Windows side of `sys`, of the image store and of the paths; the workspace compiles, passes clippy and passes `cargo test` without guests on Windows x86-64, including tests of the access list of a private directory and of a process ended by its job object.
-- [ ] 2.4 Refuse a machine directory whose sockets do not fit the limit of the system (104 bytes on macOS, 108 on Linux and Windows); a test covers one path at the limit and one past it.
-- [ ] 2.5 Add the macOS and Windows jobs to `verify.yml`; a commit that uses a Unix-only call in a shared module fails the Windows job, and the pull request records the time of both jobs.
+- [x] 2.1 Move local streams, owned processes, private files and locks of `nestlet-vmm` into a `sys` module, with no change on Linux; the Linux checks and the real guest tests pass unchanged.
+- [x] 2.2 Leave the Linux-only modules out of the other builds and make the workspace compile and pass clippy on macOS aarch64; `cargo test` without guests passes there.
+- [x] 2.3 Add the Windows side of `sys`, of the image store and of the paths; the workspace compiles, passes clippy and passes `cargo test` without guests on Windows x86-64, including tests of the access list of a private directory and of a process ended by its job object. The command line, the socket of the host and the `main` of each program stay out of the Windows build until group 5.
+- [x] 2.4 Refuse a machine directory whose sockets do not fit the limit of the system (104 bytes on macOS, 108 on Linux and Windows); a test covers one path at the limit and one past it.
+- [x] 2.5 Add the macOS and Windows jobs to `verify.yml`; a commit that uses a Unix-only call in a shared module fails the Windows job, and the pull request records the time of both jobs.
 
 ## 3. Network helper
 
@@ -31,7 +31,7 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 - [ ] 4.2 Add the network device to `nestlet-vz-helper` and make it exit when its host is gone; its Swift tests cover the arguments, and CI builds and signs it.
 - [ ] 4.3 Make the machine service independent of qcow2 and run it on VZ, with firmware required only for system disks; the machine tests pass with the scripted backend on macOS and unchanged on Linux.
 - [ ] 4.4 Declare what VZ lacks and name macOS in the refusals of volumes, snapshots, forks, system disks, `build`, bridges and `nestlet update`; tests check each message and that nothing was created.
-- [ ] 4.5 Add the macOS locations and the launch agent to `nestlet daemon`; tests cover the agent's file and each command with a substitute `launchctl`, including a host that fails to start.
+- [ ] 4.5 Add the macOS locations and the launch agent to `nestlet daemon`; tests cover the agent's file and each command with a substitute `launchctl`, including a host that fails to start. This includes a default socket without `XDG_RUNTIME_DIR` and ending the processes of every machine at shutdown, which only Linux does today.
 - [ ] 4.6 Build the macOS archive in the release workflow, with provenance, notices and sources, and teach `install.sh` to install it; tests cover both systems, an Intel Mac, a wrong digest and a release without a macOS archive.
 - [ ] 4.7 **[Mac]** Install a development release on a clean account and run every scenario of `macos-host`, the VZ conformance suite and the four attacks of 3.3, including killing the host and restarting the Mac; save the record with the macOS version, the hardware, the boot time and the memory of an idle host.
 - [ ] 4.8 **[Mac]** Run a machine from the TypeScript, Go and Python SDKs through the socket, and check the message of each one without it.
@@ -41,7 +41,7 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 
 - [ ] 5.1 Run QEMU with WHPX and `-cpu host`, with its sockets in the machine's private directory and its processes in a job object; the backend conformance suite passes with real guests. **[Windows]**
 - [ ] 5.2 Serve the API on a named pipe with the user's access list and connect the CLI to it after checking its owner; tests cover a taken name, a remote client and a pipe of another user.
-- [ ] 5.3 Run the machine service on Windows, with NAT through `nestlet-net`, kept machines, disk snapshots and `fork`; its real guest tests pass, including removing a machine right after it stops. **[Windows]**
+- [ ] 5.3 Run the machine service on Windows, with NAT through `nestlet-net`, kept machines, disk snapshots and `fork`; its real guest tests pass, including removing a machine right after it stops. **[Windows]** The launch tests that use a shell script as QEMU run only on Unix, so this task covers them. It also adds `.exe` to the names of the engine programs, checks who can read a password file, and tests that publishing an image survives an antivirus that holds its files open.
 - [ ] 5.4 Declare what Windows lacks and name it in the refusals of volumes, memory snapshots, system disks, `build`, bridges and `nestlet update`; tests check each message and that nothing was created.
 - [ ] 5.5 Support interactive terminals in the CLI, with resize, control keys and restoring the console; tests in a pseudo console cover the shell, Ctrl-C, an error exit and binary output to a file.
 - [ ] 5.6 Add `nestlet daemon` for Windows: check of the hypervisor, start at sign-in without a window, orderly stop, status and logs; tests cover each command, a disabled feature and a host that fails to start.
