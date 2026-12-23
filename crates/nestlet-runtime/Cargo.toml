@@ -1,6 +1,6 @@
 [package]
 name = "nestlet-runtime"
-version = "0.7.1"
+version = "0.7.2"
 edition = "2024"
 publish = false
 
@@ -9,9 +9,9 @@ publish = false
 fault-injection = []
 
 [dependencies]
-nestlet-protocol = { path = "../nestlet-protocol", version = "=0.7.1" }
-nestlet-vmm = { path = "../nestlet-vmm", version = "=0.7.1" }
-nestlet-images = { path = "../nestlet-images", version = "=0.7.1" }
+nestlet-protocol = { path = "../nestlet-protocol", version = "=0.7.2" }
+nestlet-vmm = { path = "../nestlet-vmm", version = "=0.7.2" }
+nestlet-images = { path = "../nestlet-images", version = "=0.7.2" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macros", "signal"] }
 tokio-stream = { version = "=0.1.19", features = ["net"] }
 tonic = "=0.12.3"
