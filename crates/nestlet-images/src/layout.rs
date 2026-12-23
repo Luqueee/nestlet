@@ -25,9 +25,18 @@ mod unix {
         Ok(openat(parent, name, DIRECTORY, Mode::empty())?.into())
     }
 
+    const ANY_FILE: OFlags = OFlags::RDONLY
+        .union(OFlags::NOFOLLOW)
+        .union(OFlags::NONBLOCK)
+        .union(OFlags::CLOEXEC);
+
     pub fn open_file(parent: &LayoutDir, name: &str) -> io::Result<File> {
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        Ok(openat(parent, name, flags, Mode::empty())?.into())
+        Ok(openat(parent, name, ANY_FILE, Mode::empty())?.into())
+    }
+
+    /// Open the file `path`, which may not be a link itself.
+    pub fn open_unlinked(path: &Path) -> io::Result<File> {
+        Ok(openat(CWD, path, ANY_FILE, Mode::empty())?.into())
     }
 
     /// The names in `dir`, listed through the open directory and not through its path.
@@ -60,7 +69,7 @@ mod windows {
     }
 
     /// Open `path` itself, a directory too, and refuse a link.
-    fn open_unlinked(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
+    fn open_with(path: &Path, options: &mut OpenOptions) -> io::Result<File> {
         let file = options
             .read(true)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
@@ -73,7 +82,7 @@ mod windows {
 
     pub fn open(path: &Path) -> io::Result<LayoutDir> {
         let share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-        let handle = open_unlinked(path, OpenOptions::new().share_mode(share))?;
+        let handle = open_with(path, OpenOptions::new().share_mode(share))?;
         if !handle.metadata()?.is_dir() {
             return Err(io::ErrorKind::NotADirectory.into());
         }
@@ -88,7 +97,12 @@ mod windows {
     }
 
     pub fn open_file(parent: &LayoutDir, name: &str) -> io::Result<File> {
-        open_unlinked(&parent.path.join(name), &mut OpenOptions::new())
+        open_with(&parent.path.join(name), &mut OpenOptions::new())
+    }
+
+    /// Open the file `path`, which may not be a link itself.
+    pub fn open_unlinked(path: &Path) -> io::Result<File> {
+        open_with(path, &mut OpenOptions::new())
     }
 
     pub fn names(dir: &LayoutDir) -> io::Result<impl Iterator<Item = io::Result<Vec<u8>>>> {

@@ -7,11 +7,11 @@
 //! data (disks, images, volume contents) stays in files. WAL needs a local file system.
 use std::fs;
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use nestlet_vmm::sys::PrivateFile;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Statement lists indexed by the version they migrate to, minus one.
@@ -152,7 +152,7 @@ impl Database {
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
+            .private()
             .open(&path)?;
         let mut conn = Connection::open(&path).map_err(|e| bad(e.to_string()))?;
         // The version of a database that a newer host wrote.
@@ -263,6 +263,7 @@ impl Database {
 
 /// The start time of a process in clock ticks since boot, from `/proc/<pid>/stat`. Together
 /// with the pid it tells a live process from a new one that reused the pid.
+#[cfg(target_os = "linux")]
 pub fn process_start(pid: u32) -> Option<u64> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     // The command name may contain spaces and parentheses; the fields follow the last `)`.

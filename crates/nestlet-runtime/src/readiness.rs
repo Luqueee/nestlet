@@ -1,6 +1,6 @@
 use nestlet_vmm::Machine;
+use nestlet_vmm::sys::{LocalListener, LocalStream};
 use std::io::{self, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,11 +16,11 @@ const RESYNC_SKIP_LIMIT: usize = 256 * 1024;
 
 /// Wait until the machine's control channel connects and send the resync bytes.
 pub(crate) fn accept_resync(
-    listener: &UnixListener,
+    listener: &LocalListener,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-) -> io::Result<UnixStream> {
+) -> io::Result<LocalStream> {
     listener.set_nonblocking(true)?;
     let started = Instant::now();
     loop {
@@ -51,11 +51,11 @@ pub(crate) fn accept_resync(
 
 /// Send restore resynchronization without blocking past the startup deadline.
 pub(crate) fn resync_connected(
-    mut stream: UnixStream,
+    mut stream: LocalStream,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-) -> io::Result<UnixStream> {
+) -> io::Result<LocalStream> {
     stream.set_nonblocking(true)?;
     let started = Instant::now();
     let mut sent = 0;
@@ -89,7 +89,7 @@ pub(crate) fn resync_connected(
 
 /// Skip whatever the old session still sent and wait for the agent's readiness message.
 pub(crate) fn wait_ready_after_resync(
-    stream: &mut UnixStream,
+    stream: &mut LocalStream,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
@@ -148,32 +148,32 @@ pub(crate) fn wait_ready_after_resync(
 }
 
 pub(crate) fn wait(
-    listener: &UnixListener,
+    listener: &LocalListener,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-) -> io::Result<UnixStream> {
+) -> io::Result<LocalStream> {
     listener.set_nonblocking(true)?;
     wait_inner(Some(listener), None, machine, timeout, backend)
 }
 
 pub(crate) fn wait_connected(
-    stream: UnixStream,
+    stream: LocalStream,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-) -> io::Result<UnixStream> {
+) -> io::Result<LocalStream> {
     stream.set_nonblocking(true)?;
     wait_inner(None, Some(stream), machine, timeout, backend)
 }
 
 fn wait_inner(
-    listener: Option<&UnixListener>,
-    mut stream: Option<UnixStream>,
+    listener: Option<&LocalListener>,
+    mut stream: Option<LocalStream>,
     machine: &mut dyn Machine,
     timeout: Duration,
     backend: &str,
-) -> io::Result<UnixStream> {
+) -> io::Result<LocalStream> {
     let started = Instant::now();
     let mut received = 0;
     loop {

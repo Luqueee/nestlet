@@ -1,9 +1,9 @@
 //! Local OCI layout verification and materialization.
 
 mod input;
-mod layout;
+pub mod layout;
 pub use input::{InputLimits, stage};
-pub use layout::LayoutDir;
+use layout::LayoutDir;
 
 use std::{
     fmt,
@@ -376,8 +376,7 @@ fn supported(p: &Platform, arch: GuestArch) -> bool {
         && p.variant.as_deref().is_none_or(|v| v.is_empty())
 }
 
-/// Open a local OCI layout, which may not be a link itself.
-pub fn open_layout(path: &Path) -> Result<LayoutDir, OciError> {
+fn open_layout(path: &Path) -> Result<LayoutDir, OciError> {
     layout::open(path).map_err(|e| io_error("OCI layout", e))
 }
 

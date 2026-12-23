@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use nestlet_vmm::sys;
 use prost::Message as _;
 use sha2::{Digest, Sha256};
 use tokio_stream::{Stream, StreamExt};
@@ -29,7 +30,7 @@ use crate::disk_snapshots::{DiskFiles, SnapshotStore};
 use crate::kept::{KeptMachine, MachineStore};
 use crate::volumes::check_mount_paths;
 use crate::{
-    Backend, Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, ImageCatalog, ImagePin,
+    Checkpoint, DiskLease, DiskManifest, ExitStatus, FrozenDisk, ImageCatalog, ImagePin,
     MachineResources, MemoryImage, NetworkConfig, Registries, SystemDiskStore, TcpForward,
     VolumeStore,
 };
@@ -44,7 +45,7 @@ pub(in crate::host_grpc) use process::Events;
 pub(in crate::host_grpc) use process::ProcessHost;
 use process::Procs;
 use qemu::Capture;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use shutdown::kill_processes;
 use shutdown::{Gate, StreamGuard};
 #[cfg(test)]
@@ -332,13 +333,17 @@ impl Caller {
             .get::<Self>()
             .map(|caller| caller.0)
             .or_else(|| {
+                // Windows sockets do not say who connected.
+                #[cfg(windows)]
+                return None;
+                #[cfg(unix)]
                 request
                     .extensions()
                     .get::<tonic::transport::server::UdsConnectInfo>()
                     .and_then(|info| info.peer_cred)
                     .map(|credentials| credentials.uid())
             })
-            .unwrap_or_else(|| rustix::process::geteuid().as_raw());
+            .unwrap_or_else(sys::user_id);
         Self(uid)
     }
 }
@@ -734,6 +739,7 @@ struct Inner {
     tcp_forward: bool,
     /// Image machines run processes in the isolated PID namespace of a workspace.
     guest_statistics: bool,
+    #[cfg(target_os = "linux")]
     tap_source: nestlet_vmm::tap::TapSource,
     /// Static addresses held per bridge, from admission until the machine has stopped.
     addresses: Arc<Mutex<BTreeSet<(String, Ipv4Addr)>>>,
@@ -850,7 +856,7 @@ impl Service {
     }
 
     /// Create TAP devices with `source` instead of the host's.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn with_tap_source(mut self, source: nestlet_vmm::tap::TapSource) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
             inner.tap_source = source;
@@ -1012,7 +1018,6 @@ impl Service {
         owner: crate::system_disks::HostScratch,
         ephemeral: bool,
     ) -> io::Result<Self> {
-        use std::os::unix::fs::DirBuilderExt;
         let ServiceLimits {
             bridges,
             max_machines,
@@ -1020,10 +1025,7 @@ impl Service {
         } = limits;
         let scratch = owner.dir().to_owned();
         runtime.use_scratch(&scratch);
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(scratch.join("snapshots"))?;
+        sys::create_private_dir_all(&scratch.join("snapshots"))?;
         Ok(Self {
             inner: Some(Arc::new(Inner {
                 runtime,
@@ -1045,6 +1047,7 @@ impl Service {
                 nat: Nat::Forbidden,
                 tcp_forward: false,
                 guest_statistics: false,
+                #[cfg(target_os = "linux")]
                 tap_source: nestlet_vmm::tap::create,
                 addresses: Arc::default(),
                 max_machines,
@@ -1068,9 +1071,6 @@ impl Service {
 }
 
 pub(crate) fn status_of(error: io::Error) -> Status {
-    if matches!(error.raw_os_error(), Some(libc::ENOSPC | libc::EDQUOT)) {
-        return reason::from_io(Code::ResourceExhausted, &error);
-    }
     use io::ErrorKind::*;
     let code = match error.kind() {
         NotFound => Code::NotFound,
@@ -1080,7 +1080,7 @@ pub(crate) fn status_of(error: io::Error) -> Status {
         PermissionDenied => Code::PermissionDenied,
         Interrupted => Code::Cancelled,
         WouldBlock | InvalidData | ResourceBusy | Unsupported => Code::FailedPrecondition,
-        StorageFull | FileTooLarge => Code::ResourceExhausted,
+        StorageFull | QuotaExceeded | FileTooLarge => Code::ResourceExhausted,
         ConnectionAborted | BrokenPipe => Code::Unavailable,
         _ => Code::Internal,
     };
@@ -1089,9 +1089,8 @@ pub(crate) fn status_of(error: io::Error) -> Status {
 
 /// Twelve random hexadecimal characters, short enough to type.
 fn new_id() -> io::Result<String> {
-    use std::io::Read;
     let mut bytes = [0u8; 6];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    sys::random(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -2583,12 +2582,13 @@ impl Service {
         .await
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn import_disk(
         &self,
         source: std::fs::File,
         id: &str,
         role: &str,
-        backend: &dyn Backend,
+        backend: &dyn crate::Backend,
         cancelled: &dyn Fn() -> bool,
         commit: &mut crate::embedded::ImportCommit<'_>,
     ) -> Result<Vec<u8>, Status> {

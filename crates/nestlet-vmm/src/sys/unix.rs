@@ -1,10 +1,13 @@
 use super::FileId;
-use std::fs::{DirBuilder, File, Metadata, OpenOptions};
+use std::ffi::CString;
+use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::Child;
 
+pub use std::fs::canonicalize;
 pub use std::os::fd::{OwnedFd, RawFd};
 pub use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
 
@@ -36,6 +39,12 @@ pub(crate) fn terminate(child: &mut Child) -> io::Result<()> {
     }
 }
 
+/// The number of the user this process acts as.
+pub fn user_id() -> u32 {
+    // SAFETY: no arguments, and it cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 /// Fill `bytes` from the random source of the system.
 pub fn random(bytes: &mut [u8]) -> io::Result<()> {
     File::open("/dev/urandom")?.read_exact(bytes)
@@ -62,8 +71,49 @@ impl PrivateFile for OpenOptions {
     }
 }
 
+/// Make a file read-only, for its owner too.
+pub fn set_read_only(path: &Path) -> io::Result<()> {
+    fs::set_permissions(path, Permissions::from_mode(0o444))
+}
+
+/// Open a directory, to recognise it later.
+pub fn open_dir(path: &Path) -> io::Result<File> {
+    File::open(path)
+}
+
 pub fn file_id(file: &File) -> io::Result<FileId> {
     file.metadata().map(|meta| (meta.dev(), meta.ino()))
+}
+
+/// The identity of what `path` names, links followed.
+pub fn path_id(path: &Path) -> io::Result<FileId> {
+    fs::metadata(path).map(|meta| (meta.dev(), meta.ino()))
+}
+
+/// Wait until the contents of the file `path` are on disk.
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+/// Wait until the names in the directory `path` are on disk.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    File::open(path)?.sync_all()
+}
+
+/// Bytes this user can still write to the file system of `path`.
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let path = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: plain data, filled by the call, and the path ends in NUL.
+    let stat = unsafe {
+        let mut stat: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut stat) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        stat
+    };
+    // macOS counts in 32 bits and Linux in 64.
+    #[allow(clippy::unnecessary_cast)]
+    Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
 }
 
 /// Bytes a file takes on disk; less than its length when it has holes.

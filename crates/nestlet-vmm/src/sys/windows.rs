@@ -1,13 +1,13 @@
 use super::FileId;
 use std::ffi::{OsString, c_void};
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{self, PipeReader, Read, Write};
 use std::mem::{size_of, zeroed};
 use std::net::{Shutdown, TcpStream};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::os::windows::fs::FileExt;
+use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::{Component, Path, Prefix};
+use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Child;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
@@ -24,8 +24,9 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_STANDARD_INFO, FileStandardInfo,
-    GetFileInformationByHandle, GetFileInformationByHandleEx,
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_FLAG_BACKUP_SEMANTICS, FILE_STANDARD_INFO,
+    FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -197,6 +198,29 @@ pub(crate) fn terminate(child: &mut Child) -> io::Result<()> {
     child.kill()
 }
 
+/// Windows users have no number, and a Windows host serves one user: they are all this one.
+pub fn user_id() -> u32 {
+    0
+}
+
+/// `path` without links, in the form other programs take: the standard library answers
+/// `\\?\C:\…`, which not every program opens and no user writes.
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let path = fs::canonicalize(path)?;
+    let mut parts = path.components();
+    match parts.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => {
+                let mut plain = PathBuf::from(format!("{}:", letter as char));
+                plain.push(parts.as_path());
+                Ok(plain)
+            }
+            _ => Ok(path),
+        },
+        _ => Ok(path),
+    }
+}
+
 /// Fill `bytes` from the random source of the system.
 pub fn random(bytes: &mut [u8]) -> io::Result<()> {
     // SAFETY: the pointer and the length describe `bytes`.
@@ -333,6 +357,21 @@ impl PrivateFile for OpenOptions {
     }
 }
 
+/// Make a file read-only, for its owner too.
+pub fn set_read_only(path: &Path) -> io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(path, permissions)
+}
+
+/// Open a directory, to recognise it later. It can still be renamed and removed.
+pub fn open_dir(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+}
+
 pub fn file_id(file: &File) -> io::Result<FileId> {
     // SAFETY: plain data, written by the call while the handle is open.
     let info = unsafe {
@@ -344,6 +383,34 @@ pub fn file_id(file: &File) -> io::Result<FileId> {
         info.dwVolumeSerialNumber.into(),
         u64::from(info.nFileIndexHigh) << 32 | u64::from(info.nFileIndexLow),
     ))
+}
+
+/// The identity of what `path` names, links followed.
+pub fn path_id(path: &Path) -> io::Result<FileId> {
+    file_id(&open_dir(path)?)
+}
+
+/// Wait until the contents of the file `path` are on disk. Windows only does it through a handle
+/// that can write, which a read-only file denies: flush it before [`set_read_only`].
+pub fn sync_file(path: &Path) -> io::Result<()> {
+    if fs::metadata(path)?.permissions().readonly() {
+        return Ok(());
+    }
+    OpenOptions::new().write(true).open(path)?.sync_all()
+}
+
+/// Nothing to wait for: Windows cannot flush a directory, and NTFS keeps its names in a journal.
+pub fn sync_dir(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+/// Bytes this user can still write to the volume of `path`, a directory.
+pub fn free_space(path: &Path) -> io::Result<u64> {
+    let path = wide(path)?;
+    let mut free = 0;
+    // SAFETY: the path ends in NUL and only `free` is written.
+    check(unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, null_mut(), null_mut()) })?;
+    Ok(free)
 }
 
 /// Bytes a file takes on disk; less than its length when it has holes.

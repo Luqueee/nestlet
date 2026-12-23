@@ -1,6 +1,5 @@
 use std::{
     fs, io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -133,7 +132,8 @@ fn private_file(path: &Path, what: &str) -> io::Result<()> {
             "{what} must be an absolute path to a file"
         )));
     }
-    if metadata.permissions().mode() & 0o077 != 0 {
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o077 != 0 {
         return Err(invalid(format!(
             "{what} must not be accessible to group or others"
         )));

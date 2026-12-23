@@ -66,9 +66,8 @@ impl Drop for StreamPermit {
 
 /// SIGKILL what `backend` spawned. An embedded runtime shares its process with an application,
 /// whose own children it must leave alone.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+#[cfg(target_os = "linux")]
 pub(super) fn kill_processes(backend: &dyn Backend) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
     if let Some(owner) = backend.process_owner() {
         return owner.kill();
     }
@@ -79,8 +78,15 @@ pub(super) fn kill_processes(backend: &dyn Backend) -> io::Result<()> {
     Ok(())
 }
 
+/// No other system tells a process its children yet; the machines that end by themselves do.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn kill_processes(_: &dyn Backend) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// SIGKILL every child of this process, and return how many: only for a daemon, whose children
 /// are all its machines'.
+#[cfg(target_os = "linux")]
 fn kill_children() -> usize {
     let me = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else {

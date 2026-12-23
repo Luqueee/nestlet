@@ -6,31 +6,42 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tonic::Code;
 
+#[cfg(target_os = "linux")]
+use nestlet_vmm::tap::Tap;
+/// No other host has bridges.
+#[cfg(not(target_os = "linux"))]
+use std::convert::Infallible as Tap;
+
 /// The user the tests call as: the one running them, like a call made inside the host.
 fn me() -> Caller {
-    Caller(rustix::process::geteuid().as_raw())
+    Caller(nestlet_vmm::sys::user_id())
 }
 
 /// Stand-in TAP devices: the peer end of a socket pair reads end of file once the machine
 /// has dropped its end, as a real TAP disappears with its last descriptor.
+#[cfg(target_os = "linux")]
 static PEERS: Mutex<BTreeMap<String, std::os::unix::net::UnixStream>> = Mutex::new(BTreeMap::new());
+#[cfg(target_os = "linux")]
 static NEXT_TAP: AtomicUsize = AtomicUsize::new(0);
 
-fn fake_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
+#[cfg(target_os = "linux")]
+fn fake_tap(_: &str) -> io::Result<Tap> {
     let (ours, peer) = std::os::unix::net::UnixStream::pair()?;
     peer.set_nonblocking(true)?;
     let name = format!("nstfake{:04}", NEXT_TAP.fetch_add(1, Ordering::SeqCst));
     PEERS.lock().unwrap().insert(name.clone(), peer);
-    Ok(nestlet_vmm::tap::Tap::from_parts(name, ours.into()))
+    Ok(Tap::from_parts(name, ours.into()))
 }
 
-fn refusing_tap(_: &str) -> io::Result<nestlet_vmm::tap::Tap> {
+#[cfg(target_os = "linux")]
+fn refusing_tap(_: &str) -> io::Result<Tap> {
     Err(nestlet_vmm::tap::attach_error(
         io::ErrorKind::PermissionDenied,
         "open /dev/net/tun: permission denied",
     ))
 }
 
+#[cfg(target_os = "linux")]
 fn tap_is_open(name: &str) -> bool {
     use std::io::Read;
     let peers = PEERS.lock().unwrap();
@@ -39,6 +50,7 @@ fn tap_is_open(name: &str) -> bool {
 
 /// Whether the TAP is closed. A process another test spawns at the same moment holds a copy of
 /// every descriptor until it execs, so a close can show up a few milliseconds late.
+#[cfg(target_os = "linux")]
 fn tap_closed(name: &str) -> bool {
     for _ in 0..200 {
         if !tap_is_open(name) {
@@ -123,6 +135,7 @@ struct Probe {
     lan: Arc<FakeLan>,
     /// The network of each `boot`, and the TAPs it created.
     networks: Mutex<Vec<Option<NetworkConfig>>>,
+    #[cfg(target_os = "linux")]
     taps: Mutex<Vec<String>>,
     boots: AtomicUsize,
     live: AtomicUsize,
@@ -266,7 +279,7 @@ struct FakeInstance {
     root: PathBuf,
     last: Option<Arc<FrozenDisk>>,
     /// Released when the machine is dropped.
-    _tap: Option<nestlet_vmm::tap::Tap>,
+    _tap: Option<Tap>,
 }
 
 impl FakeInstance {
@@ -282,7 +295,7 @@ impl FakeInstance {
         runtime: &FakeRuntime,
         layer: &Path,
         last: Option<Arc<FrozenDisk>>,
-        tap: Option<nestlet_vmm::tap::Tap>,
+        tap: Option<Tap>,
     ) -> Box<dyn Instance> {
         runtime.0.live.fetch_add(1, Ordering::SeqCst);
         Box::new(Self {
@@ -357,6 +370,9 @@ impl Runtime for FakeRuntime {
             .push(("boot", directories.to_vec()));
         self.0.boot_shapes.lock().unwrap().push(resources);
         // The VM creates its TAP when it launches, before it can fail for any other reason.
+        #[cfg(not(target_os = "linux"))]
+        let tap = None;
+        #[cfg(target_os = "linux")]
         let tap = match network.as_ref().and_then(|network| network.bridge.as_ref()) {
             Some(bridge) => match (bridge.tap_source)(&bridge.bridge) {
                 Ok(tap) => {
@@ -1377,7 +1393,7 @@ impl Fixture {
     /// Whether `base` is still pinned: removal takes an exclusive lock on its file.
     fn base_is_pinned(&self) -> bool {
         let file = fs::File::open(self.store.join("disks/base.qcow2")).unwrap();
-        rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err()
+        file.try_lock().is_err()
     }
 
     /// Whether the pin is released. A concurrent fork in another test can briefly hold a copy of
@@ -1484,17 +1500,20 @@ fn static_on(bridge: &str, address: &str, gateway: &str, dns: &[&str]) -> wire::
 /// A host offering `bridges`, with the TAP devices faked.
 fn networked(bridges: &[&str], default: Option<&str>, nat: bool) -> Fixture {
     let f = fixture(bridges, 8);
-    Fixture {
-        service: f
-            .service
-            .with_networks(
-                default.map(str::to_owned),
-                if nat { Nat::Available } else { Nat::Forbidden },
-                true,
-            )
-            .with_tap_source(fake_tap),
+    let f = Fixture {
+        service: f.service.with_networks(
+            default.map(str::to_owned),
+            if nat { Nat::Available } else { Nat::Forbidden },
+            true,
+        ),
         ..f
-    }
+    };
+    #[cfg(target_os = "linux")]
+    let f = Fixture {
+        service: f.service.with_tap_source(fake_tap),
+        ..f
+    };
+    f
 }
 
 /// A host whose service asks guests for isolated processes.
@@ -3069,7 +3088,6 @@ async fn the_restore_reports_whether_the_clock_was_confirmed() {
 #[tokio::test]
 async fn a_second_host_on_the_same_store_keeps_its_own_private_scratch_and_touches_nothing_of_the_first()
  {
-    use std::os::unix::fs::PermissionsExt;
     let f = fixture(&[], 1);
     // Files of the first host, live, and a flat directory of a host from before sessions.
     let live = f.scratch().join("snapshots/live");
@@ -3095,11 +3113,7 @@ async fn a_second_host_on_the_same_store_keeps_its_own_private_scratch_and_touch
     assert!(f.scratch().join("captures/1-0.frozen").is_file());
     assert!(f.store.join("run/old").is_dir());
     assert_eq!(fs::read_dir(theirs.join("snapshots")).unwrap().count(), 0);
-    let mode = fs::metadata(theirs.join("snapshots"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o700);
+    assert_eq!(crate::test_support::mode(theirs.join("snapshots")), 0o700);
     assert!(f.store.join("disks/base.qcow2").is_file());
     // A host that is gone takes its scratch with it; the first is still there.
     drop(second);
@@ -3112,7 +3126,7 @@ fn a_runtime_session_must_be_an_absolute_existing_directory() {
     assert!(session_from(None).unwrap().is_none());
     let dir = tempfile::tempdir().unwrap();
     let ok = session_from(Some(dir.path().into())).unwrap().unwrap();
-    assert_eq!(ok, fs::canonicalize(dir.path()).unwrap());
+    assert_eq!(ok, nestlet_vmm::sys::canonicalize(dir.path()).unwrap());
     for bad in ["", "relative/dir", "/nonexistent-nestlet-session"] {
         assert!(session_from(Some(bad.into())).is_err(), "{bad:?}");
     }
@@ -4396,6 +4410,7 @@ async fn a_reclaim_that_cannot_confirm_the_exit_keeps_the_volume_until_it_can() 
     assert!(f.unmounted("data").await);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_connection_that_goes_silent_loses_its_machines_within_the_advertised_bound() {
     use tokio_stream::StreamExt;
@@ -5288,6 +5303,7 @@ fn an_invalid_build_is_refused_before_a_vm_boots() {
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(target_os = "linux")]
 fn plan_header(steps: Vec<wire::BuildStep>) -> wire::BuildHeader {
     wire::BuildHeader {
         tag: "app:1".into(),
@@ -5300,12 +5316,14 @@ fn plan_header(steps: Vec<wire::BuildStep>) -> wire::BuildHeader {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn workdir_step(path: &str) -> wire::BuildStep {
     wire::BuildStep {
         step: Some(wire::build_step::Step::Workdir(path.into())),
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn an_invalid_plan_is_refused_before_a_vm_boots_and_a_valid_one_reaches_the_builder() {
     let f = build_fixture(&[]);
@@ -5347,6 +5365,7 @@ fn a_refused_context_names_only_its_path() {
     assert_eq!(framing.code(), Code::InvalidArgument);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failing_step_aborts_with_its_output_and_leaves_nothing_behind() {
     let f = build_fixture(&[]);
@@ -5382,6 +5401,7 @@ fn a_failing_step_aborts_with_its_output_and_leaves_nothing_behind() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_cancelled_build_stops_its_vm() {
     let f = build_fixture(&[]);
@@ -5405,6 +5425,7 @@ fn a_cancelled_build_stops_its_vm() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn prune_frees_the_build_cache_unless_a_build_holds_it() {
     let f = build_fixture(&[]);
@@ -5507,6 +5528,7 @@ async fn image_machine(f: &Fixture) -> (wire::Machine, String) {
     (machine, digest)
 }
 
+#[cfg(target_os = "linux")]
 fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> {
     f.service.inner().unwrap().commit(
         me(),
@@ -5518,6 +5540,7 @@ fn commit(f: &Fixture, machine: &str, tag: &str) -> Result<wire::Image, Status> 
     )
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
     let f = build_fixture(&[]);
@@ -5575,6 +5598,7 @@ async fn a_commit_publishes_one_layer_and_leaves_the_machine_running() {
     assert_eq!(again.image_digest, image.digest);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_commit_that_cannot_happen_says_why_and_publishes_nothing() {
     let f = build_fixture(&[]);
@@ -5663,6 +5687,7 @@ fn start_on(id: &str, network: wire::BridgeNetwork) -> wire::CreateMachineReques
 
 const STATIC_A: (&str, &str) = ("192.168.50.10/24", "192.168.50.1");
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_machine_without_a_network_is_offline_and_nat_must_be_asked_for() {
     let f = networked(&["br0"], Some("br0"), true);
@@ -5927,6 +5952,7 @@ async fn nat_is_refused_when_the_host_does_not_offer_it_and_never_replaces_a_bri
     assert_eq!(both_nat.probe.boots.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_empty_bridge_uses_the_default_and_without_one_fails_before_any_tap() {
     let without = networked(&["br0", "br1"], None, false);
@@ -5957,6 +5983,7 @@ async fn a_bridge_outside_the_approved_list_is_named_in_the_refusal() {
     assert_eq!(held(&f), 0);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn invalid_addressing_is_refused_before_any_attachment() {
     let f = networked(&["br0"], Some("br0"), false);
@@ -6129,6 +6156,7 @@ async fn an_address_belongs_to_one_machine_per_bridge_until_it_has_stopped() {
     assert_eq!(replay.state, MachineState::Running as i32);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_failed_start_releases_its_tap_and_address_but_a_failed_cleanup_keeps_them() {
     let f = networked(&["br0"], Some("br0"), false);
@@ -6167,6 +6195,7 @@ async fn a_failed_start_releases_its_tap_and_address_but_a_failed_cleanup_keeps_
     f.start_with(static_a("d")).await.unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
     let f = fixture(&["br0"], 4);
@@ -6192,6 +6221,7 @@ async fn a_tap_the_host_cannot_create_fails_the_start_and_holds_nothing() {
     assert_eq!(f.probe.live.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn concurrent_machines_get_their_own_mac_and_tap_and_a_failure_leaves_the_others() {
     let f = networked(&["br0"], Some("br0"), false);
@@ -6435,6 +6465,7 @@ async fn a_start_sends_the_plan_and_returns_what_the_guest_confirmed() {
     assert!(none.network.is_none());
 }
 
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_start_whose_network_never_comes_up_fails_within_the_bound_and_releases_everything() {
     let f = networked(&["br0"], None, false);

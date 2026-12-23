@@ -143,8 +143,9 @@ pub(crate) fn verify_chain(
     };
     let invalid = |text: String| fail("verify system disk", std::io::Error::other(text));
     let root =
-        std::fs::canonicalize(root).map_err(|error| fail("resolve system disk root", error))?;
-    let disk = std::fs::canonicalize(disk).map_err(|error| fail("resolve system disk", error))?;
+        crate::sys::canonicalize(root).map_err(|error| fail("resolve system disk root", error))?;
+    let disk =
+        crate::sys::canonicalize(disk).map_err(|error| fail("resolve system disk", error))?;
     if !disk.starts_with(&root) {
         return Err(invalid(format!(
             "{} is outside the authorized root {}",
@@ -272,7 +273,7 @@ fn check_chain(json: &[u8], root: &Path) -> Result<(), String> {
                     "{name} has a non-local backing reference {backing:?}"
                 ));
             }
-            let resolved = std::fs::canonicalize(backing)
+            let resolved = crate::sys::canonicalize(backing)
                 .map_err(|error| format!("backing file {backing:?} unavailable: {error}"))?;
             if !resolved.starts_with(root) {
                 return Err(format!(
@@ -403,7 +404,10 @@ mod tests {
             {"filename": "/c", "format": "qcow2", "full-backing-filename": &backing},
             {"filename": &backing, "format": "qcow2"},
         ]);
-        check_chain(json.to_string().as_bytes(), &root.canonicalize().unwrap())
+        check_chain(
+            json.to_string().as_bytes(),
+            &crate::sys::canonicalize(root).unwrap(),
+        )
     }
 
     /// Needs a real `qemu-img` on `PATH`; run with `--ignored`.
@@ -433,7 +437,7 @@ mod tests {
         create_overlay(tool, &base, child.clone(), t, None).unwrap();
         assert_eq!(
             verify_chain(tool, &child, &root, t, None).unwrap(),
-            child.canonicalize().unwrap()
+            crate::sys::canonicalize(&child).unwrap()
         );
         // A chain whose parent lives outside the root is refused.
         let foreign = outside.join("base.qcow2");

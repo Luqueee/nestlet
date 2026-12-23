@@ -1,7 +1,6 @@
 use std::fmt;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
@@ -15,7 +14,7 @@ use crate::{
     Machine, MachineResources, MachineSpec, NetworkConfig, Platform, PreparationError, Resources,
     SystemDiskBoot, readiness,
 };
-use nestlet_vmm::{ManagedChild, macos_bundle};
+use nestlet_vmm::{ManagedChild, macos_bundle, sys::LocalStream};
 
 /// Caller-provided guest-visible proxy settings. Values may contain credentials.
 #[derive(Clone, Default)]
@@ -207,7 +206,7 @@ impl std::error::Error for StartError {}
 pub struct Workspace {
     machine: Option<Box<dyn Machine>>,
     machine_stopped: bool,
-    control: Option<UnixStream>,
+    control: Option<LocalStream>,
     guest_control: Option<crate::control::GuestControl>,
     resources: Option<Resources>,
     cleanup: Option<Receiver<(Resources, io::Result<()>)>>,

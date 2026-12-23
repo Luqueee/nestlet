@@ -2,15 +2,13 @@ use std::{
     env,
     fs::{self, File},
     io::{self, Read},
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
+use nestlet_vmm::sys;
 use serde::Deserialize;
-use tokio::net::{UnixListener, UnixStream};
-use tokio_stream::{Stream, StreamExt, wrappers::UnixListenerStream};
 
 use crate::{
     BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
@@ -21,6 +19,13 @@ mod faults;
 pub(crate) mod machines;
 mod paging;
 pub(crate) mod reason;
+#[cfg(unix)]
+mod serve;
+
+#[cfg(unix)]
+pub(crate) use serve::SHUTDOWN_BOUND;
+#[cfg(unix)]
+pub use serve::serve_host;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
@@ -245,7 +250,9 @@ impl Backend {
 
 /// The configuration of a system host, when the file exists: a system host runs as root, so the
 /// file must be root's and out of reach of other users.
+#[cfg(target_os = "linux")]
 fn trusted_system_config(path: &Path) -> io::Result<Option<PathBuf>> {
+    use std::os::unix::fs::MetadataExt;
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -262,16 +269,14 @@ fn trusted_system_config(path: &Path) -> io::Result<Option<PathBuf>> {
 
 /// The `0700` directory a default path lives in; an existing directory is left as it is.
 fn create_private_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
+    sys::create_private_dir_all(path)
 }
 
 impl Config {
     /// The configuration file to read: the argument, else `NESTLET_CONFIG`, else
     /// `$XDG_CONFIG_HOME/nestlet/host.json` when it exists. `None` means all defaults.
     fn locate(argument: Option<&Path>) -> io::Result<Option<PathBuf>> {
+        #[cfg(target_os = "linux")]
         if install::is_system() {
             return trusted_system_config(Path::new(install::SYSTEM_CONFIG));
         }
@@ -467,12 +472,17 @@ impl Config {
             }
         }
         let store = SystemDiskStore::open(&store_dir)?;
-        let mut backend = QemuBackend::new(
+        let backend = QemuBackend::new(
             tool("qemu-system-x86_64", qemu.clone())?,
             tool("qemu-img", qemu_img.clone())?,
         )
         .with_firmware(firmware);
+        #[cfg(not(target_os = "linux"))]
+        if self.passt.is_some() {
+            return Err(invalid("passt serves the network of Linux hosts only"));
+        }
         // A passt the operator names must work; one that is merely absent only turns NAT off.
+        #[cfg(target_os = "linux")]
         let passt = match self.passt {
             Some(path) if !path.is_absolute() => {
                 return Err(invalid("the passt override must be an absolute path"));
@@ -480,12 +490,14 @@ impl Config {
             Some(path) => Some(tool("passt", Some(path))?),
             None => tool("passt", None).ok(),
         };
-        if let Some(passt) = passt {
-            backend = backend.with_passt(passt);
-            if system {
-                backend = backend.with_passt_dir(install::private_passt_dir()?);
-            }
-        }
+        #[cfg(target_os = "linux")]
+        let backend = match passt {
+            Some(passt) if system => backend
+                .with_passt(passt)
+                .with_passt_dir(install::private_passt_dir()?),
+            Some(passt) => backend.with_passt(passt),
+            None => backend,
+        };
         let nat = match (
             self.nat,
             nestlet_vmm::Backend::capabilities(&backend).user_network,
@@ -634,382 +646,6 @@ pub fn host_store(config_file: &Path) -> io::Result<PathBuf> {
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
-}
-
-fn bind(socket: &Path) -> io::Result<UnixListener> {
-    if install::is_system() {
-        return bind_with(socket, 0o755, 0o666);
-    }
-    bind_with(socket, 0o700, 0o600)
-}
-
-/// Bind `socket` in a directory that already has `dir_mode` and is the host's own, and give the
-/// socket `socket_mode`.
-fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixListener> {
-    let dir = socket
-        .parent()
-        .filter(|_| socket.is_absolute() && socket.file_name().is_some())
-        .ok_or_else(|| invalid("socket must have an absolute path"))?;
-    let metadata = fs::symlink_metadata(dir)?;
-    if !metadata.is_dir()
-        || metadata.mode() & 0o7777 != dir_mode
-        || metadata.uid() != rustix::process::geteuid().as_raw()
-    {
-        return Err(invalid(format!(
-            "socket directory must be owned by this user with mode {dir_mode:04o}"
-        )));
-    }
-    let listener = UnixListener::bind(socket).map_err(|error| {
-        if error.kind() != io::ErrorKind::AddrInUse {
-            return error;
-        }
-        // No probing connect: it would make systemd start the service for a held socket.
-        io::Error::new(
-            error.kind(),
-            format!(
-                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)",
-                socket.display()
-            ),
-        )
-    })?;
-    fs::set_permissions(socket, fs::Permissions::from_mode(socket_mode))?;
-    Ok(listener)
-}
-
-/// The descriptor systemd passes first (`SD_LISTEN_FDS_START`).
-const LISTEN_FD: std::os::fd::RawFd = 3;
-
-fn socket_option(fd: std::os::fd::RawFd, name: libc::c_int) -> io::Result<libc::c_int> {
-    let mut value: libc::c_int = 0;
-    let mut length = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-    // SAFETY: `value` and `length` describe a writable c_int; an invalid fd only yields an error.
-    let result = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            name,
-            (&raw mut value).cast(),
-            &raw mut length,
-        )
-    };
-    if result == 0 {
-        Ok(value)
-    } else {
-        Err(io::Error::last_os_error())
-    }
-}
-
-/// The listening socket systemd passed, per `sd_listen_fds`: `listen_pid` must be this process
-/// (`pid`) and `listen_fds` exactly one descriptor, `fd`, which must be a listening Unix stream
-/// socket. `Ok(None)` means no socket is meant for this process (the reason of a PID mismatch
-/// goes to the log); a descriptor that is meant for it but unusable is an error. The adopted
-/// descriptor is close-on-exec so machines' processes never inherit it.
-fn adopt_listener(
-    listen_pid: Option<std::ffi::OsString>,
-    listen_fds: Option<std::ffi::OsString>,
-    pid: u32,
-    fd: std::os::fd::RawFd,
-) -> io::Result<Option<std::os::unix::net::UnixListener>> {
-    use std::os::fd::FromRawFd;
-    let (Some(listen_pid), Some(listen_fds)) = (listen_pid, listen_fds) else {
-        return Ok(None);
-    };
-    let parse =
-        |value: &std::ffi::OsString| value.to_str().and_then(|text| text.parse::<u64>().ok());
-    if parse(&listen_pid) != Some(pid.into()) {
-        eprintln!(
-            "nestletd: ignoring LISTEN_FDS: LISTEN_PID {listen_pid:?} is not this process ({pid})"
-        );
-        return Ok(None);
-    }
-    match parse(&listen_fds) {
-        Some(0) => return Ok(None),
-        Some(1) => {}
-        _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("LISTEN_FDS is {listen_fds:?}: the host serves exactly one socket"),
-            ));
-        }
-    }
-    let unusable = |why: String| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            format!("inherited descriptor {fd} is not a listening Unix stream socket: {why}"),
-        )
-    };
-    let domain = socket_option(fd, libc::SO_DOMAIN).map_err(|e| unusable(e.to_string()))?;
-    let kind = socket_option(fd, libc::SO_TYPE).map_err(|e| unusable(e.to_string()))?;
-    let listening = socket_option(fd, libc::SO_ACCEPTCONN).map_err(|e| unusable(e.to_string()))?;
-    if domain != libc::AF_UNIX || kind != libc::SOCK_STREAM || listening == 0 {
-        return Err(unusable("wrong domain, type or not listening".into()));
-    }
-    // SAFETY: the activation protocol hands this descriptor to this process, and it was just
-    // checked to be a socket; nothing else owns it.
-    let listener = unsafe { std::os::unix::net::UnixListener::from_raw_fd(fd) };
-    // SAFETY: plain flag change on the descriptor we now own.
-    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    listener.set_nonblocking(true)?;
-    Ok(Some(listener))
-}
-
-/// Take the socket systemd passed (if any) and clear the activation variables so no child
-/// process mistakes them for its own.
-fn inherited_listener() -> io::Result<Option<UnixListener>> {
-    let take = |name: &str| {
-        let value = env::var_os(name);
-        // SAFETY: called at host start, before the runtime has spawned any thread.
-        unsafe { env::remove_var(name) };
-        value
-    };
-    let (pid, fds) = (take("LISTEN_PID"), take("LISTEN_FDS"));
-    take("LISTEN_FDNAMES");
-    adopt_listener(pid, fds, std::process::id(), LISTEN_FD)?
-        .map(UnixListener::from_std)
-        .transpose()
-}
-
-/// Who may use the socket: a user host serves only its own user, a system host every user whose
-/// credentials it can read (the caller of each request is that user).
-#[derive(Clone, Copy)]
-enum Admission {
-    User(u32),
-    Anyone,
-}
-
-impl Admission {
-    fn of_this_host() -> Self {
-        if install::is_system() {
-            Self::Anyone
-        } else {
-            Self::User(rustix::process::geteuid().as_raw())
-        }
-    }
-}
-
-/// Whether a peer may use the socket. A peer whose credentials cannot be read (`None`) is
-/// refused, and in a user host root is not special.
-fn peer_allowed(peer_uid: Option<u32>, admission: Admission) -> bool {
-    match (peer_uid, admission) {
-        (None, _) => false,
-        (Some(uid), Admission::User(host)) => uid == host,
-        (Some(_), Admission::Anyone) => true,
-    }
-}
-
-/// Keeps the connections `admission` allows and closes every other one before a request is read:
-/// the check behind the directory and socket modes, for a mode relaxed after start or a
-/// descriptor handed to another user's process. In a user host, processes of its user are not
-/// told apart.
-fn admit(
-    incoming: impl Stream<Item = io::Result<UnixStream>>,
-    admission: Admission,
-) -> impl Stream<Item = io::Result<UnixStream>> {
-    incoming.filter(move |accepted| {
-        let Ok(stream) = accepted else { return true };
-        let uid = stream.peer_cred().ok().map(|credentials| credentials.uid());
-        let allowed = peer_allowed(uid, admission);
-        if !allowed {
-            match uid {
-                Some(uid) => eprintln!("nestletd: refused a connection from uid {uid}"),
-                None => eprintln!("nestletd: refused a connection with unreadable credentials"),
-            }
-        }
-        allowed
-    })
-}
-
-/// The most a shutdown takes to destroy the machines: the time a machine's own teardown may take
-/// (`machines::qemu::SHUTDOWN_TIMEOUT`) and some margin for the others and for the cleanup around it.
-/// `nestlet daemon install` gives the service a stop timeout above this.
-pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
-
-/// What a killed shutdown waits for the processes it killed to be reaped.
-const FORCE_WAIT: Duration = Duration::from_secs(5);
-
-/// The signals that end the host.
-struct Terminations([tokio::signal::unix::Signal; 3], [&'static str; 3]);
-
-impl Terminations {
-    fn new() -> io::Result<Self> {
-        use tokio::signal::unix::{SignalKind, signal};
-        Ok(Self(
-            [
-                signal(SignalKind::terminate())?,
-                signal(SignalKind::interrupt())?,
-                signal(SignalKind::hangup())?,
-            ],
-            ["SIGTERM", "SIGINT", "SIGHUP"],
-        ))
-    }
-
-    async fn next(&mut self) -> &'static str {
-        let [term, int, hup] = &mut self.0;
-        tokio::select! {
-            _ = term.recv() => self.1[0],
-            _ = int.recv() => self.1[1],
-            _ = hup.recv() => self.1[2],
-        }
-    }
-}
-
-/// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
-/// `host.json`, else the defaults.
-///
-/// SIGTERM, SIGINT and SIGHUP end it: no new connection or machine start is accepted, every
-/// machine is destroyed (a start in progress is cut short), and the call returns `Ok` once no
-/// process of a machine is left. A second signal, or [`SHUTDOWN_BOUND`] passing, kills what is
-/// left instead and returns an error.
-pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
-    let signals = Terminations::new()?;
-    let inherited = inherited_listener()?;
-    // Only an activated host records its cause: a host started by hand prints it to its terminal.
-    let record = inherited
-        .as_ref()
-        .and_then(|listener| listener.local_addr().ok())
-        .and_then(|address| address.as_pathname().map(install::start_error_file));
-    let result = serve(signals, inherited, config_file, record.as_deref()).await;
-    if let (Err(error), Some(path)) = (&result, &record)
-        && let Err(write) = install::write_start_error(path, &error.to_string())
-    {
-        eprintln!(
-            "nestletd: cannot record the error in {}: {write}",
-            path.display()
-        );
-    }
-    result
-}
-
-async fn serve(
-    mut signals: Terminations,
-    inherited: Option<UnixListener>,
-    config_file: Option<&Path>,
-    record: Option<&Path>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    install::check_engine()?;
-    let config = Config::open(config_file)?;
-    config.validate_host()?;
-    // Under socket activation systemd owns the socket and its modes; `socket` is ignored.
-    let socket = match inherited {
-        Some(_) => None,
-        None => {
-            let socket = config.socket()?;
-            if config.socket.is_none() {
-                let dir = socket.parent().expect("a default socket has a directory");
-                if install::is_system() {
-                    // Clients check that root owns it; everyone must be able to reach the socket.
-                    fs::DirBuilder::new()
-                        .recursive(true)
-                        .mode(0o755)
-                        .create(dir)?;
-                } else {
-                    create_private_dir(dir)?;
-                }
-            }
-            Some(socket)
-        }
-    };
-    let host = Arc::new(config.host()?);
-    let ttl = Duration::from_millis(config.lease_ms.into());
-    let statistics = config.foreground_guest_statistics;
-    let machines = config
-        .into_service(host.clone(), ttl)?
-        .with_foreground_guest_statistics(statistics);
-    /// Image archive chunks are 1 MiB; the rest of the machines service sends far less.
-    const MACHINES_MESSAGE_BYTES: usize = 2 * 1024 * 1024;
-    let listener = match (inherited, socket) {
-        (Some(listener), _) => listener,
-        (None, socket) => bind(&socket.expect("a host without an inherited socket has a path"))?,
-    };
-    // This start succeeded: a cause left by an earlier one no longer applies.
-    if let Some(path) = record
-        && let Err(error) = fs::remove_file(path)
-        && error.kind() != io::ErrorKind::NotFound
-    {
-        eprintln!("nestletd: cannot remove {}: {error}", path.display());
-    }
-    // A connection that goes silent is dropped, which ends its owner streams.
-    let (closing, closed) = tokio::sync::watch::channel(false);
-    let (interval, timeout) = machines::keepalive(ttl);
-    let server = tonic::transport::Server::builder()
-        .http2_keepalive_interval(Some(interval))
-        .http2_keepalive_timeout(Some(timeout))
-        .add_service(
-            machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
-                .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
-        )
-        .serve_with_incoming_shutdown(
-            admit(UnixListenerStream::new(listener), Admission::of_this_host()),
-            async move {
-                let _ = closed.clone().wait_for(|closing| *closing).await;
-            },
-        );
-    let mut server = Box::pin(server);
-    let mut timer = tokio::time::interval(machines::sweep(ttl));
-    let signal = loop {
-        tokio::select! {
-            result = &mut server => return result.map_err(Into::into),
-            signal = signals.next() => break signal,
-            _ = timer.tick() => {
-                let machines = machines.clone();
-                let sweep = tokio::task::spawn_blocking(move || machines.expire());
-                tokio::select! {
-                    result = &mut server => return result.map_err(Into::into),
-                    signal = signals.next() => break signal,
-                    result = sweep => { result?; }
-                }
-            }
-        }
-    };
-    eprintln!("nestletd: {signal}: refusing new work and ending the machines");
-    // Stops accepting connections; the server keeps answering the ones it has until we leave,
-    // so owners see their machines end.
-    closing.send_replace(true);
-    let abort = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let work = {
-        let (machines, abort) = (machines.clone(), abort.clone());
-        tokio::task::spawn_blocking(move || machines.shutdown(&abort))
-    };
-    tokio::pin!(work);
-    let deadline = tokio::time::sleep(SHUTDOWN_BOUND);
-    tokio::pin!(deadline);
-    let (mut forced, mut served) = (None, false);
-    let outcome = loop {
-        tokio::select! {
-            result = &mut work => break result.map_err(|error| error.to_string()).and_then(|r| r),
-            _ = &mut server, if !served => served = true,
-            signal = signals.next(), if forced.is_none() => {
-                forced = Some(format!("{signal} received again"));
-                eprintln!("nestletd: {signal} again: killing what is left");
-                abort.store(true, std::sync::atomic::Ordering::SeqCst);
-                deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
-            }
-            _ = &mut deadline => {
-                if forced.is_some() {
-                    break Err("killed processes were not confirmed gone".into());
-                }
-                forced = Some(format!("shutdown took more than {}s", SHUTDOWN_BOUND.as_secs()));
-                eprintln!("nestletd: {}: killing what is left", forced.as_ref().unwrap());
-                abort.store(true, std::sync::atomic::Ordering::SeqCst);
-                deadline.as_mut().reset(tokio::time::Instant::now() + FORCE_WAIT);
-            }
-        }
-    };
-    drop(server);
-    drop(machines);
-    match (outcome, forced) {
-        (Ok(()), None) => {
-            eprintln!("nestletd: every machine is destroyed or kept");
-            Ok(())
-        }
-        (outcome, forced) => {
-            let why = forced.or(outcome.err()).unwrap_or_default();
-            eprintln!("nestletd: shutdown incomplete: {why}");
-            Err(format!("shutdown incomplete: {why}").into())
-        }
-    }
 }
 
 #[cfg(test)]

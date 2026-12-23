@@ -3,7 +3,6 @@
 //! snapshots live as long as this host, which restores machines from them.
 
 use std::{
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak, atomic::Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -151,7 +150,9 @@ fn now_unix_ms() -> i64 {
 }
 
 fn allocated(path: &Path) -> u64 {
-    std::fs::metadata(path).map_or(0, |file| file.blocks() * 512)
+    std::fs::File::open(path)
+        .and_then(|file| nestlet_vmm::sys::allocated(&file))
+        .unwrap_or(0)
 }
 
 /// A snapshot name's reservation. Locked from admission to the end of the checkpoint, so a

@@ -13,7 +13,6 @@ nestlet-protocol = { path = "../nestlet-protocol", version = "=0.7.1" }
 nestlet-vmm = { path = "../nestlet-vmm", version = "=0.7.1" }
 nestlet-images = { path = "../nestlet-images", version = "=0.7.1" }
 tokio = { version = "=1.54.1", features = ["rt", "net", "time", "io-util", "macros", "signal"] }
-libc = "=0.2.191"
 tokio-stream = { version = "=0.1.19", features = ["net"] }
 tonic = "=0.12.3"
 hyper = { version = "=1.13.1", features = ["client", "http1"] }
@@ -29,10 +28,13 @@ tower = { version = "=0.5.3", features = ["util"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.10.9"
-rustix = { version = "=1.1.6", features = ["fs", "process"] }
 tempfile = "=3.27.0"
 tar = { version = "=0.4.46", default-features = false }
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.191"
+rustix = { version = "=1.1.6", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 flate2 = "=1.1.11"

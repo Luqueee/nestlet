@@ -387,9 +387,15 @@ async fn shutdown_cancels_a_full_process_relay_without_signalling_an_unrelated_c
         }
     }
 
+    let (sleep, args) = if cfg!(windows) {
+        ("ping", &["-n", "30", "127.0.0.1"][..])
+    } else {
+        ("sleep", &["30"][..])
+    };
     let mut unrelated = ChildGuard(
-        std::process::Command::new("sleep")
-            .arg("30")
+        std::process::Command::new(sleep)
+            .args(args)
+            .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap(),
     );

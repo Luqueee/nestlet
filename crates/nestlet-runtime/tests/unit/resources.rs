@@ -1,10 +1,12 @@
 use super::Resources;
+use crate::test_support::{mode, symlink};
+use nestlet_vmm::sys::{self, LocalStream};
 use std::fs;
-use std::os::unix::fs::{MetadataExt, symlink};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
 static NEXT_TEST: AtomicU64 = AtomicU64::new(0);
 
@@ -19,13 +21,17 @@ impl Fixture {
         ));
         fs::create_dir(&path).unwrap();
         fs::write(path.join("base.qcow2"), b"unchanged base").unwrap();
+        #[cfg(unix)]
         super::test_support::write_executable(
             &path.join("qemu-img"),
             &format!("#!/bin/sh\n{script}\n"),
         );
+        #[cfg(windows)]
+        let _ = script;
         Self(path)
     }
 
+    #[cfg(unix)]
     fn prepare(&self) -> Result<Resources, super::PreparationError> {
         Resources::prepare(
             &crate::QemuBackend::new("/bin/true".into(), self.0.join("qemu-img")),
@@ -42,7 +48,7 @@ impl Drop for Fixture {
 }
 
 /// A store whose overlays are plain copies in the raw format.
-struct RawDisks;
+pub(crate) struct RawDisks;
 
 impl crate::DiskStore for RawDisks {
     fn overlay_format(&self) -> crate::DiskFormat {
@@ -96,6 +102,7 @@ fn disk_file_names_follow_the_overlay_format() {
     resources.cleanup().unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn instances_own_distinct_overlays_and_listeners() {
     let fixture = Fixture::new(
@@ -107,18 +114,15 @@ fn instances_own_distinct_overlays_and_listeners() {
     assert_ne!(first.overlay_path(), second.overlay_path());
     assert_eq!(first.overlay_path().file_name().unwrap(), "overlay.qcow2");
     assert_ne!(first.socket_path(), second.socket_path());
-    assert_eq!(
-        fs::metadata(first.directory()).unwrap().mode() & 0o777,
-        0o700
-    );
+    assert_eq!(mode(first.directory()), 0o700);
     assert_eq!(fs::read(first.overlay_path()).unwrap(), b"overlay");
-    let _connection = UnixStream::connect(first.socket_path()).unwrap();
+    let _connection = LocalStream::connect(first.socket_path()).unwrap();
     let first_directory = first.directory().to_owned();
     first.cleanup().unwrap();
     first.cleanup().unwrap();
     assert!(!first_directory.exists());
     assert!(second.overlay_path().exists());
-    UnixStream::connect(second.socket_path()).unwrap();
+    LocalStream::connect(second.socket_path()).unwrap();
     assert_eq!(
         fs::read(fixture.0.join("base.qcow2")).unwrap(),
         b"unchanged base"
@@ -150,6 +154,50 @@ fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() 
     resources.cleanup().unwrap();
 }
 
+/// The systems without a control channel to inherit refuse the directory instead.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn a_directory_too_deep_for_a_socket_address_is_refused_and_its_files_are_kept() {
+    let limit = sys::SOCKET_PATH_BYTES;
+    let fixture = Fixture::new("exit 1");
+    let parent = sys::canonicalize(&fixture.0).unwrap();
+    for (length, fits) in [(limit - 1, true), (limit, false)] {
+        let around = parent.join("").join("control.sock").as_os_str().len() + 1;
+        let directory = parent.join("m".repeat(length - around));
+        fs::create_dir(&directory).unwrap();
+        for disk in ["overlay.raw", "workspace.raw"] {
+            fs::write(directory.join(disk), b"disk").unwrap();
+        }
+        match Resources::adopt(&directory, "raw") {
+            Ok(mut resources) => {
+                assert!(fits, "{length}");
+                assert_eq!(resources.socket_path().as_os_str().len(), length);
+                LocalStream::connect(resources.socket_path()).unwrap();
+                resources.cleanup().unwrap();
+            }
+            Err(error) => {
+                assert!(!fits, "{length}: {error}");
+                assert!(error.to_string().contains("shorter directory"), "{error}");
+                assert!(directory.join("overlay.raw").is_file());
+            }
+        }
+    }
+
+    let root = parent.join("r".repeat(limit - parent.as_os_str().len()));
+    let error = Resources::prepare_with_workspace(
+        &RawDisks,
+        &fixture.0.join("base.qcow2"),
+        None,
+        false,
+        Some(&root),
+        Duration::from_secs(5),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("shorter directory"), "{error}");
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+}
+
+#[cfg(unix)]
 #[test]
 fn failed_workspace_overlay_removes_both_partial_images() {
     let fixture = Fixture::new(
@@ -171,6 +219,7 @@ fn failed_workspace_overlay_removes_both_partial_images() {
     assert_eq!(fs::read(base).unwrap(), b"unchanged base");
 }
 
+#[cfg(unix)]
 #[test]
 fn an_independent_workspace_disk_is_copied_only_from_a_complete_image() {
     let fixture = Fixture::new("printf overlay > \"$8\"");
@@ -208,6 +257,7 @@ fn an_independent_workspace_disk_is_copied_only_from_a_complete_image() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn failed_overlay_removes_partial_resources_and_preserves_cause() {
     let fixture = Fixture::new(
@@ -224,6 +274,7 @@ fn failed_overlay_removes_partial_resources_and_preserves_cause() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn preparation_reports_original_and_cleanup_failures() {
     let fixture = Fixture::new(
@@ -269,8 +320,9 @@ fn preparation_reports_original_and_cleanup_failures() {
 
 #[test]
 fn cleanup_rejects_replaced_missing_and_symlink_paths_until_restored() {
-    let fixture = Fixture::new("printf overlay > \"$8\"");
-    let mut resources = fixture.prepare().unwrap();
+    let fixture = Fixture::new("exit 1");
+    let base = fixture.0.join("base.qcow2");
+    let mut resources = Resources::prepare(&RawDisks, &base, Duration::from_secs(5)).unwrap();
     let directory = resources.directory().to_owned();
     let saved = directory.with_extension("saved");
     fs::rename(&directory, &saved).unwrap();
@@ -291,7 +343,10 @@ fn cleanup_rejects_replaced_missing_and_symlink_paths_until_restored() {
     symlink(&target, &directory).unwrap();
     assert!(resources.cleanup().is_err());
     assert_eq!(fs::read(target.join("foreign")).unwrap(), b"foreign");
+    #[cfg(unix)]
     fs::remove_file(&directory).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(&directory).unwrap();
 
     fs::rename(&saved, &directory).unwrap();
     resources.cleanup().unwrap();
@@ -356,6 +411,7 @@ fn failed_directory_handle_open_retains_unverified_resources() {
     fs::remove_dir(&directory).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn excessive_diagnostics_are_drained_and_bounded() {
     let fixture = Fixture::new(
@@ -367,6 +423,7 @@ fn excessive_diagnostics_are_drained_and_bounded() {
     assert!(error.len() < 8500);
 }
 
+#[cfg(unix)]
 #[test]
 fn timeout_reaps_owned_helper_before_cleanup_without_pipe_deadlock() {
     let fixture = Fixture::new(
@@ -407,8 +464,8 @@ fn instance_directory_is_created_under_the_run_root() {
     .unwrap();
     assert_eq!(
         resources.directory().parent().unwrap(),
-        fs::canonicalize(&root).unwrap()
+        sys::canonicalize(&root).unwrap()
     );
-    assert_eq!(fs::metadata(&root).unwrap().mode() & 0o777, 0o700);
+    assert_eq!(mode(&root), 0o700);
     resources.cleanup().unwrap();
 }

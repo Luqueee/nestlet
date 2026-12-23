@@ -1,6 +1,6 @@
 use super::*;
+use crate::test_support::{set_mode, symlink};
 use serde_json::json;
-use std::os::unix::fs::symlink;
 
 struct Assets {
     dir: tempfile::TempDir,
@@ -16,7 +16,7 @@ impl Assets {
         for tool in ["qemu", "qemu-img", "mkfs"] {
             let path = dir.path().join(tool);
             fs::write(&path, b"#!/bin/sh\n").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            set_mode(&path, 0o755);
         }
         Self { dir }
     }
@@ -72,7 +72,12 @@ fn a_missing_or_wrong_kind_item_is_named() {
             let BackendConfig::Qemu { qemu_img, .. } = &mut a.backend else {
                 unreachable!("the fixture selects QEMU")
             };
-            *qemu_img = Some(a.kernel.clone())
+            // Any file can be a program on Windows.
+            *qemu_img = Some(if cfg!(windows) {
+                a.cache_dir.clone()
+            } else {
+                a.kernel.clone()
+            })
         }),
     ] as [(&str, &dyn Fn(&mut HostAssets)); 6]
     {
@@ -99,7 +104,7 @@ fn tools_resolve_from_path_first_then_the_sbin_directories() {
     let other = tempfile::tempdir().unwrap();
     let first = other.path().join("mkfs");
     fs::write(&first, b"#!/bin/sh\n").unwrap();
-    fs::set_permissions(&first, fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(&first, 0o755);
     assert_eq!(
         find_executable("mkfs", Some(other.path().as_os_str()), &[sbin]),
         Some(first)
@@ -148,6 +153,7 @@ fn requests_use_the_documented_defaults() {
     assert_eq!(config.shutdown_timeout, Duration::from_secs(10));
 }
 
+#[cfg(unix)]
 fn vz(helper: PathBuf) -> BackendConfig {
     BackendConfig::Vz {
         helper,
@@ -155,6 +161,7 @@ fn vz(helper: PathBuf) -> BackendConfig {
     }
 }
 
+#[cfg(unix)]
 fn vz_macos(helper: PathBuf, bundle: PathBuf) -> BackendConfig {
     BackendConfig::Vz {
         helper,
@@ -162,6 +169,7 @@ fn vz_macos(helper: PathBuf, bundle: PathBuf) -> BackendConfig {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn vz_is_selected_only_on_macos_aarch64_with_an_absolute_executable_helper() {
     let fixture = Assets::new();
@@ -213,6 +221,7 @@ fn vz_is_selected_only_on_macos_aarch64_with_an_absolute_executable_helper() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn the_vz_macos_guest_needs_an_absolute_bundle_directory() {
     let fixture = Assets::new();
@@ -264,7 +273,7 @@ fn the_vz_macos_guest_needs_an_absolute_bundle_directory() {
     }
 }
 
-#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+#[cfg(all(unix, not(all(target_os = "macos", target_arch = "aarch64"))))]
 #[test]
 fn a_host_that_is_not_macos_aarch64_refuses_vz() {
     let fixture = Assets::new();
@@ -274,6 +283,7 @@ fn a_host_that_is_not_macos_aarch64_refuses_vz() {
     assert!(error.to_string().contains("macOS aarch64"), "{error}");
 }
 
+#[cfg(unix)]
 #[test]
 fn the_guest_platform_is_the_one_the_backend_declares() {
     let mut backend = crate::lifecycle_tests::AlternateBackend::new(
@@ -351,6 +361,7 @@ fn accessors_expose_the_verified_metadata() {
     assert_eq!(prepared.config(), &json!({"config": {}}));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_macos_host_refuses_oci_preparation_before_creating_anything() {
     let fixture = Assets::new();

@@ -1,4 +1,6 @@
 //! Exercise daemon commands with isolated systemd and journal stubs.
+#![cfg(target_os = "linux")]
+
 use std::{
     fs,
     io::{BufRead, BufReader, Read},

@@ -4,12 +4,13 @@
 //! created for a capture record the link as their backing file, so each view must keep its
 //! predecessor's name alive: a handle holds its parent, and dropping the last handle removes
 //! the name.
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use nestlet_vmm::sys;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -51,10 +52,7 @@ impl FrozenDisk {
         parent: Option<Arc<FrozenDisk>>,
     ) -> io::Result<Arc<Self>> {
         let directory = root.join("captures");
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&directory)?;
+        sys::create_private_dir_all(&directory)?;
         let path = loop {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let path = directory.join(format!("{}-{id}.frozen", std::process::id()));

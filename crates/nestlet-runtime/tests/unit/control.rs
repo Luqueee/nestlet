@@ -1,5 +1,4 @@
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -7,6 +6,7 @@ use std::sync::{
 use std::time::Duration;
 
 use crate::Platform;
+use crate::test_support::stream_pair;
 use nestlet_protocol::{
     TRANSITION, VERSION,
     v3::{
@@ -14,6 +14,7 @@ use nestlet_protocol::{
         control_server::{Control, ControlServer},
     },
 };
+use nestlet_vmm::sys::LocalStream;
 use tokio::io::AsyncReadExt;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::{Request, Response, Status, transport::Server};
@@ -165,15 +166,14 @@ struct TestServer {
 }
 
 impl TestServer {
-    fn launch(stub: Stub) -> (UnixStream, Self) {
-        let (host, guest) = UnixStream::pair().unwrap();
+    fn launch(stub: Stub) -> (LocalStream, Self) {
+        let (host, guest) = stream_pair();
         let (quit, quitting) = tokio::sync::oneshot::channel();
         let stub = Arc::new(stub);
         let service = stub.clone();
         let worker = std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async move {
-                guest.set_nonblocking(true).unwrap();
-                let mut stream = tokio::net::UnixStream::from_std(guest).unwrap();
+                let mut stream = crate::control::into_tokio(guest).unwrap();
                 let mut transition = [0; TRANSITION.len()];
                 stream.read_exact(&mut transition).await.unwrap();
                 assert_eq!(transition, TRANSITION);
@@ -270,6 +270,7 @@ fn a_macos_guest_negotiates_its_platform_and_only_what_it_advertises() {
     control.stop(WAIT).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn dns_initialization_gates_control_and_is_not_repeated_for_foreground() {
     for mode in 0..=4 {
@@ -412,7 +413,7 @@ fn foreground_without_the_capability_does_not_send_run() {
 
 #[tokio::test]
 async fn readiness_only_guest_times_out_and_disconnect_fails() {
-    let (host, _guest) = UnixStream::pair().unwrap();
+    let (host, _guest) = stream_pair();
     assert!(
         tokio::time::timeout(
             Duration::from_millis(100),
@@ -421,7 +422,7 @@ async fn readiness_only_guest_times_out_and_disconnect_fails() {
         .await
         .is_err()
     );
-    let (host, guest) = UnixStream::pair().unwrap();
+    let (host, guest) = stream_pair();
     drop(guest);
     assert!(
         tokio::time::timeout(WAIT, super::connect(host, Platform::LINUX_X86_64))
@@ -431,6 +432,7 @@ async fn readiness_only_guest_times_out_and_disconnect_fails() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_macos_agent_and_the_helper_use_the_same_vsock_port() {
     assert_eq!(

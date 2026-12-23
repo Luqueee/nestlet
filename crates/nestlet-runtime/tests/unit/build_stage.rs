@@ -7,6 +7,7 @@ fn summary_reads_the_success_line() {
     assert_eq!(summary("nothing"), None);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn image_round_trips_a_file() {
     let dir = std::env::temp_dir().join(format!("nestlet-stage-{}", std::process::id()));

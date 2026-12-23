@@ -19,6 +19,7 @@ use super::{
 };
 use crate::disk_snapshots::{BASE, DISK, link};
 use crate::host_grpc::faults;
+#[cfg(target_os = "linux")]
 use crate::shared_volume::{Share, copy_as_owner};
 use crate::{
     Backend, Checkpoint, DiskManifest, ExitStatus, FrozenDisk, Host, LogMode, MachineResources,
@@ -208,6 +209,7 @@ struct Origin {
 }
 
 /// Start one daemon per directory, and describe the devices that connect a VM to them.
+#[cfg(target_os = "linux")]
 fn serve(
     directories: &[DirectoryMount],
     backend: &dyn Backend,
@@ -222,9 +224,7 @@ fn serve(
     if directories.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
-    #[cfg(target_os = "linux")]
     let owned = backend.process_owner();
-    #[cfg(target_os = "linux")]
     let virtiofsd = if owned.is_some() {
         qemu_img
             .parent()
@@ -233,23 +233,10 @@ fn serve(
     } else {
         crate::host::tool("virtiofsd", None).map_err(refused)?
     };
-    #[cfg(not(target_os = "linux"))]
-    let virtiofsd = {
-        let _ = (backend, qemu_img, timeout);
-        crate::host::tool("virtiofsd", None).map_err(refused)?
-    };
-    #[cfg(target_os = "linux")]
-    let system = if owned.is_some() {
-        false
-    } else {
-        crate::install::is_system()
-    };
-    #[cfg(not(target_os = "linux"))]
-    let system = crate::install::is_system();
+    let system = owned.is_none() && crate::install::is_system();
     let mut shares = Vec::with_capacity(directories.len());
     let mut attach = Vec::with_capacity(directories.len());
     for (index, directory) in directories.iter().enumerate() {
-        #[cfg(target_os = "linux")]
         let mut share = if let Some(owner) = owned {
             Share::start_owned(
                 owner,
@@ -276,17 +263,6 @@ fn serve(
             )
             .map_err(refused)?
         };
-        #[cfg(not(target_os = "linux"))]
-        let mut share = Share::start(
-            directory.owner,
-            &directory.source,
-            directory.read_only,
-            directory.guest_uid,
-            directory.guest_gid,
-            &virtiofsd,
-            system,
-        )
-        .map_err(refused)?;
         attach.push(nestlet_vmm::FilesystemAttach {
             socket: share.take_endpoint().map_err(refused)?,
             tag: tag(index),
@@ -295,6 +271,37 @@ fn serve(
     }
     Ok((shares, attach))
 }
+
+/// A served directory, which only Linux hosts have.
+#[cfg(not(target_os = "linux"))]
+enum Share {}
+
+#[cfg(not(target_os = "linux"))]
+impl Share {
+    fn is_alive(&mut self) -> io::Result<bool> {
+        match *self {}
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn serve(
+    directories: &[DirectoryMount],
+    _: &dyn Backend,
+    _: &Path,
+    _: Duration,
+) -> Result<(Vec<Share>, Vec<nestlet_vmm::FilesystemAttach>), BootFailure> {
+    if directories.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    Err(BootFailure {
+        message: NO_DIRECTORIES.into(),
+        retained: None,
+        network_unavailable: false,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+const NO_DIRECTORIES: &str = "directory mounts need a Linux QEMU host";
 
 /// `guest` once its volumes and directories are mounted; one that cannot be is stopped, and kept
 /// only when that cannot be confirmed.
@@ -443,8 +450,13 @@ impl Runtime for QemuRuntime {
         })
     }
 
+    #[cfg(not(target_os = "linux"))]
+    fn copy_directory(&self, _: u32, _: &Path, _: &Path) -> io::Result<()> {
+        self.directories()
+    }
+
+    #[cfg(target_os = "linux")]
     fn copy_directory(&self, owner: u32, source: &Path, destination: &Path) -> io::Result<()> {
-        #[cfg(target_os = "linux")]
         if let Some(storage) = self
             .backend
             .process_owner()
@@ -455,14 +467,13 @@ impl Runtime for QemuRuntime {
         copy_as_owner(owner, source, destination, crate::install::is_system())
     }
 
+    #[cfg(not(target_os = "linux"))]
     fn directories(&self) -> io::Result<()> {
-        if !cfg!(target_os = "linux") {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "directory mounts need a Linux QEMU host",
-            ));
-        }
-        #[cfg(target_os = "linux")]
+        Err(io::Error::new(io::ErrorKind::Unsupported, NO_DIRECTORIES))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn directories(&self) -> io::Result<()> {
         if let Some(owner) = self.backend.process_owner() {
             return owner
                 .engine_asset(&self.qemu_img.with_file_name("virtiofsd"))

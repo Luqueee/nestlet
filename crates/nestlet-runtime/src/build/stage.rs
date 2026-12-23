@@ -2,9 +2,10 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use nestlet_vmm::sys::{self, PrivateFile};
 
 use crate::flock::{Locked, try_lock};
 
@@ -17,9 +18,8 @@ pub(crate) struct BuildDir(PathBuf);
 impl BuildDir {
     /// `<root>/work/<random>`; `root` is the host's build directory.
     pub(crate) fn create(root: &Path) -> io::Result<Self> {
-        use io::Read;
         let mut bytes = [0u8; 8];
-        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        sys::random(&mut bytes)?;
         let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         let path = root.join("work").join(name);
         fs::create_dir_all(path.join("in/layouts"))?;
@@ -68,7 +68,7 @@ pub(crate) fn try_lock_cache(root: &Path) -> io::Result<Option<CacheLock>> {
         .create(true)
         .truncate(false)
         .write(true)
-        .mode(0o600)
+        .private()
         .open(root.join("cache.lock"))?;
     Ok(try_lock(file)?.map(CacheLock))
 }
@@ -94,7 +94,7 @@ fn sparse_file(path: &Path, bytes: u64) -> io::Result<()> {
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .private()
         .open(path)?;
     file.set_len(bytes)
 }
@@ -167,12 +167,12 @@ pub(crate) fn cache_image(root: &Path, bytes: u64) -> io::Result<PathBuf> {
 
 /// Bytes the cache holds on disk, and removal of it.
 pub(crate) fn remove_cache(root: &Path) -> io::Result<u64> {
-    use std::os::unix::fs::MetadataExt;
     let path = root.join("cache.img");
-    match fs::metadata(&path) {
-        Ok(metadata) => {
+    match File::open(&path) {
+        Ok(cache) => {
+            let bytes = sys::allocated(&cache)?;
             fs::remove_file(&path)?;
-            Ok(metadata.blocks() * 512)
+            Ok(bytes)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
         Err(error) => Err(error),

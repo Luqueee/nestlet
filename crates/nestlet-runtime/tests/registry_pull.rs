@@ -279,10 +279,13 @@ impl World {
         ImageCatalog::open(self.dir.path(), ImageLimits::default()).unwrap()
     }
     fn secret(&self, text: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = self.dir.path().join("password");
         std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
         path
     }
 }
@@ -716,6 +719,7 @@ async fn https_trusts_only_the_registry_ca_the_policy_names() {
     assert!(other.catalog().list().unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_loose_password_file_is_not_accepted() {
     use std::os::unix::fs::PermissionsExt;

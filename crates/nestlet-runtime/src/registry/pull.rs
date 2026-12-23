@@ -2,13 +2,13 @@ use crate::host_grpc::reason::{self, ErrorReason};
 use std::{
     fs::{self, File},
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::Path,
     time::Duration,
 };
 
 use hyper::Uri;
 use nestlet_images::GuestArch;
+use nestlet_vmm::sys::{self, PrivateFile};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -262,7 +262,7 @@ impl Session<'_> {
         let mut file = File::options()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&part)?;
         let mut response = self.get(&format!("blobs/{digest}"), None).await?;
         let (mut hasher, mut seen) = (Sha256::new(), 0u64);
@@ -407,10 +407,8 @@ pub async fn pull_layout(
         if layers.is_empty() || layers.len() > MAX_LAYERS {
             return Err(failed("an image needs between 1 and 256 layers"));
         }
-        let mut directory = fs::DirBuilder::new();
-        directory.recursive(true).mode(0o700);
         let blobs = staging.join("blobs/sha256");
-        directory.create(&blobs)?;
+        sys::create_private_dir_all(&blobs)?;
         let mut budget = limits.max_bytes;
         for descriptor in std::iter::once(&document["config"]).chain(&layers) {
             session.blob(descriptor, &blobs, &mut budget).await?;

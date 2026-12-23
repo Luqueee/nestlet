@@ -28,15 +28,26 @@ const exposeBin = (dir: string) => append(pathFile, `${dir}\n`);
 
 for (const tool of Bun.argv.slice(2)) {
   switch (tool) {
-    case 'protoc': // 36.2
+    case 'protoc': {
+      // 36.2
+      const [platform, digest] =
+        {
+          darwin: [
+            'osx-aarch_64',
+            '9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466',
+          ],
+          win32: ['win64', 'f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3'],
+        }[process.platform as string] ??
+        ['linux-x86_64', '121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278'];
       await fetchTo(
-        'https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip',
-        '121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278',
+        `https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-${platform}.zip`,
+        digest,
         `${tools}/protoc.zip`,
       );
       await must(['unzip', '-q', `${tools}/protoc.zip`, '-d', `${tools}/protoc`]);
       await append(envFile, `PROTOC=${tools}/protoc/bin/protoc\n`);
       break;
+    }
     case 'deny': {
       // 0.22.3
       const dir = 'cargo-deny-0.22.3-x86_64-unknown-linux-musl';

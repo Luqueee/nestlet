@@ -1,6 +1,6 @@
 use super::*;
+use crate::test_support::stream_pair;
 use std::fs;
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -19,7 +19,8 @@ fn resources() -> Resources {
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
     fs::write(&base, b"base").unwrap();
-    let resources = Resources::prepare(backend().disks(), &base, Duration::from_secs(2)).unwrap();
+    let resources =
+        Resources::prepare(&crate::tests::RawDisks, &base, Duration::from_secs(2)).unwrap();
     fs::remove_file(base).unwrap();
     resources
 }
@@ -206,7 +207,7 @@ fn transition_in_caller_context() {
 
     let resources = resources();
     let directory = resources.directory().to_owned();
-    let (host, guest) = UnixStream::pair().unwrap();
+    let (host, guest) = stream_pair();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let server = thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -214,8 +215,7 @@ fn transition_in_caller_context() {
             .build()
             .unwrap();
         runtime.block_on(async move {
-            guest.set_nonblocking(true).unwrap();
-            let mut guest = tokio::net::UnixStream::from_std(guest).unwrap();
+            let mut guest = crate::control::into_tokio(guest).unwrap();
             let mut transition = [0; nestlet_protocol::TRANSITION.len()];
             guest.read_exact(&mut transition).await.unwrap();
             assert_eq!(transition, nestlet_protocol::TRANSITION);
@@ -278,7 +278,7 @@ async fn control_transition_inside_caller_runtime() {
 fn control_deadline_consumes_readiness_only_channel() {
     let resources = resources();
     let directory = resources.directory().to_owned();
-    let (host, _guest) = UnixStream::pair().unwrap();
+    let (host, _guest) = stream_pair();
     let mut workspace = Workspace {
         machine: None,
         machine_stopped: false,
@@ -339,7 +339,7 @@ fn retention_closes_listener_without_removing_owned_directory() {
     let mut resources = resources();
     let directory = resources.directory().to_owned();
     let socket = resources.socket_path();
-    UnixStream::connect(&socket).unwrap();
+    LocalStream::connect(&socket).unwrap();
     resources.retain_directory();
     assert!(resources.listener().is_none());
     drop(resources);
