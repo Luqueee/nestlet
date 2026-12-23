@@ -91,7 +91,7 @@ fn service_unit(host: &Path, system: bool) -> io::Result<String> {
 }
 
 /// Resolve an installation source and reject any path modifiable by an unprivileged user.
-fn trusted_source(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn trusted_source(path: &Path) -> io::Result<PathBuf> {
     let path = fs::canonicalize(path)?;
     for part in path.ancestors() {
         let metadata = fs::metadata(part)?;
@@ -233,6 +233,16 @@ struct SystemLayout {
     units: PathBuf,
     /// Root is required and the destination's ancestors are checked; false only under a test root.
     production: bool,
+}
+
+/// Where the system host binary is, or would be.
+#[cfg(target_os = "linux")]
+pub(super) fn system_host() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(root) = env::var_os("NESTLET_TEST_SYSTEM_ROOT") {
+        return SystemLayout::under(Path::new(&root)).host;
+    }
+    install::SYSTEM_HOST_BINARY.into()
 }
 
 impl SystemLayout {

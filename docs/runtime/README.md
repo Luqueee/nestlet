@@ -242,6 +242,16 @@ sudo /usr/local/bin/nestlet daemon install
 
 Replace `VERSION` with the selected release. `gh` must be able to verify its attestation; if any verification fails, the commands stop. A checksum downloaded with the archive checks consistency, not independent authenticity. An administrator-managed package with equivalent trust can provide the binaries instead. The CLI rejects system installation from executable paths writable by unprivileged users; this check cannot establish where those files came from.
 
+### Updating
+
+`nestlet update` replaces `nestlet`, `nestletd` and the shell completion that `install.sh` wrote, then runs `nestlet daemon install` for each daemon on the machine that is behind. The release must carry the signature of Nestlet's release workflow; otherwise nothing changes. The system daemon needs sudo, and its step downloads and verifies the release again.
+
+A running daemon restarts and its machines stop, so the command asks first. Kept machines can be started again; machines run with `--rm` are lost. A script passes `--yes`. If a daemon cannot be updated, the command exits nonzero and prints what to run; the new CLI works with the old daemon in the meantime. A `nestletd` started by hand has to be restarted by hand.
+
+`nestlet update --channel dev` also offers development versions (`X.Y.Z-dev.N`), and `--channel stable` goes back to the newest stable one. The choice is kept in `$XDG_STATE_HOME/nestlet/channel`, or in `/var/lib/nestlet/channel` for root. Without `--channel` the command never installs a lower version. It also refuses a version whose daemon could not open the current state database.
+
+When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`: run `install.sh`, then `nestlet daemon install`.
+
 When upgrading an older installation, stop and disable `nestlet.socket` and `nestlet.service` explicitly in the affected system or user scope before installing the new units. Doing so can interrupt or destroy running machines. Installation refuses while the old units are active or enabled and does not stop them for you. The socket paths do not change.
 
 One host for every user of a machine. `nestlet daemon install` (the default system scope; `nestlet daemon install --user` is the rootless install above) checks `/dev/kvm`, QEMU and OVMF, copies the verified `nestletd` to `/usr/local/libexec/nestlet/nestletd`, installs the guest assets under `/var/lib/nestlet/guest/<version>/` after checking each SHA-256, writes `nestletd.socket` and `nestletd.service` to `/etc/systemd/system/` and enables the socket. A rerun upgrades the binary, the assets and the units and restarts the service.

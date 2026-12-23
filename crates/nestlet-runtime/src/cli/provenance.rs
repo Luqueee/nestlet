@@ -36,7 +36,15 @@ async fn document(url: &str) -> io::Result<Vec<u8>> {
         Ok(())
     })
     .await
-    .map_err(|e| io::Error::new(e.kind(), format!("could not download GitHub metadata: {e}")))?;
+    .map_err(|e| {
+        let mut message = format!("could not download GitHub metadata: {e}");
+        if message.contains("HTTP status 403") || message.contains("HTTP status 429") {
+            message.push_str(
+                "; GitHub allows 60 anonymous requests per hour from one address, so try again later",
+            );
+        }
+        io::Error::new(e.kind(), message)
+    })?;
     Ok(bytes)
 }
 
@@ -45,6 +53,57 @@ struct Release {
     tag_name: String,
     draft: bool,
     assets: Vec<ReleaseAsset>,
+}
+
+impl Release {
+    /// Whether it is published and its archive of `version` has finished uploading.
+    fn offers(&self, version: &str) -> bool {
+        let name = archive_name(version);
+        self.tag_name == format!("v{version}")
+            && !self.draft
+            && self
+                .assets
+                .iter()
+                .filter(|asset| asset.name == name && asset.state == "uploaded")
+                .count()
+                == 1
+    }
+}
+
+fn archive_name(version: &str) -> String {
+    format!("nestlet-{version}-x86_64-linux-musl.tar.gz")
+}
+
+/// A directory with `releases.json` and unsigned archives that stands in for GitHub in tests of a
+/// debug build; release builds ignore the variable.
+fn test_releases() -> Option<std::path::PathBuf> {
+    #[cfg(debug_assertions)]
+    return std::env::var_os("NESTLET_TEST_RELEASES").map(Into::into);
+    #[cfg(not(debug_assertions))]
+    None
+}
+
+/// The versions of the published host releases that can be installed.
+pub(super) async fn releases() -> io::Result<Vec<String>> {
+    // A release with its files is about 25 KB here, so a page stays below `DOCUMENT_LIMIT`.
+    const PAGE: usize = 50;
+    let mut versions = Vec::new();
+    for page in 1.. {
+        let bytes = match test_releases() {
+            Some(dir) => std::fs::read(dir.join("releases.json"))?,
+            None => document(&format!("{API}/releases?per_page={PAGE}&page={page}")).await?,
+        };
+        let found: Vec<Release> = serde_json::from_slice(&bytes)
+            .map_err(|e| invalid(format!("invalid release list: {e}")))?;
+        versions.extend(found.iter().filter_map(|release| {
+            let version = release.tag_name.strip_prefix('v')?;
+            release.offers(version).then(|| version.to_owned())
+        }));
+        if found.len() < PAGE {
+            break;
+        }
+    }
+    Ok(versions)
 }
 
 #[derive(Deserialize)]
@@ -158,19 +217,14 @@ pub(super) async fn verified_release(version: &str) -> Result<File, Box<dyn Erro
         return Err(invalid("invalid release version").into());
     }
     let tag = format!("v{version}");
-    let name = format!("nestlet-{version}-x86_64-linux-musl.tar.gz");
+    let name = archive_name(version);
+    if let Some(dir) = test_releases() {
+        return Ok(File::open(dir.join(name))?);
+    }
     let release: Release =
         serde_json::from_slice(&document(&format!("{API}/releases/tags/{tag}")).await?)
             .map_err(|e| invalid(format!("invalid release metadata: {e}")))?;
-    if release.tag_name != tag
-        || release.draft
-        || release
-            .assets
-            .iter()
-            .filter(|asset| asset.name == name && asset.state == "uploaded")
-            .count()
-            != 1
-    {
+    if !release.offers(version) {
         return Err(invalid(
             "the requested release does not contain exactly one published archive",
         )

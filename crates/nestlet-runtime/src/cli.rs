@@ -28,6 +28,8 @@ mod help;
 mod provenance;
 mod setup;
 mod terminal;
+#[cfg(target_os = "linux")]
+mod update;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// A socket-activated host starts on the first connection, so the handshake may wait for it.
@@ -487,6 +489,12 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             follow,
         } => return Ok(daemon::run(&action, user, verbose, follow)?),
         args::Command::Setup(options) => return setup::run(options).await,
+        #[cfg(target_os = "linux")]
+        args::Command::Update { channel, yes } => return update::run(channel, yes).await,
+        #[cfg(not(target_os = "linux"))]
+        args::Command::Update { .. } => {
+            return Err(error("nestlet update supports Linux x86-64 only").into());
+        }
         _ => host_socket(host)?,
     };
     // A host that died while starting leaves its cause next to the socket.
@@ -507,7 +515,8 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
         | args::Command::HelpFor(_)
         | args::Command::Completion(_)
         | args::Command::Daemon { .. }
-        | args::Command::Setup(_) => unreachable!(),
+        | args::Command::Setup(_)
+        | args::Command::Update { .. } => unreachable!(),
         args::Command::List => {
             let mut client = connect(&socket).await?;
             let response = tokio::time::timeout(TIMEOUT, client.list())
