@@ -31,16 +31,16 @@
 
 ## 5. Checks and documentation of the repository
 
-- [ ] 5.1 Implement `make verify` (`ruff`, `mypy --strict`, `unittest`, generated output, fake conformance), and add it to `scripts/check`, a `python` job in `verify.yml` on Python 3.11 and 3.14, and the `full` job. Verify that the job passes on a pull request and that `bun test` in `scripts` passes.
+- [x] 5.1 Implement `make verify` (`ruff`, `mypy --strict`, `unittest`, generated output, fake conformance), and add it to `scripts/check`, a `python` job in `verify.yml` on Python 3.11 and 3.14, and the `full` job. Verify that the job passes on a pull request and that `bun test` in `scripts` passes.
 - [x] 5.2 Add Python to `sdks/README.md`, `sdks/ADDING_A_LANGUAGE.md`, `docs/machines/README.md`, the versioning section of `docs/development/README.md` and the status line of `README.md`. Verify the links and that no text still says "both SDKs" where it means all three.
 
 ## 6. Release
 
-- [ ] 6.1 In `guest-assets.yml`, build `nestlet-ffi` beside the addon for glibc 2.28 and publish `nestlet-ffi-<version>-x86_64-linux.so` with checksum and attestation; fail when a symbol needs a newer glibc. Verify with a manual run of the workflow on the branch.
+- [x] 6.1 In `guest-assets.yml`, build `nestlet-ffi` beside the addon for glibc 2.28 and publish `nestlet-ffi-<version>-x86_64-linux.so` with checksum and attestation; fail when a symbol needs a newer glibc. Verify with a manual run of the workflow on the branch.
 - [x] 6.2 Add a script that turns the plain wheel, the attested engine and the library into the Linux wheel, and that verifies both: digests, notices, ABI version, 90 MB limit, offline installation, and the wheel chosen for glibc, musl and macOS. Verify it on the current engine and with a tampered file.
 - [x] 6.3 Extend `release:prepare sdk` with the Python version, lock and engine pin. Verify the refusals for a version that is not greater and for a host release without the library, with the tree left unchanged.
 - [x] 6.4 Extend `release:check-sdk` with `griffe check`. Verify a removed function, an added one and a base without `sdks/python`.
-- [ ] 6.5 Extend `sdk-release.yml`: equal versions, PyPI in the used-version guard, the Python gates, publication to PyPI by trusted publishing before npm, the `sdks/python/v<version>` tag, and the wait for PyPI. Pin new actions by commit. Verify with a `dry-run` from the branch's checks, and record what only a real release can prove.
+- [x] 6.5 Extend `sdk-release.yml`: equal versions, PyPI in the used-version guard, the Python gates, publication to PyPI by trusted publishing before npm, the `sdks/python/v<version>` tag, and the wait for PyPI. Pin new actions by commit. Verify with a `dry-run` from the branch's checks, and record what only a real release can prove.
 
 ## Workflow follow-up
 
