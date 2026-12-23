@@ -14,13 +14,18 @@ use crate::host_grpc::reason::{self, ErrorReason};
 use crate::{ImageInfo, ImagePin, PullLimits, Reference, pull_layout};
 
 /// The failures of a pull that name no reason of their own: the registry refused or lacks the image.
-pub(super) fn pull_status(error: io::Error, registry: &str) -> Status {
+pub(super) fn pull_status(error: io::Error, registry: &str, image: &str) -> Status {
     let (code, failure) = match error.kind() {
         io::ErrorKind::PermissionDenied => (Code::PermissionDenied, ErrorReason::RegistryDenied),
         io::ErrorKind::NotFound => (Code::NotFound, ErrorReason::ImageNotFoundInRegistry),
         _ => return status_of(error),
     };
-    reason::from_io_or(code, failure, &[("registry", registry)], &error)
+    reason::from_io_or(
+        code,
+        failure,
+        &[("registry", registry), ("image", image)],
+        &error,
+    )
 }
 
 fn image(info: &ImageInfo, host_id: &str) -> wire::Image {
@@ -141,7 +146,7 @@ impl Inner {
         eprintln!("nestletd: pulling {name}");
         let pulled = pull_layout(&self.registries, reference, platform, &staging.0, limits)
             .await
-            .map_err(|error| pull_status(error, &reference.registry));
+            .map_err(|error| pull_status(error, &reference.registry, &name));
         if let Err(status) = &pulled {
             eprintln!("nestletd: pull of {name} failed: {}", status.message());
         }

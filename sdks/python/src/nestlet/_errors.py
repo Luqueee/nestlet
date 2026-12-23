@@ -110,7 +110,13 @@ class OperationError(NestletError):
         super().__init__(operation, code)
 
     def __str__(self) -> str:
-        return f"{self.operation} failed: {self.kind} (gRPC {self.code})"
+        text = f"{self.operation} failed: {self.kind} (gRPC {self.code})"
+        image = self.metadata.get("image")  # an old host does not name it
+        if image and self.kind is ErrorKind.REGISTRY_DENIED:
+            return f"{text}: {image} does not exist or the host has no access to it"
+        if image and self.kind is ErrorKind.IMAGE_NOT_FOUND_IN_REGISTRY:
+            return f"{text}: {image} does not exist"
+        return text
 
 
 class RpcError(Exception):

@@ -6717,23 +6717,26 @@ async fn pull_failures_name_the_registry_and_never_a_credential() {
     let error = pull_layout(&registries, &reference, None, dir.path(), limits)
         .await
         .unwrap_err();
-    let status = pull_status(error, &reference.registry);
+    let status = pull_status(error, &reference.registry, "registry.example/app:1");
     assert_eq!(status.code(), Code::PermissionDenied);
     assert_reason(
         &status,
         "registry_not_permitted",
         &[("registry", "registry.example")],
     );
-    // What a registry said never leaves as a detail: only its name does.
+    // What a registry said never leaves as a detail: only its name and the caller's reference do.
     for (kind, name) in [
         (io::ErrorKind::PermissionDenied, "registry_denied"),
         (io::ErrorKind::NotFound, "image_not_found_in_registry"),
     ] {
         let error = io::Error::new(kind, "Bearer token=hunter2 at /etc/nestlet/password");
         assert_reason(
-            &pull_status(error, "registry.example"),
+            &pull_status(error, "registry.example", "registry.example/app:1"),
             name,
-            &[("registry", "registry.example")],
+            &[
+                ("registry", "registry.example"),
+                ("image", "registry.example/app:1"),
+            ],
         );
     }
 }

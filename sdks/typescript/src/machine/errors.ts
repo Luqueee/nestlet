@@ -95,13 +95,22 @@ export class MachineError extends Error {
     detail?: string,
   ) {
     const kind = refined?.kind ?? kinds.get(code) ?? 'internal';
-    super(`Machine ${operation} failed: ${kind} (gRPC ${code})`);
+    super(`Machine ${operation} failed: ${kind} (gRPC ${code})${missing(kind, refined)}`);
     this.kind = kind;
     this.reason = refined?.reason;
     this.metadata = refined?.metadata ?? {};
     if (refined?.property !== undefined) this.property = refined.property;
     if (detail !== undefined) this.detail = detail;
   }
+}
+
+/** Why a pull found no image; an old host does not name it. */
+function missing(kind: MachineFailureKind, refined: Refinement | undefined): string {
+  const image = refined?.metadata?.image;
+  if (image === undefined) return '';
+  if (kind === 'registry-denied')
+    return `: ${image} does not exist or the host has no access to it`;
+  return kind === 'image-not-found-in-registry' ? `: ${image} does not exist` : '';
 }
 
 // The kind of each reason the host reports, generated from the API description; an old host

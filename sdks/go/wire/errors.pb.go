@@ -84,9 +84,10 @@ const (
 	ErrorReason_ERROR_REASON_IMAGE_IN_USE ErrorReason = 30
 	// PERMISSION_DENIED. The host's policy does not allow the registry. Metadata: `registry`.
 	ErrorReason_ERROR_REASON_REGISTRY_NOT_PERMITTED ErrorReason = 31
-	// PERMISSION_DENIED. The registry refused the pull. Metadata: `registry`.
+	// PERMISSION_DENIED. The registry refused the pull: the image does not exist or the host has no
+	// access to it. Metadata: `registry` and `image`, the full reference.
 	ErrorReason_ERROR_REASON_REGISTRY_DENIED ErrorReason = 32
-	// NOT_FOUND. The registry has no such image. Metadata: `registry`.
+	// NOT_FOUND. The registry has no such image. Metadata: `registry` and `image`, the full reference.
 	ErrorReason_ERROR_REASON_IMAGE_NOT_FOUND_IN_REGISTRY ErrorReason = 33
 	// NOT_FOUND. The file does not exist in the guest.
 	ErrorReason_ERROR_REASON_FILE_NOT_FOUND ErrorReason = 34
