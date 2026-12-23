@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::ImageError;
 
-const MAX_CHAIN_DEPTH: usize = 16;
+pub(super) const MAX_CHAIN_DEPTH: usize = 16;
 const MAX_LINKS: usize = 40;
 
 fn error(stage: &'static str, path: &Path, source: io::Error) -> ImageError {
@@ -451,9 +451,11 @@ pub(crate) fn verify_chain(
     timeout: Duration,
     owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
 ) -> Result<PathBuf, ImageError> {
-    Ok(pin_chain(tool, disk, root, timeout, owner, false)?.nodes[0]
-        .0
-        .clone())
+    Ok(
+        pin_chain(tool, disk, root, timeout, owner, false, true)?.nodes[0]
+            .0
+            .clone(),
+    )
 }
 
 pub(crate) struct PinnedChain {
@@ -461,6 +463,8 @@ pub(crate) struct PinnedChain {
     pub(crate) virtual_size: u64,
 }
 
+/// `check` reads the metadata of the disk itself, which is only consistent while no machine
+/// writes to it.
 pub(crate) fn pin_chain(
     tool: &Path,
     disk: &Path,
@@ -468,6 +472,7 @@ pub(crate) fn pin_chain(
     timeout: Duration,
     owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
     writable_top: bool,
+    check: bool,
 ) -> Result<PinnedChain, ImageError> {
     let cwd = std::env::current_dir().map_err(|e| error("resolve system disk root", disk, e))?;
     let root_alias = if root.is_absolute() {
@@ -608,6 +613,12 @@ pub(crate) fn pin_chain(
         })?;
         next = resolve_child_alias(&owned_root, &parent.join(backing), owner)
             .map_err(|e| error("verify system disk", disk, e))?;
+    }
+    if !check {
+        return Ok(PinnedChain {
+            nodes,
+            virtual_size,
+        });
     }
     let (path, file) = &nodes[0];
     let (ok, _) = capture(

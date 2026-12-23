@@ -94,12 +94,17 @@ export interface ImageReference {
   readonly image: string;
 }
 
+/** A disk snapshot, or its name, as `Machine.start({ snapshot: 'ready' })`. */
+export interface SnapshotReference {
+  readonly snapshot: Snapshot | string;
+}
+
 /** What `Machine.start` accepts; the same defaults and checks as the builder. */
 export interface StartOptions {
   readonly name?: string;
-  /** Default 1. */
+  /** Default 1, or what the snapshot's source had. */
   readonly cpus?: number;
-  /** Bytes or a size string like `"2GB"`; default 512 MiB. */
+  /** Bytes or a size string like `"2GB"`; default 512 MiB, or what the snapshot's source had. */
   readonly memory?: ByteSize;
   readonly network?: NetworkInput;
   /** Wait for the guest's network, at most 600000 ms; 0 selects the host default of 30 s. */
@@ -141,12 +146,21 @@ function machines(): MachineClient {
 
 const builder = (name?: string): MachineBuilder => machines().builder(name);
 
+/** A Machine also has a `snapshot`: its method. */
+const isSnapshotReference = (source: object): source is SnapshotReference =>
+  'snapshot' in source && typeof source.snapshot !== 'function';
+
 function bootFrom(
   plan: MachineBuilder,
-  source: SystemDisk | Image | ImageReference | string,
+  source: SystemDisk | Image | ImageReference | SnapshotReference | string,
 ): MachineBuilder {
   if (typeof source !== 'object' || source === null) return plan.system(source);
-  if ('image' in source) return plan.image(source.image);
+  if ('image' in source) {
+    const imaged = plan.image(source.image);
+    // The host refuses two sources; dropping one here would hide the mistake.
+    return isSnapshotReference(source) ? imaged.snapshot(source.snapshot) : imaged;
+  }
+  if (isSnapshotReference(source)) return plan.snapshot(source.snapshot);
   return source.kind === 'image' ? plan.image(source) : plan.system(source);
 }
 
@@ -175,12 +189,12 @@ export const Machine = {
   /** Nothing starts until `.start()`. */
   builder,
   /**
-   * Boots a system disk (a handle or id string) or a local image (an `Image` handle, which pins
-   * its digest, or `{ image: 'tag-or-digest' }`). Image machines take directory mounts and NAT,
+   * Boots a system disk (a handle or id string), a local image (an `Image` handle, which pins
+   * its digest, or `{ image: 'tag-or-digest' }`) or a disk snapshot (`{ snapshot }`). Image machines take directory mounts and NAT,
    * but not bridge networking.
    */
   async start(
-    source: SystemDisk | Image | ImageReference | string,
+    source: SystemDisk | Image | ImageReference | SnapshotReference | string,
     options: StartOptions = {},
   ): Promise<Machine> {
     return configured(bootFrom(builder(options.name), source), options).start();
@@ -188,6 +202,7 @@ export const Machine = {
   /** `source` is a machine or the id or name of a running machine on the host. */
   fork: async (source: Machine | string, options?: ForkOptions): Promise<Machine> =>
     machines().fork(source, options),
+  /** Continues a snapshot taken with `{ memory: true }`. */
   restore: async (snapshot: Snapshot | string, options?: RestoreOptions): Promise<Machine> =>
     machines().restore(snapshot, options),
 };
@@ -197,6 +212,8 @@ export const SystemDisk = {
 };
 
 export const Snapshot = {
+  /** The caller's snapshots: those of disks, and those with memory of this session. */
+  list: async (): Promise<readonly Snapshot[]> => machines().listSnapshots(),
   open: async (snapshot: Snapshot | string): Promise<Snapshot> => machines().openSnapshot(snapshot),
   remove: async (snapshot: Snapshot | string): Promise<Snapshot> =>
     machines().removeSnapshot(snapshot),

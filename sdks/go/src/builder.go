@@ -18,6 +18,8 @@ type MachineBuilder struct {
 	network          *NetworkPlan
 	mounts           []mountSpec
 	image            ImageRef
+	snapshot         string
+	snapshotID       string
 	networkTimeoutMs uint32
 	forward          uint32
 	err              error
@@ -30,7 +32,7 @@ type mountSpec struct {
 	options  MountOptions
 }
 
-// Boots a machine from a sealed disk on a fresh private overlay. A repeated request_id with
+// Boots a machine from a sealed disk, an image or a disk snapshot on a fresh private overlay. A repeated request_id with
 // identical input returns the original machine; with different input, ALREADY_EXISTS.
 func (c *Client) Builder(name string) *MachineBuilder {
 	return &MachineBuilder{client: c, name: name}
@@ -105,6 +107,21 @@ func (b *MachineBuilder) Image(image ImageRef) *MachineBuilder {
 	return b
 }
 
+// Snapshot boots from a snapshot taken without memory. The machine has a disk of its own, and
+// removing the snapshot leaves it running. Without Cpus or Memory it gets those of the machine the
+// snapshot was taken of.
+func (b *MachineBuilder) Snapshot(snapshot SnapshotRef) *MachineBuilder {
+	var name, id string
+	if snapshot != nil {
+		name, id = snapshotTarget(snapshot)
+	}
+	if err := checkReference("snapshot", "Snapshot", name); err != nil {
+		return b.fail(err)
+	}
+	b.snapshot, b.snapshotID = name, id
+	return b
+}
+
 func (b *MachineBuilder) NetworkTimeoutMs(networkTimeoutMs uint32) *MachineBuilder {
 	b.networkTimeoutMs = networkTimeoutMs
 	return b
@@ -166,10 +183,17 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		Mounts:           mounts,
 		NetworkTimeoutMs: b.networkTimeoutMs,
 		GuestTcpPort:     b.forward,
+		Snapshot:         b.snapshot,
+		SnapshotId:       b.snapshotID,
 	}
 	req.DiskId = b.system
 	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, ""); err != nil {
 		return nil, err
+	}
+	if b.snapshot != "" {
+		if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.DiskSnapshots }, ""); err != nil {
+			return nil, err
+		}
 	}
 	if b.image == nil {
 		return b.send(ctx, req)

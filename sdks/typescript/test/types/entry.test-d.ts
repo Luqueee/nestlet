@@ -37,7 +37,7 @@ export async function accepted(): Promise<void> {
   [imageMachine, digest].length.toFixed();
   await Machine.fork(machine);
   await Machine.fork(machine, { volumeMode: 'copy' });
-  await machine.snapshot('s', { volumeMode: 'shared' });
+  await machine.snapshot('s', { memory: true, volumeMode: 'shared' });
   await Machine.fork('m-1', { memory: '1GiB', cpus: 1 });
   await Machine.restore(snapshot);
   await Machine.restore('s', { name: 'copy' });
@@ -224,4 +224,12 @@ export async function networks(): Promise<void> {
       dns: ['9.9.9.9'],
     }),
   });
+}
+
+export async function diskSnapshots() {
+  await Machine.start({ snapshot });
+  await Machine.start({ snapshot: 'ready' }, { cpus: 2 });
+  await Machine.builder('m').snapshot('ready').start();
+  const all: readonly Snapshot[] = await Snapshot.list();
+  return all;
 }

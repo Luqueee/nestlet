@@ -39,14 +39,19 @@ uint32_t nestlet_abi_version_v1(void);
 void nestlet_buffer_free_v1(nestlet_buffer_v1 buffer);
 void nestlet_status_free_v1(nestlet_status_v1 status);
 
-/* The SHA-256 pin has exactly 32 bytes. Open and close can block; call off UI threads. */
+/* The ABI version this header describes; opening a runtime with another fails. */
+#define NESTLET_ABI_VERSION 2
+
+/* data_dir is the absolute path of a directory private to the user, where images stay for later
+ * runs; empty selects the default. image_cache_limit is in bytes; zero selects the default.
+ * The SHA-256 pin has exactly 32 bytes. Open and close can block; call off UI threads. */
 int nestlet_runtime_open_dir_v1(uint32_t abi_version, nestlet_bytes_v1 path, nestlet_bytes_v1 version,
-    const uint8_t *pin, uint64_t engine_limit, uint64_t storage_limit,
+    const uint8_t *pin, uint64_t engine_limit, nestlet_bytes_v1 data_dir, uint64_t image_cache_limit,
     nestlet_runtime_v1 **out, nestlet_status_v1 *status);
 /* Asset fds are borrowed only during this call; names are manifest-relative UTF-8 paths. */
 int nestlet_runtime_open_fds_v1(uint32_t abi_version, nestlet_bytes_v1 manifest, nestlet_bytes_v1 version,
     const uint8_t *pin, const nestlet_asset_v1 *assets, size_t count,
-    uint64_t engine_limit, uint64_t storage_limit,
+    uint64_t engine_limit, nestlet_bytes_v1 data_dir, uint64_t image_cache_limit,
     nestlet_runtime_v1 **out, nestlet_status_v1 *status);
 int nestlet_runtime_close_v1(nestlet_runtime_v1 *runtime, nestlet_status_v1 *status);
 void nestlet_runtime_free_v1(nestlet_runtime_v1 *runtime);

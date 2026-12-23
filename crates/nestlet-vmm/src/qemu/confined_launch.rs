@@ -113,6 +113,7 @@ impl ConfinedLaunch {
                             })?,
                         Some(owner),
                         !disk.read_only,
+                        true,
                     )
                     .map_err(|error| {
                         let cleanup = error

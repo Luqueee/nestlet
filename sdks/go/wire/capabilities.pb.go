@@ -80,8 +80,8 @@ type NegotiateCapabilitiesResponse struct {
 	MachineProcess bool `protobuf:"varint,23,opt,name=machine_process,json=machineProcess,proto3" json:"machine_process,omitempty"`
 	// A running machine's disk can be captured live, so ForkMachine is available.
 	LiveDiskCapture bool `protobuf:"varint,4,opt,name=live_disk_capture,json=liveDiskCapture,proto3" json:"live_disk_capture,omitempty"`
-	// A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
-	// available. Implies live_disk_capture.
+	// A running machine's memory can be saved and restored, so memory snapshots and
+	// RestoreSnapshot are available. Implies live_disk_capture.
 	MemoryCheckpoint bool `protobuf:"varint,5,opt,name=memory_checkpoint,json=memoryCheckpoint,proto3" json:"memory_checkpoint,omitempty"`
 	// CreateVolume and mounts in CreateMachine are available.
 	Volumes bool `protobuf:"varint,6,opt,name=volumes,proto3" json:"volumes,omitempty"`
@@ -110,7 +110,9 @@ type NegotiateCapabilitiesResponse struct {
 	// DownloadMachineFile and UploadMachineFile are available.
 	Files bool `protobuf:"varint,14,opt,name=files,proto3" json:"files,omitempty"`
 	// Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable.
-	MaxFileBytes  uint64 `protobuf:"varint,15,opt,name=max_file_bytes,json=maxFileBytes,proto3" json:"max_file_bytes,omitempty"`
+	MaxFileBytes uint64 `protobuf:"varint,15,opt,name=max_file_bytes,json=maxFileBytes,proto3" json:"max_file_bytes,omitempty"`
+	// CreateSnapshot can take a disk snapshot, and CreateMachine starts machines from one.
+	DiskSnapshots bool `protobuf:"varint,24,opt,name=disk_snapshots,json=diskSnapshots,proto3" json:"disk_snapshots,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -299,12 +301,19 @@ func (x *NegotiateCapabilitiesResponse) GetMaxFileBytes() uint64 {
 	return 0
 }
 
+func (x *NegotiateCapabilitiesResponse) GetDiskSnapshots() bool {
+	if x != nil {
+		return x.DiskSnapshots
+	}
+	return false
+}
+
 var File_nestlet_machines_v1_capabilities_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\n" +
 	"&nestlet/machines/v1/capabilities.proto\x12\x13nestlet.machines.v1\x1a\x15nestlet/options.proto\"\x1e\n" +
-	"\x1cNegotiateCapabilitiesRequest\"\xdf\x06\n" +
+	"\x1cNegotiateCapabilitiesRequest\"\x86\a\n" +
 	"\x1dNegotiateCapabilitiesResponse\x12!\n" +
 	"\fsystem_disks\x18\x01 \x01(\bR\vsystemDisks\x12%\n" +
 	"\x0ebridge_network\x18\x02 \x01(\bR\rbridgeNetwork\x12\x18\n" +
@@ -333,7 +342,8 @@ const file_nestlet_machines_v1_capabilities_proto_rawDesc = "" +
 	"\x0ebuild_networks\x18\x11 \x03(\tR\rbuildNetworks\x128\n" +
 	"\x11max_context_bytes\x18\x12 \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\x0fmaxContextBytes\x12\x14\n" +
 	"\x05files\x18\x0e \x01(\bR\x05files\x122\n" +
-	"\x0emax_file_bytes\x18\x0f \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\fmaxFileBytes:\x16\xaa\xb5\x18\x12\n" +
+	"\x0emax_file_bytes\x18\x0f \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\fmaxFileBytes\x12%\n" +
+	"\x0edisk_snapshots\x18\x18 \x01(\bR\rdiskSnapshots:\x16\xaa\xb5\x18\x12\n" +
 	"\x10HostCapabilitiesJ\x04\b\a\x10\bR\x10max_volume_bytesB\xc8\x01\n" +
 	"\x17com.nestlet.machines.v1B\x11CapabilitiesProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 

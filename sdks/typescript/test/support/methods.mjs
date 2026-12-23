@@ -21,6 +21,7 @@ export const methods = {
   restart: m.restartMachine,
   fork: m.forkMachine,
   snapshot: m.createSnapshot,
+  listSnapshots: m.listSnapshots,
   openSnapshot: m.getSnapshot,
   removeSnapshot: m.deleteSnapshot,
   restore: m.restoreSnapshot,

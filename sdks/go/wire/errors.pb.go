@@ -33,7 +33,8 @@ type ErrorReason int32
 const (
 	// No reason given; SDKs report it as an internal failure.
 	ErrorReason_ERROR_REASON_UNSPECIFIED ErrorReason = 0
-	// A failure with no more specific reason, named after its gRPC status.
+	// A failure with no more specific reason, named after its gRPC status. Metadata when several
+	// fields conflict: `fields`, comma-separated.
 	ErrorReason_ERROR_REASON_INVALID_ARGUMENT ErrorReason = 1
 	// NOT_FOUND with no more specific reason: the named object does not exist.
 	ErrorReason_ERROR_REASON_NOT_FOUND ErrorReason = 2

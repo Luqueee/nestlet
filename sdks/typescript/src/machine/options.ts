@@ -77,11 +77,17 @@ export interface RestoreOptions {
 }
 
 export interface SnapshotOptions {
+  /**
+   * Also saves the memory, so that `restore` continues the machine where it was. Default false:
+   * only the disk. Not available for a machine that runs an image.
+   */
+  readonly memory?: boolean;
   /** Bounds the pause, disk capture and memory save; absent selects the host default. */
   readonly timeoutMs?: number;
   /**
-   * What the snapshot does with the machine's directory mounts: `'shared'` keeps referring to the
-   * same live directories, `'copy'` takes independent copies. Required when the machine has mounts.
+   * What a snapshot with memory does with the machine's directory mounts: `'shared'` keeps
+   * referring to the same live directories, `'copy'` takes independent copies. Required then when
+   * the machine has mounts. A disk snapshot never contains them and takes no mode.
    */
   readonly volumeMode?: VolumeCheckpointMode;
 }

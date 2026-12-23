@@ -1071,7 +1071,13 @@ impl Workspace {
         self.backend
             .disks()
             .create_overlay(frozen.path(), new_top.clone(), timeout)
-            .map_err(|error| io::Error::other(format!("{}: {}", error.stage, error.source)))?;
+            .map_err(|error| {
+                let kind = match error.source.kind() {
+                    io::ErrorKind::Unsupported => io::ErrorKind::Unsupported,
+                    _ => io::ErrorKind::Other,
+                };
+                io::Error::new(kind, format!("{}: {}", error.stage, error.source))
+            })?;
         if let Err(error) = machine.capture_disk(&new_top, timeout) {
             let _ = resources.remove_private(&new_top, false);
             return Err(error);

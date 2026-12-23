@@ -28,8 +28,8 @@ message NegotiateCapabilitiesResponse {
   bool machine_process = 23;
   // A running machine's disk can be captured live, so ForkMachine is available.
   bool live_disk_capture = 4;
-  // A running machine's memory can be saved and restored, so CreateSnapshot and RestoreSnapshot are
-  // available. Implies live_disk_capture.
+  // A running machine's memory can be saved and restored, so memory snapshots and
+  // RestoreSnapshot are available. Implies live_disk_capture.
   bool memory_checkpoint = 5;
   // CreateVolume and mounts in CreateMachine are available.
   bool volumes = 6;
@@ -59,4 +59,6 @@ message NegotiateCapabilitiesResponse {
   bool files = 14;
   // Largest file DownloadMachineFile and UploadMachineFile move, in bytes. Zero when files are unavailable.
   uint64 max_file_bytes = 15 [(nestlet.field) = {repr: "number"}];
+  // CreateSnapshot can take a disk snapshot, and CreateMachine starts machines from one.
+  bool disk_snapshots = 24;
 }

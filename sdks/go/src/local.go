@@ -3,6 +3,8 @@ package nestlet
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -46,7 +48,7 @@ func localBegin(ctx context.Context) (*localSession, error) {
 		pending := make(chan struct{})
 		local.pending = pending
 		local.Unlock()
-		client, err := Connect(ctx)
+		client, err := localConnect(ctx)
 		local.Lock()
 		var session *localSession
 		if err == nil {
@@ -58,6 +60,18 @@ func localBegin(ctx context.Context) (*localSession, error) {
 		local.Unlock()
 		return session, err
 	}
+}
+
+// localConnect opens the runtime of this application, in NESTLET_DATA_DIR when it is set.
+func localConnect(ctx context.Context) (*Client, error) {
+	dir, set := os.LookupEnv("NESTLET_DATA_DIR")
+	if !set {
+		return Connect(ctx)
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, &ConfigError{Field: "NESTLET_DATA_DIR", Problem: "must be the absolute path of a directory"}
+	}
+	return Connect(ctx, DataDir(dir))
 }
 
 func (s *localSession) retain() {
@@ -151,6 +165,11 @@ func StartSystem(ctx context.Context, disk string, configure ...func(*MachineBui
 	return start(ctx, func(builder *MachineBuilder) { builder.System(DiskID(disk)) }, configure)
 }
 
+// StartSnapshot boots a new machine from a disk snapshot, which this or another program took.
+func StartSnapshot(ctx context.Context, snapshot string, configure ...func(*MachineBuilder)) (*LocalMachine, error) {
+	return start(ctx, func(builder *MachineBuilder) { builder.Snapshot(SnapshotName(snapshot)) }, configure)
+}
+
 func start(ctx context.Context, source func(*MachineBuilder), configure []func(*MachineBuilder)) (result *LocalMachine, err error) {
 	session, err := localBegin(ctx)
 	if err != nil {
@@ -200,7 +219,8 @@ func (m *LocalMachine) Fork(ctx context.Context, options *ForkOptions) (*LocalMa
 
 type localSnapshotAPI = Snapshot
 
-// LocalSnapshot keeps the host alive until the snapshot is removed.
+// LocalSnapshot with memory keeps the host alive until the snapshot is removed. A disk snapshot
+// stays in the data directory and needs no host.
 type LocalSnapshot struct {
 	*localSnapshotAPI
 	session *localSession
@@ -214,30 +234,47 @@ func (m *LocalMachine) Snapshot(ctx context.Context, name string, options *Snaps
 	snapshot, err := m.localMachineAPI.Snapshot(ctx, name, options)
 	var result *LocalSnapshot
 	if err == nil {
-		m.session.retain()
+		if snapshot.ContainsMemory {
+			m.session.retain()
+		}
 		result = &LocalSnapshot{localSnapshotAPI: snapshot, session: m.session}
 	}
 	return result, errors.Join(err, m.session.finish(false))
 }
 
-// Restore starts another machine from this snapshot.
-func (s *LocalSnapshot) Restore(ctx context.Context, options *RestoreOptions) (*LocalMachine, error) {
+// use begins an operation on the session that holds the snapshot: its own, or any for one that stays.
+func (s *LocalSnapshot) use(ctx context.Context) (*localSession, error) {
+	if !s.ContainsMemory {
+		return localBegin(ctx)
+	}
 	s.session.begin()
-	machine, err := s.session.client.Restore(ctx, s.localSnapshotAPI, options)
+	return s.session, nil
+}
+
+// Restore starts another machine from this snapshot, which was taken with memory.
+func (s *LocalSnapshot) Restore(ctx context.Context, options *RestoreOptions) (*LocalMachine, error) {
+	session, err := s.use(ctx)
+	if err != nil {
+		return nil, err
+	}
+	machine, err := session.client.Restore(ctx, s.localSnapshotAPI, options)
 	var result *LocalMachine
 	if err == nil {
-		result = localMachine(s.session, machine)
+		result = localMachine(session, machine)
 	}
-	return result, errors.Join(err, s.session.finish(false))
+	return result, errors.Join(err, session.finish(false))
 }
 
 // Remove deletes the snapshot and releases its host ownership.
 func (s *LocalSnapshot) Remove(ctx context.Context) error {
-	s.session.begin()
-	_, err := s.session.client.RemoveSnapshot(ctx, s.localSnapshotAPI)
+	session, err := s.use(ctx)
 	if err != nil {
-		return errors.Join(err, s.session.finish(false))
+		return err
 	}
-	s.once.Do(func() { s.err = s.session.finish(true) })
-	return errors.Join(s.err, s.session.finish(false))
+	_, err = session.client.RemoveSnapshot(ctx, s.localSnapshotAPI)
+	if err != nil || !s.ContainsMemory {
+		return errors.Join(err, session.finish(false))
+	}
+	s.once.Do(func() { s.err = session.finish(true) })
+	return errors.Join(s.err, session.finish(false))
 }

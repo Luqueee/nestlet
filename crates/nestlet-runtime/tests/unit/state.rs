@@ -217,6 +217,7 @@ fn a_database_newer_than_the_host_is_refused_and_left_unchanged() {
     }
     let before = fs::read(&path).unwrap();
     let error = Database::open(&dir.0).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Unsupported);
     let text = error.to_string();
     assert!(text.contains(path.to_str().unwrap()), "{text}");
     assert!(

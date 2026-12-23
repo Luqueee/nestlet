@@ -15,7 +15,8 @@ enum ErrorReason {
   // No reason given; SDKs report it as an internal failure.
   ERROR_REASON_UNSPECIFIED = 0 [(nestlet.error_kind) = "internal"];
 
-  // A failure with no more specific reason, named after its gRPC status.
+  // A failure with no more specific reason, named after its gRPC status. Metadata when several
+  // fields conflict: `fields`, comma-separated.
   ERROR_REASON_INVALID_ARGUMENT = 1 [(nestlet.error_kind) = "invalid-argument"];
   // NOT_FOUND with no more specific reason: the named object does not exist.
   ERROR_REASON_NOT_FOUND = 2 [(nestlet.error_kind) = "not-found"];

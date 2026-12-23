@@ -32,6 +32,7 @@ function builder(client, args) {
   const apply = /** @type {Record<string, (value: any) => unknown>} */ ({
     system: (value) => next.system(value),
     image: (value) => next.image(value),
+    snapshot: (value) => next.snapshot(value),
     cpus: (value) => next.cpus(value),
     memoryMiB: (value) => next.memoryMiB(value),
     networkTimeoutMs: (value) => next.networkTimeoutMs(value),
@@ -177,6 +178,7 @@ export function operations(client) {
     fork: (args, handle) => forkMachine(machines, args, handle),
     snapshot: ({ name, options }, handle) => handle.snapshot(name, options),
     commit: ({ tag, options }, handle) => handle.commit(tag, options),
+    listSnapshots: () => machines.listSnapshots(),
     openSnapshot: ({ snapshot }) => machines.openSnapshot(snapshot),
     removeSnapshot: ({ snapshot }) => machines.removeSnapshot(snapshot),
     restore: ({ snapshot, options }) => machines.restore(snapshot, options),

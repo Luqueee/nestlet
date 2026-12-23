@@ -43,6 +43,8 @@ pub(super) enum Command {
     Setup(setup::Options),
     Run {
         image: Option<String>,
+        /// `--snapshot NAME`: boots it instead of an image, so what follows is the command.
+        snapshot: Option<String>,
         argv: Vec<String>,
         stdin: bool,
         tty: bool,
@@ -73,8 +75,11 @@ pub(super) enum Command {
     Snapshot {
         machine: String,
         name: String,
+        memory: bool,
         volume_mode: Option<VolumeMode>,
     },
+    Snapshots,
+    SnapshotRm(String),
     Fork {
         machine: String,
         name: Option<String>,
@@ -97,6 +102,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
             "rm",
             "volume",
             "snapshot",
+            "snapshots",
             "fork",
             "completion",
             "help",
@@ -132,12 +138,14 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
             "--name",
             "--network",
             "--volume",
+            "--snapshot",
             "--help",
         ],
     ),
     ("exec", &["-i", "-t", "-it", "--help"]),
     ("rm", &["-f", "--help"]),
-    ("snapshot", &["--volume-mode", "--help"]),
+    ("snapshot", &["--memory", "--volume-mode", "--help"]),
+    ("snapshots", &["rm", "--help"]),
     ("fork", &["--name", "--volume-mode", "--help"]),
     ("completion", &["bash", "zsh", "fish", "--help"]),
 ];
@@ -297,7 +305,7 @@ fn parse_mode(value: &str) -> io::Result<VolumeMode> {
     }
 }
 
-/// `snapshot MACHINE NAME [--volume-mode MODE]` and `fork MACHINE [--name NAME] [--volume-mode MODE]`.
+/// `snapshot MACHINE NAME [--memory] [--volume-mode MODE]` and `fork MACHINE [--name NAME] [--volume-mode MODE]`.
 fn parse_checkpoint(
     command: &str,
     mut args: impl Iterator<Item = OsString>,
@@ -310,6 +318,7 @@ fn parse_checkpoint(
         None
     };
     let mut volume_mode = None;
+    let mut memory = false;
     let mut named = false;
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
@@ -333,6 +342,8 @@ fn parse_checkpoint(
             {
                 return Err(invalid());
             }
+        } else if arg == "--memory" && !memory {
+            memory = true;
         } else if !snapshot && (arg == "--name" || arg.starts_with("--name=")) {
             if std::mem::replace(&mut named, true) {
                 return Err(invalid());
@@ -346,6 +357,7 @@ fn parse_checkpoint(
         Command::Snapshot {
             machine,
             name: name.unwrap_or_default(),
+            memory,
             volume_mode,
         }
     } else {
@@ -486,6 +498,20 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     if command == "volume" {
         return parse_volume(args);
     }
+    if command == "snapshots" {
+        let Some(subcommand) = args.next() else {
+            return Ok(Command::Snapshots);
+        };
+        if subcommand != "rm" || !accepts("snapshots", "rm") {
+            return Err(invalid());
+        }
+        let name = parse_machine(args.by_ref())?;
+        return if args.next().is_none() {
+            Ok(Command::SnapshotRm(name))
+        } else {
+            Err(invalid())
+        };
+    }
     if command == "snapshot" || command == "fork" {
         return parse_checkpoint(command.to_str().ok_or_else(invalid)?, args);
     }
@@ -542,6 +568,8 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut mounts = Vec::new();
     let mut separator = false;
     let mut image = None;
+    let mut snapshot = None;
+    let mut argv = Vec::new();
     while let Some(arg) = args.next() {
         let arg = arg.into_string().map_err(|_| invalid())?;
         if !separator
@@ -566,6 +594,10 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             )?);
         } else if !separator && let Some(value) = arg.strip_prefix("--name=") {
             name = Some(reference(value.to_owned())?);
+        } else if !separator && arg == "--snapshot" {
+            snapshot = Some(parse_machine(args.by_ref())?);
+        } else if !separator && let Some(value) = arg.strip_prefix("--snapshot=") {
+            snapshot = Some(reference(value.to_owned())?);
         } else if !separator && arg == "--volume" {
             let value = args
                 .next()
@@ -579,19 +611,23 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
             if !interactive("run", &arg, &mut stdin, &mut tty) {
                 return Err(invalid());
             }
+        } else if snapshot.is_some() {
+            argv.push(arg);
+            break;
         } else {
             image = Some(arg);
             break;
         }
     }
-    let argv = args
-        .map(|arg| arg.into_string().map_err(|_| invalid()))
-        .collect::<io::Result<Vec<_>>>()?;
-    if image.is_none() && (stdin || tty || separator) {
+    for arg in args {
+        argv.push(arg.into_string().map_err(|_| invalid())?);
+    }
+    if image.is_none() && snapshot.is_none() && (stdin || tty || separator) {
         return Err(invalid());
     }
     Ok(Command::Run {
         image,
+        snapshot,
         argv,
         stdin,
         tty,
@@ -833,6 +869,7 @@ mod tests {
             Command::Snapshot {
                 machine: "m".into(),
                 name: "s".into(),
+                memory: false,
                 volume_mode: Some(VolumeMode::Copy)
             }
         );
@@ -866,14 +903,59 @@ mod tests {
                 "copy",
             ],
             &["fork", "m", "extra"],
+            &["fork", "m", "--memory"],
+            &["snapshots", "rm"],
+            &["snapshots", "rm", "a", "b"],
+            &["snapshots", "ready"],
         ] {
             assert!(parse_str(args).is_err(), "{args:?}");
         }
     }
     #[test]
+    fn snapshots_are_saved_listed_removed_and_run() {
+        let saved = |args: &[&str]| match parse_str(args).unwrap() {
+            Command::Snapshot { memory, .. } => memory,
+            other => panic!("{other:?}"),
+        };
+        assert!(!saved(&["snapshot", "m", "s"]));
+        assert!(saved(&["snapshot", "m", "s", "--memory"]));
+        assert_eq!(parse_str(&["snapshots"]).unwrap(), Command::Snapshots);
+        assert_eq!(
+            parse_str(&["snapshots", "rm", "s"]).unwrap(),
+            Command::SnapshotRm("s".into())
+        );
+        let run = |args: &[&str]| match parse_str(args).unwrap() {
+            Command::Run {
+                image,
+                snapshot,
+                argv,
+                tty,
+                ..
+            } => (image, snapshot, argv, tty),
+            other => panic!("{other:?}"),
+        };
+        let ready = || Some("ready".to_owned());
+        // The first word after the options is the command: the snapshot is the source.
+        assert_eq!(
+            run(&["run", "--snapshot", "ready", "alpine", "--rm"]),
+            (None, ready(), vec!["alpine".into(), "--rm".into()], false)
+        );
+        assert_eq!(
+            run(&["run", "-it", "--snapshot=ready"]),
+            (None, ready(), vec![], true)
+        );
+        // After an image it belongs to the command.
+        assert_eq!(
+            run(&["run", "alpine", "--snapshot", "ready"]).0,
+            Some("alpine".into())
+        );
+        assert!(parse_str(&["run", "--snapshot"]).is_err());
+    }
+    #[test]
     fn run_rm_and_name() {
         let run = |remove, name: Option<&str>, image: Option<&str>| Command::Run {
             image: image.map(Into::into),
+            snapshot: None,
             argv: vec![],
             stdin: false,
             tty: false,
@@ -896,6 +978,7 @@ mod tests {
             parse_str(&["run", "alpine", "--rm"]).unwrap(),
             Command::Run {
                 image: Some("alpine".into()),
+                snapshot: None,
                 argv: vec!["--rm".into()],
                 stdin: false,
                 tty: false,
@@ -982,6 +1065,7 @@ mod tests {
             parse_str(&["run", "-it", "image", "-p", "--", "x"]).unwrap(),
             Command::Run {
                 image: Some("image".into()),
+                snapshot: None,
                 argv: vec!["-p".into(), "--".into(), "x".into()],
                 stdin: true,
                 tty: true,
@@ -995,6 +1079,7 @@ mod tests {
             parse_str(&["run", "--", "-image"]).unwrap(),
             Command::Run {
                 image: Some("-image".into()),
+                snapshot: None,
                 argv: vec![],
                 stdin: false,
                 tty: false,
@@ -1008,6 +1093,7 @@ mod tests {
             parse_str(&["run", "-it", "--network", "debian", "/bin/sh"]).unwrap(),
             Command::Run {
                 image: Some("debian".into()),
+                snapshot: None,
                 argv: vec!["/bin/sh".into()],
                 stdin: true,
                 tty: true,
@@ -1021,6 +1107,7 @@ mod tests {
             parse_str(&["run", "--network"]).unwrap(),
             Command::Run {
                 image: None,
+                snapshot: None,
                 argv: vec![],
                 stdin: false,
                 tty: false,
@@ -1034,6 +1121,7 @@ mod tests {
             parse_str(&["run", "image", "--network", "--"]).unwrap(),
             Command::Run {
                 image: Some("image".into()),
+                snapshot: None,
                 argv: vec!["--network".into(), "--".into()],
                 stdin: false,
                 tty: false,
@@ -1047,6 +1135,7 @@ mod tests {
             parse_str(&["run", "--", "--network"]).unwrap(),
             Command::Run {
                 image: Some("--network".into()),
+                snapshot: None,
                 argv: vec![],
                 stdin: false,
                 tty: false,
@@ -1070,6 +1159,7 @@ mod tests {
             parse_str(&["run"]).unwrap(),
             Command::Run {
                 image: None,
+                snapshot: None,
                 argv: vec![],
                 stdin: false,
                 tty: false,

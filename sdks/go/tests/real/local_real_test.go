@@ -155,3 +155,59 @@ func TestEmbeddedSIGKILLStopsVMAndShare(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 }
+
+// Run with NESTLET_GO_EMBEDDED_TEST=1 and NESTLET_OCI_ARCHIVE on a KVM host.
+func TestEmbeddedDiskSnapshotOutlivesItsRuntime(t *testing.T) {
+	if os.Getenv("NESTLET_GO_EMBEDDED_TEST") != "1" || os.Getenv("NESTLET_OCI_ARCHIVE") == "" {
+		t.Skip("requires embedded engine, NESTLET_OCI_ARCHIVE and KVM")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	dir := filepath.Join(t.TempDir(), "data")
+	connect := func() *nestlet.Client {
+		client, err := nestlet.Connect(ctx, nestlet.DataDir(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		return client
+	}
+	first := connect()
+	image, err := first.LoadImage(ctx, os.Getenv("NESTLET_OCI_ARCHIVE"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	machine, err := first.Builder("source").Image(image).Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := machine.Files().Write(ctx, "/kept", []byte("kept"), nil); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := machine.Snapshot(ctx, "ready", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	second := connect()
+	listed, err := second.ListSnapshots(ctx)
+	if err != nil || len(listed) != 1 || listed[0].ID != saved.ID || listed[0].ContainsMemory {
+		t.Fatalf("expected the disk snapshot, got %+v, %v", listed, err)
+	}
+	copied, err := second.Builder("copy").Snapshot(&listed[0]).Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := copied.Files().Read(ctx, "/kept", nil); err != nil || string(got) != "kept" {
+		t.Fatalf("expected the saved file, got %q, %v", got, err)
+	}
+	if _, err := second.RemoveSnapshot(ctx, &listed[0]); err != nil {
+		t.Fatal(err)
+	}
+	if left, err := second.ListSnapshots(ctx); err != nil || len(left) != 0 {
+		t.Fatalf("expected no snapshots, got %+v, %v", left, err)
+	}
+}

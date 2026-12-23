@@ -6,6 +6,7 @@ import type { RestoreOptions, SnapshotOptions } from './options';
 import type { RestoreReport, Snapshot } from '../facade/snapshot';
 import { toRestoreReport, toSnapshot } from '../facade/snapshot_wire';
 import { MachinesService } from '../generated/machines_pb';
+import { SnapshotKind } from '../generated/snapshot_pb';
 import type { Machine } from '../model/core';
 import { mapped, replayed } from './errors';
 import { namedRef, nonEmpty, optionalString, sourceId, u32, volumeMode } from './references';
@@ -32,8 +33,10 @@ async function createSnapshot(
     name: nonEmpty('name', name),
     timeoutMs: u32('timeoutMs', options.timeoutMs),
     volumeMode: volumeMode(options.volumeMode),
+    kind: options.memory ? SnapshotKind.MEMORY : SnapshotKind.DISK,
   };
-  await gate('snapshot', 'memoryCheckpoint');
+  // A host without the capability would ignore the kind and save memory.
+  await gate('snapshot', options.memory ? 'memoryCheckpoint' : 'diskSnapshots');
   const deadline = Math.max(300000, request.timeoutMs + 30000);
   return replayed('snapshot', async () =>
     toSnapshot(
@@ -42,6 +45,23 @@ async function createSnapshot(
       ).call(MachinesService.method.createSnapshot, request, t.signal, deadline),
     ),
   );
+}
+
+async function listAll({ t }: Context): Promise<readonly Snapshot[]> {
+  return mapped('listSnapshots', async () => {
+    const items: Snapshot[] = [];
+    const seen = new Set<string>();
+    for (let pageToken = ''; ;) {
+      const reply = await (
+        await t.machines()
+      ).call(MachinesService.method.listSnapshots, { pageToken }, t.signal, 5000);
+      items.push(...reply.snapshots.map((value) => toSnapshot(value)));
+      pageToken = reply.nextPageToken;
+      if (pageToken === '') return Object.freeze(items);
+      if (seen.has(pageToken)) throw new Error('Invalid Nestlet page token');
+      seen.add(pageToken);
+    }
+  });
 }
 
 async function restoreSnapshot(
@@ -73,11 +93,14 @@ export function snapshotOperations(t: Transport, gate: Gate, hooks: Hooks) {
   const cx = { t, gate, hooks };
   return {
     /**
-     * Saves a running machine's disk and memory at one paused instant under a host-scoped name
-     * and keeps the machine running. Snapshots live for the host session, not beyond it.
+     * Saves a running machine's disk under a name and keeps the machine running. The snapshot
+     * stays until it is removed. With `memory` it also saves the memory, for `restore`, and lives
+     * for the host session only.
      */
     snapshot: (source: Machine | string, name: string, options: SnapshotOptions = {}) =>
       createSnapshot(cx, source, name, options),
+    /** Lists the snapshots of the host, in id order. */
+    listSnapshots: () => listAll(cx),
     /** Resolves a snapshot by name, optionally pinned to the id it was issued for. */
     async openSnapshot(snapshot: Snapshot | string): Promise<Snapshot> {
       const request = namedRef('snapshot', 'name', snapshot);
@@ -89,7 +112,7 @@ export function snapshotOperations(t: Transport, gate: Gate, hooks: Hooks) {
         ),
       );
     },
-    /** Deletes the snapshot. Machines already restored from it keep running. */
+    /** Deletes the snapshot. Machines already started or restored from it keep running. */
     async removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot> {
       const request = namedRef('snapshot', 'snapshot', snapshot);
       return mapped('removeSnapshot', async () =>
@@ -100,7 +123,10 @@ export function snapshotOperations(t: Transport, gate: Gate, hooks: Hooks) {
         ),
       );
     },
-    /** Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot. */
+    /**
+     * Starts a new machine from the disk and memory of a snapshot taken with `memory`. Never falls
+     * back to a cold boot.
+     */
     restore: (snapshot: Snapshot | string, options: RestoreOptions = {}) =>
       restoreSnapshot(cx, snapshot, options),
   };

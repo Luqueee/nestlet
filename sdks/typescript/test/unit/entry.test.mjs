@@ -171,6 +171,16 @@ await test('fork accepts a machine or its id and never reads a string as a disk'
   });
 });
 
+await test('an image and a snapshot both reach the host, which refuses them', async () => {
+  const capabilities = { systemDisks: true, images: true, diskSnapshots: true };
+  await withHost({ negotiate: () => capabilities }, async (host) => {
+    // @ts-expect-error the types allow one source
+    await Machine.start({ image: 'alpine', snapshot: 's1' });
+    const [request] = host.requests.start;
+    assert.deepEqual([request?.image?.reference, request?.snapshot], ['alpine', 's1']);
+  });
+});
+
 await test('snapshot restore and remove take handles or names', async () => {
   await withHost({}, async (host) => {
     const machine = await Machine.start('base');

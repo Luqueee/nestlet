@@ -52,7 +52,19 @@ fn create_owned_overlay(
 
     let (source, target) = owner.mapped_descriptor().expect("mapped owner");
     let root = PathBuf::from(format!("/proc/{}/fd/{source}", std::process::id()));
-    let chain = confined::pin_chain(tool_path, base, &root, timeout, Some(owner), false)?;
+    // The base may be the disk of a running machine that is being captured. The new machine
+    // checks its disk before it starts.
+    let chain = confined::pin_chain(tool_path, base, &root, timeout, Some(owner), false, false)?;
+    if chain.nodes.len() == confined::MAX_CHAIN_DEPTH {
+        return Err(tool::failure(
+            "create overlay",
+            output,
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "the disk already has the most layers a machine can start with",
+            ),
+        ));
+    }
     if chain.virtual_size == 0 {
         return Err(tool::failure(
             "create overlay",
@@ -313,7 +325,8 @@ fn convert_owned_overlay(
 
     let (source, target) = owner.mapped_descriptor().expect("mapped owner");
     let root = PathBuf::from(format!("/proc/{}/fd/{source}", std::process::id()));
-    let mut chain = confined::pin_chain(tool_path, overlay, &root, timeout, Some(owner), false)?;
+    let mut chain =
+        confined::pin_chain(tool_path, overlay, &root, timeout, Some(owner), false, true)?;
     let created = owner
         .create_storage_file(&output)
         .map_err(|error| tool::failure("create converted disk", output.clone(), error))?;

@@ -61,6 +61,9 @@ impl Inner {
                 "only a machine that runs an image can be committed; seal a system disk machine instead",
             ));
         }
+        // Held until the commit ends. A machine from a snapshot runs without its image, which a
+        // commit needs.
+        let image = self.images.pin(&slot.image_digest).map_err(status_of)?;
         let dir = BuildDir::create(&self.build_work_root()).map_err(status_of)?;
         let overlay = dir.file("overlay.qcow2");
         let (base, top) = (dir.file("base.raw"), dir.file("top.raw"));
@@ -68,12 +71,6 @@ impl Inner {
         {
             let mut owned = slot.resources.lock().unwrap();
             slot.reconcile(&mut owned)?;
-            let layout = owned
-                ._image
-                .as_ref()
-                .expect("a machine that runs an image pins it")
-                .layout()
-                .to_owned();
             owned
                 .instance
                 .as_mut()
@@ -82,7 +79,7 @@ impl Inner {
                 .map_err(status_of)?;
             drop(owned);
             self.runtime
-                .flatten_for_commit(&layout, &overlay, &base, &top)
+                .flatten_for_commit(image.layout(), &overlay, &base, &top)
                 .map_err(status_of)?;
         }
         let _ = std::fs::remove_file(&overlay);

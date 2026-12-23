@@ -19,6 +19,11 @@ func (c *Client) CreateMachine(ctx context.Context, options *wire.CreateMachineR
 	if req.RequestId == "" {
 		req.RequestId = newRequestID()
 	}
+	if req.Snapshot != "" {
+		if _, err := c.gate(ctx, "start", func(h *HostCapabilities) bool { return h.DiskSnapshots }, ""); err != nil {
+			return nil, err
+		}
+	}
 	reply, err := replayed(ctx, func() (*wire.Machine, error) {
 		callCtx, cancel := context.WithTimeout(ctx, 180*time.Second)
 		defer cancel()

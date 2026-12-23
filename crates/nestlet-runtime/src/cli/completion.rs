@@ -14,7 +14,7 @@ fn script(shell: &str) -> io::Result<String> {
             ":".to_owned()
         } else if let Some((command, sub)) = context.split_once(' ') {
             format!("{command}:{sub}")
-        } else if *context == "daemon" || *context == "volume" {
+        } else if matches!(*context, "daemon" | "volume" | "snapshots") {
             format!("{context}:")
         } else {
             format!("{context}:*")
@@ -55,12 +55,12 @@ const BASH: &str = r#"_nestlet_complete() {
     if [[ -z "$cmd" ]]; then cmd="$word"; continue; fi
     if [[ "$word" == -- ]]; then return; fi
     if [[ "$cmd" == run || "$cmd" == exec ]]; then
-      case "$word" in --name|--volume) skip=1;; -*) ;; *) return;; esac
+      case "$word" in --name|--volume|--snapshot) skip=1;; -*) ;; *) return;; esac
     fi
-    if [[ -z "$sub" && ( "$cmd" == daemon || "$cmd" == volume ) ]]; then sub="$word"; fi
+    if [[ -z "$sub" && ( "$cmd" == daemon || "$cmd" == volume || "$cmd" == snapshots ) ]]; then sub="$word"; fi
   done
   if [[ "$prev" == --volume-mode ]]; then COMPREPLY=( $(compgen -W "shared copy" -- "$cur") ); return; fi
-  case "$prev" in --host|--assets|--path|--name|--volume) return;; esac
+  case "$prev" in --host|--assets|--path|--name|--volume|--snapshot) return;; esac
   local words=""
   case "$cmd:$sub" in
 @CASES@    *) words="--help";;
@@ -81,12 +81,12 @@ const ZSH: &str = r#"_nestlet_complete() {
     if [[ -z $cmd ]]; then cmd=$word; continue; fi
     if [[ $word == -- ]]; then return; fi
     if [[ $cmd == run || $cmd == exec ]]; then
-      case $word in --name|--volume) skip=1;; -*) ;; *) return;; esac
+      case $word in --name|--volume|--snapshot) skip=1;; -*) ;; *) return;; esac
     fi
-    if [[ -z $sub && ( $cmd == daemon || $cmd == volume ) ]]; then sub=$word; fi
+    if [[ -z $sub && ( $cmd == daemon || $cmd == volume || $cmd == snapshots ) ]]; then sub=$word; fi
   done
   if [[ ${words[CURRENT-1]} == --volume-mode ]]; then compadd -- shared copy; return; fi
-  case ${words[CURRENT-1]} in --host|--assets|--path|--name|--volume) return;; esac
+  case ${words[CURRENT-1]} in --host|--assets|--path|--name|--volume|--snapshot) return;; esac
   case "$cmd:$sub" in
 @CASES@    *) candidates=(--help);;
   esac
@@ -124,14 +124,14 @@ const FISH: &str = r#"function __nestlet_candidates
     end
     if contains -- "$cmd" run exec
       switch $word
-        case --name --volume
+        case --name --volume --snapshot
           set skip 1
         case '-*'
         case '*'
           return
       end
     end
-    if test -z "$sub"; and contains -- "$cmd" daemon volume
+    if test -z "$sub"; and contains -- "$cmd" daemon volume snapshots
       set sub $word
     end
   end
@@ -139,7 +139,7 @@ const FISH: &str = r#"function __nestlet_candidates
     printf '%s\n' shared copy
     return
   end
-  if contains -- "$prev" --host --assets --path --name --volume
+  if contains -- "$prev" --host --assets --path --name --volume --snapshot
     return
   end
   set -l candidates --help
@@ -163,7 +163,13 @@ mod tests {
                 argv.push(word);
                 if matches!(
                     *word,
-                    "--assets" | "--path" | "--name" | "--volume" | "--volume-mode" | "--host"
+                    "--assets"
+                        | "--path"
+                        | "--name"
+                        | "--volume"
+                        | "--snapshot"
+                        | "--volume-mode"
+                        | "--host"
                 ) {
                     argv.push(match *word {
                         "--volume" => "data:/data",
@@ -178,6 +184,7 @@ mod tests {
                         ("", "snapshot") => argv.extend(["machine", "snap"]),
                         ("", "fork") => argv.push("machine"),
                         ("", "completion") => argv.push("bash"),
+                        ("snapshots", "rm") => argv.push("snap"),
                         ("volume", "create" | "open" | "rm") => argv.push("data"),
                         ("volume create", _) => argv.insert(2, "data"),
                         ("run", _) => argv.push("image"),

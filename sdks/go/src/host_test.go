@@ -54,3 +54,17 @@ func TestConnectRejectsCancelledContext(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestConnectRefusesInvalidStorageOptions(t *testing.T) {
+	for field, option := range map[string]ConnectOption{"DataDir": DataDir(""), "ImageCacheLimitMiB": ImageCacheLimitMiB(0)} {
+		var config *ConfigError
+		if _, err := Connect(context.Background(), option); !errors.As(err, &config) || config.Field != field {
+			t.Fatalf("%s: %v", field, err)
+		}
+	}
+	t.Setenv("NESTLET_DATA_DIR", "relative")
+	var config *ConfigError
+	if _, err := localConnect(context.Background()); !errors.As(err, &config) || config.Field != "NESTLET_DATA_DIR" {
+		t.Fatalf("NESTLET_DATA_DIR: %v", err)
+	}
+}

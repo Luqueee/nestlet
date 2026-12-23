@@ -19,9 +19,11 @@ message CreateMachineRequest {
   string name = 2;
   // The sealed disk to boot, from `openDisk` or `seal`, or its id.
   string disk_id = 3;
-  // Virtual CPUs of the machine; absent defaults to 1. An explicit zero is INVALID_ARGUMENT.
+  // Virtual CPUs of the machine; absent defaults to those of the snapshot, or 1 without one. An
+  // explicit zero is INVALID_ARGUMENT.
   optional uint32 cpus = 4;
-  // Guest memory in MiB; absent defaults to 512. An explicit zero is INVALID_ARGUMENT.
+  // Guest memory in MiB; absent defaults to that of the snapshot, or 512 without one. An explicit
+  // zero is INVALID_ARGUMENT.
   optional uint32 memory_mib = 5;
   // Absent means no network.
   optional BridgeNetwork network = 6;
@@ -31,8 +33,8 @@ message CreateMachineRequest {
   uint32 start_timeout_ms = 7;
   // Directory volumes to mount. Any number of machines can mount a volume at once.
   repeated Mount mounts = 8;
-  // Boot a catalog image instead of a system disk. Exactly one of `disk_id` and `image` is
-  // required (INVALID_ARGUMENT otherwise). A reference that is not in the catalog is pulled first
+  // Boot a catalog image instead of a system disk. Exactly one of `disk_id`, `image` and
+  // `snapshot` is required (INVALID_ARGUMENT otherwise). A reference that is not in the catalog is pulled first
   // under the host's registry policy. The machine pins the image's digest until it is destroyed.
   // No bridge network (`nat` is allowed), and the machine cannot be sealed. Directory
   // mounts work as for a system disk. Image commands are never run.
@@ -56,6 +58,13 @@ message CreateMachineRequest {
   reserved "configured_image_id";
   // Who keeps the machine alive; unspecified is STREAM, the owner stream and grace period.
   OwnershipMode ownership_mode = 14 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
+  // Boot from the caller's disk snapshot of this name. The machine owns its disk: deleting the
+  // snapshot does not affect it. It never shares the source's processes, mounts, network or
+  // machine identity, and it cannot be sealed. A machine from a snapshot of an image machine has
+  // the rules of `image`. A memory snapshot is FAILED_PRECONDITION: RestoreSnapshot starts it.
+  string snapshot = 15;
+  // Optional, as GetSnapshotRequest.id.
+  string snapshot_id = 16 [(nestlet.field) = {internal: "set from the Snapshot handle when one is given"}];
 }
 // Selects the machine whose current resource measurements are requested.
 message GetMachineMetricsRequest {

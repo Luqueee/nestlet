@@ -13,7 +13,7 @@
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
         {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo before > /dev/shm/value && sync"]}, "expect": {"exitCode": 0}},
         {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "capture": "boot"},
-        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "snapshot", "expect": {"containsMemory": true}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}, "options": {"memory": true}}, "capture": "snapshot", "expect": {"containsMemory": true}},
         {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo after > /dev/shm/value"]}, "expect": {"exitCode": 0}},
         {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "first", "expect": {"state": "running"}},
         {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "second", "expect": {"state": "running"}},
@@ -38,8 +38,8 @@
       "setup": {"system": {"max_machines": 1}},
       "steps": [
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
-        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "first"},
-        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "error": {"reason": "already_exists"}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}, "options": {"memory": true}}, "capture": "first"},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}, "options": {"memory": true}}, "error": {"reason": "already_exists"}},
         {"call": "openSnapshot", "args": {"snapshot": {"$unique": "snap"}}, "expect": {"id": {"$var": "first.id"}}},
         {"call": "removeSnapshot", "args": {"snapshot": {"$var": "first"}}},
         {"call": "destroy", "on": "source"}
@@ -56,7 +56,7 @@
       "steps": [
         {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
         {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo before > /dev/shm/value && sync"]}, "expect": {"exitCode": 0}},
-        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}}, "capture": "snapshot"},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "snap"}, "options": {"memory": true}}, "capture": "snapshot"},
         {"call": "restore", "args": {"snapshot": {"$var": "snapshot"}}, "capture": "restored"},
         {"call": "removeSnapshot", "args": {"snapshot": {"$var": "snapshot"}}},
         {"call": "openSnapshot", "args": {"snapshot": {"$unique": "snap"}}, "error": {"reason": "not_found"}},
@@ -86,6 +86,105 @@
         {"call": "exec", "on": "child", "args": {"command": ["/bin/sh", "-c", "cat /proc/sys/kernel/random/boot_id"]}, "expect": {"stdout": {"$ne": {"$var": "sourceBoot.stdout"}}}},
         {"call": "destroy", "on": "child"},
         {"call": "destroy", "on": "source"}
+      ]
+    },
+    {
+      "id": "checkpoints.disk-snapshot-of-image-machine",
+      "title": "Machines started from one disk snapshot of an image machine have its files, are independent and outlive its removal",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Start from a disk snapshot", "scenario": "Several machines from one snapshot"},
+      "requires": ["images", "image_pull", "disk_snapshots"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "source", "expect": {"state": "running"}},
+        {"call": "exec", "on": "source", "args": {"command": "echo first > /marker"}, "expect": {"exitCode": 0}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "one"}}, "capture": "one", "expect": {"containsMemory": false, "imageDigest": {"$var": "image.digest"}}},
+        {"call": "listSnapshots", "expect": {"length": 1, "0.name": {"$var": "one.name"}, "0.id": {"$var": "one.id"}, "0.containsMemory": false}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "one"}}, "error": {"reason": "already_exists"}},
+        {"call": "restore", "args": {"snapshot": {"$var": "one"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "two"}, "options": {"memory": true}}, "error": {"reason": "unsupported_for_image_machines"}},
+        {"call": "destroy", "on": "source"},
+        {"call": "start", "args": {"snapshot": {"$var": "one"}, "cpus": 1, "memoryMiB": 512}, "capture": "a", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "start", "args": {"snapshot": {"$unique": "one"}, "cpus": 1, "memoryMiB": 512}, "capture": "b", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "exec", "on": "a", "args": {"command": "cat /marker && echo second > /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "exec", "on": "b", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "snapshot", "on": "a", "args": {"name": {"$unique": "two"}}, "capture": "two"},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "one"}}},
+        {"call": "openSnapshot", "args": {"snapshot": {"$unique": "one"}}, "error": {"reason": "not_found"}},
+        {"call": "start", "args": {"snapshot": {"$unique": "one"}}, "error": {"reason": "not_found"}},
+        {"call": "exec", "on": "b", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "destroy", "on": "a"},
+        {"call": "destroy", "on": "b"},
+        {"call": "start", "args": {"snapshot": {"$unique": "two"}, "cpus": 1, "memoryMiB": 512}, "capture": "c", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "exec", "on": "c", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "second\n"}}},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "two"}}},
+        {"call": "listSnapshots", "expect": {"length": 0}},
+        {"call": "destroy", "on": "c"}
+      ]
+    },
+    {
+      "id": "checkpoints.fork-of-image-machine",
+      "title": "A fork of an image machine has the files written in it and is independent of it",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Fork into independent clones", "scenario": "Fork an image machine"},
+      "requires": ["images", "image_pull", "disk_snapshots", "live_disk_capture"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 4}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "source", "expect": {"state": "running"}},
+        {"call": "exec", "on": "source", "args": {"command": "echo first > /marker"}, "expect": {"exitCode": 0}},
+        {"call": "fork", "on": "source", "capture": "child", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "exec", "on": "child", "args": {"command": "cat /marker && echo second > /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "exec", "on": "source", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "destroy", "on": "source"},
+        {"call": "exec", "on": "child", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "second\n"}}},
+        {"call": "destroy", "on": "child"}
+      ]
+    },
+    {
+      "id": "checkpoints.disk-snapshot-survives-restart",
+      "title": "A disk snapshot outlives the host that took it",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Cleanup", "scenario": "Runtime ends"},
+      "requires": ["images", "image_pull", "disk_snapshots"],
+      "host": ["real"],
+      "setup": {"system": {"max_machines": 2}},
+      "steps": [
+        {"call": "images.pull", "args": {"reference": "docker.io/library/busybox:1.37", "platform": "linux/amd64"}, "capture": "image"},
+        {"call": "start", "args": {"image": {"$var": "image"}, "cpus": 1, "memoryMiB": 512}, "capture": "source", "expect": {"state": "running"}},
+        {"call": "exec", "on": "source", "args": {"command": "echo first > /marker"}, "expect": {"exitCode": 0}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "one"}}, "capture": "one"},
+        {"call": "destroy", "on": "source"},
+        {"call": "host.restart"},
+        {"call": "openSnapshot", "args": {"snapshot": {"$unique": "one"}}, "expect": {"id": {"$var": "one.id"}, "imageDigest": {"$var": "image.digest"}}},
+        {"call": "start", "args": {"snapshot": {"$unique": "one"}, "cpus": 1, "memoryMiB": 512}, "capture": "again", "expect": {"state": "running", "imageDigest": {"$var": "image.digest"}}},
+        {"call": "exec", "on": "again", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$unique": "one"}}},
+        {"call": "destroy", "on": "again"}
+      ]
+    },
+    {
+      "id": "checkpoints.disk-snapshot-of-system-machine",
+      "title": "A disk snapshot of a system machine boots a new machine with its files, and not with its memory",
+      "verifies": {"capability": "machine-checkpoints", "requirement": "Snapshot capture", "scenario": "Snapshot a running machine"},
+      "requires": ["system_disks", "disk_snapshots", "memory_checkpoint"],
+      "host": ["real"],
+      "fixtures": ["system_disk"],
+      "setup": {"system": {"max_machines": 3}},
+      "steps": [
+        {"call": "start", "args": {"system": {"$fixture": "system_disk"}, "cpus": 2, "memoryMiB": 1024}, "capture": "source"},
+        {"call": "exec", "on": "source", "args": {"command": ["/bin/sh", "-c", "echo first > /marker && cat /etc/machine-id > /source-id && test -s /source-id && echo gone > /dev/shm/value"]}, "expect": {"exitCode": 0}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "one"}}, "capture": "one", "expect": {"containsMemory": false}},
+        {"call": "snapshot", "on": "source", "args": {"name": {"$unique": "two"}, "options": {"memory": true}}, "capture": "two", "expect": {"containsMemory": true}},
+        {"call": "listSnapshots", "expect": {"length": 2}},
+        {"call": "start", "args": {"snapshot": {"$unique": "two"}}, "error": {"reason": "failed_precondition"}},
+        {"call": "destroy", "on": "source"},
+        {"call": "start", "args": {"snapshot": {"$var": "one"}}, "capture": "again", "expect": {"state": "running"}},
+        {"call": "exec", "on": "again", "args": {"command": "cat /marker"}, "expect": {"stdout": {"$text": "first\n"}}},
+        {"call": "exec", "on": "again", "args": {"command": ["/bin/sh", "-c", "test ! -e /dev/shm/value && test -s /etc/machine-id && ! cmp -s /source-id /etc/machine-id"]}, "expect": {"exitCode": 0}},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "one"}}},
+        {"call": "removeSnapshot", "args": {"snapshot": {"$var": "two"}}},
+        {"call": "destroy", "on": "again"}
       ]
     }
   ]

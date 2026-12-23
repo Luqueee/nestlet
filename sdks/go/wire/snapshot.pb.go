@@ -24,19 +24,76 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Captures a running machine's disk and memory as a named snapshot.
+// What a snapshot contains and how a machine starts from it.
+type SnapshotKind int32
+
+const (
+	// Not chosen: a memory snapshot, which is what clients older than disk snapshots ask for.
+	SnapshotKind_SNAPSHOT_KIND_UNSPECIFIED SnapshotKind = 0
+	// The machine's disk only. It outlives the host session, and CreateMachine starts machines from it.
+	SnapshotKind_SNAPSHOT_KIND_DISK SnapshotKind = 1
+	// Disk and memory. It lives for the host session, and RestoreSnapshot starts machines from it.
+	SnapshotKind_SNAPSHOT_KIND_MEMORY SnapshotKind = 2
+)
+
+// Enum value maps for SnapshotKind.
+var (
+	SnapshotKind_name = map[int32]string{
+		0: "SNAPSHOT_KIND_UNSPECIFIED",
+		1: "SNAPSHOT_KIND_DISK",
+		2: "SNAPSHOT_KIND_MEMORY",
+	}
+	SnapshotKind_value = map[string]int32{
+		"SNAPSHOT_KIND_UNSPECIFIED": 0,
+		"SNAPSHOT_KIND_DISK":        1,
+		"SNAPSHOT_KIND_MEMORY":      2,
+	}
+)
+
+func (x SnapshotKind) Enum() *SnapshotKind {
+	p := new(SnapshotKind)
+	*p = x
+	return p
+}
+
+func (x SnapshotKind) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SnapshotKind) Descriptor() protoreflect.EnumDescriptor {
+	return file_nestlet_machines_v1_snapshot_proto_enumTypes[0].Descriptor()
+}
+
+func (SnapshotKind) Type() protoreflect.EnumType {
+	return &file_nestlet_machines_v1_snapshot_proto_enumTypes[0]
+}
+
+func (x SnapshotKind) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SnapshotKind.Descriptor instead.
+func (SnapshotKind) EnumDescriptor() ([]byte, []int) {
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{0}
+}
+
+// Captures a running machine's disk, or its disk and memory, as a named snapshot.
 type CreateSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Machine ID or name of a RUNNING machine, resolved as in ForkMachine.
 	Source string `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	// Required, unique among live snapshots: ALREADY_EXISTS otherwise.
+	// Required, unique among the caller's snapshots of both kinds: ALREADY_EXISTS otherwise.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// Bounds the pause, disk capture and memory save; absent selects the host default.
+	// Bounds the pause and the capture; absent selects the host default.
 	TimeoutMs uint32 `protobuf:"varint,4,opt,name=timeout_ms,json=timeoutMs,proto3" json:"timeout_ms,omitempty"`
-	// Required when the machine has directory mounts: whether the snapshot shares them live or copies them.
-	VolumeMode    VolumeCheckpointMode `protobuf:"varint,5,opt,name=volume_mode,json=volumeMode,proto3,enum=nestlet.machines.v1.VolumeCheckpointMode" json:"volume_mode,omitempty"`
+	// For a memory snapshot, required when the machine has directory mounts: whether the snapshot
+	// shares them live or copies them. A disk snapshot never contains mounted directories and takes
+	// no mode (INVALID_ARGUMENT).
+	VolumeMode VolumeCheckpointMode `protobuf:"varint,5,opt,name=volume_mode,json=volumeMode,proto3,enum=nestlet.machines.v1.VolumeCheckpointMode" json:"volume_mode,omitempty"`
+	// Needs NegotiateCapabilities.disk_snapshots for SNAPSHOT_KIND_DISK and memory_checkpoint otherwise.
+	Kind          SnapshotKind `protobuf:"varint,6,opt,name=kind,proto3,enum=nestlet.machines.v1.SnapshotKind" json:"kind,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -106,6 +163,13 @@ func (x *CreateSnapshotRequest) GetVolumeMode() VolumeCheckpointMode {
 	return VolumeCheckpointMode_VOLUME_CHECKPOINT_MODE_UNSPECIFIED
 }
 
+func (x *CreateSnapshotRequest) GetKind() SnapshotKind {
+	if x != nil {
+		return x.Kind
+	}
+	return SnapshotKind_SNAPSHOT_KIND_UNSPECIFIED
+}
+
 // Selects the snapshot GetSnapshot resolves by name, optionally pinned to the id the host issued for it.
 type GetSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -161,6 +225,117 @@ func (x *GetSnapshotRequest) GetId() string {
 	return ""
 }
 
+// Lists the caller's snapshots of both kinds, one page at a time, in id order.
+type ListSnapshotsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Most snapshots in one page; 0 selects the host default of 100 and the host caps it at 1000.
+	PageSize int32 `protobuf:"varint,1,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The `next_page_token` of the previous reply; empty selects the first page. The token is
+	// opaque; a malformed token or one for another list is INVALID_ARGUMENT.
+	PageToken     string `protobuf:"bytes,2,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSnapshotsRequest) Reset() {
+	*x = ListSnapshotsRequest{}
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSnapshotsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSnapshotsRequest) ProtoMessage() {}
+
+func (x *ListSnapshotsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSnapshotsRequest.ProtoReflect.Descriptor instead.
+func (*ListSnapshotsRequest) Descriptor() ([]byte, []int) {
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ListSnapshotsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListSnapshotsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// One page of the caller's snapshots.
+type ListSnapshotsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Snapshots in this page, ordered by id.
+	Snapshots []*Snapshot `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
+	// `page_token` of the request for the next page; empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSnapshotsResponse) Reset() {
+	*x = ListSnapshotsResponse{}
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSnapshotsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSnapshotsResponse) ProtoMessage() {}
+
+func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSnapshotsResponse.ProtoReflect.Descriptor instead.
+func (*ListSnapshotsResponse) Descriptor() ([]byte, []int) {
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *ListSnapshotsResponse) GetSnapshots() []*Snapshot {
+	if x != nil {
+		return x.Snapshots
+	}
+	return nil
+}
+
+func (x *ListSnapshotsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
 // Selects the snapshot DeleteSnapshot deletes by name, optionally pinned to the id the host issued for it.
 type DeleteSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -174,7 +349,7 @@ type DeleteSnapshotRequest struct {
 
 func (x *DeleteSnapshotRequest) Reset() {
 	*x = DeleteSnapshotRequest{}
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -186,7 +361,7 @@ func (x *DeleteSnapshotRequest) String() string {
 func (*DeleteSnapshotRequest) ProtoMessage() {}
 
 func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[2]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -199,7 +374,7 @@ func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{2}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DeleteSnapshotRequest) GetName() string {
@@ -229,7 +404,7 @@ type Fact struct {
 
 func (x *Fact) Reset() {
 	*x = Fact{}
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -241,7 +416,7 @@ func (x *Fact) String() string {
 func (*Fact) ProtoMessage() {}
 
 func (x *Fact) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[3]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -254,7 +429,7 @@ func (x *Fact) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fact.ProtoReflect.Descriptor instead.
 func (*Fact) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{3}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Fact) GetProperty() string {
@@ -271,14 +446,14 @@ func (x *Fact) GetValue() string {
 	return ""
 }
 
-// A running machine's disk and memory at one instant, kept by the host. It can hold credentials.
+// A machine's disk, or its disk and memory, at one instant, kept by the host. It can hold credentials.
 type Snapshot struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name given by the caller; unique among live snapshots.
+	// Name given by the caller; unique among the caller's snapshots of both kinds.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// ID of the machine the snapshot was taken from.
 	SourceMachineId string `protobuf:"bytes,2,opt,name=source_machine_id,json=sourceMachineId,proto3" json:"source_machine_id,omitempty"`
-	// The sealed generation the source was started from, empty for a fork or a restore.
+	// The sealed generation the source was started from; empty for any other source.
 	DiskId string `protobuf:"bytes,3,opt,name=disk_id,json=diskId,proto3" json:"disk_id,omitempty"`
 	// When the snapshot was taken.
 	CreateTime *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
@@ -286,19 +461,29 @@ type Snapshot struct {
 	Cpus uint32 `protobuf:"varint,5,opt,name=cpus,proto3" json:"cpus,omitempty"`
 	// Memory of the source machine, in MiB.
 	MemoryMib uint32 `protobuf:"varint,6,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
-	// What a restore must find unchanged on the host: backend, machine type, CPU, versions.
+	// What a restore must find unchanged on the host: backend, machine type, CPU, versions. Empty
+	// for a disk snapshot, which starts with a cold boot.
 	Compatibility []*Fact `protobuf:"bytes,7,rep,name=compatibility,proto3" json:"compatibility,omitempty"`
-	// Always true: guest memory can contain credentials. The files are private to the host user.
+	// Whether guest memory is included: RestoreSnapshot starts machines from a snapshot with memory,
+	// and CreateMachine from one without. The files are private to the host user, but memory and
+	// disk can both contain credentials.
 	ContainsMemory bool `protobuf:"varint,8,opt,name=contains_memory,json=containsMemory,proto3" json:"contains_memory,omitempty"`
 	// Issued by the host when the snapshot is taken; never reused.
-	Id            string `protobuf:"bytes,9,opt,name=id,proto3" json:"id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Id string `protobuf:"bytes,9,opt,name=id,proto3" json:"id,omitempty"`
+	// Space the snapshot's own files take on the host, in bytes. The disk of the image that a disk
+	// snapshot shares with others is not counted.
+	SizeBytes uint64 `protobuf:"varint,11,opt,name=size_bytes,json=sizeBytes,proto3" json:"size_bytes,omitempty"`
+	// Digest of the image the source runs; empty for a system disk machine.
+	ImageDigest string `protobuf:"bytes,12,opt,name=image_digest,json=imageDigest,proto3" json:"image_digest,omitempty"`
+	// The reference that image was started by; empty for a system disk machine.
+	ImageReference string `protobuf:"bytes,13,opt,name=image_reference,json=imageReference,proto3" json:"image_reference,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -310,7 +495,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[4]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -323,7 +508,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{4}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Snapshot) GetName() string {
@@ -389,12 +574,34 @@ func (x *Snapshot) GetId() string {
 	return ""
 }
 
-// Boots a new machine from a snapshot's disk and memory.
+func (x *Snapshot) GetSizeBytes() uint64 {
+	if x != nil {
+		return x.SizeBytes
+	}
+	return 0
+}
+
+func (x *Snapshot) GetImageDigest() string {
+	if x != nil {
+		return x.ImageDigest
+	}
+	return ""
+}
+
+func (x *Snapshot) GetImageReference() string {
+	if x != nil {
+		return x.ImageReference
+	}
+	return ""
+}
+
+// Boots a new machine from a memory snapshot's disk and memory.
 type RestoreSnapshotRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Caller-generated UUID, unique within the host session. Scopes replay.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	// Name of the snapshot to restore, in the format of CreateSnapshotRequest.name.
+	// Name of the memory snapshot to restore, in the format of CreateSnapshotRequest.name. A disk
+	// snapshot is FAILED_PRECONDITION: CreateMachine starts machines from it.
 	Snapshot string `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
 	// Optional name of the new machine; unique among live machines.
 	Name string `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
@@ -408,7 +615,7 @@ type RestoreSnapshotRequest struct {
 
 func (x *RestoreSnapshotRequest) Reset() {
 	*x = RestoreSnapshotRequest{}
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -420,7 +627,7 @@ func (x *RestoreSnapshotRequest) String() string {
 func (*RestoreSnapshotRequest) ProtoMessage() {}
 
 func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[5]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -433,7 +640,7 @@ func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{5}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RestoreSnapshotRequest) GetRequestId() string {
@@ -488,7 +695,7 @@ type RestoreSnapshotResponse struct {
 
 func (x *RestoreSnapshotResponse) Reset() {
 	*x = RestoreSnapshotResponse{}
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -500,7 +707,7 @@ func (x *RestoreSnapshotResponse) String() string {
 func (*RestoreSnapshotResponse) ProtoMessage() {}
 
 func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[6]
+	mi := &file_nestlet_machines_v1_snapshot_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -513,7 +720,7 @@ func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{6}
+	return file_nestlet_machines_v1_snapshot_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RestoreSnapshotResponse) GetMachine() *Machine {
@@ -541,7 +748,7 @@ var File_nestlet_machines_v1_snapshot_proto protoreflect.FileDescriptor
 
 const file_nestlet_machines_v1_snapshot_proto_rawDesc = "" +
 	"\n" +
-	"\"nestlet/machines/v1/snapshot.proto\x12\x13nestlet.machines.v1\x1a\x1bgoogle/api/field_info.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!nestlet/machines/v1/machine.proto\x1a nestlet/machines/v1/volume.proto\x1a\x15nestlet/options.proto\"\xed\x02\n" +
+	"\"nestlet/machines/v1/snapshot.proto\x12\x13nestlet.machines.v1\x1a\x1bgoogle/api/field_info.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!nestlet/machines/v1/machine.proto\x1a nestlet/machines/v1/volume.proto\x1a\x15nestlet/options.proto\"\xed\x03\n" +
 	"\x15CreateSnapshotRequest\x12u\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tBV\xa2\xb5\x18J2Hgenerated by the SDK for every call and reused when the call is replayed\xe2\x8c\xcf\xd7\b\x02\b\x01R\trequestId\x12T\n" +
@@ -550,16 +757,24 @@ const file_nestlet_machines_v1_snapshot_proto_rawDesc = "" +
 	"\n" +
 	"timeout_ms\x18\x04 \x01(\rR\ttimeoutMs\x12J\n" +
 	"\vvolume_mode\x18\x05 \x01(\x0e2).nestlet.machines.v1.VolumeCheckpointModeR\n" +
-	"volumeMode\"x\n" +
+	"volumeMode\x12~\n" +
+	"\x04kind\x18\x06 \x01(\x0e2!.nestlet.machines.v1.SnapshotKindBG\xa2\xb5\x18C2Athe SDK asks for a disk snapshot unless the caller chooses memoryR\x04kind\"x\n" +
 	"\x12GetSnapshotRequest\x12\x1c\n" +
 	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12D\n" +
-	"\x02id\x18\x02 \x01(\tB4\xa2\xb5\x1802.set from the Snapshot handle when one is givenR\x02id\"{\n" +
+	"\x02id\x18\x02 \x01(\tB4\xa2\xb5\x1802.set from the Snapshot handle when one is givenR\x02id\"\xd2\x01\n" +
+	"\x14ListSnapshotsRequest\x12l\n" +
+	"\tpage_size\x18\x01 \x01(\x05BO\xa2\xb5\x18K2Ithe SDK follows next_page_token itself and asks for the host default sizeR\bpageSize\x12L\n" +
+	"\n" +
+	"page_token\x18\x02 \x01(\tB-\xa2\xb5\x18)2'the SDK sets it from the previous replyR\tpageToken\"|\n" +
+	"\x15ListSnapshotsResponse\x12;\n" +
+	"\tsnapshots\x18\x01 \x03(\v2\x1d.nestlet.machines.v1.SnapshotR\tsnapshots\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"{\n" +
 	"\x15DeleteSnapshotRequest\x12\x1c\n" +
 	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x12D\n" +
 	"\x02id\x18\x02 \x01(\tB4\xa2\xb5\x1802.set from the Snapshot handle when one is givenR\x02id\"8\n" +
 	"\x04Fact\x12\x1a\n" +
 	"\bproperty\x18\x01 \x01(\tR\bproperty\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value\"\xfe\x03\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\"\xfd\x04\n" +
 	"\bSnapshot\x12\x1c\n" +
 	"\x04name\x18\x01 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x04name\x124\n" +
 	"\x11source_machine_id\x18\x02 \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x0fsourceMachineId\x12\x1f\n" +
@@ -570,9 +785,13 @@ const file_nestlet_machines_v1_snapshot_proto_rawDesc = "" +
 	"\x04cpus\x18\x05 \x01(\rR\x04cpus\x12.\n" +
 	"\n" +
 	"memory_mib\x18\x06 \x01(\rB\x0f\xa2\xb5\x18\v:\tmemoryMiBR\tmemoryMib\x12J\n" +
-	"\rcompatibility\x18\a \x03(\v2\x19.nestlet.machines.v1.FactB\t\xa2\xb5\x18\x05B\x03mapR\rcompatibility\x121\n" +
-	"\x0fcontains_memory\x18\b \x01(\bB\b\xa2\xb5\x18\x04*\x02 \x01R\x0econtainsMemory\x12\x18\n" +
-	"\x02id\x18\t \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x02id:0\x8a\xb5\x18\x14\n" +
+	"\rcompatibility\x18\a \x03(\v2\x19.nestlet.machines.v1.FactB\t\xa2\xb5\x18\x05B\x03mapR\rcompatibility\x12'\n" +
+	"\x0fcontains_memory\x18\b \x01(\bR\x0econtainsMemory\x12\x18\n" +
+	"\x02id\x18\t \x01(\tB\b\xa2\xb5\x18\x04*\x02 \x01R\x02id\x12+\n" +
+	"\n" +
+	"size_bytes\x18\v \x01(\x04B\f\xa2\xb5\x18\bB\x06numberR\tsizeBytes\x12)\n" +
+	"\fimage_digest\x18\f \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\vimageDigest\x12/\n" +
+	"\x0fimage_reference\x18\r \x01(\tB\x06\xa2\xb5\x18\x02H\x01R\x0eimageReference:0\x8a\xb5\x18\x14\n" +
 	"\bsnapshot\x12\x02id\x1a\x04name\xaa\xb5\x18\x14\x12\bsnapshot\x1a\bsnapshotJ\x04\b\x04\x10\x05R\x0fcreated_unix_ms\"\xca\x02\n" +
 	"\x16RestoreSnapshotRequest\x12u\n" +
 	"\n" +
@@ -586,7 +805,11 @@ const file_nestlet_machines_v1_snapshot_proto_rawDesc = "" +
 	"\amachine\x18\x01 \x01(\v2\x1c.nestlet.machines.v1.MachineB?\xa2\xb5\x18;29adopted into a Machine by the SDK, not part of the reportR\amachine\x12'\n" +
 	"\x0fclock_refreshed\x18\x02 \x01(\bR\x0eclockRefreshed\x12'\n" +
 	"\x0fshared_identity\x18\x03 \x03(\tR\x0esharedIdentity:\x13\xaa\xb5\x18\x0f\n" +
-	"\rRestoreReportB\xc4\x01\n" +
+	"\rRestoreReport*_\n" +
+	"\fSnapshotKind\x12\x1d\n" +
+	"\x19SNAPSHOT_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
+	"\x12SNAPSHOT_KIND_DISK\x10\x01\x12\x18\n" +
+	"\x14SNAPSHOT_KIND_MEMORY\x10\x02B\xc4\x01\n" +
 	"\x17com.nestlet.machines.v1B\rSnapshotProtoP\x01Z,github.com/Luqueee/nestlet/sdks/go/wire;wire\xa2\x02\x03NMX\xaa\x02\x13Nestlet.Machines.V1\xca\x02\x13Nestlet\\Machines\\V1\xe2\x02\x1fNestlet\\Machines\\V1\\GPBMetadata\xea\x02\x15Nestlet::Machines::V1b\x06proto3"
 
 var (
@@ -601,29 +824,35 @@ func file_nestlet_machines_v1_snapshot_proto_rawDescGZIP() []byte {
 	return file_nestlet_machines_v1_snapshot_proto_rawDescData
 }
 
-var file_nestlet_machines_v1_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_nestlet_machines_v1_snapshot_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_nestlet_machines_v1_snapshot_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_nestlet_machines_v1_snapshot_proto_goTypes = []any{
-	(*CreateSnapshotRequest)(nil),   // 0: nestlet.machines.v1.CreateSnapshotRequest
-	(*GetSnapshotRequest)(nil),      // 1: nestlet.machines.v1.GetSnapshotRequest
-	(*DeleteSnapshotRequest)(nil),   // 2: nestlet.machines.v1.DeleteSnapshotRequest
-	(*Fact)(nil),                    // 3: nestlet.machines.v1.Fact
-	(*Snapshot)(nil),                // 4: nestlet.machines.v1.Snapshot
-	(*RestoreSnapshotRequest)(nil),  // 5: nestlet.machines.v1.RestoreSnapshotRequest
-	(*RestoreSnapshotResponse)(nil), // 6: nestlet.machines.v1.RestoreSnapshotResponse
-	(VolumeCheckpointMode)(0),       // 7: nestlet.machines.v1.VolumeCheckpointMode
-	(*timestamppb.Timestamp)(nil),   // 8: google.protobuf.Timestamp
-	(*Machine)(nil),                 // 9: nestlet.machines.v1.Machine
+	(SnapshotKind)(0),               // 0: nestlet.machines.v1.SnapshotKind
+	(*CreateSnapshotRequest)(nil),   // 1: nestlet.machines.v1.CreateSnapshotRequest
+	(*GetSnapshotRequest)(nil),      // 2: nestlet.machines.v1.GetSnapshotRequest
+	(*ListSnapshotsRequest)(nil),    // 3: nestlet.machines.v1.ListSnapshotsRequest
+	(*ListSnapshotsResponse)(nil),   // 4: nestlet.machines.v1.ListSnapshotsResponse
+	(*DeleteSnapshotRequest)(nil),   // 5: nestlet.machines.v1.DeleteSnapshotRequest
+	(*Fact)(nil),                    // 6: nestlet.machines.v1.Fact
+	(*Snapshot)(nil),                // 7: nestlet.machines.v1.Snapshot
+	(*RestoreSnapshotRequest)(nil),  // 8: nestlet.machines.v1.RestoreSnapshotRequest
+	(*RestoreSnapshotResponse)(nil), // 9: nestlet.machines.v1.RestoreSnapshotResponse
+	(VolumeCheckpointMode)(0),       // 10: nestlet.machines.v1.VolumeCheckpointMode
+	(*timestamppb.Timestamp)(nil),   // 11: google.protobuf.Timestamp
+	(*Machine)(nil),                 // 12: nestlet.machines.v1.Machine
 }
 var file_nestlet_machines_v1_snapshot_proto_depIdxs = []int32{
-	7, // 0: nestlet.machines.v1.CreateSnapshotRequest.volume_mode:type_name -> nestlet.machines.v1.VolumeCheckpointMode
-	8, // 1: nestlet.machines.v1.Snapshot.create_time:type_name -> google.protobuf.Timestamp
-	3, // 2: nestlet.machines.v1.Snapshot.compatibility:type_name -> nestlet.machines.v1.Fact
-	9, // 3: nestlet.machines.v1.RestoreSnapshotResponse.machine:type_name -> nestlet.machines.v1.Machine
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	10, // 0: nestlet.machines.v1.CreateSnapshotRequest.volume_mode:type_name -> nestlet.machines.v1.VolumeCheckpointMode
+	0,  // 1: nestlet.machines.v1.CreateSnapshotRequest.kind:type_name -> nestlet.machines.v1.SnapshotKind
+	7,  // 2: nestlet.machines.v1.ListSnapshotsResponse.snapshots:type_name -> nestlet.machines.v1.Snapshot
+	11, // 3: nestlet.machines.v1.Snapshot.create_time:type_name -> google.protobuf.Timestamp
+	6,  // 4: nestlet.machines.v1.Snapshot.compatibility:type_name -> nestlet.machines.v1.Fact
+	12, // 5: nestlet.machines.v1.RestoreSnapshotResponse.machine:type_name -> nestlet.machines.v1.Machine
+	6,  // [6:6] is the sub-list for method output_type
+	6,  // [6:6] is the sub-list for method input_type
+	6,  // [6:6] is the sub-list for extension type_name
+	6,  // [6:6] is the sub-list for extension extendee
+	0,  // [0:6] is the sub-list for field type_name
 }
 
 func init() { file_nestlet_machines_v1_snapshot_proto_init() }
@@ -638,13 +867,14 @@ func file_nestlet_machines_v1_snapshot_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nestlet_machines_v1_snapshot_proto_rawDesc), len(file_nestlet_machines_v1_snapshot_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   7,
+			NumEnums:      1,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
 		GoTypes:           file_nestlet_machines_v1_snapshot_proto_goTypes,
 		DependencyIndexes: file_nestlet_machines_v1_snapshot_proto_depIdxs,
+		EnumInfos:         file_nestlet_machines_v1_snapshot_proto_enumTypes,
 		MessageInfos:      file_nestlet_machines_v1_snapshot_proto_msgTypes,
 	}.Build()
 	File_nestlet_machines_v1_snapshot_proto = out.File

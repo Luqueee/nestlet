@@ -120,6 +120,7 @@ function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
     network: (network) => next((plan) => plan.network(network)),
     mount: (volume, path, options) => next((plan) => plan.mount(volume, path, options)),
     image: (image) => next((plan) => plan.image(image)),
+    snapshot: (snapshot) => next((plan) => plan.snapshot(snapshot)),
     networkTimeoutMs: (timeout) => next((plan) => plan.networkTimeoutMs(timeout)),
     forward: (port) => next((plan) => plan.forward(port)),
     start: () => {

@@ -94,7 +94,7 @@ await test('maps volume failures to kinds and never exposes host text', async ()
     await assert.rejects(machines.createVolume('v'), kind('invalid-argument'));
     await assert.rejects(start(leaky.client), kind('failed-precondition'));
     await assert.rejects(
-      machines.snapshot('m', 's'),
+      machines.snapshot('m', 's', { memory: true }),
       (error) =>
         error instanceof MachineError &&
         error.kind === 'unsupported-for-image-machines' &&
@@ -167,11 +167,17 @@ await test('snapshot and fork of a machine with mounts need an explicit volume m
     const { machines } = host.client;
     await machines.createVolume('data');
     const mounted = await start(host.client, 'data');
-    await assert.rejects(mounted.snapshot('s'), kind('invalid-argument'));
+    await assert.rejects(mounted.snapshot('s', { memory: true }), kind('invalid-argument'));
     await assert.rejects(mounted.fork(), kind('invalid-argument'));
     assert.equal(mounted.state, 'running');
-    assert.equal((await mounted.snapshot('shared', { volumeMode: 'shared' })).name, 'shared');
-    assert.equal((await mounted.snapshot('copy', { volumeMode: 'copy' })).name, 'copy');
+    assert.equal(
+      (await mounted.snapshot('shared', { memory: true, volumeMode: 'shared' })).name,
+      'shared',
+    );
+    assert.equal(
+      (await mounted.snapshot('copy', { memory: true, volumeMode: 'copy' })).name,
+      'copy',
+    );
     assert.equal((await mounted.fork({ volumeMode: 'copy' })).state, 'running');
     await assert.rejects(mounted.snapshot('x', { volumeMode: 'both' }), field('volumeMode'));
     await assert.rejects(mounted.fork({ volumeMode: 'both' }), field('volumeMode'));
@@ -180,7 +186,7 @@ await test('snapshot and fork of a machine with mounts need an explicit volume m
       [0, 1, 2, 0, 2],
     );
     const plain = await start(host.client);
-    assert.equal((await plain.snapshot('s')).name, 's');
+    assert.equal((await plain.snapshot('s', { memory: true })).name, 's');
     assert.deepEqual(plain.mounts, []);
   } finally {
     await host.close();
@@ -212,7 +218,7 @@ await test('rejects wrong argument kinds and invalid names locally', async () =>
     const { machines } = host.client;
     const disk = await machines.openDisk('base');
     const machine = await start(host.client);
-    const snapshot = await machine.snapshot('s');
+    const snapshot = await machine.snapshot('s', { memory: true });
     const builder = machines.builder().system(disk).cpus(1).memoryMiB(1);
     const wrong = [disk, snapshot, machine, { kind: 'image', name: 'x' }, 5, null, {}];
     for (const value of wrong) {

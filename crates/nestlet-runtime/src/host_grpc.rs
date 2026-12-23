@@ -66,10 +66,12 @@ pub(crate) fn embedded_service(
     );
     let volumes = crate::VolumeStore::open_volatile(storage)?;
     let images = crate::ImageCatalog::open_embedded(storage, crate::ImageLimits::default())?;
+    let disk_snapshots =
+        crate::disk_snapshots::SnapshotStore::open(&storage.logical_root(), storage.kept())?;
     let prepared = storage.logical_root().join(Host::PREPARED);
     // Machines of earlier runs no longer hold their images. Failing to make room is no reason
     // not to run.
-    let _ = images.evict(&prepared, image_cache_limit);
+    let _ = images.evict(&prepared, image_cache_limit, &disk_snapshots.images()?);
     let registries = crate::Registries::new(&[crate::RegistryPolicy::docker_hub()])?;
     Ok((
         machines::Service::new_volatile(
@@ -77,6 +79,7 @@ pub(crate) fn embedded_service(
             store,
             volumes,
             images,
+            disk_snapshots,
             max_machines,
             grace,
         )?

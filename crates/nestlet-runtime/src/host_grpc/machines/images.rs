@@ -154,7 +154,10 @@ impl Inner {
                 .map_err(status_of)?;
             #[cfg(target_os = "linux")]
             if let Some((prepared, limit)) = &inner.eviction
-                && let Err(error) = inner.images.evict(prepared, *limit)
+                && let Err(error) = inner
+                    .disk_snapshots
+                    .images()
+                    .and_then(|held| inner.images.evict(prepared, *limit, &held))
             {
                 // The image is there; making room is tried again after the next pull.
                 eprintln!("nestletd: cannot evict images: {error}");

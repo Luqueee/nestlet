@@ -15,7 +15,7 @@ use std::time::Duration;
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 /// Statement lists indexed by the version they migrate to, minus one.
-const MIGRATIONS: [&str; 4] = [
+const MIGRATIONS: [&str; 5] = [
     "CREATE TABLE volumes (
         name TEXT PRIMARY KEY,
         id TEXT NOT NULL,
@@ -80,6 +80,23 @@ const MIGRATIONS: [&str; 4] = [
         creator_pid INTEGER NOT NULL,
         creator_start INTEGER NOT NULL
     ) STRICT",
+    // Disk snapshots; `creator` is the staging area of the process that takes one.
+    "CREATE TABLE snapshots (
+        id TEXT PRIMARY KEY,
+        owner_uid INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('creating', 'ready')),
+        source_machine_id TEXT NOT NULL,
+        disk_id TEXT NOT NULL,
+        image_digest TEXT NOT NULL,
+        image_reference TEXT NOT NULL,
+        cpus INTEGER NOT NULL,
+        memory_mib INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        created_unix_ms INTEGER NOT NULL,
+        creator TEXT NOT NULL,
+        UNIQUE (owner_uid, name)
+    ) STRICT",
 ];
 
 const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
@@ -126,12 +143,10 @@ impl Database {
     /// database, or one written by a newer host, is an error and is left as it was.
     pub fn open(store_root: &Path) -> io::Result<Self> {
         let path = store_root.join("nestlet.db");
-        let bad = |detail: String| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("state database {}: {detail}", path.display()),
-            )
+        let failed = |kind, detail: String| {
+            io::Error::new(kind, format!("state database {}: {detail}", path.display()))
         };
+        let bad = |detail| failed(io::ErrorKind::InvalidData, detail);
         fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -139,13 +154,12 @@ impl Database {
             .mode(0o600)
             .open(&path)?;
         let mut conn = Connection::open(&path).map_err(|e| bad(e.to_string()))?;
-        let configure = |conn: &mut Connection| -> rusqlite::Result<()> {
+        // The version of a database that a newer host wrote.
+        let configure = |conn: &mut Connection| -> rusqlite::Result<Option<i64>> {
             conn.busy_timeout(Duration::from_secs(30))?;
             let found = version(conn)?;
             if found > SCHEMA_VERSION {
-                return Err(rusqlite::Error::InvalidParameterName(format!(
-                    "schema version {found} is newer than the {SCHEMA_VERSION} this host knows"
-                )));
+                return Ok(Some(found));
             }
             conn.pragma_update(None, "synchronous", "FULL")?;
             conn.pragma_update(None, "foreign_keys", "ON")?;
@@ -154,9 +168,7 @@ impl Database {
                 // Another host may have migrated while this one waited for the lock.
                 let current = version(&tx)?;
                 if current > SCHEMA_VERSION {
-                    return Err(rusqlite::Error::InvalidParameterName(format!(
-                        "schema version {current} is newer than the {SCHEMA_VERSION} this host knows"
-                    )));
+                    return Ok(Some(current));
                 }
                 if (1..4).contains(&current) {
                     let legacy: i64 =
@@ -172,14 +184,22 @@ impl Database {
                 tx.commit()?;
             }
             conn.query_row("PRAGMA journal_mode=WAL", [], |row| row.get::<_, String>(0))?;
-            Ok(())
+            Ok(None)
         };
         // Switching to WAL and reading the first page do not always wait for the busy timeout
         // when another host is opening the same new store, so a busy answer is retried here.
         let deadline = std::time::Instant::now() + Duration::from_secs(30);
         loop {
             match configure(&mut conn) {
-                Ok(()) => break,
+                Ok(None) => break,
+                Ok(Some(newer)) => {
+                    return Err(failed(
+                        io::ErrorKind::Unsupported,
+                        format!(
+                            "schema version {newer} is newer than the {SCHEMA_VERSION} this host knows"
+                        ),
+                    ));
+                }
                 Err(rusqlite::Error::InvalidParameterName(text)) => return Err(bad(text)),
                 Err(rusqlite::Error::SqliteFailure(failure, _))
                     if matches!(

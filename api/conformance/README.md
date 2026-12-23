@@ -116,7 +116,7 @@ Operations of a machine handle take `on`.
 | --- | --- | --- |
 | `negotiate` | | capabilities (`volumes`, `machineLeaseMs`, `hostId`, ...) |
 | `openDisk` | `id` | system disk |
-| `start` | `name?`, `system?` \| `image?`, `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path, readOnly?, guestUid?, guestGid?}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat), `lease?`, `detached?` (the machine outlives its client until deleted; not with `lease`) | machine (`forward`: `address`, `port`, `guestPort`) |
+| `start` | `name?`, `system?` \| `image?` \| `snapshot?` (handle or name), `cpus?`, `memoryMiB?`, `network?`, `mounts?: [{volume, path, readOnly?, guestUid?, guestGid?}]`, `networkTimeoutMs?`, `forward?` (guest TCP port, needs `network` nat), `lease?`, `detached?` (the machine outlives its client until deleted; not with `lease`) | machine (`forward`: `address`, `port`, `guestPort`) |
 | `inspect`, `stop`, `destroy` | `destroy` also accepts `id` without a handle | machine (`id`, `name`, `state`, `mounts`, `imageDigest`) |
 | `restart` | `options?` | machine |
 | `machines.own`, `machines.ownership` | `id` | `code` the host answers an owner stream with (`FailedPrecondition` for a detached machine) / `ownershipMode` it reports (`OWNERSHIP_MODE_DETACHED`); both through the generated gRPC client |
@@ -131,8 +131,9 @@ Operations of a machine handle take `on`.
 | `files.read` / `files.write` | `path` (, `data`, `options?`: `maxBytes`, `mode`) | bytes / `sizeBytes` |
 | `seal` | `diskId` | system disk |
 | `fork` | `options?` (`volumeMode?`: `shared` or `copy`) on a machine, or `source` (machine or id) | machine |
-| `snapshot` / `commit` | `name` / `tag`, `options?` (`volumeMode?` for a snapshot) on a machine | snapshot / image |
+| `snapshot` / `commit` | `name` / `tag`, `options?` (`memory?`, `volumeMode?` for a snapshot) on a machine | snapshot / image |
 | `openSnapshot`, `removeSnapshot`, `restore` | `snapshot` (handle or name) | snapshot / machine |
+| `listSnapshots` | | list |
 | `createVolume` | `name`, `path?` | volume (`id`, `name`, `path`, `mounted`) |
 | `openVolume`, `removeVolume` | `volume` (handle or name) | volume |
 | `images.load` / `images.save` | `path` (, `tag?`) / `image`, `path` | image |

@@ -63,8 +63,9 @@ export interface MachineHandleOps<M> {
    */
   fork(options?: ForkOptions): Promise<M>;
   /**
-   * Saves a running machine's disk and memory at one paused instant under a host-scoped name
-   * and keeps the machine running. Snapshots live for the host session, not beyond it.
+   * Saves a running machine's disk under a name and keeps the machine running. The snapshot stays
+   * until it is removed, and a builder's `snapshot` starts machines from it. With `memory` it also
+   * saves the memory, for `restore`, and lives for the host session only.
    */
   snapshot(name: string, options?: SnapshotOptions): Promise<Snapshot>;
   /**
@@ -100,15 +101,21 @@ export interface MachineClientOps<M, B> {
    */
   fork(source: M | string, options?: ForkOptions): Promise<M>;
   /**
-   * Saves a running machine's disk and memory at one paused instant under a host-scoped name
-   * and keeps the machine running. Snapshots live for the host session, not beyond it.
+   * Saves a running machine's disk under a name and keeps the machine running. The snapshot stays
+   * until it is removed, and a builder's `snapshot` starts machines from it. With `memory` it also
+   * saves the memory, for `restore`, and lives for the host session only.
    */
   snapshot(source: M | string, name: string, options?: SnapshotOptions): Promise<Snapshot>;
+  /** Lists the snapshots of the host, in id order. */
+  listSnapshots(): Promise<readonly Snapshot[]>;
   /** Resolves a snapshot by name, optionally pinned to the id it was issued for. */
   openSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
-  /** Deletes the snapshot. Machines already restored from it keep running. */
+  /** Deletes the snapshot. Machines already started or restored from it keep running. */
   removeSnapshot(snapshot: Snapshot | string): Promise<Snapshot>;
-  /** Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot. */
+  /**
+   * Starts a new machine from the disk and memory of a snapshot taken with `memory`. Never falls
+   * back to a cold boot.
+   */
   restore(snapshot: Snapshot | string, options?: RestoreOptions): Promise<M>;
   /**
    * Registers a host directory under `name`, or creates a managed one when no `path` is given;

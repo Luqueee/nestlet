@@ -27,5 +27,6 @@ export function toHostCapabilities(value: WireNegotiateCapabilitiesResponse): Ho
     natNetwork: value.natNetwork,
     tcpForward: value.tcpForward,
     machineProcess: value.machineProcess,
+    diskSnapshots: value.diskSnapshots,
   });
 }

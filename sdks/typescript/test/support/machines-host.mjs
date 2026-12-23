@@ -5,9 +5,11 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
 import { MachineState } from '../../dist/generated/machines_pb.js';
+import { SnapshotKind } from '../../dist/generated/snapshot_pb.js';
 import { Fail, statusOf } from './fail.mjs';
 import { withOwner } from './owner-host.mjs';
 import { methods, typeName } from './methods.mjs';
+import { noRequests } from './requests.mjs';
 
 export { Fail, statusOf };
 
@@ -66,7 +68,12 @@ export const wire = (/** @type {string} */ id, /** @type {MachineState} */ state
   state,
 });
 
-export const stored = (/** @type {string} */ name, source = 'm-1', id = `s-${name}`) => ({
+export const stored = (
+  /** @type {string} */ name,
+  source = 'm-1',
+  id = `s-${name}`,
+  containsMemory = true,
+) => ({
   name,
   id,
   sourceMachineId: source,
@@ -78,7 +85,8 @@ export const stored = (/** @type {string} */ name, source = 'm-1', id = `s-${nam
     { property: 'qemu', value: '11.0' },
     { property: 'cpu', value: 'host' },
   ],
-  containsMemory: true,
+  containsMemory,
+  sizeBytes: 4096n,
 });
 
 export const mib = 1n << 20n;
@@ -105,6 +113,7 @@ const defaults = {
     tcpForward: true,
     liveDiskCapture: true,
     memoryCheckpoint: true,
+    diskSnapshots: true,
     volumes: true,
     images: false,
     hostId: '',
@@ -124,7 +133,8 @@ const defaults = {
     stdoutTruncated: true,
   }),
   fork: (r) => wire('m-fork', MachineState.RUNNING, r.name),
-  snapshot: (r) => stored(r.name, r.source),
+  snapshot: (r) => stored(r.name, r.source, undefined, r.kind === SnapshotKind.MEMORY),
+  listSnapshots: () => ({ snapshots: [stored('s')], nextPageToken: '' }),
   openSnapshot: (r) => stored(r.name),
   removeSnapshot: (r) => stored(r.name),
   restore: (r) => ({
@@ -167,6 +177,9 @@ function serve(h, requests, order, extra) {
     Exec: entry(methods.exec, h.exec, (r) => requests.exec.push(r)),
     Fork: entry(methods.fork, h.fork, (r) => requests.fork.push(r)),
     Snapshot: entry(methods.snapshot, h.snapshot, (r) => requests.snapshot.push(r)),
+    ListSnapshots: entry(methods.listSnapshots, h.listSnapshots, (r) =>
+      requests.listSnapshots.push(r),
+    ),
     OpenSnapshot: entry(methods.openSnapshot, h.openSnapshot, (r) => requests.openSnapshot.push(r)),
     RemoveSnapshot: entry(methods.removeSnapshot, h.removeSnapshot, (r) =>
       requests.removeSnapshot.push(r),
@@ -203,27 +216,7 @@ function serve(h, requests, order, extra) {
 export async function fakeHost(handlers = {}, extra = { definitions: {}, implementations: {} }) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-machines-'));
   const socket = join(directory, 'host.sock');
-  /** @type {Requests} */
-  const requests = {
-    negotiate: [],
-    openDisk: [],
-    start: [],
-    inspect: [],
-    exec: [],
-    fork: [],
-    snapshot: [],
-    openSnapshot: [],
-    removeSnapshot: [],
-    restore: [],
-    stop: [],
-    restart: [],
-    seal: [],
-    destroy: [],
-    own: [],
-    createVolume: [],
-    openVolume: [],
-    removeVolume: [],
-  };
+  const requests = noRequests();
   /** @type {Owner[]} */
   const owners = [];
   /** @type {string[]} */

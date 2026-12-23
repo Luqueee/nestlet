@@ -88,14 +88,17 @@ service MachinesService {
   // RAM or processes, never publishes a disk or snapshot, and leaves the source running.
   // Replay rules are those of CreateMachine.
   rpc ForkMachine(ForkMachineRequest) returns (Machine);
-  // Saves a running machine's disk and memory at one paused instant under a host-scoped name
-  // and keeps the machine running. Snapshots live for the host session, not beyond it.
+  // Saves a running machine's disk, or its disk and memory at one paused instant, under a name of
+  // the caller and keeps the machine running. Disk snapshots stay until they are deleted; memory
+  // snapshots live for the host session, not beyond it.
   rpc CreateSnapshot(CreateSnapshotRequest) returns (.nestlet.machines.v1.Snapshot);
   // Resolves a snapshot by name, optionally pinned to the id it was issued for.
   rpc GetSnapshot(GetSnapshotRequest) returns (.nestlet.machines.v1.Snapshot);
-  // Deletes the snapshot. Machines already restored from it keep running.
+  // Lists the caller's snapshots of both kinds, one page at a time.
+  rpc ListSnapshots(ListSnapshotsRequest) returns (ListSnapshotsResponse);
+  // Deletes the snapshot. Machines already started or restored from it keep running.
   rpc DeleteSnapshot(DeleteSnapshotRequest) returns (.nestlet.machines.v1.Snapshot);
-  // Starts a new machine from a snapshot's disk and memory. Never falls back to a cold boot.
+  // Starts a new machine from a memory snapshot's disk and memory. Never falls back to a cold boot.
   rpc RestoreSnapshot(RestoreSnapshotRequest) returns (RestoreSnapshotResponse);
   // Creates an empty durable volume. ALREADY_EXISTS for a taken name, RESOURCE_EXHAUSTED when
   // the size is above the host's per-volume limit or the total quota.

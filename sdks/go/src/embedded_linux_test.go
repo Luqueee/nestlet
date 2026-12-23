@@ -139,7 +139,7 @@ func TestEmbeddedImportSystemDisk(t *testing.T) {
 	if err != nil {
 		t.Fatalf("boot imported disk: %v", err)
 	}
-	if _, err := machine.Snapshot(ctx, "import-snapshot", nil); err != nil {
+	if _, err := machine.Snapshot(ctx, "import-snapshot", &SnapshotOptions{Memory: true}); err != nil {
 		t.Fatalf("snapshot imported disk: %v", err)
 	}
 	if _, err := machine.Fork(ctx, nil); err != nil {

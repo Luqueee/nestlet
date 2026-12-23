@@ -6,6 +6,8 @@ export interface CreateMachineOptions {
   readonly name?: string;
   readonly diskId?: string;
   readonly image?: { readonly hostId?: string; readonly reference: string };
+  /** The name of a disk snapshot to start from instead of `diskId` or `image`. */
+  readonly snapshot?: string;
   readonly cpus?: number;
   readonly memoryMib?: number;
   readonly network?: NetworkInput;

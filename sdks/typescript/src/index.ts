@@ -82,7 +82,7 @@ export type {
 
 export { HostSetupError } from './host/errors';
 export { Image, Machine, Snapshot, SystemDisk, Volume } from './entry';
-export type { ImageReference, StartOptions } from './entry';
+export type { ImageReference, SnapshotReference, StartOptions } from './entry';
 
 /** Creates a lazy client. Without a socket it owns an embedded runtime, started on first use. */
 export function createNestletClient(options: NestletClientOptions = {}): NestletClient {

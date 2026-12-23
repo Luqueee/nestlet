@@ -51,18 +51,20 @@ pub enum StorageFileMode {
 
 /// The data directory of the embedded runtimes of one user, opened by one of them.
 ///
-/// Images and prepared disks stay in it for later runs. Everything else goes below
+/// Images, prepared disks and disk snapshots stay in it for later runs, with a database that
+/// lists the snapshots. Everything else goes below
 /// [`Self::session`], a directory only this runtime uses: it is removed when the storage is
 /// dropped, or by the next runtime to open the data directory if the process died first.
 /// Concurrent runtimes may share a data directory. It is private to the user, but no boundary
 /// against other processes of that user.
 ///
-/// Metadata that dies with the runtime is in memory.
+/// Metadata of what dies with the runtime is in memory.
 pub struct RuntimeStorage {
     // Removed through `directory`, so dropped before it.
     session: StagingArea,
     directory: OwnedFd,
     database: Arc<crate::state::Database>,
+    kept: Arc<crate::state::Database>,
     #[cfg(test)]
     _scratch: Option<tempfile::TempDir>,
 }
@@ -132,11 +134,22 @@ impl RuntimeStorage {
                 "it is on a network file system ({name}); choose a local directory"
             )));
         }
+        // Before the session: a directory of a newer SDK is left as it is.
+        let kept = crate::state::Database::open(path).map_err(|error| {
+            if error.kind() == io::ErrorKind::Unsupported {
+                refused(format!(
+                    "a newer Nestlet SDK wrote it; update this one or choose another directory with `dataDir`: {error}"
+                ))
+            } else {
+                failed(error)
+            }
+        })?;
         let session = StagingArea::open(&logical_root(&directory).join("run")).map_err(failed)?;
         Ok(Self {
             session,
             directory,
             database: Arc::new(crate::state::Database::in_memory()?),
+            kept: Arc::new(kept),
             #[cfg(test)]
             _scratch: None,
         })
@@ -185,6 +198,11 @@ impl RuntimeStorage {
 
     pub(crate) fn database(&self) -> Arc<crate::state::Database> {
         self.database.clone()
+    }
+
+    /// The metadata of what stays for later runs.
+    pub(crate) fn kept(&self) -> Arc<crate::state::Database> {
+        self.kept.clone()
     }
 
     pub(crate) fn relative_path<'a>(&self, path: &'a Path) -> io::Result<&'a Path> {
