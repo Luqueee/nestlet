@@ -98,6 +98,9 @@ fn challenge(value: &str) -> (String, Vec<(String, String)>) {
     (scheme.to_ascii_lowercase(), pairs)
 }
 
+/// Registries answer the same for a private image and for one that does not exist.
+const REFUSED: &str = "the image does not exist or this host has no access to it";
+
 struct Session<'a> {
     registries: &'a Registries,
     registry: &'a Registry,
@@ -145,7 +148,7 @@ impl Session<'_> {
             }
             return match status {
                 200..=299 => Ok(response),
-                401 | 403 => Err(denied("the registry refused access to this image")),
+                401 | 403 => Err(denied(REFUSED)),
                 404 => Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "the registry has no such image",
@@ -153,7 +156,7 @@ impl Session<'_> {
                 _ => Err(unavailable(format!("the registry answered {status}"))),
             };
         }
-        Err(denied("the registry refused access to this image"))
+        Err(denied(REFUSED))
     }
 
     /// An `Authorization` value for the registry's challenge. Credentials are sent only to the
@@ -202,7 +205,11 @@ impl Session<'_> {
                 )
                 .await?;
                 if !response.status().is_success() {
-                    return Err(denied("the token service refused access"));
+                    return Err(denied(if basic.is_some() {
+                        "the token service refused this host's credentials"
+                    } else {
+                        REFUSED
+                    }));
                 }
                 let body = read_limited(response.body_mut(), TOKEN_BYTES).await?;
                 let json: Value =

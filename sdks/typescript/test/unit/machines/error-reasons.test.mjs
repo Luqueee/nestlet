@@ -60,6 +60,25 @@ await test('rewording a host message with the same reason changes no kind', asyn
   }
 });
 
+await test('a refused pull names the image and never the host text', async () => {
+  const image = 'docker.io/library/app:latest';
+  for (const [code, reason, message] of /** @type {const} */ ([
+    [
+      status.PERMISSION_DENIED,
+      'registry_denied',
+      `Machine openDisk failed: registry-denied (gRPC 7): ${image} does not exist or the host has no access to it`,
+    ],
+    [
+      status.NOT_FOUND,
+      'image_not_found_in_registry',
+      `Machine openDisk failed: image-not-found-in-registry (gRPC 5): ${image} does not exist`,
+    ],
+  ])) {
+    const error = await kindOf(new Fail(code, 'secret', reason, { image }));
+    assert.equal(error.message, message);
+  }
+});
+
 await test('a host that reports no reason maps to the generic kinds', async () => {
   for (const [code, expected] of /** @type {const} */ ([
     [status.INVALID_ARGUMENT, 'invalid-argument'],

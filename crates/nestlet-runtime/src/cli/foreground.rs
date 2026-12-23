@@ -356,9 +356,10 @@ async fn process(
 /// a refused image) is the message; anything else stays generic.
 fn start_failure(status: &tonic::Status, network: bool) -> Error {
     match status.code() {
-        tonic::Code::InvalidArgument | tonic::Code::FailedPrecondition | tonic::Code::NotFound => {
-            io::Error::other(status.message().to_owned()).into()
-        }
+        tonic::Code::InvalidArgument
+        | tonic::Code::FailedPrecondition
+        | tonic::Code::NotFound
+        | tonic::Code::PermissionDenied => io::Error::other(status.message().to_owned()).into(),
         _ if network => error("network-enabled machine failed to start"),
         _ => error("machine failed to start"),
     }
@@ -407,6 +408,11 @@ mod tests {
             "nat network needs passt, which this host does not have: install the passt package";
         let refused = tonic::Status::failed_precondition(passt);
         assert_eq!(start_failure(&refused, true).to_string(), passt);
+        let image = tonic::Status::permission_denied("the image does not exist");
+        assert_eq!(
+            start_failure(&image, false).to_string(),
+            "the image does not exist"
+        );
         let lost = tonic::Status::unavailable("connection reset");
         assert_eq!(
             start_failure(&lost, true).to_string(),

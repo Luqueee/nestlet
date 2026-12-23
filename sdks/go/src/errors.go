@@ -47,7 +47,16 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	return fmt.Sprintf("nestlet: %s failed: %s (gRPC %d)", e.Operation, e.Kind, uint32(e.Code))
+	text := fmt.Sprintf("nestlet: %s failed: %s (gRPC %d)", e.Operation, e.Kind, uint32(e.Code))
+	image := e.Metadata["image"]
+	switch {
+	case image == "": // an old host does not name it
+	case e.Kind == KindRegistryDenied:
+		text += ": " + image + " does not exist or the host has no access to it"
+	case e.Kind == KindImageNotFoundInRegistry:
+		text += ": " + image + " does not exist"
+	}
+	return text
 }
 
 // ReasonOf is the reason of an error of this package: the host's, or invalid_argument for a

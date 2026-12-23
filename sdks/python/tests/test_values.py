@@ -56,6 +56,15 @@ class Durations(unittest.TestCase):
 
 
 class Errors(unittest.TestCase):
+    def test_a_refused_pull_names_the_image(self) -> None:
+        image = "docker.io/library/app:latest"
+        for code, kind, reason in (
+            (7, ErrorKind.REGISTRY_DENIED, "does not exist or the host has no access to it"),
+            (5, ErrorKind.IMAGE_NOT_FOUND_IN_REGISTRY, "does not exist"),
+        ):
+            error = OperationError("start", code, kind=kind, metadata={"image": image})
+            self.assertEqual(str(error), f"start failed: {kind} (gRPC {code}): {image} {reason}")
+
     def test_errors_cross_processes(self) -> None:
         error = OperationError(
             "start",

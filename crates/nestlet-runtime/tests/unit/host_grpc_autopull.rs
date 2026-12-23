@@ -213,7 +213,7 @@ async fn a_refused_or_failed_pull_fails_the_start_and_leaves_nothing() {
     assert_reason(
         &error,
         "image_not_found_in_registry",
-        &[("registry", &registry.name())],
+        &[("registry", &registry.name()), ("image", &missing)],
     );
     f.assert_untouched();
     // No manifest was served: the unpermitted reference never connected.

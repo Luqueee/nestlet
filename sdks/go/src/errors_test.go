@@ -133,3 +133,19 @@ func TestDiagnosticsBounds(t *testing.T) {
 		t.Fatal(len(got))
 	}
 }
+
+func TestRefusedPullNamesTheImage(t *testing.T) {
+	image := "docker.io/library/app:latest"
+	for _, c := range []struct {
+		code         codes.Code
+		reason, want string
+	}{
+		{codes.PermissionDenied, "registry_denied", "nestlet: start failed: registry-denied (gRPC 7): " + image + " does not exist or the host has no access to it"},
+		{codes.NotFound, "image_not_found_in_registry", "nestlet: start failed: image-not-found-in-registry (gRPC 5): " + image + " does not exist"},
+	} {
+		err := failure(context.Background(), "start", withInfo(t, c.code, c.reason, map[string]string{"image": image}))
+		if err.Error() != c.want {
+			t.Errorf("got %q, want %q", err, c.want)
+		}
+	}
+}

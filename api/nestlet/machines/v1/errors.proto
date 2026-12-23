@@ -67,9 +67,10 @@ enum ErrorReason {
   ERROR_REASON_IMAGE_IN_USE = 30 [(nestlet.error_kind) = "image-in-use"];
   // PERMISSION_DENIED. The host's policy does not allow the registry. Metadata: `registry`.
   ERROR_REASON_REGISTRY_NOT_PERMITTED = 31 [(nestlet.error_kind) = "registry-not-permitted"];
-  // PERMISSION_DENIED. The registry refused the pull. Metadata: `registry`.
+  // PERMISSION_DENIED. The registry refused the pull: the image does not exist or the host has no
+  // access to it. Metadata: `registry` and `image`, the full reference.
   ERROR_REASON_REGISTRY_DENIED = 32 [(nestlet.error_kind) = "registry-denied"];
-  // NOT_FOUND. The registry has no such image. Metadata: `registry`.
+  // NOT_FOUND. The registry has no such image. Metadata: `registry` and `image`, the full reference.
   ERROR_REASON_IMAGE_NOT_FOUND_IN_REGISTRY = 33 [(nestlet.error_kind) = "image-not-found-in-registry"];
   // NOT_FOUND. The file does not exist in the guest.
   ERROR_REASON_FILE_NOT_FOUND = 34 [(nestlet.error_kind) = "file-not-found"];
