@@ -14,6 +14,9 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"runtime/debug"
+	"runtime/metrics"
+	"time"
 
 	"github.com/containers/gvisor-tap-vsock/pkg/types"
 	"github.com/containers/gvisor-tap-vsock/pkg/virtualnetwork"
@@ -25,6 +28,11 @@ const (
 	// An address of a block reserved for documentation (RFC 5737): it never answers.
 	nowhere = "192.0.2.1"
 )
+
+// The library keeps memory for every flow, name query and link address of a guest, and limits none
+// of them. A guest that fills this much loses its network, not the memory of the host. A hundred
+// fast downloads at once took 750 MiB.
+var memoryLimit uint64 = 1 << 30
 
 type config struct {
 	Guest    netip.Prefix `json:"guest"`
@@ -69,16 +77,31 @@ func run(stdin io.Reader, ready io.Writer) error {
 	if err != nil {
 		return err
 	}
-	stopped := make(chan error, 2)
+	stopped := make(chan error, 3)
 	go func() {
 		_, _ = io.Copy(io.Discard, stdin)
 		stopped <- nil
 	}()
 	go func() { stopped <- serve() }()
+	go func() { stopped <- fillMemory() }()
 	if _, err := fmt.Fprintln(ready, "ready"); err != nil {
 		return err
 	}
 	return <-stopped
+}
+
+// fillMemory returns when the process uses more than memoryLimit.
+func fillMemory() error {
+	// Near the limit the collector runs more often, so garbage does not count as use.
+	debug.SetMemoryLimit(int64(memoryLimit / 4 * 3))
+	used := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	for {
+		time.Sleep(100 * time.Millisecond)
+		metrics.Read(used)
+		if used[0].Value.Uint64()-used[1].Value.Uint64() > memoryLimit {
+			return fmt.Errorf("the machine made it use more than %d MiB of memory", memoryLimit>>20)
+		}
+	}
 }
 
 // network is the configuration of the library. Its HTTP API is served nowhere, neither to the

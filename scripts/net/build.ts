@@ -22,7 +22,7 @@ const cwd = `${root}/helpers/net`;
 
 async function licences(title: string, dir: string): Promise<string> {
   const files = (await readdir(dir))
-    .filter((file) => /^(LICENSE|COPYING|NOTICE)([._-].*)?$/i.test(file))
+    .filter((file) => /^(LICENSE|COPYING|COPYRIGHT|NOTICE)([._-].*)?$/i.test(file))
     .sort();
   if (!files.length) fail(`${title} has no licence file in ${dir}`);
   const texts = await Promise.all(

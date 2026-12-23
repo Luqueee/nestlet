@@ -377,4 +377,12 @@ async fn real_qemu_nestlet_net_stops_a_root_guest_that_forges_packets() {
 
     // The gateway serves names and nothing else: no port of it could open a forward.
     assert_eq!(forge("10.0.2.2", "tcp", 1, u16::MAX).await, "open 53\n");
+
+    // A flow for every port fills its memory limit: the guest loses its network, and only that.
+    assert_eq!(fx.network_programs().len(), 1);
+    fx.exec(&id, &["/workload", "forge", "0.0.0.0", "udp", "1", "65535"])
+        .await;
+    no_network_program_within(fx.root.path(), "a flood").await;
+    let (code, output) = fx.exec(&id, &["/workload", "explicit", "argument"]).await;
+    assert_eq!(code, 0, "{output}");
 }

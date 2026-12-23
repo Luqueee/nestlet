@@ -23,7 +23,9 @@ It has no arguments. It reads one JSON object from standard input:
 
 It prints `ready` when it listens for the machine and on every forward. It exits with 0 when its
 standard input closes or the machine disconnects, and with 1 and `nestlet-net: <reason>` on
-standard error when it cannot start.
+standard error when it cannot start or uses more than 1 GiB of memory. The library limits neither
+the flows nor the link addresses of a guest, so one that floods it loses its network until the
+machine starts again.
 
 The guest reaches the outside through the host's own connections, IPv4 only. The gateway answers
 DNS with the resolver of the host, and DHCP. Nothing else of the gateway answers, and there is no

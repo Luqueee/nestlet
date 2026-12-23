@@ -24,6 +24,7 @@ const runHelper = "NESTLET_NET_TEST_RUN"
 // The test program is also the helper, so every test drives a real process.
 func TestMain(m *testing.M) {
 	if os.Getenv(runHelper) != "" {
+		memoryLimit = 64 << 20
 		main()
 		return
 	}
@@ -121,19 +122,24 @@ func TestInvalidConfigurationIsRefused(t *testing.T) {
 		"unknown field": {`{"guests":"10.0.2.15/24"}` + "\n", "unknown field"},
 		"no addresses":  {`{"qemu_socket":"net.sock"}` + "\n", "one subnet"},
 		"gateway outside the subnet": {
-			`{"guest":"10.0.2.15/24","gateway":"10.0.3.2","qemu_socket":"net.sock"}` + "\n", "one subnet"},
+			`{"guest":"10.0.2.15/24","gateway":"10.0.3.2","qemu_socket":"net.sock"}` + "\n", "one subnet",
+		},
 		"IPv6": {`{"guest":"fd00::15/64","gateway":"fd00::2","qemu_socket":"net.sock"}` + "\n", "one subnet"},
 		"forward on every address": {
-			socketConfig(socket, `{"host":"0.0.0.0:8080","guest":80}`), "must be IPv4 loopback"},
+			socketConfig(socket, `{"host":"0.0.0.0:8080","guest":80}`), "must be IPv4 loopback",
+		},
 		"forward on a public address": {
-			socketConfig(socket, `{"host":"192.0.2.7:8080","guest":80}`), "must be IPv4 loopback"},
+			socketConfig(socket, `{"host":"192.0.2.7:8080","guest":80}`), "must be IPv4 loopback",
+		},
 		"forward to no port": {socketConfig(socket, `{"host":"127.0.0.1:8080"}`), "port nonzero"},
 		"forward on a taken port": {
-			socketConfig(socket, fmt.Sprintf(`{"host":%q,"guest":80}`, taken.Addr())), taken.Addr().String()},
+			socketConfig(socket, fmt.Sprintf(`{"host":%q,"guest":80}`, taken.Addr())), taken.Addr().String(),
+		},
 		"no connection": {`{"guest":"10.0.2.15/24","gateway":"10.0.2.2"}` + "\n", "either qemu_socket or datagram_fd"},
 		"two connections": {
 			`{"guest":"10.0.2.15/24","gateway":"10.0.2.2","qemu_socket":"net.sock","datagram_fd":3}` + "\n",
-			"either qemu_socket or datagram_fd"},
+			"either qemu_socket or datagram_fd",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := start(t, c.config)
@@ -186,10 +192,66 @@ func TestForgedPacketsReachTheOutsideButNotTheLoopback(t *testing.T) {
 	h := start(t, socketConfig(socket, ""))
 	h.waitReady(t)
 	machine := dialMachine(t, socket)
-	checkForgedPackets(t, func(frame []byte) error {
-		_, err := machine.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(frame))), frame...))
-		return err
-	})
+	checkForgedPackets(t, func(frame []byte) error { return writeFrame(machine, frame) })
+}
+
+// The host's own network may have a computer with the address of the gateway. Here it is the host.
+func TestGatewayIsNoComputerOfTheHostsNetwork(t *testing.T) {
+	outside := hostAddress(t)
+	guest := outside.As4()
+	guest[3] ^= 1
+	service, err := net.Listen("tcp4", netip.AddrPortFrom(outside, 0).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	reached := make(chan struct{}, 1)
+	go func() {
+		if conn, err := service.Accept(); err == nil {
+			conn.Close()
+			reached <- struct{}{}
+		}
+	}()
+	socket := socketPath(t)
+	h := start(t, fmt.Sprintf(`{"guest":"%s/24","gateway":%q,"qemu_socket":%q}`+"\n", netip.AddrFrom4(guest), outside, socket))
+	h.waitReady(t)
+	machine := dialMachine(t, socket)
+	// The gateway does take the packets: it answers the second one, on its port for names.
+	for _, port := range []int{service.Addr().(*net.TCPAddr).Port, 53} {
+		if err := writeFrame(machine, forge(t, netip.AddrFrom4(guest).String(), outside.String(), port, false)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = machine.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := machine.Read(make([]byte, 64)); err != nil {
+		t.Fatalf("the gateway did not answer: %v", err)
+	}
+	select {
+	case <-reached:
+		t.Fatal("a packet for the gateway reached the computer with its address")
+	case <-time.After(500 * time.Millisecond):
+	}
+}
+
+func TestEndsWhenItsMachineFillsTheMemory(t *testing.T) {
+	socket := socketPath(t)
+	h := start(t, socketConfig(socket, ""))
+	h.waitReady(t)
+	machine := dialMachine(t, socket)
+	// Each port is one more flow. Writing fails once the helper is gone.
+	for port := 1; port < 10000; port++ {
+		if writeFrame(machine, forge(t, "10.0.2.15", "0.0.0.0", port, true)) != nil {
+			break
+		}
+	}
+	if err := h.waitExit(t); err == nil || !strings.Contains(h.stderr.String(), "MiB of memory") {
+		t.Fatalf("exit %v: %s", err, h.stderr.String())
+	}
+}
+
+func writeFrame(machine net.Conn, frame []byte) error {
+	_, err := machine.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(frame))), frame...))
+	return err
 }
 
 func dialMachine(t *testing.T, socket string) net.Conn {
@@ -244,8 +306,8 @@ func checkForgedPackets(t *testing.T, send func([]byte) error) {
 		}
 		for _, target := range targets {
 			for _, frame := range [][]byte{
-				forge(t, target, tcp.Addr().(*net.TCPAddr).Port, false),
-				forge(t, target, udp.LocalAddr().(*net.UDPAddr).Port, true),
+				forge(t, "10.0.2.15", target, tcp.Addr().(*net.TCPAddr).Port, false),
+				forge(t, "10.0.2.15", target, udp.LocalAddr().(*net.UDPAddr).Port, true),
 			} {
 				if err := send(frame); err != nil {
 					t.Fatal(err)
@@ -286,7 +348,7 @@ func hostAddress(t *testing.T) netip.Addr {
 }
 
 // forge is an Ethernet frame of the guest with a TCP SYN, or a UDP datagram, for address:port.
-func forge(t *testing.T, address string, port int, datagram bool) []byte {
+func forge(t *testing.T, guest, address string, port int, datagram bool) []byte {
 	t.Helper()
 	gateway, _ := net.ParseMAC(gatewayMAC)
 	ethernet := &layers.Ethernet{
@@ -296,7 +358,7 @@ func forge(t *testing.T, address string, port int, datagram bool) []byte {
 	}
 	ip := &layers.IPv4{
 		Version: 4, TTL: 64, Protocol: layers.IPProtocolTCP,
-		SrcIP: net.IPv4(10, 0, 2, 15), DstIP: net.ParseIP(address),
+		SrcIP: net.ParseIP(guest), DstIP: net.ParseIP(address),
 	}
 	tcp := &layers.TCP{SrcPort: 40000, DstPort: layers.TCPPort(port), Seq: 1, SYN: true, Window: 65535}
 	udp := &layers.UDP{SrcPort: 40000, DstPort: layers.UDPPort(port)}

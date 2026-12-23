@@ -44,6 +44,8 @@ impl NestletNet {
             ));
         }
         let socket = dir.join("net.sock");
+        // A start that failed before QEMU connected leaves it.
+        let _ = std::fs::remove_file(&socket);
         let forwards: Vec<_> = network
             .forwards
             .iter()
