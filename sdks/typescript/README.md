@@ -29,9 +29,9 @@ The embedded runtime requires Linux x86-64, accessible `/dev/kvm`, and user name
 ```ts
 import { Machine } from 'nestlet';
 
-await using machine = await Machine.start({ image: 'app:latest' });
+await using machine = await Machine.start({ image: 'alpine' });
 const result = await machine.exec(['uname', '-a']);
-console.log(result.stdout);
+console.log(new TextDecoder().decode(result.stdout));
 ```
 
 The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and memory snapshot. Disk snapshots stay on disk until you remove them. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.

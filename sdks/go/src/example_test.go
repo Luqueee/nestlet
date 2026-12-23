@@ -27,7 +27,7 @@ func ExampleOpenLocal() {
 func Example() {
 	ctx := context.Background()
 
-	machine, err := nestlet.Start(ctx, "app:latest")
+	machine, err := nestlet.Start(ctx, "alpine")
 	if err != nil {
 		log.Fatal(err)
 	}
