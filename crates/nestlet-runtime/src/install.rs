@@ -14,6 +14,23 @@ use std::{
 
 /// The guest assets are versioned with the host that uses them.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The branch and commit of a build of `branch-build.yml`; a published version has none.
+pub const BRANCH_BUILD: Option<(&str, &str)> = match (
+    option_env!("NESTLET_BUILD_BRANCH"),
+    option_env!("NESTLET_BUILD_COMMIT"),
+) {
+    (Some(branch), Some(commit)) => Some((branch, commit)),
+    _ => None,
+};
+
+/// What `--version` prints: [`VERSION`], and `+` with the start of the commit in a branch build.
+pub fn build_version() -> String {
+    match BRANCH_BUILD {
+        Some((_, commit)) => format!("{VERSION}+{commit:.8}"),
+        None => VERSION.to_owned(),
+    }
+}
 /// Linux kernel image of the controlled guest.
 pub const KERNEL: &str = "kernel";
 /// Controlled guest initramfs holding the agent and the preparation helper.

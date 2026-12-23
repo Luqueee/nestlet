@@ -64,7 +64,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = args.into_iter();
     let first = args.next();
     if first.as_deref() == Some("--version".as_ref()) {
-        println!("nestletd {}", nestlet_runtime::install::VERSION);
+        println!("nestletd {}", nestlet_runtime::install::build_version());
         return Ok(());
     }
     // Asked by an update before it installs this binary: an older version could not open the state.

@@ -1,4 +1,5 @@
 // Reproducible release binaries: `bun run release:binaries [--out DIR] [--work DIR]`.
+// `--branch NAME --commit SHA` makes a branch build: its version is <crate version>+<commit, 8 characters>.
 // Writes nestlet-<version>-x86_64-linux-musl.tar.gz (bin/nestlet, bin/nestletd, README) and
 // nestlet-<version>-x86_64-linux-musl.tar.gz.sha256 into DIR (default dist/release/<crate version>).
 //
@@ -19,12 +20,16 @@ process.chdir(root);
 const args = Bun.argv.slice(2);
 const opts = new Map<string, string>();
 for (let i = 0; i < args.length; i += 2) {
-  if (!['--out', '--work'].includes(args[i]) || args[i + 1] === undefined)
-    fail('Usage: bun run release:binaries [--out DIR] [--work DIR]', 2);
+  if (!['--out', '--work', '--branch', '--commit'].includes(args[i]) || args[i + 1] === undefined)
+    fail('Usage: bun run release:binaries [--out DIR] [--work DIR] [--branch NAME --commit SHA]', 2);
   opts.set(args[i], args[i + 1]);
 }
 const crate = await Bun.file(`${root}/crates/nestlet-runtime/Cargo.toml`).text();
-const version = /^version = "([^"]+)"/m.exec(crate)?.[1] ?? fail('nestlet-runtime has no version');
+const [branch, commit] = [opts.get('--branch'), opts.get('--commit')];
+if (Boolean(branch) !== Boolean(commit) || !/^([0-9a-f]{40})?$/.test(commit ?? ''))
+  fail('a branch build needs --branch and --commit with the full SHA', 2);
+const base = /^version = "([^"]+)"/m.exec(crate)?.[1] ?? fail('nestlet-runtime has no version');
+const version = commit ? `${base}+${commit.slice(0, 8)}` : base;
 const abs = (p: string) => (p.startsWith('/') ? p : `${process.cwd()}/${p}`);
 const outDir = abs(opts.get('--out') ?? `${root}/dist/release/${version}`);
 const workDir = abs(opts.get('--work') ?? `${root}/dist/release/.work`);
@@ -48,7 +53,12 @@ await steps.run(
     'rustup', 'run', pins.rust, 'cargo', 'zigbuild', '--locked', '--release', '--target', target,
     '--target-dir', `${workDir}/target`, '-p', 'nestlet-runtime', ...bins.flatMap((b) => ['--bin', b]),
   ],
-  { env: { RUSTFLAGS: remap, CARGO_INCREMENTAL: '0', SOURCE_DATE_EPOCH: epoch } },
+  {
+    env: {
+      RUSTFLAGS: remap, CARGO_INCREMENTAL: '0', SOURCE_DATE_EPOCH: epoch,
+      ...(branch && commit && { NESTLET_BUILD_BRANCH: branch, NESTLET_BUILD_COMMIT: commit }),
+    },
+  },
 );
 
 steps.begin('archive');
