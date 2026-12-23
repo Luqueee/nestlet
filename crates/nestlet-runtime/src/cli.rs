@@ -301,12 +301,41 @@ fn mount(mount: args::Mount) -> wire::Mount {
     }
 }
 
-/// The inventory line of a machine; a destroyed one is gone, as a released workspace was.
+const INVENTORY_HEADER: [&str; 5] = ["NAME", "STATUS", "IMAGE", "UPTIME", "RESOURCES"];
+
+/// Rows aligned to their widest cell, with colored states.
+fn inventory_table(rows: &[[String; 5]]) -> String {
+    let widths: [usize; 4] = std::array::from_fn(|column| {
+        rows.iter()
+            .map(|row| row[column].chars().count())
+            .fold(INVENTORY_HEADER[column].len(), usize::max)
+    });
+    let mut table = String::new();
+    for row in std::iter::once(INVENTORY_HEADER.map(str::to_owned)).chain(rows.iter().cloned()) {
+        for (column, width) in widths.iter().enumerate() {
+            let cell = &row[column];
+            // Pad outside the color codes, which take no space on screen.
+            let padding = " ".repeat(width - cell.chars().count() + 3);
+            let cell = match (column, cell.as_str()) {
+                (1, "running") => style(cell, "32"),
+                (1, "stopped") => style(cell, "38;2;187;122;63"),
+                (1, "cleanup_failed") => style(cell, "31"),
+                _ => cell.clone(),
+            };
+            table.push_str(&cell);
+            table.push_str(&padding);
+        }
+        table.push_str(&row[4]);
+        table.push('\n');
+    }
+    table
+}
+
+/// The inventory cells of a machine; a destroyed one is gone, as a released workspace was.
 fn inventory_row(
     machine: &wire::Machine,
     metrics: Option<&wire::GetMachineMetricsResponse>,
-    terminal: bool,
-) -> Option<String> {
+) -> Option<[String; 5]> {
     let state = match wire::MachineState::try_from(machine.state) {
         Ok(wire::MachineState::Running) => "running",
         Ok(wire::MachineState::Stopped) => "stopped",
@@ -347,20 +376,7 @@ fn inventory_row(
         None => "—".into(),
     };
     let resources = format!("CPU {cpu}, RAM {memory}");
-    if terminal {
-        let colored = match state {
-            "running" => style(state, "32"),
-            "stopped" => style(state, "38;2;187;122;63"),
-            "cleanup_failed" => style(state, "31"),
-            _ => state.into(),
-        };
-        Some(format!(
-            "{name:<20} {colored}{} {image:<24} {uptime:<12} {resources}",
-            " ".repeat(14usize.saturating_sub(state.len()))
-        ))
-    } else {
-        Some(format!("{name}\t{state}\t{image}\t{uptime}\t{resources}"))
-    }
+    Some([name, state.to_owned(), image, uptime, resources])
 }
 
 fn format_uptime(seconds: u64) -> String {
@@ -444,7 +460,6 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                 .map_err(|_| error("host inventory timed out"))?
                 .map_err(|_| error("host inventory failed"))?;
             use std::io::IsTerminal;
-            let terminal = io::stdout().is_terminal();
             let mut measurements = vec![None; response.machines.len()];
             let mut tasks = tokio::task::JoinSet::new();
             for (index, machine) in response.machines.iter().enumerate() {
@@ -469,17 +484,18 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                     measurements[index] = metrics;
                 }
             }
-            if terminal {
-                println!(
-                    "{:<20} {:<14} {:<24} {:<12} RESOURCES",
-                    "NAME", "STATUS", "IMAGE", "UPTIME"
-                );
+            let rows: Vec<_> = response
+                .machines
+                .iter()
+                .zip(&measurements)
+                .filter_map(|(machine, metrics)| inventory_row(machine, metrics.as_ref()))
+                .collect();
+            if io::stdout().is_terminal() {
+                print!("{}", inventory_table(&rows));
             } else {
-                println!("NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES");
-            }
-            for (machine, metrics) in response.machines.iter().zip(measurements.iter()) {
-                if let Some(row) = inventory_row(machine, metrics.as_ref(), terminal) {
-                    println!("{row}");
+                println!("{}", INVENTORY_HEADER.join("\t"));
+                for row in &rows {
+                    println!("{}", row.join("\t"));
                 }
             }
             Ok(0)
@@ -765,7 +781,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            inventory_row(&machine, None, false).unwrap(),
+            inventory_row(&machine, None).unwrap().join("\t"),
             "id\\n\trunning\tsha256:\\u{1b}x\t—\tCPU —, RAM —"
         );
     }
@@ -782,9 +798,9 @@ mod tests {
                     ..Default::default()
                 },
                 None,
-                false,
             )
             .unwrap()
+            .join("\t")
         };
         assert_eq!(
             row("alpine:3.20"),
@@ -839,12 +855,47 @@ mod tests {
                     ..machine("m", name, wire::MachineState::Running)
                 },
                 None,
-                false,
             )
             .unwrap()
+            .join("\t")
         };
         assert_eq!(row("web"), "web\trunning\t—\t—\tCPU —, RAM —");
         assert_eq!(row(""), "m\trunning\t—\t—\tCPU —, RAM —");
+    }
+
+    #[test]
+    fn inventory_columns_line_up_whatever_their_content() {
+        let rows = [
+            machine(
+                "7d12a5ef-aef8-4c1d-ad39-76ac13ffac06",
+                "",
+                wire::MachineState::Running,
+            ),
+            machine("m", "web", wire::MachineState::CleanupFailed),
+        ]
+        .map(|machine| inventory_row(&machine, None).unwrap());
+        let table = inventory_table(&rows);
+        // Drop the color codes: only what the screen shows has to line up.
+        let shown: String = table
+            .split('\u{1b}')
+            .enumerate()
+            .map(|(i, part)| {
+                if i == 0 {
+                    part
+                } else {
+                    part.split_once('m').unwrap().1
+                }
+            })
+            .collect();
+        let column = |line: &str, text: &str| line[..line.find(text).unwrap()].chars().count();
+        let lines: Vec<_> = shown.lines().collect();
+        assert_eq!(column(lines[0], "STATUS"), column(lines[1], "running"));
+        assert_eq!(
+            column(lines[0], "STATUS"),
+            column(lines[2], "cleanup_failed")
+        );
+        assert_eq!(column(lines[0], "RESOURCES"), column(lines[1], "CPU"));
+        assert_eq!(column(lines[0], "RESOURCES"), column(lines[2], "CPU"));
     }
 
     #[test]
@@ -856,8 +907,8 @@ mod tests {
                     ..Default::default()
                 },
                 None,
-                false,
             )
+            .map(|cells| cells.join("\t"))
         };
         assert_eq!(
             row(wire::MachineState::Stopped).unwrap(),

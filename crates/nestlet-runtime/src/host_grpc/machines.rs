@@ -1027,21 +1027,12 @@ pub(crate) fn status_of(error: io::Error) -> Status {
     reason::from_io(code, &error)
 }
 
+/// Twelve random hexadecimal characters, short enough to type.
 fn new_id() -> io::Result<String> {
     use std::io::Read;
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; 6];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    bytes[6] = bytes[6] & 0x0f | 0x40;
-    bytes[8] = bytes[8] & 0x3f | 0x80;
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Ok(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// A bounded duration from a request field where zero selects `default`.
@@ -1285,6 +1276,10 @@ impl Inner {
             return Err(reason::resource_exhausted(
                 "your machine limit is reached: delete one first",
             ));
+        }
+        // IDs are short enough to repeat; replacing the entry would lose a machine.
+        if registry.machines.contains_key(&slot.id) {
+            return Err(reason::aborted("machine ID collision: try again"));
         }
         registry.machines.insert(slot.id.clone(), slot.clone());
         registry
