@@ -1,0 +1,37 @@
+# Tasks
+
+## 1. Lower the preparation peak
+
+- [ ] 1.1 Add a repeatable measurement of peak and steady storage for `alpine` and `python`; record the baseline.
+- [ ] 1.2 Reuse stored layers during preparation without copying; test that a stored layer cannot be modified.
+- [ ] 1.3 Release the packed input when the preparation VM stops; test failure and cancellation.
+- [ ] 1.4 Determine whether the final conversion can avoid two coexisting disks; implement it or record why not.
+- [ ] 1.5 Measure again, run the real QEMU suite and the rig, and open the pull request.
+
+## 2. SDK data directory and temporary machines
+
+- [ ] 2.1 Resolve and validate the data directory: default, option, `NESTLET_DATA_DIR`, ownership, mode, remote filesystem and newer database.
+- [ ] 2.2 Open the image catalog, prepared disks and database there in embedded runtimes; test two processes pulling and starting the same image.
+- [ ] 2.3 Keep machine disks, forks, imported disks and memory snapshots in unnamed `/var/tmp` files; reject an unusable `/var/tmp`.
+- [ ] 2.4 Report a guest stopped by a full filesystem.
+- [ ] 2.5 Evict pulled images above the limit; test last use, pins, images that cannot be pulled again and an image larger than the limit.
+- [ ] 2.6 Expose the options in the native ABI, TypeScript and Go; reject them with an external host.
+- [ ] 2.7 Verify that `SIGKILL` frees machine disks and leaves the data directory usable. Open the pull request.
+
+## 3. Disk snapshots and image machines
+
+- [ ] 3.1 Establish which identity an image machine writes to its disk and how to reset it without a shell; record the result in the design.
+- [ ] 3.2 Add the snapshot kind, the snapshot source, `ListSnapshots` and the capability to the API; regenerate both SDKs.
+- [ ] 3.3 Capture, publish, list, remove and recover disk snapshots of system and image machines; test interruption at each step.
+- [ ] 3.4 Start machines from a disk snapshot, with new resources, network and mounts; test after an engine change.
+- [ ] 3.5 Allow forks of image machines.
+- [ ] 3.6 Pin prepared disks used by snapshots; test eviction, `prune` and image removal from another process.
+- [ ] 3.7 Expose everything in TypeScript, Go and the CLI, with completion and help.
+
+## 4. Verification and documentation
+
+- [ ] 4.1 Add conformance scenarios: snapshot in one process and start in another, list, remove, wrong kind, and fork of an image machine. Run them in both SDKs, embedded and against a real host.
+- [ ] 4.2 Verify that an installed host's disk snapshots survive a daemon restart and stay private to their owner.
+- [ ] 4.3 Measure memory, disk use and start time for `alpine` and `python`: first run, cached image and snapshot.
+- [ ] 4.4 Document locations, limits, secrets on disk, the two breaking changes and what stays temporary.
+- [ ] 4.5 Run the repository checks, the real QEMU suite, the rig on both nodes and `openspec validate --all --strict`.
