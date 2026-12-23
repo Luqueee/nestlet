@@ -99,7 +99,8 @@ const MIGRATIONS: [&str; 5] = [
     ) STRICT",
 ];
 
-const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
+/// The version this build writes; it refuses a database at a newer one.
+pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;
 
 pub(crate) fn sql(error: rusqlite::Error) -> io::Error {
     io::Error::other(format!("state database: {error}"))

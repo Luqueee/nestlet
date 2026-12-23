@@ -1,7 +1,7 @@
 // `release:prepare` must move every crate together and never reuse or skip back a version.
 import { expect, test } from 'bun:test';
 import { root } from '../lib/root';
-import { bumpCargoToml, bumpManifest, checkNewer, parseVersion, pinNpmEngine } from '../release/version';
+import { bumpCargoToml, bumpManifest, checkNewer, parseHostVersion, parseVersion, pinNpmEngine, sdkHostVersion } from '../release/version';
 
 const crate = `[package]
 name = "nestlet-runtime"
@@ -39,6 +39,23 @@ test('npm engine pins both release assets and its exact platform package', () =>
   expect(pkg.nestletEmbedded).toEqual({ version: '0.6.1', manifestSha256: manifest, addonSha256: addon });
   expect(pkg.optionalDependencies['@nestlet/engine-linux-x64']).toBe('0.6.1');
   expect(() => pinNpmEngine('{}', '0.6.1', 'bad', addon)).toThrow('SHA-256');
+});
+
+test('development versions sort by number and before their final version', () => {
+  const order = ['0.7.0', '0.7.1-dev.1', '0.7.1-dev.2', '0.7.1-dev.10', '0.7.1', '0.8.0-dev.1'];
+  for (let i = 1; i < order.length; i++) {
+    expect(() => checkNewer(order[i - 1], order[i])).not.toThrow();
+    expect(() => checkNewer(order[i], order[i - 1])).toThrow('not greater');
+    expect(() => checkNewer(order[i], order[i])).toThrow('not greater');
+  }
+  for (const bad of ['0.7.1-dev', '0.7.1-dev.0', '0.7.1-dev.01', '0.7.1-rc.1', '0.7-dev.1', 'v0.7.1-dev.1', '0.7.1-dev.1-dev.2'])
+    expect(() => parseHostVersion(bad)).toThrow('is not a version');
+});
+
+test('an SDK release takes a stable host only', () => {
+  expect(sdkHostVersion(crate)).toBe('0.2.3');
+  expect(() => sdkHostVersion(crate.replace('0.2.3', '0.2.4-dev.1'))).toThrow('needs a stable host');
+  expect(() => parseVersion('0.2.4-dev.1')).toThrow('is not a version');
 });
 
 test('versions are X.Y.Z and only move forward', () => {

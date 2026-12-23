@@ -66,6 +66,7 @@ pub use resources::{PreparationError, Resources};
 pub use run::{Output, RunError, RunOptions};
 #[cfg(target_os = "linux")]
 pub use runtime_storage::{RuntimeMetadata, RuntimeStorage, StorageFileMode};
+pub use state::SCHEMA_VERSION;
 pub use system_disks::{DiskLease, DiskManifest, Stage, SystemDiskStore};
 #[cfg(target_os = "linux")]
 pub use verified_engine::VerifiedEngine;

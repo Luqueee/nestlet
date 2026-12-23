@@ -393,6 +393,25 @@ fn which(name: &str) -> Result<PathBuf, ()> {
 }
 
 #[test]
+fn the_state_version_needs_no_host_and_creates_nothing() {
+    let rig = Rig::new();
+    let entries = || fs::read_dir(rig.path("")).unwrap().count();
+    let before = entries();
+    let output = Command::new(env!("CARGO_BIN_EXE_nestletd"))
+        .arg("--state-version")
+        .env_clear()
+        .env("HOME", rig.path("home"))
+        .env("XDG_DATA_HOME", rig.path("data"))
+        .env("XDG_STATE_HOME", rig.path("state"))
+        .env("XDG_RUNTIME_DIR", rig.path("run"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(text(&output.stdout).trim().parse::<u32>().unwrap() > 0);
+    assert_eq!(entries(), before);
+}
+
+#[test]
 fn a_host_without_an_install_fails_naming_setup_whatever_else_is_missing() {
     let rig = Rig::new();
     let config = rig.path("host.json");

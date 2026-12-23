@@ -7,9 +7,28 @@ export function parseVersion(text: string): [number, number, number] {
   return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
+/** A host version: `X.Y.Z`, or `X.Y.Z-dev.N` with N from 1, which sorts before its final `X.Y.Z`. */
+export function parseHostVersion(text: string): [number, number, number, number] {
+  const m = /^(.+)-dev\.([1-9]\d*)$/.exec(text);
+  try {
+    return [...parseVersion(m?.[1] ?? text), m ? Number(m[2]) : Infinity];
+  } catch {
+    throw new Error(`${JSON.stringify(text)} is not a version X.Y.Z or X.Y.Z-dev.N`);
+  }
+}
+
+/** The host version whose engine an SDK release takes, from nestlet-runtime's Cargo.toml; it must be stable. */
+export function sdkHostVersion(cargoToml: string): string {
+  const host = /^version = "([^"]+)"/m.exec(cargoToml)?.[1];
+  if (!host) throw new Error('nestlet-runtime has no version');
+  if (parseHostVersion(host)[3] !== Infinity)
+    throw new Error(`the host is at the development version ${host}: an SDK release needs a stable host, release it first`);
+  return host;
+}
+
 /** Refuses `next` unless it is greater than `current`: a published version is never reused. */
 export function checkNewer(current: string, next: string): void {
-  const [a, b] = [parseVersion(current), parseVersion(next)];
+  const [a, b] = [parseHostVersion(current), parseHostVersion(next)];
   const i = a.findIndex((n, k) => n !== b[k]);
   if (i === -1 || b[i] < a[i]) throw new Error(`${next} is not greater than the current ${current}`);
 }
