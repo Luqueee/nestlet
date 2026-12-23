@@ -399,7 +399,7 @@ fn workspace_disk_is_private_attached_and_cleaned() {
     let first_overlay = first_dir.join("workspace.qcow2");
     let args = fs::read_to_string(fixture.0.join("args")).unwrap();
     assert!(args.contains(&format!(
-        "file={},if=virtio,format=qcow2",
+        "file={},if=virtio,format=qcow2,werror=report",
         first_overlay.display()
     )));
     assert!(first_dir.join("overlay.qcow2").exists());
@@ -578,7 +578,7 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
         let initramfs = fixture.0.join("initramfs");
         let drive = |name| {
             format!(
-                "file={},if=virtio,format=qcow2",
+                "file={},if=virtio,format=qcow2,werror=report",
                 directory.join(name).display()
             )
         };
@@ -841,7 +841,7 @@ fn system_disk_boots_through_firmware_without_a_kernel() {
         "the template is never the instance store"
     );
     assert!(argv.contains(&format!(
-        "file={},if=virtio,format=qcow2,id=system\n",
+        "file={},if=virtio,format=qcow2,werror=report,id=system\n",
         directory.join("overlay.qcow2").display()
     )));
     assert!(argv.contains(&format!(

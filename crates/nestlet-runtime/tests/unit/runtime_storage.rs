@@ -1,7 +1,6 @@
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::symlink;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
 use std::time::Duration;
 
 use super::*;
@@ -15,8 +14,8 @@ fn isolated_storage_confines_paths_and_metadata() {
     let user_namespace = std::fs::read_link("/proc/self/ns/user").unwrap();
     let mount_namespace = std::fs::read_link("/proc/self/ns/mnt").unwrap();
     let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
-    let one = RuntimeStorage::new(1 << 20).unwrap();
-    let two = RuntimeStorage::new(1 << 20).unwrap();
+    let one = RuntimeStorage::scratch();
+    let two = RuntimeStorage::scratch();
     assert_eq!(
         std::fs::read_link("/proc/self/ns/user").unwrap(),
         user_namespace
@@ -111,7 +110,7 @@ fn real_resources_use_owned_storage_and_verified_qemu_img() {
         1 << 32,
     )
     .unwrap();
-    let storage = Arc::new(RuntimeStorage::new(1 << 30).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     engine
         .install_engine(&owner, Path::new("/verified-engine"))
@@ -185,13 +184,17 @@ async fn embedded_dispatch_and_repeated_close() {
     let engine_dir = std::path::PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
     let manifest = std::fs::read(engine_dir.join("MANIFEST.json")).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let data = tempfile::tempdir().unwrap();
     let runtime = Arc::new(
         crate::EmbeddedRuntime::new(
             &engine_dir,
             value["version"].as_str().unwrap(),
             Sha256::digest(&manifest).into(),
             1 << 32,
-            1 << 30,
+            &crate::EmbeddedOptions {
+                data_dir: Some(data.path().join("sdk")),
+                ..Default::default()
+            },
         )
         .unwrap(),
     );
@@ -258,11 +261,17 @@ fn volatile_service_uses_verified_engine_and_in_memory_stores() {
         1 << 32,
     )
     .unwrap();
-    let storage = Arc::new(RuntimeStorage::new(1 << 30).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
-    let (service, _) =
-        crate::host_grpc::embedded_service(&storage, &engine, &owner, 2, Duration::from_secs(30))
-            .unwrap();
+    let (service, _) = crate::host_grpc::embedded_service(
+        &storage,
+        &engine,
+        &owner,
+        2,
+        Duration::from_secs(30),
+        u64::MAX,
+    )
+    .unwrap();
     service.shutdown(&AtomicBool::new(false)).unwrap();
     drop(service);
     owner.kill().unwrap();
@@ -284,7 +293,7 @@ fn volatile_host_boots_real_guest_without_daemon() {
         1 << 32,
     )
     .unwrap();
-    let storage = Arc::new(RuntimeStorage::new(1 << 30).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     let prefix = Path::new("/verified-engine");
     engine.install_engine(&owner, prefix).unwrap();
@@ -296,7 +305,7 @@ fn volatile_host_boots_real_guest_without_daemon() {
     .with_qmp_stream()
     .with_passt_stream()
     .with_process_owner(owner.clone());
-    let host = crate::Host::new_volatile(&storage, &engine, Arc::new(backend), prefix).unwrap();
+    let host = crate::Host::new_embedded(&storage, &engine, Arc::new(backend), prefix).unwrap();
     let mut workspace = crate::Workspace::start(host.workspace_config()).unwrap();
     workspace.stop().unwrap();
     owner.kill().unwrap();
@@ -305,16 +314,16 @@ fn volatile_host_boots_real_guest_without_daemon() {
 
 #[test]
 fn volatile_stores_share_only_their_own_metadata_and_staging() {
-    let first = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
-    let second = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
+    let first = Arc::new(RuntimeStorage::scratch());
+    let second = Arc::new(RuntimeStorage::scratch());
     let disks = crate::SystemDiskStore::open_volatile(&first).unwrap();
     let volumes = crate::VolumeStore::open_volatile(&first).unwrap();
-    let images = crate::ImageCatalog::open_volatile(&first, crate::ImageLimits::default()).unwrap();
+    let images = crate::ImageCatalog::open_embedded(&first, crate::ImageLimits::default()).unwrap();
     let other = crate::SystemDiskStore::open_volatile(&second).unwrap();
     disks.set_owner("disk", 123).unwrap();
     assert_eq!(first.metadata().disk_owner("disk").unwrap(), Some(123));
     assert_eq!(second.metadata().disk_owner("disk").unwrap(), None);
-    assert!(images.staging_file().unwrap().starts_with(disks.root()));
+    assert!(!images.staging_file().unwrap().starts_with(disks.root()));
     assert_ne!(disks.root(), other.root());
     drop((images, volumes, disks, other));
 }
@@ -327,7 +336,7 @@ fn verified_external_cwd_does_not_leak_its_descriptor() {
     std::fs::write(temp.path().join("marker"), b"safe").unwrap();
     let pinned = std::fs::File::open(temp.path()).unwrap();
     let fd = pinned.as_raw_fd();
-    let storage = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     let mut command = nestlet_vmm::ProcessCommand::new(Path::new("/bin/sh"));
     command.arguments.extend([
@@ -362,7 +371,7 @@ fn verified_external_cwd_rejects_replacement_during_spawn() {
     let swap = temp.path().join("swap");
     symlink(&safe, &link).unwrap();
     let pinned = std::fs::File::open(&link).unwrap();
-    let storage = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     symlink(&other, &swap).unwrap();
     std::fs::rename(&swap, &link).unwrap();
@@ -423,7 +432,7 @@ fn verified_external_cwd_rejects_replacement_during_spawn() {
 
 #[test]
 fn confined_hard_links_reject_symlink_sources_and_parents() {
-    let storage = RuntimeStorage::new(1 << 20).unwrap();
+    let storage = RuntimeStorage::scratch();
     storage.create_dir_all(Path::new("captures")).unwrap();
     let mut source = storage
         .open_file(Path::new("source"), StorageFileMode::CreateNew)
@@ -454,33 +463,15 @@ fn confined_hard_links_reject_symlink_sources_and_parents() {
 }
 
 #[test]
-fn open_handles_keep_only_their_own_resources_alive() {
-    let storage = RuntimeStorage::new(1 << 20).unwrap();
-    let mut file = storage
-        .open_file(Path::new("held"), StorageFileMode::CreateNew)
-        .unwrap();
-    file.write_all(b"held").unwrap();
-    let metadata = storage.metadata();
-    metadata.set_disk_owner("disk", 7).unwrap();
-    drop(storage);
-
-    file.seek(SeekFrom::Start(0)).unwrap();
-    let mut contents = String::new();
-    file.read_to_string(&mut contents).unwrap();
-    assert_eq!(contents, "held");
-    assert_eq!(metadata.disk_owner("disk").unwrap(), Some(7));
-}
-
-#[test]
 fn owned_child_receives_storage_at_the_stable_child_descriptor() {
-    let storage = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(RuntimeStorage::scratch());
     storage.create_dir(Path::new("nested")).unwrap();
     storage
         .open_file(Path::new("nested/data"), StorageFileMode::CreateNew)
         .unwrap()
         .write_all(b"owned storage")
         .unwrap();
-    let second = Arc::new(RuntimeStorage::new(1 << 20).unwrap());
+    let second = Arc::new(RuntimeStorage::scratch());
     second.create_dir(Path::new("nested")).unwrap();
     second
         .open_file(Path::new("nested/data"), StorageFileMode::CreateNew)
@@ -522,151 +513,86 @@ fn owned_child_receives_storage_at_the_stable_child_descriptor() {
 }
 
 #[test]
-fn file_and_metadata_limits_report_exhaustion() {
-    let storage = RuntimeStorage::new(1 << 20).unwrap();
-    let mut file = storage
-        .open_file(Path::new("large"), StorageFileMode::CreateNew)
-        .unwrap();
-    assert_eq!(
-        file.write_all(&vec![0; 2 << 20])
-            .unwrap_err()
-            .raw_os_error(),
-        Some(libc::ENOSPC)
-    );
-    let error = storage
-        .metadata()
-        .set_disk_owner(&"x".repeat(2 << 20), 0)
-        .unwrap_err();
-    assert!(error.to_string().contains("full"), "{error}");
-    assert_eq!(
-        RuntimeStorage::new(0).err().unwrap().kind(),
-        io::ErrorKind::InvalidInput
-    );
-    assert_eq!(
-        RuntimeStorage::new(u64::MAX).err().unwrap().kind(),
-        io::ErrorKind::InvalidInput
-    );
-}
+fn a_data_directory_is_created_private_and_an_unsafe_one_is_refused_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("state/nestlet/sdk");
+    drop(RuntimeStorage::open(&path).unwrap());
+    let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+    assert_eq!(mode(&path), 0o700);
 
-fn paused_child() -> OwnedFd {
-    let mut pidfd = -1;
-    let args = CloneArgs {
-        flags: libc::CLONE_PIDFD as u64,
-        pidfd: (&mut pidfd as *mut i32) as u64,
-        ..CloneArgs::default()
-    };
-    let pid = unsafe { libc::syscall(libc::SYS_clone3, &args, std::mem::size_of::<CloneArgs>()) };
-    assert!(pid >= 0, "clone3: {}", io::Error::last_os_error());
-    if pid == 0 {
-        loop {
-            unsafe { libc::pause() };
-        }
-    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+    let error = RuntimeStorage::open(&path).unwrap_err().to_string();
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
+    assert!(error.contains("other users can access it"), "{error}");
+    assert_eq!(mode(&path), 0o750);
 
-    unsafe { OwnedFd::from_raw_fd(pidfd) }
+    let error = RuntimeStorage::open(Path::new("relative")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    assert!(!Path::new("relative").exists());
 }
 
 #[test]
-fn timed_out_helper_is_killed_and_reaped_asynchronously() {
-    let child = paused_child();
-    let watch = child.try_clone().unwrap();
-    let started = std::time::Instant::now();
-    let error = wait_child(child, Duration::from_millis(25)).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(started.elapsed() < Duration::from_secs(2));
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        match reap_child(watch.as_raw_fd(), libc::WNOHANG | libc::WNOWAIT) {
-            Err(error) if error.raw_os_error() == Some(libc::ECHILD) => break,
-            Ok(_) if std::time::Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Ok(_) => panic!("timed-out helper was not reaped before the deadline"),
-            Err(error) => panic!("checking helper reaping failed: {error}"),
-        }
-    }
-}
-
-#[test]
-fn reaper_start_failure_reports_unconfirmed_cleanup() {
-    let child = paused_child();
-    let retained = std::cell::RefCell::new(None);
-    let error = wait_child_with(child, Duration::ZERO, |child| {
-        *retained.borrow_mut() = Some(child);
-        Err(io::Error::other("injected thread creation failure"))
-    })
-    .unwrap_err();
-    assert!(error.to_string().contains("cleanup is unconfirmed"));
-    assert!(error.to_string().contains("may become a zombie"));
-    let child = retained.into_inner().unwrap();
-    reap_child(child.as_raw_fd(), 0).unwrap();
-}
-
-#[test]
-fn sigkill_releases_anonymous_storage() {
-    struct ChildGuard(std::process::Child);
-    impl Drop for ChildGuard {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    const CHILD: &str = "NESTLET_STORAGE_SIGKILL_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) }, 0);
-        let storage = RuntimeStorage::new(1 << 20).unwrap();
-        assert_eq!(unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) }, 0);
-        // The parent inspects this child's descriptors after construction.
-        assert_eq!(unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1, 0, 0, 0) }, 0);
-        let marker = format!("nestlet-storage-sigkill-{}", std::process::id());
+fn a_session_goes_with_its_runtime_and_leaves_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sdk");
+    let first = RuntimeStorage::open(&path).unwrap();
+    let second = RuntimeStorage::open(&path).unwrap();
+    assert_ne!(first.session(), second.session());
+    first.create_dir_all(Path::new("images")).unwrap();
+    for storage in [&first, &second] {
         storage
-            .open_file(Path::new(&marker), StorageFileMode::CreateNew)
-            .unwrap()
-            .write_all(b"temporary")
+            .create_dir(&storage.session().join("store"))
             .unwrap();
-        println!("NESTLET_STORAGE_READY={}", storage.directory.as_raw_fd());
+    }
+    // A copied directory keeps its mode, even one that forbids removing what it holds.
+    let copy = path.join(first.session()).join("copy");
+    fs::create_dir(&copy).unwrap();
+    fs::write(copy.join("file"), b"x").unwrap();
+    fs::set_permissions(&copy, fs::Permissions::from_mode(0o500)).unwrap();
+    let gone = path.join(first.session());
+    first.end_session().unwrap();
+    assert!(!gone.exists());
+    first.end_session().unwrap();
+    drop(first);
+    assert!(path.join(second.session()).join("store").is_dir());
+    assert!(path.join("images").is_dir());
+}
+
+#[test]
+fn the_next_runtime_removes_the_files_of_a_killed_one() {
+    const CHILD: &str = "NESTLET_STORAGE_SIGKILL_CHILD";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let storage = RuntimeStorage::open(Path::new(&path)).unwrap();
+        storage
+            .open_file(&storage.session().join("disk"), StorageFileMode::CreateNew)
+            .unwrap();
+        println!("SESSION={}", storage.session().display());
         std::io::stdout().flush().unwrap();
         loop {
             std::thread::park();
         }
     }
-    let child = Command::new(std::env::current_exe().unwrap())
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("sdk");
+    let mut child = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "runtime_storage::tests::sigkill_releases_anonymous_storage",
+            "runtime_storage::tests::the_next_runtime_removes_the_files_of_a_killed_one",
             "--nocapture",
         ])
-        .env(CHILD, "1")
+        .env(CHILD, &path)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let mut child = ChildGuard(child);
-    let pid = child.0.id();
-    let stdout = child.0.stdout.take().unwrap();
-    let (send, receive) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if let Some((_, fd)) = line.split_once("NESTLET_STORAGE_READY=") {
-                let _ = send.send(fd.trim().parse::<i32>());
-                break;
-            }
-        }
-    });
-    let fd = match receive.recv_timeout(Duration::from_secs(15)) {
-        Ok(Ok(fd)) => fd,
-        result => {
-            panic!("storage child failed to start: {result:?}");
-        }
-    };
-    let descriptor = format!("/proc/{pid}/fd/{fd}");
-    let marker = format!("nestlet-storage-sigkill-{pid}");
-    assert!(Path::new(&descriptor).join(&marker).is_file());
-    assert!(!Path::new("/dev/shm").join(&marker).exists());
-    child.0.kill().unwrap();
-    child.0.wait().unwrap();
-    assert!(!Path::new(&descriptor).exists());
-    assert!(!Path::new("/dev/shm").join(marker).exists());
+    let session = BufReader::new(child.stdout.take().unwrap())
+        .lines()
+        .find_map(|line| Some(path.join(line.ok()?.split_once("SESSION=")?.1)))
+        .expect("the child reports its session");
+    assert!(session.join("disk").is_file());
+    drop(RuntimeStorage::open(&path).unwrap());
+    assert!(session.join("disk").is_file(), "a live session was removed");
+    child.kill().unwrap();
+    child.wait().unwrap();
+    drop(RuntimeStorage::open(&path).unwrap());
+    assert!(!session.exists());
 }

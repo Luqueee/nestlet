@@ -20,11 +20,13 @@ use std::{
 };
 
 use futures_util::{FutureExt, stream};
-use nestlet_runtime::{EmbeddedRuntime, MessageStream, VerifiedEngine};
+use nestlet_runtime::{EmbeddedOptions, EmbeddedRuntime, MessageStream, VerifiedEngine};
 use tokio::{runtime::Runtime, sync::Notify, task::JoinHandle};
 use tokio_stream::StreamExt;
 use tonic::{Code, Status};
 
+/// 2: opening takes a data directory and an image cache limit.
+const ABI_VERSION: u32 = 2;
 const OK: i32 = 0;
 const WOULD_BLOCK: i32 = 1;
 const TERMINAL: i32 = 2;
@@ -418,7 +420,7 @@ macro_rules! ffi {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn nestlet_abi_version_v1() -> u32 {
-    1
+    ABI_VERSION
 }
 
 /// # Safety
@@ -445,6 +447,15 @@ pub unsafe extern "C" fn nestlet_status_free_v1(status: CallStatus) {
     unsafe { nestlet_buffer_free_v1(status.details) };
 }
 
+/// An empty directory and a zero limit select the defaults.
+unsafe fn options(data_dir: Bytes, image_cache_limit: u64) -> Result<EmbeddedOptions, i32> {
+    let data_dir = unsafe { bytes(data_dir) }?;
+    Ok(EmbeddedOptions {
+        data_dir: (!data_dir.is_empty()).then(|| Path::new(OsStr::from_bytes(data_dir)).into()),
+        image_cache_limit: (image_cache_limit != 0).then_some(image_cache_limit),
+    })
+}
+
 /// # Safety
 /// Byte slices, the 32-byte pin and non-null output pointers must remain valid for this call.
 #[unsafe(no_mangle)]
@@ -454,13 +465,14 @@ pub unsafe extern "C" fn nestlet_runtime_open_dir_v1(
     version: Bytes,
     pin: *const u8,
     engine_limit: u64,
-    storage_limit: u64,
+    data_dir: Bytes,
+    image_cache_limit: u64,
     out: *mut *mut nestlet_runtime_v1,
     status: *mut CallStatus,
 ) -> i32 {
     ffi!(
         {
-            if abi_version != 1 {
+            if abi_version != ABI_VERSION {
                 return INCOMPATIBLE;
             }
             if out.is_null() || pin.is_null() {
@@ -478,13 +490,17 @@ pub unsafe extern "C" fn nestlet_runtime_open_dir_v1(
             let pin: [u8; 32] = unsafe { std::slice::from_raw_parts(pin, 32) }
                 .try_into()
                 .unwrap();
+            let options = match unsafe { options(data_dir, image_cache_limit) } {
+                Ok(options) => options,
+                Err(error) => return error,
+            };
             let result = make_runtime(|| {
                 EmbeddedRuntime::new(
                     Path::new(OsStr::from_bytes(path)),
                     version,
                     pin,
                     engine_limit,
-                    storage_limit,
+                    &options,
                 )
             });
             match result {
@@ -513,13 +529,14 @@ pub unsafe extern "C" fn nestlet_runtime_open_fds_v1(
     assets: *const Asset,
     count: usize,
     engine_limit: u64,
-    storage_limit: u64,
+    data_dir: Bytes,
+    image_cache_limit: u64,
     out: *mut *mut nestlet_runtime_v1,
     status: *mut CallStatus,
 ) -> i32 {
     ffi!(
         {
-            if abi_version != 1 {
+            if abi_version != ABI_VERSION {
                 return INCOMPATIBLE;
             }
             if out.is_null() || pin.is_null() || (count != 0 && assets.is_null()) || count > 1024 {
@@ -565,6 +582,10 @@ pub unsafe extern "C" fn nestlet_runtime_open_fds_v1(
                     return INVALID_ARGUMENT;
                 }
             }
+            let options = match unsafe { options(data_dir, image_cache_limit) } {
+                Ok(options) => options,
+                Err(error) => return error,
+            };
             let result = make_runtime(|| {
                 let engine =
                     VerifiedEngine::from_files(manifest, version, pin, engine_limit, |name| {
@@ -572,7 +593,7 @@ pub unsafe extern "C" fn nestlet_runtime_open_fds_v1(
                             io::Error::new(io::ErrorKind::NotFound, format!("missing asset {name}"))
                         })
                     })?;
-                EmbeddedRuntime::from_engine(engine, storage_limit)
+                EmbeddedRuntime::from_engine(engine, &options)
             });
             match result {
                 Ok(runtime) => {

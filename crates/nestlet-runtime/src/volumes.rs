@@ -120,8 +120,9 @@ impl VolumeStore {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn open_volatile(storage: &crate::RuntimeStorage) -> io::Result<Self> {
-        storage.create_dir_all(Path::new("store"))?;
-        Self::open_with_database(&storage.logical_path(Path::new("store"))?, false, |_| {
+        let store = storage.session().join("store");
+        storage.create_dir_all(&store)?;
+        Self::open_with_database(&storage.logical_path(&store)?, false, |_| {
             Ok(storage.database())
         })
     }

@@ -17,6 +17,7 @@ const keys = [
   'XDG_CACHE_HOME',
   'NESTLET_SOCKET',
   'NESTLET_CONFIG',
+  'NESTLET_DATA_DIR',
 ] as const;
 
 type State = {
@@ -69,6 +70,26 @@ async function setup(state: State, oldDaemon: boolean): Promise<void> {
   });
   delete process.env.NESTLET_SOCKET;
   delete process.env.NESTLET_CONFIG;
+  delete process.env.NESTLET_DATA_DIR;
+}
+
+const entries = (path: string) =>
+  existsSync(path) ? readdir(path) : Promise.resolve<string[]>([]);
+
+/** What closed runtimes left behind, other than image data in the default data directory. */
+async function leftovers(dir: string): Promise<string[]> {
+  const kept = ['images', 'prepared', 'run'];
+  const names = await Promise.all([
+    ...['home', 'tmp', 'data', 'cache', 'state/nestlet/sdk/run'].map((name) =>
+      entries(join(dir, name)),
+    ),
+    entries(join(dir, 'state')).then((found) => found.filter((name) => name !== 'nestlet')),
+    entries(join(dir, 'state/nestlet')).then((found) => found.filter((name) => name !== 'sdk')),
+    entries(join(dir, 'state/nestlet/sdk')).then((found) =>
+      found.filter((name) => !kept.includes(name)),
+    ),
+  ]);
+  return names.flat();
 }
 
 async function stop(state: State): Promise<void> {
@@ -81,13 +102,8 @@ async function stop(state: State): Promise<void> {
       );
     if (existsSync(join(state.dir, 'old-daemon-invoked')))
       errors.push(new Error('embedded mode launched nestletd'));
-    for (const name of ['home', 'tmp', 'data', 'state', 'cache']) {
-      const entries = await readdir(join(state.dir, name));
-      if (entries.length)
-        errors.push(
-          new Error(`embedded runtime left persistent files in ${name}: ${entries.join(', ')}`),
-        );
-    }
+    const left = await leftovers(state.dir);
+    if (left.length) errors.push(new Error(`embedded runtimes left files: ${left.join(', ')}`));
   } catch (error) {
     errors.push(error instanceof Error ? error : new Error(String(error)));
   } finally {

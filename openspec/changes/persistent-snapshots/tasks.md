@@ -10,13 +10,13 @@
 
 ## 2. SDK data directory and temporary machines
 
-- [ ] 2.1 Resolve and validate the data directory: default, option, `NESTLET_DATA_DIR`, ownership, mode, remote filesystem and newer database.
-- [ ] 2.2 Open the image catalog, prepared disks and database there in embedded runtimes; test two processes pulling and starting the same image.
-- [ ] 2.3 Keep machine disks, forks, imported disks and memory snapshots in unnamed `/var/tmp` files; reject an unusable `/var/tmp`.
-- [ ] 2.4 Report a guest stopped by a full filesystem.
-- [ ] 2.5 Evict pulled images above the limit; test last use, pins, images that cannot be pulled again and an image larger than the limit.
-- [ ] 2.6 Expose the options in the native ABI, TypeScript and Go; reject them with an external host.
-- [ ] 2.7 Verify that `SIGKILL` frees machine disks and leaves the data directory usable. Open the pull request.
+- [x] 2.1 Resolve and validate the data directory: default, option, `NESTLET_DATA_DIR`, ownership, mode and remote filesystem.
+- [x] 2.2 Open the image catalog and prepared disks there in embedded runtimes; test two processes pulling and starting the same image.
+- [x] 2.3 Keep machine disks, forks, imported disks and memory snapshots in a session directory, removed on close or by the next runtime.
+- [x] 2.4 Fail guest writes that find no space instead of pausing the machine.
+- [x] 2.5 Evict pulled images above the limit; test last use, pins, images that cannot be pulled again and an image larger than the limit.
+- [x] 2.6 Expose the options in the native ABI and TypeScript; reject them with an external host.
+- [x] 2.7 Verify that after `SIGKILL` the next runtime removes the machine disks and the data directory stays usable. Open the pull request.
 
 ## 3. Disk snapshots and image machines
 
@@ -26,7 +26,9 @@
 - [ ] 3.4 Start machines from a disk snapshot, with new resources, network and mounts; test after an engine change.
 - [ ] 3.5 Allow forks of image machines.
 - [ ] 3.6 Pin prepared disks used by snapshots; test eviction, `prune` and image removal from another process.
-- [ ] 3.7 Expose everything in TypeScript, Go and the CLI, with completion and help.
+- [ ] 3.7 Keep snapshot records in the data directory's database; refuse one written by a newer SDK, naming `dataDir`.
+- [ ] 3.8 Move Go to the new native ABI with `DataDir`, the cache limit and `NESTLET_DATA_DIR`.
+- [ ] 3.9 Expose everything in TypeScript, Go and the CLI, with completion and help.
 
 ## 4. Verification and documentation
 

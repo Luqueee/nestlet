@@ -11,7 +11,7 @@ use tonic::{Code, Response, Status};
 
 use super::{Caller, Inner, Service, blocking, send_stream, status_of, timestamp, wire};
 use crate::host_grpc::reason::{self, ErrorReason};
-use crate::{ImageInfo, PullLimits, Reference, pull_layout};
+use crate::{ImageInfo, ImagePin, PullLimits, Reference, pull_layout};
 
 /// The failures of a pull that name no reason of their own: the registry refused or lacks the image.
 pub(super) fn pull_status(error: io::Error, registry: &str) -> Status {
@@ -102,7 +102,7 @@ impl Inner {
         self: &Arc<Self>,
         reference: &Reference,
         platform: Option<&str>,
-    ) -> Result<ImageInfo, Status> {
+    ) -> Result<(ImageInfo, ImagePin), Status> {
         /// Staging directory of a pull, removed when the pull ends or its caller goes away.
         struct Staging(PathBuf);
         impl Drop for Staging {
@@ -147,34 +147,43 @@ impl Inner {
         }
         pulled?;
         let (inner, path, tag) = (self.clone(), staging.0.clone(), reference.tag_name());
-        let info = blocking(move || {
-            inner
+        let (info, pin) = blocking(move || {
+            let pulled = inner
                 .images
-                .import_layout(&path, tag.as_deref(), crate::Actor::Registry)
-                .map_err(status_of)
+                .import_pulled(&path, tag.as_deref())
+                .map_err(status_of)?;
+            #[cfg(target_os = "linux")]
+            if let Some((prepared, limit)) = &inner.eviction
+                && let Err(error) = inner.images.evict(prepared, *limit)
+            {
+                // The image is there; making room is tried again after the next pull.
+                eprintln!("nestletd: cannot evict images: {error}");
+            }
+            Ok(pulled)
         })
         .await?
         .into_inner();
         eprintln!("nestletd: pulled {name} as {}", info.digest);
-        Ok(info)
+        Ok((info, pin))
     }
 
-    /// Make sure the catalog holds a reference a machine is about to start from, pulling it when
-    /// it is missing and the host permits. Concurrent starts of one reference share one pull: they
-    /// take turns on its lock and the later ones find the image the first pulled.
-    pub(super) async fn ensure_image(self: &Arc<Self>, text: &str) -> Result<(), Status> {
+    /// Hold the image a machine is about to start from, pulling it when it is missing and the
+    /// host permits. Concurrent starts of one reference share one pull: they take turns on its
+    /// lock and the later ones find the image the first pulled.
+    pub(super) async fn ensure_image(self: &Arc<Self>, text: &str) -> Result<ImagePin, Status> {
+        let pin = || {
+            let (inner, text) = (self.clone(), text.to_owned());
+            blocking(move || inner.images.pin(&text).map_err(status_of))
+        };
+        let missing = match pin().await {
+            Err(status) if status.code() == Code::NotFound => status,
+            pinned => return pinned.map(Response::into_inner),
+        };
         // An image ID names catalog content only; with pulling off the catalog is all there is.
         if text.starts_with("sha256:") || self.registries.names().is_empty() {
-            return Ok(());
+            return Err(missing);
         }
         let reference = Reference::parse(text).map_err(status_of)?;
-        let present = || {
-            let (inner, text) = (self.clone(), text.to_owned());
-            blocking(move || inner.images.contains(&text).map_err(status_of))
-        };
-        if present().await?.into_inner() {
-            return Ok(());
-        }
         let key = reference.tag_name().unwrap_or_else(|| {
             format!(
                 "{}/{}@{}",
@@ -210,10 +219,11 @@ impl Inner {
             lock,
         };
         let _held = turn.lock.clone().lock_owned().await;
-        if present().await?.into_inner() {
-            return Ok(());
+        match pin().await {
+            Err(status) if status.code() == Code::NotFound => {}
+            pinned => return pinned.map(Response::into_inner),
         }
-        self.fetch(&reference, None).await.map(|_| ())
+        self.fetch(&reference, None).await.map(|(_, pin)| pin)
     }
 
     pub(super) fn image_message(&self, info: &ImageInfo) -> wire::Image {
@@ -409,7 +419,7 @@ impl Service {
         // Everything that can be refused is refused before any network access.
         let reference = Reference::parse(&request.reference).map_err(status_of)?;
         let platform = (!request.platform.is_empty()).then_some(request.platform.as_str());
-        let info = inner.fetch(&reference, platform).await?;
+        let (info, _) = inner.fetch(&reference, platform).await?;
         Ok(Response::new(inner.image_message(&info)))
     }
 

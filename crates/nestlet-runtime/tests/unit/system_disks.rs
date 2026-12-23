@@ -114,33 +114,6 @@ fn embedded_import_cancelled_after_copy_starts_cleans_staging() {
 
 #[cfg(target_os = "linux")]
 #[test]
-#[allow(clippy::result_large_err)]
-fn embedded_import_exhausted_storage_cleans_staging() {
-    let dir = Dir::new();
-    let source = dir.0.join("large");
-    let file = File::create(&source).unwrap();
-    file.set_len(2 << 20).unwrap();
-    drop(file);
-    let original = fs::read(&source).unwrap();
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
-    let store = SystemDiskStore::open_volatile(&storage).unwrap();
-    let backend = crate::QemuBackend::new("qemu-system-x86_64".into(), "qemu-img".into());
-    let result = store.import_embedded(
-        File::open(&source).unwrap(),
-        "base",
-        "node-a",
-        &backend,
-        &|| false,
-        &mut |_| panic!("exhausted import must not publish"),
-    );
-    assert_eq!(result.unwrap_err().code(), tonic::Code::ResourceExhausted);
-    assert!(!store.manifest_path("base").exists());
-    assert_eq!(fs::read_dir(&store.staging.dir).unwrap().count(), 0);
-    assert_eq!(fs::read(&source).unwrap(), original);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
 #[ignore = "requires qemu-img"]
 #[allow(clippy::result_large_err)]
 fn embedded_import_validates_and_copies_without_changing_source() {

@@ -359,6 +359,7 @@ fn a_macos_host_refuses_oci_preparation_before_creating_anything() {
         crate::macos_lifecycle_tests::Launch::Ready,
     ));
     let host = Host {
+        run_root: fixture.path("run"),
         platform: Platform::MACOS_AARCH64,
         backend: backend.clone(),
         mkfs_ext4: fixture.path("mkfs"),

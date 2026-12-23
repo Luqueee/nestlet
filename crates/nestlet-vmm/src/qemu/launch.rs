@@ -192,7 +192,9 @@ fn command(
                     ))
                     .args([
                         "-device",
-                        &format!("virtio-blk-pci,drive=nstvol{volumes},serial=nstvol{volumes}"),
+                        &format!(
+                            "virtio-blk-pci,drive=nstvol{volumes},werror=report,serial=nstvol{volumes}"
+                        ),
                     ]);
                 volumes += 1;
                 continue;
@@ -203,10 +205,11 @@ fn command(
             } else {
                 ""
             };
+            // `werror=report`: see `ConfinedLaunch`.
             let suffix = match (disk.format, disk.read_only) {
-                (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2",
+                (DiskFormat::Qcow2, false) => ",if=virtio,format=qcow2,werror=report",
                 (DiskFormat::Qcow2, true) => ",if=virtio,format=qcow2,readonly=on",
-                (DiskFormat::Raw, false) => ",if=virtio,format=raw",
+                (DiskFormat::Raw, false) => ",if=virtio,format=raw,werror=report",
                 (DiskFormat::Raw, true) => ",if=virtio,format=raw,readonly=on",
             };
             command

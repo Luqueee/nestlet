@@ -24,12 +24,14 @@ Go mirrors it with `nestlet.Connect(ctx, nestlet.DataDir(dir))` and `Client.List
 
 | Data | Location | Lifetime |
 |---|---|---|
-| Pulled images and their prepared disks | `sdk/images` | Until evicted or pruned |
+| Pulled images | `sdk/images` | Until evicted or pruned |
+| Disks prepared from images | `sdk/prepared` | As their image |
 | Built, committed and loaded images | `sdk/images` | Until removed or pruned |
 | Disk snapshots | `sdk/snapshots` | Until removed |
-| Snapshot and image records | `sdk/nestlet.db` and the catalog's own files | As their data |
-| Machine disks, forks, imported system disks, memory snapshots | Unnamed files in `/var/tmp` | The runtime |
-| Sockets, engine assets, runtime metadata | Existing anonymous tmpfs | The runtime |
+| Snapshot records | `sdk/nestlet.db`, added with the snapshots | As their data |
+| Machine disks, forks, imported system disks, memory snapshots, managed volumes, sockets | `sdk/run/<session>` | The runtime |
+| Engine assets | Existing sealed memory files | The runtime |
+| Machine and volume records | Memory | The runtime |
 
 An installed host keeps its locations. Its disk snapshots go in `store/snapshots`; memory snapshots keep their current session lifetime.
 
@@ -67,13 +69,15 @@ SQLite WAL and file locks are not reliable on network filesystems. The runtime r
 
 A newer schema is refused by an older SDK, as hosts do today. Two projects with different SDK versions can therefore share the default directory only while their schema matches. The error names the directory, both versions and `dataDir`. Schema changes are avoided when a file can carry the data.
 
-### 4. Unnamed files for machines
+### 4. A session directory for machines
 
-Machine disks are opened with `O_TMPFILE | O_EXCL` in `/var/tmp`, so the kernel frees them with the last descriptor, also after `SIGKILL`. `/tmp` is not used because it is RAM on many distributions. A missing, read-only, tmpfs or unsupported `/var/tmp` fails with an error that names it. `TMPDIR` is not honored, because it often points at `/tmp`.
+Each runtime keeps its machines in a directory of its own below `sdk/run` and holds a lock on it. Closing removes the directory once every process has stopped. After `SIGKILL` the kernel drops the lock, and the next runtime that opens the data directory removes what is left; until then the space stays taken. The image catalog and the installed host already stage files this way.
 
-QEMU and `qemu-img` already receive disks as inherited descriptors in embedded mode.
+Unnamed files in `/var/tmp` would free the space at once. They were dropped because sockets, shared directories and volumes need names anyway, so two mechanisms would coexist, and because a snapshot can be moved into place without copying only within one file system.
 
-Guest writes are bounded by each disk's virtual size and by free space. When a write finds none, QEMU pauses the machine; the runtime reports it instead of leaving callers waiting.
+The caller may choose a directory on tmpfs, which keeps everything in RAM as before.
+
+Guest writes are bounded by each disk's virtual size and by free space. By default QEMU pauses a machine whose write finds no space, and nothing resumes it. Disks are attached with `werror=report` instead, so the guest gets an I/O error, as from a failing disk, and its commands end with their own error. This also applies to installed hosts.
 
 ### 5. What a disk snapshot holds
 
@@ -102,7 +106,7 @@ Directory mounts are never part of a disk snapshot, like `commit`. The new machi
 
 ### 8. Eviction
 
-Eviction runs after a pull, when the runtime opens and when it closes. It removes pulled images that no process, machine or snapshot uses, oldest use first. An image larger than the limit still runs and becomes a candidate afterwards. Images that cannot be downloaded again are never candidates; `prune` keeps its current meaning.
+Eviction runs after a pull and when a runtime opens. It removes pulled images that no process, machine or snapshot uses, oldest use first. A pull holds its image until the machine does, so one larger than the limit still runs and becomes a candidate afterwards. An entry is moved to staging before it is deleted, so a process killed halfway never leaves part of one in its place. The time of last use is that of the file each user of an image locks. Each prepared disk records the digest of its image, and disks whose image is gone are removed first. Images that cannot be downloaded again are never candidates; `prune` keeps its current meaning.
 
 ## Risks
 
@@ -114,7 +118,7 @@ Eviction runs after a pull, when the runtime opens and when it closes. It remove
 ## Rollout
 
 1. Lower preparation peak.
-2. Data directory, cache limit and temporary machine files.
-3. Disk snapshots, image machine forks, API, SDKs and CLI.
+2. Data directory, cache limit and temporary machine files, in the runtime, the native ABI and TypeScript.
+3. Disk snapshots, image machine forks, API, SDKs and CLI. Go takes the new ABI and the options of step 2 here, because its native library is checked in and each rebuild adds 77 MB to the repository.
 
 Each is a pull request. The release waits for all three. Memory snapshots of image machines are a later change.

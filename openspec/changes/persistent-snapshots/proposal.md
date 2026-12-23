@@ -11,7 +11,7 @@ Snapshots cannot carry work to a later run, and neither snapshots nor forks work
 - **Lower preparation peak.** Preparing an image reuses the layers already stored and releases intermediate files early. Installed hosts benefit too.
 - **SDK data directory.** Embedded runtimes keep downloaded images and disk snapshots in `$XDG_STATE_HOME/nestlet/sdk` (by default `~/.local/state/nestlet/sdk`). Callers can choose another directory. Programs of the same user share it.
 - **Image cache limit.** Pulled images are evicted, least recently used first, above 20 GiB by default. Built, committed and loaded images, and whatever a snapshot needs, are never evicted.
-- **Machines stay temporary.** Machine disks and forks use unnamed files in `/var/tmp`, freed when the runtime closes or dies. Embedded runtimes no longer keep them in RAM.
+- **Machines stay temporary.** Machine disks and forks live in a directory of each runtime inside the data directory. Closing the runtime removes it; if the process was killed, the next runtime does. Embedded runtimes no longer keep them in RAM.
 - **Disk snapshots.** A snapshot that holds only the disk survives the runtime that took it. A later run starts a new machine from it with a normal boot.
 - **Snapshots and forks of image machines**, in embedded runtimes and installed hosts.
 - **Snapshot listing** in the API, both SDKs and the CLI.

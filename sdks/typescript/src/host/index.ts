@@ -9,6 +9,10 @@ export function hostConnector(options: NestletClientOptions = {}): HostConnector
   return async (signal) => {
     signal.throwIfAborted();
     if (options.socketPath !== undefined) {
+      if (options.dataDir !== undefined || options.imageCacheLimitMiB !== undefined)
+        throw new Error(
+          '`dataDir` and `imageCacheLimitMiB` belong to the embedded runtime, not to an external host',
+        );
       if (
         typeof options.socketPath !== 'string' ||
         !isAbsolute(options.socketPath) ||
@@ -17,6 +21,6 @@ export function hostConnector(options: NestletClientOptions = {}): HostConnector
         throw new Error('Invalid Nestlet socket path');
       return channel(options.socketPath);
     }
-    return embedded(signal);
+    return embedded(signal, options);
   };
 }

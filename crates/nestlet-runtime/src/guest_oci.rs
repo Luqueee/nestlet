@@ -351,7 +351,21 @@ fn prepare(
     request: GuestOciPreparation<'_>,
     cached: bool,
 ) -> Result<(PathBuf, Option<VerifiedOci>), GuestOciError> {
-    let parent = if cached {
+    #[cfg(target_os = "linux")]
+    let session = match embedded_storage(&config) {
+        Some(storage) => Some(
+            storage
+                .logical_path(storage.session())
+                .map_err(|e| error(e, None))?,
+        ),
+        None => None,
+    };
+    #[cfg(not(target_os = "linux"))]
+    let session: Option<PathBuf> = None;
+    let parent = if let Some(session) = &session {
+        // Other runtimes share the destination; what this one leaves there nobody would remove.
+        session
+    } else if cached {
         request.destination
     } else {
         request
@@ -387,7 +401,7 @@ fn prepare(
         Err(e) => return Err(discard_input(format!("stage OCI input: {e}"), input)),
     };
     let (cache, image) = if cached {
-        let (entry, image) = match cache_entry(&config, &request, &staging) {
+        let (entry, image) = match cache_entry(&config, &request, &staging, parent) {
             Ok(found) => found,
             Err(e) => return Err(discard_input(e, input)),
         };
@@ -609,6 +623,12 @@ fn prepare(
     }
 }
 
+/// The storage of the embedded runtime this preparation belongs to, if any.
+#[cfg(target_os = "linux")]
+fn embedded_storage(config: &WorkspaceConfig) -> Option<Arc<crate::RuntimeStorage>> {
+    config.backend.process_owner()?.root()
+}
+
 /// The OCI architecture of a guest platform.
 fn guest_arch(platform: Platform) -> Result<GuestArch, String> {
     match platform.arch {
@@ -624,11 +644,7 @@ fn validate_cache_location(
     destination: &Path,
 ) -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    if let Some(storage) = config
-        .backend
-        .process_owner()
-        .and_then(|owner| owner.root::<crate::RuntimeStorage>())
-    {
+    if let Some(storage) = embedded_storage(config) {
         let layout = storage
             .relative_path(layout)
             .map_err(|e| format!("resolve layout: {e}"))?;
@@ -662,6 +678,7 @@ fn cache_entry(
     config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,
     staging: &Path,
+    parent: &Path,
 ) -> Result<(cache::CacheEntry, VerifiedOci), String> {
     validate_cache_location(config, request.layout, request.destination)?;
     let arch = guest_arch(config.platform)?;
@@ -676,6 +693,7 @@ fn cache_entry(
         return cache::CacheEntry::new_volatile(
             cache::CacheInputs {
                 root: request.destination,
+                staging: parent,
                 manifest_digest: &image.manifest_digest,
                 output_base: request.output_base,
                 limits: request.materialize_limits,

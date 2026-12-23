@@ -4,7 +4,9 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, createReadStream, existsSync } from 'node:fs';
-import { access, readFile, readdir } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createNestletClient, MachineError } from '../../dist/index.js';
@@ -122,9 +124,9 @@ await test(
         const second = createNestletClient();
         clients.push(second);
         assert.deepEqual(
-          await second.machines.listImages(),
-          [],
-          'a new runtime must not inherit the previous image catalog',
+          (await second.machines.listImages()).map(({ digest }) => digest),
+          [image.digest],
+          'a new runtime must find the images of the previous one',
         );
         assert.deepEqual(
           await second.machines.listMachines(),
@@ -208,59 +210,79 @@ await test(
   },
 );
 
-await test('SIGKILL of an SDK process stops its VM and share', { timeout: 600_000 }, async () => {
-  assert.ok(process.env.NESTLET_OCI_ARCHIVE, 'set NESTLET_OCI_ARCHIVE to the OCI archive');
-  const program = `
+await test(
+  'SIGKILL of an SDK process stops its VM and leaves its files to the next runtime',
+  { timeout: 600_000 },
+  async () => {
+    assert.ok(process.env.NESTLET_OCI_ARCHIVE, 'set NESTLET_OCI_ARCHIVE to the OCI archive');
+    const dataDir = await mkdtemp(join(tmpdir(), 'nestlet-sigkill-'));
+    const program = `
     import { createNestletClient } from ${JSON.stringify(new URL('../../dist/index.js', import.meta.url).href)};
-    const client = createNestletClient();
+    const client = createNestletClient({ dataDir: ${JSON.stringify(dataDir)} });
     const image = await client.machines.loadImage(process.env.NESTLET_OCI_ARCHIVE, { tag: 'sigkill:1' });
     const volume = await client.machines.createVolume('sigkill');
     await client.machines.builder('sigkill').image(image).cpus(1).memoryMiB(512).mount(volume.name, '/data').start();
     process.on('message', () => {});
     process.send('ready');
   `;
-  const child = spawn(process.execPath, ['--input-type=module', '--eval', program], {
-    stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
-  });
-  let stderr = '';
-  assert.ok(child.stderr);
-  child.stderr.setEncoding('utf8').on('data', (data: string) => {
-    stderr += data;
-  });
-  try {
-    const ready = await Promise.race([
-      once(child, 'message').then(([message]) => message),
-      once(child, 'exit').then(() => {
-        throw new Error(`SDK process exited before starting the VM: ${stderr}`);
-      }),
-    ]);
-    assert.equal(ready, 'ready');
-    assert.ok(child.pid);
-    const live = await descendants(child.pid);
-    const identities = new Map<number, string>();
-    const commands: string[] = [];
-    for (const pid of live) {
-      const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
-      const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-      assert.ok(start, `missing start time for process ${pid}`);
-      identities.set(pid, start);
-      commands.push(await readFile(`/proc/${pid}/cmdline`, 'utf8'));
-    }
-    assert.ok(
-      commands.some((command) => command.includes('qemu-system-x86_64')),
-      'QEMU is running',
-    );
-    assert.ok(
-      commands.some((command) => command.includes('virtiofsd')),
-      'virtiofsd is running',
-    );
-    child.kill('SIGKILL');
-    await once(child, 'exit');
-    await waitForChildren(identities);
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
+    const child = spawn(process.execPath, ['--input-type=module', '--eval', program], {
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    });
+    let stderr = '';
+    assert.ok(child.stderr);
+    child.stderr.setEncoding('utf8').on('data', (data: string) => {
+      stderr += data;
+    });
+    try {
+      const ready = await Promise.race([
+        once(child, 'message').then(([message]) => message),
+        once(child, 'exit').then(() => {
+          throw new Error(`SDK process exited before starting the VM: ${stderr}`);
+        }),
+      ]);
+      assert.equal(ready, 'ready');
+      assert.ok(child.pid);
+      const live = await descendants(child.pid);
+      const identities = new Map<number, string>();
+      const commands: string[] = [];
+      for (const pid of live) {
+        const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+        const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+        assert.ok(start, `missing start time for process ${pid}`);
+        identities.set(pid, start);
+        commands.push(await readFile(`/proc/${pid}/cmdline`, 'utf8'));
+      }
+      assert.ok(
+        commands.some((command) => command.includes('qemu-system-x86_64')),
+        'QEMU is running',
+      );
+      assert.ok(
+        commands.some((command) => command.includes('virtiofsd')),
+        'virtiofsd is running',
+      );
       child.kill('SIGKILL');
       await once(child, 'exit');
+      await waitForChildren(identities);
+      const run = join(dataDir, 'run');
+      assert.notDeepEqual(
+        await readdir(run),
+        [],
+        'nobody has removed the files of the machine yet',
+      );
+      const next = createNestletClient({ dataDir });
+      const images = await next.machines.listImages();
+      assert.deepEqual(
+        images.map(({ tags }) => tags),
+        [['sigkill:1']],
+      );
+      await next.close();
+      assert.deepEqual(await readdir(run), [], 'the next runtime removes them');
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGKILL');
+        await once(child, 'exit');
+      }
+      await rm(dataDir, { recursive: true, force: true });
     }
-  }
-});
+  },
+);

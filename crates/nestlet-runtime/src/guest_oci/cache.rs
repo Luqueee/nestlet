@@ -20,6 +20,10 @@ mod verity;
 
 pub(super) struct CacheEntry {
     root: PathBuf,
+    /// Where entries are assembled, on the file system of `root`.
+    staging: PathBuf,
+    /// The digest of the image, recorded with the disk so that both can go together.
+    image: String,
     key: String,
     /// File name of the cached disk, from the disk format.
     disk: String,
@@ -27,6 +31,7 @@ pub(super) struct CacheEntry {
 
 pub(super) struct CacheInputs<'a> {
     pub(super) root: &'a Path,
+    pub(super) staging: &'a Path,
     pub(super) manifest_digest: &'a str,
     pub(super) output_base: &'a Path,
     pub(super) limits: nestlet_images::MaterializeLimits,
@@ -154,6 +159,7 @@ impl CacheEntry {
         Self::new_at(
             CacheInputs {
                 root,
+                staging: root,
                 manifest_digest,
                 output_base,
                 limits,
@@ -188,6 +194,7 @@ impl CacheEntry {
     ) -> io::Result<Self> {
         let CacheInputs {
             root,
+            staging,
             manifest_digest,
             output_base,
             limits,
@@ -229,6 +236,8 @@ impl CacheEntry {
         hash.update(base_hash.finalize());
         Ok(Self {
             root,
+            staging: staging.to_owned(),
+            image: manifest_digest.to_owned(),
             key: format!("{:x}", hash.finalize()),
             disk: format!("disk.{}", format.extension()),
         })
@@ -242,7 +251,7 @@ impl CacheEntry {
     pub(super) fn stage(&self) -> io::Result<tempfile::TempDir> {
         tempfile::Builder::new()
             .prefix(".nestlet-stage-")
-            .tempdir_in(&self.root)
+            .tempdir_in(&self.staging)
     }
 
     pub(super) fn lookup(&self) -> io::Result<Option<PathBuf>> {
@@ -297,6 +306,7 @@ impl CacheEntry {
         record.set_permissions(fs::Permissions::from_mode(0o444))?;
         regular(&record, true)?;
         drop(record);
+        fs::write(staged.join("image"), &self.image)?;
         dir.set_permissions(fs::Permissions::from_mode(0o700))?;
         let result = (|| {
             dir.sync_all()?;

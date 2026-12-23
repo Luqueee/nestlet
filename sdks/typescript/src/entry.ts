@@ -120,7 +120,15 @@ const clients = new Map<string, NestletClient>();
 /** The shared machines client for `NESTLET_SOCKET`. Creating it performs no I/O. */
 function machines(): MachineClient {
   const socket = process.env.NESTLET_SOCKET;
+  const dataDir = process.env.NESTLET_DATA_DIR;
+  if (dataDir !== undefined && !isAbsolute(dataDir))
+    throw new MachineConfigError('NESTLET_DATA_DIR', 'must be the absolute path of a directory');
   if (socket === undefined) return localMachines();
+  if (dataDir !== undefined)
+    throw new MachineConfigError(
+      'NESTLET_DATA_DIR',
+      'belongs to the embedded runtime; unset it to use the host in NESTLET_SOCKET',
+    );
   if (!isAbsolute(socket))
     throw new MachineConfigError('NESTLET_SOCKET', 'must be the absolute path of a host socket');
   let client = clients.get(socket);

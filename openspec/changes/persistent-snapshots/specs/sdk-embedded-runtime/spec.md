@@ -21,7 +21,7 @@ Embedded clients SHALL import a caller-selected QCOW2 file, ID and role through 
 - **THEN** it rejects the operation without modifying that host or starting an embedded runtime
 
 ### Requirement: Ephemeral state by default
-Embedded execution SHALL keep machine disks, forks, imported disks and memory snapshots only for the lifetime of their runtime, in unnamed disk-backed files. Only images and disk snapshots SHALL remain, in the SDK data directory. This is not a secure-erasure guarantee: freed disk blocks, OS swap, core dumps, system logs, SDK artifacts and user-selected destinations are outside its scope.
+Embedded execution SHALL keep machine disks, forks, imported disks and memory snapshots only for the lifetime of their runtime, in a private directory of that runtime inside the SDK data directory. Only images and disk snapshots SHALL remain, in the SDK data directory. This is not a secure-erasure guarantee: freed disk blocks, OS swap, core dumps, system logs, SDK artifacts and user-selected destinations are outside its scope.
 
 #### Scenario: No persistent runtime state
 - **WHEN** an application runs and closes an embedded machine using its defaults
@@ -29,7 +29,7 @@ Embedded execution SHALL keep machine disks, forks, imported disks and memory sn
 - **AND** no installed host's store is modified
 
 #### Scenario: Insufficient volatile storage
-- **WHEN** temporary storage is missing, read-only, memory-backed, lacks unnamed files or fills up during preparation or execution
+- **WHEN** the data directory cannot be created or written, or its file system fills up during preparation or execution
 - **THEN** the operation reports the cause and the location, cleans up its owned partial resources and does not use another location
 
 #### Scenario: Explicit user data
@@ -37,8 +37,8 @@ Embedded execution SHALL keep machine disks, forks, imported disks and memory sn
 - **THEN** the operation uses that destination and closing the runtime does not delete the user's data
 
 #### Scenario: Guest write finds no space
-- **WHEN** a guest write fails because the temporary filesystem is full
-- **THEN** the runtime reports the failure instead of leaving the machine paused without explanation
+- **WHEN** a guest write fails because the file system of the data directory is full
+- **THEN** the guest receives an I/O error and the machine is not paused, so the caller's command ends instead of waiting
 
 ### Requirement: Owned resources and abnormal termination
 An embedded runtime SHALL track its machines, processes and temporary artifacts. Normal close SHALL release owned resources or report unconfirmed cleanup. Abrupt application termination SHALL leave no owned QEMU or helper processes, and no named runtime file outside the SDK data directory, without a persistent watchdog or external daemon. Runtime instances SHALL NOT clean up resources in use by each other or by an external host.
@@ -49,7 +49,7 @@ An embedded runtime SHALL track its machines, processes and temporary artifacts.
 
 #### Scenario: Process killed during execution
 - **WHEN** the application is killed while a machine or helper is running or starting
-- **THEN** no owned QEMU or helper remains and the space of its machine disks is freed without a later cleanup step
+- **THEN** no owned QEMU or helper remains, and the next runtime that opens the data directory removes its machine disks
 
 #### Scenario: Process killed while writing the data directory
 - **WHEN** the application is killed while it stores an image or a disk snapshot

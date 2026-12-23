@@ -1062,3 +1062,81 @@ fn only_root_removes_content_and_prunes_on_a_system_host() {
     catalog.remove("mine", alice).unwrap();
     assert_eq!(catalog.prune(Actor::User(0)).unwrap().removed, [d1]);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn eviction_takes_unused_pulled_images_oldest_first_and_nothing_else() {
+    let dir = Dir::new("evict");
+    let catalog = dir.catalog();
+    let prepared = dir.0.join("prepared");
+    fs::create_dir(&prepared).unwrap();
+    let add = |name: &str, actor: Actor| {
+        let body = vec![name.as_bytes()[0]; 4096];
+        let (bytes, _) = archive(&[layer(&[(name, Some(&body))])], CREATED);
+        let digest = catalog
+            .load(&dir.file(name, &bytes), Some(name), actor)
+            .unwrap()
+            .digest;
+        let disk = prepared.join(format!("{name}-key"));
+        fs::create_dir(&disk).unwrap();
+        fs::write(disk.join("disk.qcow2"), vec![0; 100_000]).unwrap();
+        fs::write(disk.join("image"), &digest).unwrap();
+        digest
+    };
+    let used = |digest: &str, age: u64| {
+        drop(catalog.pin(digest).unwrap());
+        let pin = File::options()
+            .write(true)
+            .open(dir.0.join("images/pins").join(hex_of(digest).unwrap()))
+            .unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(age);
+        pin.set_modified(then).unwrap();
+    };
+    let built = add("built", Actor::Unrestricted);
+    let old = add("old", Actor::Registry);
+    let older = add("older", Actor::Registry);
+    let held = add("held", Actor::Registry);
+    let named = add("named", Actor::Registry);
+    let fresh = add("fresh", Actor::Registry);
+    // Pulled first, and then loaded from an archive by someone.
+    let loaded = add("loaded", Actor::Registry);
+    catalog
+        .load(&dir.0.join("loaded"), None, Actor::Unrestricted)
+        .unwrap();
+    catalog.tag("named", "mine", Actor::Unrestricted).unwrap();
+    for (digest, age) in [
+        (&built, 900),
+        (&old, 100),
+        (&older, 200),
+        (&held, 800),
+        (&named, 700),
+        (&loaded, 600),
+    ] {
+        used(digest, age);
+    }
+    let pin = catalog.pin("held").unwrap();
+    // A disk whose image is gone, and one still being written.
+    let orphan = prepared.join("orphan");
+    fs::create_dir(&orphan).unwrap();
+    fs::write(orphan.join("image"), format!("sha256:{}", "0".repeat(64))).unwrap();
+
+    assert!(catalog.evict(&prepared, u64::MAX).unwrap().is_empty());
+    assert!(!orphan.exists());
+    // Room for all but one: only the least recently used goes, with its disk and tag.
+    let layouts: u64 = [&built, &old, &older, &held, &named, &fresh, &loaded]
+        .iter()
+        .map(|digest| dir_size(&catalog.layout(hex_of(digest).unwrap())))
+        .sum();
+    let limit = dir_size(&prepared) + layouts - 1;
+    assert_eq!(catalog.evict(&prepared, limit).unwrap(), [older]);
+    assert!(!prepared.join("older-key").exists());
+    assert!(!catalog.contains("older").unwrap());
+    // Above any limit, what is in use, built, loaded or named by someone stays.
+    assert_eq!(catalog.evict(&prepared, 0).unwrap(), [old, fresh]);
+    drop(pin);
+    assert_eq!(catalog.evict(&prepared, 0).unwrap(), [held]);
+    for name in ["built", "named", "mine", "loaded"] {
+        assert!(catalog.contains(name).unwrap(), "{name}");
+    }
+    assert!(prepared.join("built-key").is_dir());
+}

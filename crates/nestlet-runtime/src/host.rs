@@ -99,6 +99,8 @@ pub struct Host {
     boot_image: PathBuf,
     blank_disk: PathBuf,
     cache_dir: PathBuf,
+    /// Where machines that prepare images, or run without a store, keep their files.
+    run_root: PathBuf,
     backend: Arc<dyn Backend>,
     platform: Platform,
     mkfs_ext4: PathBuf,
@@ -178,30 +180,32 @@ fn guest_platform(backend: &dyn Backend) -> io::Result<Platform> {
 }
 
 impl Host {
+    /// Prepared image disks, below the data directory of an embedded runtime.
     #[cfg(target_os = "linux")]
-    pub(crate) fn new_volatile(
+    pub(crate) const PREPARED: &str = "prepared";
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn new_embedded(
         storage: &crate::RuntimeStorage,
         engine: &crate::VerifiedEngine,
         backend: Arc<dyn Backend>,
         engine_root: &Path,
     ) -> io::Result<Self> {
-        storage.create_dir_all(Path::new("guest"))?;
-        storage.create_dir_all(Path::new("cache"))?;
+        let guest = storage.session().join("guest");
+        storage.create_dir_all(&guest)?;
+        storage.create_dir_all(Path::new(Self::PREPARED))?;
         for name in ["boot.qcow2", "blank.qcow2"] {
-            storage.copy_engine_asset(
-                engine,
-                &format!("guest/{name}"),
-                &Path::new("guest").join(name),
-            )?;
+            storage.copy_engine_asset(engine, &format!("guest/{name}"), &guest.join(name))?;
         }
         Ok(Self {
             platform: guest_platform(backend.as_ref())?,
             backend,
             kernel: engine_root.join("guest/kernel"),
             initramfs: engine_root.join("guest/initramfs.cpio.gz"),
-            boot_image: storage.logical_path(Path::new("guest/boot.qcow2"))?,
-            blank_disk: storage.logical_path(Path::new("guest/blank.qcow2"))?,
-            cache_dir: storage.logical_path(Path::new("cache"))?,
+            boot_image: storage.logical_path(&guest.join("boot.qcow2"))?,
+            blank_disk: storage.logical_path(&guest.join("blank.qcow2"))?,
+            cache_dir: storage.logical_path(Path::new(Self::PREPARED))?,
+            run_root: storage.logical_path(&storage.session().join("run"))?,
             mkfs_ext4: engine_root.join("bin/mkfs.ext4"),
         })
     }
@@ -238,6 +242,7 @@ impl Host {
             initramfs,
             boot_image,
             blank_disk,
+            run_root: cache_dir.join(".run"),
             cache_dir,
         })
     }
@@ -307,7 +312,7 @@ impl Host {
             kernel: self.kernel.clone(),
             initramfs: self.initramfs.clone(),
             base_image: self.boot_image.clone(),
-            run_root: Some(self.cache_dir.join(".run")),
+            run_root: Some(self.run_root.clone()),
             network: None,
             proxy: None,
             startup_timeout: Duration::from_secs(60),

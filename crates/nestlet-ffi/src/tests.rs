@@ -19,11 +19,12 @@ fn rejects_an_incompatible_abi_before_initialization() {
     assert_eq!(
         unsafe {
             nestlet_runtime_open_dir_v1(
-                2,
+                ABI_VERSION - 1,
                 empty,
                 empty,
                 ptr::null(),
                 0,
+                empty,
                 0,
                 ptr::null_mut(),
                 ptr::null_mut(),
@@ -110,12 +111,14 @@ fn real_runtime_dispatches_and_closes_without_a_daemon() {
     let pin: [u8; 32] = Sha256::digest(manifest).into();
     let path = dir.as_os_str().as_bytes();
     let version = env!("CARGO_PKG_VERSION").as_bytes();
+    let data = std::env::temp_dir().join(format!("nestlet-ffi-{}", std::process::id()));
+    let data_dir = data.as_os_str().as_bytes();
     let mut runtime = ptr::null_mut();
     let mut status = CallStatus::from_status(&Status::new(Code::Ok, ""));
     assert_eq!(
         unsafe {
             nestlet_runtime_open_dir_v1(
-                1,
+                ABI_VERSION,
                 Bytes {
                     data: path.as_ptr(),
                     len: path.len(),
@@ -126,7 +129,11 @@ fn real_runtime_dispatches_and_closes_without_a_daemon() {
                 },
                 pin.as_ptr(),
                 2 * 1024 * 1024 * 1024,
-                2 * 1024 * 1024 * 1024,
+                Bytes {
+                    data: data_dir.as_ptr(),
+                    len: data_dir.len(),
+                },
+                0,
                 &mut runtime,
                 &mut status,
             )
@@ -210,6 +217,8 @@ fn real_runtime_dispatches_and_closes_without_a_daemon() {
         unsafe { nestlet_runtime_close_v1(runtime.0, &mut status) },
         OK
     );
+    drop(runtime);
+    std::fs::remove_dir_all(data).unwrap();
 }
 
 #[tokio::test]

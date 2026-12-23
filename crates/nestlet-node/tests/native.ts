@@ -2,11 +2,16 @@
 
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
-const { readFile } = require('node:fs/promises');
-const { test } = require('node:test');
+const { readFile, rm } = require('node:fs/promises');
+const { mkdtempSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const { join } = require('node:path');
+const { after, test } = require('node:test');
 
 const addon = require(process.env.NESTLET_NODE_ADDON!);
 const path = process.env.NESTLET_TEST_ENGINE_DIR!;
+const data = mkdtempSync(join(tmpdir(), 'nestlet-node-'));
+after(() => rm(data, { recursive: true, force: true }));
 
 test('protobuf calls preserve terminal status and cancel waiting reads without blocking Node', async () => {
   const manifest = await readFile(`${path}/MANIFEST.json`);
@@ -15,7 +20,7 @@ test('protobuf calls preserve terminal status and cancel waiting reads without b
     version: JSON.parse(manifest).version,
     manifestSha256: createHash('sha256').update(manifest).digest(),
     engineLimit: 1n << 32n,
-    storageLimit: 1n << 30n,
+    dataDir: join(data, 'sdk'),
   });
   try {
     const unary = await runtime.start('NegotiateCapabilities', 'unary');

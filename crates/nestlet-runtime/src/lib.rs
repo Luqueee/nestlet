@@ -35,7 +35,7 @@ pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
 #[cfg(target_os = "linux")]
-pub use embedded::{EmbeddedRuntime, MessageStream};
+pub use embedded::{EmbeddedOptions, EmbeddedRuntime, MessageStream};
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };

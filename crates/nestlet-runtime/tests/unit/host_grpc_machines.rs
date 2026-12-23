@@ -759,11 +759,17 @@ async fn real_machine(checkpoint: bool) {
         1 << 32,
     )
     .unwrap();
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 33).unwrap());
+    let storage = Arc::new(crate::RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
-    let (service, _) =
-        crate::host_grpc::embedded_service(&storage, &engine, &owner, 8, Duration::from_secs(30))
-            .unwrap();
+    let (service, _) = crate::host_grpc::embedded_service(
+        &storage,
+        &engine,
+        &owner,
+        8,
+        Duration::from_secs(30),
+        u64::MAX,
+    )
+    .unwrap();
     let executable = fs::read(std::env::var_os("NESTLET_TEST_SHARE_PROCESS").unwrap()).unwrap();
     let mut layer = tar::Builder::new(Vec::new());
     if checkpoint {
@@ -1076,7 +1082,7 @@ fn sigkill_reaps_real_vm_and_share_helpers() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn volatile_service_refuses_detached_machines_before_start() {
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(crate::RuntimeStorage::scratch());
     let store = SystemDiskStore::open_volatile(&storage).unwrap();
     let probe = Arc::new(Probe::default());
     let runtime = FakeRuntime(probe.clone(), store.root().to_owned());
@@ -1084,7 +1090,7 @@ async fn volatile_service_refuses_detached_machines_before_start() {
         Box::new(runtime),
         store,
         VolumeStore::open_volatile(&storage).unwrap(),
-        ImageCatalog::open_volatile(&storage, crate::ImageLimits::default()).unwrap(),
+        ImageCatalog::open_embedded(&storage, crate::ImageLimits::default()).unwrap(),
         1,
         Duration::from_secs(30),
     )
@@ -4554,7 +4560,7 @@ async fn shutdown_destroys_every_machine_and_refuses_new_starts() {
 #[cfg(target_os = "linux")]
 #[test]
 fn ending_embedded_machines_leaves_the_applications_children_alone() {
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(crate::RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     let backend =
         crate::QemuBackend::new("unused".into(), "unused".into()).with_process_owner(owner.clone());

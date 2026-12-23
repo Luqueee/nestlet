@@ -203,6 +203,7 @@
     "node:path",
     "src/generated/machines_pb.ts",
     "src/host/errors.ts",
+    "src/model/core.ts",
     "src/rpc/connection.ts",
     "src/rpc/embedded.ts"
   ],

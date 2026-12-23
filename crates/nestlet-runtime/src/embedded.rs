@@ -3,7 +3,7 @@
 
 use std::{
     io,
-    path::Path,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{
         Arc,
@@ -31,10 +31,24 @@ enum CloseState {
     Closed(Result<(), String>),
 }
 
+/// Bytes that images and the disks prepared from them may take before pulled ones are evicted.
+const IMAGE_CACHE_LIMIT: u64 = 20 << 30;
+
+/// Choices of the application that opens an [`EmbeddedRuntime`].
+#[derive(Clone, Debug, Default)]
+pub struct EmbeddedOptions {
+    /// Where images are kept for later runs, by default `nestlet/sdk` in the user's state
+    /// directory. Runtimes may share it.
+    pub data_dir: Option<PathBuf>,
+    /// Bytes that images may take before pulled ones are evicted, by default 20 GiB.
+    pub image_cache_limit: Option<u64>,
+}
+
 /// One isolated in-process machine service and the processes it owns.
 pub struct EmbeddedRuntime {
     service: Service,
     backend: Arc<crate::QemuBackend>,
+    storage: Arc<crate::RuntimeStorage>,
     owner: Arc<nestlet_vmm::ProcessOwner>,
     closing: Arc<AtomicBool>,
     close: tokio::sync::Mutex<CloseState>,
@@ -62,21 +76,24 @@ where
 }
 
 impl EmbeddedRuntime {
-    /// Verify the engine and create volatile storage without starting a VM or daemon.
+    /// Verify the engine and open the data directory without starting a VM or daemon.
     pub fn new(
         engine_dir: &Path,
         version: &str,
         manifest_sha256: [u8; 32],
         engine_limit: u64,
-        storage_limit: u64,
+        options: &EmbeddedOptions,
     ) -> io::Result<Self> {
         let engine =
             crate::VerifiedEngine::open(engine_dir, version, manifest_sha256, engine_limit)?;
-        Self::from_engine(engine, storage_limit)
+        Self::from_engine(engine, options)
     }
 
     /// Create a runtime from already verified and sealed engine assets.
-    pub fn from_engine(engine: crate::VerifiedEngine, storage_limit: u64) -> io::Result<Self> {
+    pub fn from_engine(
+        engine: crate::VerifiedEngine,
+        options: &EmbeddedOptions,
+    ) -> io::Result<Self> {
         if !cfg!(target_arch = "x86_64") {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -101,7 +118,11 @@ impl EmbeddedRuntime {
                 "embedded runtime needs KVM API version 12",
             ));
         }
-        let storage = Arc::new(crate::RuntimeStorage::new(storage_limit)?);
+        let data_dir = match &options.data_dir {
+            Some(dir) => dir.clone(),
+            None => crate::install::state_dir()?.join("sdk"),
+        };
+        let storage = Arc::new(crate::RuntimeStorage::open(&data_dir)?);
         let owner = storage.process_owner()?;
         let (service, backend) = crate::host_grpc::embedded_service(
             &storage,
@@ -109,6 +130,7 @@ impl EmbeddedRuntime {
             &owner,
             64,
             Duration::from_secs(30),
+            options.image_cache_limit.unwrap_or(IMAGE_CACHE_LIMIT),
         )?;
         let closing = Arc::new(AtomicBool::new(false));
         let expiry_service = service.clone();
@@ -129,6 +151,7 @@ impl EmbeddedRuntime {
         Ok(Self {
             service,
             backend,
+            storage,
             owner,
             closing,
             close: tokio::sync::Mutex::new(CloseState::Open),
@@ -144,7 +167,7 @@ impl EmbeddedRuntime {
         }
     }
 
-    /// Import a borrowed-source copy into this runtime's volatile disk store.
+    /// Import a borrowed-source copy into this runtime's own disk store.
     pub fn import_disk(
         &self,
         source: std::fs::File,
@@ -294,6 +317,7 @@ impl EmbeddedRuntime {
             self.expiry.abort();
             let service = self.service.clone();
             let owner = self.owner.clone();
+            let storage = self.storage.clone();
             *state = CloseState::Running(tokio::spawn(async move {
                 let abort = Arc::new(AtomicBool::new(false));
                 let flag = abort.clone();
@@ -317,7 +341,12 @@ impl EmbeddedRuntime {
                         .await
                         .map_err(|e| format!("reaper task failed: {e}"))?
                         .map_err(|e| format!("reap owned processes: {e}"));
-                result.and(killed).and(waited)
+                result.and(killed).and(waited)?;
+                // Every process is gone. The application may exit without dropping the runtime.
+                tokio::task::spawn_blocking(move || storage.end_session())
+                    .await
+                    .map_err(|e| format!("cleanup task failed: {e}"))?
+                    .map_err(|e| format!("remove runtime files: {e}"))
             }));
         }
         if let CloseState::Running(task) = &mut *state {

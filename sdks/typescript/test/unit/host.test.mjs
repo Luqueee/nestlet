@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
+import { storageOptions } from '../../dist/host/embedded.js';
 import { hostConnector } from '../../dist/host/index.js';
 import { createNestletClient } from '../../dist/index.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
@@ -17,6 +18,27 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
     /Invalid Nestlet socket path/,
   );
   await assert.rejects(hostConnector({ socketPath: 'relative' })(signal), /Invalid Nestlet socket/);
+});
+
+await test('embedded storage options are rejected together with an external host', async () => {
+  const signal = new AbortController().signal;
+  for (const options of [{ dataDir: '/srv/nestlet' }, { imageCacheLimitMiB: 1024 }])
+    await assert.rejects(
+      hostConnector({ socketPath: '/nonexistent/host.sock', ...options })(signal),
+      /belong to the embedded runtime/,
+    );
+});
+
+await test('embedded storage options are validated and left to the runtime when absent', () => {
+  assert.deepEqual(storageOptions({}), {});
+  assert.deepEqual(storageOptions({ dataDir: 'state', imageCacheLimitMiB: 2 }), {
+    dataDir: join(process.cwd(), 'state'),
+    imageCacheLimit: 2n << 20n,
+  });
+  for (const dataDir of ['', 'a\0b'])
+    assert.throws(() => storageOptions({ dataDir }), /`dataDir` must be/);
+  for (const imageCacheLimitMiB of [0, -1, 1.5, NaN])
+    assert.throws(() => storageOptions({ imageCacheLimitMiB }), /positive integer/);
 });
 
 await test('disk import rejects an external host before accessing its socket or source', async () => {
