@@ -1,6 +1,6 @@
 {
   "name": "nestlet",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "description": "TypeScript client for Nestlet machines",
   "repository": {
     "type": "git",
@@ -67,7 +67,7 @@
     "typescript": "6.0.3"
   },
   "optionalDependencies": {
-    "@nestlet/engine-linux-x64": "0.6.4"
+    "@nestlet/engine-linux-x64": "0.7.0"
   },
   "overrides": {
     "tinfra": {
@@ -79,8 +79,8 @@
     }
   },
   "nestletEmbedded": {
-    "version": "0.6.4",
-    "manifestSha256": "e0caed10ef6457ab3ec6c12f8bcf584099ab095a42bec0639de4663ad6e93114",
-    "addonSha256": "e9602910efacebb36a2817ec98d4ab36352a483ec0cacd60b017bb01a60dca20"
+    "version": "0.7.0",
+    "manifestSha256": "6fb9e7fc89a5dc2150cf795475b6e3c1be72995103102d5100ec8ee46afc1b59",
+    "addonSha256": "041c0e61c2210e6ef492c84a9d7c558407d6a31c27c68834224f340cdef8e258"
   }
 }
