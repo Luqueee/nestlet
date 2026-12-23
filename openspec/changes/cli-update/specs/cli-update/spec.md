@@ -75,7 +75,7 @@ When the CLI is updated and a daemon is not, the command SHALL exit nonzero nami
 - **THEN** the command fails naming both and changes nothing
 
 ### Requirement: Going back keeps the data usable
-`nestlet update` SHALL install a lower version only when `--channel` is given. It SHALL refuse, before changing anything, a version whose daemon writes an older state database than the installed CLI or system daemon, or that cannot report which one it writes.
+`nestlet update` SHALL install a lower version only when `--channel` is given. It SHALL refuse, before changing anything, a version whose daemon writes an older state database than the CLI or a daemon it would replace, or that cannot report which one it writes.
 
 #### Scenario: Return to stable
 - **WHEN** a user at 0.7.1-dev.2 runs `nestlet update --channel stable`, and the newest stable version is lower but uses the same database version

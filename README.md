@@ -47,6 +47,8 @@ nestlet daemon install --user         # without root: a host for your user only
 nestlet run -it alpine /bin/sh
 ```
 
+`nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. Versions up to 0.7.0 do not have it: run `install.sh` again. See [Updating](docs/runtime/README.md#updating).
+
 To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 
 `nestlet daemon install` installs one [system host](docs/runtime/README.md#system-host) shared by the machine's users. From an unprivileged CLI it verifies the matching release's signed provenance, then requests sudo; GitHub CLI is not required. Run it only if you trust your installed CLI: a compromised CLI could change the commands it asks sudo to run. The matching signed release must exist; a development build without one cannot use automatic system installation.

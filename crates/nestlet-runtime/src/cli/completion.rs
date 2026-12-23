@@ -60,6 +60,7 @@ const BASH: &str = r#"_nestlet_complete() {
     if [[ -z "$sub" && ( "$cmd" == daemon || "$cmd" == volume || "$cmd" == snapshots ) ]]; then sub="$word"; fi
   done
   if [[ "$prev" == --volume-mode ]]; then COMPREPLY=( $(compgen -W "shared copy" -- "$cur") ); return; fi
+  if [[ "$prev" == --channel ]]; then COMPREPLY=( $(compgen -W "stable dev" -- "$cur") ); return; fi
   case "$prev" in --host|--assets|--path|--name|--volume|--snapshot) return;; esac
   local words=""
   case "$cmd:$sub" in
@@ -86,6 +87,7 @@ const ZSH: &str = r#"_nestlet_complete() {
     if [[ -z $sub && ( $cmd == daemon || $cmd == volume || $cmd == snapshots ) ]]; then sub=$word; fi
   done
   if [[ ${words[CURRENT-1]} == --volume-mode ]]; then compadd -- shared copy; return; fi
+  if [[ ${words[CURRENT-1]} == --channel ]]; then compadd -- stable dev; return; fi
   case ${words[CURRENT-1]} in --host|--assets|--path|--name|--volume|--snapshot) return;; esac
   case "$cmd:$sub" in
 @CASES@    *) candidates=(--help);;
@@ -139,6 +141,10 @@ const FISH: &str = r#"function __nestlet_candidates
     printf '%s\n' shared copy
     return
   end
+  if test "$prev" = --channel
+    printf '%s\n' stable dev
+    return
+  end
   if contains -- "$prev" --host --assets --path --name --volume --snapshot
     return
   end
@@ -169,11 +175,13 @@ mod tests {
                         | "--volume"
                         | "--snapshot"
                         | "--volume-mode"
+                        | "--channel"
                         | "--host"
                 ) {
                     argv.push(match *word {
                         "--volume" => "data:/data",
                         "--volume-mode" => "copy",
+                        "--channel" => "dev",
                         _ => "value",
                     });
                 }

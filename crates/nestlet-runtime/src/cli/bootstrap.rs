@@ -12,6 +12,9 @@ use std::{
 use super::{provenance, setup::Options};
 use crate::install;
 
+/// Most bytes read from an unpacked release.
+pub(super) const UNPACKED_LIMIT: u64 = 512 * 1024 * 1024;
+
 fn protected(path: &Path) -> bool {
     fs::canonicalize(path).is_ok_and(|path| {
         path.ancestors().all(|part| {
@@ -81,11 +84,11 @@ fn root_arguments(executable: &Path, options: &Options) -> io::Result<Vec<OsStri
     Ok(args)
 }
 
-fn validate_archive(file: &mut fs::File) -> io::Result<()> {
+pub(super) fn validate_archive(file: &mut fs::File) -> io::Result<()> {
     file.seek(SeekFrom::Start(0))?;
     let result = (|| {
         let decoder = flate2::read::GzDecoder::new(&mut *file);
-        let mut archive = tar::Archive::new(decoder.take(512 * 1024 * 1024));
+        let mut archive = tar::Archive::new(decoder.take(UNPACKED_LIMIT));
         let mut found = [false; 2];
         for entry in archive.entries()? {
             let entry = entry?;

@@ -27,6 +27,31 @@ pub(super) enum VolumeMode {
     Copy,
 }
 
+/// Which releases `update` offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Channel {
+    Stable,
+    Dev,
+}
+
+impl Channel {
+    pub(super) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "stable" => Some(Self::Stable),
+            "dev" => Some(Self::Dev),
+            _ => None,
+        }
+    }
+
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Dev => "dev",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
     Version,
@@ -41,6 +66,10 @@ pub(super) enum Command {
     },
     List,
     Setup(setup::Options),
+    Update {
+        channel: Option<Channel>,
+        yes: bool,
+    },
     Run {
         image: Option<String>,
         /// `--snapshot NAME`: boots it instead of an image, so what follows is the command.
@@ -104,6 +133,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
             "snapshot",
             "snapshots",
             "fork",
+            "update",
             "completion",
             "help",
             "--host",
@@ -147,6 +177,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
     ("snapshot", &["--memory", "--volume-mode", "--help"]),
     ("snapshots", &["rm", "--help"]),
     ("fork", &["--name", "--volume-mode", "--help"]),
+    ("update", &["--channel", "--yes", "--help"]),
     ("completion", &["bash", "zsh", "fish", "--help"]),
 ];
 
@@ -199,6 +230,34 @@ fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         }
     }
     Ok(Command::Setup(options))
+}
+
+fn parse_update(mut args: impl Iterator<Item = OsString>) -> io::Result<Command> {
+    let (mut channel, mut yes) = (None, false);
+    while let Some(arg) = args.next() {
+        let arg = arg.into_string().map_err(|_| invalid())?;
+        if !accepts("update", arg.split('=').next().unwrap_or(&arg)) {
+            return Err(invalid());
+        }
+        if arg == "--yes" && !yes {
+            yes = true;
+            continue;
+        }
+        let value = match arg.strip_prefix("--channel") {
+            Some("") => args
+                .next()
+                .and_then(|value| value.into_string().ok())
+                .unwrap_or_default(),
+            Some(value) if value.starts_with('=') => value[1..].to_owned(),
+            _ => return Err(invalid()),
+        };
+        let chosen = Channel::parse(&value)
+            .ok_or_else(|| io::Error::other("the channel is `stable` or `dev`"))?;
+        if channel.replace(chosen).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(Command::Update { channel, yes })
 }
 
 fn parse_volume(mut args: impl Iterator<Item = OsString>) -> io::Result<Command> {
@@ -497,6 +556,9 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     }
     if command == "volume" {
         return parse_volume(args);
+    }
+    if command == "update" {
+        return parse_update(args);
     }
     if command == "snapshots" {
         let Some(subcommand) = args.next() else {

@@ -9,13 +9,13 @@
 
 ## 2. Update command
 
-- [ ] 2.1 List releases and choose by channel; unit tests cover order, both channels, drafts, unknown tags, no result and the request limit.
-- [ ] 2.2 Remember the channel; tests cover a missing file, an invalid file and a refused update that keeps the previous channel.
-- [ ] 2.3 Verify, extract and replace both files and the installed completion scripts; tests cover a bad signature, a directory without permission and an interruption between the two files.
-- [ ] 2.4 Refuse a lower version without `--channel`, with an older state version or without `--state-version`; tests check that no file changes.
-- [ ] 2.5 Ask before restarting running daemons, with `--yes`; tests cover the answer no, no terminal and no running daemon.
-- [ ] 2.6 Update installed user and system daemons, restart a running user daemon and report an incomplete update; tests cover both scopes, refused sudo and the second run.
-- [ ] 2.7 Add help, completion and documentation, including `install.sh` for versions up to 0.7.0, and open the pull request with green CI.
+- [x] 2.1 List releases and choose by channel; unit tests cover order, both channels, drafts, unknown tags, no result and the request limit.
+- [x] 2.2 Remember the channel; tests cover a missing file, an invalid file and a refused update that keeps the previous channel.
+- [x] 2.3 Verify, extract and replace both files and the installed completion scripts; tests cover a bad signature, a directory without permission and an interruption between the two files.
+- [x] 2.4 Refuse a lower version without `--channel`, with an older state version or without `--state-version`; tests check that no file changes.
+- [x] 2.5 Ask before restarting running daemons, with `--yes`; tests cover the answer no, no terminal and no running daemon.
+- [x] 2.6 Update installed user and system daemons, restart a running user daemon and report an incomplete update; tests cover both scopes, refused sudo and the second run.
+- [x] 2.7 Add help, completion and documentation, including `install.sh` for versions up to 0.7.0, and open the pull request with green CI.
 
 ## 3. Machine names on Tab
 

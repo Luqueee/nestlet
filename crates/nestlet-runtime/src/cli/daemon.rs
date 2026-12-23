@@ -4,9 +4,9 @@ use std::{
 };
 
 const SOCKET: &str = "nestletd.socket";
-const SERVICE: &str = "nestletd.service";
+pub(super) const SERVICE: &str = "nestletd.service";
 
-fn systemctl(user: bool, args: &[&str]) -> io::Result<std::process::Output> {
+pub(super) fn systemctl(user: bool, args: &[&str]) -> io::Result<std::process::Output> {
     let mut command = Command::new("systemctl");
     if user {
         command.arg("--user");
@@ -23,6 +23,17 @@ fn systemctl(user: bool, args: &[&str]) -> io::Result<std::process::Output> {
         )));
     }
     Ok(output)
+}
+
+/// Whether the host process runs, or is starting or stopping.
+#[cfg(target_os = "linux")]
+pub(super) fn active(user: bool) -> io::Result<bool> {
+    let output = systemctl(
+        user,
+        &["show", "--property=ActiveState", "--value", SERVICE],
+    )?;
+    let state = String::from_utf8_lossy(&output.stdout);
+    Ok(!matches!(state.trim(), "inactive" | "failed"))
 }
 
 fn state(user: bool, unit: &str) -> io::Result<String> {

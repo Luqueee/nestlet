@@ -1,0 +1,389 @@
+//! `nestlet update`: replace `nestlet` and `nestletd` with a verified release and bring the installed
+//! daemons to it. Nothing changes until the release is verified and the user has agreed.
+
+use std::{
+    env,
+    error::Error,
+    fs, io,
+    io::{IsTerminal, Read, Seek, SeekFrom, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use super::{args::Channel, bootstrap, daemon, error, provenance, setup};
+use crate::install;
+
+/// `X.Y.Z` with a last field of `u64::MAX`, or `X.Y.Z-dev.N`, which so sorts before it.
+type Version = (u64, u64, u64, u64);
+
+fn parse(text: &str) -> Option<Version> {
+    let number = |text: &str| text.parse().ok().filter(|n: &u64| n.to_string() == text);
+    let (base, dev) = match text.split_once("-dev.") {
+        Some((base, dev)) => (base, number(dev)?),
+        None => (text, u64::MAX),
+    };
+    let mut parts = base.split('.').map(number);
+    let version = (parts.next()??, parts.next()??, parts.next()??, dev);
+    parts.next().is_none().then_some(version)
+}
+
+fn newest(releases: Vec<String>, channel: Channel) -> Option<(Version, String)> {
+    releases
+        .into_iter()
+        .filter_map(|text| Some((parse(&text)?, text)))
+        .filter(|(version, _)| channel == Channel::Dev || version.3 == u64::MAX)
+        .max()
+}
+
+/// The last word `program` prints for `flag`, or `None` when it does not know the flag.
+fn ask(program: &Path, flag: &str) -> Option<String> {
+    let output = Command::new(program).arg(flag).output().ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+    let word = text.split_whitespace().last()?.to_owned();
+    output.status.success().then_some(word)
+}
+
+fn version_of(program: &Path) -> Option<Version> {
+    parse(&ask(program, "--version")?)
+}
+
+fn state_version_of(program: &Path) -> Option<i64> {
+    ask(program, "--state-version")?.parse().ok()
+}
+
+/// Whether `path` exists and is this user's: under `sudo`, `HOME` may still be the caller's.
+fn mine(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.uid() == rustix::process::geteuid().as_raw())
+}
+
+fn channel_file() -> io::Result<PathBuf> {
+    let dir = if rustix::process::geteuid().is_root() {
+        install::SYSTEM_STATE.into()
+    } else {
+        install::state_dir()?
+    };
+    Ok(dir.join("channel"))
+}
+
+fn read_channel(file: &Path) -> io::Result<Channel> {
+    let text = match fs::read_to_string(file) {
+        Err(failure) if failure.kind() == io::ErrorKind::NotFound => return Ok(Channel::Stable),
+        text => text?,
+    };
+    Channel::parse(text.trim()).ok_or_else(|| {
+        error(format!(
+            "{} does not name a channel: choose one with `nestlet update --channel stable` or `--channel dev`",
+            file.display()
+        ))
+    })
+}
+
+fn write_channel(file: &Path, channel: Channel) -> io::Result<()> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(file.parent().expect("the channel file has a parent"))?;
+    fs::write(file, format!("{}\n", channel.name()))
+}
+
+/// `bin/<name>` of the archive as an executable file in `dir`, deleted unless it is persisted.
+fn extract(archive: &mut fs::File, name: &str, dir: &Path) -> io::Result<tempfile::TempPath> {
+    archive.seek(SeekFrom::Start(0))?;
+    let decoder = flate2::read::GzDecoder::new(archive);
+    let mut archive = tar::Archive::new(decoder.take(bootstrap::UNPACKED_LIMIT));
+    let member = format!("bin/{name}");
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        if entry.path_bytes().as_ref() != member.as_bytes() {
+            continue;
+        }
+        let mut file = tempfile::Builder::new()
+            .prefix(".nestlet-")
+            .tempfile_in(dir)?;
+        io::copy(&mut entry, &mut file)?;
+        fs::set_permissions(file.path(), fs::Permissions::from_mode(0o755))?;
+        file.as_file().sync_all()?;
+        return Ok(file.into_temp_path());
+    }
+    Err(error(format!("the release has no {member}")))
+}
+
+/// The scripts `install.sh` wrote; the shell startup files only point at them.
+fn refresh_completions(cli: &Path) -> io::Result<()> {
+    let data = install::data_home()?.join("nestlet");
+    for (shell, path) in [
+        ("bash", data.join("completion.bash")),
+        ("zsh", data.join("completion.zsh")),
+        (
+            "fish",
+            install::config_home()?.join("fish/completions/nestlet.fish"),
+        ),
+    ] {
+        if !mine(&path) {
+            continue;
+        }
+        let output = Command::new(cli).args(["completion", shell]).output()?;
+        if !output.status.success() {
+            return Err(error(format!("`nestlet completion {shell}` failed")));
+        }
+        fs::write(&path, output.stdout)?;
+    }
+    Ok(())
+}
+
+/// Whether the user agrees to stop the machines of the running daemons.
+fn confirm(user: bool, system: bool) -> io::Result<bool> {
+    if !io::stdin().is_terminal() {
+        return Err(error(
+            "the update restarts a running daemon, which stops its machines: pass `--yes` to accept",
+        ));
+    }
+    if user {
+        eprintln!("The user daemon will restart and its machines will stop.");
+    }
+    if system {
+        eprintln!(
+            "The system daemon will restart and its machines will stop, including those of other users."
+        );
+    }
+    eprint!(
+        "Machines started with --rm are lost; the others can be started again. Continue? [y/N] "
+    );
+    io::stderr().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+fn install_daemon(cli: &Path, flags: &[&str]) -> io::Result<()> {
+    let status = Command::new(cli)
+        .args(["daemon", "install"])
+        .args(flags)
+        .status()?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(error(status.to_string()))
+}
+
+pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dyn Error>> {
+    if !cfg!(target_arch = "x86_64") {
+        return Err(error("nestlet update supports Linux x86-64 only").into());
+    }
+    let cli = env::current_exe()?;
+    let dir = cli
+        .parent()
+        .ok_or_else(|| error("cannot locate the directory of nestlet"))?;
+    if rustix::process::geteuid().is_root() {
+        setup::trusted_source(&cli)?;
+    }
+    rustix::fs::access(
+        dir,
+        rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK,
+    )
+    .map_err(|failure| {
+        error(format!(
+            "cannot write to {}: {failure}; use `sudo {} update`",
+            dir.display(),
+            cli.display()
+        ))
+    })?;
+    let channel_file = channel_file()?;
+    let saved = read_channel(&channel_file);
+    let channel = match choice {
+        Some(channel) => channel,
+        None => saved.as_ref().copied().map_err(|e| error(e.to_string()))?,
+    };
+
+    let installed = parse(install::VERSION).ok_or_else(|| error("this build has no version"))?;
+    let (mut target, mut name) = newest(provenance::releases().await?, channel)
+        .ok_or_else(|| error(format!("no {} version is published", channel.name())))?;
+    if choice.is_none() && target < installed {
+        println!(
+            "nestlet {} is ahead of the {} channel ({name}): `nestlet update --channel {1}` goes back",
+            install::VERSION,
+            channel.name()
+        );
+        (target, name) = (installed, install::VERSION.to_owned());
+    }
+
+    let host = dir.join("nestletd");
+    let replace = installed != target || version_of(&host) != Some(target);
+    // Only an explicit channel takes a daemon back: another user may have updated the system one.
+    let system_host = setup::system_host();
+    let system = system_host.exists()
+        && version_of(&system_host)
+            .is_none_or(|found| found < target || (choice.is_some() && found != target));
+    let units = install::config_home()
+        .is_ok_and(|config| mine(&config.join("systemd/user/nestletd.service")));
+    // Without units, guest assets tell that the user runs `nestletd` by hand.
+    let user = install::data_home().is_ok_and(|data| {
+        (units || mine(&data.join("nestlet/guest")))
+            && (replace || !install::guest_dir(&data).is_dir())
+    });
+    if !(replace || system || user) {
+        if choice.is_some() {
+            write_channel(&channel_file, channel)?;
+        }
+        println!("nestlet {name} is up to date ({} channel)", channel.name());
+        return Ok(0);
+    }
+
+    let mut archive = None;
+    let mut state = Some(crate::SCHEMA_VERSION);
+    if replace {
+        println!("Verifying the official Nestlet {name} release.");
+        let mut file = provenance::verified_release(&name).await?;
+        bootstrap::validate_archive(&mut file)?;
+        state = state_version_of(&extract(&mut file, "nestletd", dir)?);
+        archive = Some(file);
+    }
+    let current = [Some(&host), system.then_some(&system_host)]
+        .into_iter()
+        .flatten()
+        .filter_map(|program| state_version_of(program))
+        .fold(crate::SCHEMA_VERSION, i64::max);
+    match state {
+        None => {
+            return Err(error(format!(
+                "nestlet {name} does not say which state database it uses, so it may be unable to open yours; nothing changed"
+            ))
+            .into());
+        }
+        Some(state) if state < current => {
+            return Err(error(format!(
+                "nestlet {name} uses version {state} of the state database and yours may already be at version {current}: its daemon would not start. Wait for a {} version that reads it; nothing changed",
+                channel.name()
+            ))
+            .into());
+        }
+        Some(_) => {}
+    }
+
+    println!(
+        "Update from nestlet {} to {name} ({} channel).",
+        install::VERSION,
+        channel.name()
+    );
+    if choice == Some(Channel::Dev) && !matches!(saved, Ok(Channel::Dev)) {
+        println!(
+            "Development versions may change the state database. Going back can then have to wait for a stable version that reads it."
+        );
+    }
+    let user_running = user && units && daemon::active(true)?;
+    let system_running = system && daemon::active(false)?;
+    if (user_running || system_running) && !yes && !confirm(user_running, system_running)? {
+        eprintln!("Nothing changed.");
+        return Ok(1);
+    }
+
+    let new = match &mut archive {
+        Some(archive) => Some((
+            extract(archive, "nestletd", dir)?,
+            extract(archive, "nestlet", dir)?,
+        )),
+        None => None,
+    };
+    if choice.is_some() {
+        write_channel(&channel_file, channel)?;
+    }
+    let mut failures = Vec::new();
+    if let Some((new_host, new_cli)) = new {
+        // The CLI goes last: stopped in between, it still sees an older version and updates again.
+        new_host.persist(&host).map_err(|e| e.error)?;
+        new_cli.persist(&cli).map_err(|e| e.error)?;
+        println!(
+            "ok       nestlet and nestletd {name} installed in {}",
+            dir.display()
+        );
+        if let Err(failure) = refresh_completions(&cli) {
+            failures.push(format!(
+                "the shell completion is still the old one ({failure}): run install.sh again"
+            ));
+        }
+    }
+    if user {
+        let flags: &[&str] = if units {
+            &["--user"]
+        } else {
+            &["--user", "--no-units"]
+        };
+        let updated = install_daemon(&cli, flags).and_then(|()| {
+            if units {
+                daemon::systemctl(true, &["try-restart", daemon::SERVICE])?;
+            }
+            Ok(())
+        });
+        if let Err(failure) = updated {
+            failures.push(format!(
+                "the user daemon is not updated ({failure}): run `nestlet daemon install {}`{}",
+                flags.join(" "),
+                if units {
+                    " and then `nestlet daemon restart --user`"
+                } else {
+                    ""
+                }
+            ));
+        } else if !units {
+            println!("note     restart any `nestletd` you started yourself");
+        }
+    }
+    if system && let Err(failure) = install_daemon(&cli, &[]) {
+        failures.push(format!(
+            "the system daemon is not updated ({failure}): run `nestlet daemon install`"
+        ));
+    }
+    if failures.is_empty() {
+        println!("nestlet {name} is ready");
+        return Ok(0);
+    }
+    for failure in &failures {
+        eprintln!("nestlet update: {failure}");
+    }
+    Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn channels_choose_the_highest_version_they_offer() {
+        let releases = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let pick = |names: &[&str], channel| newest(releases(names), channel).map(|(_, name)| name);
+        let all = ["0.7.0", "0.7.1-dev.10", "0.7.1-dev.9", "0.6.10"];
+        assert_eq!(pick(&all, Channel::Stable).unwrap(), "0.7.0");
+        assert_eq!(pick(&all, Channel::Dev).unwrap(), "0.7.1-dev.10");
+        let released = ["0.7.1-dev.10", "0.7.1"];
+        assert_eq!(pick(&released, Channel::Dev).unwrap(), "0.7.1");
+        assert_eq!(pick(&["0.7.1-dev.1"], Channel::Stable), None);
+        for bad in [
+            "",
+            "0.7",
+            "0.7.0.1",
+            "01.7.0",
+            "+1.7.0",
+            "0.7.0-rc.1",
+            "0.7.0-dev.",
+            "0.7.0-dev.01",
+        ] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_channel_is_stable_until_chosen_and_a_damaged_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("nestlet/channel");
+        assert_eq!(read_channel(&file).unwrap(), Channel::Stable);
+        write_channel(&file, Channel::Dev).unwrap();
+        assert_eq!(read_channel(&file).unwrap(), Channel::Dev);
+        fs::write(&file, "beta\n").unwrap();
+        let failure = read_channel(&file).unwrap_err().to_string();
+        assert!(failure.contains(file.to_str().unwrap()), "{failure}");
+    }
+}
