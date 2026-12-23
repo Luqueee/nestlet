@@ -13,3 +13,16 @@ libc = "=0.2.191"
 # Copy-on-write cloning for the vz backend exists only on macOS (APFS clonefile).
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix = { version = "=1.1.6", features = ["fs"] }
+
+# The standard library has no Unix sockets on Windows, and no job objects or access lists.
+[target.'cfg(windows)'.dependencies]
+socket2 = "=0.6.5"
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Storage_FileSystem",
+  "Win32_System_JobObjects",
+  "Win32_System_Pipes",
+  "Win32_System_Threading",
+] }

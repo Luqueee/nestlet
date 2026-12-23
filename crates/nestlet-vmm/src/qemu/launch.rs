@@ -1,27 +1,28 @@
 use std::ffi::OsString;
 use std::io;
-use std::os::fd::{AsRawFd, OwnedFd, RawFd};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
+#[cfg(target_os = "linux")]
+use std::os::{fd::AsRawFd, unix::net::UnixStream, unix::process::CommandExt};
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
 use super::passt::{self, Passt};
 use super::{Monitor, QemuMachine};
 use crate::diagnostics::Diagnostics;
+use crate::sys::{RawFd, output_pipe};
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
-    for &byte in path.as_os_str().as_bytes() {
+    for &byte in path.as_os_str().as_encoded_bytes() {
         bytes.push(byte);
         if byte == b',' {
             bytes.push(byte);
         }
     }
     bytes.extend_from_slice(suffix.as_bytes());
-    OsString::from_vec(bytes)
+    // SAFETY: the bytes of an `OsStr`, with whole ASCII characters added.
+    unsafe { OsString::from_encoded_bytes_unchecked(bytes) }
 }
 
 /// A monitor lets the host pause a machine to copy its disk: system disks and running images,
@@ -31,18 +32,26 @@ fn monitored(spec: &MachineSpec<'_>) -> bool {
     matches!(spec.boot, Boot::SystemDisk(_)) || (has(DiskRole::Workspace) && !has(DiskRole::Input))
 }
 
-/// `tap` is the open device of a bridge attachment; QEMU receives its descriptor number.
-enum PasstEndpoint<'a> {
-    Path(&'a Path),
-    Fd(RawFd),
+/// Standard output is the serial port of a guest with a network, which tells when it failed.
+fn serial(spec: &MachineSpec<'_>) -> io::Result<(Option<Diagnostics>, crate::ProcessRedirect)> {
+    if spec.network.is_none() {
+        return Ok((None, crate::ProcessRedirect::Null));
+    }
+    let (reader, writer) = output_pipe()?;
+    Ok((
+        Some(Diagnostics::start_network(reader)?),
+        crate::ProcessRedirect::Fd(writer),
+    ))
 }
 
+/// `tap_fd` is the open device of a bridge attachment and `user_netdev` the option that joins
+/// QEMU to the process that serves user-mode networking.
 fn command(
     executable: &Path,
     spec: &MachineSpec<'_>,
     socket: &Path,
     tap_fd: Option<RawFd>,
-    passt_endpoint: Option<PasstEndpoint<'_>>,
+    user_netdev: Option<OsString>,
     assets: (
         Option<&Path>,
         Option<&super::confined_launch::ConfinedLaunch>,
@@ -91,12 +100,8 @@ fn command(
             OsString::from(format!("tap,id=net0,fd={tap}"))
         } else {
             write!(device, ",mac={}", crate::USER_NETWORK_MAC).unwrap();
-            match passt_endpoint
+            user_netdev
                 .ok_or_else(|| io::Error::other("user-mode networking needs its passt socket"))?
-            {
-                PasstEndpoint::Path(socket) => passt::netdev(socket),
-                PasstEndpoint::Fd(fd) => passt::netdev_fd(fd),
-            }
         };
         command
             .arg("-netdev")
@@ -260,7 +265,47 @@ fn command(
     Ok(command)
 }
 
+/// Start QEMU where it inherits no descriptors: each socket is a file next to `socket`.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn launch(
+    executable: &Path,
+    data_dir: Option<&Path>,
+    spec: &MachineSpec<'_>,
+    socket: &Path,
+) -> io::Result<QemuMachine> {
+    let command = command(
+        executable,
+        spec,
+        socket,
+        None,
+        None,
+        (data_dir, None),
+        (None, &[], None),
+    )?;
+    let (reader, writer) = output_pipe()?;
+    let stderr = Diagnostics::start(reader)?;
+    let (network, stdout) = serial(spec)?;
+    let child = crate::spawner::spawn_configured(
+        None,
+        command,
+        crate::ProcessRedirect::Null,
+        stdout,
+        crate::ProcessRedirect::Fd(writer),
+        &[],
+        false,
+    )?;
+    Ok(QemuMachine {
+        child,
+        stderr,
+        network,
+        qmp: monitored(spec).then(|| Monitor::Path(socket.with_extension("qmp"))),
+        captures: 0,
+        system_node: None,
+    })
+}
+
 /// `passt` serves the NIC of a user-mode network; the machine owns the process it starts.
+#[cfg(target_os = "linux")]
 pub(super) fn launch(
     executable: &Path,
     passt: Option<&Path>,
@@ -280,7 +325,6 @@ pub(super) fn launch(
     let (socket, control_stream) = control;
     let (data_dir, qmp_stream, passt_stream, sealed_executable, image_tool, timeout) =
         monitor_options;
-    #[cfg(target_os = "linux")]
     let confined = if let Some(owner) = owner.filter(|owner| owner.mapped_descriptor().is_some()) {
         if control_stream.is_none() || !qmp_stream || (spec.network.is_some() && !passt_stream) {
             return Err(io::Error::new(
@@ -310,11 +354,6 @@ pub(super) fn launch(
     } else {
         None
     };
-    #[cfg(not(target_os = "linux"))]
-    let confined: Option<super::confined_launch::ConfinedLaunch> = {
-        let _ = (image_tool, timeout);
-        None
-    };
     if owner.is_some() {
         use std::os::unix::ffi::OsStrExt;
         if control_stream.is_none() && socket.as_os_str().as_bytes().len() >= 108
@@ -333,10 +372,7 @@ pub(super) fn launch(
         Some(bridge) => Some((bridge.tap_source)(&bridge.bridge)?),
         None => None,
     };
-    #[cfg(target_os = "linux")]
     let target = owner.and_then(|owner| owner.mapped_descriptor().map(|(_, target)| target));
-    #[cfg(not(target_os = "linux"))]
-    let target: Option<RawFd> = None;
     let tap_duplicate = match tap.as_ref() {
         Some(tap) if Some(tap.fd().as_raw_fd()) == target => Some(tap.fd().try_clone()?),
         _ => None,
@@ -383,9 +419,9 @@ pub(super) fn launch(
         .as_ref()
         .and_then(|process| process.qemu_peer.as_ref())
         .map(AsRawFd::as_raw_fd);
-    let passt_endpoint = match (passt_fd, passt_socket.as_deref()) {
-        (Some(fd), _) => Some(PasstEndpoint::Fd(fd)),
-        (None, Some(socket)) => Some(PasstEndpoint::Path(socket)),
+    let user_netdev = match (passt_fd, passt_socket.as_deref()) {
+        (Some(fd), _) => Some(passt::netdev_fd(fd)),
+        (None, Some(socket)) => Some(passt::netdev(socket)),
         (None, None) => None,
     };
     let (qmp_host, mut qmp_child) = if qmp_stream && monitored(spec) {
@@ -439,7 +475,7 @@ pub(super) fn launch(
         spec,
         socket,
         tap_fd,
-        passt_endpoint,
+        user_netdev,
         (data_dir, confined.as_ref()),
         (qmp_fd, &filesystem_fds, control_fd),
     )?;
@@ -483,18 +519,9 @@ pub(super) fn launch(
             Ok(())
         });
     }
-    let (reader, writer) = UnixStream::pair()?;
+    let (reader, writer) = output_pipe()?;
     let stderr = Diagnostics::start(reader)?;
-    let (network, stdout) = if spec.network.is_some() {
-        let (reader, writer) = UnixStream::pair()?;
-        (
-            Some(Diagnostics::start_network(reader)?),
-            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
-        )
-    } else {
-        (None, crate::ProcessRedirect::Null)
-    };
-    #[cfg(target_os = "linux")]
+    let (network, stdout) = serial(spec)?;
     let mut child = if let Some(executable) = sealed_executable {
         let owner =
             owner.ok_or_else(|| io::Error::other("sealed executable has no process owner"))?;
@@ -505,7 +532,7 @@ pub(super) fn launch(
             (
                 crate::ProcessRedirect::Null,
                 stdout,
-                crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+                crate::ProcessRedirect::Fd(writer),
             ),
             inherited,
             false,
@@ -516,20 +543,7 @@ pub(super) fn launch(
             command,
             crate::ProcessRedirect::Null,
             stdout,
-            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
-            inherited,
-            false,
-        )?
-    };
-    #[cfg(not(target_os = "linux"))]
-    let mut child = {
-        let _ = sealed_executable;
-        crate::spawner::spawn_configured(
-            owner,
-            command,
-            crate::ProcessRedirect::Null,
-            stdout,
-            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            crate::ProcessRedirect::Fd(writer),
             inherited,
             false,
         )?
@@ -566,7 +580,6 @@ pub(super) fn launch(
         } else {
             None
         },
-        #[cfg(target_os = "linux")]
         owner: owner.cloned(),
         captures: 0,
         system_node: if confined.is_some() && matches!(spec.boot, Boot::SystemDisk(_)) {
@@ -580,8 +593,9 @@ pub(super) fn launch(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tap::Tap;
-    use crate::{BridgeAttachment, DirectBoot, MachineResources, NetworkConfig, Platform};
+    #[cfg(target_os = "linux")]
+    use crate::{BridgeAttachment, NetworkConfig, tap::Tap};
+    use crate::{DirectBoot, MachineResources, Platform};
 
     #[test]
     fn explicit_rom_directory_is_passed_without_changing_default() {
@@ -622,6 +636,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     fn stand_in(_: &str) -> io::Result<Tap> {
         Ok(Tap::from_parts(
             "nsttest".into(),
@@ -629,6 +644,7 @@ mod tests {
         ))
     }
 
+    #[cfg(target_os = "linux")]
     fn args_for(network: &NetworkConfig) -> Vec<String> {
         let path = Path::new("/x");
         let spec = MachineSpec {
@@ -810,6 +826,7 @@ mod tests {
         assert!(args_with(direct(), &[fs("/s", &"t".repeat(36))], false).is_ok());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn every_launch_of_a_machine_reuses_its_mac_and_gets_a_descriptor_not_a_helper() {
         let mut bridge = BridgeAttachment::new("br0").unwrap();

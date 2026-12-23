@@ -5,7 +5,10 @@
 //! cannot: a machine started by a host that predates it, or a kernel that did not deliver it.
 //! A process is identified by its pid *and* its start time (`/proc/<pid>/stat`, field 22), so a
 //! recycled pid is never signalled.
+//!
+//! Only on Linux: elsewhere no directory has a record, so nothing is claimed and nothing reaped.
 
+#[cfg(target_os = "linux")]
 use crate::ManagedChild;
 use std::fs;
 use std::io;
@@ -80,14 +83,12 @@ pub fn claim(dir: &Path) -> io::Result<()> {
 }
 
 /// Record `child`, a machine of this host, and its `passt` in the instance directory `dir`.
+#[cfg(target_os = "linux")]
 pub(crate) fn record(
     child: &ManagedChild,
     passt: Option<&ManagedChild>,
     dir: &Path,
 ) -> io::Result<()> {
-    if !cfg!(target_os = "linux") {
-        return Ok(());
-    }
     let mut text = host_record()?;
     for child in std::iter::once(child).chain(passt) {
         let (pid, start) = identity(child.id())?;
@@ -130,6 +131,7 @@ pub fn reap_dead_hosts(root: &Path) -> io::Result<usize> {
         }
         Err(error) => return Err(error),
     };
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut killed = 0;
     for entry in entries {
         let dir = entry?.path();
@@ -144,6 +146,7 @@ pub fn reap_dead_hosts(root: &Path) -> io::Result<usize> {
         for child in children {
             if running(child).unwrap_or(true) {
                 // SAFETY: plain signal to a process just verified by pid and start time.
+                #[cfg(target_os = "linux")]
                 if unsafe { libc::kill(child.0 as libc::pid_t, libc::SIGKILL) } == 0 {
                     killed += 1;
                 }

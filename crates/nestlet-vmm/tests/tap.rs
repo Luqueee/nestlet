@@ -1,5 +1,6 @@
 //! Real TAP provisioning inside a throwaway user and network namespace. Skipped where
 //! `unshare -Urn` is unavailable.
+#![cfg(target_os = "linux")]
 
 use std::process::Command;
 

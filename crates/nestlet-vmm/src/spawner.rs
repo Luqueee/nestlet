@@ -4,14 +4,16 @@
 //! thread of a pool (tokio's blocking pool retires idle threads) would take a running QEMU
 //! with it, so every such child is forked by the single `nestlet-spawner` thread, which only
 //! ends with the process. If the host is killed, the kernel kills the children.
+//!
+//! On Windows a job object does it: see `sys::end_children_with_host`.
 
 #[cfg(target_os = "linux")]
 mod isolated;
 #[cfg(target_os = "linux")]
 pub use isolated::{Command as ProcessCommand, Owner as ProcessOwner};
 
+use crate::sys::{self, OwnedFd, RawFd};
 use std::io::{self, Read};
-use std::os::fd::{OwnedFd, RawFd};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 
 /// The subprocess redirects used by Nestlet's machine tools.
@@ -161,13 +163,7 @@ impl ManagedChild {
 
     pub fn terminate(&mut self) -> io::Result<()> {
         match &mut self.inner {
-            ChildKind::Host(child) => {
-                if unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) } == 0 {
-                    Ok(())
-                } else {
-                    Err(io::Error::last_os_error())
-                }
-            }
+            ChildKind::Host(child) => sys::terminate(child),
             #[cfg(target_os = "linux")]
             ChildKind::Embedded(child) => child.terminate(),
         }
@@ -243,6 +239,7 @@ impl Drop for PendingChild {
 type Job = (Command, Sender<io::Result<PendingChild>>);
 
 static SPAWNER: LazyLock<io::Result<Sender<Job>>> = LazyLock::new(|| {
+    sys::end_children_with_host()?;
     let (jobs, requests) = channel::<Job>();
     thread::Builder::new()
         .name("nestlet-spawner".into())
@@ -272,6 +269,7 @@ pub fn spawn_embedded(
 }
 
 /// Spawn `command` so that the child is killed when this process ends, however it ends.
+#[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
 pub fn spawn(mut command: Command) -> io::Result<ManagedChild> {
     #[cfg(target_os = "linux")]
     {

@@ -1,3 +1,6 @@
+// Extraction, which most of these tests check, only exists on Linux.
+#![cfg(target_os = "linux")]
+
 use std::{
     fs,
     path::{Path, PathBuf},

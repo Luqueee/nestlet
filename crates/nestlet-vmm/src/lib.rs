@@ -1,5 +1,8 @@
 //! Unstable machine and disk interfaces for the Nestlet runtime.
 
+// A child holds more handles on Windows, which takes `ImageError` over the limit of the lint.
+#![cfg_attr(windows, allow(clippy::result_large_err))]
+
 use std::fmt::{self, Debug};
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -19,8 +22,11 @@ pub use spawner::{
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub use spawner::{ProcessCommand, spawn_embedded};
+#[doc(hidden)]
+pub mod sys;
 pub mod tap;
 mod tool;
+#[cfg(unix)]
 pub mod vz;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +135,7 @@ pub struct UserNetwork {
 /// Whether `path` fits `sockaddr_un`, NUL included. The files of a machine that outlives its host
 /// lie deep in the store, so a store in a home directory already goes past it.
 pub fn fits_socket_address(path: &std::path::Path) -> bool {
-    path.as_os_str().len() < 108
+    path.as_os_str().len() < sys::SOCKET_PATH_BYTES
 }
 
 /// The NIC MAC used by an isolated user-mode network.
@@ -157,19 +163,20 @@ pub struct BridgeAttachment {
     pub bridge: String,
     /// Guest MAC address; every launch of the machine reuses it.
     pub mac: [u8; 6],
+    #[cfg(target_os = "linux")]
     pub tap_source: tap::TapSource,
 }
 
 impl BridgeAttachment {
     /// A fresh locally administered unicast MAC for `bridge`.
     pub fn new(bridge: impl Into<String>) -> io::Result<Self> {
-        use std::io::Read;
         let mut mac = [0u8; 6];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut mac)?;
+        sys::random(&mut mac)?;
         mac[0] = (mac[0] & 0xfc) | 0x02;
         Ok(Self {
             bridge: bridge.into(),
             mac,
+            #[cfg(target_os = "linux")]
             tap_source: tap::create,
         })
     }
@@ -222,11 +229,11 @@ pub enum FilesystemSocket {
     /// Existing daemon listening on a filesystem socket.
     Path(PathBuf),
     /// A connected endpoint consumed by the first QEMU launch.
-    Connected(std::sync::Arc<std::sync::Mutex<Option<std::os::unix::net::UnixStream>>>),
+    Connected(std::sync::Arc<std::sync::Mutex<Option<sys::LocalStream>>>),
 }
 
 impl FilesystemSocket {
-    pub fn connected(stream: std::os::unix::net::UnixStream) -> Self {
+    pub fn connected(stream: sys::LocalStream) -> Self {
         Self::Connected(std::sync::Arc::new(std::sync::Mutex::new(Some(stream))))
     }
 }
@@ -488,7 +495,7 @@ pub trait Backend: Debug + Send + Sync {
         &self,
         _spec: &MachineSpec<'_>,
         _instance_dir: &Path,
-        _control: std::os::unix::net::UnixStream,
+        _control: sys::LocalStream,
         _timeout: Duration,
     ) -> io::Result<Box<dyn Machine>> {
         Err(io::Error::new(

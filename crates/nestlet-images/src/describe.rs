@@ -2,17 +2,13 @@
 //!
 //! The scan is a pre-check at import time, not the extraction: it never writes, and the guest's
 //! `openat2` based materialization remains the authority that confines every entry.
-use std::{
-    fs::File,
-    io::Read,
-    path::{Component, Path},
-};
+use std::{borrow::Cow, io::Read, path::Path};
 
 use flate2::read::MultiGzDecoder;
 
 use super::{
-    GuestArch, MaterializeLimits, OciError, OciLimits, blob, digest_hex, file, io_error, malformed,
-    metadata_at, open_layout,
+    GuestArch, LayoutDir, MaterializeLimits, OciError, OciLimits, blob, digest_hex, file, io_error,
+    malformed, metadata_at, open_layout,
 };
 
 /// One layer as the manifest lists it.
@@ -45,7 +41,7 @@ pub fn describe_oci_layout(
 
 /// Verify an already-open OCI layout directory without resolving its path again.
 pub fn describe_oci_layout_at(
-    root: &File,
+    root: &LayoutDir,
     arch: GuestArch,
     limits: OciLimits,
 ) -> Result<Described, OciError> {
@@ -80,42 +76,52 @@ fn unsafe_entry(detail: impl ToString) -> OciError {
     malformed("layer entry", detail)
 }
 
+/// The components of a path of the guest, which `std::path` would read by the host's rules: on
+/// Windows a backslash separates and `/etc` is not absolute.
+fn components(path: &[u8]) -> impl Iterator<Item = &[u8]> {
+    path.split(|&byte| byte == b'/')
+        .enumerate()
+        .filter(|&(index, name)| !name.is_empty() && (index == 0 || name != b"."))
+        .map(|(_, name)| name)
+}
+
 /// Where `target`, a symlink target relative to the directory of `entry`, ends up, or an
 /// error when it climbs out of the root. Absolute targets resolve inside the root.
-fn confine_link(entry: &Path, target: &Path) -> Result<(), OciError> {
-    if target.is_absolute() {
+fn confine_link(entry: &[u8], target: &[u8]) -> Result<(), OciError> {
+    if target.starts_with(b"/") {
         return Ok(());
     }
-    let mut depth = entry.components().count().saturating_sub(1) as i64;
-    for component in target.components() {
+    let mut depth = components(entry).count().saturating_sub(1) as i64;
+    for component in components(target) {
         match component {
-            Component::Normal(_) => depth += 1,
-            Component::CurDir => {}
-            Component::ParentDir => {
+            b"." => {}
+            b".." => {
                 depth -= 1;
                 if depth < 0 {
                     return Err(unsafe_entry(format!(
                         "symlink {} resolves outside the root",
-                        entry.display()
+                        text(entry)
                     )));
                 }
             }
-            _ => return Err(unsafe_entry("malformed symlink target")),
+            _ => depth += 1,
         }
     }
     Ok(())
 }
 
-fn relative(path: &Path) -> Result<(), OciError> {
-    for component in path.components() {
-        if !matches!(component, Component::Normal(_) | Component::CurDir) {
-            return Err(unsafe_entry(format!(
-                "{} is absolute or has a parent component",
-                path.display()
-            )));
-        }
+fn relative(path: &[u8]) -> Result<(), OciError> {
+    if path.starts_with(b"/") || components(path).any(|name| name == b"..") {
+        return Err(unsafe_entry(format!(
+            "{} is absolute or has a parent component",
+            text(path)
+        )));
     }
     Ok(())
+}
+
+fn text(path: &[u8]) -> Cow<'_, str> {
+    String::from_utf8_lossy(path)
 }
 
 fn scan_tar(
@@ -141,32 +147,30 @@ fn scan_tar(
                 limit: limits.expanded_bytes,
             });
         }
-        let path = entry.path().map_err(|e| io_error("layer entry path", e))?;
+        let path = entry.path_bytes();
         relative(&path)?;
         use tar::EntryType as T;
         match entry.header().entry_type() {
             T::Regular | T::Directory | T::Continuous => {}
             T::Symlink => {
                 let target = entry
-                    .link_name()
-                    .map_err(|e| io_error("layer symlink", e))?
+                    .link_name_bytes()
                     .ok_or_else(|| unsafe_entry("symlink without target"))?;
                 confine_link(&path, &target)?;
             }
             T::Link => {
                 let target = entry
-                    .link_name()
-                    .map_err(|e| io_error("layer hardlink", e))?
+                    .link_name_bytes()
                     .ok_or_else(|| unsafe_entry("hardlink without target"))?;
                 relative(&target)?;
             }
             // Materialization skips them: the guest mounts its own /dev over the image's.
             T::Char | T::Block | T::Fifo
-                if path.strip_prefix(".").unwrap_or(&path).starts_with("dev") => {}
+                if components(&path).find(|name| *name != b".") == Some(b"dev") => {}
             other => {
                 return Err(unsafe_entry(format!(
                     "unsupported entry type {other:?} at {}",
-                    path.display()
+                    text(&path)
                 )));
             }
         }
@@ -187,7 +191,7 @@ pub fn scan_oci_layers(
 
 /// Scan layers from an already-open OCI layout directory.
 pub fn scan_oci_layers_at(
-    root: &File,
+    root: &LayoutDir,
     arch: GuestArch,
     oci: OciLimits,
     limits: MaterializeLimits,
@@ -222,3 +226,7 @@ pub fn scan_oci_layers_at(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/describe.rs"]
+mod tests;

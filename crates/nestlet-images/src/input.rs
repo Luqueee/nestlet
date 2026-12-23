@@ -4,8 +4,7 @@ use std::{
     path::Path,
 };
 
-use super::{OciError, dir, file, io_error};
-use rustix::fs::{Dir, Mode, OFlags, open};
+use super::{OciError, dir, file, io_error, layout};
 
 /// Bounds host-side transfer independently from guest materialization limits.
 #[derive(Clone, Copy, Debug)]
@@ -59,14 +58,7 @@ fn copy(
 
 /// Copy a local OCI layout into a new staging directory under the transfer limits.
 pub fn stage(layout: &Path, destination: &Path, limits: InputLimits) -> Result<u64, OciError> {
-    let root = File::from(
-        open(
-            layout,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|e| io_error("open OCI layout", e))?,
-    );
+    let root = layout::open(layout).map_err(|e| io_error("open OCI layout", e))?;
     let blobs = dir(&dir(&root, "blobs")?, "sha256")?;
     fs::create_dir(destination).map_err(|e| io_error("create input staging", e))?;
     fs::create_dir_all(destination.join("blobs/sha256"))
@@ -80,16 +72,11 @@ pub fn stage(layout: &Path, destination: &Path, limits: InputLimits) -> Result<u
             limits.bytes,
         )?;
     }
-    // List through the already opened directory, not through its path.
-    let entries = Dir::read_from(&blobs).map_err(|e| io_error("list OCI blobs", e))?;
+    let names = layout::names(&blobs).map_err(|e| io_error("list OCI blobs", e))?;
     let mut count = 0usize;
-    for entry in entries {
-        let entry = entry.map_err(|e| io_error("list OCI blobs", e))?;
-        let name = entry.file_name().to_bytes();
-        if matches!(name, b"." | b"..") {
-            continue;
-        }
-        let name = std::str::from_utf8(name)
+    for name in names {
+        let name = name.map_err(|e| io_error("list OCI blobs", e))?;
+        let name = std::str::from_utf8(&name)
             .map_err(|_| io_error("blob name", io::Error::other("non-UTF-8 blob name")))?;
         if name.len() != 64
             || !name

@@ -12,8 +12,6 @@ mod macos;
 mod tests;
 
 use std::io;
-use std::os::fd::OwnedFd;
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::Duration;
@@ -173,13 +171,13 @@ impl DiskStore for VzBackend {
 
 fn launch(helper: &Path, spec: &MachineSpec<'_>, control_socket: &Path) -> io::Result<VzMachine> {
     let args = argv::helper_args(spec, control_socket)?;
-    let (reader, writer) = UnixStream::pair()?;
+    let (reader, writer) = crate::sys::output_pipe()?;
     let stderr = Diagnostics::start(reader)?;
     let child = Command::new(helper)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::from(OwnedFd::from(writer)))
+        .stderr(Stdio::from(writer))
         .spawn()?;
     Ok(VzMachine { child, stderr })
 }
