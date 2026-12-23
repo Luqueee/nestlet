@@ -155,6 +155,7 @@ fn real_resources_use_owned_storage_and_verified_qemu_img() {
         backend.disks(),
         &base,
         None,
+        false,
         Some(&run_root),
         Duration::from_secs(30),
     )

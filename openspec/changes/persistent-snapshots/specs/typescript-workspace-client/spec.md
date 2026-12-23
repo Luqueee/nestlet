@@ -8,7 +8,7 @@ The builder SHALL accept exactly one of `image`, `system` and `snapshot`, the la
 - **THEN** it starts a new server without restoring RAM or requiring an OCI tag
 
 #### Scenario: Cold start from a snapshot
-- **WHEN** a caller uses `Machine.builder(name).snapshot('ready').start()` or `client.createMachine({ snapshot: 'ready' })`
+- **WHEN** a caller uses `Machine.builder(name).snapshot('ready').start()` or `Machine.start({ snapshot: 'ready' })`
 - **THEN** each starts a new machine from that disk snapshot with the same defaults and validation
 
 #### Scenario: Two sources

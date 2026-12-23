@@ -82,6 +82,7 @@ fn disk_file_names_follow_the_overlay_format() {
         &RawDisks,
         &base,
         Some(&base),
+        false,
         None,
         Duration::from_secs(5),
     )
@@ -139,6 +140,7 @@ fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() 
         &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
         &fixture.0.join("base.qcow2"),
         None,
+        false,
         Some(&root),
         Duration::from_secs(5),
     )
@@ -158,6 +160,7 @@ fn failed_workspace_overlay_removes_both_partial_images() {
         &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
         &base,
         Some(&base),
+        false,
         None,
         Duration::from_secs(5),
     )
@@ -166,6 +169,43 @@ fn failed_workspace_overlay_removes_both_partial_images() {
     assert!(error.to_string().contains("workspace-failure"));
     assert!(!overlay.parent().unwrap().exists());
     assert_eq!(fs::read(base).unwrap(), b"unchanged base");
+}
+
+#[test]
+fn an_independent_workspace_disk_is_copied_only_from_a_complete_image() {
+    let fixture = Fixture::new("printf overlay > \"$8\"");
+    let complete = {
+        let mut header = [0u8; 104];
+        header[..8].copy_from_slice(b"QFI\xfb\0\0\0\x03");
+        header
+    };
+    let with = |offset: usize| {
+        let mut header = complete;
+        header[offset] = 1;
+        header.to_vec()
+    };
+    let base = fixture.0.join("base.qcow2");
+    for (header, copied) in [
+        (complete.to_vec(), true),
+        (with(15), false), // a backing image
+        (with(79), false), // an incompatible feature, such as an external data file
+        (b"not an image".to_vec(), false),
+    ] {
+        fs::write(&base, &header).unwrap();
+        let mut resources = Resources::prepare_with_workspace(
+            &crate::QemuBackend::new("/bin/true".into(), fixture.0.join("qemu-img")),
+            &base,
+            Some(&base),
+            true,
+            None,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(resources.independent_workspace(), copied);
+        let disk = fs::read(resources.workspace_overlay().unwrap()).unwrap();
+        assert_eq!(disk, if copied { header } else { b"overlay".to_vec() });
+        resources.cleanup().unwrap();
+    }
 }
 
 #[test]
@@ -360,6 +400,7 @@ fn instance_directory_is_created_under_the_run_root() {
         &RawDisks,
         &base,
         Some(&base),
+        false,
         Some(&root),
         Duration::from_secs(5),
     )

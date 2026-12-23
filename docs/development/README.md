@@ -149,6 +149,8 @@ Compatibility, checked by running both SDKs' fake-host conformance against the p
 
 ## Real-VM verification
 
+`cd scripts && bun run test:image-storage [IMAGE...]` measures the peak and kept disk space and the start time of machines created from images, with a private host. It needs KVM and network access, and `cargo build -p nestlet-runtime --bins` first.
+
 `.github/workflows/real-vm.yml` and `cd scripts && bun run test:vm` run the opt-in QEMU/KVM tests that the checks above never boot. Neither runs on pull requests. **No self-hosted runner is registered for this repository**, so a dispatch currently queues without running; a queued, cancelled or absent run is not verification. The one recorded run of this entry point was made by hand on a developer machine, not on a runner (see [Recorded runs](#recorded-runs)).
 
 The conformance scenarios of the SDKs against a real host, run in parallel on this machine and on others reachable over SSH, are covered separately in [nestlet-rig](rig.md).

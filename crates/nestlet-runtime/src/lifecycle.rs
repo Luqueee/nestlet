@@ -353,6 +353,7 @@ impl Workspace {
             config.backend.disks(),
             &config.base_image,
             workspace_base,
+            input_disk.is_some(),
             config.run_root.as_deref(),
             config.startup_timeout,
         )
@@ -1543,12 +1544,15 @@ impl Workspace {
         }
         self.stop_child()?;
         self.wait_conversion()?;
-        let overlay = self
-            .resources
-            .as_ref()
+        let resources = self.resources.as_ref();
+        let overlay = resources
             .and_then(Resources::workspace_overlay)
             .ok_or_else(|| io::Error::other("workspace has no separate disk"))?
             .to_owned();
+        if resources.is_some_and(Resources::independent_workspace) {
+            std::fs::hard_link(&overlay, destination)?;
+            return self.stop();
+        }
         let output = self.directory.join(format!(
             "standalone.{}",
             self.backend.disks().overlay_format().extension()

@@ -3,20 +3,20 @@
 ## Usage
 
 ```ts
-const client = createNestletClient(); // or { dataDir: './.nestlet', imageCacheLimitMiB: 51200 }
-
-await using m = await client.createMachine({ image: { reference: 'python' } });
+await using m = await Machine.start({ image: 'python' });
 await m.exec(['pip', 'install', 'pandas']);
 await m.snapshot('python-pandas');
 ```
 
 ```ts
 // A later run
-await using m = await client.createMachine({ snapshot: 'python-pandas' });
+await using m = await Machine.start({ snapshot: 'python-pandas' });
 await using copy = await m.fork();
-await client.machines.listSnapshots();
-await client.machines.removeSnapshot('python-pandas');
+await Snapshot.list();
+await Snapshot.remove('python-pandas');
 ```
+
+An explicit client offers the same through `client.machines`, and takes the options: `createNestletClient({ dataDir: './.nestlet', imageCacheLimitMiB: 51200 })`.
 
 Go mirrors it with `nestlet.Connect(ctx, nestlet.DataDir(dir))` and `Client.ListSnapshots`. The `Machine` facade reads `NESTLET_DATA_DIR`. The CLI uses `nestlet snapshot MACHINE NAME [--memory]`, `nestlet run --snapshot NAME`, `nestlet snapshots` and `nestlet snapshots rm NAME`.
 
@@ -37,7 +37,21 @@ An installed host keeps its locations. Its disk snapshots go in `store/snapshots
 
 ### 1. Remove copies first
 
-Link layers into the catalog instead of copying them, and release the packed preparation input when its VM stops. Investigate whether the converted disk can avoid coexisting with its overlay. The expected `python` peak is 1.6 to 2.7 GB, an estimate. This ships in its own pull request.
+- The layers are staged as hard links. The index is copied, because it selects the image. The guest already checks every blob against its digest. Where links are impossible, such as across file systems, the copy remains.
+- The staged layout is removed once the input disk is packed, and the input disk once the preparation VM stops.
+- The output disk starts as a copy of the 832 KiB blank image instead of an overlay on it. It has no backing image, so it is published as it is and the final conversion disappears.
+
+Measured with `bun run test:image-storage` for `python` on an installed host:
+
+| | Before | After |
+|---|---|---|
+| Peak while preparing | 3,612 MiB | 2,019 MiB |
+| Kept afterwards | 1,601 MiB | 1,602 MiB |
+| Peak of a later start | 2,001 MiB | 1,602 MiB |
+
+In an embedded runtime, where this is RAM, the `python` peak goes from 3,607 to 2,012 MiB and the `mysql` peak from 2,348 to 1,322 MiB.
+
+Start times do not change beyond noise. The conversion did not make the disk smaller, so skipping it costs nothing. This ships in its own pull request.
 
 ### 2. A data directory separate from the daemon's
 

@@ -2,11 +2,11 @@
 
 ## 1. Lower the preparation peak
 
-- [ ] 1.1 Add a repeatable measurement of peak and steady storage for `alpine` and `python`; record the baseline.
-- [ ] 1.2 Reuse stored layers during preparation without copying; test that a stored layer cannot be modified.
-- [ ] 1.3 Release the packed input when the preparation VM stops; test failure and cancellation.
-- [ ] 1.4 Determine whether the final conversion can avoid two coexisting disks; implement it or record why not.
-- [ ] 1.5 Measure again, run the real QEMU suite and the rig, and open the pull request.
+- [x] 1.1 Add a repeatable measurement of peak and steady storage for `alpine` and `python`; record the baseline.
+- [x] 1.2 Reuse stored layers during preparation without copying; test that a stored layer cannot be modified.
+- [x] 1.3 Release the packed input when the preparation VM stops; test failure and cancellation.
+- [x] 1.4 Determine whether the final conversion can avoid two coexisting disks; implement it or record why not.
+- [x] 1.5 Measure again, run the real QEMU suite and the rig, and open the pull request.
 
 ## 2. SDK data directory and temporary machines
 
