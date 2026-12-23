@@ -128,7 +128,7 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
             "Usage: nestlet update [--channel stable|dev] [--yes]\n\nInstall the newest signed version of nestlet, nestletd and the installed daemons. A running daemon restarts, which stops its machines: the command asks first, and --yes accepts.\n--channel is remembered. dev also offers development versions; stable goes back to the newest stable version."
         }
         "completion" => {
-            "Usage: nestlet completion <bash|zsh|fish>\n\nPrint a static shell completion script. See the installation documentation for activation."
+            "Usage: nestlet completion <bash|zsh|fish>\n\nPrint a shell completion script. See the installation documentation for activation.\nThe script asks the host for machine names with `nestlet completion machines`."
         }
         _ => return Err(io::Error::other(format!("unknown command: {topic}"))),
     };

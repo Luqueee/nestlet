@@ -80,6 +80,8 @@ Runs remain offline unless `--network` is provided before the image, for example
 `nestlet daemon status` reports `READY` when the socket can activate the host, `RUNNING` when the daemon is running, and `STOPPED` when both units are inactive. Add `--verbose` for systemd unit states and `--user` for the user host. `nestlet daemon start`, `stop`, `restart` and `logs [--follow]` use the same scope. Stopping or restarting the host can interrupt or destroy running machines. Installation does not stop or disable `nestlet.socket` or `nestlet.service`; manage those units explicitly if present.
 
 The release installer configures completion for Bash, Zsh and Fish found on `PATH`. Open a new shell session to use it. It stores Bash and Zsh scripts under `${XDG_DATA_HOME:-~/.local/share}/nestlet`, adds entries to `~/.bashrc` and `${ZDOTDIR:-$HOME}/.zshrc`, and puts Fish completion in `${XDG_CONFIG_HOME:-~/.config}/fish/completions/nestlet.fish`. Shells configured not to read their usual startup files need manual configuration.
+
+Tab also offers machine names after `exec`, `start`, `stop`, `rm`, `snapshot` and `fork`: running machines for `exec` and `stop`, stopped ones for `start`. A name with characters a shell could interpret is offered as its ID. The names come from the host, so Tab can start an idle daemon through its socket, as `nestlet ps` does. If the host does not answer within a second, Tab offers only options.
  
 For a source build, or to activate completion in the current shell, use the unprivileged CLI:
 

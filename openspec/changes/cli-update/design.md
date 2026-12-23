@@ -61,7 +61,7 @@ Building one automatically from each merge was rejected for now: the guest file 
 The scripts call `nestlet completion machines [running|stopped]`, passing on a `--host` already typed. It prints one name per line, or the short ID of a machine without a usable name. `exec` and `stop` ask for running machines, `start` for stopped ones and the rest for all.
 
 - It waits at most one second. On any failure it prints nothing and exits 0.
-- It only prints names made of letters, digits, `.`, `_` and `-`; for any other it prints the ID. The host accepts any text without control characters as a name, and Bash expands the words given to `compgen -W`, so a machine named `$(...)` could run a command.
+- It only prints names made of letters, digits, `.`, `_` and `-` that do not start with `-`; for any other it prints the ID. The host accepts any text without control characters as a name, and Bash expands the words given to `compgen -W`, so a machine named `$(...)` could run a command.
 - The first Tab may start an idle daemon through its socket, as `nestlet ps` does. It starts no machine. After `nestlet daemon stop` the socket is closed and nothing starts.
 
 ## Risks / Trade-offs
