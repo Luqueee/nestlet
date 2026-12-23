@@ -75,14 +75,14 @@ One step form: a call and what must follow it.
   connects, a process while its machine is stopped). Its `expect`, `error` and `capture` apply when
   the scenario reaches `{"await": "server"}`, a step of its own. The bound is mandatory: a call
   still running after `withinMs` fails the scenario, and so does one never awaited or one left
-  running when an earlier step failed. A runner whose SDK can cancel a call cancels it (Go); one that
+  running when an earlier step failed. A runner whose SDK can cancel a call cancels it (Go, Python); one that
   cannot (TypeScript) leaves it to the host's teardown, which every scenario ends with. A
   background step cannot `retry`, and a step reads what it captured only after the await.
 - `retry`: `{"retry": {"withinMs": 8000}}` (or `{"$var": ...}`, `{"$add": [...]}`) repeats the step
   every 200 ms until its `expect` or `error` holds or the bound has passed; the last mismatch is
   reported. For a state the host reaches on its own time, such as the reclaim of an abandoned machine.
 
-Reasons are the contract, never messages. Both SDK runners check the observed structured reason and
+Reasons are the contract, never messages. The SDK runners check the observed structured reason and
 every metadata field named by a scenario. Local input validation is reported as `invalid_argument`.
 Failures without structured details do not satisfy a scenario that expects a reason.
 
@@ -170,7 +170,7 @@ the reason, when its `host` lacks the host kind, when the host does not provide 
 or when the host does not report a `requires` capability (the capability is named). Nothing is
 skipped silently, and a failed scenario fails the SDK's verification.
 
-Both SDK runners print a summary and write JSON:
+The SDK runners print a summary and write JSON:
 `{host, execution, sdk, startedAt, outcomes: [{id, title, verifies, host, execution, status, cause?, reason?, notes, durationMs}]}`.
 
 `execution` describes the configured path, including for skipped scenarios: `mode`, `transport`,
@@ -250,4 +250,4 @@ No scenario verifies, and no run claims conformance for:
 
 ## The `engine` host kind
 
-For embedded runs use `--host embedded` in TypeScript or `--host engine` in Go. The SDK creates an in-process runtime without a daemon in an isolated environment with an empty `PATH` and XDG directories. It uses its packaged engine; `NESTLET_OCI_ARCHIVE` supplies the OCI fixture and `NESTLET_TEST_SYSTEM_DISK` supplies a standalone QCOW2 with the Nestlet guest agent. Each applicable system-disk scenario imports that image into its own client. Unsupported setup or missing fixtures are reported as skips. Each client closes at the end of its scenario.
+For embedded runs use `--host embedded` in TypeScript or `--host engine` in Go and Python. The SDK creates an in-process runtime without a daemon in an isolated environment with an empty `PATH` and XDG directories. It uses its packaged engine; `NESTLET_OCI_ARCHIVE` supplies the OCI fixture and `NESTLET_TEST_SYSTEM_DISK` supplies a standalone QCOW2 with the Nestlet guest agent. Each applicable system-disk scenario imports that image into its own client. Unsupported setup or missing fixtures are reported as skips. Each client closes at the end of its scenario.

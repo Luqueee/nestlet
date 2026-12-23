@@ -5,7 +5,7 @@ pub struct Params {
     /// `lang=<name>`: the target language; TypeScript when absent.
     pub language: String,
     /// `wire=<where>`: where the wire bindings are, as the language names it (a directory
-    /// relative to the output file for TypeScript, an import path for Go).
+    /// relative to the output file for TypeScript, an import path for Go, a package for Python).
     pub wire: String,
     /// `package=<name>`: the package name of the output, for languages that have one.
     pub package: String,

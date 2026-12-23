@@ -1,15 +1,15 @@
 name: sdk-release
 
 # Publishes the SDKs at the version of sdks/typescript/package.json, run by hand from main:
-# `nestlet` to npm through trusted publishing (OIDC: no token is stored, npm adds provenance), then
-# the tags `sdks/typescript/v<version>` and `sdks/go/v<version>` (the Go module is published by its tag).
-# npm must trust this repository and this file (npmjs.com, package settings, Trusted publisher).
+# `nestlet` to PyPI and to npm through trusted publishing (OIDC: no token is stored, both record
+# provenance), then the tags `sdks/{typescript,go,python}/v<version>` (the Go module is published by its tag).
+# PyPI and npm must trust this repository and this file (Trusted publisher, in the settings of each package).
 # Procedure: docs/development/README.md ("Guest assets", SDK releases).
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: SDK version, equal to sdks/typescript/package.json
+        description: SDK version, equal to sdks/typescript/package.json and sdks/python/pyproject.toml
         required: true
         type: string
       dry-run:
@@ -26,10 +26,10 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
-      contents: write # the two tags
-      id-token: write # npm trusted publishing
+      contents: write # the three tags
+      id-token: write # npm and PyPI trusted publishing
     env:
       VERSION: ${{ inputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -47,9 +47,11 @@ jobs:
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "run it from main, not $GITHUB_REF" >&2; exit 1; }
           package=$(jq -r .version sdks/typescript/package.json)
+          python=$(sed -n 's/^version = "\(.*\)"/\1/p' sdks/python/pyproject.toml | head -n 1)
+          [ "$python" = "$package" ] || { echo "the npm package is at $package and the Python one at $python" >&2; exit 1; }
           [ "$VERSION" = "$package" ] || { echo "input $VERSION is not the package version $package" >&2; exit 1; }
           released=false
-          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION"; do
+          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION" "sdks/python/v$VERSION"; do
             if gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
               echo "tag $tag already exists"; released=true
             fi
@@ -57,6 +59,12 @@ jobs:
           if npm view "nestlet@$VERSION" version >/dev/null 2>&1; then
             echo "nestlet@$VERSION is already on npm"; released=true
           fi
+          pypi=$(curl -sS -o /dev/null -w '%{http_code}' "https://pypi.org/pypi/nestlet/$VERSION/json")
+          case "$pypi" in
+            200) echo "nestlet==$VERSION is already on PyPI"; released=true ;;
+            404) ;;
+            *) echo "PyPI answered $pypi" >&2; exit 1 ;;
+          esac
           if [ "$released" = true ]; then
             [ "$DRY_RUN" = true ] || { echo "::error::$VERSION is already released"; exit 1; }
             echo "::warning::$VERSION is already released: rehearsing with npm pack instead of npm publish"
@@ -78,8 +86,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - run: cd scripts && bun run setup:ci protoc go-plugins buf
-      # Both SDK gates, as in verify.yml: generated code, unit tests and the conformance scenarios
+      - run: cd scripts && bun run setup:ci protoc go-plugins buf uv
+      # The gates of every SDK, as in verify.yml: generated code, unit tests and the conformance scenarios
       # against a fake host (the built `nestletd` with placeholder assets, no VM).
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
       - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
@@ -89,6 +97,10 @@ jobs:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
       - run: make -C sdks/go verify
+        env:
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
+      - run: make -C sdks/python verify
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
@@ -132,6 +144,21 @@ jobs:
           jq -r '.files | to_entries[] | "\(.value)  \(.key)"' node_modules/@nestlet/engine-linux-x64/MANIFEST.json |
             (cd node_modules/@nestlet/engine-linux-x64 && sha256sum --check)
           node -e "if (typeof require('./node_modules/@nestlet/engine-linux-x64/lib/nestlet.node').open !== 'function') process.exit(1)"
+      # embed-python.ts checks the engine and the library against the pins, and both packages as installed.
+      - name: Build and verify the Python packages
+        run: |
+          set -euo pipefail
+          engine_version=$(jq -er '.nestletEmbedded.version' sdks/typescript/package.json)
+          work="$RUNNER_TEMP/nestlet-offline"
+          library="nestlet-ffi-$engine_version-x86_64-linux.so"
+          (cd "$work" && gh release download "v$engine_version" --pattern "$library" --pattern "$library.sha256" &&
+            sha256sum --check "$library.sha256")
+          gh attestation verify "$work/$library" --repo "$GH_REPO" \
+            --signer-workflow "$GH_REPO/.github/workflows/guest-assets.yml" \
+            --source-ref "refs/tags/v$engine_version"
+          uv build --wheel sdks/python --out-dir "$RUNNER_TEMP/python"
+          bun scripts/engine/embed-python.ts "$RUNNER_TEMP/python/nestlet-$VERSION-py3-none-any.whl" \
+            "$work/nestlet-engine-$engine_version-x86_64-linux.tar.gz" "$work/$library" dist/python
       # An incompatible API change since the last release needs a minor bump (0.x). A rehearsal of an
       # already released version has no "next" to check.
       - name: Install gorelease
@@ -144,7 +171,15 @@ jobs:
           cd scripts && bun run release:check-sdk "$VERSION"
         env:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+      # Before npm: PyPI refuses a file for more reasons (metadata, size), and nothing is tagged yet.
+      - name: Publish nestlet to PyPI
+        id: pypi
+        if: ${{ !inputs.dry-run }}
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/python
       - name: Publish nestlet to npm
+        id: npm
         working-directory: sdks/typescript
         env:
           DRY_RUN: ${{ inputs.dry-run }}
@@ -155,33 +190,44 @@ jobs:
           elif [ "$RELEASED" = true ]; then echo "verified the packed tarball"
           else npm publish "$RUNNER_TEMP/nestlet-offline/nestlet-$VERSION.tgz" --dry-run
           fi
-      - name: Tag the TypeScript and Go SDKs
+      - name: Tag the SDKs
         if: ${{ !inputs.dry-run }}
         run: |
-          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION"; do
+          for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION" "sdks/python/v$VERSION"; do
             gh api "repos/$GH_REPO/git/refs" -f "ref=refs/tags/$tag" -f "sha=$GITHUB_SHA" >/dev/null
             echo "tagged $tag at $GITHUB_SHA"
           done
-      - name: Both registries serve the release
+      - name: The registries serve the release
         if: ${{ !inputs.dry-run }}
         # Outside the checkout, so `go list` resolves through a proxy or the tag and not a local module.
         working-directory: ${{ runner.temp }}
         run: |
           mod="github.com/$GH_REPO/sdks/go@v$VERSION"
-          # What this run owns: npm, and the tag it just pushed (GOPROXY=direct reads it from git).
+          pypi="https://pypi.org/pypi/nestlet/$VERSION/json"
+          # What this run owns: npm, PyPI, and the tag it just pushed (GOPROXY=direct reads it from git).
           for _ in $(seq 1 30); do
             npm view "nestlet@$VERSION" version >/dev/null 2>&1 \
+              && curl -fsS -o /dev/null "$pypi" 2>/dev/null \
               && GOPROXY=direct GOFLAGS=-mod=mod go list -m "$mod" >/dev/null 2>&1 \
               && break
             sleep 20
           done
           npm view "nestlet@$VERSION" version >/dev/null || { echo "nestlet@$VERSION is not served by npm" >&2; exit 1; }
+          curl -fsS -o /dev/null "$pypi" || { echo "nestlet==$VERSION is not served by PyPI" >&2; exit 1; }
           GOPROXY=direct GOFLAGS=-mod=mod go list -m "$mod" >/dev/null || { echo "$mod does not resolve from its tag" >&2; exit 1; }
           # The public proxy caches a miss for up to an hour; that is not this run's failure. A fresh module
           # cache per try, or the direct check above would answer instead of the proxy.
           for _ in $(seq 1 30); do
             GOMODCACHE="$(mktemp -d)" GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go list -m "$mod" >/dev/null 2>&1 \
-              && { echo "nestlet@$VERSION on npm, $mod on the Go proxy"; exit 0; }
+              && { echo "nestlet@$VERSION on npm and PyPI, $mod on the Go proxy"; exit 0; }
             sleep 20
           done
           echo "::warning::proxy.golang.org does not serve $mod yet; check later with: GOPROXY=https://proxy.golang.org go list -m $mod"
+      - name: Name what a failed release already published
+        if: ${{ failure() && !inputs.dry-run }}
+        env:
+          PYPI: ${{ steps.pypi.outcome }}
+          NPM: ${{ steps.npm.outcome }}
+        run: |
+          [ "$PYPI" != success ] || echo "::error::nestlet==$VERSION is already on PyPI"
+          [ "$NPM" != success ] || echo "::error::nestlet@$VERSION is already on npm"

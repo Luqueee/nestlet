@@ -144,7 +144,7 @@ jobs:
   # third-party programs are built in a pinned Alpine image from SHA-256 pinned sources.
   # The engine compiles QEMU, so it runs for a tag and by hand, not on every pull request:
   # `gh workflow run guest-assets.yml --ref <branch>` rehearses it.
-  # The addon and the third-party programs need nothing from the other jobs, so they build beside them.
+  # The native libraries and the third-party programs need nothing from the other jobs, so they build beside them.
   addon:
     if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -162,10 +162,22 @@ jobs:
           cd scripts && bun run setup:ci protoc zig zigbuild
       - name: Build the in-process Node addon for glibc 2.28
         run: rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-node --target x86_64-unknown-linux-gnu.2.28
+      - name: Build the C library of the Python SDK for glibc 2.28
+        run: |
+          rustup run 1.99.1 cargo zigbuild --locked --release -p nestlet-ffi --target x86_64-unknown-linux-gnu.2.28
+          library=target/x86_64-unknown-linux-gnu/release/libnestlet_ffi.so
+          newest=$(objdump -T "$library" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)
+          if [ "$(printf '%s\n' "$newest" GLIBC_2.28 | sort -V | tail -n 1)" != GLIBC_2.28 ]; then
+            echo "$library needs $newest, newer than GLIBC_2.28" >&2
+            exit 1
+          fi
+          python3 -c "import ctypes, sys; ctypes.CDLL(sys.argv[1]).nestlet_abi_version_v1" "$PWD/$library"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: engine-addon
-          path: target/x86_64-unknown-linux-gnu/release/libnestlet_node.so
+          path: |
+            target/x86_64-unknown-linux-gnu/release/libnestlet_node.so
+            target/x86_64-unknown-linux-gnu/release/libnestlet_ffi.so
           if-no-files-found: error
 
   third-party:
@@ -250,6 +262,7 @@ jobs:
             dist/engine/${{ steps.version.outputs.version }}/*.tar.gz
             dist/engine/${{ steps.version.outputs.version }}/*.tar
             dist/engine/${{ steps.version.outputs.version }}/*.node
+            dist/engine/${{ steps.version.outputs.version }}/*.so
             dist/engine/${{ steps.version.outputs.version }}/*.sha256
             dist/engine/${{ steps.version.outputs.version }}/MANIFEST.json
           if-no-files-found: error
@@ -290,6 +303,7 @@ jobs:
             engine/*.tar.gz
             engine/*.tar
             engine/*.node
+            engine/*.so
             engine/MANIFEST.json
             engine/MANIFEST.json.sha256
       - name: Attach the files to the release of the tag
@@ -313,4 +327,4 @@ jobs:
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
-            ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.sha256 ../engine/MANIFEST.json
+            ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.so ../engine/*.sha256 ../engine/MANIFEST.json

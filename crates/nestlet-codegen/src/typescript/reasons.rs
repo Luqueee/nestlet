@@ -4,46 +4,21 @@
 
 use prost_reflect::{DescriptorPool, FileDescriptor};
 
-use crate::core::upper_snake;
+use crate::core::model::error_kinds;
 
 /// The table module for `file`; `None` when the file declares no annotated enum.
 pub fn table(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<String>, String> {
-    let error_kind = pool
-        .get_extension_by_name("nestlet.error_kind")
-        .ok_or("extension nestlet.error_kind not found; is nestlet/options.proto imported?")?;
     let mut out = String::new();
-    for e in pool
-        .all_enums()
-        .filter(|e| e.parent_file().name() == file.name())
-    {
-        let prefix = format!("{}_", upper_snake(e.name()));
-        let mut rows = Vec::new();
-        for v in e.values() {
-            let options = v.options();
-            if !options.has_extension(&error_kind) {
-                continue;
-            }
-            let kind = options.get_extension(&error_kind);
-            let kind = kind.as_str().unwrap_or_default();
-            let reason = v.name().strip_prefix(&prefix).ok_or_else(|| {
-                format!("{}: value does not start with `{prefix}`", v.full_name())
-            })?;
-            if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-                return Err(format!(
-                    "{}: error_kind `{kind}` is not a kind",
-                    v.full_name()
-                ));
-            }
-            rows.push(format!("  {}: \"{kind}\",\n", reason.to_ascii_lowercase()));
-        }
-        if rows.is_empty() {
-            continue;
-        }
+    for (e, reasons) in error_kinds(pool, file)? {
+        let rows: String = reasons
+            .iter()
+            .map(|(reason, kind)| format!("  {reason}: \"{kind}\",\n"))
+            .collect();
         out.push_str(&format!(
             "\n/** The SDK error kind of each `{}` the host reports, by the reason string of its `google.rpc.ErrorInfo`. */\nexport const {}Kinds = {{\n{}}} as const;\n",
             e.name(),
             lower_camel(e.name()),
-            rows.concat()
+            rows
         ));
     }
     if out.is_empty() {

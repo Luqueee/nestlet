@@ -2,11 +2,12 @@
 //!
 //! The plugin reads a `CodeGeneratorRequest`, resolves the options of `nestlet/options.proto`
 //! with `prost-reflect` (`core`) and hands them to the language the parameter `lang=` names
-//! (`typescript`, the default, or `go`). This file keeps only the plugin protocol, `check` and
-//! the dispatch; see the README for the layout and for how to add a language.
+//! (`typescript`, the default, `go` or `python`). This file keeps only the plugin protocol,
+//! `check` and the dispatch; see the README for the layout and for how to add a language.
 
 mod core;
 mod go;
+mod python;
 mod typescript;
 
 use std::path::Path;
@@ -18,7 +19,7 @@ use prost_reflect::prost_types::compiler::{CodeGeneratorResponse, code_generator
 use core::{Language, Output, Params};
 
 /// The languages the plugin can generate, selected by `lang=<name>`.
-const LANGUAGES: [&dyn Language; 2] = [&typescript::TypeScript, &go::Go];
+const LANGUAGES: [&dyn Language; 3] = [&typescript::TypeScript, &go::Go, &python::Python];
 
 /// protoc feature bit for proto3 `optional` fields, which the API description uses.
 const FEATURE_PROTO3_OPTIONAL: u64 = 1;

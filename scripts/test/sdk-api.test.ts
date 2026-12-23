@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { root } from '../lib/root';
-import { atLeast, diffSurface, highestTag, minimumVersion, parseGorelease, readSurface, worst } from '../release/sdk-api-lib';
+import { atLeast, diffSurface, highestTag, minimumVersion, parseGorelease, pythonReport, readSurface, worst } from '../release/sdk-api-lib';
 
 test('the base is the highest released version, compared numerically', () => {
   const tags = ['sdks/go/v0.4.1', 'sdks/go/v0.10.0', 'sdks/go/v0.9.2', 'sdks/go/v0.11.0-rc.1', 'sdks/typescript/v9.0.0', 'v1.0.0'];
@@ -40,6 +40,34 @@ test('the surface diff: additions are compatible, removals and changes are not',
   expect(diffSurface(base, new Map([['.:a', 'function a(): void']])).changes).toEqual(['.:b: removed']);
   expect(diffSurface(base, new Map([['.:a', 'function a(x: number): void'], ['.:b', 'type b = 1']])).changes).toEqual(['.:a: declaration changed']);
 });
+
+test.skipIf(!Bun.which('uv'))('the Python report names a removed function, not an added one, and accepts a base without the package', async () => {
+  const repo = mkdtempSync(`${tmpdir()}/python-api.`);
+  const git = (...args: string[]) =>
+    expect(Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], { cwd: repo }).exitCode).toBe(0);
+  const source = (text: string) => writeFileSync(`${repo}/sdks/python/src/nestlet/__init__.py`, text);
+  const two = 'def connect() -> None: ...\n\n\ndef resume() -> None: ...\n';
+  try {
+    git('init', '--quiet');
+    git('commit', '--quiet', '--allow-empty', '-m', 'without the package');
+    git('tag', 'none');
+    mkdirSync(`${repo}/sdks/python/src/nestlet`, { recursive: true });
+    source(two);
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'with the package');
+    git('tag', 'base');
+    source(`${two}\n\ndef added() -> None: ...\n`);
+    expect(await pythonReport(repo, 'base')).toEqual({ verdict: 'none', changes: [] });
+    source('def connect() -> None: ...\n');
+    const removed = await pythonReport(repo, 'base');
+    expect(removed.verdict).toBe('incompatible');
+    expect(removed.changes.join()).toContain('resume');
+    expect(await pythonReport(repo, 'none')).toEqual({ verdict: 'none', changes: [] });
+    expect(pythonReport(repo, 'missing')).rejects.toThrow('git ls-tree');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}, 120_000);
 
 // Needs the TypeScript the SDK is built with (`npm ci` in sdks/typescript).
 const typescript = `${root}/sdks/typescript/package.json`;

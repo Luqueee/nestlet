@@ -65,6 +65,44 @@ export function pinNpmEngine(text: string, version: string, manifestSha256: stri
   return `${JSON.stringify(pkg, null, 2)}\n`;
 }
 
+export interface PythonEngine {
+  version: string;
+  manifestSha256: string;
+  librarySha256: string;
+}
+
+/** The text of `_engine_pin.py` in the Python SDK. */
+export function pythonEnginePin(engine: PythonEngine): string {
+  parseHostVersion(engine.version);
+  for (const digest of [engine.manifestSha256, engine.librarySha256])
+    if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error('engine pins must be SHA-256 digests');
+  return [
+    '"""The engine this package embeds. Written by `release:prepare sdk`; do not edit."""',
+    '',
+    `VERSION = "${engine.version}"`,
+    `MANIFEST_SHA256 = "${engine.manifestSha256}"`,
+    `LIBRARY_SHA256 = "${engine.librarySha256}"`,
+    '',
+  ].join('\n');
+}
+
+/** What an `_engine_pin.py` says; a digest it lacks is empty. */
+export function pythonEngine(text: string): PythonEngine {
+  const value = (name: string) => new RegExp(`^${name} = "([^"]*)"$`, 'm').exec(text)?.[1] ?? '';
+  return {
+    version: value('VERSION'),
+    manifestSha256: value('MANIFEST_SHA256'),
+    librarySha256: value('LIBRARY_SHA256'),
+  };
+}
+
+/** The text of the Python SDK's pyproject.toml at `version`. */
+export function bumpPyproject(text: string, version: string): string {
+  const field = /^(\[project\][^[]*?^version = ")[^"]+(")/m;
+  if (!field.test(text)) throw new Error('pyproject.toml has no project version');
+  return text.replace(field, `$1${version}$2`);
+}
+
 /** The digest in a `.sha256` file of the engine release (`<hex>  <file name>`). */
 export function engineDigest(text: string, file: string): string {
   const m = /^([0-9a-f]{64})  (\S+)\s*$/.exec(text);

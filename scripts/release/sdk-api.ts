@@ -1,17 +1,18 @@
 // Refuses an SDK version too small for the API changes since the last release.
 //   bun run release:check-sdk <version>
-// Base: the highest tag sdks/go/v*. Both SDKs share the version, so each is compared with that base:
+// Base: the highest tag sdks/go/v*. The SDKs share the version, so each is compared with that base:
 //   Go          gorelease (needs `bun run setup:ci gorelease`) between the base on the module proxy and
 //               the working tree of sdks/go
 //   TypeScript  the type surface of `npm pack nestlet@<base>` against a fresh build of sdks/typescript
 //               (needs its `npm ci`, and what its build needs: buf); see sdk-api-lib.ts for the rule
+//   Python      griffe (needs uv) between the tag and the working tree of sdks/python
 // An incompatible change needs the next minor (0.x) or major; anything else, any greater version.
 // Exit 0 ok, 1 version too small, 2 usage or not greater than the base, 3 a check could not run.
 import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { root } from '../lib/root';
 import { exec, output } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
-import { type Report, atLeast, diffSurface, highestTag, minimumVersion, parseGorelease, readSurface, worst } from './sdk-api-lib';
+import { type Report, atLeast, diffSurface, highestTag, minimumVersion, parseGorelease, pythonReport, readSurface, worst } from './sdk-api-lib';
 import { checkNewer, parseVersion } from './version';
 
 const usage = 'Usage: bun run release:check-sdk <version>';
@@ -78,7 +79,9 @@ async function tsReport(): Promise<Report> {
   }
 }
 
-const reports = { Go: await goReport(), TypeScript: await tsReport() };
+requireTools(['uv']);
+const python = await pythonReport(root, `sdks/go/v${base}`).catch((error: Error) => fail(error.message, 3));
+const reports = { Go: await goReport(), TypeScript: await tsReport(), Python: python };
 const shown = 12;
 for (const [sdk, { verdict, changes }] of Object.entries(reports)) {
   console.log(`${sdk}: base ${base}, ${verdict}, minimum ${minimumVersion(base, verdict)}`);

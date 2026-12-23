@@ -129,6 +129,44 @@ jobs:
           NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
           NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
 
+  python:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest version the package accepts and the newest one it is tested with.
+        python: ['3.11', '3.14']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # `make verify` needs the built generator and `nestletd`, like `go`.
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc uv
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-codegen
+      - run: rustup run 1.99.1 cargo build --locked -p nestlet-runtime --bin nestletd
+      - run: make -C sdks/python verify
+        env:
+          UV_PYTHON: ${{ matrix.python }}
+          NESTLET_CODEGEN: ${{ github.workspace }}/target/debug/nestlet-codegen
+          NESTLET_HOST_BIN: ${{ github.workspace }}/target/debug/nestletd
+
   api:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
@@ -217,7 +255,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.2
-      - run: cd scripts && bun run setup:ci protoc deny openspec go-plugins buf api-linter
+      - run: cd scripts && bun run setup:ci protoc deny openspec go-plugins buf api-linter uv
       - run: npm --prefix sdks/typescript ci --ignore-scripts --no-audit --no-fund
       # The pull request already ran `buf breaking` against its base; `main` has no base to compare with.
       - run: cd scripts && bun run check:api

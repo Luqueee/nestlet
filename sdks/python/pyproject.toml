@@ -1,0 +1,54 @@
+[project]
+name = "nestlet"
+version = "0.8.0"
+description = "Python client for Nestlet machines"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "googleapis-common-protos>=1.72",
+    "grpcio>=1.76",
+    "protobuf>=6.33.5,<8",
+]
+
+[project.urls]
+Repository = "https://github.com/Luqueee/nestlet"
+
+[dependency-groups]
+dev = [
+    "griffe==2.5.0",
+    "grpcio-tools==1.76.0",
+    "mypy==2.5.0",
+    "ruff==0.17.8",
+    "types-grpcio",
+    "types-protobuf",
+    "wheel==0.48.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.17,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+wheel-exclude = ["src/nestlet/_engine"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["src/nestlet/machines", "src/nestlet/options_pb2.*", "src/nestlet/_facade"]
+
+[tool.ruff.lint]
+select = ["ASYNC", "B", "E", "F", "I", "PIE", "RUF", "SIM", "UP", "W"]
+ignore = ["ASYNC109"] # `timeout` arguments are part of the API: the host enforces them
+per-file-ignores = { "tests/*" = ["ASYNC"] }
+
+[tool.mypy]
+strict = true
+packages = ["nestlet", "conformance", "tests"]
+mypy_path = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["nestlet.machines.*", "nestlet.options_pb2"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["google.rpc.*"]
+ignore_missing_imports = true

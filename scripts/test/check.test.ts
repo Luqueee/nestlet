@@ -55,9 +55,11 @@ if [[ $FAIL_TYPESCRIPT == yes ]]; then exit 8; fi`,
   await stub(
     'make',
     String.raw`printf 'make %s\n' "$*" >>"$LOG"
-if [[ $FAIL_GO == yes ]]; then exit 9; fi`,
+if [[ $FAIL_GO == yes && $* == *sdks/go* ]]; then exit 9; fi
+if [[ $FAIL_PYTHON == yes && $* == *sdks/python* ]]; then exit 10; fi`,
   );
   await stub('go', 'exit 0');
+  await stub('uv', 'exit 0');
   await stub(
     'cargo',
     String.raw`printf '<%s>\n' "$@" >"$RIG_ARGS"
@@ -120,6 +122,7 @@ test('local checks pass and never start the rig', async () => {
     'cargo run --locked -p workspace-inventory',
     'npm --prefix sdks/typescript run verify',
     'make -C sdks/go verify',
+    'make -C sdks/python verify',
   ]) {
     expect(calls).toContain(line);
   }
@@ -144,6 +147,11 @@ test('a failed Go gate fails the run with its status', async () => {
   const r = await check({ FAIL_GO: 'yes' });
   expect(r.status).toBe(9);
   expect(r.output).toContain('Go client checks');
+});
+test('a failed Python gate fails the run with its status', async () => {
+  const r = await check({ FAIL_PYTHON: 'yes' });
+  expect(r.status).toBe(10);
+  expect(r.output).toContain('Python client checks');
 });
 test('a failed Rust check stops the run', async () => {
   const r = await check({ FAIL_CHECK: 'yes' });

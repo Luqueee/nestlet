@@ -5,15 +5,15 @@ use std::collections::BTreeSet;
 
 use prost_reflect::{
     DescriptorPool, DynamicMessage, EnumDescriptor, FieldDescriptor, FileDescriptor, Kind,
-    MessageDescriptor, OneofDescriptor,
+    MessageDescriptor,
 };
 use serde::Serialize;
 
-use crate::core::{Context, upper_snake};
+use crate::core::Context;
 
 use crate::core::model::{
-    Extensions, field_options_type, flag, js_regex, option, option_message, text,
-    ts_name as wire_name,
+    Extensions, Gate, enum_values, field_options, flag, gate, js_regex, option, option_message,
+    strings, synthetic, text, ts_name as wire_name,
 };
 
 mod fields;
@@ -73,46 +73,6 @@ pub struct Field {
     pub init: String,
 }
 
-/// The gate of a model: `(state variable, public state value, requires access, otherwise)`.
-struct Gate {
-    state_field: String,
-    state: String,
-    requires: String,
-    otherwise: String,
-    fields: Vec<String>,
-}
-
-fn gate(m: &MessageDescriptor, o: &DynamicMessage) -> Result<Option<Gate>, String> {
-    let Some(g) = option_message(o, "gate") else {
-        return Ok(None);
-    };
-    let name = |role: &str, field: String| {
-        m.get_field_by_name(&field)
-            .map(|f| f.json_name().to_owned())
-            .ok_or_else(|| format!("{}: gate {role} `{field}` is not a field", m.full_name()))
-    };
-    let fields = g
-        .get_field_by_name("fields")
-        .and_then(|v| {
-            v.as_list().map(|l| {
-                l.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect::<Vec<_>>()
-            })
-        })
-        .unwrap_or_default();
-    Ok(Some(Gate {
-        state_field: name("state_field", text(&g, "state_field"))?,
-        state: text(&g, "state"),
-        requires: name("requires", text(&g, "requires"))?,
-        otherwise: text(&g, "otherwise"),
-        fields: fields
-            .into_iter()
-            .map(|f| name("field", f))
-            .collect::<Result<_, _>>()?,
-    }))
-}
-
 /// The members of a oneof as optional fields, and the check that one of them is set.
 fn oneof_fields(
     cx: &Context,
@@ -124,8 +84,7 @@ fn oneof_fields(
         let access = format!("value.{}", to_camel(oneof.name()));
         checks.push(format!("{access}.case === undefined"));
         for f in oneof.fields() {
-            let opts = option(&f.options(), &cx.ext.field)
-                .unwrap_or_else(|| DynamicMessage::new(field_options_type(cx.ext)));
+            let opts = field_options(cx.ext, &f);
             let name = text(&opts, "public_name");
             let ts = scalar(&f.kind())
                 .ok_or_else(|| format!("{}: oneof members must be scalars", f.full_name()))?;
@@ -148,13 +107,6 @@ fn oneof_fields(
         }
     }
     Ok(out)
-}
-
-/// The oneof protoc adds for a proto3 `optional` field.
-fn synthetic(o: &OneofDescriptor) -> bool {
-    o.fields()
-        .next()
-        .is_some_and(|f| f.field_descriptor_proto().proto3_optional())
 }
 
 fn to_camel(snake: &str) -> String {
@@ -193,8 +145,7 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
     let mut locals = Vec::new();
     let mut nested = false;
     for f in m.fields() {
-        let opts = option(&f.options(), &cx.ext.field)
-            .unwrap_or_else(|| DynamicMessage::new(field_options_type(cx.ext)));
+        let opts = field_options(cx.ext, &f);
         if !text(&opts, "internal").is_empty()
             || f.containing_oneof().is_some_and(|o| !synthetic(&o))
         {
@@ -241,7 +192,9 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
     if let Some(g) = &gate {
         locals.push(format!(
             "const confirmed = {}Value === {:?} && !!value.{};",
-            g.state_field, g.state, g.requires
+            g.state_field.json_name(),
+            g.state,
+            g.requires.json_name()
         ));
     }
     if !expect.is_empty() {
@@ -278,13 +231,13 @@ fn model(cx: &Context, m: &MessageDescriptor, parses_json: &mut bool) -> Result<
 /// Rewrites the initializer of a field a gate governs (or of the gate's state field).
 fn gated(field: &mut Field, f: &FieldDescriptor, g: &Gate) -> Result<(), String> {
     let json = f.json_name();
-    if json == g.state_field {
+    if *f == g.state_field {
         let var = format!("{json}Value");
         field.init = format!(
             "{}: {var} === {:?} && !confirmed ? {:?} : {var}",
             field.name, g.state, g.otherwise
         );
-    } else if g.fields.iter().any(|x| x == json) {
+    } else if g.fields.contains(f) {
         let access = format!("value.{json}");
         if f.is_list() {
             let expr = field
@@ -314,19 +267,10 @@ fn enum_model(cx: &Context, e: &EnumDescriptor) -> Result<Option<EnumModel>, Str
     let Some(o) = option(&e.options(), &cx.ext.enum_model) else {
         return Ok(None);
     };
-    let prefix = format!("{}_", upper_snake(e.name()));
-    let mut values = Vec::new();
-    for v in e.values() {
-        let Some(member) = v.name().strip_prefix(&prefix) else {
-            return Err(format!(
-                "{}: value does not start with `{prefix}`",
-                v.full_name()
-            ));
-        };
-        if member != "UNSPECIFIED" {
-            values.push((member.to_owned(), member.to_lowercase().replace('_', "-")));
-        }
-    }
+    let values = enum_values(e)?
+        .into_iter()
+        .map(|(_, string)| (string.to_uppercase().replace('-', "_"), string))
+        .collect();
     let name = text(&o, "name");
     Ok(Some(EnumModel {
         name: if name.is_empty() {

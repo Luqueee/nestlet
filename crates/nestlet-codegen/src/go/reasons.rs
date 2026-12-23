@@ -3,47 +3,20 @@
 
 use prost_reflect::{DescriptorPool, FileDescriptor};
 
-use super::{literal, member, quote};
-use crate::core::upper_snake;
+use super::{literal, member};
+use crate::core::model::error_kinds;
+use crate::core::quote;
 
 pub fn table(pool: &DescriptorPool, file: &FileDescriptor) -> Result<Option<String>, String> {
-    let error_kind = pool
-        .get_extension_by_name("nestlet.error_kind")
-        .ok_or("extension nestlet.error_kind not found; is nestlet/options.proto imported?")?;
     let mut out = String::new();
-    for e in pool
-        .all_enums()
-        .filter(|e| e.parent_file().name() == file.name())
-    {
-        let prefix = format!("{}_", upper_snake(e.name()));
+    for (e, reasons) in error_kinds(pool, file)? {
         let mut rows: Vec<(String, String)> = Vec::new();
         let mut kinds: Vec<String> = Vec::new();
-        for v in e.values() {
-            let options = v.options();
-            if !options.has_extension(&error_kind) {
-                continue;
-            }
-            let kind = options.get_extension(&error_kind);
-            let kind = kind.as_str().unwrap_or_default().to_owned();
-            let reason = v.name().strip_prefix(&prefix).ok_or_else(|| {
-                format!("{}: value does not start with `{prefix}`", v.full_name())
-            })?;
-            if kind.is_empty() || !kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') {
-                return Err(format!(
-                    "{}: error_kind `{kind}` is not a kind",
-                    v.full_name()
-                ));
-            }
-            rows.push((
-                quote(&reason.to_ascii_lowercase()),
-                format!("Kind{}", member(&kind)),
-            ));
+        for (reason, kind) in reasons {
+            rows.push((quote(&reason), format!("Kind{}", member(&kind))));
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
-        }
-        if rows.is_empty() {
-            continue;
         }
         let width = kinds
             .iter()

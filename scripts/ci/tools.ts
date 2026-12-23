@@ -1,5 +1,5 @@
 // Install pinned CI tools into $RUNNER_TEMP/tools and expose them to later steps.
-// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [gorelease] [zig] [zigbuild] [shellcheck]
+// Usage: bun run setup:ci [protoc] [deny] [openspec] [go-plugins] [buf] [api-linter] [gorelease] [zig] [zigbuild] [shellcheck] [uv]
 import { append, mkdirp, mkdtemp } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
@@ -113,6 +113,15 @@ for (const tool of Bun.argv.slice(2)) {
       );
       await must(['tar', 'xJf', `${tools}/shellcheck.txz`, '-C', tools]);
       await exposeBin(`${tools}/shellcheck-v0.12.0`);
+      break;
+    case 'uv': // 0.13.17, the Python versions and dependencies of sdks/python
+      await fetchTo(
+        'https://github.com/astral-sh/uv/releases/download/0.13.17/uv-x86_64-unknown-linux-musl.tar.gz',
+        'fc144c577172cbfa374cba6d7c5495007e9d176cc8eea57b028797e8cce817d5',
+        `${tools}/uv.tgz`,
+      );
+      await must(['tar', 'xzf', `${tools}/uv.tgz`, '-C', `${tools}/bin`, '--strip-components=1']);
+      await exposeBin(`${tools}/bin`);
       break;
     case 'zigbuild': // cargo-zigbuild 0.24.0 (needs `cargo`)
       await must(['cargo', 'install', '--locked', '--root', tools, 'cargo-zigbuild@0.24.0']);
