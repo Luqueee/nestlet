@@ -41,11 +41,15 @@ Nestlet-owned CLI output SHALL use consistent lightweight styling across help, s
 - **THEN** each available journal record has a muted timestamp, a fixed-width uppercase component badge using green or orange/red as appropriate, and a readable original message; missing metadata is not invented
 
 ### Requirement: Machine inventory
-The inventory SHALL show `NAME`, `STATUS`, `IMAGE`, `UPTIME` and `RESOURCES` in that order, using the ID when a name is absent. Running and stopped SHALL be distinguishable with and without color. The changed columns and exact output SHALL be documented as an intentional compatibility change.
+The inventory SHALL show `NAME`, `STATUS`, `IMAGE`, `UPTIME` and `RESOURCES` in that order, using the ID when a name is absent. On a terminal, columns SHALL line up whatever the length of their content. Running and stopped SHALL be distinguishable with and without color. The changed columns and exact output SHALL be documented as an intentional compatibility change.
 
 #### Scenario: Running and stopped machines
 - **WHEN** inventory includes a running named machine and a stopped unnamed machine
 - **THEN** the table has the specified column order, shows the running machine's uptime and available guest usage, uses the stopped machine's ID as its name and shows `—` for unavailable measurements and stopped uptime
+
+#### Scenario: Long values
+- **WHEN** a name or image is longer than its column header
+- **THEN** every row and the header stay aligned on a terminal
 
 ### Requirement: Guest resource consumption
 The inventory SHALL report actual guest CPU and memory consumption, not assigned resources or host hypervisor consumption. CPU SHALL be the percentage of total guest vCPU capacity over two samples; memory SHALL be `MemTotal - MemAvailable`. The host SHALL expose measurements through its authorized machines API with bounded collection time. Unavailable measurements SHALL show `—`, not a fabricated value or zero.
@@ -77,7 +81,7 @@ Guest process output SHALL pass through byte-for-byte, including PTY behavior. E
 - **THEN** guest bytes and exit status are unchanged
 
 ### Requirement: Safe shell completion
-The CLI SHALL generate completion for Bash, Zsh and Fish commands and options without requiring a daemon connection, privilege escalation, systemd operations or privileged calls. The release installer SHALL install and activate completion for available supported shells in future sessions without replacing existing shell configuration, and refresh it on reinstall. Incomplete or invalid words SHALL not cause privileged side effects.
+The CLI SHALL complete commands and options in Bash, Zsh and Fish without a daemon connection. No completion SHALL request privileges, call systemd or start, stop or change a machine. The release installer SHALL install and activate completion for the available supported shells in future sessions, keep existing shell configuration, and refresh it on reinstall. Incomplete or invalid words SHALL have no side effects.
 
 #### Scenario: Complete nested command
 - **WHEN** completion is requested for `nestlet daemon` or an applicable option
@@ -96,3 +100,26 @@ The CLI SHALL generate completion for Bash, Zsh and Fish commands and options wi
 #### Scenario: Completion generation fails
 - **WHEN** completion generation fails during installation
 - **THEN** the installer reports the failure and does not modify existing binaries or shell configuration
+
+### Requirement: Machine name completion
+Bash, Zsh and Fish completion SHALL offer the caller's machine names where `exec`, `start`, `stop`, `rm`, `snapshot` and `fork` take a machine, asking the host the command would use. `exec` and `stop` SHALL offer running machines and `start` stopped ones. A machine whose name is empty, starts with `-` or has characters other than letters, digits, `.`, `_` and `-` SHALL be offered by its short ID. The request SHALL end within one second, and a failure SHALL offer nothing and print nothing.
+
+#### Scenario: Complete a running machine
+- **WHEN** `web` is running, `old` is stopped and the user presses Tab after `nestlet exec `
+- **THEN** the shell offers `web` and not `old`
+
+#### Scenario: Another host on the line
+- **WHEN** the line starts with `nestlet --host SOCKET exec `
+- **THEN** the names come from that host
+
+#### Scenario: No answer
+- **WHEN** the host is stopped, refuses the caller or does not answer
+- **THEN** the prompt returns within one second without names or error text
+
+#### Scenario: Unsafe name
+- **WHEN** a machine is named `$(id)` or `my web`
+- **THEN** its short ID is offered instead and the shell executes nothing
+
+#### Scenario: Command inside the machine
+- **WHEN** the machine of `nestlet exec web ` is already written
+- **THEN** machine names are not offered for the words after it

@@ -143,7 +143,7 @@ Each release `v<version>` SHALL carry `nestlet-<version>-x86_64-linux-musl.tar.g
 - **THEN** it exits nonzero before downloading anything and says what it found
 
 ### Requirement: One command prepares a host release
-`bun run release:prepare host <version>` SHALL set every crate in `crates/` and every `=` pin between them to `<version>`, update `Cargo.lock`, set the version of `guest-assets.json`, and rebuild, repin and check the guest assets. It SHALL refuse, before changing any file, a version that is not `X.Y.Z` or not greater than the current one, and a crate that is not at the current version.
+`bun run release:prepare host <version>` SHALL set every crate in `crates/` and every `=` pin between them to `<version>`, update `Cargo.lock`, set the version of `guest-assets.json`, and rebuild, repin and check the guest assets. It SHALL refuse, before changing any file, a version that is neither `X.Y.Z` nor `X.Y.Z-dev.N`, one not greater than the current one, and a crate that is not at the current version.
 
 #### Scenario: Prepared release
 - **WHEN** the owner runs `release:prepare host 0.2.4` with the crates at 0.2.3
@@ -152,6 +152,10 @@ Each release `v<version>` SHALL carry `nestlet-<version>-x86_64-linux-musl.tar.g
 #### Scenario: Version not greater
 - **WHEN** the owner runs `release:prepare host 0.2.3` with the crates at 0.2.3
 - **THEN** it exits nonzero naming both versions and no file changes
+
+#### Scenario: Development versions in order
+- **WHEN** the owner prepares 0.7.1-dev.1, 0.7.1-dev.2, 0.7.1-dev.10 and 0.7.1 in turn
+- **THEN** each is accepted, and 0.7.1-dev.3 is refused after any later one
 
 ### Requirement: Release files carry build provenance
 The release job SHALL record signed SLSA build provenance for the four guest assets, the binaries tarball and `install.sh` before uploading them, so that `gh attestation verify FILE --repo Luqueee/nestlet` succeeds for each published file.
@@ -185,3 +189,54 @@ The host SHALL accept `--engine DIR` and `NESTLET_ENGINE`. When given, the direc
 #### Scenario: Read-only engine
 - **WHEN** the engine directory is read-only
 - **THEN** the host starts and runs a machine
+
+### Requirement: Development releases
+A tag `vX.Y.Z-dev.N` SHALL publish the same signed files as a stable release, marked as a prerelease on GitHub. `install.sh` without `NESTLET_VERSION`, the npm engine package and SDK releases SHALL NOT use a development version.
+
+#### Scenario: Published development version
+- **WHEN** the tag `v0.7.1-dev.1` is pushed with the crates at 0.7.1-dev.1
+- **THEN** the release is a prerelease, `gh attestation verify` accepts its archive, and the latest release is still 0.7.0
+
+#### Scenario: Default installation
+- **WHEN** a user runs `install.sh` without a version while 0.7.1-dev.1 is the newest release
+- **THEN** it installs 0.7.0
+
+#### Scenario: SDK release from a development host
+- **WHEN** the owner runs `release:prepare sdk` with the crates at 0.7.1-dev.1
+- **THEN** it is refused before any file changes, asking for a stable host version
+
+### Requirement: Daemon reports its state version
+`nestletd --state-version` SHALL print the state database version it writes, as a number, and exit 0 without opening a database, reading configuration or listening on a socket.
+
+#### Scenario: Query without a host
+- **WHEN** `nestletd --state-version` runs on a machine without an installed host
+- **THEN** it prints the number and creates no file
+
+### Requirement: Signed builds of each branch
+Each push to a branch of the repository that changes the programs SHALL produce an archive of `nestlet` and `nestletd` built from that commit, with a build attestation for that branch, kept 30 days. It SHALL NOT create a tag, a release or a package. A branch whose guest files differ from those of its published version SHALL produce no build and say why.
+
+#### Scenario: Push to a branch
+- **WHEN** a commit that changes a crate is pushed to `feat/x`
+- **THEN** a signed build of that commit exists, and the list of releases and tags is the same as before
+
+#### Scenario: Changed guest files
+- **WHEN** the branch changes `guest-assets.json` without a published version that carries those files
+- **THEN** the run leaves no build and its summary gives that reason
+
+### Requirement: Branch builds identify their commit
+`nestlet --version` and `nestletd --version` of a branch build SHALL print the version followed by `+` and the first eight characters of its commit. Published versions SHALL print the version alone.
+
+#### Scenario: Version of a branch build
+- **WHEN** `nestlet --version` runs in a build of commit 1a2b3c4d5e at 0.7.0
+- **THEN** it prints `nestlet 0.7.0+1a2b3c4d`
+
+### Requirement: System installation from a branch build
+`nestlet daemon install` of a branch build SHALL, before asking for sudo, verify the build of its own branch and commit in place of a release, and install the daemon from it.
+
+#### Scenario: System daemon from a branch
+- **WHEN** an unprivileged branch build runs `nestlet daemon install`
+- **THEN** sudo only receives the verified archive of that commit
+
+#### Scenario: Expired build
+- **WHEN** the build of that commit no longer exists
+- **THEN** it fails before asking for sudo and leaves the installed daemon as it was

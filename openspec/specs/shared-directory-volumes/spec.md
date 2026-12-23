@@ -78,19 +78,23 @@ A volume lookup SHALL be scoped to its owner. Removing a volume SHALL fail while
 - **THEN** the host reports in-use and preserves the registration and data
 
 ### Requirement: Directory volume checkpoint modes
-A snapshot or fork with directory mounts SHALL require an explicit choice between sharing the live directory and creating an independent copy. The choice and resulting mount modes SHALL persist through restoration. No silent fallback between modes is permitted.
+A memory snapshot or fork with directory mounts SHALL require an explicit choice between sharing the live directory and creating an independent copy. The choice and resulting mount modes SHALL persist through restoration. No silent fallback between modes is permitted. A disk snapshot excludes directory mounts and SHALL reject a mode.
 
 #### Scenario: Share a directory
-- **WHEN** a caller selects shared mode for a snapshot or fork
+- **WHEN** a caller selects shared mode for a memory snapshot or fork
 - **THEN** the source and derived machines use the same live directory and restoring does not roll its files back
 
 #### Scenario: Copy a directory
 - **WHEN** a caller selects copy mode
-- **THEN** the host creates independent directory data for the snapshot or fork and later writes do not alter the source
+- **THEN** the host creates independent directory data for the memory snapshot or fork and later writes do not alter the source
 
 #### Scenario: Choice omitted
-- **WHEN** a caller requests a snapshot or fork with directory mounts but no mode
+- **WHEN** a caller requests a memory snapshot or fork with directory mounts but no mode
 - **THEN** the host rejects the operation without publishing a partial checkpoint or clone
+
+#### Scenario: Mode on a disk snapshot
+- **WHEN** a caller supplies a mode for a disk snapshot
+- **THEN** the host rejects the request and stores nothing
 
 ### Requirement: Copy consistency and cleanup
 A directory copy SHALL NOT be described as atomic or synchronized with guest memory. Callers SHALL be told to stop all external writers when a coherent copy matters. A failed copy SHALL leave the source unchanged and SHALL NOT publish a partial checkpoint or clone. Deleting a checkpoint SHALL NOT delete caller-owned source directories.
