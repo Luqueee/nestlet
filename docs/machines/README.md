@@ -4,7 +4,7 @@ Operator and SDK guide for **machines**: VMs booted from sealed system disks (or
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
-**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Python SDK has no release yet; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
+**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Python SDK is on PyPI as `nestlet`; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
 
 ## Installation
 
@@ -107,7 +107,13 @@ npm ci --ignore-scripts && npm run verify && npm pack   # needs protoc 36.2 and 
 npm install /path/to/nestlet-*.tgz               # in the consumer
 ```
 
-**Python** (`nestlet`, Python 3.11 or later): not on PyPI yet. From a checkout, build the wheel and install it. It has no engine, so it can only connect to a host:
+**Python** (`nestlet`, Python 3.11 or later): published on PyPI as `nestlet`, from 0.8.1.
+
+```sh
+pip install nestlet
+```
+
+To test unreleased changes, build the wheel from a checkout and install that. It has no engine, so it can only connect to a host:
 
 ```sh
 cd sdks/python
