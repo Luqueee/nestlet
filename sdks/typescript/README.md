@@ -53,7 +53,20 @@ try {
 
 Without `socketPath`, `createNestletClient()` owns an embedded runtime. Creating and closing an unused client starts nothing; the first machine operation initializes it. The SDK does not select a system socket or `nestletd` from `PATH`, and it does not fall back to either if initialization fails. `HostSetupError` reports missing or incompatible artifacts and unavailable prerequisites.
 
-Closing a client destroys the machines it still owns and waits for runtime shutdown. An explicitly addressed host is borrowed and is not stopped by `close()`. Embedded image data, disks, snapshots and scratch storage last only for the runtime. An explicitly selected host directory remains after shutdown. The OS may retain data in swap, core dumps or logs.
+Closing a client destroys the machines it still owns and waits for runtime shutdown. An explicitly addressed host is borrowed and is not stopped by `close()`. Machine disks, imported disks and snapshots last only for the runtime. Images stay on disk for later runs. An explicitly selected host directory remains after shutdown. The OS may retain data in swap, core dumps, logs or freed disk blocks.
+
+### What stays on disk
+
+An embedded runtime keeps its files in `~/.local/state/nestlet/sdk`, or `$XDG_STATE_HOME/nestlet/sdk` when that is set. Pulled, built and loaded images stay there, so a second run starts without downloading them again. Machines go in a directory of their own, which `close()` removes. If the process is killed, the next runtime removes it.
+
+```ts
+const client = createNestletClient({ dataDir: './.nestlet', imageCacheLimitMiB: 51200 });
+```
+
+- `dataDir` selects another directory. It must be on a local disk and closed to other users; a missing one is created. Several programs can use one directory at the same time. For the `Machine` API, set `NESTLET_DATA_DIR` to an absolute path.
+- `imageCacheLimitMiB` is the space images may take, 20 GiB by default. Above it, a pull or a new runtime deletes pulled images, least recently used first. Images in use stay, and so do those you built, loaded or tagged.
+
+To free everything, delete the directory while no program uses it. Neither option works with an external host. A machine that writes to a full disk gets an I/O error.
 
 ### Engine
 
@@ -68,7 +81,7 @@ request IDs, cancellation and cleanup themselves.
 
 ## Machines from system disks
 
-`client.machines` starts machines from system disks or OCI images. For an embedded client, import a standalone QCOW2 containing a bootable system with the Nestlet guest agent. Nestlet copies it into volatile storage without changing the source; the imported disk and its snapshots disappear when the client closes. Snapshot and fork require a system-disk machine. An explicitly connected external host uses its own disk store and cannot import a local disk through this method.
+`client.machines` starts machines from system disks or OCI images. For an embedded client, import a standalone QCOW2 containing a bootable system with the Nestlet guest agent. Nestlet copies it without changing the source; the imported disk and its snapshots disappear when the client closes. Snapshot and fork require a system-disk machine. An explicitly connected external host uses its own disk store and cannot import a local disk through this method.
 
 ```ts
 import { Network, createNestletClient } from 'nestlet';
@@ -204,7 +217,7 @@ const child = await machine.fork({ volumeMode: 'copy' });
 // Remove the snapshot and stop every machine using the volume before unregistering it.
 ```
 
-A volume is a named directory. With `path`, the runtime registers an existing absolute directory after checking the caller's access; that directory remains after shutdown. Without `path`, an embedded runtime creates a directory in volatile storage, which disappears when the runtime closes. Removing a volume unregisters its name without deleting the directory during the runtime's lifetime. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
+A volume is a named directory. With `path`, the runtime registers an existing absolute directory after checking the caller's access; that directory remains after shutdown. Without `path`, an embedded runtime creates a directory, which disappears when the runtime closes. Removing a volume unregisters its name without deleting the directory during the runtime's lifetime. The name is 1-64 of `[A-Za-z0-9_.-]` and does not start with a dot; `openVolume(name)` looks one up. A `Volume` is plain frozen data (`kind: 'volume'`, `name`, `id`, `path`, `mounted`), not tied to a client: the host resolves it by name, and by `id` when you pass the handle (see References). `path` is a path on the host's machine, which is not yours when the host is remote. Any number of machines can mount one volume; removing it while a machine has it mounted rejects with `kind: 'volume-in-use'`. A mount is read-write unless `readOnly: true`, and the guest sees its files owned by `guestUid:guestGid` (default `0:0`); the host validates both. Mount paths must be absolute and normalized (no `//`, `.` or `..` segments, no trailing slash, not `/`), use only `[A-Za-z0-9_./-]`, fit in 255 characters and never equal or nest one another; invalid names and options reject with `MachineConfigError` before any request, and path rules are the host's. A snapshot or fork of a machine with mounts needs `volumeMode`: `'shared'` keeps referring to the same live directories, `'copy'` takes independent copies, and without it the host refuses. A taken name gives `already-exists` and an unknown one `not-found`. Volumes need `negotiate().volumes`; without it all three calls reject with `failed-precondition` before any request. None of them is retried after a lost connection.
 
 A shared snapshot keeps referring to the live directory; restoring it does not roll back its contents. A copied snapshot gives each restore its own copy; each copied fork also gets its own directory. Stop other host writers while copying if the copy needs to represent a consistent instant. A copy fails if the host user cannot reproduce the source ownership or extended attributes. The guest UID and GID select one visible owner per mount; they do not preserve distinct ownership for different guest users. Virtio-fs uses automatic cache policy.
 
@@ -309,7 +322,7 @@ This slice covers negotiate, open a disk, start, exec, stop, seal, fork, snapsho
 
 The root package and `nestlet/machines` export the same lazy API. Importing it or calling `Machine.builder()` starts nothing. Without `NESTLET_SOCKET`, the first operation starts an embedded runtime; machines and snapshots keep it alive. With `NESTLET_SOCKET`, the API attaches to the absolute socket path instead and does not manage that host. `Machine`, `SystemDisk`, `Snapshot`, `Volume` and `Image` are both handle types and objects of statics.
 
-Use `await using` or `destroy()` for machines and explicitly remove snapshots. The runtime closes after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` is rejected with `MachineConfigError`.
+Use `await using` or `destroy()` for machines and explicitly remove snapshots. The runtime closes after its last operation, machine and snapshot. An empty or relative `NESTLET_SOCKET` or `NESTLET_DATA_DIR` is rejected with `MachineConfigError`, and so are both together.
 
 ```ts
 import { Machine } from 'nestlet/machines';

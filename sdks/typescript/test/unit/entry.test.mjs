@@ -44,6 +44,23 @@ async function withSocket(value, body) {
 /** @param {import('../../dist/entry.js').Machine} machine */
 const stopAfter = (machine) => machine.destroy();
 
+await test('a relative NESTLET_DATA_DIR, or one next to NESTLET_SOCKET, is rejected', async () => {
+  const saved = process.env.NESTLET_DATA_DIR;
+  try {
+    for (const value of ['', 'state']) {
+      process.env.NESTLET_DATA_DIR = value;
+      assert.throws(() => Machine.builder(), field('NESTLET_DATA_DIR'));
+    }
+    process.env.NESTLET_DATA_DIR = '/srv/nestlet';
+    await withSocket('/nonexistent/host.sock', async () => {
+      await assert.rejects(Machine.start('base'), field('NESTLET_DATA_DIR'));
+    });
+  } finally {
+    if (saved === undefined) delete process.env.NESTLET_DATA_DIR;
+    else process.env.NESTLET_DATA_DIR = saved;
+  }
+});
+
 await test('an invalid explicit NESTLET_SOCKET is rejected', async () => {
   for (const value of ['', 'relative/host.sock', './host.sock']) {
     await withSocket(value, async () => {

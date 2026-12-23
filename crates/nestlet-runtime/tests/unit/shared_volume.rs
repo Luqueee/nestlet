@@ -25,7 +25,7 @@ fn owned_share_uses_verified_child_and_anonymous_connected_endpoint() {
         1 << 32,
     )
     .unwrap();
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 30).unwrap());
+    let storage = Arc::new(crate::RuntimeStorage::scratch());
     let owner = storage.process_owner().unwrap();
     engine
         .install_engine(&owner, Path::new("/verified-engine"))

@@ -31,6 +31,7 @@ pub(crate) fn embedded_service(
     owner: &Arc<nestlet_vmm::ProcessOwner>,
     max_machines: usize,
     grace: Duration,
+    image_cache_limit: u64,
 ) -> io::Result<(machines::Service, Arc<QemuBackend>)> {
     let prefix = Path::new("/verified-engine");
     engine.install_engine(owner, prefix)?;
@@ -50,7 +51,7 @@ pub(crate) fn embedded_service(
         .with_passt_stream()
         .with_process_owner(owner.clone()),
     );
-    let host = Arc::new(Host::new_volatile(
+    let host = Arc::new(Host::new_embedded(
         storage,
         engine,
         backend.clone(),
@@ -64,7 +65,11 @@ pub(crate) fn embedded_service(
         prefix.join("bin/qemu-img"),
     );
     let volumes = crate::VolumeStore::open_volatile(storage)?;
-    let images = crate::ImageCatalog::open_volatile(storage, crate::ImageLimits::default())?;
+    let images = crate::ImageCatalog::open_embedded(storage, crate::ImageLimits::default())?;
+    let prepared = storage.logical_root().join(Host::PREPARED);
+    // Machines of earlier runs no longer hold their images. Failing to make room is no reason
+    // not to run.
+    let _ = images.evict(&prepared, image_cache_limit);
     let registries = crate::Registries::new(&[crate::RegistryPolicy::docker_hub()])?;
     Ok((
         machines::Service::new_volatile(
@@ -76,6 +81,7 @@ pub(crate) fn embedded_service(
             grace,
         )?
         .with_registries(registries)
+        .with_image_eviction(prepared, image_cache_limit)
         .with_networks(None, machines::addressing::Nat::Available, true)
         .with_foreground_guest_statistics(true),
         backend,

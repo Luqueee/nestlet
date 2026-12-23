@@ -684,6 +684,9 @@ struct Inner {
     scratch: PathBuf,
     scratch_owner: crate::system_disks::HostScratch,
     registries: Registries,
+    /// The prepared disks and the bytes they and the images may take before pulled ones go.
+    #[cfg(target_os = "linux")]
+    eviction: Option<(PathBuf, u64)>,
     /// Present when the host can build images.
     build: Option<BuildSettings>,
     /// Builds share one cache and each takes the whole build VM, so they take turns.
@@ -840,6 +843,15 @@ impl Service {
         self
     }
 
+    /// Evict pulled images after a pull that leaves more than `limit` bytes of images.
+    #[cfg(target_os = "linux")]
+    pub(super) fn with_image_eviction(mut self, prepared: PathBuf, limit: u64) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.eviction = Some((prepared, limit));
+        }
+        self
+    }
+
     /// Allow pulls from the registries the host's policy names.
     pub(super) fn with_registries(mut self, registries: Registries) -> Self {
         if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
@@ -976,6 +988,8 @@ impl Service {
                 scratch,
                 scratch_owner: owner,
                 registries: Registries::new(&[])?,
+                #[cfg(target_os = "linux")]
+                eviction: None,
                 build: None,
                 build_turn: Mutex::new(()),
                 pulls: AtomicUsize::new(0),
@@ -1433,8 +1447,9 @@ impl Inner {
             Some(reference) => {
                 // A missing image is pulled here, after every check the request can fail and a
                 // replay can return; this thread is a blocking one, so it may wait on the pull.
-                tokio::runtime::Handle::current().block_on(self.ensure_image(&reference))?;
-                Some(self.images.pin(&reference).map_err(status_of)?)
+                let pin =
+                    tokio::runtime::Handle::current().block_on(self.ensure_image(&reference))?;
+                Some(pin)
             }
             None => None,
         };

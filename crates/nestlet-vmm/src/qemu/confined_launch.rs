@@ -90,6 +90,8 @@ impl ConfinedLaunch {
                 ));
             }
         }
+        // `werror=report`: a full disk fails the guest's write. By default QEMU would pause the
+        // machine, and nothing would resume it.
         let mut volume = 0;
         let started = std::time::Instant::now();
         for (index, disk) in spec.disks.iter().enumerate() {
@@ -158,13 +160,14 @@ impl ConfinedLaunch {
                         "volumes are writable raw disks",
                     ));
                 }
-                let device = format!("virtio-blk-pci,drive={name},serial=nstvol{volume}");
+                let device =
+                    format!("virtio-blk-pci,drive={name},werror=report,serial=nstvol{volume}");
                 volume += 1;
                 device
             } else if index == 0 && matches!(spec.boot, Boot::SystemDisk(_)) {
-                format!("virtio-blk-pci,drive={name},id=system")
+                format!("virtio-blk-pci,drive={name},werror=report,id=system")
             } else {
-                format!("virtio-blk-pci,drive={name}")
+                format!("virtio-blk-pci,drive={name},werror=report")
             };
             prepared.disks.push((graph.to_string(), device));
         }

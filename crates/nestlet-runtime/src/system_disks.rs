@@ -88,6 +88,34 @@ pub(crate) fn random_hex(bytes: usize) -> io::Result<String> {
     Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+fn missing_ok(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// Remove a tree of this user's own, including directories copied without write permission.
+fn remove_own_tree(dir: &Path) -> io::Result<()> {
+    fn unlock(dir: &Path) -> io::Result<()> {
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                unlock(&entry.path())?;
+            }
+        }
+        Ok(())
+    }
+    match fs::remove_dir_all(dir) {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            unlock(dir)?;
+            fs::remove_dir_all(dir)
+        }
+        result => result,
+    }
+}
+
 /// A directory only this process stages files in, on the file system of its parent so that a
 /// staged file can be moved or linked into the store. `<parent>/<id>.lock` is held exclusively
 /// for as long as the area lives; the kernel drops it when the process dies. Opening an area
@@ -119,11 +147,9 @@ impl StagingArea {
             // file is unlinked: a new session that locks the same file in between would otherwise
             // create its directory and see it removed.
             if let Ok(Some(_held)) = try_lock(file) {
-                match fs::remove_dir_all(parent.join(id)) {
-                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                    _ => {}
-                }
-                fs::remove_file(parent.join(&name))?;
+                missing_ok(remove_own_tree(&parent.join(id)))?;
+                // Its owner or another sweeper may have unlinked it after it was opened here.
+                missing_ok(fs::remove_file(parent.join(&name)))?;
             }
         }
         loop {
@@ -161,6 +187,13 @@ impl StagingArea {
         &self.dir
     }
 
+    /// Remove the area and all it holds. Nothing can be staged afterwards.
+    pub(crate) fn remove(&self) -> io::Result<()> {
+        // The lock file goes last: it is what a later sweep finds the area by.
+        missing_ok(remove_own_tree(&self.dir))?;
+        missing_ok(fs::remove_file(&self.lock))
+    }
+
     /// A path in the area no other call has returned, not yet created.
     pub(crate) fn unique(&self, name: &str) -> PathBuf {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
@@ -170,8 +203,7 @@ impl StagingArea {
 
 impl Drop for StagingArea {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.dir);
-        let _ = fs::remove_file(&self.lock);
+        let _ = self.remove();
     }
 }
 
@@ -659,8 +691,9 @@ impl SystemDiskStore {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn open_volatile(storage: &Arc<crate::RuntimeStorage>) -> io::Result<Self> {
-        storage.create_dir_all(Path::new("store"))?;
-        let root = storage.logical_path(Path::new("store"))?;
+        let store = storage.session().join("store");
+        storage.create_dir_all(&store)?;
+        let root = storage.logical_path(&store)?;
         let mut store = Self::open_at(&root, |_| Ok(storage.database()), false)?;
         store.storage = Some(storage.clone());
         Ok(store)

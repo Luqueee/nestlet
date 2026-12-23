@@ -23,8 +23,26 @@ export type {
   Volume,
 };
 
-/** A socket to an external host. Without one, the client owns an embedded runtime. */
-export interface NestletClientOptions {
+/** What the embedded runtime of a client keeps on disk. */
+export interface EmbeddedOptions {
+  /**
+   * Directory that keeps images for later runs, private to the user and shared by any number of
+   * clients. Default: `nestlet/sdk` in the user's state directory. A relative path is resolved
+   * against the current directory.
+   */
+  readonly dataDir?: string;
+  /**
+   * MiB that images may take before pulled ones are evicted, least recently used first.
+   * Default 20480.
+   */
+  readonly imageCacheLimitMiB?: number;
+}
+
+/**
+ * A socket to an external host. Without one, the client owns an embedded runtime, to which the
+ * other options apply.
+ */
+export interface NestletClientOptions extends EmbeddedOptions {
   readonly socketPath?: string;
 }
 

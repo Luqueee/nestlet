@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, readFile } from 'node:fs/promises';
 import Module, { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { MachinesService } from '../generated/machines_pb';
+import type { EmbeddedOptions } from '../model/core';
 import type { HostConnection } from '../rpc/connection';
 import { embeddedMachines, importDisk, type NativeRuntime } from '../rpc/embedded';
 import { HostSetupError } from './errors';
@@ -15,7 +16,8 @@ type Addon = {
     version: string;
     manifestSha256: Buffer;
     engineLimit: bigint;
-    storageLimit: bigint;
+    dataDir?: string;
+    imageCacheLimit?: bigint;
   }): Promise<NativeRuntime>;
 };
 
@@ -51,9 +53,12 @@ async function addon(path: string, expected: string): Promise<Addon> {
 }
 
 /** A private in-process runtime; installed package files are never downloaded at first use. */
-export async function embedded(signal: AbortSignal): Promise<HostConnection> {
+export async function embedded(
+  signal: AbortSignal,
+  options: EmbeddedOptions = {},
+): Promise<HostConnection> {
   try {
-    return await openEmbedded(signal);
+    return await openEmbedded(signal, options);
   } catch (error) {
     if (signal.aborted && !(error instanceof AggregateError)) throw signal.reason;
     throw new HostSetupError(
@@ -108,8 +113,29 @@ async function importSource(
   }
 }
 
-async function openEmbedded(signal: AbortSignal): Promise<HostConnection> {
+/** The options as the addon takes them; it has the defaults. */
+export function storageOptions({ dataDir, imageCacheLimitMiB }: EmbeddedOptions) {
+  if (dataDir !== undefined && (dataDir === '' || dataDir.includes('\0')))
+    throw new Error('`dataDir` must be the path of a directory');
+  if (
+    imageCacheLimitMiB !== undefined &&
+    (!Number.isSafeInteger(imageCacheLimitMiB) || imageCacheLimitMiB < 1)
+  )
+    throw new Error('`imageCacheLimitMiB` must be a positive integer');
+  return {
+    ...(dataDir !== undefined && { dataDir: resolve(dataDir) }),
+    ...(imageCacheLimitMiB !== undefined && {
+      imageCacheLimit: BigInt(imageCacheLimitMiB) * 1024n ** 2n,
+    }),
+  };
+}
+
+async function openEmbedded(
+  signal: AbortSignal,
+  options: EmbeddedOptions,
+): Promise<HostConnection> {
   signal.throwIfAborted();
+  const storage = storageOptions(options);
   if (process.platform !== 'linux' || process.arch !== 'x64')
     throw new Error(
       'Embedded Nestlet requires Linux x86-64; use an explicit socket on other platforms',
@@ -123,7 +149,7 @@ async function openEmbedded(signal: AbortSignal): Promise<HostConnection> {
     version: pin.version,
     manifestSha256: Buffer.from(pin.manifestSha256, 'hex'),
     engineLimit: 2n * 1024n ** 3n,
-    storageLimit: 16n * 1024n ** 3n,
+    ...storage,
   });
   if (signal.aborted) {
     try {

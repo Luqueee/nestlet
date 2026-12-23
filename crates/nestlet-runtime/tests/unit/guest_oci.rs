@@ -6,7 +6,7 @@ use std::process::{Child, Stdio};
 #[test]
 fn volatile_cache_rejects_overlap_and_symlink_escape() {
     use std::os::unix::fs::symlink;
-    let storage = Arc::new(crate::RuntimeStorage::new(1 << 20).unwrap());
+    let storage = Arc::new(crate::RuntimeStorage::scratch());
     storage.create_dir_all(Path::new("layout/nested")).unwrap();
     storage.create_dir_all(Path::new("cache")).unwrap();
     let owner = storage.process_owner().unwrap();

@@ -10,7 +10,7 @@
 //! catalog: nothing a host stages is visible to another, and only the lock-protected steps
 //! change shared files.
 use crate::host_grpc::reason::{self, ErrorReason};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
@@ -97,6 +97,9 @@ struct Meta {
     architecture: String,
     layers: Vec<MetaLayer>,
     config_json: String,
+    /// It came from a registry, so it can be pulled again.
+    #[serde(default)]
+    pulled: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -112,6 +115,9 @@ struct Tags {
     /// The user who made each tag in `tags` on a system host; a tag without an entry is root's.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     owners: BTreeMap<String, u32>,
+    /// The tags a pull made. Any other is a name someone chose, which a pull cannot give back.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pulled: BTreeSet<String>,
 }
 
 /// Who changes the catalog. A tag may be moved or removed by the user who made it and by root;
@@ -149,9 +155,27 @@ impl Tags {
         ))
     }
 
+    fn remove(&mut self, tag: &str) {
+        self.tags.remove(tag);
+        self.owners.remove(tag);
+        self.pulled.remove(tag);
+    }
+
+    /// Remove every tag of an image that is going away.
+    fn forget(&mut self, digest: &str) {
+        self.tags.retain(|_, target| target != digest);
+        self.owners.retain(|tag, _| self.tags.contains_key(tag));
+        self.pulled.retain(|tag| self.tags.contains_key(tag));
+    }
+
     /// Point `tag` at `digest`, owned by `actor`.
     fn set(&mut self, tag: &str, digest: String, actor: Actor) {
         self.tags.insert(tag.to_owned(), digest);
+        if actor == Actor::Registry {
+            self.pulled.insert(tag.to_owned());
+        } else {
+            self.pulled.remove(tag);
+        }
         match actor {
             Actor::User(uid) if uid != 0 => self.owners.insert(tag.to_owned(), uid),
             _ => self.owners.remove(tag),
@@ -260,12 +284,11 @@ impl ImageCatalog {
     }
 
     #[cfg(target_os = "linux")]
-    pub(crate) fn open_volatile(
+    pub(crate) fn open_embedded(
         storage: &crate::RuntimeStorage,
         limits: ImageLimits,
     ) -> io::Result<Self> {
-        storage.create_dir_all(Path::new("store"))?;
-        Self::open_at(&storage.logical_path(Path::new("store"))?, limits, false)
+        Self::open_at(&storage.logical_root(), limits, false)
     }
 
     fn open_at(store_root: &Path, limits: ImageLimits, canonicalize: bool) -> io::Result<Self> {
@@ -520,7 +543,8 @@ impl ImageCatalog {
         actor: Actor,
     ) -> io::Result<ImageInfo> {
         self.unpack(archive, staging)?;
-        self.publish(staging, tag, actor)
+        self.publish(staging, tag, actor, false)
+            .map(|(info, _)| info)
     }
 
     /// A fresh path under this host's staging area of the catalog, not yet created, for a layout
@@ -537,15 +561,44 @@ impl ImageCatalog {
         tag: Option<&str>,
         actor: Actor,
     ) -> io::Result<ImageInfo> {
+        self.import(staging, tag, actor, false)
+            .map(|(info, _)| info)
+    }
+
+    /// Like `import_layout`, for a pull: the image comes back held, so that nobody evicts it
+    /// before a machine starts from it.
+    pub(crate) fn import_pulled(
+        &self,
+        staging: &Path,
+        tag: Option<&str>,
+    ) -> io::Result<(ImageInfo, ImagePin)> {
+        let (info, pin) = self.import(staging, tag, Actor::Registry, true)?;
+        Ok((info, pin.expect("asked to hold it")))
+    }
+
+    fn import(
+        &self,
+        staging: &Path,
+        tag: Option<&str>,
+        actor: Actor,
+        hold: bool,
+    ) -> io::Result<(ImageInfo, Option<ImagePin>)> {
         let result = tag
             .map(normalize_tag)
             .transpose()
-            .and_then(|tag| self.publish(staging, tag.as_deref(), actor));
+            .and_then(|tag| self.publish(staging, tag.as_deref(), actor, hold));
         let _ = fs::remove_dir_all(staging);
         result
     }
 
-    fn publish(&self, staging: &Path, tag: Option<&str>, actor: Actor) -> io::Result<ImageInfo> {
+    /// Add a verified layout; with `hold`, pin the image before the catalog is unlocked.
+    fn publish(
+        &self,
+        staging: &Path,
+        tag: Option<&str>,
+        actor: Actor,
+        hold: bool,
+    ) -> io::Result<(ImageInfo, Option<ImagePin>)> {
         let arch = GuestArch::native();
         let layout = fs::OpenOptions::new()
             .read(true)
@@ -599,24 +652,19 @@ impl ImageCatalog {
                     })
                     .collect(),
                 config_json: described.config.to_string(),
+                pulled: actor == Actor::Registry,
             };
-            // Complete before it is linked: another host reads metadata without the lock, and
-            // a manifest means the image is published.
-            let staged = self.staging.unique("meta.json");
-            let written = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&staged)
-                .and_then(|mut file| {
-                    file.write_all(&serde_json::to_vec_pretty(&meta).map_err(io::Error::other)?)?;
-                    file.sync_all()
-                })
-                .and_then(|()| fs::hard_link(&staged, self.meta_path(&hex)));
-            let _ = fs::remove_file(&staged);
+            let written = self.write_meta(&hex, &meta);
             if let Err(error) = written {
                 let _ = fs::remove_dir_all(&published);
                 return Err(error);
+            }
+        } else if actor != Actor::Registry {
+            // Someone brought it themselves: from now on it is not only a copy of a registry's.
+            let mut meta = self.meta(&hex)?;
+            if meta.pulled {
+                meta.pulled = false;
+                self.write_meta(&hex, &meta)?;
             }
         }
         let mut tags = self.tags()?;
@@ -624,7 +672,28 @@ impl ImageCatalog {
             tags.set(tag, described.manifest_digest, actor);
             self.save_tags(&tags)?;
         }
-        Ok(self.info(&self.meta(&hex)?, &tags))
+        let pin = hold.then(|| self.hold(&hex)).transpose()?;
+        Ok((self.info(&self.meta(&hex)?, &tags), pin))
+    }
+
+    /// Complete before it has its name: another host reads metadata without the lock, and its
+    /// presence means the image is published.
+    fn write_meta(&self, hex: &str, meta: &Meta) -> io::Result<()> {
+        let staged = self.staging.unique("meta.json");
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&staged)
+            .and_then(|mut file| {
+                file.write_all(&serde_json::to_vec_pretty(meta).map_err(io::Error::other)?)?;
+                file.sync_all()
+            })
+            .and_then(|()| fs::rename(&staged, self.meta_path(hex)));
+        if written.is_err() {
+            let _ = fs::remove_file(&staged);
+        }
+        written
     }
 
     /// Publishes `layer` (an uncompressed tar of changes) on top of the image `source` as a
@@ -796,17 +865,23 @@ impl ImageCatalog {
         // holding it.
         let _guard = self.guard()?;
         let tags = self.tags()?;
-        let hex = self.resolve(reference, &tags)?;
+        self.hold(&self.resolve(reference, &tags)?)
+    }
+
+    /// Pin an image while the catalog is locked.
+    fn hold(&self, hex: &str) -> io::Result<ImagePin> {
         let lock = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
             .mode(0o600)
-            .open(self.root.join("pins").join(&hex))?;
+            .open(self.root.join("pins").join(hex))?;
+        // The time of last use, for `evict`.
+        lock.set_modified(std::time::SystemTime::now())?;
         let lock = Locked::new(lock, FlockOperation::LockShared)?;
         Ok(ImagePin {
             digest: format!("sha256:{hex}"),
-            layout: self.layout(&hex),
+            layout: self.layout(hex),
             _lock: lock,
         })
     }
@@ -820,11 +895,19 @@ impl ImageCatalog {
         Ok(try_lock(file)?.is_none())
     }
 
+    /// Delete a directory at once for everybody else: a process killed halfway leaves the rest
+    /// in its staging area, which the next one sweeps, and never a partial entry in its place.
+    fn discard(&self, dir: &Path) -> io::Result<()> {
+        let gone = self.staging.unique("discarded");
+        fs::rename(dir, &gone)?;
+        fs::remove_dir_all(gone)
+    }
+
     fn delete(&self, hex: &str) -> io::Result<u64> {
         let layout = self.layout(hex);
         let freed = dir_size(&layout);
         fs::remove_file(self.meta_path(hex))?;
-        fs::remove_dir_all(layout)?;
+        self.discard(&layout)?;
         let _ = fs::remove_file(self.root.join("pins").join(hex));
         Ok(freed)
     }
@@ -851,16 +934,14 @@ impl ImageCatalog {
                     &[("image", reference)],
                 ));
             }
-            tags.tags.retain(|_, digest| *digest != info.digest);
-            tags.owners.retain(|tag, _| tags.tags.contains_key(tag));
+            tags.forget(&info.digest);
             self.save_tags(&tags)?;
             self.delete(&hex)?;
             Ok((info, true))
         } else {
             let tag = normalize_tag(reference)?;
             tags.check(&tag, actor)?;
-            tags.tags.remove(&tag);
-            tags.owners.remove(&tag);
+            tags.remove(&tag);
             self.save_tags(&tags)?;
             Ok((info, false))
         }
@@ -884,6 +965,68 @@ impl ImageCatalog {
             }
         }
         Ok(pruned)
+    }
+
+    /// Delete pulled images, least recently used first, until the catalog and the disks prepared
+    /// from it below `prepared` fit in `limit` bytes. Images in use, and those that a pull cannot
+    /// bring back as they were, stay even above the limit.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn evict(&self, prepared: &Path, limit: u64) -> io::Result<Vec<String>> {
+        let _guard = self.guard()?;
+        let mut disks: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+        let mut total = 0;
+        for entry in fs::read_dir(prepared)? {
+            let path = entry?.path();
+            // Written with each disk; one that vanishes meanwhile frees its own space.
+            if let Ok(digest) = fs::read_to_string(path.join("image")) {
+                total += dir_size(&path);
+                disks.entry(digest).or_default().push(path);
+            }
+        }
+        let mut tags = self.tags()?;
+        let mut candidates = Vec::new();
+        for info in self.list()? {
+            let hex = hex_of(&info.digest).expect("published digests are valid");
+            total += dir_size(&self.layout(hex));
+            let replaceable =
+                self.meta(hex)?.pulled && info.tags.iter().all(|tag| tags.pulled.contains(tag));
+            if replaceable {
+                // Never used since it was pulled: its age is that of the pull.
+                let used = fs::metadata(self.root.join("pins").join(hex))
+                    .or_else(|_| fs::metadata(self.meta_path(hex)))?
+                    .modified()?;
+                candidates.push((used, info.digest));
+            }
+        }
+        // The disks of images someone removed serve nobody.
+        for (_, orphans) in disks.extract_if(.., |digest, _| {
+            hex_of(digest).is_none_or(|hex| !self.meta_path(hex).is_file())
+        }) {
+            for disk in orphans {
+                total = total.saturating_sub(dir_size(&disk));
+                self.discard(&disk)?;
+            }
+        }
+        candidates.sort();
+        let mut evicted = Vec::new();
+        for (_, digest) in candidates {
+            if total <= limit {
+                break;
+            }
+            let hex = hex_of(&digest).expect("published digests are valid");
+            if self.pinned(hex)? {
+                continue;
+            }
+            tags.forget(&digest);
+            self.save_tags(&tags)?;
+            for disk in disks.remove(&digest).unwrap_or_default() {
+                total = total.saturating_sub(dir_size(&disk));
+                self.discard(&disk)?;
+            }
+            total = total.saturating_sub(self.delete(hex)?);
+            evicted.push(digest);
+        }
+        Ok(evicted)
     }
 
     /// Write the image as an OCI layout tar that `load` accepts, byte for byte reproducible.

@@ -43,7 +43,8 @@ unsafe extern "C" {
         version: Bytes,
         pin: *const u8,
         engine_limit: u64,
-        storage_limit: u64,
+        data_dir: Bytes,
+        image_cache_limit: u64,
         out: *mut *mut (),
         status: *mut NativeStatus,
     ) -> i32;
@@ -308,7 +309,10 @@ pub struct OpenOptions {
     pub version: String,
     pub manifest_sha256: Buffer,
     pub engine_limit: BigInt,
-    pub storage_limit: BigInt,
+    /// Absolute path; the runtime's default when absent.
+    pub data_dir: Option<String>,
+    /// Bytes; the runtime's default when absent.
+    pub image_cache_limit: Option<BigInt>,
 }
 
 #[napi(object)]
@@ -401,7 +405,11 @@ pub fn open(env: Env, options: OpenOptions) -> Result<PromiseRaw<'static, Runtim
         return Err(error("manifestSha256 must contain exactly 32 bytes"));
     }
     let engine_limit = unsigned(&options.engine_limit, "engineLimit")?;
-    let storage_limit = unsigned(&options.storage_limit, "storageLimit")?;
+    let data_dir = options.data_dir.unwrap_or_default().into_bytes();
+    let image_cache_limit = match &options.image_cache_limit {
+        Some(limit) => unsigned(limit, "imageCacheLimit")?,
+        None => 0,
+    };
     let path = options.path.into_bytes();
     let version = options.version.into_bytes();
     promise(env, async move {
@@ -416,7 +424,8 @@ pub fn open(env: Env, options: OpenOptions) -> Result<PromiseRaw<'static, Runtim
                     bytes(&version),
                     pin.as_ptr(),
                     engine_limit,
-                    storage_limit,
+                    bytes(&data_dir),
+                    image_cache_limit,
                     &mut raw,
                     &mut status,
                 )

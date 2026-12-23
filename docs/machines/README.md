@@ -119,7 +119,7 @@ client, err := nestlet.Dial("/run/user/1000/nestlet/host.sock")
 const client = createNestletClient({ socketPath: '/run/user/1000/nestlet/host.sock' });
 ```
 
-With nothing configured, the client runs its own runtime inside your process, with the engine that comes with the SDK. It does not look for a host or for `nestletd`:
+With nothing configured, the client runs its own runtime inside your process, with the engine that comes with the SDK. It does not look for a host or for `nestletd`. In TypeScript, its images stay in `~/.local/state/nestlet/sdk` for later runs ([what stays on disk](../../sdks/typescript/README.md#what-stays-on-disk)); in Go they are kept in memory and go with the client:
 
 ```go
 client, err := nestlet.Connect(ctx)

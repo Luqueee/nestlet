@@ -20,7 +20,8 @@ class Session {
     this.client = managedClient(
       async (signal) => {
         await this.predecessor;
-        return embedded(signal);
+        const dataDir = process.env.NESTLET_DATA_DIR;
+        return embedded(signal, dataDir === undefined ? {} : { dataDir });
       },
       {
         adopted: () => {
