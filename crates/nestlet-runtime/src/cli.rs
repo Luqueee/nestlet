@@ -697,6 +697,7 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
         }
         args::Command::Snapshots => {
             let mut client = connect(&socket).await?;
+            requires_disk_snapshots(&mut client).await?;
             let mut snapshots = client
                 .list_snapshots()
                 .await
