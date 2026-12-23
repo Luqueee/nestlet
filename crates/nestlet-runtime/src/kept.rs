@@ -10,11 +10,11 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use nestlet_vmm::sys::{self, PrivateFile};
 use rusqlite::params;
 
 use crate::flock::{Locked, try_lock};
@@ -72,12 +72,9 @@ impl MachineStore {
         open_database: impl FnOnce(&Path) -> io::Result<Arc<Database>>,
     ) -> io::Result<Arc<Self>> {
         let root = store_root.join("machines");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&root)?;
+        sys::create_private_dir_all(&root)?;
         Ok(Arc::new(Self {
-            root: fs::canonicalize(root)?,
+            root: sys::canonicalize(root)?,
             db: open_database(store_root)?,
         }))
     }
@@ -94,12 +91,12 @@ impl MachineStore {
         image_digest: &str,
     ) -> io::Result<KeptMachine> {
         let dir = self.root.join(id);
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        sys::create_private_dir(&dir)?;
         let made = (|| -> io::Result<Locked> {
             let file = fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
-                .mode(0o600)
+                .private()
                 .open(dir.join(".lock"))?;
             try_lock(file)?.ok_or_else(|| io::Error::other("a new machine lock is taken"))
         })();

@@ -1,19 +1,22 @@
 //! Durable directory registrations. The host owns the registry and lock files, never the
 //! contents of a registered directory. A shared lock pins a registration while it is in use.
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown};
+use std::io;
+#[cfg(unix)]
+use std::os::unix::fs::chown;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use nestlet_vmm::sys::{self, PrivateFile};
 use rusqlite::{OptionalExtension, params};
-use rustix::fs::FlockOperation;
 
 use crate::flock::{Locked, try_lock};
 use crate::host_grpc::reason::{self, ErrorReason};
-use crate::state::{Database, process_start, sql};
+#[cfg(target_os = "linux")]
+use crate::state::process_start;
+use crate::state::{Database, sql};
 use crate::system_disks::{is_current, valid_name};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,6 +46,34 @@ fn not_found(name: &str) -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, format!("no volume named {name}"))
 }
 
+/// What tells this process from one that is gone: the boot it runs in and when it started.
+#[cfg(target_os = "linux")]
+fn identity() -> io::Result<(String, u64)> {
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .to_owned();
+    if boot_id.is_empty() {
+        return Err(io::Error::other(
+            "cannot determine the current boot identity",
+        ));
+    }
+    let started = process_start(std::process::id())
+        .ok_or_else(|| io::Error::other("cannot determine host process identity"))?;
+    Ok((boot_id, started))
+}
+
+/// Only Linux shares directories, so nothing is copied elsewhere and nothing is to be told apart.
+#[cfg(not(target_os = "linux"))]
+fn identity() -> io::Result<(String, u64)> {
+    Ok((String::new(), 0))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn creator_alive(_: u32, _: i64) -> bool {
+    true
+}
+
+#[cfg(target_os = "linux")]
 fn creator_alive(pid: u32, started: i64) -> bool {
     if let Some(current) = process_start(pid) {
         return u64::try_from(started) == Ok(current);
@@ -60,7 +91,7 @@ fn creator_alive(pid: u32, started: i64) -> bool {
 
 fn random_id() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    sys::random(&mut bytes)?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -134,32 +165,14 @@ impl VolumeStore {
     ) -> io::Result<Self> {
         let db = open_database(store_root)?;
         let locks = store_root.join("volume-locks");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&locks)?;
+        sys::create_private_dir_all(&locks)?;
         let data = if system {
             PathBuf::from("/var/lib/nestlet-shared-volumes")
         } else {
             store_root.join("volume-data")
         };
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o711)
-            .create(&data)?;
-        if system {
-            protect_parent(&data)?;
-        }
-        let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")?
-            .trim()
-            .to_owned();
-        if boot_id.is_empty() {
-            return Err(io::Error::other(
-                "cannot determine the current boot identity",
-            ));
-        }
-        let process_start = process_start(std::process::id())
-            .ok_or_else(|| io::Error::other("cannot determine host process identity"))?;
+        create_parent(&data, system)?;
+        let (boot_id, process_start) = identity()?;
         let store = Self {
             locks,
             data,
@@ -178,19 +191,7 @@ impl VolumeStore {
 
     fn owner_dir(&self, owner: u32) -> io::Result<PathBuf> {
         let parent = self.data.join(owner.to_string());
-        fs::DirBuilder::new()
-            .mode(0o711)
-            .create(&parent)
-            .or_else(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            })?;
-        if self.system {
-            protect_parent(&parent)?;
-        }
+        create_parent(&parent, self.system)?;
         Ok(parent)
     }
 
@@ -202,19 +203,7 @@ impl VolumeStore {
             ));
         }
         let parent = self.owner_dir(owner)?.join("copies");
-        fs::DirBuilder::new()
-            .mode(0o711)
-            .create(&parent)
-            .or_else(|error| {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            })?;
-        if self.system {
-            protect_parent(&parent)?;
-        }
+        create_parent(&parent, self.system)?;
         Ok(parent.join(id))
     }
 
@@ -222,7 +211,7 @@ impl VolumeStore {
     pub(crate) fn allocate_copy(&self, owner: u32) -> io::Result<PathBuf> {
         let id = random_id()?;
         let path = self.copy_path(owner, &id)?;
-        fs::DirBuilder::new().mode(0o700).create(&path)?;
+        sys::create_private_dir(&path)?;
         if self.system
             && let Err(error) = chown(&path, Some(owner), None)
         {
@@ -327,7 +316,7 @@ impl VolumeStore {
         } else {
             let parent = self.owner_dir(owner)?;
             let path = parent.join(&id);
-            fs::DirBuilder::new().mode(0o700).create(&path)?;
+            sys::create_private_dir(&path)?;
             if self.system {
                 chown(&path, Some(owner), None)?;
             }
@@ -350,7 +339,7 @@ impl VolumeStore {
                 if ready_row(tx, owner, name)?.is_some() {
                     return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("volume {name} already exists")));
                 }
-                OpenOptions::new().write(true).create_new(true).mode(0o600).open(self.lock_path(&id))?;
+                OpenOptions::new().write(true).create_new(true).private().open(self.lock_path(&id))?;
                 let now = SystemTime::now().duration_since(UNIX_EPOCH).map_err(io::Error::other)?.as_secs();
                 tx.execute(
                     "INSERT INTO volumes (name, id, path, managed, state, owner_uid, created_at) VALUES (?1, ?2, ?3, ?4, 'ready', ?5, ?6)",
@@ -392,14 +381,7 @@ impl VolumeStore {
             return Err(stale(name));
         }
         let lock_path = self.lock_path(&manifest.id);
-        let lock =
-            Locked::new(File::open(&lock_path)?, FlockOperation::LockShared).map_err(|error| {
-                if error == rustix::io::Errno::WOULDBLOCK {
-                    busy(name)
-                } else {
-                    error.into()
-                }
-            })?;
+        let lock = Locked::shared(File::open(&lock_path)?)?;
         if !is_current(lock.file(), &lock_path)? || self.manifest(owner, name)?.id != manifest.id {
             return Err(stale(name));
         }
@@ -431,7 +413,34 @@ impl VolumeStore {
     }
 }
 
+/// A directory above those of the owners, which each of them has to pass through.
+fn create_parent(path: &Path, system: bool) -> io::Result<()> {
+    let mut parent = fs::DirBuilder::new();
+    parent.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut parent, 0o711);
+    parent.create(path)?;
+    if system {
+        protect_parent(path)?;
+    }
+    Ok(())
+}
+
+/// Windows has no system hosts, the only ones with more owners than their own user.
+#[cfg(windows)]
+fn protect_parent(_: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// See [`protect_parent`].
+#[cfg(windows)]
+fn chown(_: &Path, _: Option<u32>, _: Option<u32>) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+#[cfg(unix)]
 fn protect_parent(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_dir() || metadata.uid() != 0 {
         return Err(io::Error::new(
@@ -452,7 +461,7 @@ fn remove_copy_directory(path: &Path) -> io::Result<()> {
 
 fn validate_as_owner(owner: u32, path: &Path, system: bool) -> io::Result<()> {
     if !system {
-        if owner != rustix::process::geteuid().as_raw() {
+        if owner != sys::user_id() {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "volume owner differs from host user",
@@ -521,6 +530,7 @@ pub fn check_mount_paths<'a>(paths: impl IntoIterator<Item = &'a str>) -> io::Re
     Ok(())
 }
 
-#[cfg(test)]
+// Only Linux hosts share directories.
+#[cfg(all(test, target_os = "linux"))]
 #[path = "../tests/unit/volumes.rs"]
 mod tests;

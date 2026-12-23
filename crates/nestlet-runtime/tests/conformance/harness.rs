@@ -60,12 +60,12 @@ impl Harness {
             BackendConfig::Qemu { qemu, qemu_img } => {
                 let system = qemu.clone().expect("resolved QEMU executable");
                 let images = qemu_img.clone().expect("resolved QEMU image utility");
+                let backend = QemuBackend::new(system, images.clone());
+                // passt serves the user-mode network: required, so no network case skips.
+                #[cfg(target_os = "linux")]
+                let backend = backend.with_passt(crate::registry::executable("passt"));
                 Self {
-                    // passt serves the user-mode network: required, so no network case skips.
-                    backend: Arc::new(
-                        QemuBackend::new(system, images.clone())
-                            .with_passt(crate::registry::executable("passt")),
-                    ),
+                    backend: Arc::new(backend),
                     platform: Platform::LINUX_X86_64,
                     fixture: Some(RealFixture {
                         images: Some(images),

@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 use std::io;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use super::{ExitStatus, LogMode, ProcessOutcome, ProcessRequest};
 use crate::control::GuestControl;
+use crate::test_support::stream_pair;
 use nestlet_protocol::v3::{
     self,
     control_server::{Control, ControlServer},
@@ -302,7 +302,7 @@ fn setup_with_capabilities(
         tokio::sync::oneshot::Sender<()>,
     ),
 ) {
-    let (host, guest) = UnixStream::pair().unwrap();
+    let (host, guest) = stream_pair();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
     let fake = Arc::new(Fake::default());
     let server = fake.clone();
@@ -312,8 +312,7 @@ fn setup_with_capabilities(
             .build()
             .unwrap();
         runtime.block_on(async move {
-            guest.set_nonblocking(true).unwrap();
-            let mut guest = tokio::net::UnixStream::from_std(guest).unwrap();
+            let mut guest = crate::control::into_tokio(guest).unwrap();
             let mut transition = [0; nestlet_protocol::TRANSITION.len()];
             guest.read_exact(&mut transition).await.unwrap();
             assert_eq!(transition, nestlet_protocol::TRANSITION);

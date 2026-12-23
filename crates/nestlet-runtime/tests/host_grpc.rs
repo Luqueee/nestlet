@@ -1,3 +1,6 @@
+//! The built `nestletd`: socket activation, faults and machines under KVM.
+#![cfg(target_os = "linux")]
+
 #[cfg(not(feature = "fault-injection"))]
 use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 

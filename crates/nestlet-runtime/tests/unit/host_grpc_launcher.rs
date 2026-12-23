@@ -98,8 +98,8 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
     assert!(defaults.passt.is_none());
     let base = serde_json::json!({
         "socket": "/tmp/host.sock",
-        "store": "/store",
-        "firmware": { "code": "/code.fd", "vars_template": "/vars.fd" },
+        "store": absolute("/store"),
+        "firmware": { "code": absolute("/code.fd"), "vars_template": absolute("/vars.fd") },
         "bridges": ["br0"],
         "max_machines": 4
     });
@@ -239,173 +239,19 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
     assert!(error.to_string().contains("absolute"), "{error}");
 }
 
-#[tokio::test]
-async fn control_socket_requires_private_directory_and_never_replaces_a_listener() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("host.sock");
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(bind(&path).unwrap_err().kind(), io::ErrorKind::InvalidInput);
-    assert!(!path.exists());
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let _listener = bind(&path).unwrap();
-    let info = fs::symlink_metadata(&path).unwrap();
-    assert_eq!(info.mode() & 0o7777, 0o600);
-    assert_eq!(bind(&path).unwrap_err().kind(), io::ErrorKind::AddrInUse);
-    assert_eq!(fs::symlink_metadata(&path).unwrap().ino(), info.ino());
-}
-
-#[test]
-fn only_the_hosts_own_user_may_connect() {
-    let host = Admission::User(1000);
-    assert!(peer_allowed(Some(1000), host));
-    assert!(!peer_allowed(Some(1001), host));
-    assert!(!peer_allowed(Some(0), host), "root is not special");
-    assert!(
-        !peer_allowed(None, host),
-        "unreadable credentials are refused"
-    );
-    assert!(peer_allowed(Some(0), Admission::User(0)));
-}
-
-#[test]
-fn a_system_host_serves_every_user_it_can_identify() {
-    assert!(peer_allowed(Some(0), Admission::Anyone));
-    assert!(peer_allowed(Some(1000), Admission::Anyone));
-    assert!(!peer_allowed(None, Admission::Anyone));
-}
-
-#[tokio::test]
-async fn a_peer_of_another_user_is_closed_before_a_request() {
-    use tokio::io::AsyncReadExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("host.sock");
-    let listener = UnixListener::bind(&path).unwrap();
-    let own = rustix::process::geteuid().as_raw();
-
-    // The host's own user: the connection reaches the server.
-    let mut served = std::pin::pin!(admit(
-        UnixListenerStream::new(listener),
-        Admission::User(own)
-    ));
-    let mut client = UnixStream::connect(&path).await.unwrap();
-    assert!(served.next().await.unwrap().is_ok());
-    drop(client);
-
-    // Another user (the host believes it runs as someone else): the stream drops the connection,
-    // the client sees the end of the stream, and nothing is yielded to the server.
-    let listener = UnixListener::bind(dir.path().join("other.sock")).unwrap();
-    let mut served = std::pin::pin!(admit(
-        UnixListenerStream::new(listener),
-        Admission::User(own + 1)
-    ));
-    client = UnixStream::connect(dir.path().join("other.sock"))
-        .await
-        .unwrap();
-    let nothing = tokio::time::timeout(Duration::from_millis(300), served.next()).await;
-    assert!(nothing.is_err(), "no connection may reach the server");
-    let mut byte = [0u8; 1];
-    assert_eq!(
-        client.read(&mut byte).await.unwrap(),
-        0,
-        "the host closed it"
-    );
-}
-
-fn env_value(value: &str) -> Option<std::ffi::OsString> {
-    Some(value.into())
-}
-
-#[test]
-fn a_foreground_bind_over_a_held_socket_says_who_may_hold_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("host.sock");
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let _held = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    let error = bind(&path).unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-    assert!(error.to_string().contains("systemd holds it"), "{error}");
-}
-
-#[test]
-fn an_inherited_socket_is_adopted_only_for_this_process_and_one_descriptor() {
-    use std::os::fd::{AsRawFd, IntoRawFd};
-    let dir = tempfile::tempdir().unwrap();
-    let pid = std::process::id();
-    let bound = |name: &str| std::os::unix::net::UnixListener::bind(dir.path().join(name)).unwrap();
-
-    // No variables: nothing is meant for this process.
-    assert!(adopt_listener(None, None, pid, 3).unwrap().is_none());
-    // Another process's socket is neither adopted nor an error; the descriptor stays untouched.
-    let other = bound("other.sock");
-    let fd = other.as_raw_fd();
-    assert!(
-        adopt_listener(env_value(&(pid + 1).to_string()), env_value("1"), pid, fd)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        adopt_listener(env_value("junk"), env_value("1"), pid, fd)
-            .unwrap()
-            .is_none()
-    );
-    // No descriptors, or more than one, for this process.
-    assert!(
-        adopt_listener(env_value(&pid.to_string()), env_value("0"), pid, fd)
-            .unwrap()
-            .is_none()
-    );
-    for fds in ["2", "x", ""] {
-        let error =
-            adopt_listener(env_value(&pid.to_string()), env_value(fds), pid, fd).unwrap_err();
-        assert!(error.to_string().contains("LISTEN_FDS"), "{error}");
-    }
-
-    // Not a listening Unix stream socket: a file, a datagram socket, a connected stream.
-    let file = fs::File::open(dir.path()).unwrap();
-    let datagram = std::os::unix::net::UnixDatagram::bind(dir.path().join("d.sock")).unwrap();
-    let (stream, _peer) = std::os::unix::net::UnixStream::pair().unwrap();
-    for fd in [
-        file.as_raw_fd(),
-        datagram.as_raw_fd(),
-        stream.as_raw_fd(),
-        999,
-    ] {
-        let error =
-            adopt_listener(env_value(&pid.to_string()), env_value("1"), pid, fd).unwrap_err();
-        assert!(
-            error.to_string().contains("listening Unix stream socket"),
-            "{error}"
-        );
-    }
-
-    // A listening socket is adopted, close-on-exec and non-blocking.
-    let listener = adopt_listener(
-        env_value(&pid.to_string()),
-        env_value("1"),
-        pid,
-        other.into_raw_fd(),
-    )
-    .unwrap()
-    .expect("adopted");
-    // SAFETY: plain flag read on a descriptor the listener owns.
-    assert_ne!(
-        unsafe { libc::fcntl(listener.as_raw_fd(), libc::F_GETFD) } & libc::FD_CLOEXEC,
-        0
-    );
-    assert_eq!(
-        listener.accept().unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
-}
-
 fn system_config_with_faults(faults: serde_json::Value) -> serde_json::Value {
     serde_json::json!({
         "socket": "/tmp/host.sock",
         "backend": { "kind": "qemu" },
-        "store": "/store",
-        "firmware": { "code": "/code", "vars_template": "/vars" },
+        "store": absolute("/store"),
+        "firmware": { "code": absolute("/code"), "vars_template": absolute("/vars") },
         "faults": faults,
     })
+}
+
+/// A path without a drive is not absolute on Windows.
+fn absolute(path: &str) -> String {
+    format!("{}{path}", if cfg!(windows) { "C:" } else { "" })
 }
 
 fn load_value(dir: &Path, value: &serde_json::Value) -> io::Result<Config> {
@@ -450,21 +296,7 @@ fn a_fault_host_refuses_an_invalid_section_at_load_or_validation() {
     good.validate_host().unwrap();
 }
 
-#[tokio::test]
-async fn a_system_socket_is_open_to_everyone_in_a_directory_only_its_owner_changes() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("host.sock");
-    // The directory must be exactly the mode a system host promises, not the private one.
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    assert_eq!(
-        bind_with(&path, 0o755, 0o666).unwrap_err().kind(),
-        io::ErrorKind::InvalidInput
-    );
-    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    let _listener = bind_with(&path, 0o755, 0o666).unwrap();
-    assert_eq!(fs::symlink_metadata(&path).unwrap().mode() & 0o7777, 0o666);
-}
-
+#[cfg(target_os = "linux")]
 #[test]
 fn a_system_hosts_configuration_must_be_roots_and_unwritable_by_others() {
     let dir = tempfile::tempdir().unwrap();
@@ -472,9 +304,9 @@ fn a_system_hosts_configuration_must_be_roots_and_unwritable_by_others() {
     assert_eq!(trusted_system_config(&path).unwrap(), None);
     fs::write(&path, b"{}").unwrap();
     // The tests run as an ordinary user, so the file is not root's.
-    if rustix::process::geteuid().is_root() {
+    if sys::user_id() == 0 {
         assert_eq!(trusted_system_config(&path).unwrap(), Some(path.clone()));
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
+        crate::test_support::set_mode(&path, 0o666);
     }
     let error = trusted_system_config(&path).unwrap_err();
     assert!(error.to_string().contains("owned by root"), "{error}");

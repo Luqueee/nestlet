@@ -1,5 +1,6 @@
 //! `nestlet daemon install` end to end, without touching the real user: every directory is a temporary
 //! one and `systemctl` is a stub on `PATH` that records its arguments.
+#![cfg(target_os = "linux")]
 
 use std::{
     fs,

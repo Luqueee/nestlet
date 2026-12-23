@@ -1,5 +1,8 @@
 use super::*;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 
 #[test]
 fn bounded_copy_rejects_growth_and_symlinks() {

@@ -1,7 +1,9 @@
 //! Local OCI layout verification and materialization.
 
 mod input;
+pub mod layout;
 pub use input::{InputLimits, stage};
+use layout::LayoutDir;
 
 use std::{
     fmt,
@@ -10,7 +12,6 @@ use std::{
     path::Path,
 };
 
-use rustix::fs::{Mode, OFlags, open, openat};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -237,26 +238,11 @@ fn io_error(context: &str, source: impl Into<io::Error>) -> OciError {
         source: source.into(),
     }
 }
-fn dir(parent: &impl std::os::fd::AsFd, name: &str) -> Result<File, OciError> {
-    openat(
-        parent,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )
-    .map(File::from)
-    .map_err(|e| io_error(name, e))
+fn dir(parent: &LayoutDir, name: &str) -> Result<LayoutDir, OciError> {
+    layout::open_dir(parent, name).map_err(|e| io_error(name, e))
 }
-fn file(parent: &impl std::os::fd::AsFd, name: &str) -> Result<File, OciError> {
-    let file = File::from(
-        openat(
-            parent,
-            name,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|e| io_error(name, e))?,
-    );
+fn file(parent: &LayoutDir, name: &str) -> Result<File, OciError> {
+    let file = layout::open_file(parent, name).map_err(|e| io_error(name, e))?;
     if !file.metadata().map_err(|e| io_error(name, e))?.is_file() {
         return Err(malformed(name, "not a regular file"));
     }
@@ -310,7 +296,7 @@ fn descriptor(d: &Descriptor, context: &str, allowed: &[&str]) -> Result<(), Oci
     Ok(())
 }
 fn blob(
-    dir: &File,
+    dir: &LayoutDir,
     d: &Descriptor,
     max: u64,
     total: &mut u64,
@@ -390,30 +376,23 @@ fn supported(p: &Platform, arch: GuestArch) -> bool {
         && p.variant.as_deref().is_none_or(|v| v.is_empty())
 }
 
-fn open_layout(path: &Path) -> Result<File, OciError> {
-    Ok(File::from(
-        open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|e| io_error("OCI layout", e))?,
-    ))
+fn open_layout(path: &Path) -> Result<LayoutDir, OciError> {
+    layout::open(path).map_err(|e| io_error("OCI layout", e))
 }
 
 fn metadata(
     path: &Path,
     arch: GuestArch,
     limits: OciLimits,
-) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
+) -> Result<(LayoutDir, Manifest, Rootfs, VerifiedOci, u64), OciError> {
     metadata_at(&open_layout(path)?, arch, limits)
 }
 
 fn metadata_at(
-    root: &File,
+    root: &LayoutDir,
     arch: GuestArch,
     limits: OciLimits,
-) -> Result<(File, Manifest, Rootfs, VerifiedOci, u64), OciError> {
+) -> Result<(LayoutDir, Manifest, Rootfs, VerifiedOci, u64), OciError> {
     let layout: Layout = parse(
         &bounded(file(root, "oci-layout")?, 4096, "oci-layout")?,
         "oci-layout",

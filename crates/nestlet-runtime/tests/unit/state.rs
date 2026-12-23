@@ -1,4 +1,3 @@
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use super::*;
@@ -24,11 +23,8 @@ impl Drop for Dir {
 fn a_new_store_gets_a_private_database_at_the_current_version() {
     let dir = Dir::new("new");
     let db = Database::open(&dir.0).unwrap();
-    let mode = fs::metadata(dir.0.join("nestlet.db"))
-        .unwrap()
-        .permissions()
-        .mode();
-    assert_eq!(mode & 0o777, 0o600);
+    let mode = crate::test_support::mode(dir.0.join("nestlet.db"));
+    assert_eq!(mode, 0o600);
     let found = db.read(|conn| version(conn).map_err(sql)).unwrap();
     assert_eq!(found, SCHEMA_VERSION);
     // Opened again, nothing is migrated twice.
@@ -83,7 +79,7 @@ fn in_memory_stores_share_one_database_without_sharing_with_other_runtimes_or_da
     let other =
         crate::VolumeStore::open_with_database(&second.0, false, |_| Ok(other_db.clone())).unwrap();
     let daemon_volumes = crate::VolumeStore::open_for_mode(&daemon.0, false).unwrap();
-    let owner = rustix::process::geteuid().as_raw();
+    let owner = nestlet_vmm::sys::user_id();
 
     let barrier = Arc::new(Barrier::new(3));
     let (done, completed) = mpsc::channel();
@@ -241,6 +237,7 @@ fn a_file_that_is_not_a_database_stops_the_host_and_is_not_replaced() {
     assert_eq!(fs::read(&path).unwrap(), garbage);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_process_start_time_identifies_the_live_process_and_not_a_dead_one() {
     let me = std::process::id();

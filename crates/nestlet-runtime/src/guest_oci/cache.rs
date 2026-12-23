@@ -1,13 +1,15 @@
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
 use crate::DiskFormat;
-use nestlet_images::GuestArch;
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, openat, renameat_with};
+use nestlet_images::{
+    GuestArch,
+    layout::{self, open_file, open_unlinked},
+};
+use nestlet_vmm::sys::{self, PrivateFile};
 use sha2::{Digest, Sha256};
 
 #[cfg(target_os = "linux")]
@@ -46,20 +48,91 @@ fn invalid(message: &str) -> io::Error {
 
 fn regular(file: &File, readonly: bool) -> io::Result<()> {
     let metadata = file.metadata()?;
-    if !metadata.is_file() || (readonly && metadata.permissions().mode() & 0o7777 != 0o444) {
+    if !metadata.is_file() || (readonly && !access::is_read_only(&metadata)) {
         return Err(invalid("cache file is not a read-only regular file"));
     }
     Ok(())
 }
 
-fn open_file(dir: &File, name: &str) -> io::Result<File> {
-    Ok(openat(
-        dir,
-        name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?
-    .into())
+/// Who can open and change an entry, and how it gets its name.
+#[cfg(unix)]
+mod access {
+    use std::{
+        fs::{File, Metadata, Permissions},
+        io,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+    };
+
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+
+    fn mode(meta: &Metadata) -> u32 {
+        meta.permissions().mode() & 0o7777
+    }
+
+    pub(super) fn is_read_only(meta: &Metadata) -> bool {
+        mode(meta) == 0o444
+    }
+
+    pub(super) fn check_private(dir: &File) -> io::Result<()> {
+        // 0555 is the legacy mode; new entries are 0700 so the owner can remove them.
+        if !matches!(mode(&dir.metadata()?), 0o555 | 0o700) {
+            return Err(super::invalid("cache directory has unexpected permissions"));
+        }
+        Ok(())
+    }
+
+    /// Make the directory `from`, open as `dir`, private and durable and name it `to`, which
+    /// must not exist.
+    pub(super) fn publish(dir: File, from: &Path, to: &Path) -> io::Result<()> {
+        let original = mode(&dir.metadata()?);
+        dir.set_permissions(Permissions::from_mode(0o700))?;
+        let result = (|| {
+            dir.sync_all()?;
+            if mode(&dir.metadata()?) != 0o700 {
+                return Err(super::invalid("cache directory is not owner-private"));
+            }
+            renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE).map_err(io::Error::from)
+        })();
+        let Err(error) = result else { return Ok(()) };
+        match dir.set_permissions(Permissions::from_mode(original)) {
+            Ok(()) => Err(error),
+            Err(restore) => Err(io::Error::other(format!(
+                "{error}; restoring staged directory permissions: {restore}"
+            ))),
+        }
+    }
+}
+
+/// On Windows an entry takes the access of the cache directory, which is private.
+#[cfg(windows)]
+mod access {
+    use std::{
+        fs::{self, Metadata},
+        io,
+        path::Path,
+    };
+
+    use nestlet_images::layout::LayoutDir;
+
+    pub(super) fn is_read_only(meta: &Metadata) -> bool {
+        meta.permissions().readonly()
+    }
+
+    pub(super) fn check_private(_: &LayoutDir) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Name the directory `from`, open as `dir`, `to`, which must not exist.
+    pub(super) fn publish(dir: LayoutDir, from: &Path, to: &Path) -> io::Result<()> {
+        // Windows moves no directory that is open.
+        drop(dir);
+        match fs::rename(from, to) {
+            // It replaces no directory with files in it either, but says so in several ways.
+            Err(_) if to.exists() => Err(io::ErrorKind::AlreadyExists.into()),
+            result => result,
+        }
+    }
 }
 
 /// Hash every byte of the disk, bound to the cache key.
@@ -111,15 +184,16 @@ fn verify(key: &str, disk: &File, stored: &str) -> io::Result<()> {
 
 /// Hash a regular file that may not be a symlink, bound to its length.
 fn file_digest(path: &Path) -> io::Result<[u8; 32]> {
-    let file: File = open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?
-    .into();
-    digest_file(file)
+    let mut file = open_unlinked(path)?;
+    regular(&file, false)?;
+    let mut hash = Sha256::new();
+    hash.update(file.metadata()?.len().to_be_bytes());
+    io::copy(&mut file, &mut hash)?;
+    Ok(hash.finalize().into())
 }
 
+/// [`file_digest`] of an open file, whose position others may share.
+#[cfg(target_os = "linux")]
 fn digest_file(file: File) -> io::Result<[u8; 32]> {
     use std::os::unix::fs::FileExt;
     regular(&file, false)?;
@@ -202,22 +276,13 @@ impl CacheEntry {
             arch,
             format,
         } = inputs;
-        let _root = open(
-            root,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
+        let _root = layout::open(root)?;
         let root = if canonicalize {
-            fs::canonicalize(root)?
+            sys::canonicalize(root)?
         } else {
             root.to_owned()
         };
-        let base: File = open(
-            output_base,
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?
-        .into();
+        let base = open_unlinked(output_base)?;
         regular(&base, false)?;
         let mut base_hash = Sha256::new();
         io::copy(&mut &base, &mut base_hash)?;
@@ -256,19 +321,12 @@ impl CacheEntry {
 
     pub(super) fn lookup(&self) -> io::Result<Option<PathBuf>> {
         let path = self.root.join(&self.key);
-        let dir: File = match open(
-            &path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
-            Ok(fd) => fd.into(),
-            Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
-            Err(error) => return Err(error.into()),
+        let dir = match layout::open(&path) {
+            Ok(dir) => dir,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
-        // 0555 is the legacy mode; new entries are 0700 so the owner can remove them.
-        if !matches!(dir.metadata()?.permissions().mode() & 0o7777, 0o555 | 0o700) {
-            return Err(invalid("cache directory has unexpected permissions"));
-        }
+        access::check_private(&dir)?;
         let disk = open_file(&dir, &self.disk)?;
         regular(&disk, true)?;
         let mut record = open_file(&dir, "checksum")?;
@@ -280,71 +338,40 @@ impl CacheEntry {
     }
 
     pub(super) fn publish(&self, staged: &Path) -> io::Result<PathBuf> {
-        let dir: File = open(
-            staged,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?
-        .into();
-        let original_mode = dir.metadata()?.permissions().mode() & 0o7777;
+        let dir = layout::open(staged)?;
         let disk = open_file(&dir, &self.disk)?;
         regular(&disk, false)?;
         let digest = record(&self.key, &disk)?;
         // Make the contents durable before the entry becomes visible under its final name.
-        disk.sync_all()?;
-        disk.set_permissions(fs::Permissions::from_mode(0o444))?;
+        let disk_path = staged.join(&self.disk);
+        sys::sync_file(&disk_path)?;
+        sys::set_read_only(&disk_path)?;
         regular(&disk, true)?;
-        let mut record: File = openat(
-            &dir,
-            "checksum",
-            OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::RUSR | Mode::WUSR,
-        )?
-        .into();
+        drop(disk);
+        let record_path = staged.join("checksum");
+        let mut record = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .private()
+            .open(&record_path)?;
         record.write_all(digest.as_bytes())?;
         record.sync_all()?;
-        record.set_permissions(fs::Permissions::from_mode(0o444))?;
+        sys::set_read_only(&record_path)?;
         regular(&record, true)?;
         drop(record);
         fs::write(staged.join("image"), &self.image)?;
-        dir.set_permissions(fs::Permissions::from_mode(0o700))?;
-        let result = (|| {
-            dir.sync_all()?;
-            if dir.metadata()?.permissions().mode() & 0o7777 != 0o700 {
-                return Err(invalid("cache directory is not owner-private"));
-            }
-            renameat_with(
-                CWD,
-                staged,
-                CWD,
-                self.root.join(&self.key),
-                RenameFlags::NOREPLACE,
-            )
-            .map_err(io::Error::from)
-        })();
-        match result {
+        match access::publish(dir, staged, &self.root.join(&self.key)) {
             Ok(()) => {
                 // The entry is already visible and its contents are durable. If this
                 // directory sync fails, a crash can only lose the entry (a later
                 // miss), so it must not turn a published entry into an error.
-                let _ = File::open(&self.root).and_then(|root| root.sync_all());
+                let _ = sys::sync_dir(&self.root);
                 Ok(self.root.join(&self.key).join(&self.disk))
             }
-            Err(error) => {
-                if let Err(restore) = dir.set_permissions(fs::Permissions::from_mode(original_mode))
-                {
-                    return Err(io::Error::new(
-                        error.kind(),
-                        format!("{error}; restoring staged directory permissions: {restore}"),
-                    ));
-                }
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    self.lookup()?
-                        .ok_or_else(|| invalid("winning cache entry disappeared"))
-                } else {
-                    Err(error)
-                }
-            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => self
+                .lookup()?
+                .ok_or_else(|| invalid("winning cache entry disappeared")),
+            Err(error) => Err(error),
         }
     }
 }

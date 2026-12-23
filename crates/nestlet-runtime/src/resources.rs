@@ -1,10 +1,8 @@
 use nestlet_vmm::ManagedChild;
 use std::error::Error;
 use std::fmt;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use nestlet_vmm::macos_bundle::Bundle;
+use nestlet_vmm::sys::{self, LocalListener, LocalStream, PrivateFile};
 use nestlet_vmm::{Backend, DiskStore, ImageError, MacOsInstance};
 
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
@@ -91,13 +90,16 @@ struct OwnedDirectory {
     storage: Option<(Arc<crate::RuntimeStorage>, PathBuf)>,
 }
 
+/// Whether `path` itself, and no link, is still the directory open as `handle`.
+pub(crate) fn is_directory(handle: &File, path: &Path) -> io::Result<bool> {
+    Ok(fs::symlink_metadata(path)?.is_dir() && sys::file_id(handle)? == sys::path_id(path)?)
+}
+
 impl OwnedDirectory {
     fn remove(&self) -> io::Result<()> {
         #[cfg(target_os = "linux")]
         if let Some((storage, relative)) = &self.storage {
-            let original = self.handle.metadata()?;
-            let current = storage.open_dir(relative)?.metadata()?;
-            if (original.dev(), original.ino()) != (current.dev(), current.ino()) {
+            if sys::file_id(&self.handle)? != sys::file_id(&storage.open_dir(relative)?)? {
                 return Err(io::Error::other(
                     "directory ownership could not be confirmed",
                 ));
@@ -105,18 +107,13 @@ impl OwnedDirectory {
             return storage.remove_tree(relative);
         }
         let remove = || {
-            let unconfirmed = |error: io::Error| {
+            let same = is_directory(&self.handle, &self.path).map_err(|error| {
                 io::Error::new(
                     error.kind(),
                     format!("directory ownership could not be confirmed: {error}"),
                 )
-            };
-            let original = self.handle.metadata().map_err(unconfirmed)?;
-            let current = fs::symlink_metadata(&self.path).map_err(unconfirmed)?;
-            if !current.is_dir()
-                || original.dev() != current.dev()
-                || original.ino() != current.ino()
-            {
+            })?;
+            if !same {
                 return Err(io::Error::other(
                     "directory ownership could not be confirmed",
                 ));
@@ -180,7 +177,7 @@ impl Error for PreparationError {
 #[derive(Debug)]
 pub struct Resources {
     directory: OwnedDirectory,
-    listener: Option<UnixListener>,
+    listener: Option<LocalListener>,
     workspace_overlay: Option<PathBuf>,
     /// The workspace disk has no backing image, so it can be published as it is.
     independent: bool,
@@ -232,7 +229,7 @@ impl Resources {
                 (if confined {
                     Ok(path.to_owned())
                 } else {
-                    fs::canonicalize(path)
+                    sys::canonicalize(path)
                 })
                 .map_err(|source| PreparationError {
                     stage: "resolve workspace image",
@@ -248,7 +245,7 @@ impl Resources {
         let base = (if confined {
             Ok(base.to_owned())
         } else {
-            fs::canonicalize(base)
+            sys::canonicalize(base)
         })
         .map_err(|source| PreparationError {
             stage: "resolve base image",
@@ -348,12 +345,11 @@ impl Resources {
                         }
                         return Ok(());
                     }
-                    use std::os::unix::fs::OpenOptionsExt;
                     let mut source = File::open(&firmware.vars_template)?;
                     let mut target = fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
-                        .mode(0o600)
+                        .private()
                         .open(&vars)?;
                     io::copy(&mut source, &mut target).map(|_| ())
                 };
@@ -374,7 +370,7 @@ impl Resources {
     /// already there. Binds a fresh control socket (the old file is stale) and marks the
     /// directory as this host's.
     pub(crate) fn adopt(directory: &Path, disk_extension: &'static str) -> io::Result<Self> {
-        let handle = File::open(directory)?;
+        let handle = sys::open_dir(directory)?;
         let mut resources = Self {
             directory: OwnedDirectory {
                 path: directory.to_owned(),
@@ -536,11 +532,8 @@ impl Resources {
         #[cfg(not(target_os = "linux"))]
         let _ = owner;
         let base = run_root.map_or_else(std::env::temp_dir, Path::to_owned);
-        let root = fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&base)
-            .and_then(|()| fs::canonicalize(&base))
+        let root = sys::create_private_dir_all(&base)
+            .and_then(|()| sys::canonicalize(&base))
             .map_err(|source| PreparationError {
                 stage: "resolve instance root",
                 path: base.clone(),
@@ -553,7 +546,7 @@ impl Resources {
         let directory = loop {
             let id = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
             let path = root.join(format!("nestlet-{}-{id}", std::process::id()));
-            match DirBuilder::new().mode(0o700).create(&path) {
+            match sys::create_private_dir(&path) {
                 Ok(()) => break path,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(source) => {
@@ -569,7 +562,7 @@ impl Resources {
                 }
             }
         };
-        let handle = File::open(&directory).map_err(|source| PreparationError {
+        let handle = sys::open_dir(&directory).map_err(|source| PreparationError {
             stage: "open instance directory",
             path: directory.clone(),
             source,
@@ -732,7 +725,19 @@ impl Resources {
             return Ok(());
         }
         let socket = self.socket_path();
-        self.listener = Some(UnixListener::bind(&socket).map_err(|source| ImageError {
+        let bound = if nestlet_vmm::fits_socket_address(&socket) {
+            LocalListener::bind(&socket)
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the path has {} bytes and a socket of this system takes {}: use a shorter directory for machines",
+                    socket.as_os_str().len(),
+                    sys::SOCKET_PATH_BYTES - 1
+                ),
+            ))
+        };
+        self.listener = Some(bound.map_err(|source| ImageError {
             stage: "bind control socket",
             path: socket,
             source,
@@ -789,7 +794,7 @@ impl Resources {
         self.directory.path.join("control.sock")
     }
     /// The bound control listener, available until cleanup is attempted.
-    pub fn listener(&self) -> Option<&UnixListener> {
+    pub fn listener(&self) -> Option<&LocalListener> {
         self.listener.as_ref()
     }
     #[cfg(target_os = "linux")]
@@ -818,7 +823,7 @@ impl Resources {
         if let Some((storage, _)) = &self.directory.storage {
             return storage.create_dir(storage.relative_path(path)?);
         }
-        DirBuilder::new().mode(0o700).create(path)
+        sys::create_private_dir(path)
     }
 
     pub(crate) fn create_private_file(&self, path: &Path) -> io::Result<File> {
@@ -829,11 +834,10 @@ impl Resources {
                 crate::StorageFileMode::CreateNew,
             );
         }
-        use std::os::unix::fs::OpenOptionsExt;
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(path)
     }
 
@@ -873,12 +877,12 @@ impl Resources {
         Ok(())
     }
 
-    pub(crate) fn control_pair(&self) -> io::Result<Option<(UnixStream, UnixStream)>> {
+    pub(crate) fn control_pair(&self) -> io::Result<Option<(LocalStream, LocalStream)>> {
+        #[cfg(target_os = "linux")]
         if self.private_control() {
-            UnixStream::pair().map(Some)
-        } else {
-            Ok(None)
+            return LocalStream::pair().map(Some);
         }
+        Ok(None)
     }
     pub(crate) fn retain_directory(&mut self) {
         self.listener.take();

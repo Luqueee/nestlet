@@ -52,6 +52,58 @@ jobs:
       - run: rustup run 1.99.1 cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: rustup run 1.99.1 cargo test --workspace --locked
 
+  # The other systems a host runs on, with the tests that need no guest. The guest agent, the test
+  # rig and the embedded runtime with its bindings exist only on Linux. It also runs on `main`,
+  # to save the cache its pull requests restore.
+  native:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    env:
+      RUST_CRATES: >-
+        --workspace --exclude nestlet-agent --exclude nestlet-rig --exclude nestlet-ffi
+        --exclude nestlet-node
+      # aws-lc brings its Windows assembly already built, so the job needs no NASM.
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal --component clippy
+      - name: Restore build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc
+      - run: rustup run 1.99.1 cargo clippy $RUST_CRATES --all-targets --locked -- -D warnings
+      - run: rustup run 1.99.1 cargo test $RUST_CRATES --locked
+      - name: Save build cache
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
   client:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04

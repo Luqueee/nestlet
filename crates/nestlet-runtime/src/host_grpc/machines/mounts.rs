@@ -13,6 +13,7 @@ use crate::{VolumeLease, VolumeStore};
 
 /// A host directory the guest mounts over virtio-fs, served by one daemon for as long as the
 /// machine's VM runs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Clone, Debug)]
 pub(in crate::host_grpc) struct DirectoryMount {
     /// The user whose access bounds what the guest can reach.

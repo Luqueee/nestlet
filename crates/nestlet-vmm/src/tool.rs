@@ -1,9 +1,8 @@
 //! Supervision of the short helper tools that prepare disks.
 
 use crate::ManagedChild;
+use crate::sys::{self, OutputReader, RawFd};
 use std::io::{self, Read};
-use std::os::fd::{OwnedFd, RawFd};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 use std::thread;
@@ -23,7 +22,6 @@ pub(crate) enum Tool {
 
 enum Step {
     CreateDiagnostics,
-    ConfigureDiagnostics,
     Wait,
     ReadDiagnostics,
 }
@@ -38,7 +36,6 @@ impl Tool {
     fn stage(self, step: Step) -> &'static str {
         match (self, step) {
             (Self::QemuImg, Step::CreateDiagnostics) => "create qemu-img diagnostics",
-            (Self::QemuImg, Step::ConfigureDiagnostics) => "configure qemu-img diagnostics",
             (Self::QemuImg, Step::Wait) => "wait for qemu-img",
             (Self::QemuImg, Step::ReadDiagnostics) => "read qemu-img diagnostics",
         }
@@ -55,7 +52,7 @@ pub(crate) fn failure(stage: &'static str, path: PathBuf, source: io::Error) -> 
     }
 }
 
-fn read_diagnostics(stream: &mut UnixStream, output: &mut Vec<u8>) -> io::Result<()> {
+fn read_diagnostics(stream: &mut OutputReader, output: &mut Vec<u8>) -> io::Result<()> {
     let mut buffer = [0; DIAGNOSTIC_LIMIT];
     match stream.read(&mut buffer) {
         Ok(count) => {
@@ -87,13 +84,14 @@ pub(crate) fn run(
     path: PathBuf,
     options: RunOptions<'_>,
 ) -> Result<(), ImageError> {
-    let (stderr, writer) = diagnostics(tool, &path)?;
+    let (stderr, writer) = sys::output_pipe()
+        .map_err(|error| failure(tool.stage(Step::CreateDiagnostics), path.clone(), error))?;
     let child = crate::spawner::spawn_configured(
         owner,
         command,
         crate::ProcessRedirect::Null,
         crate::ProcessRedirect::Null,
-        crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+        crate::ProcessRedirect::Fd(writer),
         options.inherit,
         false,
     )
@@ -101,23 +99,10 @@ pub(crate) fn run(
     supervise(tool, child, stderr, path, options.timeout)
 }
 
-fn diagnostics(tool: Tool, path: &Path) -> Result<(UnixStream, UnixStream), ImageError> {
-    let (reader, writer) = UnixStream::pair()
-        .map_err(|error| failure(tool.stage(Step::CreateDiagnostics), path.to_owned(), error))?;
-    reader.set_nonblocking(true).map_err(|error| {
-        failure(
-            tool.stage(Step::ConfigureDiagnostics),
-            path.to_owned(),
-            error,
-        )
-    })?;
-    Ok((reader, writer))
-}
-
 fn supervise(
     tool: Tool,
     mut child: ManagedChild,
-    mut stderr: UnixStream,
+    mut stderr: OutputReader,
     overlay: PathBuf,
     timeout: Duration,
 ) -> Result<(), ImageError> {

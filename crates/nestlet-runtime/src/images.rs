@@ -13,14 +13,13 @@ use crate::host_grpc::reason::{self, ErrorReason};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use nestlet_images::{
     GuestArch, LayerInfo, MaterializeLimits, OciError, OciLimits, describe_oci_layout,
     describe_oci_layout_at, scan_oci_layers_at,
 };
-use rustix::fs::FlockOperation;
+use nestlet_vmm::sys::{self, PrivateFile};
 use serde::{Deserialize, Serialize};
 
 use crate::Reference;
@@ -209,10 +208,7 @@ fn verification(error: OciError) -> io::Error {
 }
 
 fn private_dir(path: &Path) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(path)
+    sys::create_private_dir_all(path)
 }
 
 fn hex_of(digest: &str) -> Option<&str> {
@@ -297,7 +293,7 @@ impl ImageCatalog {
             private_dir(&root.join(sub))?;
         }
         let root = if canonicalize {
-            fs::canonicalize(root)?
+            sys::canonicalize(root)?
         } else {
             root
         };
@@ -351,9 +347,9 @@ impl ImageCatalog {
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
+            .private()
             .open(self.root.join(".lock"))?;
-        Ok(Locked::new(file, FlockOperation::LockExclusive)?)
+        Locked::exclusive(file)
     }
 
     fn layout(&self, hex: &str) -> PathBuf {
@@ -389,7 +385,7 @@ impl ImageCatalog {
             .write(true)
             .create(true)
             .truncate(true)
-            .mode(0o600)
+            .private()
             .open(&temporary)?;
         file.write_all(&serde_json::to_vec_pretty(tags).map_err(io::Error::other)?)?;
         file.sync_all()?;
@@ -516,7 +512,7 @@ impl ImageCatalog {
                 let mut out = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .mode(0o600)
+                    .private()
                     .open(&target)?;
                 io::copy(&mut entry, &mut out)?;
                 out.sync_all()?;
@@ -600,10 +596,7 @@ impl ImageCatalog {
         hold: bool,
     ) -> io::Result<(ImageInfo, Option<ImagePin>)> {
         let arch = GuestArch::native();
-        let layout = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(staging)?;
+        let layout = nestlet_images::layout::open(staging)?;
         let described =
             describe_oci_layout_at(&layout, arch, OciLimits::default()).map_err(verification)?;
         scan_oci_layers_at(
@@ -613,6 +606,8 @@ impl ImageCatalog {
             MaterializeLimits::default(),
         )
         .map_err(verification)?;
+        // Windows moves no directory that is open.
+        drop(layout);
         let hex = hex_of(&described.manifest_digest)
             .ok_or_else(|| invalid("the manifest digest is malformed"))?
             .to_owned();
@@ -683,7 +678,7 @@ impl ImageCatalog {
         let written = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .mode(0o600)
+            .private()
             .open(&staged)
             .and_then(|mut file| {
                 file.write_all(&serde_json::to_vec_pretty(meta).map_err(io::Error::other)?)?;
@@ -874,11 +869,11 @@ impl ImageCatalog {
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
+            .private()
             .open(self.root.join("pins").join(hex))?;
         // The time of last use, for `evict`.
         lock.set_modified(std::time::SystemTime::now())?;
-        let lock = Locked::new(lock, FlockOperation::LockShared)?;
+        let lock = Locked::shared(lock)?;
         Ok(ImagePin {
             digest: format!("sha256:{hex}"),
             layout: self.layout(hex),

@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{mode, set_mode};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -174,13 +175,13 @@ fn a_base_is_published_read_only_and_alteration_is_detected() {
     let (dir, store) = store();
     base(&dir, &store, "debian", "node-a");
     let path = store.verify("debian").unwrap();
-    assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o222, 0);
+    assert_eq!(mode(&path) & 0o222, 0);
     assert!(
         store
             .import_base("debian", "node-a", &dir.0.join("debian.src"))
             .is_err()
     );
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&path, 0o644);
     fs::write(&path, b"QFI\xfb tampered").unwrap();
     assert!(
         store
@@ -200,7 +201,7 @@ fn a_chain_is_verified_through_every_parent() {
     assert_eq!(store.verify("two").unwrap(), store.disk_path("two"));
     // Altering an ancestor invalidates every descendant.
     let ancestor = store.disk_path("base");
-    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&ancestor, 0o644);
     fs::write(&ancestor, b"QFI\xfb other").unwrap();
     assert!(
         store
@@ -440,6 +441,7 @@ fn leases_removals_stages_and_children_are_consistent_across_two_stores() {
 }
 
 /// A supervisor's session directory with the `lock` file its group holds.
+#[cfg(target_os = "linux")]
 fn session(dir: &Dir, name: &str) -> PathBuf {
     let path = dir.0.join(name);
     fs::create_dir(&path).unwrap();
@@ -448,13 +450,15 @@ fn session(dir: &Dir, name: &str) -> PathBuf {
 }
 
 /// What the supervisor holds; a QEMU may or may not keep it.
+#[cfg(target_os = "linux")]
 fn hold(session: &Path) -> File {
     let file = File::open(session.join("lock")).unwrap();
-    rustix::fs::flock(&file, FlockOperation::LockShared).unwrap();
+    file.lock_shared().unwrap();
     file
 }
 
 /// A group no process is in: ids above any `pid_max`.
+#[cfg(target_os = "linux")]
 fn empty_group(n: u32) -> Group {
     Group {
         boot: boot_id().unwrap(),
@@ -463,10 +467,12 @@ fn empty_group(n: u32) -> Group {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn scratch(root: &Path, session: &Path, group: Group) -> HostScratch {
     HostScratch::open_as(root, Some(session), Some(group)).unwrap()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn scratch_lives_on_the_store_and_is_reclaimed_only_when_nothing_of_the_host_remains() {
     let (dir, store) = store();
@@ -518,6 +524,7 @@ fn scratch_lives_on_the_store_and_is_reclaimed_only_when_nothing_of_the_host_rem
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_vanished_session_proves_nothing_and_a_new_boot_proves_everything() {
     let (dir, store) = store();
@@ -540,6 +547,7 @@ fn a_vanished_session_proves_nothing_and_a_new_boot_proves_everything() {
     assert!(!over.dir().exists());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn the_next_host_sweeps_supervised_scratch_with_an_empty_group_and_only_that() {
     let (dir, store) = store();
@@ -560,6 +568,7 @@ fn the_next_host_sweeps_supervised_scratch_with_an_empty_group_and_only_that() {
     assert!(c.dir().is_dir() && d.dir().is_dir() && manual.dir().is_dir());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_session_without_its_lock_is_refused_and_reclaim_only_removes_this_sessions_scratch() {
     let (dir, store) = store();
@@ -591,6 +600,7 @@ fn stat_fields_survive_odd_command_names() {
     assert_eq!(stat_fields("garbage"), None);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_supervisor_reclaims_its_group_from_inside_it_but_any_other_member_blocks() {
     use std::os::unix::process::CommandExt;

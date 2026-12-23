@@ -4,13 +4,13 @@
 
 use crate::{
     Backend, GuestOciError, GuestOciPreparation, MachineResources, NetworkConfig, Platform,
-    ProxyConfig, QemuBackend, StartError, VzBackend, Workspace, WorkspaceConfig,
+    ProxyConfig, QemuBackend, StartError, Workspace, WorkspaceConfig,
     guest_oci::prepare_cached_verified,
 };
 use nestlet_images::{InputLimits, MaterializeLimits, OciLimits, VerifiedOci};
+use nestlet_vmm::sys::is_executable;
 use std::{
     env, fs, io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -116,51 +116,60 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
                 tool("qemu-img", qemu_img)?,
             );
             // passt is optional: without it a machine has no user-mode network.
-            Arc::new(match tool("passt", None) {
+            #[cfg(target_os = "linux")]
+            let backend = match tool("passt", None) {
                 Ok(passt) if crate::install::is_system() => backend
                     .with_passt(passt)
                     .with_passt_dir(crate::install::private_passt_dir()?),
                 Ok(passt) => backend.with_passt(passt),
                 Err(_) => backend,
-            })
+            };
+            Arc::new(backend)
         }
         BackendConfig::Vz { helper, guest } => {
-            if (os, arch) != ("macos", "aarch64") {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("the vz backend needs a macOS aarch64 host, not {os} {arch}"),
-                ));
+            #[cfg(unix)]
+            if (os, arch) == ("macos", "aarch64") {
+                return vz_backend(helper, guest);
             }
-            if !helper.is_absolute() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("vz helper {} must be an absolute path", helper.display()),
-                ));
-            }
-            expect("vz helper", &helper, is_executable, "an executable file")?;
-            match guest {
-                VzGuest::Linux => Arc::new(VzBackend::new(helper)),
-                VzGuest::MacOs { bundle } => {
-                    if !bundle.is_absolute() {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidInput,
-                            format!(
-                                "vz macOS bundle {} must be an absolute path",
-                                bundle.display()
-                            ),
-                        ));
-                    }
-                    expect(
-                        "vz macOS bundle",
-                        &bundle,
-                        fs::Metadata::is_dir,
-                        "a directory",
-                    )?;
-                    Arc::new(VzBackend::macos(helper, bundle))
-                }
-            }
+            #[cfg(windows)]
+            let _ = (helper, guest);
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("the vz backend needs a macOS aarch64 host, not {os} {arch}"),
+            ));
         }
     })
+}
+
+#[cfg(unix)]
+fn vz_backend(helper: PathBuf, guest: VzGuest) -> io::Result<Arc<dyn Backend>> {
+    use crate::VzBackend;
+    if !helper.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("vz helper {} must be an absolute path", helper.display()),
+        ));
+    }
+    expect("vz helper", &helper, is_executable, "an executable file")?;
+    let VzGuest::MacOs { bundle } = guest else {
+        return Ok(Arc::new(VzBackend::new(helper)));
+    };
+    if !bundle.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "vz macOS bundle {} must be an absolute path",
+                bundle.display()
+            ),
+        ));
+    }
+    expect(
+        "vz macOS bundle",
+        &bundle,
+        fs::Metadata::is_dir,
+        "a directory",
+    )?;
+    Ok(Arc::new(VzBackend::macos(helper, bundle)))
 }
 
 /// The single guest platform a backend declares. A host cannot choose between
@@ -434,10 +443,6 @@ fn expect(
     }
 }
 
-fn is_executable(m: &fs::Metadata) -> bool {
-    m.is_file() && m.permissions().mode() & 0o111 != 0
-}
-
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
 /// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
 const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
@@ -461,9 +466,10 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
+    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
     // An engine is complete or refused (`install::check_engine`): nothing is taken from outside it.
     if let Some(engine) = crate::install::engine() {
-        let path = engine.join("bin").join(name);
+        let path = engine.join("bin").join(&file);
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
@@ -474,7 +480,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     } else {
         &[]
     };
-    find_executable(name, env::var_os("PATH").as_deref(), extra)
+    find_executable(&file, env::var_os("PATH").as_deref(), extra)
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,

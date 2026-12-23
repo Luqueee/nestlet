@@ -1,6 +1,8 @@
+#[cfg(target_os = "linux")]
 use std::fs::File;
 #[cfg(target_os = "linux")]
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd;
 #[cfg(target_os = "linux")]
 use std::path::Path;
@@ -14,7 +16,10 @@ use super::image::confined::pin_chain;
 #[cfg(target_os = "linux")]
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec, ProcessOwner};
 
+/// What a confined QEMU is given instead of paths. Only Linux makes one.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) struct ConfinedLaunch {
+    #[cfg(target_os = "linux")]
     files: Vec<File>,
     pub roms: String,
     pub kernel: Option<String>,
@@ -24,8 +29,8 @@ pub(super) struct ConfinedLaunch {
     pub disks: Vec<(String, String)>,
 }
 
+#[cfg(target_os = "linux")]
 impl ConfinedLaunch {
-    #[cfg(target_os = "linux")]
     fn pin(&mut self, file: File, target: i32) -> io::Result<String> {
         let file = if file.as_raw_fd() == target {
             file.try_clone()?
@@ -41,7 +46,6 @@ impl ConfinedLaunch {
         self.files.iter().map(AsRawFd::as_raw_fd)
     }
 
-    #[cfg(target_os = "linux")]
     pub fn prepare(
         owner: &Arc<ProcessOwner>,
         image_tool: &Path,

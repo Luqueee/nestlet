@@ -13,8 +13,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{
     Arc,
@@ -23,9 +21,9 @@ use std::sync::{
 use std::time::Duration;
 
 use nestlet_vmm::Backend;
-use rustix::fs::FlockOperation;
+use nestlet_vmm::sys::{self, PrivateFile};
 
-use crate::flock::{Locked, try_lock};
+use crate::flock::{Locked, try_lock, try_lock_shared};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -67,7 +65,7 @@ pub(crate) fn session_from(value: Option<OsString>) -> io::Result<Option<PathBuf
             "NESTLET_RUNTIME_SESSION must be an absolute path without `..`",
         ));
     }
-    let path = fs::canonicalize(&path).map_err(|error| {
+    let path = sys::canonicalize(&path).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("NESTLET_RUNTIME_SESSION {}: {error}", path.display()),
@@ -84,7 +82,7 @@ pub(crate) fn session_from(value: Option<OsString>) -> io::Result<Option<PathBuf
 
 pub(crate) fn random_hex(bytes: usize) -> io::Result<String> {
     let mut buffer = vec![0u8; bytes];
-    File::open("/dev/urandom")?.read_exact(&mut buffer)?;
+    sys::random(&mut buffer)?;
     Ok(buffer.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
@@ -96,8 +94,10 @@ fn missing_ok(result: io::Result<()>) -> io::Result<()> {
 }
 
 /// Remove a tree of this user's own, including directories copied without write permission.
+#[cfg(unix)]
 fn remove_own_tree(dir: &Path) -> io::Result<()> {
     fn unlock(dir: &Path) -> io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -116,6 +116,12 @@ fn remove_own_tree(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// A copy takes the access of the directory it is made in, so nothing keeps it.
+#[cfg(windows)]
+fn remove_own_tree(dir: &Path) -> io::Result<()> {
+    fs::remove_dir_all(dir)
+}
+
 /// A directory only this process stages files in, on the file system of its parent so that a
 /// staged file can be moved or linked into the store. `<parent>/<id>.lock` is held exclusively
 /// for as long as the area lives; the kernel drops it when the process dies. Opening an area
@@ -131,10 +137,7 @@ pub(crate) struct StagingArea {
 
 impl StagingArea {
     pub(crate) fn open(parent: &Path) -> io::Result<Self> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)?;
+        sys::create_private_dir_all(parent)?;
         for entry in fs::read_dir(parent)? {
             let name = entry?.file_name().to_string_lossy().into_owned();
             let Some(id) = name.strip_suffix(".lock") else {
@@ -158,22 +161,20 @@ impl StagingArea {
             let file = match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
+                .private()
                 .open(&lock)
             {
                 Ok(file) => file,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             };
-            let file = Locked::new(file, FlockOperation::LockExclusive)?;
+            let file = Locked::exclusive(file)?;
             // A sweeper that opened the file before it was locked may have unlinked it.
-            if fs::metadata(&lock).map(|meta| meta.ino()).ok()
-                != Some(file.file().metadata()?.ino())
-            {
+            if !is_current(file.file(), &lock)? {
                 continue;
             }
             let dir = parent.join(&id);
-            fs::DirBuilder::new().mode(0o700).create(&dir)?;
+            sys::create_private_dir(&dir)?;
             return Ok(Self {
                 dir,
                 lock,
@@ -364,9 +365,9 @@ fn sweep_guard(hosts: &Path) -> io::Result<Locked> {
         .create(true)
         .truncate(false)
         .write(true)
-        .mode(0o600)
+        .private()
         .open(hosts.join(".sweep.lock"))?;
-    Ok(Locked::new(file, FlockOperation::LockExclusive)?)
+    Locked::exclusive(file)
 }
 
 fn remove_tree(path: &Path) -> io::Result<()> {
@@ -380,13 +381,10 @@ impl HostScratch {
     #[cfg(target_os = "linux")]
     pub(crate) fn open_volatile(store_root: &Path) -> io::Result<Self> {
         let parent = store_root.join("hosts");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&parent)?;
+        sys::create_private_dir_all(&parent)?;
         loop {
             let dir = parent.join(random_hex(8)?);
-            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            match sys::create_private_dir(&dir) {
                 Ok(()) => return Ok(Self { dir, private: true }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -408,10 +406,7 @@ impl HostScratch {
         group: Option<Group>,
     ) -> io::Result<Self> {
         let parent = store_root.join("hosts");
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&parent)?;
+        sys::create_private_dir_all(&parent)?;
         {
             let _guard = sweep_guard(&parent)?;
             for entry in fs::read_dir(&parent)? {
@@ -439,7 +434,7 @@ impl HostScratch {
         };
         let dir = loop {
             let dir = parent.join(random_hex(8)?);
-            match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            match sys::create_private_dir(&dir) {
                 Ok(()) => break dir,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
@@ -511,26 +506,29 @@ impl HostScratch {
 /// recorded group may be alive: the directory is the host's own record, read from the store,
 /// so a vanished session proves nothing. Refuses a recorded directory that is not one of
 /// this store's host directories made for this session.
+#[cfg(target_os = "linux")]
 pub(crate) fn reclaim_scratch(store_root: &Path, session: &Path) -> io::Result<bool> {
     // The supervisor that calls this is itself in the group it supervised, and only it.
     reclaim_scratch_ignoring(store_root, session, std::process::id())
 }
 
+#[cfg(target_os = "linux")]
 fn reclaim_scratch_ignoring(store_root: &Path, session: &Path, caller: u32) -> io::Result<bool> {
-    let session = fs::canonicalize(session)?;
+    use std::os::unix::ffi::OsStrExt;
+    let session = sys::canonicalize(session)?;
     let lock = session.join("lock");
     let recorded = match fs::read(session.join("scratch")) {
         Ok(bytes) => PathBuf::from(std::ffi::OsStr::from_bytes(&bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
     };
-    let hosts = match fs::canonicalize(store_root.join("hosts")) {
+    let hosts = match sys::canonicalize(store_root.join("hosts")) {
         Ok(hosts) => hosts,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
     };
     let _guard = sweep_guard(&hosts)?;
-    let dir = match fs::canonicalize(&recorded) {
+    let dir = match sys::canonicalize(&recorded) {
         Ok(dir) => dir,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
         Err(error) => return Err(error),
@@ -549,6 +547,7 @@ fn reclaim_scratch_ignoring(store_root: &Path, session: &Path, caller: u32) -> i
     Ok(true)
 }
 
+#[cfg(target_os = "linux")]
 impl SystemDiskStore {
     /// See [`reclaim_scratch`]: for the supervisor of a host to call once its process group
     /// has ended and it released its own lock.
@@ -559,9 +558,8 @@ impl SystemDiskStore {
 
 /// Whether `file` is still what `path` names.
 pub(crate) fn is_current(file: &File, path: &Path) -> io::Result<bool> {
-    let (open, named) = (file.metadata()?, fs::metadata(path));
-    match named {
-        Ok(named) => Ok((open.dev(), open.ino()) == (named.dev(), named.ino())),
+    match sys::path_id(path) {
+        Ok(named) => Ok(sys::file_id(file)? == named),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
@@ -650,7 +648,7 @@ pub(crate) fn backing_of(path: &Path) -> io::Result<Option<PathBuf>> {
         return Err(invalid("implausible backing file name length"));
     }
     let mut name = vec![0u8; size as usize];
-    std::os::unix::fs::FileExt::read_exact_at(&file, &mut name, offset)?;
+    sys::read_exact_at(&file, &mut name, offset)?;
     Ok(Some(PathBuf::from(
         String::from_utf8(name).map_err(|_| invalid("backing file name is not UTF-8"))?,
     )))
@@ -661,7 +659,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .private()
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()
@@ -705,13 +703,10 @@ impl SystemDiskStore {
         canonicalize: bool,
     ) -> io::Result<Self> {
         for sub in ["disks", "stages"] {
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(root.join(sub))?;
+            sys::create_private_dir_all(&root.join(sub))?;
         }
         let root = if canonicalize {
-            fs::canonicalize(root)?
+            sys::canonicalize(root)?
         } else {
             root.to_owned()
         };
@@ -757,9 +752,9 @@ impl SystemDiskStore {
             .create(true)
             .truncate(false)
             .write(true)
-            .mode(0o600)
+            .private()
             .open(self.root.join(".disks.lock"))?;
-        Ok(Locked::new(file, FlockOperation::LockExclusive)?)
+        Locked::exclusive(file)
     }
 
     fn disk_path(&self, id: &str) -> PathBuf {
@@ -783,7 +778,7 @@ impl SystemDiskStore {
                 .and_then(|file| file.metadata())
                 .map(|metadata| metadata.is_file());
         }
-        Ok(fs::canonicalize(backing)? == self.disk_path(parent))
+        Ok(sys::canonicalize(backing)? == self.disk_path(parent))
     }
 
     fn manifest_path(&self, id: &str) -> PathBuf {
@@ -833,7 +828,7 @@ impl SystemDiskStore {
             let mut to = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
+                .private()
                 .open(&staging)?;
             io::copy(&mut from, &mut to)?;
             to.sync_all()?;
@@ -887,7 +882,7 @@ impl SystemDiskStore {
             let mut to = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
-                .mode(0o600)
+                .private()
                 .open(&staging)
                 .map_err(storage_error)?;
             let mut buffer = vec![0u8; 1024 * 1024];
@@ -943,7 +938,7 @@ impl SystemDiskStore {
         role: &str,
     ) -> io::Result<DiskManifest> {
         let (sha256, bytes) = hash_file(staging)?;
-        fs::set_permissions(staging, fs::Permissions::from_mode(0o444))?;
+        sys::set_read_only(staging)?;
         let manifest = DiskManifest {
             id: id.to_owned(),
             parent: parent.map(str::to_owned),
@@ -1008,7 +1003,7 @@ impl SystemDiskStore {
                 let mut to = fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
-                    .mode(0o600)
+                    .private()
                     .open(&staging)?;
                 io::copy(&mut from, &mut to)?;
                 to.sync_all()?;
@@ -1081,10 +1076,10 @@ impl SystemDiskStore {
     pub fn lease(&self, id: &str) -> io::Result<DiskLease> {
         let path = self.verify(id)?;
         let file = File::open(&path)?;
-        let file = Locked::new(file, FlockOperation::NonBlockingLockShared).map_err(|error| {
+        let file = try_lock_shared(file)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
-                format!("disk {id} is being removed: {error}"),
+                format!("disk {id} is being removed"),
             )
         })?;
         // A removal that finished after `verify` leaves this lock on a file nobody can name.
@@ -1120,7 +1115,7 @@ impl SystemDiskStore {
             }
         }
         let file = File::open(self.disk_path(id))?;
-        let _lock = Locked::new(file, FlockOperation::NonBlockingLockExclusive).map_err(|_| {
+        let _lock = try_lock(file)?.ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::WouldBlock,
                 format!("disk {id} is in use by a running machine"),

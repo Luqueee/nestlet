@@ -1,6 +1,7 @@
 mod confined_launch;
 mod image;
 mod launch;
+#[cfg(target_os = "linux")]
 mod passt;
 mod qmp;
 
@@ -10,10 +11,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
+use crate::UserNetwork;
 use crate::diagnostics::Diagnostics;
 use crate::{
     Backend, BootKind, Capabilities, DiskFormat, DiskStore, Firmware, ImageError, Machine,
-    MachineSpec, Platform, UserNetwork,
+    MachineSpec, Platform,
 };
 
 #[derive(Debug)]
@@ -22,10 +25,14 @@ pub struct QemuBackend {
     image_tool: PathBuf,
     firmware: Option<Firmware>,
     /// `passt`, which serves user-mode networking; without it the backend offers none.
+    #[cfg(target_os = "linux")]
     passt: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     passt_dir: Option<PathBuf>,
     data_dir: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
     qmp_stream: bool,
+    #[cfg(target_os = "linux")]
     passt_stream: bool,
     #[cfg(target_os = "linux")]
     sealed_executable: Option<std::fs::File>,
@@ -38,10 +45,14 @@ impl QemuBackend {
             executable,
             image_tool,
             firmware: None,
+            #[cfg(target_os = "linux")]
             passt: None,
+            #[cfg(target_os = "linux")]
             passt_dir: None,
             data_dir: None,
+            #[cfg(target_os = "linux")]
             qmp_stream: false,
+            #[cfg(target_os = "linux")]
             passt_stream: false,
             #[cfg(target_os = "linux")]
             sealed_executable: None,
@@ -50,6 +61,7 @@ impl QemuBackend {
     }
 
     /// Offer user-mode networking, served by the `passt` at `executable`.
+    #[cfg(target_os = "linux")]
     pub fn with_passt(mut self, executable: PathBuf) -> Self {
         self.passt = Some(executable);
         self
@@ -57,6 +69,7 @@ impl QemuBackend {
 
     /// Keep the socket and pid file of every passt in `dir` (private to the host, and a place
     /// passt's confinement allows, such as under `/tmp`) instead of in the machine's directory.
+    #[cfg(target_os = "linux")]
     pub fn with_passt_dir(mut self, dir: PathBuf) -> Self {
         self.passt_dir = Some(dir);
         self
@@ -69,12 +82,14 @@ impl QemuBackend {
     }
 
     /// Use a private connected monitor instead of a named QMP socket.
+    #[cfg(target_os = "linux")]
     pub fn with_qmp_stream(mut self) -> Self {
         self.qmp_stream = true;
         self
     }
 
     /// Connect passt over an inherited socket rather than a filesystem socket.
+    #[cfg(target_os = "linux")]
     pub fn with_passt_stream(mut self) -> Self {
         self.passt_stream = true;
         self
@@ -116,15 +131,30 @@ impl QemuBackend {
 }
 
 impl QemuBackend {
-    fn sealed_executable(&self) -> Option<&std::fs::File> {
-        #[cfg(target_os = "linux")]
-        {
-            self.sealed_executable.as_ref()
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            None
-        }
+    #[cfg(target_os = "linux")]
+    fn start(
+        &self,
+        spec: &MachineSpec<'_>,
+        socket: &Path,
+        control: Option<crate::sys::LocalStream>,
+        timeout: Duration,
+    ) -> io::Result<QemuMachine> {
+        launch::launch(
+            &self.executable,
+            self.passt.as_deref(),
+            self.passt_dir.as_deref(),
+            (
+                self.data_dir.as_deref(),
+                self.qmp_stream,
+                self.passt_stream,
+                self.sealed_executable.as_ref(),
+                &self.image_tool,
+                timeout,
+            ),
+            self.owner.as_ref(),
+            spec,
+            (socket, control),
+        )
     }
 }
 
@@ -142,11 +172,14 @@ impl Backend for QemuBackend {
                 &[BootKind::Direct]
             },
             console: Some("ttyS0"),
+            #[cfg(target_os = "linux")]
             user_network: self.passt.is_some().then_some(UserNetwork {
                 dns: passt::RESOLVER,
                 host_forwards: true,
             }),
-            bridge_network: true,
+            #[cfg(not(target_os = "linux"))]
+            user_network: None,
+            bridge_network: cfg!(target_os = "linux"),
         }
     }
 
@@ -250,23 +283,19 @@ impl Backend for QemuBackend {
         control_socket: &Path,
         timeout: Duration,
     ) -> io::Result<Box<dyn Machine>> {
-        let machine = launch::launch(
-            &self.executable,
-            self.passt.as_deref(),
-            self.passt_dir.as_deref(),
-            (
+        #[cfg(target_os = "linux")]
+        let machine = self.start(spec, control_socket, None, timeout);
+        #[cfg(not(target_os = "linux"))]
+        let machine = {
+            let _ = timeout;
+            launch::launch(
+                &self.executable,
                 self.data_dir.as_deref(),
-                self.qmp_stream,
-                self.passt_stream,
-                self.sealed_executable(),
-                &self.image_tool,
-                timeout,
-            ),
-            self.owner.as_ref(),
-            spec,
-            (control_socket, None),
-        )
-        .map_err(|error| {
+                spec,
+                control_socket,
+            )
+        };
+        let machine = machine.map_err(|error| {
             // A TAP the host could not attach keeps its type: callers tell it by that, not by text.
             if crate::tap::is_attach_error(&error) {
                 return error;
@@ -279,30 +308,16 @@ impl Backend for QemuBackend {
         Ok(Box::new(machine))
     }
 
+    #[cfg(target_os = "linux")]
     fn launch_connected(
         &self,
         spec: &MachineSpec<'_>,
         instance_dir: &Path,
-        control: std::os::unix::net::UnixStream,
+        control: crate::sys::LocalStream,
         timeout: Duration,
     ) -> io::Result<Box<dyn Machine>> {
         let socket = instance_dir.join("control.sock");
-        let machine = launch::launch(
-            &self.executable,
-            self.passt.as_deref(),
-            self.passt_dir.as_deref(),
-            (
-                self.data_dir.as_deref(),
-                self.qmp_stream,
-                self.passt_stream,
-                self.sealed_executable(),
-                &self.image_tool,
-                timeout,
-            ),
-            self.owner.as_ref(),
-            spec,
-            (&socket, Some(control)),
-        )?;
+        let machine = self.start(spec, &socket, Some(control), timeout)?;
         Ok(Box::new(machine))
     }
 }
@@ -350,8 +365,10 @@ impl DiskStore for QemuBackend {
 #[derive(Debug)]
 enum Monitor {
     Path(PathBuf),
+    /// Connected before the launch, which only Linux does.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Stream {
-        pending: Option<std::os::unix::net::UnixStream>,
+        pending: Option<crate::sys::LocalStream>,
         ready: Option<qmp::Qmp>,
     },
 }
@@ -420,6 +437,7 @@ impl QemuMachine {
 struct QemuMachine {
     child: ManagedChild,
     /// Declared after `child`: it ends with the machine.
+    #[cfg(target_os = "linux")]
     passt: Option<passt::Passt>,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
@@ -436,7 +454,10 @@ impl Machine for QemuMachine {
     }
     fn terminate(&mut self) -> io::Result<()> {
         let result = self.child.kill();
-        self.passt = None;
+        #[cfg(target_os = "linux")]
+        {
+            self.passt = None;
+        }
         result
     }
     fn diagnostics(&self, exited: bool) -> String {
@@ -621,11 +642,10 @@ mod tempfile_dir {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires packaged QEMU, qemu-img and KVM; set NESTLET_TEST_ENGINE_DIR"]
     fn real_qemu_uses_private_monitor_for_multiple_operations_and_cleans_up() {

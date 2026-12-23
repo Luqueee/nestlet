@@ -1,11 +1,13 @@
 use super::*;
 #[cfg(target_os = "linux")]
+use crate::test_support::set_mode;
+use crate::test_support::symlink;
+#[cfg(target_os = "linux")]
 use std::process::{Child, Stdio};
 
 #[cfg(target_os = "linux")]
 #[test]
 fn volatile_cache_rejects_overlap_and_symlink_escape() {
-    use std::os::unix::fs::symlink;
     let storage = Arc::new(crate::RuntimeStorage::scratch());
     storage.create_dir_all(Path::new("layout/nested")).unwrap();
     storage.create_dir_all(Path::new("cache")).unwrap();
@@ -82,7 +84,6 @@ fn tiny_layout_does_not_require_the_default_limit_in_free_space() {
 
 #[test]
 fn staging_links_blobs_and_leaves_what_it_cannot_link_to_the_copy() {
-    use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().unwrap();
     let layout = dir.path().join("layout");
     let blobs = layout.join("blobs/sha256");
@@ -92,7 +93,7 @@ fn staging_links_blobs_and_leaves_what_it_cannot_link_to_the_copy() {
     let blob = "a".repeat(64);
     fs::write(blobs.join(&blob), b"blob").unwrap();
     let staged = dir.path().join("staged");
-    let inode = |path: PathBuf| fs::metadata(path).unwrap().ino();
+    let inode = |path: PathBuf| sys::path_id(&path).unwrap();
 
     let bytes = stage_links(&layout, &staged, InputLimits::default()).unwrap();
     assert_eq!(bytes, Some(14));
@@ -196,8 +197,9 @@ fn prepare_with_builder(
 #[test]
 fn a_failed_filesystem_builder_cleans_up_its_input() {
     let dir = tempfile::tempdir().unwrap();
-    let error = prepare_with_builder(dir.path(), Path::new("/bin/false"), Duration::from_secs(5))
-        .unwrap_err();
+    let failing = if cfg!(windows) { "where.exe" } else { "false" };
+    let error =
+        prepare_with_builder(dir.path(), Path::new(failing), Duration::from_secs(5)).unwrap_err();
     assert!(error.cause.contains("mkfs.ext4 exited"), "{error}");
     assert!(error.cleanup.is_none(), "{error}");
     assert!(!dir.path().join("output.qcow2").exists());
@@ -227,15 +229,13 @@ fn a_missing_filesystem_builder_cleans_up_its_input() {
 
 #[cfg(target_os = "linux")]
 fn sleeping_builder(dir: &Path) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-
     let builder = dir.join("mkfs");
     fs::write(
         &builder,
         "#!/bin/sh\nprintf '%s' $$ > \"${0%/*}/pid\"\nexec /bin/sleep 300\n",
     )
     .unwrap();
-    fs::set_permissions(&builder, fs::Permissions::from_mode(0o700)).unwrap();
+    set_mode(&builder, 0o700);
     builder
 }
 

@@ -31,6 +31,8 @@ JSON output is a versioned object with `format_version: 1`, `outcome` (`success`
 
 These commands exercise the local host and default feature selection only; they do not establish a supported platform matrix, portability, isolation or runtime behavior. The initial local environment is Linux. `--all-targets` refers to Cargo target types, not all platform triples. Missing tools, metadata, or locked dependencies are failures, not passes.
 
+The `native` job of `.github/workflows/verify.yml` runs clippy and the tests that need no guest on macOS aarch64 and Windows x86-64. It leaves out `nestlet-agent`, `nestlet-rig`, `nestlet-ffi` and `nestlet-node`, which exist only on Linux. Code for one system carries a platform condition: `cfg(target_os = "linux")`, or `cfg(unix)` when macOS has it too. What differs only in how it is done goes in `nestlet_vmm::sys`. A green job means the code compiles and its tests pass, not that a host is supported there. To compile for both from Linux, install `cargo-zigbuild` and both targets, then run `cargo-zigbuild clippy --target aarch64-apple-darwin -p nestlet-runtime --all-targets` or the same with `x86_64-pc-windows-gnu`.
+
 The policy file is per Cargo package. Module boundaries are tests: the CLI is a client of the machines API, so `cargo test -p nestlet-runtime --lib cli::boundary` fails when `cli.rs`, `cli/{args,client,foreground,terminal}.rs` use a `crate::` path other than `host_grpc::machines::wire` and `install`. Only `nestlet daemon install` (`cli/setup.rs`, `cli/assets.rs`) may use host internals. Anything else the CLI needs from the host is a field of the API.
 
 ## Dependency policy

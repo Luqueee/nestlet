@@ -13,10 +13,10 @@
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nestlet_vmm::sys::{self, sync_dir};
 use rusqlite::{OptionalExtension, params};
 
 use crate::state::{Database, sql};
@@ -58,7 +58,7 @@ pub(crate) struct DiskFiles(PathBuf);
 
 impl DiskFiles {
     pub(crate) fn create(dir: PathBuf) -> io::Result<Self> {
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        sys::create_private_dir(&dir)?;
         Ok(Self(dir))
     }
 
@@ -89,10 +89,6 @@ pub(crate) struct Reservation<'a> {
 /// Give `from` a second name, or copy it where the file system has no links.
 pub(crate) fn link(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to).or_else(|_| fs::copy(from, to).map(|_| ()))
-}
-
-fn sync_dir(dir: &Path) -> io::Result<()> {
-    File::open(dir)?.sync_all()
 }
 
 const COLUMNS: &str = "id, owner_uid, name, source_machine_id, disk_id, image_digest,
@@ -317,14 +313,12 @@ impl Reservation<'_> {
 
     /// Make the snapshot exist, once its files are complete.
     pub(crate) fn commit(mut self) -> io::Result<DiskSnapshot> {
-        let disk = File::open(self.files.disk())?;
-        disk.sync_all()?;
-        self.snapshot.bytes = disk.metadata()?.blocks() * 512;
+        sys::sync_file(&self.files.disk())?;
+        self.snapshot.bytes = sys::allocated(&File::open(self.files.disk())?)?;
         // A copy, where the cache is on another file system, is not on disk yet.
-        match File::open(self.files.dir().join(BASE)) {
-            Ok(base) => base.sync_all()?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        match sys::sync_file(&self.files.dir().join(BASE)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
         sync_dir(self.files.dir())?;
         fs::rename(self.files.dir(), self.store.root.join(&self.snapshot.id))?;

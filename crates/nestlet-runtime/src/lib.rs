@@ -1,7 +1,12 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
+// Windows has no host process yet, which is what uses much of this crate: see `serve_host`. A path
+// is also a word longer there, which takes the errors that hold several past the lint's limit.
+#![cfg_attr(windows, allow(dead_code, clippy::result_large_err))]
+
 mod build;
 mod captures;
+#[cfg(unix)]
 mod cli;
 mod control;
 mod disk_snapshots;
@@ -24,6 +29,7 @@ mod resources;
 mod run;
 #[cfg(target_os = "linux")]
 mod runtime_storage;
+#[cfg(target_os = "linux")]
 pub mod shared_volume;
 mod state;
 mod system_disks;
@@ -33,6 +39,7 @@ mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
+#[cfg(unix)]
 #[doc(hidden)]
 pub use cli::cli;
 #[cfg(target_os = "linux")]
@@ -41,8 +48,11 @@ pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
+#[cfg(unix)]
 #[doc(hidden)]
-pub use host_grpc::{host_store, locate_host_config, serve_host};
+pub use host_grpc::serve_host;
+#[doc(hidden)]
+pub use host_grpc::{host_store, locate_host_config};
 pub use images::{Actor, ImageCatalog, ImageDetail, ImageInfo, ImageLimits, ImagePin, Pruned};
 pub use lifecycle::{
     MacOsWorkspaceConfig, ProxyConfig, StartError, SystemWorkspaceConfig, Workspace,
@@ -50,6 +60,7 @@ pub use lifecycle::{
 };
 pub use nestlet_vmm::macos_bundle;
 pub use nestlet_vmm::qemu::QemuBackend;
+#[cfg(unix)]
 pub use nestlet_vmm::vz::VzBackend;
 pub use nestlet_vmm::{
     Arch, Backend, Boot, BootKind, BridgeAttachment, Capabilities, DirectBoot, DiskAttach,
@@ -76,10 +87,11 @@ pub use volumes::{VolumeLease, VolumeManifest, VolumeStore};
 #[path = "../tests/unit/resources.rs"]
 mod tests;
 
-#[cfg(test)]
+// Its QEMU is a shell script.
+#[cfg(all(test, unix))]
 #[path = "../tests/unit/lifecycle.rs"]
 mod lifecycle_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/unit/macos_lifecycle.rs"]
 mod macos_lifecycle_tests;
 

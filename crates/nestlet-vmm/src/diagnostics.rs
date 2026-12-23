@@ -1,5 +1,5 @@
+use crate::sys::OutputReader;
 use std::io::{self, Read};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -16,16 +16,15 @@ pub(crate) struct Diagnostics {
 }
 
 impl Diagnostics {
-    pub(crate) fn start(stream: UnixStream) -> io::Result<Self> {
+    pub(crate) fn start(stream: OutputReader) -> io::Result<Self> {
         Self::collect(stream, false)
     }
 
-    pub(crate) fn start_network(stream: UnixStream) -> io::Result<Self> {
+    pub(crate) fn start_network(stream: OutputReader) -> io::Result<Self> {
         Self::collect(stream, true)
     }
 
-    fn collect(mut stream: UnixStream, network_only: bool) -> io::Result<Self> {
-        stream.set_nonblocking(true)?;
+    fn collect(mut stream: OutputReader, network_only: bool) -> io::Result<Self> {
         let output = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, done) = mpsc::channel();

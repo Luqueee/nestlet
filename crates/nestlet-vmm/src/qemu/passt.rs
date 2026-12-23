@@ -31,21 +31,12 @@ const SOCKET: &str = "passt.sock";
 const PID_FILE: &str = "passt.pid";
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[cfg(target_os = "linux")]
 fn readiness_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut pipe = [-1; 2];
     if unsafe { libc::pipe2(pipe.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } < 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(unsafe { (OwnedFd::from_raw_fd(pipe[0]), OwnedFd::from_raw_fd(pipe[1])) })
-}
-
-#[cfg(not(target_os = "linux"))]
-fn readiness_pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "connected passt requires Linux",
-    ))
 }
 
 /// The socket and pid file of the passt of a machine whose instance directory is `dir`: in it, or,
@@ -165,7 +156,6 @@ impl Passt {
         let (qemu_peer, passt_peer, mut readiness, readiness_writer) = if connected {
             let (qemu_peer, mut passt_peer) = UnixStream::pair()?;
             let (reader, writer) = readiness_pipe()?;
-            #[cfg(target_os = "linux")]
             if let Some((_, target)) = owner.and_then(|owner| owner.mapped_descriptor())
                 && passt_peer.as_raw_fd() == target
             {
@@ -182,7 +172,7 @@ impl Passt {
             let _ = std::fs::remove_file(&pid_file);
             (None, None, None, None)
         };
-        let (reader, writer) = UnixStream::pair()?;
+        let (reader, writer) = crate::sys::output_pipe()?;
         let mut command = Command::new(executable);
         let mut args = arguments(&socket, &pid_file, forwards, host_loopback);
         let mut inherited = [-1; 1];
@@ -226,7 +216,7 @@ impl Passt {
             command,
             crate::ProcessRedirect::Null,
             stdout,
-            crate::ProcessRedirect::Fd(OwnedFd::from(writer)),
+            crate::ProcessRedirect::Fd(writer),
             &inherited[..count],
             false,
         )?;
@@ -328,7 +318,6 @@ pub(super) fn netdev(socket: &Path) -> OsString {
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "requires packaged passt; set NESTLET_TEST_ENGINE_DIR"]
     fn real_passt_accepts_a_connected_socket_and_exits_with_its_peer() {

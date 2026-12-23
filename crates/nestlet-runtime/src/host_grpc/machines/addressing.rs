@@ -140,10 +140,13 @@ impl Nat {
 impl Inner {
     /// A NIC on `bridge` with a fresh MAC and this host's TAP source.
     pub(super) fn attach(&self, bridge: &str) -> Result<NetworkConfig, Status> {
-        let mut attachment = crate::BridgeAttachment::new(bridge).map_err(status_of)?;
-        attachment.tap_source = self.tap_source;
+        let attachment = crate::BridgeAttachment::new(bridge).map_err(status_of)?;
         Ok(NetworkConfig {
-            bridge: Some(attachment),
+            bridge: Some(crate::BridgeAttachment {
+                #[cfg(target_os = "linux")]
+                tap_source: self.tap_source,
+                ..attachment
+            }),
             ..NetworkConfig::default()
         })
     }

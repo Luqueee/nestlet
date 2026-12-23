@@ -2,17 +2,17 @@
 use std::io::{self, BufRead, BufReader, Write};
 #[cfg(target_os = "linux")]
 use std::os::fd::{AsRawFd, RawFd};
-use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::sys::LocalStream;
 use serde_json::{Value, json};
 
 #[derive(Debug)]
 pub(super) struct Qmp {
-    reader: BufReader<UnixStream>,
-    writer: UnixStream,
+    reader: BufReader<LocalStream>,
+    writer: LocalStream,
     next_id: u64,
     broken: bool,
 }
@@ -22,7 +22,7 @@ impl Qmp {
     pub(super) fn connect(socket: &Path, timeout: Duration) -> io::Result<Self> {
         let started = Instant::now();
         let stream = loop {
-            match UnixStream::connect(socket) {
+            match LocalStream::connect(socket) {
                 Ok(stream) => break stream,
                 Err(error) if started.elapsed() < timeout => {
                     let _ = error;
@@ -37,7 +37,7 @@ impl Qmp {
         Self::from_stream(stream, left)
     }
 
-    pub(super) fn from_stream(stream: UnixStream, timeout: Duration) -> io::Result<Self> {
+    pub(super) fn from_stream(stream: LocalStream, timeout: Duration) -> io::Result<Self> {
         let timeout = timeout.max(Duration::from_millis(1));
         stream.set_read_timeout(Some(timeout))?;
         stream.set_write_timeout(Some(timeout))?;
@@ -317,7 +317,7 @@ impl Qmp {
 mod tests {
     use super::super::tempfile_dir;
     use super::*;
-    use std::os::unix::net::UnixListener;
+    use crate::sys::LocalListener;
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -337,7 +337,7 @@ mod tests {
             }
         }
         let engine = std::path::PathBuf::from(std::env::var_os("NESTLET_TEST_ENGINE_DIR").unwrap());
-        let (host, child) = UnixStream::pair().unwrap();
+        let (host, child) = LocalStream::pair().unwrap();
         let fd = child.as_raw_fd();
         let mut command = Command::new(engine.join("bin/qemu-system-x86_64"));
         command
@@ -412,7 +412,7 @@ mod tests {
         ] {
             let dir = tempfile_dir::Dir::new();
             let socket = dir.path().join("qmp-fd");
-            let listener = UnixListener::bind(&socket).unwrap();
+            let listener = LocalListener::bind(&socket).unwrap();
             let response = reply.replace("\\n", "\n");
             let server = thread::spawn(move || {
                 let (stream, _) = listener.accept().unwrap();
@@ -578,7 +578,7 @@ mod tests {
     fn serve(replies: &'static [&'static str]) -> (tempfile_dir::Dir, std::path::PathBuf) {
         let dir = tempfile_dir::Dir::new();
         let socket = dir.path().join("qmp");
-        let listener = UnixListener::bind(&socket).unwrap();
+        let listener = LocalListener::bind(&socket).unwrap();
         thread::spawn(move || {
             let (stream, _) = listener.accept().unwrap();
             let mut writer = stream.try_clone().unwrap();

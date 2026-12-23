@@ -172,6 +172,7 @@ fn a_disk_the_framework_would_refuse_is_rejected() {
     assert!(rejected(&dir).contains("multiple of 512"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_that_is_not_regular_is_rejected() {
     let dir = Dir::new();

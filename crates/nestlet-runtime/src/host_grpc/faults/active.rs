@@ -398,7 +398,7 @@ impl Backend for FaultBackend {
         &self,
         spec: &MachineSpec<'_>,
         instance_dir: &Path,
-        control: std::os::unix::net::UnixStream,
+        control: nestlet_vmm::sys::LocalStream,
         timeout: Duration,
     ) -> io::Result<Box<dyn nestlet_vmm::Machine>> {
         let machine = self

@@ -1,10 +1,20 @@
+#[cfg(unix)]
 use std::{env, io, path::PathBuf};
 
+#[cfg(target_os = "linux")]
 #[path = "nestletd/managed.rs"]
 mod managed;
+#[cfg(unix)]
 #[path = "../volume_path.rs"]
 mod volume_path;
 
+#[cfg(windows)]
+fn main() {
+    eprintln!("nestletd: there is no version for Windows yet");
+    std::process::exit(1);
+}
+
+#[cfg(unix)]
 fn main() {
     // `Display`, not the `Debug` form a returned error would print: this is what the journal shows.
     if let Err(error) = run() {
@@ -13,6 +23,7 @@ fn main() {
     }
 }
 
+#[cfg(unix)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "--volume-validate") {
@@ -27,6 +38,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     // Workers run by `shared_volume` under the volume owner's identity; they take nothing else.
+    #[cfg(target_os = "linux")]
     if args
         .first()
         .is_some_and(|arg| arg == "--share-worker" || arg == "--copy-worker")
@@ -59,7 +71,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             )
             .into());
         }
+        #[cfg(target_os = "linux")]
         nestlet_runtime::install::enter_system_mode()?;
+        #[cfg(not(target_os = "linux"))]
+        return Err("a system host needs Linux".into());
     }
     let mut args = args.into_iter();
     let first = args.next();
@@ -72,6 +87,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", nestlet_runtime::SCHEMA_VERSION);
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
     if first.as_deref() == Some("--managed".as_ref()) {
         std::process::exit(managed::run(&args.collect::<Vec<_>>()));
     }

@@ -143,8 +143,9 @@ pub(crate) fn verify_chain(
     };
     let invalid = |text: String| fail("verify system disk", std::io::Error::other(text));
     let root =
-        std::fs::canonicalize(root).map_err(|error| fail("resolve system disk root", error))?;
-    let disk = std::fs::canonicalize(disk).map_err(|error| fail("resolve system disk", error))?;
+        crate::sys::canonicalize(root).map_err(|error| fail("resolve system disk root", error))?;
+    let disk =
+        crate::sys::canonicalize(disk).map_err(|error| fail("resolve system disk", error))?;
     if !disk.starts_with(&root) {
         return Err(invalid(format!(
             "{} is outside the authorized root {}",
@@ -262,12 +263,17 @@ fn check_chain(json: &[u8], root: &Path) -> Result<(), String> {
             return Err(format!("{name} uses an external data file"));
         }
         if let Some(backing) = image["full-backing-filename"].as_str() {
-            if backing.contains(':') {
+            // `C:\disk` is local; like QEMU, a single letter is never a protocol on Windows.
+            let path = match backing.split_once(':') {
+                Some((drive, path)) if cfg!(windows) && drive.len() == 1 => path,
+                _ => backing,
+            };
+            if path.contains(':') {
                 return Err(format!(
                     "{name} has a non-local backing reference {backing:?}"
                 ));
             }
-            let resolved = std::fs::canonicalize(backing)
+            let resolved = crate::sys::canonicalize(backing)
                 .map_err(|error| format!("backing file {backing:?} unavailable: {error}"))?;
             if !resolved.starts_with(root) {
                 return Err(format!(
@@ -390,6 +396,20 @@ mod tests {
         check_chain(json.as_bytes(), Path::new("/"))
     }
 
+    /// Check an image whose backing file is this test's program.
+    #[cfg(not(target_os = "linux"))]
+    fn check_backing(root: &Path) -> Result<(), String> {
+        let backing = std::env::current_exe().unwrap();
+        let json = serde_json::json!([
+            {"filename": "/c", "format": "qcow2", "full-backing-filename": &backing},
+            {"filename": &backing, "format": "qcow2"},
+        ]);
+        check_chain(
+            json.to_string().as_bytes(),
+            &crate::sys::canonicalize(root).unwrap(),
+        )
+    }
+
     /// Needs a real `qemu-img` on `PATH`; run with `--ignored`.
     #[test]
     #[ignore = "requires qemu-img"]
@@ -417,7 +437,7 @@ mod tests {
         create_overlay(tool, &base, child.clone(), t, None).unwrap();
         assert_eq!(
             verify_chain(tool, &child, &root, t, None).unwrap(),
-            child.canonicalize().unwrap()
+            crate::sys::canonicalize(&child).unwrap()
         );
         // A chain whose parent lives outside the root is refused.
         let foreign = outside.join("base.qcow2");
@@ -535,9 +555,8 @@ mod tests {
     #[cfg(not(target_os = "linux"))]
     #[test]
     fn accepts_a_local_qcow2_chain() {
-        let json = r#"[{"filename":"/c","format":"qcow2","full-backing-filename":"/"},
-                       {"filename":"/","format":"qcow2"}]"#;
-        assert_eq!(check(json), Ok(()));
+        let program = std::env::current_exe().unwrap();
+        assert_eq!(check_backing(program.parent().unwrap()), Ok(()));
     }
 
     #[cfg(not(target_os = "linux"))]
@@ -569,10 +588,8 @@ mod tests {
                 .join(",")
         );
         assert!(check(&deep).unwrap_err().contains("at most 16"));
-        let outside =
-            r#"[{"filename":"/a","format":"qcow2","full-backing-filename":"/etc/hostname"}]"#;
         assert!(
-            check_chain(outside.as_bytes(), Path::new("/data/projects"))
+            check_backing(&std::env::temp_dir())
                 .unwrap_err()
                 .contains("outside")
         );

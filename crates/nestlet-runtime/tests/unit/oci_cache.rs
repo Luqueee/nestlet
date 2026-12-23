@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_support::{mode, set_mode, symlink};
 use std::sync::{Arc, Barrier};
 
 /// A stand-in guest file beside `base`, created on first use.
@@ -28,6 +29,7 @@ fn entry(
     .unwrap()
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn digest_does_not_consume_shared_descriptor_offset() {
     use std::io::{Read, Seek, SeekFrom};
@@ -143,7 +145,6 @@ fn key_and_disk_name_follow_guest_architecture_and_disk_format() {
 
 #[test]
 fn guest_inputs_must_be_regular_files() {
-    use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");
     fs::write(&base, b"base").unwrap();
@@ -171,18 +172,22 @@ fn guest_inputs_must_be_regular_files() {
 
 fn staged(cache: &CacheEntry, data: &[u8]) -> tempfile::TempDir {
     let dir = cache.stage().unwrap();
-    assert_eq!(dir.path().parent(), Some(cache.root.as_path()));
+    let parent = dir.path().parent().unwrap();
+    assert_eq!(
+        fs::canonicalize(parent).unwrap(),
+        fs::canonicalize(&cache.root).unwrap()
+    );
     fs::write(dir.path().join("disk.qcow2"), data).unwrap();
     dir
 }
 
 fn replace_record(dir: &Path, content: &str) {
     let record = dir.join("checksum");
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(dir, 0o755);
     fs::remove_file(&record).unwrap();
     fs::write(&record, content).unwrap();
-    fs::set_permissions(&record, fs::Permissions::from_mode(0o444)).unwrap();
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+    set_mode(&record, 0o444);
+    set_mode(dir, 0o700);
 }
 
 #[test]
@@ -214,30 +219,14 @@ fn concurrent_publish_uses_one_valid_winner_and_keeps_loser_removable() {
         fs::read(&results[0]).unwrap().as_slice(),
         b"first" | b"second"
     ));
-    assert_eq!(
-        results[0].metadata().unwrap().permissions().mode() & 0o7777,
-        0o444
-    );
-    assert_eq!(
-        results[0]
-            .parent()
-            .unwrap()
-            .metadata()
-            .unwrap()
-            .permissions()
-            .mode()
-            & 0o7777,
-        0o700
-    );
+    assert_eq!(mode(&results[0]) & 0o7777, 0o444);
+    assert_eq!(mode(results[0].parent().unwrap()) & 0o7777, 0o700);
     let loser = if first.path().exists() {
         first.path()
     } else {
         second.path()
     };
-    assert_eq!(
-        loser.metadata().unwrap().permissions().mode() & 0o200,
-        0o200
-    );
+    assert_eq!(mode(loser) & 0o200, 0o200);
     fs::remove_dir_all(loser).unwrap();
 }
 
@@ -250,9 +239,9 @@ fn published_entry_is_removable_by_its_owner_and_legacy_read_only_entries_still_
     let stage = staged(&cache, b"disk");
     let disk = cache.publish(stage.path()).unwrap();
     let dir = disk.parent().unwrap().to_owned();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    set_mode(&dir, 0o555);
     assert_eq!(cache.lookup().unwrap(), Some(disk));
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    set_mode(&dir, 0o700);
     fs::remove_dir_all(&dir).unwrap();
     assert_eq!(cache.lookup().unwrap(), None);
 }
@@ -265,21 +254,18 @@ fn corruption_and_preexisting_entries_are_never_replaced() {
     let cache = entry(temp.path(), &base, "manifest", Default::default());
     let stage = staged(&cache, b"disk");
     let disk = cache.publish(stage.path()).unwrap();
-    fs::set_permissions(&disk, fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&disk, 0o644);
     if fs::write(&disk, b"changed").is_err() {
         // A sealed disk refuses the write, so corrupt its record instead.
         replace_record(disk.parent().unwrap(), &format!("verity-v1:{:064}", 0));
     }
-    fs::set_permissions(&disk, fs::Permissions::from_mode(0o444)).unwrap();
+    set_mode(&disk, 0o444);
     let damaged = fs::read(&disk).unwrap();
     assert!(cache.lookup().is_err());
     let other = staged(&cache, b"replacement");
     assert!(cache.publish(other.path()).is_err());
     assert_eq!(fs::read(&disk).unwrap(), damaged);
-    assert_eq!(
-        other.path().metadata().unwrap().permissions().mode() & 0o200,
-        0o200
-    );
+    assert_eq!(mode(other.path()) & 0o200, 0o200);
 }
 
 /// What every host without fs-verity does, forced here where the kernel has it.
@@ -298,16 +284,16 @@ fn without_fs_verity_entries_are_hash_verified_and_damage_is_never_repaired() {
 
     // The disk is writable only through its permissions: damage it and every
     // later lookup and publication refuses, leaving the entry as damaged.
-    fs::set_permissions(&disk, fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&disk, 0o644);
     fs::write(&disk, b"damaged").unwrap();
-    fs::set_permissions(&disk, fs::Permissions::from_mode(0o444)).unwrap();
+    set_mode(&disk, 0o444);
     for _ in 0..2 {
         assert!(cache.lookup().is_err());
     }
     let other = staged(&cache, b"replacement");
     assert!(cache.publish(other.path()).is_err());
     assert_eq!(fs::read(&disk).unwrap(), b"damaged");
-    fs::set_permissions(disk.parent().unwrap(), fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(disk.parent().unwrap(), 0o755);
 }
 
 #[test]
@@ -335,31 +321,26 @@ fn keys_include_manifest_limits_and_base_content() {
     for different in [changed_manifest, changed_limits, changed_base] {
         assert!(different.lookup().unwrap().is_none());
     }
-    fs::set_permissions(
-        temp.path().join(&original.key),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    set_mode(temp.path().join(&original.key), 0o755);
 }
 
 #[test]
 fn rejects_symlinks_and_writable_cache_files() {
-    use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let base = temp.path().join("base");
     fs::write(&base, b"base").unwrap();
     let cache = entry(temp.path(), &base, "manifest", Default::default());
     let stage = staged(&cache, b"disk");
     let disk = cache.publish(stage.path()).unwrap();
-    fs::set_permissions(&disk, fs::Permissions::from_mode(0o644)).unwrap();
+    set_mode(&disk, 0o644);
     assert!(cache.lookup().is_err());
     let parent = disk.parent().unwrap();
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(parent, 0o755);
     fs::remove_file(&disk).unwrap();
     symlink(&base, &disk).unwrap();
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o555)).unwrap();
+    set_mode(parent, 0o555);
     assert!(cache.lookup().is_err());
-    fs::set_permissions(parent, fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(parent, 0o755);
 }
 
 #[test]
@@ -375,14 +356,14 @@ fn records_match_the_disk_seal_and_reject_unknown_formats() {
     let stored = fs::read_to_string(&record).unwrap();
     if stored.starts_with("verity-v1:") {
         // The kernel refuses writes to a sealed file even for its owner.
-        fs::set_permissions(&disk, fs::Permissions::from_mode(0o644)).unwrap();
+        set_mode(&disk, 0o644);
         assert!(fs::OpenOptions::new().append(true).open(&disk).is_err());
-        fs::set_permissions(&disk, fs::Permissions::from_mode(0o444)).unwrap();
+        set_mode(&disk, 0o444);
     } else {
         assert!(stored.starts_with("sha256-v1:"), "{stored}");
     }
     assert!(cache.lookup().unwrap().is_some());
     replace_record(&dir, "bogus:00");
     assert!(cache.lookup().is_err());
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    set_mode(&dir, 0o755);
 }

@@ -7,7 +7,7 @@ use std::sync::{Arc, Barrier};
 use super::*;
 
 fn uid() -> u32 {
-    rustix::process::geteuid().as_raw()
+    nestlet_vmm::sys::user_id()
 }
 
 struct Dir(PathBuf);

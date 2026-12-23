@@ -1,6 +1,8 @@
 use super::{NetworkConfig, TcpForward, Workspace, WorkspaceConfig};
 use std::fs;
-use std::io::{Read, Write};
+#[cfg(target_os = "linux")]
+use std::io::Read;
+use std::io::Write;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -66,7 +68,7 @@ impl crate::Backend for AlternateBackend {
             return Err(std::io::Error::other("deliberate launch failure"));
         }
         Ok(Box::new(ExitedMachine(
-            std::process::Command::new("/bin/false").spawn()?,
+            std::process::Command::new("false").spawn()?,
         )))
     }
 }
@@ -281,14 +283,17 @@ impl Fixture {
         super::test_support::write_executable(&dir.join("passt"), &passt);
         Self(dir)
     }
+    fn backend(&self, qemu_img: &std::path::Path) -> std::sync::Arc<crate::QemuBackend> {
+        let backend = crate::QemuBackend::new(self.0.join("qemu"), qemu_img.to_owned());
+        #[cfg(target_os = "linux")]
+        let backend = backend.with_passt(self.0.join("passt"));
+        std::sync::Arc::new(backend)
+    }
     fn config(&self) -> WorkspaceConfig {
         WorkspaceConfig {
             filesystems: Vec::new(),
             run_root: None,
-            backend: std::sync::Arc::new(
-                crate::QemuBackend::new(self.0.join("qemu"), self.0.join("img"))
-                    .with_passt(self.0.join("passt")),
-            ),
+            backend: self.backend(&self.0.join("img")),
             platform: crate::Platform::LINUX_X86_64,
             resources: crate::MachineResources::default(),
             kernel: self.0.join("kernel"),
@@ -537,6 +542,7 @@ fn workspace_disk_export_timeout_retains_resources_for_retry() {
     assert!(!directory.exists());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn qemu_launch_preserves_guest_devices_and_boot_order() {
     let fixture = Fixture::new("ready");
@@ -659,6 +665,7 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
 }
 
 /// A descriptor to stand in for a TAP, so no privileges are needed.
+#[cfg(target_os = "linux")]
 fn stand_in_tap(bridge: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
     assert_eq!(bridge, "br0");
     Ok(nestlet_vmm::tap::Tap::from_parts(
@@ -667,6 +674,7 @@ fn stand_in_tap(bridge: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
     ))
 }
 
+#[cfg(target_os = "linux")]
 fn failing_tap(_: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
     Err(nestlet_vmm::tap::attach_error(
         std::io::ErrorKind::NotFound,
@@ -674,6 +682,7 @@ fn failing_tap(_: &str) -> std::io::Result<nestlet_vmm::tap::Tap> {
     ))
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn qemu_bridge_hands_its_tap_descriptor_and_own_mac_to_the_vm() {
     let fixture = Fixture::new("ready");
@@ -701,6 +710,7 @@ fn qemu_bridge_hands_its_tap_descriptor_and_own_mac_to_the_vm() {
     workspace.stop().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_tap_that_cannot_be_created_fails_the_start_before_qemu_runs() {
     let fixture = Fixture::new("ready");
@@ -722,6 +732,7 @@ fn a_tap_that_cannot_be_created_fails_the_start_before_qemu_runs() {
     assert!(!fixture.0.join("args").exists(), "QEMU must not launch");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn invalid_bridge_requests_fail_before_launch() {
     let ok = crate::BridgeAttachment::new("br0").unwrap();
@@ -806,6 +817,7 @@ fn system_config(fixture: &Fixture, firmware: bool) -> crate::SystemWorkspaceCon
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn system_disk_boots_through_firmware_without_a_kernel() {
     let fixture = Fixture::new("ready");
@@ -914,6 +926,7 @@ fn qemu_uses_requested_machine_resources() {
     workspace.stop().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn networking_is_opt_in_and_rules_reach_qemu() {
     let fixture = Fixture::new("ready");
@@ -949,6 +962,7 @@ fn networking_is_opt_in_and_rules_reach_qemu() {
     online.stop().unwrap();
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn detected_guest_network_failure_is_reported_without_console_output() {
     let fixture = Fixture::new("network_failure");
@@ -964,6 +978,7 @@ fn detected_guest_network_failure_is_reported_without_console_output() {
     assert!(error.pending.is_none());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn forward_listeners_belong_to_independent_instances() {
     let fixture = Fixture::new("forward");
@@ -1004,6 +1019,7 @@ fn forward_listeners_belong_to_independent_instances() {
     assert!(UnixStream::connect(&second_path).is_err());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn network_start_failure_reports_rule_and_owned_cleanup() {
     let fixture = Fixture::new("exit");
@@ -1022,6 +1038,7 @@ fn network_start_failure_reports_rule_and_owned_cleanup() {
     assert!(error.pending.is_none());
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn invalid_forwards_fail_before_preparation() {
     let fixture = Fixture::new("ready");
@@ -1032,10 +1049,7 @@ fn invalid_forwards_fail_before_preparation() {
         ("127.0.0.1:1234", "10.0.2.15:0"),
     ] {
         let mut config = fixture.config();
-        config.backend = std::sync::Arc::new(
-            crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("missing"))
-                .with_passt(fixture.0.join("passt")),
-        );
+        config.backend = fixture.backend(&fixture.0.join("missing"));
         config.network = Some(NetworkConfig {
             forwards: vec![TcpForward {
                 host: host.parse().unwrap(),
@@ -1081,7 +1095,9 @@ fn readiness_failures_are_distinct() {
     ] {
         let fixture = Fixture::new(mode);
         let mut config = fixture.config();
-        config.startup_timeout = Duration::from_millis(300);
+        // Only the last case waits for it: starting a new script can take longer on macOS.
+        config.startup_timeout =
+            Duration::from_millis(if mode == "timeout" { 300 } else { 10_000 });
         let error = Workspace::start(config).unwrap_err();
         if mode == "exit" {
             assert!(error.to_string().contains("controlled QEMU failure"));

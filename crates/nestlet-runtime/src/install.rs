@@ -7,10 +7,11 @@ use std::{
     env,
     ffi::OsString,
     fs, io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+
+use nestlet_vmm::sys::{self, PrivateFile};
 
 /// The guest assets are versioned with the host that uses them.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -56,8 +57,9 @@ pub const SYSTEM_HOST_BINARY: &str = "/usr/local/libexec/nestlet/nestletd";
 static SYSTEM: AtomicBool = AtomicBool::new(false);
 
 /// Make this process a system host. A system host runs as root and ignores `XDG_*` and `HOME`.
+#[cfg(target_os = "linux")]
 pub fn enter_system_mode() -> io::Result<()> {
-    if rustix::process::geteuid().as_raw() != 0 {
+    if sys::user_id() != 0 {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "a system host must run as root (run `nestlet daemon install`, or use `nestlet daemon install --user`)",
@@ -102,6 +104,7 @@ pub(crate) fn engine() -> Option<PathBuf> {
 }
 
 /// Refuse an engine that is not a complete directory of this version, before anything runs from it.
+#[cfg(unix)]
 pub(crate) fn check_engine() -> io::Result<()> {
     let Some(dir) = engine() else {
         return Ok(());
@@ -128,7 +131,7 @@ fn check_engine_dir(dir: &Path) -> io::Result<()> {
     let missing = |sub: &str, name: &str| wrong(format!("{sub}/{name} is missing"));
     for name in ENGINE_PROGRAMS {
         let file = dir.join("bin").join(name);
-        if !fs::metadata(&file).is_ok_and(|m| m.is_file() && m.mode() & 0o111 != 0) {
+        if !fs::metadata(&file).is_ok_and(|m| sys::is_executable(&m)) {
             return Err(missing("bin", name));
         }
     }
@@ -185,8 +188,15 @@ fn base(
     }
 }
 
+#[cfg(unix)]
 fn xdg(name: &str, home_suffix: &str) -> io::Result<PathBuf> {
     base(env::var_os(name), env::var_os("HOME"), name, home_suffix)
+}
+
+/// Windows keeps what a program stores for one user in one place.
+#[cfg(windows)]
+fn xdg(_: &str, _: &str) -> io::Result<PathBuf> {
+    base(env::var_os("LOCALAPPDATA"), None, "LOCALAPPDATA", "")
 }
 
 pub(crate) fn data_home() -> io::Result<PathBuf> {
@@ -222,9 +232,11 @@ pub(crate) fn default_socket() -> io::Result<PathBuf> {
 /// Where a system host's passt processes keep their sockets: AppArmor's profile of passt (Debian,
 /// Ubuntu) lets it create files under `/tmp` and nowhere in the store. A directory of this host's
 /// own, root's and private; one a user could have made first is refused.
+#[cfg(target_os = "linux")]
 pub(crate) fn private_passt_dir() -> io::Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
     let dir = PathBuf::from(format!("/tmp/nestlet-passt-{}", std::process::id()));
-    match fs::DirBuilder::new().mode(0o700).create(&dir) {
+    match sys::create_private_dir(&dir) {
         Ok(()) => Ok(dir),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let meta = fs::symlink_metadata(&dir)?;
@@ -261,16 +273,17 @@ pub(crate) fn write_start_error(path: &Path, cause: &str) -> io::Result<()> {
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
+        .private()
         .open(&temporary)
         .and_then(|mut file| io::Write::write_all(&mut file, &cause.as_bytes()[..end]))?;
     fs::rename(&temporary, path)
 }
 
 /// The cause at `path`, if it is a small regular file of this user.
+#[cfg(unix)]
 pub(crate) fn read_start_error(path: &Path) -> Option<String> {
     let meta = fs::symlink_metadata(path).ok()?;
-    let mine = meta.uid() == rustix::process::geteuid().as_raw();
+    let mine = std::os::unix::fs::MetadataExt::uid(&meta) == sys::user_id();
     if !meta.is_file() || !mine || meta.len() > START_ERROR_MAX as u64 {
         return None;
     }
@@ -399,6 +412,7 @@ mod tests {
     use std::fs;
 
     /// An engine directory with every file, each empty, and the programs executable.
+    #[cfg(unix)]
     fn engine_dir(root: &Path) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let dir = root.join("engine");
@@ -420,6 +434,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     #[test]
     fn an_engine_is_complete_or_refused_naming_the_missing_file() {
         let tmp = tempfile::tempdir().unwrap();
@@ -459,10 +474,16 @@ mod tests {
     fn xdg_values_fall_back_to_home_and_must_be_absolute() {
         let os = |value: &str| Some(OsString::from(value));
         let path = |var, home| base(var, home, "X", ".local/state").unwrap();
-        assert_eq!(path(os("/x"), os("/h")), Path::new("/x"));
-        assert_eq!(path(None, os("/h")), Path::new("/h/.local/state"));
-        assert_eq!(path(os(""), os("/h")), Path::new("/h/.local/state"));
-        assert_eq!(path(os("rel"), os("/h")), Path::new("/h/.local/state"));
+        // A path without a drive is not absolute on Windows.
+        let [x, h, state] = if cfg!(windows) {
+            ["C:/x", "C:/h", "C:/h/.local/state"]
+        } else {
+            ["/x", "/h", "/h/.local/state"]
+        };
+        assert_eq!(path(os(x), os(h)), Path::new(x));
+        assert_eq!(path(None, os(h)), Path::new(state));
+        assert_eq!(path(os(""), os(h)), Path::new(state));
+        assert_eq!(path(os("rel"), os(h)), Path::new(state));
         assert!(base(None, None, "X", "s").is_err());
     }
 

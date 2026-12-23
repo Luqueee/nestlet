@@ -5,9 +5,11 @@
 //! creates bridges and never touches addresses or uplinks.
 
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::fd::OwnedFd;
 
 /// An open TAP device already enslaved to its bridge and up.
+#[cfg(target_os = "linux")]
 #[derive(Debug)]
 pub struct Tap {
     name: String,
@@ -15,8 +17,10 @@ pub struct Tap {
 }
 
 /// Creates a [`Tap`] on the named bridge; replaceable so tests need no privileges.
+#[cfg(target_os = "linux")]
 pub type TapSource = fn(&str) -> io::Result<Tap>;
 
+#[cfg(target_os = "linux")]
 impl Tap {
     /// Interface name, `nst` followed by eight hex digits.
     pub fn name(&self) -> &str {
@@ -58,6 +62,7 @@ pub fn is_attach_error(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<AttachError>())
 }
 
+#[cfg(target_os = "linux")]
 fn cannot(step: &str, error: io::Error) -> io::Error {
     let reason = match error.raw_os_error() {
         Some(libc::EPERM | libc::EACCES) => format!("{step}: permission denied (CAP_NET_ADMIN)"),
@@ -176,12 +181,4 @@ pub fn create(bridge: &str) -> io::Result<Tap> {
         return Err(cannot("bring up", io::Error::last_os_error()));
     }
     Ok(tap)
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn create(_: &str) -> io::Result<Tap> {
-    Err(attach_error(
-        io::ErrorKind::Unsupported,
-        "TAP devices need Linux",
-    ))
 }

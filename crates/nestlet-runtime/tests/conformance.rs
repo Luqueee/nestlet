@@ -1,3 +1,6 @@
+// The backends it drives have no Windows accelerator yet.
+#![cfg(unix)]
+
 #[path = "conformance/common.rs"]
 mod common;
 #[path = "conformance/guest.rs"]

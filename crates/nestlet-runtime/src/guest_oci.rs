@@ -2,7 +2,6 @@ use std::{
     fmt,
     fs::{self, File},
     io,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, mpsc},
@@ -15,9 +14,10 @@ use crate::{
     WorkspaceConfig,
 };
 use nestlet_images::{
-    GuestArch, InputLimits, MaterializeLimits, OciLimits, VerifiedOci, stage, verify_oci_layout,
+    GuestArch, InputLimits, MaterializeLimits, OciLimits, VerifiedOci, layout::open_unlinked,
+    stage, verify_oci_layout,
 };
-use rustix::fs::{Mode, OFlags, open};
+use nestlet_vmm::sys;
 
 mod cache;
 
@@ -89,7 +89,7 @@ impl InputDirectory {
         let dir = tempfile::Builder::new()
             .prefix(".nestlet-oci-input-")
             .tempdir_in(parent)?;
-        let handle = File::open(dir.path())?;
+        let handle = sys::open_dir(dir.path())?;
         Ok(Self {
             dir: Some(dir),
             handle,
@@ -104,9 +104,7 @@ impl InputDirectory {
     }
 
     fn close(&mut self) -> io::Result<()> {
-        let original = self.handle.metadata()?;
-        let current = fs::symlink_metadata(self.path())?;
-        if !current.is_dir() || original.dev() != current.dev() || original.ino() != current.ino() {
+        if !crate::resources::is_directory(&self.handle, self.path())? {
             return Err(io::Error::other(
                 "input directory identity changed; refusing cleanup",
             ));
@@ -311,13 +309,9 @@ fn stage_links(layout: &Path, destination: &Path, limits: InputLimits) -> io::Re
     fs::create_dir_all(&blobs)?;
     let linked = (|| -> io::Result<bool> {
         for name in ["oci-layout", "index.json"] {
-            let source = open(
-                layout.join(name),
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?;
+            let mut source = open_unlinked(&layout.join(name))?;
             let mut copy = File::create_new(destination.join(name))?;
-            io::copy(&mut File::from(source), &mut copy)?;
+            io::copy(&mut source, &mut copy)?;
         }
         for (count, entry) in fs::read_dir(layout.join("blobs/sha256"))?.enumerate() {
             let entry = entry?;
@@ -376,12 +370,8 @@ fn prepare(
     };
     let input = InputDirectory::new(parent).map_err(|e| error(e, None))?;
     let check_space = |input: &InputDirectory, bytes, copies| {
-        rustix::fs::fstatvfs(&input.handle)
-            .map_err(io::Error::from)
-            .and_then(|stat| {
-                let available = stat.f_bavail.saturating_mul(stat.f_frsize);
-                check_input_space(available, bytes, copies)
-            })
+        sys::free_space(input.path())
+            .and_then(|available| check_input_space(available, bytes, copies))
             .map_err(|e| format!("check OCI input staging space: {e}"))
     };
     let staging = input.path().join("layout");
@@ -638,6 +628,7 @@ fn guest_arch(platform: Platform) -> Result<GuestArch, String> {
     }
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 fn validate_cache_location(
     config: &WorkspaceConfig,
     layout: &Path,
@@ -662,18 +653,15 @@ fn validate_cache_location(
         }
         return Ok(());
     }
-    let layout = layout
-        .canonicalize()
-        .map_err(|e| format!("resolve layout: {e}"))?;
-    let root = destination
-        .canonicalize()
-        .map_err(|e| format!("resolve cache: {e}"))?;
+    let layout = sys::canonicalize(layout).map_err(|e| format!("resolve layout: {e}"))?;
+    let root = sys::canonicalize(destination).map_err(|e| format!("resolve cache: {e}"))?;
     if root.starts_with(&layout) {
         return Err("cache directory must be outside the OCI layout".into());
     }
     Ok(())
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 fn cache_entry(
     config: &WorkspaceConfig,
     request: &GuestOciPreparation<'_>,

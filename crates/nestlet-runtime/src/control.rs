@@ -1,6 +1,5 @@
 use std::io;
 use std::net::Ipv4Addr;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
@@ -13,7 +12,12 @@ use nestlet_protocol::{
         ProcessRoot, control_client::ControlClient,
     },
 };
+use nestlet_vmm::sys::LocalStream;
 use tokio::io::AsyncWriteExt;
+#[cfg(windows)]
+use tokio::net::TcpStream as TokioStream;
+#[cfg(unix)]
+use tokio::net::UnixStream as TokioStream;
 use tonic::transport::{Channel, Endpoint};
 
 #[derive(Debug)]
@@ -101,7 +105,7 @@ pub(crate) struct GuestControl {
 
 impl GuestControl {
     pub(crate) fn spawn(
-        stream: UnixStream,
+        stream: LocalStream,
         platform: Platform,
         initialize_dns: Option<Ipv4Addr>,
     ) -> io::Result<Self> {
@@ -214,9 +218,17 @@ async fn initialize_workspace_dns(session: &GuestSession, resolver: Ipv4Addr) ->
     Ok(())
 }
 
-pub(crate) async fn connect(stream: UnixStream, expected: Platform) -> io::Result<GuestSession> {
+/// `stream` for tokio, whose Windows side only knows sockets as TCP ones.
+pub(crate) fn into_tokio(stream: LocalStream) -> io::Result<TokioStream> {
     stream.set_nonblocking(true)?;
-    let mut stream = tokio::net::UnixStream::from_std(stream)?;
+    #[cfg(unix)]
+    return TokioStream::from_std(stream);
+    #[cfg(windows)]
+    TokioStream::from_std(stream.into())
+}
+
+pub(crate) async fn connect(stream: LocalStream, expected: Platform) -> io::Result<GuestSession> {
+    let mut stream = into_tokio(stream)?;
     stream.write_all(TRANSITION).await?;
     let stream = Arc::new(Mutex::new(Some(stream)));
     let endpoint = Endpoint::from_static("http://[::]:50051");

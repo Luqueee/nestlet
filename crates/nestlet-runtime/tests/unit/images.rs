@@ -832,6 +832,7 @@ fn a_layout_left_by_a_crash_before_its_metadata_is_not_an_image_and_is_replaced(
 }
 
 /// Runs in a child process whose files cannot grow past a few KiB (see the test below).
+#[cfg(unix)]
 #[test]
 #[ignore = "run by a_write_failure_during_a_load_leaves_the_catalog_unchanged"]
 fn storage_exhausted_child() {
@@ -849,6 +850,7 @@ fn storage_exhausted_child() {
     assert_eq!(fs::read_dir(root.join("images/tmp")).unwrap().count(), 0);
 }
 
+#[cfg(unix)]
 #[test]
 fn a_write_failure_during_a_load_leaves_the_catalog_unchanged() {
     let dir = Dir::new("storage-full");
