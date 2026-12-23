@@ -40,7 +40,7 @@ The CLI SHALL accept `nestlet run [OPTIONS] IMAGE [COMMAND] [ARG...]`, with `-i`
 
 ### Requirement: Opt in to networking for one foreground run
 
-The CLI SHALL accept `--network` before the image for `nestlet run`. With no image or command, `nestlet run --network` SHALL open the default shell on the default image. The option SHALL NOT enable networking for later runs, private SDK hosts, or other machines. The CLI SHALL fail explicitly if the host does not offer NAT networking (the host's `nat` setting, off by default).
+The CLI SHALL accept `--network` before the image for `nestlet run`. With no image or command, `nestlet run --network` SHALL open the default shell on the default image. The option SHALL NOT enable networking for later runs, private SDK hosts, or other machines. The CLI SHALL fail explicitly if the host refuses NAT networking (`"nat": false`, or no passt; NAT is allowed by default) and SHALL report the host's reason.
 
 #### Scenario: Enable network on the default shell
 - **WHEN** a caller uses `nestlet run --network` with a compatible host and guest
@@ -57,6 +57,10 @@ The CLI SHALL accept `--network` before the image for `nestlet run`. With no ima
 #### Scenario: An older host does not acknowledge networking
 - **WHEN** the caller requests networking and the host does not offer NAT networking
 - **THEN** the CLI reports the refusal and starts no machine instead of presenting it as network-enabled
+
+#### Scenario: The host says why it refuses networking
+- **WHEN** the caller requests networking on a host without passt, or with `"nat": false`
+- **THEN** the CLI prints the host's reason (`install the passt package`, or `remove "nat": false from host.json`), exits nonzero and starts no machine
 
 ### Requirement: Terminal type for guest PTY sessions
 
@@ -144,3 +148,18 @@ The CLI SHALL report its own package version without contacting a host when invo
 #### Scenario: Invalid arguments
 - **WHEN** a user supplies an unknown command or adds arguments to `--version`
 - **THEN** the CLI exits nonzero and directs the user to `nestlet --help` without advertising obsolete commands
+
+### Requirement: Snapshot commands
+The CLI SHALL provide `nestlet snapshot MACHINE NAME [--memory]`, which saves the disk unless `--memory` is given, `nestlet run --snapshot NAME [COMMAND [ARG...]]`, `nestlet snapshots` and `nestlet snapshots rm NAME`. They SHALL use the machines API. The listing SHALL show name, kind, image, creation time and size, aligned on a terminal and tab-separated otherwise.
+
+#### Scenario: Save and start again
+- **WHEN** a user saves a machine with `nestlet snapshot web ready`, removes it and runs `nestlet run -it --snapshot ready /bin/sh`
+- **THEN** the shell runs in a new machine with the saved files
+
+#### Scenario: Command after a snapshot
+- **WHEN** a user runs `nestlet run --snapshot ready alpine`
+- **THEN** `alpine` is the command to run in the new machine, not an image
+
+#### Scenario: Remove a snapshot
+- **WHEN** a user runs `nestlet snapshots rm ready`
+- **THEN** it disappears from `nestlet snapshots` and machines started from it keep running

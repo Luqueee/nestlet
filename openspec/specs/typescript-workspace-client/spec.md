@@ -44,11 +44,19 @@ An embedded local runtime SHALL require Linux x86-64, usable `/dev/kvm`, and ver
 - **THEN** TypeScript rejects the call and untyped callers receive an invalid-reference error before allocation
 
 ### Requirement: Distinct system disk source
-The builder SHALL accept exactly one of `image` and `system`. System machines SHALL support `seal` rather than `commit`. Successful seal SHALL leave the source stopped with a new private overlay required for any subsequent start. The SDK SHALL reject using an OCI handle as a boot disk or a disk generation as a memory checkpoint.
+The builder SHALL accept exactly one of `image`, `system` and `snapshot`, the last a disk Snapshot or its name. System machines SHALL support `seal` rather than `commit`. Successful seal SHALL leave the source stopped with a new private overlay required for any subsequent start. The SDK SHALL reject using an OCI handle as a boot disk or a disk generation as a memory checkpoint.
 
 #### Scenario: Cold start from a sealed disk
 - **WHEN** a caller uses `Machine.builder(name).system(await SystemDisk.open(id)).start()`
 - **THEN** it starts a new server without restoring RAM or requiring an OCI tag
+
+#### Scenario: Cold start from a snapshot
+- **WHEN** a caller uses `Machine.builder(name).snapshot('ready').start()` or `Machine.start({ snapshot: 'ready' })`
+- **THEN** each starts a new machine from that disk snapshot with the same defaults and validation
+
+#### Scenario: Two sources
+- **WHEN** a plan names a snapshot together with an image or a system disk
+- **THEN** start fails before allocating a machine and identifies the conflicting fields
 
 ### Requirement: Commands and workspace files
 A running machine SHALL expose `exec(argv)` for literal arguments and `exec(string)` for explicit guest shell execution, returning status, stdout and stderr separately. It SHALL distinguish nonzero exit from transport loss and bound time and output with observable limits. `files.read`, `files.write` and `files.upload` SHALL operate within the guest workspace, preserve binary contents and reject path escapes including symlink traversal. Only upload reads a caller-selected local source.

@@ -47,10 +47,10 @@ Each engine SHALL contain a `NOTICE` with the license text of every program it r
 - **THEN** each GPL program lists the source archive of the same release that built it
 
 ### Requirement: SDKs use version-matched embedded artifacts
-The TypeScript and Go SDKs SHALL resolve a matching Rust binding, QEMU and required helpers, firmware and guest assets from SDK installation/build artifacts without requiring `nestletd`, a system installation, a first-use engine download or a persistent runtime cache. An incompatible, missing or corrupt artifact SHALL be refused before VM startup. Existing standalone host-engine and third-party notice/source requirements remain applicable to the separately distributed external host engine.
+The TypeScript and Go SDKs SHALL resolve a matching Rust binding, QEMU and required helpers, firmware and guest assets from SDK installation/build artifacts without requiring `nestletd`, a system installation, a first-use engine download or a persistent engine cache. An incompatible, missing or corrupt artifact SHALL be refused before VM startup. Existing standalone host-engine and third-party notice/source requirements remain applicable to the separately distributed external host engine.
 
 #### Scenario: Offline embedded startup
-- **WHEN** the SDK and its matched artifacts are installed, an image is explicitly available and the network is unavailable
+- **WHEN** the SDK and its matched artifacts are installed, an image is available in the data directory or explicitly loaded, and the network is unavailable
 - **THEN** the embedded runtime can start the image without downloading or installing a daemon
 
 #### Scenario: Go application deployment
