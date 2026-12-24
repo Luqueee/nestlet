@@ -824,6 +824,8 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
                     source: machine.machine_id,
                     name: name.unwrap_or_default(),
                     volume_mode: wire_mode(volume_mode),
+                    // Nothing holds it once this command ends.
+                    ownership_mode: wire::OwnershipMode::Detached as i32,
                     ..Default::default()
                 })
                 .await

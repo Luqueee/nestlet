@@ -526,6 +526,15 @@ impl Slot {
         owner.attached && owner.epoch == epoch
     }
 
+    /// Who keeps a new machine alive.
+    fn own(&self, ownership: wire::OwnershipMode, grace: Duration) {
+        match ownership {
+            wire::OwnershipMode::Lease => self.lease.enable(grace),
+            wire::OwnershipMode::Detached => self.detached.store(true, Ordering::Relaxed),
+            _ => {}
+        }
+    }
+
     /// The owner's stream ended. A stream that was replaced leaves the newer owner alone.
     fn detach(&self, epoch: u64) {
         let mut owner = self.owner.lock().unwrap();
@@ -1501,13 +1510,7 @@ impl Inner {
         } else {
             Some(self.disk_snapshot_to_start(caller, &request.snapshot, &request.snapshot_id)?)
         };
-        let ownership = wire::OwnershipMode::try_from(request.ownership_mode)
-            .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
-        if self.ephemeral && ownership == wire::OwnershipMode::Detached {
-            return Err(reason::invalid_argument(
-                "detached machines are not available in an ephemeral runtime",
-            ));
-        }
+        let ownership = self.ownership(request.ownership_mode)?;
         let imaged = request.image.is_some()
             || snapshot
                 .as_ref()
@@ -1592,12 +1595,7 @@ impl Inner {
             self.grace,
         )
         .map_err(status_of)?;
-        if ownership == wire::OwnershipMode::Lease {
-            slot.lease.enable(self.grace);
-        }
-        if ownership == wire::OwnershipMode::Detached {
-            slot.detached.store(true, Ordering::Relaxed);
-        }
+        slot.own(ownership, self.grace);
         // Held from reservation to the end of the boot, so a replay waits for the outcome.
         let mut owned = slot.resources.lock().unwrap();
         let admitted = self.admit(&mut self.registry.lock().unwrap(), &slot, &key, fingerprint)?;
@@ -1818,6 +1816,18 @@ impl Inner {
         }
     }
 
+    /// The ownership a request asks for, when this host has it.
+    fn ownership(&self, mode: i32) -> Result<wire::OwnershipMode, Status> {
+        let ownership = wire::OwnershipMode::try_from(mode)
+            .map_err(|_| reason::invalid_argument("unknown ownership_mode"))?;
+        if self.ephemeral && ownership == wire::OwnershipMode::Detached {
+            return Err(reason::invalid_argument(
+                "detached machines are not available in an ephemeral runtime",
+            ));
+        }
+        Ok(ownership)
+    }
+
     fn fork(
         &self,
         caller: Caller,
@@ -1838,6 +1848,7 @@ impl Inner {
             MAX_START,
             "start_timeout_ms",
         )?;
+        let ownership = self.ownership(request.ownership_mode)?;
         let mut planned = self.network(request.network.as_ref(), request.nat.as_ref())?;
         let mut registry = self.registry.lock().unwrap();
         let source = resolve(&registry, &request.source, caller)?;
@@ -1871,6 +1882,7 @@ impl Inner {
             self.grace,
         )
         .map_err(status_of)?;
+        slot.own(ownership, self.grace);
         // Held from reservation to the end of the boots, so a replay waits for the outcome.
         let mut owned = slot.resources.lock().unwrap();
         // The source is part of the input by identity, so a name that moved is a new request.
@@ -1935,6 +1947,7 @@ impl Inner {
                 };
                 *slot.mounts.lock().unwrap() = mounted.mounts;
                 slot.set(MachineState::Running, String::new());
+                slot.lease.begin(Instant::now());
                 Slot::watch(&slot);
                 Ok(slot.machine())
             }
