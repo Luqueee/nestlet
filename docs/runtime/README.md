@@ -148,6 +148,8 @@ x86-64 (hashes in its README). The runs of the whole host are in
 | Fixture boots to readiness under emulation | QEMU TCG `virt`, Linux x86-64 | pass |
 | Other macOS versions, other Macs, isolation | none | not run |
 
+The Windows runs are in [Conformance evidence](conformance-evidence.md#recorded-run-of-the-windows-host-2026-12-24).
+
 What the hardware runs changed (each was a defect found only there): the guest agent hung about
 half of the time after readiness because the virtio console reports a hang-up before the host
 side connects and tokio keeps it, so the agent now uses blocking port I/O on threads; the guest

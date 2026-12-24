@@ -142,7 +142,32 @@ Runs by hand and with scripts on one laptop on one day, on the branch that added
 | TypeScript, Go and Python SDK over `NESTLET_SOCKET` or a socket path: start, exec, forward; and without a socket | pass; without one, the error names `nestlet daemon install` |
 | A forwarded port | answers on `127.0.0.1` and is closed on the laptop's other address |
 | The archive built by CI (macOS 15 SDK) installed with `install.sh` over nothing: `run`, `--network`, `stop`, `start`, `daemon restart` and `kill -9` of `nestletd` | pass; the first `run` took 5.5 s with the image download, the second 1.1 s |
+| The release `v0.7.3-dev.1` installed with its `install.sh`: `daemon install`, `run`, `--network`, `ps`, `stop`, `start`, `exec`, `rm`, and a refused snapshot | pass; the first `run` took 5.1 s, the second 1 s |
 
 `run --rm alpine true` took 1.1 to 1.5 s, and 1.4 to 1.5 s with `--network`. `stop` took 0.1 s and `start` 1 s. An idle host used 2 to 16 MiB of memory; each running machine added about 26 MB for `nestlet-vz-helper` and 180 MB for the virtual machine process.
 
-**Not covered.** A clean user account, logging out and restarting the Mac, an archive downloaded from a release, any other Mac or macOS version, and a laptop that sleeps with machines running.
+**Not covered.** A clean user account, logging out and restarting the Mac, any other Mac or macOS version, and a laptop that sleeps with machines running.
+
+## Recorded run of the Windows host (2026-12-24)
+
+Runs by hand and with scripts in one virtual machine on one day, on the branch that added the Windows host. There is no Windows archive yet: the programs were development builds cross-compiled on Linux, copied into one directory with QEMU and the guest files.
+
+**Machine.** Windows Server 2025, build 26100, itself a virtual machine with 2 processors and 3 GB of memory on an Intel Core i5-10500T. It was reached over SSH and had no desktop session. Every guest ran under two hypervisors, so its times say nothing about a real computer.
+
+| What | Result |
+| --- | --- |
+| QEMU conformance with real guests, WHPX and `nestlet-net` | 8 cases passed; the rest report a capability this run lacks, as on macOS |
+| `daemon install`, `status`, `stop`, `start`, `restart`, as an administrator and as a standard user | pass; no command asked for administrator permission |
+| `run --rm alpine`, exit status, `exec`, 300,000 binary bytes to a file | pass; the file has the exact size |
+| Interactive shell in a pseudo console: size, Ctrl-C, Ctrl-Z, `ñ`, a closed connection | pass; Ctrl-C ended only the program in the guest |
+| `--network`: HTTP to the internet; port 22 of the host through the gateway | the first passed, the second got no answer |
+| `stop`, `start` and `exec` on a kept machine, also across a stop of the host with the machine running | pass; the file written before is there |
+| `rm` right after `stop`, five times | pass; no directory or process left |
+| `snapshot`, `run --snapshot` after a restart of the host, `fork` with a lease of 120 s | pass; a change in the copy did not reach the original |
+| `nestletd` killed with two running machines and a stopped one | no process of theirs left after 0.2 s; the next host had only the stopped one, and it started with its file |
+| Refusals: volumes, memory snapshots, `update` | pass, nothing left behind |
+| A second user of the same Windows | could not read the first one's state directory or open the pipe |
+
+The unit tests of `nestlet-vmm` and `nestlet-runtime`, and `cli_signin` and `cli_console`, passed there too. They cover what the machine could not show: the Windows feature disabled, permissions opened by hand, a host that does not start, the end of a session, a pipe created by another user and an antivirus that holds new files open. In those tests the hypervisor check, the end of the session and the antivirus are simulated.
+
+**Not covered.** A real computer and its speed, Windows 11, signing in and out, a restart of Windows, a desktop terminal such as Windows Terminal, a real antivirus, release builds and the SDKs.
