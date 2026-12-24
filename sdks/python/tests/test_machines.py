@@ -14,7 +14,14 @@ from google.protobuf.message import Message
 
 import nestlet
 from nestlet import ConfigError, ErrorKind, MachineState, NestletError, NetworkState, OperationError
-from nestlet.machines.v1 import exec_pb2, machine_pb2, network_pb2, snapshot_pb2, workload_pb2
+from nestlet.machines.v1 import (
+    capabilities_pb2,
+    exec_pb2,
+    machine_pb2,
+    network_pb2,
+    snapshot_pb2,
+    workload_pb2,
+)
 
 from .fake import HostCase, Requests, fail, forever, machine, network, reply
 
@@ -258,6 +265,17 @@ class Requests_(HostCase):
         self.assertEqual((mount.volume, mount.path, mount.read_only), ("data", "/data", True))
         await self.client.machines.start(system="base")
         self.assertFalse(self.host.sent("CreateMachine")[1].HasField("cpus"))
+
+    async def test_a_host_without_system_disks_starts_its_images(self) -> None:
+        self.host.on["NegotiateCapabilities"] = reply(
+            capabilities_pb2.NegotiateCapabilitiesResponse(images=True, host_id="h1")
+        )
+        await self.client.machines.start(image="web")
+        with self.assertRaises(OperationError):
+            await self.client.machines.start(system="base")
+        with self.assertRaises(OperationError):
+            await self.client.machines.start(snapshot="s")
+        self.assertEqual(len(self.host.sent("CreateMachine")), 1)
 
     async def test_wrong_arguments_send_nothing(self) -> None:
         machines = self.client.machines

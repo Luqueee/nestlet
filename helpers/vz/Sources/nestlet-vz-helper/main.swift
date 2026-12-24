@@ -5,7 +5,9 @@ import Virtualization
 // One process per machine. It runs a Linux or macOS guest on Virtualization.framework,
 // connects the guest's control channel to the runtime's control socket (the named console
 // port for Linux, a virtio socket the agent connects to for macOS) and exits when the VM
-// stops. The runtime kills this process to stop the VM. `install` instead creates a macOS
+// stops. The runtime kills this process to stop the VM, and holds the other end of its
+// standard input: when that closes the runtime is gone, however it ended, and the helper
+// takes the VM with it. `install` instead creates a macOS
 // bundle from a restore image and `provision` boots a new bundle once to create its account.
 //
 // Exit status: 0 when the guest stopped itself (or an installation finished); 64 for a
@@ -23,8 +25,28 @@ final class Delegate: NSObject, VZVirtualMachineDelegate {
     }
 }
 
+/// End this process, and with it the VM, when the runtime's end of standard input closes.
+func endWithHost() {
+    Thread.detachNewThread {
+        var byte: UInt8 = 0
+        while true {
+            let count = read(STDIN_FILENO, &byte, 1)
+            if count == 0 { fail("the host that started this machine is gone") }
+            if count < 0 && errno != EINTR {
+                fail("cannot watch the host: \(String(cString: strerror(errno)))")
+            }
+        }
+    }
+}
+
 func run(_ options: HelperOptions) {
-    let control = connectControl(options.controlSocket)
+    endWithHost()
+    let control: FileHandle
+    switch options.control {
+    case .socket(let path): control = connectControl(path)
+    case .descriptor(let number):
+        control = FileHandle(fileDescriptor: number, closeOnDealloc: true)
+    }
     let configuration: VZVirtualMachineConfiguration
     var bridge: ControlBridge?
     do {

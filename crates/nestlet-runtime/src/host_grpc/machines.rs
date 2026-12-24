@@ -110,6 +110,11 @@ pub(super) enum ImageSource<'a> {
 pub(super) trait Runtime: Send + Sync + 'static {
     /// Keep run files and captured views under `dir`, this host's private scratch directory.
     fn use_scratch(&mut self, _dir: &Path) {}
+    /// The system of a host that runs machines from images and nothing else, which its refusals
+    /// of the rest name.
+    fn limited(&self) -> Option<&'static str> {
+        None
+    }
     /// Whether this host can serve directory mounts, or why not.
     fn directories(&self) -> io::Result<()>;
     /// Copy the contents of `source` into the existing, empty `destination` with no more
@@ -1068,6 +1073,13 @@ impl Service {
             .clone()
             .ok_or_else(|| reason::unimplemented("this host has no system disk support"))
     }
+
+    /// [`Self::inner`] for a request of `feature`, before anything is created for it.
+    fn offering(&self, capability: &str, feature: &str) -> Result<Arc<Inner>, Status> {
+        let inner = self.inner()?;
+        inner.offers(capability, feature)?;
+        Ok(inner)
+    }
 }
 
 pub(crate) fn status_of(error: io::Error) -> Status {
@@ -1410,6 +1422,19 @@ impl Inner {
         registry.replay_order.retain(|id| id != request_id);
     }
 
+    /// Refuse `feature` (a plural) on a host whose system does not have it.
+    fn offers(&self, capability: &str, feature: &str) -> Result<(), Status> {
+        let Some(system) = self.runtime.limited() else {
+            return Ok(());
+        };
+        Err(reason::status(
+            Code::FailedPrecondition,
+            ErrorReason::UnsupportedCapability,
+            format!("{feature} are not available on {system}"),
+            &[("capability", capability)],
+        ))
+    }
+
     fn start(
         self: &Arc<Self>,
         caller: Caller,
@@ -1441,6 +1466,16 @@ impl Inner {
                 format!("{sources}, not {}", given.join(" and ")),
                 &[("fields", &given.join(","))],
             ));
+        }
+        for (asked, capability, feature) in [
+            (!request.disk_id.is_empty(), "system_disks", "system disks"),
+            (!request.snapshot.is_empty(), "disk_snapshots", "snapshots"),
+            (request.network.is_some(), "bridge_network", "bridges"),
+            (!request.mounts.is_empty(), "volumes", "shared directories"),
+        ] {
+            if asked {
+                self.offers(capability, feature)?;
+            }
         }
         // A request seen before returns its machine even if the tag, the disk, the snapshot or
         // the volume it named has changed or gone since: the replay pins what the first run
@@ -2379,7 +2414,7 @@ impl Service {
         S: Stream<Item = Result<wire::BuildImageRequest, Status>> + Unpin + Send,
     {
         use wire::build_image_request::Part;
-        let inner = self.inner()?;
+        let inner = self.offering("build", "image builds")?;
         let _boot = inner.enter()?;
         let settings = inner.build_settings()?.clone();
         let header = match stream
@@ -2501,7 +2536,7 @@ impl Service {
     ) -> Result<Response<wire::NegotiateCapabilitiesResponse>, Status> {
         let inner = self.inner()?;
         Ok(Response::new(wire::NegotiateCapabilitiesResponse {
-            system_disks: true,
+            system_disks: inner.runtime.limited().is_none(),
             bridge_network: !inner.bridges.is_empty(),
             bridges: inner.bridges.clone(),
             default_bridge: inner.default_bridge.clone().unwrap_or_default(),
@@ -2509,7 +2544,7 @@ impl Service {
             tcp_forward: inner.tcp_forward,
             live_disk_capture: inner.runtime.live_disk_capture(),
             memory_checkpoint: inner.checkpoints_available().is_ok(),
-            volumes: true,
+            volumes: inner.runtime.limited().is_none(),
             images: true,
             host_id: inner.images.host_id().to_owned(),
             max_archive_bytes: inner.images.limits().max_archive_bytes,
@@ -2539,7 +2574,7 @@ impl Service {
         caller: Caller,
         request: wire::CreateVolumeRequest,
     ) -> Result<Response<wire::Volume>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("volumes", "shared directories")?;
         blocking(move || {
             let manifest = inner
                 .volumes
@@ -2642,7 +2677,7 @@ impl Service {
         caller: Caller,
         request: wire::ForkMachineRequest,
     ) -> Result<Response<wire::Machine>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("live_disk_capture", "forks")?;
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;
@@ -2766,7 +2801,7 @@ impl Service {
         caller: Caller,
         request: wire::PublishMachineImageRequest,
     ) -> Result<Response<wire::Image>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("commit", "images of machines")?;
         // A caller that goes away drops this future; the commit is then stopped.
         struct Cancel(Arc<AtomicBool>, bool);
         impl Drop for Cancel {
@@ -2837,7 +2872,7 @@ impl Service {
         caller: Caller,
         request: wire::SealMachineRequest,
     ) -> Result<Response<wire::Disk>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("system_disks", "system disks")?;
         blocking(move || inner.seal(caller, request)).await
     }
 
@@ -2974,7 +3009,7 @@ impl Service {
         caller: Caller,
         request: wire::CreateSnapshotRequest,
     ) -> Result<Response<wire::Snapshot>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("disk_snapshots", "snapshots")?;
         blocking(move || inner.snapshot(caller, request)).await
     }
 
@@ -3015,7 +3050,7 @@ impl Service {
         caller: Caller,
         request: wire::RestoreSnapshotRequest,
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
-        let inner = self.inner()?;
+        let inner = self.offering("memory_checkpoint", "snapshots")?;
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;

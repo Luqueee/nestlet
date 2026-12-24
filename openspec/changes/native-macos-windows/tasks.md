@@ -27,15 +27,15 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 
 ## 4. macOS host
 
-- [ ] 4.1 Build the ARM64 kernel, initramfs and raw disks in `scripts/guest` with pinned digests; two builds are identical and the guest boots under QEMU's emulation on Linux.
-- [ ] 4.2 Add the network device to `nestlet-vz-helper` and make it exit when its host is gone; its Swift tests cover the arguments, and CI builds and signs it.
-- [ ] 4.3 Make the machine service independent of qcow2 and run it on VZ, with firmware required only for system disks; the machine tests pass with the scripted backend on macOS and unchanged on Linux.
-- [ ] 4.4 Declare what VZ lacks and name macOS in the refusals of volumes, snapshots, forks, system disks, `build`, bridges and `nestlet update`; tests check each message and that nothing was created.
-- [ ] 4.5 Add the macOS locations and the launch agent to `nestlet daemon`; tests cover the agent's file and each command with a substitute `launchctl`, including a host that fails to start. This includes a default socket without `XDG_RUNTIME_DIR` and ending the processes of every machine at shutdown, which only Linux does today.
-- [ ] 4.6 Build the macOS archive in the release workflow, with provenance, notices and sources, and teach `install.sh` to install it; tests cover both systems, an Intel Mac, a wrong digest and a release without a macOS archive.
+- [x] 4.1 Build the ARM64 kernel, initramfs and raw disks in `scripts/guest` with pinned digests; two builds are identical and the guest boots under QEMU's emulation on Linux.
+- [x] 4.2 Add the network device to `nestlet-vz-helper` and make it exit when its host is gone; its Swift tests cover the arguments, and CI builds and signs it.
+- [x] 4.3 Make the machine service independent of qcow2 and run it on VZ, with firmware required only for system disks; the machine tests pass with the scripted backend on macOS and unchanged on Linux.
+- [x] 4.4 Declare what VZ lacks and name macOS in the refusals of volumes, snapshots, forks, system disks, `build`, bridges and `nestlet update`; tests check each message and that nothing was created.
+- [x] 4.5 Add the macOS locations and the launch agent to `nestlet daemon`; tests cover the agent's file and each command with a substitute `launchctl`, including a host that fails to start. This includes a default socket without `XDG_RUNTIME_DIR` and ending the processes of every machine at shutdown, which only Linux does today.
+- [x] 4.6 Build the macOS archive in the release workflow, with provenance, notices and sources, and teach `install.sh` to install it; tests cover both systems, an Intel Mac, a wrong digest and a release without a macOS archive.
 - [ ] 4.7 **[Mac]** Install a development release on a clean account and run every scenario of `macos-host`, the VZ conformance suite and the four attacks of 3.3, including killing the host and restarting the Mac; save the record with the macOS version, the hardware, the boot time and the memory of an idle host.
-- [ ] 4.8 **[Mac]** Run a machine from the TypeScript, Go and Python SDKs through the socket, and check the message of each one without it.
-- [ ] 4.9 Update the README, the runtime guide and the installation pages of the site for macOS, with the tested versions and what is missing; the site's checks pass.
+- [x] 4.8 **[Mac]** Run a machine from the TypeScript, Go and Python SDKs through the socket, and check the message of each one without it.
+- [x] 4.9 Update the README, the runtime guide and the installation pages of the site for macOS, with the tested versions and what is missing; the site's checks pass.
 
 ## 5. Windows host
 

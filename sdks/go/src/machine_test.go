@@ -227,11 +227,12 @@ func TestForeignImageIsResolvedByTheHost(t *testing.T) {
 
 type resourceHost struct {
 	wire.UnimplementedMachinesServiceServer
-	requests chan *wire.CreateMachineRequest
+	requests   chan *wire.CreateMachineRequest
+	imagesOnly bool
 }
 
 func (h *resourceHost) NegotiateCapabilities(context.Context, *wire.NegotiateCapabilitiesRequest) (*wire.NegotiateCapabilitiesResponse, error) {
-	return &wire.NegotiateCapabilitiesResponse{SystemDisks: true}, nil
+	return &wire.NegotiateCapabilitiesResponse{SystemDisks: !h.imagesOnly, Images: h.imagesOnly, HostId: "h1"}, nil
 }
 
 func (h *resourceHost) CreateMachine(_ context.Context, req *wire.CreateMachineRequest) (*wire.Machine, error) {
@@ -300,6 +301,38 @@ func TestResourcePresenceReachesHost(t *testing.T) {
 		default:
 			t.Errorf("%s: request did not reach host", name)
 		}
+	}
+}
+
+func TestAHostWithoutSystemDisksStartsItsImages(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.sock")
+	lis, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := grpc.NewServer()
+	host := &resourceHost{requests: make(chan *wire.CreateMachineRequest, 4), imagesOnly: true}
+	wire.RegisterMachinesServiceServer(server, host)
+	go func() { _ = server.Serve(lis) }()
+	defer server.Stop()
+	client, err := Dial(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+	if _, err := client.Builder("").Image(ImageName("web")).Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]*MachineBuilder{
+		"system": client.Builder("").System(DiskID("base")), "snapshot": client.Builder("").Snapshot(SnapshotName("s")),
+	} {
+		if _, err := b.Start(ctx); ReasonOf(err) != "failed_precondition" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if sent := len(host.requests); sent != 1 {
+		t.Errorf("%d requests reached the host, want one", sent)
 	}
 }
 

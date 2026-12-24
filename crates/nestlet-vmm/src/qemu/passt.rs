@@ -23,8 +23,7 @@ use crate::TcpForward;
 use crate::diagnostics::Diagnostics;
 
 /// The guest address the NIC configuration of the guest image expects.
-pub const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
-pub const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
+pub(super) use crate::nestlet_net::{GATEWAY, GUEST};
 pub const RESOLVER: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
 const SOCKET: &str = "passt.sock";
 /// passt writes its pid here once its forward ports are bound; the socket exists sooner.

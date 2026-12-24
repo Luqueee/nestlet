@@ -296,6 +296,24 @@ fn without_fs_verity_entries_are_hash_verified_and_damage_is_never_repaired() {
     set_mode(disk.parent().unwrap(), 0o755);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_raw_disk_is_reused_until_its_content_or_its_length_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("disk");
+    let disk = File::create(&path).unwrap();
+    disk.set_len(1 << 40).unwrap();
+    let open = || File::open(&path).unwrap();
+    let stored = format!("sparse-v1:{}", sparse_checksum("key", &open()).unwrap());
+    verify("key", &open(), &stored).unwrap();
+    verify("other", &open(), &stored).unwrap_err();
+    disk.set_len((1 << 40) + 1).unwrap();
+    verify("key", &open(), &stored).unwrap_err();
+    disk.set_len(1 << 40).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&disk, b"x", 1 << 39).unwrap();
+    verify("key", &open(), &stored).unwrap_err();
+}
+
 #[test]
 fn keys_include_manifest_limits_and_base_content() {
     let temp = tempfile::tempdir().unwrap();

@@ -5,13 +5,12 @@ use std::os::{fd::AsRawFd, unix::net::UnixStream, unix::process::CommandExt};
 use std::path::Path;
 use std::process::Command;
 
-use super::{Monitor, QemuMachine};
 #[cfg(target_os = "linux")]
-use super::{
-    nestlet_net::NestletNet,
-    passt::{self, Passt},
-};
+use super::passt::{self, Passt};
+use super::{Monitor, QemuMachine};
 use crate::diagnostics::Diagnostics;
+#[cfg(target_os = "linux")]
+use crate::nestlet_net::{Link, NestletNet};
 use crate::sys::{RawFd, output_pipe};
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
 
@@ -394,7 +393,12 @@ pub(super) fn launch(
     // Dropped with the machine, or here if the launch fails: neither program outlives its QEMU.
     let nestlet_net = match (spec.network, nestlet_net, socket.parent()) {
         (Some(network), Some(executable), Some(dir)) if network.bridge.is_none() => {
-            Some(NestletNet::start(executable, dir, network, owner)?)
+            Some(NestletNet::start(
+                executable,
+                Link::QemuSocket(dir.join("net.sock")),
+                network,
+                owner,
+            )?)
         }
         _ => None,
     };
@@ -434,7 +438,8 @@ pub(super) fn launch(
         (None, Some(socket)) => Some(passt::netdev(socket)),
         (None, None) => nestlet_net
             .as_ref()
-            .map(|helper| passt::netdev(&helper.socket)),
+            .and_then(|helper| helper.socket.as_deref())
+            .map(passt::netdev),
     };
     let (qmp_host, mut qmp_child) = if qmp_stream && monitored(spec) {
         let (host, child) = UnixStream::pair()?;

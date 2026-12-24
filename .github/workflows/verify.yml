@@ -93,6 +93,14 @@ jobs:
       - run: cd scripts && bun run setup:ci protoc
       - run: rustup run 1.99.1 cargo clippy $RUST_CRATES --all-targets --locked -- -D warnings
       - run: rustup run 1.99.1 cargo test $RUST_CRATES --locked
+      - name: The macOS VM helper builds, passes its tests and is signed
+        if: runner.os == 'macOS'
+        working-directory: helpers/vz
+        run: |
+          swift test
+          bash build.sh
+          codesign --display --entitlements - --xml .build/release/nestlet-vz-helper \
+            | grep -F com.apple.security.virtualization
       - name: Save build cache
         if: github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

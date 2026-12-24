@@ -28,15 +28,38 @@ public struct MacOSBoot: Equatable {
     public var vsockPort: UInt32
 }
 
+/// The host's end of the control channel.
+public enum Control: Equatable {
+    /// A Unix socket the helper connects to.
+    case socket(String)
+    /// A connected socket the helper inherited. The host uses it when the path of the
+    /// machine does not fit a socket address.
+    case descriptor(Int32)
+}
+
+/// The one network card of a Linux guest.
+public struct NetworkOption: Equatable {
+    /// An inherited, connected datagram socket: one Ethernet frame per datagram.
+    public var descriptor: Int32
+    public var mac: String
+
+    public init(descriptor: Int32, mac: String) {
+        self.descriptor = descriptor
+        self.mac = mac
+    }
+}
+
 /// Everything the runtime tells the helper to run a machine. Flags only: there is no other
-/// protocol.
+/// protocol, except that the helper ends when its standard input does.
 public struct HelperOptions: Equatable {
     public var boot: Boot
     public var cpus: Int
     public var memoryMiB: Int
     /// Attachment order: the first is the guest's `vda` (Linux) or its system disk (macOS).
     public var disks: [DiskOption]
-    public var controlSocket: String
+    public var control: Control
+    /// `nil` for a machine without a network: it gets no card at all.
+    public var network: NetworkOption?
 }
 
 /// `nestlet-vz-helper install`: create a macOS bundle's disk, auxiliary storage and
@@ -74,11 +97,15 @@ public struct UsageError: Error, Equatable, CustomStringConvertible {
 }
 
 private let readOnlySuffix = ",ro"
-private let linuxFlags: Set<String> = ["--kernel", "--initramfs", "--cmdline"]
+private let linuxFlags: Set<String> = [
+    "--kernel", "--initramfs", "--cmdline", "--network-fd", "--network-mac",
+]
 private let macOSFlags: Set<String> = [
     "--hardware-model", "--auxiliary-storage", "--machine-identifier", "--vsock-port",
 ]
-private let commonFlags: Set<String> = ["--boot", "--cpus", "--memory-mib", "--control-socket"]
+private let commonFlags: Set<String> = [
+    "--boot", "--cpus", "--memory-mib", "--control-socket", "--control-fd",
+]
 
 /// Split `arguments` into single-valued flags and repeated `--disk` values; `allowed` lists
 /// the flags that take exactly one value and may appear once.
@@ -117,6 +144,14 @@ private func positive(_ flag: String, _ value: String) throws -> Int {
     return number
 }
 
+/// An inherited descriptor: never one of the standard streams.
+private func descriptor(_ flag: String, _ value: String) throws -> Int32 {
+    guard let number = Int32(value), number > 2 else {
+        throw UsageError("\(flag) must be an inherited descriptor, not \(value)")
+    }
+    return number
+}
+
 /// Parse the helper's arguments (without the program name).
 public func parseCommand(_ arguments: [String]) throws -> Command {
     if arguments.first == "install" {
@@ -134,8 +169,10 @@ public func parseCommand(_ arguments: [String]) throws -> Command {
 /// path, verbatim. Every other flag takes exactly one value and may appear once. Without
 /// `--boot` the machine boots Linux directly and needs `--kernel`, `--initramfs` and
 /// `--cmdline`; `--boot macos` needs `--hardware-model`, `--auxiliary-storage`,
-/// `--machine-identifier` and `--vsock-port` and refuses the Linux flags. Unknown flags,
-/// missing values and missing required flags are errors.
+/// `--machine-identifier` and `--vsock-port` and refuses the Linux flags. The control
+/// channel is exactly one of `--control-socket` and `--control-fd`; `--network-fd` and
+/// `--network-mac` go together. Unknown flags, missing values and missing required flags
+/// are errors.
 public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
     let (single, diskValues) = try split(
         arguments, allowed: linuxFlags.union(macOSFlags).union(commonFlags), repeated: "--disk")
@@ -178,12 +215,26 @@ public func parseOptions(_ arguments: [String]) throws -> HelperOptions {
             initramfs: try required("--initramfs"),
             commandLine: try required("--cmdline"))
     }
+    let control: Control
+    switch (single["--control-socket"], single["--control-fd"]) {
+    case (let path?, nil): control = .socket(path)
+    case (nil, let number?): control = .descriptor(try descriptor("--control-fd", number))
+    default: throw UsageError("give exactly one of --control-socket and --control-fd")
+    }
+    var network: NetworkOption?
+    switch (single["--network-fd"], single["--network-mac"]) {
+    case (nil, nil): break
+    case (let number?, let mac?):
+        network = NetworkOption(descriptor: try descriptor("--network-fd", number), mac: mac)
+    default: throw UsageError("--network-fd and --network-mac go together")
+    }
     return HelperOptions(
         boot: boot,
         cpus: try positive("--cpus", try required("--cpus")),
         memoryMiB: try positive("--memory-mib", try required("--memory-mib")),
         disks: disks,
-        controlSocket: try required("--control-socket")
+        control: control,
+        network: network
     )
 }
 

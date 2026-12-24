@@ -1,7 +1,7 @@
 // Prepare a release in the working tree; review, commit and open the pull request by hand.
 //   bun run release:prepare host <version>   every crate in crates/ and their `=` pins, Cargo.lock,
 //                                            guest-assets.json, then guest:build, guest:pin, guest:check
-//                                            (needs Docker; after the merge, tag v<version>;
+//                                            for x86-64 and aarch64 (needs Docker; after the merge, tag v<version>;
 //                                            X.Y.Z-dev.N is a development version, a GitHub prerelease)
 //   bun run release:prepare sdk <version>    sdks/typescript/package.json, sdks/python/pyproject.toml and their
 //                                            locks, and the engine pins (the published engine and C library of
@@ -144,7 +144,8 @@ if (kind === 'sdk') {
   }
   for (const [path, text] of edits) await Bun.write(path, text);
   await steps.run('Cargo.lock', ['cargo', 'update', '--workspace', '--offline']);
-  for (const task of ['guest:build', 'guest:pin', 'guest:check'])
-    await steps.run(task, ['bun', 'run', task], { cwd: 'scripts' });
+  for (const arch of [[], ['--arch', 'aarch64']])
+    for (const task of ['guest:build', 'guest:pin', 'guest:check'])
+      await steps.run([task, ...arch].join(' '), ['bun', 'run', task, ...arch], { cwd: 'scripts' });
   console.log(`crates ${current} -> ${version}: commit, merge, then tag v${version}`);
 }

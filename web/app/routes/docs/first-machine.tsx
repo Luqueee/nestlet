@@ -59,8 +59,8 @@ export default function FirstMachine() {
         <p>
           <code>--rm</code> deletes the machine when the command ends; without it, the machine keeps
           running until you delete it with <code>nestlet rm -f</code>. The machine has no network
-          access unless you add <code>--network</code>, which needs the <code>passt</code> package
-          on your computer.
+          access unless you add <code>--network</code>, which on Linux needs the <code>passt</code>{" "}
+          package.
         </p>
 
         <h2>Check the guest kernel</h2>

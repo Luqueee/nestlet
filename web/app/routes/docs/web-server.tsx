@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { CodeBlock } from "../../features/docs/code";
 import { docMeta } from "../../features/docs/nav";
 import { Checklist, Lesson, Note, PageHeader } from "../../features/docs/parts";
@@ -38,7 +39,9 @@ export default function WebServer() {
                   Node 24 or later, for <code>await using</code>
                 </>,
                 <>
-                  Linux x86-64 with read and write access to <code>/dev/kvm</code>
+                  Linux x86-64 with read and write access to <code>/dev/kvm</code>. On an Apple
+                  Silicon Mac, <Link to="/docs/installation">install a host</Link> 0.7.3 or later,
+                  set <code>NESTLET_SOCKET</code> to its socket and use an SDK newer than 0.8.2
                 </>,
               ]}
             />

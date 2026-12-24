@@ -67,7 +67,7 @@ pub(crate) fn embedded_service(
         backend.clone(),
         store.root().to_owned(),
         host,
-        prefix.join("bin/qemu-img"),
+        Some(prefix.join("bin/qemu-img")),
     );
     let volumes = crate::VolumeStore::open_volatile(storage)?;
     let images = crate::ImageCatalog::open_embedded(storage, crate::ImageLimits::default())?;
@@ -100,9 +100,9 @@ pub(crate) fn embedded_service(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Config {
-    /// `$XDG_RUNTIME_DIR/nestlet/host.sock` when absent; ignored under `--managed`.
+    /// [`install::default_socket`] when absent; ignored under `--managed`.
     socket: Option<PathBuf>,
-    /// QEMU with tools from `PATH` when absent.
+    /// QEMU with tools from `PATH` when absent; on macOS, VZ with a Linux guest.
     #[serde(default)]
     backend: Backend,
     /// Removed; kept only to fail with the replacement instead of "unknown field".
@@ -208,7 +208,8 @@ enum Backend {
         qemu_img: Option<PathBuf>,
     },
     Vz {
-        helper: PathBuf,
+        /// The helper of this version when absent.
+        helper: Option<PathBuf>,
         #[serde(default)]
         guest: Guest,
         bundle: Option<PathBuf>,
@@ -225,6 +226,13 @@ enum Guest {
 
 impl Default for Backend {
     fn default() -> Self {
+        if cfg!(target_os = "macos") {
+            return Backend::Vz {
+                helper: None,
+                guest: Guest::Linux,
+                bundle: None,
+            };
+        }
         Backend::Qemu {
             qemu: None,
             qemu_img: None,
@@ -233,7 +241,7 @@ impl Default for Backend {
 }
 
 impl Backend {
-    /// A VZ backend names its guest, and a macOS guest names its bundle.
+    /// A macOS guest names its bundle.
     fn validate(&self) -> io::Result<()> {
         if let Backend::Vz { guest, bundle, .. } = self {
             match (guest, bundle) {
@@ -353,7 +361,28 @@ impl Config {
         }
         config.backend.validate()?;
         config.validate_machines()?;
+        config.validate_vz()?;
         Ok(config)
+    }
+
+    /// Refuse the fields that name what a VZ host does not have.
+    fn validate_vz(&self) -> io::Result<()> {
+        if !matches!(self.backend, Backend::Vz { .. }) {
+            return Ok(());
+        }
+        for (present, field, feature) in [
+            (!self.bridges.is_empty(), "bridges", "bridges are"),
+            (self.build.is_some(), "build", "image builds are"),
+            (self.firmware.is_some(), "firmware", "system disks are"),
+            (self.passt.is_some(), "passt", "passt is"),
+        ] {
+            if present {
+                return Err(invalid(format!(
+                    "invalid host JSON configuration: field `{field}`: {feature} not available on macOS; delete the field"
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// The socket to bind or connect to.
@@ -443,17 +472,14 @@ impl Config {
         Host::new(assets)
     }
 
-    fn into_service(self, host: Arc<Host>, ttl: Duration) -> io::Result<machines::Service> {
-        let Backend::Qemu { qemu, qemu_img } = &self.backend else {
-            // A VZ host serves no machines.
-            return Ok(machines::Service::unconfigured());
-        };
-        let (qemu, qemu_img) = (qemu.clone(), qemu_img.clone());
-        let system = install::is_system();
-        let store_dir = self.store_path()?;
-        faults::install(self.faults);
-        let (code, vars_template) = match self.firmware {
-            Some(firmware) => (firmware.code, firmware.vars_template),
+    /// The QEMU that runs machines, with its firmware and its network, and its `qemu-img`.
+    fn qemu(
+        &self,
+        qemu: Option<PathBuf>,
+        qemu_img: Option<PathBuf>,
+    ) -> io::Result<(QemuBackend, PathBuf)> {
+        let (code, vars_template) = match &self.firmware {
+            Some(firmware) => (firmware.code.clone(), firmware.vars_template.clone()),
             None => install::find_firmware()?,
         };
         let firmware = Firmware {
@@ -471,28 +497,25 @@ impl Config {
                 )));
             }
         }
-        let store = SystemDiskStore::open(&store_dir)?;
-        let backend = QemuBackend::new(
-            tool("qemu-system-x86_64", qemu.clone())?,
-            tool("qemu-img", qemu_img.clone())?,
-        )
-        .with_firmware(firmware);
+        let qemu_img = tool("qemu-img", qemu_img)?;
+        let backend = QemuBackend::new(tool("qemu-system-x86_64", qemu)?, qemu_img.clone())
+            .with_firmware(firmware);
         #[cfg(not(target_os = "linux"))]
         if self.passt.is_some() {
             return Err(invalid("passt serves the network of Linux hosts only"));
         }
         // A passt the operator names must work; one that is merely absent only turns NAT off.
         #[cfg(target_os = "linux")]
-        let passt = match self.passt {
+        let passt = match &self.passt {
             Some(path) if !path.is_absolute() => {
                 return Err(invalid("the passt override must be an absolute path"));
             }
-            Some(path) => Some(tool("passt", Some(path))?),
+            Some(path) => Some(tool("passt", Some(path.clone()))?),
             None => tool("passt", None).ok(),
         };
         #[cfg(target_os = "linux")]
         let backend = match passt {
-            Some(passt) if system => backend
+            Some(passt) if install::is_system() => backend
                 .with_passt(passt)
                 .with_passt_dir(install::private_passt_dir()?),
             Some(passt) => backend.with_passt(passt),
@@ -500,23 +523,39 @@ impl Config {
         };
         #[cfg(target_os = "linux")]
         let backend = crate::host::with_test_network(backend);
-        let nat = match (
-            self.nat,
-            nestlet_vmm::Backend::capabilities(&backend).user_network,
-        ) {
+        Ok((backend, qemu_img))
+    }
+
+    fn into_service(mut self, host: Arc<Host>, ttl: Duration) -> io::Result<machines::Service> {
+        let system = install::is_system();
+        let store_dir = self.store_path()?;
+        faults::install(self.faults.take());
+        let (backend, qemu_img): (Arc<dyn nestlet_vmm::Backend>, _) = match &self.backend {
+            // A macOS guest runs no images, and those are what a VZ host has machines of.
+            Backend::Vz {
+                guest: Guest::MacOs,
+                ..
+            } => return Ok(machines::Service::unconfigured()),
+            Backend::Vz { .. } => (host.backend().clone(), None),
+            Backend::Qemu { qemu, qemu_img } => {
+                let (backend, qemu_img) = self.qemu(qemu.clone(), qemu_img.clone())?;
+                (Arc::new(backend), Some(qemu_img))
+            }
+        };
+        let store = SystemDiskStore::open(&store_dir)?;
+        #[cfg(unix)]
+        if backend.disks().overlay_format() == crate::DiskFormat::Raw {
+            one_volume([store.root(), &self.cache_path()?, host.boot_image()])?;
+        }
+        let user_network = backend.capabilities().user_network;
+        let nat = match (self.nat, user_network) {
             (false, _) => machines::addressing::Nat::Forbidden,
             (true, None) => machines::addressing::Nat::NoPasst,
             (true, Some(_)) => machines::addressing::Nat::Available,
         };
-        let forwards = nestlet_vmm::Backend::capabilities(&backend)
-            .user_network
-            .is_some_and(|network| network.host_forwards);
-        let runtime = machines::qemu::QemuRuntime::new(
-            Arc::new(backend),
-            store.root().to_owned(),
-            host,
-            tool("qemu-img", qemu_img.clone())?,
-        );
+        let forwards = user_network.is_some_and(|network| network.host_forwards);
+        let runtime =
+            machines::qemu::QemuRuntime::new(backend, store.root().to_owned(), host, qemu_img);
         let volumes = crate::VolumeStore::open_for_mode(store.root(), system)?;
         let image_defaults = crate::ImageLimits::default();
         let images = crate::ImageCatalog::open(
@@ -588,6 +627,24 @@ impl Config {
     }
 }
 
+/// Raw disks are cloned, which a file system does only within itself: refuse paths on several
+/// before a machine fails for it.
+#[cfg(unix)]
+fn one_volume(paths: [&Path; 3]) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let [store, cache, guest] = paths;
+    let volume = |path: &Path| fs::metadata(path).map(|meta| meta.dev());
+    if volume(store)? == volume(cache)? && volume(store)? == volume(guest)? {
+        return Ok(());
+    }
+    Err(invalid(format!(
+        "the machine store {}, the image cache {} and the guest files {} must be on one volume: move them, or set `store` and `cache_dir` in the host configuration",
+        store.display(),
+        cache.display(),
+        guest.display()
+    )))
+}
+
 /// The files and tools of a host; overrides and the cache directory must be absolute.
 fn host_assets(
     guest: install::GuestAssets,
@@ -605,7 +662,7 @@ fn host_assets(
             guest,
             bundle,
         } => {
-            let overrides = vec![Some(helper.clone()), bundle.clone()];
+            let overrides = vec![helper.clone(), bundle.clone()];
             let guest = match (guest, bundle) {
                 (Guest::MacOs, Some(bundle)) => VzGuest::MacOs { bundle },
                 _ => VzGuest::Linux,

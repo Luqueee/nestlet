@@ -152,6 +152,25 @@ fn selects_the_manifest_of_the_requested_guest_architecture() {
         );
     }
 
+    // Distribution images for ARM64 name the variant `v8`, which every ARM64 CPU runs.
+    for (arch, guest, variant, runs) in [
+        ("arm64", GuestArch::Arm64, "v8", true),
+        ("arm64", GuestArch::Arm64, "v9", false),
+        ("amd64", GuestArch::Amd64, "v3", false),
+    ] {
+        for descriptor_platform in [true, false] {
+            let mut f = Fixture::new();
+            f.config["variant"] = json!(variant);
+            publish_for(&mut f, arch, descriptor_platform);
+            if descriptor_platform {
+                let mut index = f.read_index();
+                index["manifests"][0]["platform"]["variant"] = json!(variant);
+                f.index(index);
+            }
+            assert_eq!(verify(&f, guest).is_ok(), runs, "{arch}/{variant}");
+        }
+    }
+
     // A descriptor for the requested architecture whose configuration disagrees.
     let mut f = Fixture::new();
     publish_for(&mut f, "amd64", true);

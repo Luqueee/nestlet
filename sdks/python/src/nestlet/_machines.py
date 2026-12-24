@@ -672,17 +672,16 @@ class Machines:
             request.ownership_mode = workload_pb2.OWNERSHIP_MODE_LEASE
         elif detached:
             request.ownership_mode = workload_pb2.OWNERSHIP_MODE_DETACHED
-        needed = ["system_disks"]
+        needed = "system_disks"
         if system is not None:
             request.disk_id = disk_ref("system", system)
         elif image is not None:
             request.image.CopyFrom(image_ref("image", image))
-            needed.append("images")
+            needed = "images"
         elif snapshot is not None:
             request.snapshot, request.snapshot_id = snapshot_ref("snapshot", snapshot)
-            needed.append("disk_snapshots")
-        for capability in needed:
-            await self._session.require("start", capability)
+            needed = "disk_snapshots"
+        await self._session.require("start", needed)
         reply = await replayed(
             "start",
             partial(

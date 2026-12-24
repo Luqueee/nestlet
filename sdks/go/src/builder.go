@@ -187,15 +187,14 @@ func (b *MachineBuilder) Start(ctx context.Context) (*Machine, error) {
 		SnapshotId:       b.snapshotID,
 	}
 	req.DiskId = b.system
-	if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.SystemDisks }, ""); err != nil {
-		return nil, err
-	}
-	if b.snapshot != "" {
-		if _, err := b.client.gate(ctx, "start", func(h *HostCapabilities) bool { return h.DiskSnapshots }, ""); err != nil {
+	if b.image == nil {
+		offered := func(h *HostCapabilities) bool { return h.SystemDisks }
+		if b.snapshot != "" {
+			offered = func(h *HostCapabilities) bool { return h.DiskSnapshots }
+		}
+		if _, err := b.client.gate(ctx, "start", offered, ""); err != nil {
 			return nil, err
 		}
-	}
-	if b.image == nil {
 		return b.send(ctx, req)
 	}
 	imageHost, imageReference, err := imageParts("image", b.image)

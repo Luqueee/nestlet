@@ -13,6 +13,8 @@ It needs Python 3.11 or later. What pip installs depends on the platform:
 | Linux x86-64, glibc 2.28 or later | The client and the engine: QEMU, firmware and guest files, about 63 MB to download | In this process, or on a host you name |
 | Any other | The client alone | Only on a [host you name](#external-hosts) |
 
+On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
+
 The engine also needs read and write access to `/dev/kvm` and unprivileged user namespaces. It looks for no installed QEMU or `nestletd` and downloads nothing except the images you ask for.
 
 ## First machine

@@ -29,6 +29,10 @@ pub(super) struct Manifest {
     /// Where the files of one version live; `{version}` stands for it and the file name follows.
     base_url: String,
     files: Vec<Entry>,
+    /// The files of a macOS host, which come in its archive. The digest of a raw disk leaves its
+    /// holes out (`sparse`).
+    #[serde(default)]
+    aarch64_files: Vec<Entry>,
 }
 
 #[derive(Deserialize)]
@@ -82,8 +86,11 @@ impl Manifest {
     }
 
     fn parse(text: &str) -> io::Result<Self> {
-        let manifest: Self = serde_json::from_str(text)
+        let mut manifest: Self = serde_json::from_str(text)
             .map_err(|error| invalid(format!("invalid guest-assets.json: {error}")))?;
+        if cfg!(target_os = "macos") {
+            manifest.files = std::mem::take(&mut manifest.aarch64_files);
+        }
         let names: Vec<_> = manifest.files.iter().map(|f| f.name.as_str()).collect();
         if names != install::GUEST_FILES {
             return Err(invalid(format!(
@@ -172,33 +179,37 @@ fn named(entry: &Entry) -> impl Fn(io::Error) -> io::Error + '_ {
     move |error| io::Error::new(error.kind(), format!("{}: {error}", entry.name))
 }
 
-/// The four files of `dir` against the manifest.
-fn matches(dir: &Path, manifest: &Manifest) -> bool {
-    manifest.files.iter().all(|entry| {
-        let digest = || -> io::Result<(u64, String)> {
-            let mut file = File::open(dir.join(&entry.name))?;
-            let (mut hasher, mut size) = (Sha256::new(), 0);
-            let mut buffer = vec![0; 1 << 20];
-            loop {
-                let n = file.read(&mut buffer)?;
-                if n == 0 {
-                    return Ok((size, hex(hasher)));
-                }
-                size += n as u64;
-                hasher.update(&buffer[..n]);
-            }
-        };
-        digest().is_ok_and(|(size, digest)| size == entry.size && digest == entry.sha256)
-    })
+/// The first of the four files that is not in `dir` as the manifest has it.
+fn mismatch<'a>(dir: &Path, manifest: &'a Manifest) -> Option<&'a str> {
+    let is_pinned = |entry: &Entry| -> io::Result<bool> {
+        let mut file = File::open(dir.join(&entry.name))?;
+        let mut hasher = Sha256::new();
+        if file.metadata()?.len() != entry.size {
+            return Ok(false);
+        }
+        if entry.name.ends_with(".raw") {
+            crate::sparse::hash_blocks(&mut hasher, &file)?;
+        } else {
+            io::copy(&mut file, &mut hasher)?;
+        }
+        Ok(hex(hasher) == entry.sha256)
+    };
+    manifest
+        .files
+        .iter()
+        .find(|entry| !is_pinned(entry).unwrap_or(false))
+        .map(|entry| entry.name.as_str())
 }
 
 /// Whether the four guest files in `dir` are the ones this binary pins. A binary whose manifest holds
 /// placeholder digests (a build that has no published assets) cannot check and accepts them.
 pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
     let manifest = Manifest::embedded()?;
-    if manifest.published() && !matches(dir, &manifest) {
+    if manifest.published()
+        && let Some(name) = mismatch(dir, &manifest)
+    {
         return Err(invalid(format!(
-            "the guest assets in {} are not the ones pinned by nestletd {}",
+            "the guest assets in {} are not the ones pinned by nestletd {}: {name} differs",
             dir.display(),
             install::VERSION
         )));
@@ -248,7 +259,7 @@ pub(super) async fn install(
                 ),
             ));
         }
-        if matches(target, manifest) {
+        if mismatch(target, manifest).is_none() {
             return Ok(Outcome::Current);
         }
     }
@@ -290,6 +301,36 @@ pub(super) async fn install(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn guest_files_that_are_not_the_pinned_ones_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in install::GUEST_FILES {
+            fs::write(dir.path().join(name), b"not the asset").unwrap();
+        }
+        let error = verify_dir(dir.path()).unwrap_err().to_string();
+        assert!(error.contains("not the ones pinned"), "{error}");
+        assert!(error.contains(&dir.path().display().to_string()), "{error}");
+    }
+
+    #[test]
+    fn the_embedded_manifest_is_valid_for_this_version() {
+        let manifest = Manifest::embedded().unwrap();
+        assert_eq!(manifest.version, install::VERSION);
+        // A binary is released only with the digests of the published files (`bun run guest:pin`).
+        assert!(manifest.published());
+        assert!(
+            manifest
+                .url("kernel")
+                .ends_with(&format!("/v{}/kernel", install::VERSION))
+        );
+    }
+}
+
+/// A macOS host installs no guest files.
+#[cfg(all(test, target_os = "linux"))]
+mod install_tests {
     use super::*;
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
@@ -378,30 +419,6 @@ mod tests {
             .collect();
         names.sort();
         names
-    }
-
-    #[test]
-    fn guest_files_that_are_not_the_pinned_ones_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        for name in install::GUEST_FILES {
-            fs::write(dir.path().join(name), b"not the asset").unwrap();
-        }
-        let error = verify_dir(dir.path()).unwrap_err().to_string();
-        assert!(error.contains("not the ones pinned"), "{error}");
-        assert!(error.contains(&dir.path().display().to_string()), "{error}");
-    }
-
-    #[test]
-    fn the_embedded_manifest_is_valid_for_this_version() {
-        let manifest = Manifest::embedded().unwrap();
-        assert_eq!(manifest.version, install::VERSION);
-        // A binary is released only with the digests of the published files (`bun run guest:pin`).
-        assert!(manifest.published());
-        assert!(
-            manifest
-                .url("kernel")
-                .ends_with(&format!("/v{}/kernel", install::VERSION))
-        );
     }
 
     #[tokio::test]

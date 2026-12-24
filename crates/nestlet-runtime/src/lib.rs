@@ -31,6 +31,7 @@ mod run;
 mod runtime_storage;
 #[cfg(target_os = "linux")]
 pub mod shared_volume;
+mod sparse;
 mod state;
 mod system_disks;
 #[cfg(target_os = "linux")]

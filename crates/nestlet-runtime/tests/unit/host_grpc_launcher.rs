@@ -83,13 +83,18 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
     let dir = tempfile::tempdir().unwrap();
     let load = |value: &serde_json::Value| load_value(dir.path(), value);
     let defaults = Config::parse(b"{}").unwrap();
-    assert!(matches!(
-        defaults.backend,
+    assert!(match defaults.backend {
+        Backend::Vz {
+            helper: None,
+            guest: Guest::Linux,
+            bundle: None,
+        } => cfg!(target_os = "macos"),
         Backend::Qemu {
             qemu: None,
-            qemu_img: None
-        }
-    ));
+            qemu_img: None,
+        } => !cfg!(target_os = "macos"),
+        _ => false,
+    });
     assert_eq!(defaults.max_machines, 4);
     assert_eq!(defaults.lease_ms, 3000);
     assert!(defaults.store.is_none() && defaults.registries.is_none() && defaults.nat);
@@ -98,6 +103,7 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
     assert!(defaults.passt.is_none());
     let base = serde_json::json!({
         "socket": "/tmp/host.sock",
+        "backend": { "kind": "qemu" },
         "store": absolute("/store"),
         "firmware": { "code": absolute("/code.fd"), "vars_template": absolute("/vars.fd") },
         "bridges": ["br0"],
@@ -145,7 +151,7 @@ fn removed_fields_fail_naming_the_replacement() {
 }
 
 #[test]
-fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
+fn the_vz_backend_takes_one_helper_and_nothing_else() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");
     let config = |backend: serde_json::Value| {
@@ -158,8 +164,8 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
         Config::load(&path)
     };
     assert!(config(serde_json::json!({ "kind": "vz", "helper": "/h" })).is_ok());
+    assert!(config(serde_json::json!({ "kind": "vz" })).is_ok());
     for (backend, expected) in [
-        (serde_json::json!({ "kind": "vz" }), "helper"),
         (
             serde_json::json!({ "kind": "vz", "helper": "/h", "qemu": "/q" }),
             "qemu",
@@ -224,19 +230,43 @@ fn the_vz_backend_takes_one_required_helper_and_nothing_else() {
         )
     };
     let error = host(Backend::Vz {
-        helper: "relative".into(),
+        helper: Some("relative".into()),
         guest: Guest::Linux,
         bundle: None,
     })
     .unwrap_err();
     assert!(error.to_string().contains("absolute"), "{error}");
     let error = host(Backend::Vz {
-        helper: "/h".into(),
+        helper: Some("/h".into()),
         guest: Guest::MacOs,
         bundle: Some("relative".into()),
     })
     .unwrap_err();
     assert!(error.to_string().contains("absolute"), "{error}");
+}
+
+#[test]
+fn a_vz_host_refuses_fields_that_name_what_it_lacks() {
+    for (field, value) in [
+        ("bridges", serde_json::json!(["br0"])),
+        ("passt", absolute("/passt").into()),
+        (
+            "firmware",
+            serde_json::json!({ "code": absolute("/c"), "vars_template": absolute("/v") }),
+        ),
+        ("build", serde_json::json!({ "disk_id": "builder" })),
+    ] {
+        let mut config = serde_json::json!({ "backend": { "kind": "vz" } });
+        config[field] = value;
+        let error = Config::parse(config.to_string().as_bytes())
+            .err()
+            .unwrap_or_else(|| panic!("accepted {field}"));
+        let text = error.to_string();
+        assert!(
+            text.contains(&format!("field `{field}`")) && text.contains("not available on macOS"),
+            "{text}"
+        );
+    }
 }
 
 fn system_config_with_faults(faults: serde_json::Value) -> serde_json::Value {

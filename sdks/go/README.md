@@ -20,6 +20,8 @@ after changing the native runtime, build `nestlet-ffi`, then run
 Release preparation replaces development artifacts with an attested engine; development artifacts are
 not accepted for release.
 
+On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and pass the socket it prints to `Dial`. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
+
 ```go
 package main
 

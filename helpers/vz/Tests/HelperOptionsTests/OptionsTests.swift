@@ -28,7 +28,30 @@ final class OptionsTests: XCTestCase {
                 DiskOption(path: "/d/work.raw", readOnly: false),
                 DiskOption(path: "/d/input.raw", readOnly: true),
             ],
-            controlSocket: "/run/control.sock"))
+            control: .socket("/run/control.sock"), network: nil))
+    }
+
+    func testTheControlChannelIsOneSocketOrOneInheritedDescriptor() throws {
+        let without = Array(rustArguments.dropLast(2))
+        XCTAssertEqual(try parseOptions(without + ["--control-fd", "7"]).control, .descriptor(7))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--control-fd", "7"]))
+        XCTAssertThrowsError(try parseOptions(without))
+        for bad in ["2", "0", "-1", "x", "", "99999999999"] {
+            XCTAssertThrowsError(try parseOptions(without + ["--control-fd", bad]), bad)
+        }
+    }
+
+    func testANetworkCardNeedsItsDescriptorAndItsAddress() throws {
+        let mac = "52:54:00:12:34:56"
+        XCTAssertEqual(
+            try parseOptions(rustArguments + ["--network-fd", "9", "--network-mac", mac]).network,
+            NetworkOption(descriptor: 9, mac: mac))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--network-fd", "9"]))
+        XCTAssertThrowsError(try parseOptions(rustArguments + ["--network-mac", mac]))
+        XCTAssertThrowsError(
+            try parseOptions(rustArguments + ["--network-fd", "1", "--network-mac", mac]))
+        XCTAssertThrowsError(
+            try parseOptions(macOSArguments + ["--network-fd", "9", "--network-mac", mac]))
     }
 
     func testParsesTheMacOSArgumentsTheRuntimeSends() throws {
@@ -38,7 +61,7 @@ final class OptionsTests: XCTestCase {
                 machineIdentifier: "/i/machine-id.bin", vsockPort: 1024)),
             cpus: 2, memoryMiB: 512,
             disks: [DiskOption(path: "/i/disk.img", readOnly: false)],
-            controlSocket: "/run/control.sock"))
+            control: .socket("/run/control.sock"), network: nil))
         XCTAssertEqual(try parseCommand(macOSArguments), .run(try parseOptions(macOSArguments)))
     }
 

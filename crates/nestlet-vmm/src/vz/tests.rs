@@ -89,7 +89,7 @@ fn wait_exit(machine: &mut dyn Machine) -> ExitStatus {
 }
 
 #[test]
-fn vz_declares_linux_aarch64_a_hypervisor_console_and_no_network() {
+fn vz_declares_linux_aarch64_a_hypervisor_console_and_a_network_only_with_its_helper() {
     let backend = VzBackend::new("helper".into());
     let caps = backend.capabilities();
     assert_eq!(caps.platforms, &[Platform::LINUX_AARCH64]);
@@ -98,6 +98,12 @@ fn vz_declares_linux_aarch64_a_hypervisor_console_and_no_network() {
     assert!(caps.user_network.is_none());
     assert_eq!(backend.name(), "vz");
     assert_eq!(backend.disks().overlay_format(), DiskFormat::Raw);
+
+    let backend = backend.with_nestlet_net("nestlet-net".into());
+    let network = backend.capabilities().user_network.unwrap();
+    assert_eq!(network.dns, std::net::Ipv4Addr::new(10, 0, 2, 2));
+    assert!(network.host_forwards);
+    assert!(!backend.capabilities().bridge_network);
 }
 
 #[test]
@@ -134,7 +140,27 @@ fn helper_args_carry_resources_boot_and_disks_in_attachment_order() {
 }
 
 fn helper_args_for(spec: &MachineSpec<'_>) -> Vec<OsString> {
-    argv::helper_args(spec, Path::new("/run/control.sock")).unwrap()
+    argv::helper_args(spec, &Control::Socket(Path::new("/run/control.sock")), None).unwrap()
+}
+
+#[test]
+fn inherited_descriptors_replace_the_socket_path_and_add_the_network_card() {
+    let (stream, _peer) = LocalStream::pair().unwrap();
+    let fd = stream.as_raw_fd().to_string();
+    let args = argv::helper_args(&spec("c", &[]), &Control::Connected(stream), Some(9)).unwrap();
+    let args = strings(&args);
+    assert_eq!(
+        args[args.len() - 6..],
+        [
+            "--control-fd",
+            &fd,
+            "--network-fd",
+            "9",
+            "--network-mac",
+            "52:54:00:12:34:56",
+        ]
+    );
+    assert!(!args.iter().any(|arg| arg == "--control-socket"));
 }
 
 #[test]
@@ -148,7 +174,7 @@ fn a_command_line_is_one_argument_whatever_it_contains() {
 }
 
 #[test]
-fn paths_pass_through_exactly_and_offer_no_network_flag() {
+fn paths_pass_through_exactly_and_a_machine_without_network_has_no_network_flag() {
     let odd = OsString::from_vec(b"/d/we ird,\xff\"'.raw".to_vec());
     let path = PathBuf::from(odd.clone());
     let disks = [DiskAttach {
@@ -170,7 +196,8 @@ fn paths_pass_through_exactly_and_offer_no_network_flag() {
 #[test]
 fn disks_that_the_helper_would_misread_are_rejected() {
     let ambiguous = [disk("/d/x,ro", false)];
-    let error = argv::helper_args(&spec("c", &ambiguous), Path::new("/s")).unwrap_err();
+    let socket = Control::Socket(Path::new("/s"));
+    let error = argv::helper_args(&spec("c", &ambiguous), &socket, None).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     // A read-only disk with that name is unambiguous: one suffix is stripped.
     let read_only = [disk("/d/x,ro", true)];
@@ -181,7 +208,7 @@ fn disks_that_the_helper_would_misread_are_rejected() {
         format: DiskFormat::Qcow2,
         ..disk("/d/x.qcow2", false)
     }];
-    let error = argv::helper_args(&spec("c", &qcow2), Path::new("/s")).unwrap_err();
+    let error = argv::helper_args(&spec("c", &qcow2), &socket, None).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
     assert!(error.to_string().contains("raw"));
 }
@@ -209,6 +236,126 @@ fn launch_passes_the_arguments_to_the_helper() {
         recorded.lines().collect::<Vec<_>>(),
         helper_args_for_strings(&spec("console=hvc0", &disks))
     );
+}
+
+/// The value that follows `flag` in the arguments of a script.
+const VALUE_OF: &str = r#"value_of() {
+    wanted=$1; shift
+    while [ $# -gt 0 ]; do [ "$1" = "$wanted" ] && { echo "$2"; return; }; shift; done
+}
+"#;
+
+#[test]
+fn a_connected_control_stream_reaches_the_helper_and_closes_with_it() {
+    use std::io::Read;
+    let dir = Dir::new();
+    let helper = dir.script(
+        "helper",
+        &format!("{VALUE_OF}fd=$(value_of --control-fd \"$@\"); echo hello >&$fd"),
+    );
+    let backend = VzBackend::new(helper);
+    let (mut host, child) = LocalStream::pair().unwrap();
+    host.set_read_timeout(Some(TIMEOUT)).unwrap();
+    let mut machine = backend
+        .launch_connected(&spec("c", &[]), &dir.0, child, TIMEOUT)
+        .unwrap();
+    // The end of the stream arrives only if this process kept no copy of the helper's end.
+    let mut received = String::new();
+    host.read_to_string(&mut received).unwrap();
+    assert_eq!(received, "hello\n");
+    assert!(wait_exit(machine.as_mut()).success());
+}
+
+#[test]
+fn a_helper_sees_the_end_of_its_input_when_the_machine_is_dropped() {
+    let dir = Dir::new();
+    let ended = dir.0.join("ended");
+    let helper = dir.script(
+        "helper",
+        &format!("cat > /dev/null; echo > '{}'", ended.display()),
+    );
+    let backend = VzBackend::new(helper);
+    let machine = backend
+        .launch(&spec("c", &[]), Path::new("/s"), TIMEOUT)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!ended.exists(), "the input closed while the machine ran");
+    drop(machine);
+    let deadline = Instant::now() + TIMEOUT;
+    while !ended.exists() {
+        assert!(Instant::now() < deadline, "the helper never saw the end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_network_starts_its_helper_first_and_joins_both_with_one_socket() {
+    let dir = Dir::new();
+    let config = dir.0.join("config");
+    // Sends a frame on its end, then serves until its input closes.
+    let net = dir.script(
+        "net",
+        &format!(
+            "read -r config; echo \"$config\" > '{}'\nfd=${{config#*\\\"datagram_fd\\\":}}; fd=${{fd%%[,\\}}]*}}\nprintf frame >&$fd; echo ready; cat > /dev/null",
+            config.display()
+        ),
+    );
+    let frame = dir.0.join("frame");
+    let helper = dir.script(
+        "helper",
+        &format!(
+            "{VALUE_OF}fd=$(value_of --network-fd \"$@\"); dd bs=100 count=1 <&$fd > '{}' 2> /dev/null",
+            frame.display()
+        ),
+    );
+    let backend = VzBackend::new(helper).with_nestlet_net(net);
+    let network = crate::NetworkConfig {
+        forwards: vec![crate::TcpForward {
+            host: "127.0.0.1:8080".parse().unwrap(),
+            guest: "10.0.2.15:80".parse().unwrap(),
+        }],
+        ..Default::default()
+    };
+    let mut with = spec("c", &[]);
+    with.network = Some(&network);
+    let mut machine = backend.launch(&with, Path::new("/s"), TIMEOUT).unwrap();
+    assert!(wait_exit(machine.as_mut()).success());
+    assert_eq!(fs::read(&frame).unwrap(), b"frame");
+    let config: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    assert_eq!(config["guest"], "10.0.2.15/24");
+    assert_eq!(config["gateway"], "10.0.2.2");
+    assert_eq!(config["forwards"][0]["guest"], 80);
+    assert!(config.get("qemu_socket").is_none());
+}
+
+#[test]
+fn a_network_helper_that_fails_stops_the_launch_and_says_why() {
+    let dir = Dir::new();
+    let ran = dir.0.join("ran");
+    let helper = dir.script("helper", &format!("touch '{}'", ran.display()));
+    let net = dir.script("net", "echo 'port 8080 is taken' >&2; exit 1");
+    let backend = VzBackend::new(helper).with_nestlet_net(net);
+    let network = crate::NetworkConfig::default();
+    let mut with = spec("c", &[]);
+    with.network = Some(&network);
+    let error = backend.launch(&with, Path::new("/s"), TIMEOUT).unwrap_err();
+    assert!(error.to_string().contains("port 8080 is taken"), "{error}");
+    assert!(!ran.exists(), "the helper was started");
+}
+
+#[test]
+fn a_guest_that_cannot_set_up_its_network_is_seen_past_a_long_boot_console() {
+    let dir = Dir::new();
+    let helper = dir.script(
+        "helper",
+        "head -c 20000 /dev/zero | tr '\\0' x >&2; echo 'NESTLET_NETWORK_SETUP_FAILED!' >&2",
+    );
+    let mut machine = VzBackend::new(helper)
+        .launch(&spec("c", &[]), Path::new("/s"), TIMEOUT)
+        .unwrap();
+    wait_exit(machine.as_mut());
+    machine.diagnostics(true);
+    assert!(machine.guest_network_failed());
 }
 
 #[test]

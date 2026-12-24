@@ -2,10 +2,12 @@ use super::FileId;
 use std::ffi::CString;
 use std::fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions};
 use std::io::{self, Read};
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::Child;
+use std::process::{Child, Command};
 
 pub use std::fs::canonicalize;
 pub use std::os::fd::{OwnedFd, RawFd};
@@ -22,6 +24,70 @@ pub fn output_pipe() -> io::Result<(OutputReader, OwnedFd)> {
     let (reader, writer) = LocalStream::pair()?;
     reader.set_nonblocking(true)?;
     Ok((reader, writer.into()))
+}
+
+/// Two connected ends that carry one Ethernet frame per datagram. The kernel drops frames when
+/// a buffer fills, so both ends get more than the few KiB of the default.
+pub(crate) fn frame_pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    let (left, right) = std::os::unix::net::UnixDatagram::pair()?;
+    let ends: (OwnedFd, OwnedFd) = (left.into(), right.into());
+    for end in [&ends.0, &ends.1] {
+        for (option, bytes) in [(libc::SO_SNDBUF, 1 << 20), (libc::SO_RCVBUF, 4 << 20)] {
+            let bytes: libc::c_int = bytes;
+            // SAFETY: the option takes an int, and the descriptor is open.
+            let set = unsafe {
+                libc::setsockopt(
+                    end.as_raw_fd(),
+                    libc::SOL_SOCKET,
+                    option,
+                    (&raw const bytes).cast(),
+                    size_of::<libc::c_int>() as libc::socklen_t,
+                )
+            };
+            if set != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+    }
+    Ok(ends)
+}
+
+/// Let `command` inherit `fds`, which must stay open until it is spawned.
+pub(crate) fn keep_open(command: &mut Command, fds: &[RawFd]) {
+    let fds = fds.to_vec();
+    // SAFETY: only fcntl runs between fork and exec, and it is async-signal-safe.
+    unsafe {
+        command.pre_exec(move || {
+            for &fd in &fds {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+/// Close every descriptor of the host in the child except the standard streams and `keep`.
+///
+/// macOS marks a pipe or a socket as private only after it exists. A child forked in between
+/// would hold the pipe that tells another machine its host is alive.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn close_others(command: &mut Command, keep: &[RawFd]) {
+    let keep = keep.to_vec();
+    // SAFETY: only getdtablesize and fcntl run between fork and exec; neither allocates or locks.
+    unsafe {
+        command.pre_exec(move || {
+            for fd in 3..libc::getdtablesize() {
+                if !keep.contains(&fd) {
+                    // An unused number answers EBADF.
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Nothing to prepare: the spawner asks the kernel for each child.

@@ -66,16 +66,20 @@ keeps the CPU and memory defaults.
 ## VZ backend (Linux aarch64 guest on Apple Silicon)
 
 **Status: experimental; run on one Mac.** The `vz` backend runs a Linux aarch64 guest on
-Virtualization.framework. It has been exercised on a single machine (MacBook Pro, Apple M5, macOS
-27.2.1, Swift 6.4.2) and nowhere else; the evidence table lists exactly what ran. It makes no claim
-about other macOS versions, performance or isolation.
+Virtualization.framework. It is the backend of a [macOS host](#macos-host). It has been exercised on
+a single machine (MacBook Pro, Apple M5, macOS 27.2.1) and nowhere else; the evidence table lists
+exactly what ran. It makes no claim about other macOS versions, performance or isolation.
 
 **How it works.** The runtime starts one signed `nestlet-vz-helper` process per machine
 ([`helpers/vz`](../../helpers/vz/README.md)). The helper takes flags only, boots the kernel and
 initramfs directly, attaches the disks as virtio block devices in order, an entropy device, and
 connects the guest's `nestlet.control` console port to the runtime's control socket byte for byte,
-so the readiness bytes and control protocol are the same as with QEMU. The helper's exit is the
-machine's exit and killing it stops the VM; its stderr (including the guest's boot console) is
+so the readiness bytes and control protocol are the same as with QEMU. With networking, the helper
+gives the guest a network device whose frames go through an inherited socket to a `nestlet-net`
+process ([`helpers/net`](../../helpers/net/README.md)), which provides NAT, DNS and the loopback
+forwards. The helper's exit is the machine's exit and killing it stops the VM. The helper and
+`nestlet-net` also exit when the runtime that started them is gone. The helper's stderr (including
+the guest's boot console) is
 reported as `vz` diagnostics. Disks are raw. A workspace overlay and an exported standalone image
 are copy-on-write clones made with `clonefile(2)`, so the base and the instance directory must be
 on one APFS volume; across volumes the clone fails with `EXDEV` and nothing is created. There is
@@ -89,18 +93,21 @@ it is not used).
 ```
 
 or `BackendConfig::Vz { helper }` in Rust, or `backend: { kind: 'vz', helper }` in the TypeScript
-client. The host accepts it only on macOS aarch64 with an absolute, executable helper; otherwise it
+client. `nestletd` on macOS uses it without configuration, with the helper beside its own program.
+The host accepts it only on macOS aarch64 with an absolute, executable helper; otherwise it
 fails before creating anything. The assets must be aarch64 ones (`Image`, an initramfs, raw disks):
-the [aarch64 fixture](../../crates/nestlet-runtime/tests/fixtures/aarch64/README.md) builds them
-on Linux.
+`bun run guest:build --arch aarch64` builds those of a release, and the
+[aarch64 fixture](../../crates/nestlet-runtime/tests/fixtures/aarch64/README.md) those of the
+conformance suite, both on Linux.
 
 **Build and sign the helper.** On macOS 13 or later with Swift, `bash helpers/vz/build.sh` builds
 it and signs it ad hoc with the `com.apple.security.virtualization` entitlement
 (`codesign --force --sign - --entitlements helpers/vz/entitlements.plist <helper>`). Without the
 entitlement the framework refuses to start and the helper says so on stderr.
 
-**What it does not do.** It declares no user network and no host forwards, so requests for them
-fail before any instance resource exists. There is no state save or restore. macOS guests are a
+**What it does not do.** There is no state save or restore, no shared directory, no bridge and no
+system disk. Without a `nestlet-net` it declares no user network and no host forwards either, so
+requests for them fail before any instance resource exists. macOS guests are a
 separate, experimental mode described in [macOS guests](../macos/README.md).
 
 **Conformance.** `NESTLET_TEST_BACKEND=vz` selects it. It needs `NESTLET_VZ_HELPER` (the signed
@@ -108,26 +115,33 @@ helper), the aarch64 fixture directory in `NESTLET_CONTROL_SMOKE_FIXTURE` (and
 `NESTLET_QEMU_SMOKE_FIXTURE` for the readiness case), its `nestlet-oci-prepare` in
 `NESTLET_OCI_HELPER`, and `NESTLET_OCI_FIXTURE` pointing at an arm64 OCI fixture built on Linux
 with `NESTLET_OCI_ARCH=arm64 bash crates/nestlet-runtime/tests/fixtures/oci/build.sh <dir>`.
-`mkfs.ext4` and `debugfs` must be on `PATH` (`brew install e2fsprogs`; they live in its
-`sbin`). On any other host, or without the helper, selection fails at once naming the missing
-prerequisite. Network and forwarding cases are skipped for the missing capability, and so is
-`guest_oci_preparation`, which declares network capabilities. Setting `NESTLET_VZ_MACOS_BUNDLE` to a
+`debugfs` must be on `PATH` (`brew install e2fsprogs`; it lives in its `sbin`), and an `mke2fs`
+beside the test program, where the runtime looks for it on macOS. Set `TMPDIR` to a short directory
+under `/private/tmp`: the default one is too long for the sockets of some cases. On any other host,
+or without the helper, selection fails at once naming the missing
+prerequisite. Network and forwarding cases run when `NESTLET_TEST_NETWORK_HELPER` names a
+`nestlet-net`, and are skipped otherwise. Five cases reach a server of the test on the host's
+loopback, which `nestlet-net` never allows, so they are skipped with it: `workspace_network_offline`,
+`workspace_default_dns`, `local_dns_http_https_and_proxy`, `default_dns_forwarder` and
+`guest_oci_preparation`. Setting `NESTLET_VZ_MACOS_BUNDLE` to a
 sealed bundle directory selects the macOS guest instead: the three `macos_*` cases run, and every
 case that needs a Linux fixture, a workspace disk, OCI or the network is reported as skipped with
 that capability. The run prints the bundle digest, the recorded guest build and the agent digest.
 
 **Evidence.** Only runs that happened are listed. Hardware runs: MacBook Pro, Apple M5, macOS 27.2.1,
-helper built with Swift 6.4.2, aarch64 fixture built on Linux x86-64 (hashes in its README).
+helper built with Swift 6.4.2 (the run with networking, Swift 6.4.4), aarch64 fixture built on Linux
+x86-64 (hashes in its README). The runs of the whole host are in
+[Conformance evidence](conformance-evidence.md#recorded-run-of-the-macos-host-2026-12-24).
 
 | What | Where | Result |
 | --- | --- | --- |
 | Boot to the readiness message through the named port (Image format, `hvc0` boot console, port visible to the agent) | Virtualization.framework | pass, about 0.8 s |
 | `guest_ready_and_owned_cleanup`, `guest_control`, `guest_process_execution`, `workspace_exec`, `workspace_disk`, `consumer_api` (OCI preparation with raw clones, start, run) | `NESTLET_TEST_BACKEND=vz` | pass, 5 consecutive full runs |
 | `clonefile(2)` clones independent, never overwrites; refused across volumes (`EXDEV`, no file created) | APFS, and an ExFAT volume | pass |
-| Helper flag parsing, 5 unit tests | Swift on macOS and on Linux | pass |
-| Network, forwarding and `guest_oci_preparation` cases | VZ declares no network | skipped by capability |
+| Helper flag parsing, unit tests | Swift on macOS and on Linux | pass |
+| The same cases and `forwarding_collision_and_isolation`, with `NESTLET_TEST_NETWORK_HELPER` | `NESTLET_TEST_BACKEND=vz`, 2026-12-24 | pass; the five cases that need the host's loopback and the three macOS guest cases skipped |
 | Fixture boots to readiness under emulation | QEMU TCG `virt`, Linux x86-64 | pass |
-| Other macOS versions, other Macs, performance, isolation, macOS guests | none | not run |
+| Other macOS versions, other Macs, isolation | none | not run |
 
 What the hardware runs changed (each was a defect found only there): the guest agent hung about
 half of the time after readiness because the virtio console reports a hang-up before the host
@@ -154,7 +168,7 @@ Run a host with `nestletd [CONFIG.json]` (or `cargo run --locked -p nestlet-runt
 | Field | Default |
 | --- | --- |
 | `socket` | `$XDG_RUNTIME_DIR/nestlet/host.sock` (the host creates the missing `nestlet/` directory `0700`). An explicit path must be absolute, in an existing caller-owned `0700` directory; the socket is `0600` and an existing socket is never replaced. Ignored under `--managed`, where the supervisor chooses it. |
-| `backend` | `{"kind": "qemu"}`: QEMU from `PATH`, with optional absolute `qemu` and `qemu_img` overrides. `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md)). A VZ host serves no machines. Unknown fields are rejected. |
+| `backend` | `{"kind": "qemu"}`: QEMU from `PATH`, with optional absolute `qemu` and `qemu_img` overrides. `{"kind": "vz", "helper": "<absolute path>"}` (macOS aarch64 only), optionally with `"guest": "macos"` and an absolute `"bundle"` directory (see [macOS guests](../macos/README.md)). On macOS the default is `vz` with the helper beside `nestletd`, and its [machines](#macos-host) have limits. With `"guest": "macos"` a host serves no machines. Unknown fields are rejected. |
 | `firmware` | OVMF found in the distribution paths below; `{"code": ..., "vars_template": ...}` (absolute) overrides it for unusual layouts. |
 | `store` | `$XDG_STATE_HOME/nestlet/store` (`$HOME/.local/state` when unset), created `0700`: system disks, volumes, image catalog, disk snapshots, build cache, kept machines (`machines/`) and `nestlet.db`. |
 | `cache_dir` | `$XDG_STATE_HOME/nestlet/cache`, created `0700`: the shared guest image cache. Image preparation runs in `.run` inside it, so publishing never crosses file systems whatever `TMPDIR` is. |
@@ -241,6 +255,37 @@ sudo /usr/local/bin/nestlet daemon install
 ```
 
 Replace `VERSION` with the selected release. `gh` must be able to verify its attestation; if any verification fails, the commands stop. A checksum downloaded with the archive checks consistency, not independent authenticity. An administrator-managed package with equivalent trust can provide the binaries instead. The CLI rejects system installation from executable paths writable by unprivileged users; this check cannot establish where those files came from.
+
+### macOS host
+
+Nestlet 0.7.3 and later run a host on Apple Silicon Macs, for the current user and without root. Each machine boots an ARM64 Linux guest on Virtualization.framework. You need nothing from Homebrew: the release archive has every program and the guest files.
+
+The host has run on one Mac, a MacBook Pro with an Apple M5 and macOS 27.2.1 ([what ran](conformance-evidence.md#recorded-run-of-the-macos-host-2026-12-24)). The programs are built for macOS 13 and later, but no other version and no other Mac has been tested. The installer refuses an Intel Mac.
+
+```sh
+curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
+nestlet daemon install
+nestlet run -it alpine /bin/sh
+```
+
+`nestlet daemon install` checks the guest files, registers `nestletd` as a launch agent (`~/Library/LaunchAgents/dev.nestlet.nestletd.plist`), starts it and prints its socket. launchd starts it again at each login, and at most a minute after a crash. A repeated `nestlet daemon install` restarts the host, which stops the running machines. To update, run `install.sh` and `nestlet daemon install` again: `nestlet update` is refused on macOS.
+
+| Location | Default on macOS |
+| --- | --- |
+| Socket, `NESTLET_SOCKET` for the SDKs | `~/.local/state/nestlet/run/host.sock` |
+| Machines, images and log (`nestletd.log`) | `~/.local/state/nestlet/` |
+| Configuration | `~/.config/nestlet/host.json` |
+| Programs and guest files | `~/.local/share/nestlet/versions/<version>/` |
+
+The XDG variables move them as on Linux. The host refuses to start when the path of its socket is longer than the 103 bytes macOS allows.
+
+What differs from a Linux host:
+
+- Images are pulled for `linux/arm64`. An image without that platform is refused.
+- Shared directories, snapshots, forks, system disks, `build` and bridges are refused before anything is created. The host declares none of them in `NegotiateCapabilities`.
+- NAT comes from `nestlet-net`, one process per machine, with the addresses of the Linux host. A machine reaches the internet and your local network, but no address of the Mac's loopback.
+- Machines stop when you log out. The ones you kept can be started again after the next login.
+- When `nestletd` is killed, the machines that were running end with it, and the next start deletes them, as on Linux. Kept machines that were stopped stay.
 
 ### Updating
 

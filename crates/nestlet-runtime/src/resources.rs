@@ -805,17 +805,14 @@ impl Resources {
             .map(|(storage, _)| storage.clone())
     }
 
-    /// Whether QEMU inherits a connected control channel, for want of a usable socket path.
+    /// Whether the VM process inherits a connected control channel, for want of a usable socket
+    /// path. Windows shares no connected pair with another process.
     pub(crate) fn private_control(&self) -> bool {
         #[cfg(target_os = "linux")]
-        {
-            self.directory.storage.is_some()
-                || !nestlet_vmm::fits_socket_address(&self.socket_path())
+        if self.directory.storage.is_some() {
+            return true;
         }
-        #[cfg(not(target_os = "linux"))]
-        {
-            false
-        }
+        cfg!(unix) && !nestlet_vmm::fits_socket_address(&self.socket_path())
     }
 
     pub(crate) fn create_private_dir(&self, path: &Path) -> io::Result<()> {
@@ -878,7 +875,7 @@ impl Resources {
     }
 
     pub(crate) fn control_pair(&self) -> io::Result<Option<(LocalStream, LocalStream)>> {
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         if self.private_control() {
             return LocalStream::pair().map(Some);
         }

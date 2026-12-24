@@ -9,7 +9,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use super::{provenance, setup::Options};
+use super::{args::InstallOptions, provenance};
 use crate::install;
 
 /// Most bytes read from an unpacked release.
@@ -68,7 +68,7 @@ fn checked_status(command: &mut Command, operation: &str) -> io::Result<()> {
     }
 }
 
-fn root_arguments(executable: &Path, options: &Options) -> io::Result<Vec<OsString>> {
+fn root_arguments(executable: &Path, options: &InstallOptions) -> io::Result<Vec<OsString>> {
     let mut args = vec![
         executable.as_os_str().to_owned(),
         "daemon".into(),
@@ -119,7 +119,7 @@ pub(super) fn validate_archive(file: &mut fs::File) -> io::Result<()> {
 }
 
 /// The verified memfd is retained until tar has finished reading it via the parent's proc fd.
-pub(super) async fn install(options: &Options) -> Result<u8, Box<dyn Error>> {
+pub(super) async fn install(options: &InstallOptions) -> Result<u8, Box<dyn Error>> {
     let sudo_path = system_tool("sudo")?;
     let mktemp = system_tool("mktemp")?;
     let tar = system_tool("tar")?;
@@ -322,7 +322,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let assets = directory.path().join("files ; $(false)");
         fs::create_dir(&assets).unwrap();
-        let options = Options {
+        let options = InstallOptions {
             user: false,
             assets: Some(assets.clone()),
             no_units: true,

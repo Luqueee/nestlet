@@ -14,6 +14,8 @@ use tonic::transport::Endpoint;
 use crate::{host_grpc::machines::wire, install};
 
 mod args;
+// A macOS host only checks its guest files: they come in its archive.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) mod assets;
 #[cfg(target_os = "linux")]
 mod bootstrap;
@@ -21,11 +23,15 @@ mod bootstrap;
 mod boundary;
 mod client;
 mod completion;
+#[cfg(target_os = "linux")]
 mod daemon;
 mod foreground;
 mod help;
+#[cfg(target_os = "macos")]
+mod launchd;
 #[cfg(target_os = "linux")]
 mod provenance;
+#[cfg(target_os = "linux")]
 mod setup;
 mod terminal;
 #[cfg(target_os = "linux")]
@@ -122,12 +128,25 @@ fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
         .then(|| socket.to_owned()))
 }
 
+const GET_A_HOST: &str = if cfg!(target_os = "macos") {
+    "run `nestlet daemon install`, or start `nestletd` in a terminal"
+} else {
+    "run `nestlet daemon install`, use `nestlet daemon install --user`, or start `nestletd` in a terminal"
+};
+
 /// Nothing answers at `socket`: say how to get a host.
 fn no_host(socket: &Path) -> io::Error {
     error(format!(
-        "no host answers at {}: run `nestlet daemon install`, use `nestlet daemon install --user`, or start `nestletd` in a terminal",
+        "no host answers at {}: {GET_A_HOST}",
         socket.display()
     ))
+}
+
+fn warn_machines() {
+    eprintln!(
+        "{} stopping the daemon can interrupt or destroy running machines.",
+        style_stderr("Warning:", "38;2;187;122;63")
+    );
 }
 
 fn valid_argv(argv: &[String]) -> bool {
@@ -272,6 +291,8 @@ async fn requires_disk_snapshots(client: &mut client::Client) -> io::Result<()> 
         .map_err(|status| refusal(&status))?;
     if capabilities.disk_snapshots {
         Ok(())
+    } else if cfg!(target_os = "macos") {
+        Err(error("snapshots are not available on macOS"))
     } else {
         Err(error("this host does not support disk snapshots"))
     }
@@ -489,18 +510,30 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             }
             return Ok(0);
         }
+        #[cfg(target_os = "linux")]
         args::Command::Daemon {
             action,
             user,
             verbose,
             follow,
         } => return Ok(daemon::run(&action, user, verbose, follow)?),
+        // A Mac has no system host: `--user` changes nothing.
+        #[cfg(target_os = "macos")]
+        args::Command::Daemon {
+            action,
+            user: _,
+            verbose,
+            follow,
+        } => return Ok(launchd::run(&action, verbose, follow)?),
+        #[cfg(target_os = "linux")]
         args::Command::Setup(options) => return setup::run(options).await,
+        #[cfg(target_os = "macos")]
+        args::Command::Setup(options) => return Ok(launchd::setup(&options)?),
         #[cfg(target_os = "linux")]
         args::Command::Update { channel, yes } => return update::run(channel, yes).await,
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         args::Command::Update { .. } => {
-            return Err(error("nestlet update supports Linux x86-64 only").into());
+            return Err(error("`nestlet update` is not available on macOS: run the installer again (curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh)").into());
         }
         _ => host_socket(host)?,
     };

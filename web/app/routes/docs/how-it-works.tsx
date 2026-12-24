@@ -46,6 +46,10 @@ export default function HowItWorks() {
           out commands for the host. The agent runs yours and streams the output back to your
           terminal.
         </p>
+        <p>
+          On a Mac, launchd starts the host when you log in, and machines boot with Apple's
+          Virtualization.framework instead of QEMU.
+        </p>
 
         <h2>Where the files go</h2>
         <p>

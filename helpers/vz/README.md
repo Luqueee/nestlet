@@ -7,7 +7,8 @@ It takes flags only (the runtime builds them in `crates/nestlet-vmm/src/vz/argv.
 
 ```text
 --kernel <Image> --initramfs <file> --cmdline <string> --cpus <n> --memory-mib <n>
-[--disk <path>[,ro]]... --control-socket <path>
+[--disk <path>[,ro]]... (--control-socket <path> | --control-fd <n>)
+[--network-fd <n> --network-mac <address>]
 ```
 
 A macOS guest (`--boot macos`; the Linux flags are refused, and these flags are refused without it):
@@ -19,7 +20,9 @@ A macOS guest (`--boot macos`; the Linux flags are refused, and these flags are 
 
 Disks attach as virtio block devices in the order given (for macOS the first is the system disk).
 A Linux guest's `nestlet.control` console port is connected to the runtime's control socket, byte
-for byte, and its boot console goes to stderr. A macOS guest has a virtio socket device instead:
+for byte, and its boot console goes to stderr. `--control-fd` is that socket already connected and
+inherited, for a path too long to connect to. `--network-fd` is an inherited datagram socket that
+carries one Ethernet frame per message; the other end is `nestlet-net`. A macOS guest has a virtio socket device instead:
 the helper connects to the control socket first, then passes the first connection the guest agent
 opens to `--vsock-port` to it, byte for byte (a second guest connection is refused). The macOS
 machine has no graphics, window, network, audio or shared-directory device. If
@@ -27,7 +30,8 @@ machine has no graphics, window, network, audio or shared-directory device. If
 (mode 0600), which makes the instance a distinct machine; an existing file is read, so a restart
 keeps the machine. The helper exits 0 when the guest stops itself, 64 on a usage error and 1 on
 any other failure (including the framework refusing to start another macOS guest), with a one-line
-`nestlet-vz-helper: <reason>` on stderr. Killing the process stops the VM.
+`nestlet-vz-helper: <reason>` on stderr. Killing the process stops the VM. The helper also exits
+when the process that started it is gone, which stops the VM too.
 
 ```text
 nestlet-vz-helper install --restore-image <file.ipsw> --output <new directory>
@@ -48,14 +52,15 @@ refuses to start and the helper reports that reason.
 
 ## Status
 
-Built, signed and run on one Mac (Apple M5, macOS 27.2.1, Swift 6.4.2): it boots the aarch64
+Built, signed and run on one Mac (Apple M5, macOS 27.2.1, Swift 6.4.2 and 6.4.4): it boots the aarch64
 fixture to readiness and passes the VZ conformance cases listed in the
 [runtime guide](../../docs/runtime/README.md#vz-backend-linux-aarch64-guest-on-apple-silicon).
 Nothing is known about other macOS versions or machines. The flag parsing
 (`Sources/HelperOptions`) has unit tests (`swift test`) that pass on macOS and on Linux.
 
-The Linux machine has the boot console, the named control port, the disks and an entropy device (the
-guest agent needs an initialized random pool); no network, graphics, audio or shared directory.
+The Linux machine has the boot console, the named control port, the disks, an entropy device (the
+guest agent needs an initialized random pool) and, with `--network-fd`, a network device; no
+graphics, audio or shared directory.
 
 The macOS mode and `install` were run on the same Mac (Apple M5, macOS 27.2.1, Swift 6.4.2) with a
 macOS 27.2.1 (26B131) guest, by hand: `install` produced a bundle that booted; a guest whose

@@ -138,7 +138,7 @@ async function openEmbedded(
   const storage = storageOptions(options);
   if (process.platform !== 'linux' || process.arch !== 'x64')
     throw new Error(
-      'Embedded Nestlet requires Linux x86-64; use an explicit socket on other platforms',
+      'Embedded Nestlet requires Linux x86-64; on macOS run `nestlet daemon install` and pass the socket it prints as `socketPath` or NESTLET_SOCKET',
     );
   const pin = await artifactPin();
   const engine = enginePath();

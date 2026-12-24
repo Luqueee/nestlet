@@ -1,12 +1,25 @@
 use std::{ffi::OsString, io, path::PathBuf};
 
-use super::{setup, wire};
+use super::wire;
 
 /// A parsed command line: the host to talk to (`--host`, before the command) and the command.
 #[derive(Debug, PartialEq)]
 pub(super) struct Invocation {
     pub host: Option<PathBuf>,
     pub command: Command,
+}
+
+/// The options of `daemon install`.
+#[derive(Debug, PartialEq)]
+pub(super) struct InstallOptions {
+    /// Install a host for the current user instead of a system host; a Mac has no other.
+    pub user: bool,
+    /// Install from this directory instead of downloading.
+    pub assets: Option<PathBuf>,
+    /// Leave systemd or launchd alone.
+    pub no_units: bool,
+    /// Run `loginctl enable-linger` so the user service survives logout.
+    pub linger: bool,
 }
 
 /// One `--volume NAME:GUEST_PATH[:OPTIONS]` of `run`; the host validates all of it.
@@ -80,7 +93,7 @@ pub(super) enum Command {
         follow: bool,
     },
     List,
-    Setup(setup::Options),
+    Setup(InstallOptions),
     Update {
         channel: Option<Channel>,
         yes: bool,
@@ -221,7 +234,7 @@ pub(super) fn parse(args: impl IntoIterator<Item = OsString>) -> io::Result<Invo
 
 fn parse_setup(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args;
-    let mut options = setup::Options {
+    let mut options = InstallOptions {
         user: false,
         assets: None,
         no_units: false,
@@ -806,7 +819,7 @@ mod tests {
         };
         assert_eq!(
             setup(&["daemon", "install"]),
-            setup::Options {
+            InstallOptions {
                 user: false,
                 assets: None,
                 no_units: false,
@@ -815,7 +828,7 @@ mod tests {
         );
         assert_eq!(
             setup(&["daemon", "install", "--no-units", "--assets", "/a"]),
-            setup::Options {
+            InstallOptions {
                 user: false,
                 assets: Some("/a".into()),
                 no_units: true,

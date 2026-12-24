@@ -134,8 +134,8 @@ async function startMachine(
         ),
       ),
     );
-  await gate('start', 'systemDisks');
   if (spec.snapshot !== undefined) await gate('start', 'diskSnapshots');
+  else if (spec.image === undefined) await gate('start', 'systemDisks');
   if (spec.image === undefined) return send(request);
   const image = imageTarget('image', spec.image);
   await gate('start', 'images');

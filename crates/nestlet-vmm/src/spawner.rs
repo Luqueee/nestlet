@@ -90,7 +90,11 @@ pub fn spawn_configured(
                 "embedded subprocesses require Linux",
             ));
         }
-        let _ = (inherit, clear_environment);
+        let _ = clear_environment;
+        #[cfg(unix)]
+        sys::close_others(&mut command, inherit);
+        #[cfg(windows)]
+        let _ = inherit;
     }
     command
         .stdin(stdin.host())

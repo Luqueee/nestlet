@@ -8,17 +8,17 @@ export default function Installation() {
   return (
     <>
       <PageHeader title="Installation">
-        Install the <code>nestlet</code> CLI and its host on Linux x86-64, then run{" "}
-        <code>nestlet daemon install</code> for a system host or{" "}
-        <code>nestlet daemon install --user</code> for a user host. System installation verifies the
-        release and requests sudo; it does not require GitHub CLI. Only run it if you trust the
-        installed CLI, which controls the commands sent to sudo.
+        Install the <code>nestlet</code> CLI and its host on Linux x86-64 or on an{" "}
+        <a href="#macos">Apple Silicon Mac</a>. On Linux, run <code>nestlet daemon install</code>{" "}
+        for a system host or <code>nestlet daemon install --user</code> for a user host. System
+        installation verifies the release and requests sudo; it does not require GitHub CLI. Only
+        run it if you trust the installed CLI, which controls the commands sent to sudo.
       </PageHeader>
       <Lesson
         aside={
           <>
             <Checklist
-              title="Requirements"
+              title="Requirements on Linux"
               items={[
                 <>
                   Linux x86-64 with read and write access to <code>/dev/kvm</code>
@@ -27,6 +27,14 @@ export default function Installation() {
                 "mkfs.ext4, from e2fsprogs",
                 "A systemd user session",
                 "passt, for machines with network access",
+              ]}
+            />
+            <Checklist
+              title="Requirements on macOS"
+              items={[
+                "A Mac with Apple Silicon",
+                "macOS 27.2.1 is the version tested, on an Apple M5",
+                "Nestlet 0.7.3 or later",
               ]}
             />
             <Note title="No systemd?">
@@ -48,7 +56,9 @@ export default function Installation() {
         <p>
           The installer downloads <code>nestlet</code> and <code>nestletd</code> from the latest
           release into <code>~/.local/bin</code>. It checks the archive against the release's
-          SHA-256 and installs nothing if it doesn't match or completion generation fails.
+          SHA-256 and installs nothing if it doesn't match or completion generation fails. On macOS
+          the files go into <code>~/.local/share/nestlet/versions/</code>, with links in{" "}
+          <code>~/.local/bin</code>.
         </p>
         <CodeBlock
           lang="Shell"
@@ -86,7 +96,8 @@ nestlet completion fish | source`}
           The SHA-256 check catches a damaged download. To also confirm that GitHub Actions built
           the release from the Nestlet repository, check its build provenance, signed with Sigstore.
           The installer deletes the archive it downloads, so fetch it again and verify it with the
-          GitHub CLI, signed in. Enter the version printed by the installer:
+          GitHub CLI, signed in. Enter the version printed by the installer. On macOS the file name
+          ends in <code>-aarch64-macos.tar.gz</code>:
         </p>
         <CodeBlock
           lang="Shell"
@@ -101,7 +112,7 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
           that repository.
         </p>
 
-        <h2>Set up the host</h2>
+        <h2>Set up the host on Linux</h2>
         <p>
           Run <code>nestlet daemon install --user</code> as your normal user; it doesn't use sudo.
           It checks KVM, QEMU, the OVMF firmware, mkfs.ext4 and passt, downloads the guest kernel
@@ -128,6 +139,33 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
           <code>sudo usermod -aG kvm $USER</code>, then log out and back in.
         </p>
 
+        <h2 id="macos">Set up the host on macOS</h2>
+        <p>
+          Run <code>nestlet daemon install</code> as your normal user. It checks the guest files,
+          which came with the programs, and registers a launch agent that starts the host now and at
+          each login. It prints the path of the host's socket, which the SDKs read from{" "}
+          <code>NESTLET_SOCKET</code>.
+        </p>
+        <CodeBlock
+          lang="Shell"
+          label="Terminal"
+          code={`$ nestlet daemon install
+nestlet daemon install (nestlet 0.7.3)
+ok       program and guest files verified
+ok       host running, and at each login: /Users/you/Library/LaunchAgents/dev.nestlet.nestletd.plist
+ok       socket, NESTLET_SOCKET for the SDKs: /Users/you/.local/state/nestlet/run/host.sock
+nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
+        />
+        <p>
+          Machines on a Mac run ARM64 images only. Shared directories, snapshots, forks and{" "}
+          <code>nestlet update</code> are not available: the host refuses them by name. To update,
+          run the installer and <code>nestlet daemon install</code> again. The{" "}
+          <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host">
+            macOS host reference
+          </a>{" "}
+          lists every difference.
+        </p>
+
         <h2>Run a command</h2>
         <p>
           Start a machine from the Alpine image and print its kernel name. The first run pulls
@@ -140,7 +178,8 @@ $ gh attestation verify "$f" --repo Luqueee/nestlet`}
           Machines start offline. <code>--network</code> connects one to the internet through{" "}
           <a href="https://passt.top/">passt</a>, which the host starts for that machine and stops
           with it. Install the <code>passt</code> package from your distribution; the installation
-          prints an <code>ok</code> line for it, or a <code>warning</code> if it is missing.
+          prints an <code>ok</code> line for it, or a <code>warning</code> if it is missing. On
+          macOS the installed files include a program for this, <code>nestlet-net</code>.
         </p>
         <p>Check that a machine can resolve names:</p>
         <CodeBlock
@@ -156,9 +195,10 @@ Address: 104.20.23.154
 …`}
         />
         <p>
-          <code>10.0.2.3</code> is the DNS server that passt provides inside the machine. Without{" "}
-          <code>--network</code>, the same command fails with <code>Connection refused</code>. If
-          the host has no passt, it refuses to start the machine.
+          <code>10.0.2.3</code> is the DNS server that passt or <code>nestlet-net</code> provides
+          inside the machine. Without <code>--network</code>, the same command fails with{" "}
+          <code>Connection refused</code>. If a Linux host has no passt, it refuses to start the
+          machine.
         </p>
         <p>
           A machine with network access can't reach services that listen only on your computer's{" "}

@@ -2,8 +2,6 @@ mod confined_launch;
 mod image;
 mod launch;
 #[cfg(target_os = "linux")]
-mod nestlet_net;
-#[cfg(target_os = "linux")]
 mod passt;
 mod qmp;
 
@@ -461,7 +459,7 @@ struct QemuMachine {
     #[cfg(target_os = "linux")]
     passt: Option<passt::Passt>,
     #[cfg(target_os = "linux")]
-    nestlet_net: Option<nestlet_net::NestletNet>,
+    nestlet_net: Option<crate::nestlet_net::NestletNet>,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
     qmp: Option<Monitor>,
@@ -488,7 +486,9 @@ impl Machine for QemuMachine {
         self.stderr.text(exited)
     }
     fn guest_network_failed(&self) -> bool {
-        self.network.as_ref().is_some_and(Diagnostics::has_output)
+        self.network
+            .as_ref()
+            .is_some_and(Diagnostics::network_failed)
     }
     fn pause(&mut self, timeout: Duration) -> io::Result<()> {
         self.monitor(timeout)?

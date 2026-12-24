@@ -17,6 +17,8 @@
     "guest:check": "bun guest/pin.ts --check",
     "net:build": "bun net/build.ts",
     "release:binaries": "bun release/binaries.ts",
+    "release:macos-programs": "bun release/macos-programs.ts",
+    "release:macos-archive": "bun release/macos-archive.ts",
     "engine:third-party": "bun engine/build.ts",
     "engine:pack": "bun engine/pack.ts",
     "release:prepare": "bun release/prepare.ts",

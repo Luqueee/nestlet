@@ -4,24 +4,40 @@
 //! guest has the same address and gateway as with passt, and its resolver is the gateway.
 
 use crate::diagnostics::Diagnostics;
-use crate::sys::output_pipe;
+use crate::sys::{self, OwnedFd, output_pipe};
 use crate::{ManagedChild, NetworkConfig, ProcessRedirect};
 use std::io::{self, PipeWriter, Read, Write};
-use std::path::{Path, PathBuf};
+use std::net::Ipv4Addr;
+use std::os::fd::AsRawFd;
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::passt::{GATEWAY, GUEST};
+/// The address the guest gives itself, and the gateway of its network. passt serves the same.
+pub(crate) const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
+pub(crate) const GATEWAY: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 2);
 
 const READY_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How the network card of the machine reaches nestlet-net.
+pub(crate) enum Link {
+    /// A Unix socket QEMU connects to.
+    #[cfg(target_os = "linux")]
+    QemuSocket(PathBuf),
+    /// A connected datagram socket the helper inherits: one Ethernet frame per datagram.
+    Datagram(OwnedFd),
+}
+
 /// A running nestlet-net; killed and reaped when dropped, on every exit path of a machine.
 #[derive(Debug)]
-pub(super) struct NestletNet {
-    pub(super) child: ManagedChild,
+pub(crate) struct NestletNet {
+    pub(crate) child: ManagedChild,
     /// The Unix socket QEMU connects to.
-    pub(super) socket: PathBuf,
+    #[cfg(target_os = "linux")]
+    pub(crate) socket: Option<PathBuf>,
     /// Read until the end: Go ends a program that writes to a closed standard error.
     stderr: Diagnostics,
     /// nestlet-net ends when this closes, also when the host is killed.
@@ -29,11 +45,10 @@ pub(super) struct NestletNet {
 }
 
 impl NestletNet {
-    /// Start `executable` for the machine of instance directory `dir` and wait until it listens
-    /// for QEMU and on every forward.
-    pub(super) fn start(
+    /// Start `executable` on `link` and wait until it serves the machine and every forward.
+    pub(crate) fn start(
         executable: &Path,
-        dir: &Path,
+        link: Link,
         network: &NetworkConfig,
         owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
     ) -> io::Result<Self> {
@@ -43,35 +58,52 @@ impl NestletNet {
                 "nestlet-net never lets a guest reach the loopback of the host",
             ));
         }
-        let socket = dir.join("net.sock");
-        // A start that failed before QEMU connected leaves it.
-        let _ = std::fs::remove_file(&socket);
         let forwards: Vec<_> = network
             .forwards
             .iter()
             .map(|forward| serde_json::json!({ "host": forward.host, "guest": forward.guest.port() }))
             .collect();
-        let config = serde_json::json!({
+        let mut config = serde_json::json!({
             "guest": format!("{GUEST}/24"),
             "gateway": GATEWAY,
             "forwards": forwards,
-            "qemu_socket": socket,
         });
+        let mut command = Command::new(executable);
+        let mut inherit = Vec::new();
+        #[cfg(target_os = "linux")]
+        let mut socket = None;
+        match &link {
+            #[cfg(target_os = "linux")]
+            Link::QemuSocket(path) => {
+                // A start that failed before QEMU connected leaves it.
+                let _ = std::fs::remove_file(path);
+                config["qemu_socket"] = serde_json::json!(path);
+                socket = Some(path.clone());
+            }
+            Link::Datagram(end) => {
+                config["datagram_fd"] = end.as_raw_fd().into();
+                inherit.push(end.as_raw_fd());
+                sys::keep_open(&mut command, &inherit);
+            }
+        }
         let (stdin, host) = io::pipe()?;
         let (mut ready, stdout) = output_pipe()?;
         let (output, stderr) = output_pipe()?;
         let output = Diagnostics::start(output)?;
         let child = crate::spawner::spawn_configured(
             owner,
-            Command::new(executable),
+            command,
             ProcessRedirect::Fd(stdin.into()),
             ProcessRedirect::Fd(stdout),
             ProcessRedirect::Fd(stderr),
-            &[],
+            &inherit,
             false,
         )?;
+        // Its end of the link is its own from here on.
+        drop(link);
         let mut helper = Self {
             child,
+            #[cfg(target_os = "linux")]
             socket,
             stderr: output,
             stdin: host,

@@ -14,23 +14,14 @@ use std::{
     process::Command,
 };
 
-use super::assets::{self, Manifest, Outcome, Source};
+use super::{
+    args::InstallOptions,
+    assets::{self, Manifest, Outcome, Source},
+};
 use crate::{host::tool, install};
 
 const SOCKET_UNIT: &str = "nestletd.socket";
 const SERVICE_UNIT: &str = "nestletd.service";
-
-#[derive(Debug, PartialEq)]
-pub(super) struct Options {
-    /// Install a host for the current user instead of a system host.
-    pub user: bool,
-    /// Install from this directory instead of downloading.
-    pub assets: Option<PathBuf>,
-    /// Leave systemd alone.
-    pub no_units: bool,
-    /// Run `loginctl enable-linger` so the user service survives logout.
-    pub linger: bool,
-}
 
 fn socket_unit(system: bool) -> String {
     let (listen, directory, socket) = if system {
@@ -236,7 +227,6 @@ struct SystemLayout {
 }
 
 /// Where the system host binary is, or would be.
-#[cfg(target_os = "linux")]
 pub(super) fn system_host() -> PathBuf {
     #[cfg(debug_assertions)]
     if let Some(root) = env::var_os("NESTLET_TEST_SYSTEM_ROOT") {
@@ -350,8 +340,8 @@ fn enable_linger() -> Result<(), String> {
     }
 }
 
-pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+pub(super) async fn run(options: InstallOptions) -> Result<u8, Box<dyn Error>> {
+    if !cfg!(target_arch = "x86_64") {
         return Err(io::Error::other("nestlet daemon install supports Linux x86-64 only").into());
     }
     if !options.user && options.linger {
@@ -359,11 +349,10 @@ pub(super) async fn run(options: Options) -> Result<u8, Box<dyn Error>> {
             io::Error::other("--linger only applies to `nestlet daemon install --user`").into(),
         );
     }
-    #[cfg(all(target_os = "linux", debug_assertions))]
+    #[cfg(debug_assertions)]
     let test_system_root = env::var_os("NESTLET_TEST_SYSTEM_ROOT").is_some();
-    #[cfg(all(target_os = "linux", not(debug_assertions)))]
+    #[cfg(not(debug_assertions))]
     let test_system_root = false;
-    #[cfg(target_os = "linux")]
     if !options.user && !rustix::process::geteuid().is_root() && !test_system_root {
         return super::bootstrap::install(&options).await;
     }

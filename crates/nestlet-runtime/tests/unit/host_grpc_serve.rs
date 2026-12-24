@@ -85,7 +85,37 @@ fn a_foreground_bind_over_a_held_socket_says_who_may_hold_it() {
     let _held = std::os::unix::net::UnixListener::bind(&path).unwrap();
     let error = bind(&path).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
-    assert!(error.to_string().contains("systemd holds it"), "{error}");
+    let holder = if cfg!(target_os = "macos") {
+        "nestlet daemon stop"
+    } else {
+        "systemd holds it"
+    };
+    assert!(error.to_string().contains(holder), "{error}");
+}
+
+#[tokio::test]
+async fn a_socket_path_too_long_for_the_system_is_refused_with_the_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let deep = dir.path().join("d".repeat(100));
+    fs::create_dir(&deep).unwrap();
+    fs::set_permissions(&deep, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = deep.join("host.sock");
+    let error = bind(&path).unwrap_err().to_string();
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
+    let limit = (sys::SOCKET_PATH_BYTES - 1).to_string();
+    assert!(error.contains(&limit), "{error}");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_socket_a_killed_host_left_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("host.sock");
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+    assert!(path.exists());
+    let _listener = bind(&path).unwrap();
+    std::os::unix::net::UnixStream::connect(&path).unwrap();
 }
 
 #[cfg(target_os = "linux")]

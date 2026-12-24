@@ -26,29 +26,40 @@ const required = (name: string): string => {
   if (!value) throw new Error(`${name} is required`);
   return value;
 };
+const arm = required('ARCH') === 'aarch64';
+const cross = arm ? 'aarch64-linux-gnu-' : '';
 const kernel = `/tmp/k/linux-${required('KERNEL_VERSION')}`;
 const config = `${kernel}/.config`;
 const options = [
   'BLK_DEV_INITRD', 'DEVTMPFS', 'SYSFS', 'PCI', 'VIRTIO', 'VIRTIO_PCI',
   'VIRTIO_CONSOLE', 'VIRTIO_BLK', 'FUSE_FS', 'VIRTIO_FS',
+  // On in x86_64_defconfig; the arm64 one lacks some or has them as modules.
+  ...(arm ? ['PCI_HOST_GENERIC', 'CONNECTOR', 'PROC_EVENTS', 'INET', 'VIRTIO_NET', 'HW_RANDOM_VIRTIO'] : []),
 ];
 
+// The image has no arm64 compiler. It comes from a dated archive, because another one changes the kernel's bytes.
+if (arm) {
+  run(['sh', '-c', 'rm -rf /etc/apt/sources.list.d/*']);
+  writeFileSync('/etc/apt/sources.list', ['resolute', 'resolute-updates', 'resolute-security'].map((suite) =>
+    `deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261220T000000Z ${suite} main universe\n`).join(''));
+}
 run(['apt-get', 'update', '-qq'], { quiet: true });
-run(['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', 'qemu-utils'], { quiet: true });
+run(['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', arm ? 'gcc-aarch64-linux-gnu' : 'qemu-utils'], { quiet: true });
 // build.ts mounts a kernel here when it reuses one of the same recipe.
 if (existsSync('/in/kernel')) {
   run(['cp', '/in/kernel/kernel', '/in/kernel/kernel.config', '/out/']);
 } else {
   run(['mkdir', '-p', '/tmp/k']);
   run(['tar', '-xJf', '/in/linux.tar.xz', '-C', '/tmp/k']);
-  run(['make', '-C', kernel, '-s', 'x86_64_defconfig']);
+  const make = ['make', '-C', kernel, '-s', ...(arm ? ['ARCH=arm64', `CROSS_COMPILE=${cross}`] : [])];
+  run([...make, arm ? 'defconfig' : 'x86_64_defconfig']);
   run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
     '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
     '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
-  run(['make', '-C', kernel, '-s', 'olddefconfig']);
+  run([...make, 'olddefconfig']);
   for (const name of options) run(['grep', '-qx', `CONFIG_${name}=y`, config]);
-  run(['make', '-C', kernel, '-s', `-j${run(['nproc'], { capture: true })}`, 'bzImage']);
-  run(['cp', `${kernel}/arch/x86/boot/bzImage`, '/out/kernel']);
+  run([...make, `-j${run(['nproc'], { capture: true })}`, arm ? 'Image' : 'bzImage']);
+  run(['cp', `${kernel}/arch/${arm ? 'arm64/boot/Image' : 'x86/boot/bzImage'}`, '/out/kernel']);
   run(['cp', config, '/out/kernel.config']);
 }
 
@@ -79,14 +90,16 @@ try {
 }
 
 const uuid = '6e657374-6c65-4000-8000-000000000001';
-run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', '/out/boot.qcow2', '16M']);
-run(['truncate', '-s', `${required('BLANK_MIB')}M`, '/tmp/blank.raw']);
+const blank = arm ? '/out/blank.raw' : '/tmp/blank.raw';
+if (arm) run(['truncate', '-s', '16M', '/out/boot.raw']);
+else run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', '/out/boot.qcow2', '16M']);
+run(['truncate', '-s', `${required('BLANK_MIB')}M`, blank]);
 process.env.E2FSPROGS_FAKE_TIME = required('SOURCE_DATE_EPOCH');
-run(['mke2fs', '-q', '-F', '-t', 'ext4', '-U', uuid, '-E', `hash_seed=${uuid},root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1`, '/tmp/blank.raw']);
-run(['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', '/tmp/blank.raw', '/out/blank.qcow2']);
+run(['mke2fs', '-q', '-F', '-t', 'ext4', '-U', uuid, '-E', `hash_seed=${uuid},root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1`, blank]);
+if (!arm) run(['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', blank, '/out/blank.qcow2']);
 
 const versions = [`builder image: ${required('BUILDER')}`];
-for (const command of [['gcc', '--version'], ['ld', '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ['qemu-img', '--version'], ['mke2fs', '-V']]) {
+for (const command of [[`${cross}gcc`, '--version'], [`${cross}ld`, '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ...(arm ? [] : [['qemu-img', '--version']]), ['mke2fs', '-V']]) {
   versions.push(run(command, { capture: true }).split('\n')[0]!);
 }
 writeFileSync('/out/tool-versions.txt', `${versions.join('\n')}\n`);

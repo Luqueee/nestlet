@@ -50,6 +50,15 @@ impl GuestArch {
             Self::Arm64 => "arm64",
         }
     }
+
+    /// Whether every guest of this architecture runs an image of the OCI `variant`. The `v8` that
+    /// most ARM64 images declare is all of ARM64; any other one asks for a newer CPU.
+    pub fn runs(self, variant: Option<&str>) -> bool {
+        match variant {
+            None | Some("") => true,
+            Some(variant) => self == Self::Arm64 && variant == "v8",
+        }
+    }
 }
 
 impl fmt::Display for GuestArch {
@@ -371,9 +380,7 @@ fn schema(
     Ok(())
 }
 fn supported(p: &Platform, arch: GuestArch) -> bool {
-    p.os == "linux"
-        && p.architecture == arch.oci_name()
-        && p.variant.as_deref().is_none_or(|v| v.is_empty())
+    p.os == "linux" && p.architecture == arch.oci_name() && arch.runs(p.variant.as_deref())
 }
 
 fn open_layout(path: &Path) -> Result<LayoutDir, OciError> {
@@ -457,7 +464,7 @@ fn metadata_at(
         let config: ImageConfig = parse(&config_bytes, "config")?;
         let compatible = config.os == "linux"
             && config.architecture == arch.oci_name()
-            && config.variant.as_deref().is_none_or(|v| v.is_empty());
+            && arch.runs(config.variant.as_deref());
         if !compatible {
             if d.platform.is_some() {
                 return Err(OciError::Platform {

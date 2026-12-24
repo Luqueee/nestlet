@@ -79,11 +79,17 @@ impl Harness {
                     macos_bundle: None,
                 }
             }
+            BackendConfig::Vz { helper: None, .. } => panic!("the registry names the helper"),
             BackendConfig::Vz {
-                helper,
+                helper: Some(helper),
                 guest: VzGuest::Linux,
             } => Self {
-                backend: Arc::new(VzBackend::new(helper.clone())),
+                backend: Arc::new(match std::env::var_os("NESTLET_TEST_NETWORK_HELPER") {
+                    Some(network) => {
+                        VzBackend::new(helper.clone()).with_nestlet_net(network.into())
+                    }
+                    None => VzBackend::new(helper.clone()),
+                }),
                 platform: Platform::LINUX_AARCH64,
                 fixture: Some(RealFixture {
                     images: None,
@@ -94,7 +100,7 @@ impl Harness {
                 macos_bundle: None,
             },
             BackendConfig::Vz {
-                helper,
+                helper: Some(helper),
                 guest: VzGuest::MacOs { bundle },
             } => Self {
                 backend: Arc::new(VzBackend::macos(helper.clone(), bundle.clone())),
@@ -307,6 +313,7 @@ impl Harness {
                 .capabilities()
                 .user_network
                 .is_some_and(|net| net.host_forwards),
+            Capability::HostLoopback => env::var_os("NESTLET_TEST_NETWORK_HELPER").is_none(),
         }
     }
 }
@@ -343,6 +350,8 @@ pub(crate) enum Capability {
     WorkspaceDisk,
     UserNetwork,
     HostForwards,
+    /// The guest reaches the host's 127.0.0.1 through its gateway: passt can, `nestlet-net` never.
+    HostLoopback,
     LinuxOci,
     /// A Linux guest booted from the readiness and control fixtures.
     LinuxGuest,

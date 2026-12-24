@@ -26,8 +26,8 @@ pub enum BackendConfig {
     /// Virtualization.framework through a signed `nestlet-vz-helper`. Accepted
     /// only on macOS aarch64.
     Vz {
-        /// Absolute path of the helper executable.
-        helper: PathBuf,
+        /// Absolute path of the helper executable; the one next to this program when `None`.
+        helper: Option<PathBuf>,
         guest: VzGuest,
     },
 }
@@ -42,16 +42,17 @@ pub enum VzGuest {
 }
 
 /// Files and tools a [`Host`] needs. The five paths are required; each tool
-/// override falls back to a search of `PATH` when `None`.
+/// override falls back to a search of `PATH` when `None`, and on macOS to the
+/// tool next to this program.
 #[derive(Debug, Clone)]
 pub struct HostAssets {
     /// Linux kernel image of the controlled guest.
     pub kernel: PathBuf,
     /// Controlled guest initramfs, containing the agent and the preparation helper.
     pub initramfs: PathBuf,
-    /// Read-only qcow2 backing image the guest boots from.
+    /// Read-only image the guest boots from, in the disk format of the backend.
     pub boot_image: PathBuf,
-    /// Trusted standalone qcow2 image holding an empty ext4 filesystem.
+    /// Trusted standalone image of the same format holding an empty ext4 filesystem.
     pub blank_disk: PathBuf,
     /// Existing private directory for the shared image cache. It must not be modified
     /// by others. The host keeps its instance directories in `.run` inside it, so a
@@ -60,7 +61,7 @@ pub struct HostAssets {
     pub cache_dir: PathBuf,
     /// Backend selection and tool overrides.
     pub backend: BackendConfig,
-    /// `mkfs.ext4`; searched on `PATH` when `None`.
+    /// `mkfs.ext4`, looked up like the other tools when `None`.
     pub mkfs_ext4: Option<PathBuf>,
 }
 
@@ -155,8 +156,12 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
 }
 
 #[cfg(unix)]
-fn vz_backend(helper: PathBuf, guest: VzGuest) -> io::Result<Arc<dyn Backend>> {
+fn vz_backend(helper: Option<PathBuf>, guest: VzGuest) -> io::Result<Arc<dyn Backend>> {
     use crate::VzBackend;
+    let helper = match helper {
+        Some(helper) => helper,
+        None => tool("nestlet-vz-helper", None)?,
+    };
     if !helper.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -165,7 +170,12 @@ fn vz_backend(helper: PathBuf, guest: VzGuest) -> io::Result<Arc<dyn Backend>> {
     }
     expect("vz helper", &helper, is_executable, "an executable file")?;
     let VzGuest::MacOs { bundle } = guest else {
-        return Ok(Arc::new(VzBackend::new(helper)));
+        let backend = VzBackend::new(helper);
+        // Without it a machine has no user-mode network.
+        return Ok(Arc::new(match tool("nestlet-net", None) {
+            Ok(network) => backend.with_nestlet_net(network),
+            Err(_) => backend,
+        }));
     };
     if !bundle.is_absolute() {
         return Err(io::Error::new(
@@ -259,7 +269,7 @@ impl Host {
         Ok(Self {
             platform: guest_platform(backend.as_ref())?,
             backend,
-            mkfs_ext4: tool("mkfs.ext4", mkfs_ext4)?,
+            mkfs_ext4: tool(MKFS_EXT4, mkfs_ext4)?,
             kernel,
             initramfs,
             boot_image,
@@ -267,6 +277,15 @@ impl Host {
             run_root: cache_dir.join(".run"),
             cache_dir,
         })
+    }
+
+    pub(crate) fn backend(&self) -> &Arc<dyn Backend> {
+        &self.backend
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn boot_image(&self) -> &Path {
+        &self.boot_image
     }
 
     /// Prepare a local OCI layout into the shared cache and verify it.
@@ -394,8 +413,8 @@ pub struct PreparedImage {
 }
 
 impl PreparedImage {
-    /// Cached qcow2 backing the image's workspaces. Do not modify or remove it
-    /// while any workspace uses it.
+    /// Cached disk that the image's workspaces start from. Do not modify or remove
+    /// it while any workspace uses it.
     pub fn disk(&self) -> &Path {
         &self.disk
     }
@@ -456,13 +475,24 @@ fn expect(
     }
 }
 
+/// The macOS archive has the program under its own name, as it comes from its build.
+const MKFS_EXT4: &str = if cfg!(target_os = "macos") {
+    "mke2fs"
+} else {
+    "mkfs.ext4"
+};
+
+#[cfg(not(target_os = "macos"))]
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
 /// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
+#[cfg(not(target_os = "macos"))]
 const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
 /// Where distributions install virtiofsd, outside every `PATH`: Debian and Fedora, then Arch.
+#[cfg(not(target_os = "macos"))]
 const VIRTIOFSD_DIRS: &[&str] = &["/usr/libexec", "/usr/lib"];
 
 /// The first executable `name` in the `path` directories, then in `extra`.
+#[cfg(any(test, not(target_os = "macos")))]
 fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
     path.into_iter()
         .flat_map(|paths| env::split_paths(paths).collect::<Vec<_>>())
@@ -473,7 +503,8 @@ fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -
 
 /// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4`, `debugfs`
 /// and `passt` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
-/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`].
+/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`]. macOS takes it from the
+/// archive this program came in, never from `PATH`.
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
@@ -486,15 +517,22 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    let extra = if name == "virtiofsd" {
-        VIRTIOFSD_DIRS
-    } else if SBIN_TOOLS.contains(&name) {
-        SBIN
-    } else {
-        &[]
-    };
-    find_executable(&file, env::var_os("PATH").as_deref(), extra)
-        .ok_or_else(|| {
+    #[cfg(target_os = "macos")]
+    {
+        let path = crate::install::beside(&file)?;
+        expect(name, &path, is_executable, "an executable file")?;
+        Ok(path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let extra = if name == "virtiofsd" {
+            VIRTIOFSD_DIRS
+        } else if SBIN_TOOLS.contains(&name) {
+            SBIN
+        } else {
+            &[]
+        };
+        find_executable(&file, env::var_os("PATH").as_deref(), extra).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(
@@ -502,6 +540,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
                 ),
             )
         })
+    }
 }
 
 #[cfg(test)]

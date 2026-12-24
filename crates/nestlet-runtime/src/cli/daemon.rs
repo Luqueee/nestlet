@@ -26,7 +26,6 @@ pub(super) fn systemctl(user: bool, args: &[&str]) -> io::Result<std::process::O
 }
 
 /// Whether the host process runs, or is starting or stopping.
-#[cfg(target_os = "linux")]
 pub(super) fn active(user: bool) -> io::Result<bool> {
     let output = systemctl(
         user,
@@ -82,10 +81,7 @@ pub(super) fn run(action: &str, user: bool, verbose: bool, follow: bool) -> io::
             println!("Daemon socket started.");
         }
         "stop" | "restart" => {
-            eprintln!(
-                "{} stopping the daemon can interrupt or destroy running machines.",
-                super::style_stderr("Warning:", "38;2;187;122;63")
-            );
+            super::warn_machines();
             systemctl(user, &["stop", SOCKET])?;
             systemctl(user, &["stop", SERVICE])?;
             if action == "restart" {
