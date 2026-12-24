@@ -94,7 +94,8 @@ await test('refuses a local source that is not a regular file before any request
       await writeFile(real, 'x');
       await symlink(real, join(dir, 'link'));
       await mkdir(join(dir, 'dir'));
-      execFileSync('mkfifo', [join(dir, 'fifo')]);
+      // Windows has no FIFOs in its file system: 'fifo' is then one more missing file.
+      if (process.platform !== 'win32') execFileSync('mkfifo', [join(dir, 'fifo')]);
       const before = host.requests.negotiate.length;
       for (const name of ['link', 'dir', 'fifo', 'missing'])
         await assert.rejects(

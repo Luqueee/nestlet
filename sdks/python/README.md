@@ -15,6 +15,8 @@ It needs Python 3.11 or later. What pip installs depends on the platform:
 
 On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
 
+The Python SDK is not supported on Windows.
+
 The engine also needs read and write access to `/dev/kvm` and unprivileged user namespaces. It looks for no installed QEMU or `nestletd` and downloads nothing except the images you ask for.
 
 ## First machine

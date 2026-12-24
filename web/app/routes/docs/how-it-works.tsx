@@ -48,7 +48,9 @@ export default function HowItWorks() {
         </p>
         <p>
           On a Mac, launchd starts the host when you log in, and machines boot with Apple's
-          Virtualization.framework instead of QEMU.
+          Virtualization.framework instead of QEMU. On Windows, the host starts when you sign in,
+          the CLI reaches it over a named pipe, and QEMU boots machines with the Windows Hypervisor
+          Platform.
         </p>
 
         <h2>Where the files go</h2>

@@ -1,13 +1,33 @@
 // Builds the engine's static programs and notices inside the pinned Alpine image.
+import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
 
-export async function buildContainer(
+/** Downloads `url` into `sources` unless it is there, and refuses any other content. */
+export async function fetchPinned(sources: string, url: string, sha256: string): Promise<void> {
+  const file = `${sources}/${url.slice(url.lastIndexOf('/') + 1)}`;
+  if (!(await Bun.file(file).exists())) {
+    const { status } = await exec(['curl', '-fsSL', '--retry', '3', '-o', file, url]);
+    if (status) throw new Error(`${url} could not be downloaded`);
+  }
+  if ((await sha256File(file)) !== sha256)
+    throw new Error(`${file} does not match its pinned SHA-256`);
+}
+
+export interface Container {
+  run(label: string, cmd: string[], cwd?: string): Promise<void>;
+  read(cmd: string[]): Promise<string>;
+  unpack(archive: string): Promise<void>;
+  copy(from: string, to: string): Promise<void>;
+}
+
+/** Runs `body` in a container of the pinned image, with the archives in /src and its results in /out. */
+export async function inContainer(
   out: string,
   sources: string,
   v: Record<string, string>,
+  body: (container: Container) => Promise<void>,
 ): Promise<void> {
   const name = `nestlet-engine-build-${process.pid}`;
-  const jobs = Bun.env.ENGINE_JOBS ?? '4';
   const env = [
     '-e',
     `SOURCE_DATE_EPOCH=${Bun.env.SOURCE_DATE_EPOCH ?? '1767225600'}`,
@@ -47,6 +67,19 @@ export async function buildContainer(
   ]);
   if (started.status) throw new Error(`engine container failed (exit ${started.status})`);
   try {
+    await body({ run, read, unpack, copy });
+  } finally {
+    await exec(['docker', 'rm', '-f', name], { stdout: 'ignore', stderr: 'ignore' });
+  }
+}
+
+export async function buildContainer(
+  out: string,
+  sources: string,
+  v: Record<string, string>,
+): Promise<void> {
+  const jobs = Bun.env.ENGINE_JOBS ?? '4';
+  await inContainer(out, sources, v, async ({ run, read, unpack, copy }) => {
     await run('engine packages', [
       'apk',
       'add',
@@ -192,7 +225,5 @@ export async function buildContainer(
       if (!/statically linked|static-pie linked/.test(description))
         throw new Error(`${program} is not static`);
     }
-  } finally {
-    await exec(['docker', 'rm', '-f', name], { stdout: 'ignore', stderr: 'ignore' });
-  }
+  });
 }

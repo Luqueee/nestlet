@@ -18,6 +18,11 @@ const isArray = (value) => Array.isArray(value);
 /** @param {string} text @returns {unknown} */
 export const parse = (text) => JSON.parse(text);
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
+// On Windows `npm` is a script that `execFile` cannot start, so Node runs npm itself.
+const [npm, ...npmArgs] =
+  process.platform === 'win32'
+    ? [process.execPath, join(dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js')]
+    : ['npm'];
 
 /** @param {string} command */
 export const found = (command) =>
@@ -33,11 +38,9 @@ export const found = (command) =>
 export async function install(script) {
   const dir = await mkdtemp(join(tmpdir(), 'nestlet-packed-'));
   const { stdout } = await run(
-    'npm',
-    ['pack', '--json', '--ignore-scripts', '--pack-destination', dir],
-    {
-      cwd: root,
-    },
+    npm,
+    [...npmArgs, 'pack', '--json', '--ignore-scripts', '--pack-destination', dir],
+    { cwd: root },
   );
   const list = parse(stdout);
   assert.ok(isArray(list) && isRecord(list[0]) && isArray(list[0].files));
@@ -53,7 +56,8 @@ export async function install(script) {
   for (const name of Object.keys(manifest.dependencies)) {
     const link = join(dir, 'node_modules', name);
     await mkdir(dirname(link), { recursive: true });
-    await symlink(join(root, 'node_modules', name), link);
+    // A junction needs no privilege on Windows; other systems ignore the type.
+    await symlink(join(root, 'node_modules', name), link, 'junction');
   }
   const file = join(dir, 'run.ts');
   await writeFile(file, script);

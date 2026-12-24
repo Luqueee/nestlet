@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 
-type Lang = "Shell" | "TypeScript" | "JSON";
+type Lang = "Shell" | "PowerShell" | "TypeScript" | "JSON";
 
 /**
  * Shell code: lines starting with `$ ` (host) or `/ # ` (guest) are commands;
@@ -20,7 +20,8 @@ export function CodeBlock({ lang, label, code }: { lang: Lang; label: string; co
       </figcaption>
       {text && <CopyButton text={text} />}
       <pre className="overflow-x-auto px-4 pt-2.5 pb-4 font-mono text-[13px] leading-[1.62] tracking-[-0.02em] [scrollbar-width:thin] sm:px-[18px] sm:text-sm">
-        <code>{shell ? shellLines(code) : highlight(code)}</code>
+        {/* The highlighter reads `//` as a comment, which would grey out a PowerShell URL. */}
+        <code>{shell ? shellLines(code) : lang === "PowerShell" ? code : highlight(code)}</code>
       </pre>
     </figure>
   );

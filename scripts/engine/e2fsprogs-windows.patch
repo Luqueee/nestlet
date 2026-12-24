@@ -1,0 +1,26 @@
+MinGW leaves d_reclen at 0, so the copy of each directory entry lost its name on Windows. It also gives
+every file the inode number 0, so all the files with more than one link became the first of them.
+--- a/misc/create_inode.c
++++ b/misc/create_inode.c
+@@ -779,10 +779,10 @@
+ 			temp_list = new_list;
+ 		}
+ 		// add the copy of dirent to the list
+-		temp_list[num_dent] = (struct dirent*)malloc((dent->d_reclen + 3) & ~3);
++		temp_list[num_dent] = (struct dirent*)malloc(sizeof(*dent));
+ 		if (!temp_list[num_dent])
+ 			goto out_err;
+-		memcpy(temp_list[num_dent], dent, dent->d_reclen);
++		memcpy(temp_list[num_dent], dent, sizeof(*dent));
+ 		num_dent++;
+ 	}
+ 	closedir(dir);
+@@ -855,7 +855,7 @@
+ 		/* Check for hardlinks */
+ 		save_inode = 0;
+ 		if (!S_ISDIR(st.st_mode) && !S_ISLNK(st.st_mode) &&
+-		    st.st_nlink > 1) {
++		    st.st_nlink > 1 && st.st_ino) {
+ 			hdlink = is_hardlink(hdlinks, st.st_dev, st.st_ino);
+ 			if (hdlink >= 0) {
+ 				retval = add_link(fs, parent_ino,

@@ -533,35 +533,38 @@ fn what_windows_does_not_have_or_cannot_use_is_refused() {
 #[test]
 fn a_state_directory_others_can_change_is_refused_until_it_is_repaired_as_told() {
     let rig = Rig::new();
-    let state = rig.path(r"local\nestlet");
-    let opened = Command::new("icacls")
-        .arg(&state)
-        // The group of all users of this computer.
-        .args(["/grant", "*S-1-5-32-545:(OI)(CI)M"])
-        .output()
-        .unwrap();
-    assert!(opened.status.success(), "{}", stderr(&opened));
-    let error = refused(rig.daemon(&["install"]));
-    assert!(
-        error.contains(&format!(
-            "{} can be changed by other users",
-            state.display()
-        )),
-        "{error}"
-    );
-    // The two commands of the message, typed as they are.
-    let advice: Vec<_> = error.split('`').skip(1).step_by(2).collect();
-    assert_eq!(advice.len(), 2, "{error}");
-    for line in advice {
-        let done = Command::new("cmd")
-            .raw_arg("/c ")
-            .raw_arg(line)
+    // The second one is made by the host that the first round starts.
+    for state in [rig.path(r"local\nestlet"), rig.path(r"local\nestlet\store")] {
+        let opened = Command::new("icacls")
+            .arg(&state)
+            // The group of all users of this computer.
+            .args(["/grant", "*S-1-5-32-545:(OI)(CI)M"])
             .output()
             .unwrap();
-        assert!(done.status.success(), "{line}: {}", stderr(&done));
+        assert!(opened.status.success(), "{}", stderr(&opened));
+        let error = refused(rig.daemon(&["install"]));
+        assert!(
+            error.contains(&format!(
+                "{} can be changed by other users",
+                state.display()
+            )),
+            "{error}"
+        );
+        // The two commands of the message, typed as they are.
+        let advice: Vec<_> = error.split('`').skip(1).step_by(2).collect();
+        assert_eq!(advice.len(), 2, "{error}");
+        for line in advice {
+            let done = Command::new("cmd")
+                .raw_arg("/c ")
+                .raw_arg(line)
+                .output()
+                .unwrap();
+            assert!(done.status.success(), "{line}: {}", stderr(&done));
+        }
+        rig.ok(&["install"]);
+        rig.assert_status("RUNNING");
+        rig.ok(&["stop"]);
     }
-    rig.ok(&["install"]);
-    rig.assert_status("RUNNING");
 }
 
 #[test]

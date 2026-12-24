@@ -53,6 +53,7 @@ This API does not provide a sandbox.
 QEMU/KVM on Linux x86-64 is the primary backend. A `vz`
 backend (Virtualization.framework, Linux aarch64 guest on Apple Silicon) has
 run on one Mac only; see [VZ backend](#vz-backend-linux-aarch64-guest-on-apple-silicon).
+A [Windows host](#windows-host) uses the QEMU backend with the Windows Hypervisor Platform.
 The host selects one backend for both OCI preparation and normal workspaces. Offline
 remains the default. The runtime validates platform, networking and machine
 resources before creating instance files. The low-level Rust `WorkspaceConfig`
@@ -293,6 +294,53 @@ What differs from a Linux host:
 - NAT comes from `nestlet-net`, one process per machine, with the addresses of the Linux host. A machine reaches the internet and your local network, but no address of the Mac's loopback.
 - Machines stop when you log out. The ones you kept can be started again after the next login.
 - When `nestletd` is killed, the machines that were running end with it, and the next start deletes them, as on Linux. Kept machines that were stopped stay.
+
+### Windows host
+
+Nestlet runs a host on Windows x86-64 for the current user. Each machine boots an x86-64 Linux guest on QEMU with the Windows Hypervisor Platform. The release archive has QEMU, `qemu-img`, `mke2fs`, the network program and the guest files.
+
+The host has been tested on Windows Server 2025 build 26100 in a virtual machine only. Windows 11, physical computers, Windows Terminal and third-party antivirus programs have not been tested. The installer refuses Windows on any other architecture.
+
+No stable release has a Windows build yet. Pick a development version (`X.Y.Z-dev.N`) on the [releases page](https://github.com/Luqueee/nestlet/releases) and run this in PowerShell:
+
+```powershell
+$env:NESTLET_VERSION = 'X.Y.Z-dev.N'
+irm https://github.com/Luqueee/nestlet/releases/download/vX.Y.Z-dev.N/install.ps1 | iex
+nestlet daemon install
+nestlet run -it alpine /bin/sh
+```
+
+Once a stable release has a Windows build, the install command is the one below. Open a new terminal after it, so that `nestlet` is on your `PATH`.
+
+```powershell
+powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"
+```
+
+The installer checks the archive against its SHA-256 and installs nothing if it does not match. `nestlet daemon install` checks the program, the guest files and the hypervisor, adds a `nestletd` entry to your `Run` registry key so that the host starts at each sign-in without a window, starts the host and prints its pipe. `nestlet daemon status`, `start`, `stop`, `restart` and `logs` act on it. A repeated `nestlet daemon install` restarts the host, which stops the running machines.
+
+Neither command needs administrator permission. Turning on the Windows Hypervisor Platform does, once. When it is off, `nestlet daemon install` fails with:
+
+```text
+the Windows Hypervisor Platform is not enabled: run `Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform` in PowerShell as administrator, then restart Windows; if it is enabled already, turn on virtualization in the firmware settings
+```
+
+| Location | Default on Windows |
+| --- | --- |
+| Pipe, `NESTLET_SOCKET` for the SDKs | `\\.\pipe\nestlet-<SID of your user>` |
+| Machines, images and log (`nestletd.log`) | `%LOCALAPPDATA%\nestlet\` |
+| Configuration | `%LOCALAPPDATA%\nestlet\host.json` |
+| Programs and guest files | `%LOCALAPPDATA%\nestlet\versions\<version>\`, with `%LOCALAPPDATA%\nestlet\bin` on your `PATH` |
+
+To update, run the installer again with the new version, then `nestlet daemon install`. The installer stops the running host first, and its machines with it. `nestlet update` is not available on Windows.
+
+What differs from a Linux host:
+
+- `run`, `exec`, `ps`, `start`, `stop`, `rm`, NAT, the loopback forward of the SDKs, disk snapshots and `fork` work.
+- Shared directories, memory snapshots, system disks, `build`, `commit`, bridges and a system host are not available. The host refuses them before it creates anything.
+- NAT comes from `nestlet-net`, one process per machine. A machine reaches the internet and your local network, but no service that listens only on your computer's loopback.
+- The host runs while you are signed in.
+- When the host ends while machines run, they end with it, and the next start deletes them. Kept machines that were stopped stay.
+- The [TypeScript SDK](../../sdks/typescript/README.md) works with `NESTLET_SOCKET` set to the pipe. The Go and Python SDKs and the embedded runtime are not supported on Windows.
 
 ### Updating
 

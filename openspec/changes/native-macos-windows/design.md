@@ -42,7 +42,7 @@ Before any port, a throwaway Rust program ran the guest files of `v0.7.1-dev.2` 
 | Commands, disk and network | All work. The guest opened HTTPS connections, and 8 MiB read through a loopback forward had the right SHA-256. The network program was `gvproxy` 0.9.1, set to the addresses of decision 3. |
 | Live disk snapshot | Works with the QMP commands that Nestlet uses. A second machine started from the snapshot while the first one kept writing. |
 | Unix sockets | Control, QMP and network work. A `socket2` socket inside a tokio `TcpStream` carries the gRPC control channel. |
-| `mke2fs -d` on NTFS | Fails as released. Its Windows code sizes file names with `d_reclen`, which MinGW always sets to 0. With a two-line patch the disk passes `e2fsck` and holds the same bytes as the source directory. |
+| `mke2fs -d` on NTFS | Fails as released. Its Windows code sizes file names with `d_reclen`, which MinGW always sets to 0, and takes files with more than one link for the same file, because MinGW gives every file the inode number 0. With a three-line patch the disk passes `e2fsck` and holds the same bytes as the source directory. |
 | Standard user | All of it works without administrator rights. |
 | Host killed | The job object ended QEMU. |
 
@@ -121,7 +121,7 @@ Go and Python would need a pipe client that their gRPC libraries do not include.
 | Archive | Contents besides `nestlet`, `nestletd` and `nestlet-net` |
 |---|---|
 | `nestlet-<version>-aarch64-macos.tar.gz` | `nestlet-vz-helper`, `mke2fs`, ARM64 guest files |
-| `nestlet-<version>-x86_64-windows.zip` | `qemu-system-x86_64`, `qemu-img`, their DLLs and firmware, `mke2fs`, x86-64 guest files |
+| `nestlet-<version>-x86_64-windows.zip` | `qemu-system-x86_64`, `qemu-img` and their firmware (static, without DLLs of their own), `mke2fs`, x86-64 guest files |
 
 - The guest files sit in `share/nestlet/guest/<version>` beside the programs, a place where the host already looks. `daemon install` then downloads nothing. The host checks them at start against the digests compiled into it.
 - QEMU for Windows is built from the version and source that the Linux engine pins, with MinGW, in the container that builds the engine, without its graphical and text interfaces: the one from MSYS2 needs `OPENGL32.dll` and does not start on a Windows without desktop.

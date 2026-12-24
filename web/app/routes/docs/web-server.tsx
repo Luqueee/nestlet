@@ -40,8 +40,9 @@ export default function WebServer() {
                 </>,
                 <>
                   Linux x86-64 with read and write access to <code>/dev/kvm</code>. On an Apple
-                  Silicon Mac, <Link to="/docs/installation">install a host</Link> 0.7.3 or later,
-                  set <code>NESTLET_SOCKET</code> to its socket and use an SDK newer than 0.8.2
+                  Silicon Mac or Windows x86-64, <Link to="/docs/installation">install a host</Link>{" "}
+                  (0.7.3 or later on a Mac), set <code>NESTLET_SOCKET</code> to its socket or pipe
+                  and use an SDK newer than 0.8.2
                 </>,
               ]}
             />

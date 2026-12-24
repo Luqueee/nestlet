@@ -8,11 +8,12 @@ export default function Installation() {
   return (
     <>
       <PageHeader title="Installation">
-        Install the <code>nestlet</code> CLI and its host on Linux x86-64 or on an{" "}
-        <a href="#macos">Apple Silicon Mac</a>. On Linux, run <code>nestlet daemon install</code>{" "}
-        for a system host or <code>nestlet daemon install --user</code> for a user host. System
-        installation verifies the release and requests sudo; it does not require GitHub CLI. Only
-        run it if you trust the installed CLI, which controls the commands sent to sudo.
+        Install the <code>nestlet</code> CLI and its host on Linux x86-64, on an{" "}
+        <a href="#macos">Apple Silicon Mac</a> or on <a href="#windows">Windows</a>. On Linux, run{" "}
+        <code>nestlet daemon install</code> for a system host or{" "}
+        <code>nestlet daemon install --user</code> for a user host. System installation verifies the
+        release and requests sudo; it does not require GitHub CLI. Only run it if you trust the
+        installed CLI, which controls the commands sent to sudo.
       </PageHeader>
       <Lesson
         aside={
@@ -35,6 +36,14 @@ export default function Installation() {
                 "A Mac with Apple Silicon",
                 "macOS 27.2.1 is the version tested, on an Apple M5",
                 "Nestlet 0.7.3 or later",
+              ]}
+            />
+            <Checklist
+              title="Requirements on Windows"
+              items={[
+                "Windows x86-64. Tested on Windows Server 2025 build 26100 in a virtual machine only; Windows 11 and physical computers are not tested",
+                "The Windows Hypervisor Platform turned on",
+                "A development version: no stable release has a Windows build yet",
               ]}
             />
             <Note title="No systemd?">
@@ -166,6 +175,45 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
           lists every difference.
         </p>
 
+        <h2 id="windows">Set up the host on Windows</h2>
+        <p>
+          Pick a development version (<code>X.Y.Z-dev.N</code>) on the{" "}
+          <a href="https://github.com/Luqueee/nestlet/releases">releases page</a>. In PowerShell,
+          install it and set up the host:
+        </p>
+        <CodeBlock
+          lang="PowerShell"
+          label="PowerShell"
+          code={`$env:NESTLET_VERSION = 'X.Y.Z-dev.N'
+irm https://github.com/Luqueee/nestlet/releases/download/vX.Y.Z-dev.N/install.ps1 | iex
+nestlet daemon install`}
+        />
+        <p>
+          The installer puts the programs, QEMU and the guest files in{" "}
+          <code>%LOCALAPPDATA%\nestlet</code> and adds <code>nestlet</code> to your PATH.{" "}
+          <code>nestlet daemon install</code> starts the host, sets it to start at each sign-in and
+          prints its pipe, which the TypeScript SDK reads from <code>NESTLET_SOCKET</code>. Neither
+          needs administrator permission.
+        </p>
+        <p>
+          Turning on the Windows Hypervisor Platform does. When it is off, the command fails with:{" "}
+          <code>
+            the Windows Hypervisor Platform is not enabled: run `Enable-WindowsOptionalFeature
+            -Online -FeatureName HypervisorPlatform` in PowerShell as administrator, then restart
+            Windows; if it is enabled already, turn on virtualization in the firmware settings
+          </code>
+        </p>
+        <p>
+          To update, run the installer with the new version and then{" "}
+          <code>nestlet daemon install</code>. Running machines stop. <code>nestlet update</code>,
+          shared directories, memory snapshots, system disks, <code>build</code> and bridges are not
+          available, and neither are the Go and Python SDKs. The{" "}
+          <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#windows-host">
+            Windows host reference
+          </a>{" "}
+          lists every difference.
+        </p>
+
         <h2>Run a command</h2>
         <p>
           Start a machine from the Alpine image and print its kernel name. The first run pulls
@@ -179,7 +227,8 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
           <a href="https://passt.top/">passt</a>, which the host starts for that machine and stops
           with it. Install the <code>passt</code> package from your distribution; the installation
           prints an <code>ok</code> line for it, or a <code>warning</code> if it is missing. On
-          macOS the installed files include a program for this, <code>nestlet-net</code>.
+          macOS and Windows the installed files include a program for this, <code>nestlet-net</code>
+          .
         </p>
         <p>Check that a machine can resolve names:</p>
         <CodeBlock
@@ -205,7 +254,8 @@ Address: 104.20.23.154
           <code>127.0.0.1</code>. It can reach your local network, including your computer's own
           address on it, and so can any code you run in it. Only give it to workloads you trust. To
           forbid networking on a host, set <code>"nat": false</code> in{" "}
-          <code>~/.config/nestlet/host.json</code>.
+          <code>~/.config/nestlet/host.json</code>, or <code>%LOCALAPPDATA%\nestlet\host.json</code>{" "}
+          on Windows.
         </p>
       </Lesson>
     </>

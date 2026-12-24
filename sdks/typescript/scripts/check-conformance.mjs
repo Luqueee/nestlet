@@ -3,7 +3,7 @@
 // and every operation, capability, reason, variable and fixture a scenario names exists.
 import Ajv from 'ajv';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -34,7 +34,7 @@ export function specScenarios() {
     ),
   ];
   for (const file of specs) {
-    const capability = file.split('/').at(-2);
+    const capability = basename(dirname(file));
     let requirement = '';
     for (const line of readFileSync(file, 'utf8').split('\n')) {
       if (line.startsWith('### Requirement: ')) requirement = line.slice(17).trim();
