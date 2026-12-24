@@ -190,4 +190,24 @@ On the same day and virtual machine (Windows Server 2025 Standard Evaluation), w
 
 `run --rm alpine true` took 24 to 26 s under the two hypervisors. An idle host used 17 MB of memory.
 
-**Not covered.** A real computer and its speed, Windows 11, signing out without a restart, a desktop terminal such as Windows Terminal, a real antivirus, and an archive downloaded from a published release.
+### The published release `v0.7.4-dev.1` on a clean account
+
+On the same day and virtual machine, with a second new standard account. `install.ps1` came from the release and downloaded its archive from GitHub.
+
+| What | Result |
+| --- | --- |
+| `install.ps1`, `daemon install`, `run --rm alpine uname -s` | pass without administrator permission; the installation took 7 s |
+| `--network`: `apk add`; a package kept by `snapshot` and `run --snapshot` after a restart of the host; `fork` | pass; a change in the copy did not reach the original |
+| Binary output to a file; refusals of volumes, a memory snapshot and `update` | pass |
+| `daemon stop` with a machine running | it warned, and no process was left |
+| `nestletd` killed with two running machines | no process of theirs left after 0.2 s, and the next host did not list them; in a second run, a stopped machine stayed with its file |
+| Windows restarted with a kept machine running | pass; the host started at sign-in, and the machine started with its file |
+| From a guest: the ports of the gateway, and TCP and UDP packets forged for `127.0.0.1`, `0.0.0.0` and the gateway, also from the gateway's address | nothing reached a listener on every address of the host; only DNS answers on the gateway. Packets for the host's local network address arrived, as they should |
+| Another standard user, an administrator, and the owner's credentials over the network, opening the pipe | access denied; the owner connected |
+| Another standard user reading the state directory | access denied |
+| The state directory, or `store` inside it, opened to another user | the host does not start and gives the two commands that repair it |
+| TypeScript SDK (the 0.9.0 package before its release) with Node 24: start, `exec`, forward; and without an endpoint | pass; the forward answers on `127.0.0.1` and is closed on the other address |
+
+`run --rm alpine true` took 25 to 26 s under the two hypervisors. An idle host used 14 MB of memory. Not repeated with this release: the update while the host runs, and interactive terminals, which only the tests cover.
+
+**Not covered.** A real computer and its speed, Windows 11, signing out without a restart, a desktop terminal such as Windows Terminal, and a real antivirus.
