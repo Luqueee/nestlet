@@ -55,6 +55,8 @@ func runProvision(_ options: ProvisionOptions) {
         warn("guest MAC \(network.macAddress.string)")
 
         let start = VZMacOSVirtualMachineStartOptions()
+        // Only the SDK of macOS 27, which comes with Swift 6.4, declares these options.
+        #if compiler(>=6.4)
         if #available(macOS 27.0, *) {
             let provisioning = VZMacGuestProvisioningOptions()
             provisioning.fullName = options.user
@@ -66,6 +68,9 @@ func runProvision(_ options: ProvisionOptions) {
         } else {
             fail("first-boot provisioning needs macOS 27 or later on the host")
         }
+        #else
+        fail("this helper was built without first-boot provisioning: build it with Swift 6.4 or later")
+        #endif
 
         let delegate = Delegate()
         let machine = VZVirtualMachine(configuration: configuration)

@@ -146,7 +146,8 @@ jobs:
   # the job inside one sparse tar.
   guest-arm64:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Without a cached kernel this takes about 50 minutes.
+    timeout-minutes: 120
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:

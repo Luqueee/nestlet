@@ -54,7 +54,8 @@ The script does four things, each of which you can also run by hand:
 On any failure the script removes the output directory. The password is read from the file, never
 passed as an argument; SSH to the build guest uses a throwaway host key on the private NAT of that
 guest. The account, its password and Remote Login stay in the bundle's disk, so treat the bundle
-and the password file as sensitive. On a macOS host before 27, `provision` refuses to run: complete
+and the password file as sensitive. On a macOS host before 27, or with a helper built with a Swift
+before 6.4 (the one in the macOS release archive), `provision` refuses to run: complete
 Setup Assistant by hand instead (a window is needed; not automated or recorded here), then continue
 from the agent step.
 
