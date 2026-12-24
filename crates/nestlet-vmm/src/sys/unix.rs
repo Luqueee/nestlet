@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command};
 
-pub use std::fs::canonicalize;
+pub use std::fs::{canonicalize, rename};
 pub use std::os::fd::{OwnedFd, RawFd};
 pub use std::os::unix::net::{UnixListener as LocalListener, UnixStream as LocalStream};
 

@@ -1150,3 +1150,48 @@ fn eviction_takes_unused_pulled_images_oldest_first_and_nothing_else() {
     }
     assert!(prepared.join("built-key").is_dir());
 }
+
+/// Windows moves no directory that has an open file in it.
+#[cfg(windows)]
+#[test]
+fn an_antivirus_that_holds_every_new_file_open_does_not_stop_an_image() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    fn scan(dir: &Path, seen: &mut HashSet<PathBuf>, held: &mut Vec<(Instant, File)>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                scan(&path, seen, held);
+            } else if !seen.contains(&path)
+                && let Ok(file) = File::open(&path)
+            {
+                held.push((Instant::now(), file));
+                seen.insert(path);
+            }
+        }
+    }
+
+    let dir = Dir::new("antivirus");
+    let catalog = dir.catalog();
+    let (bytes, digest) = archive(&[rootfs()], CREATED);
+    let file = dir.file("a.tar", &bytes);
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let scanner = scope.spawn(|| {
+            let (mut seen, mut held) = (HashSet::new(), Vec::new());
+            while !done.load(Ordering::Relaxed) {
+                scan(&dir.0.join("images"), &mut seen, &mut held);
+                held.retain(|(since, _)| since.elapsed() < Duration::from_millis(300));
+            }
+            seen.len()
+        });
+        let loaded = catalog.load(&file, Some("app"), Actor::Unrestricted);
+        let removed = catalog.remove(&digest, Actor::Unrestricted);
+        done.store(true, Ordering::Relaxed);
+        assert!(scanner.join().unwrap() > 0);
+        assert_eq!(loaded.unwrap().digest, digest);
+        removed.unwrap();
+    });
+    assert!(catalog.list().unwrap().is_empty());
+}

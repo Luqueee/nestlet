@@ -11,10 +11,12 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Child;
 use std::ptr::{null, null_mut};
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use socket2::{Domain, SockAddr, Socket, Type};
-use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_SHARING_VIOLATION, HANDLE, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
     GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
@@ -594,6 +596,28 @@ pub fn sync_dir(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Rename `from` to `to`, replacing a file. Windows refuses it while any program has the file, or
+/// one inside the directory, open, as an antivirus does with every new file for a moment: wait
+/// for it to finish.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    let started = Instant::now();
+    loop {
+        let Err(error) = fs::rename(from, to) else {
+            return Ok(());
+        };
+        let held = matches!(
+            error.raw_os_error().map(i32::cast_unsigned),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        );
+        // A directory is never replaced, and Windows says so with the same error.
+        if !held || to.is_dir() || started.elapsed() > Duration::from_secs(10) {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Bytes this user can still write to the volume of `path`, a directory.
 pub fn free_space(path: &Path) -> io::Result<u64> {
     let path = wide(path)?;
@@ -642,7 +666,6 @@ pub fn read_exact_at(file: &File, mut bytes: &mut [u8], mut offset: u64) -> io::
 mod tests {
     use super::*;
     use std::process::Command;
-    use std::time::Instant;
     use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
@@ -770,6 +793,29 @@ mod tests {
         assert_eq!(&bytes[..2], b"hi");
         drop(writer);
         assert_eq!(reader.read(&mut bytes).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_directory_is_renamed_once_nobody_has_its_files_open() {
+        let root = std::env::temp_dir().join(format!("nestlet-rename-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let (from, to) = (root.join("from"), root.join("to"));
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("file"), "x").unwrap();
+        let held = File::open(from.join("file")).unwrap();
+        assert!(fs::rename(&from, &to).is_err(), "Windows allows it now");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        rename(&from, &to).unwrap();
+        holder.join().unwrap();
+        // Another directory in its place is an answer, not a reason to wait.
+        fs::create_dir(&from).unwrap();
+        let started = Instant::now();
+        assert!(rename(&from, &to).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        fs::remove_dir_all(root).unwrap();
     }
 
     const PID_FILE: &str = "NESTLET_JOB_TEST_PID_FILE";

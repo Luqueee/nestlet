@@ -106,11 +106,7 @@ mod access {
 /// On Windows an entry takes the access of the cache directory, which is private.
 #[cfg(windows)]
 mod access {
-    use std::{
-        fs::{self, Metadata},
-        io,
-        path::Path,
-    };
+    use std::{fs::Metadata, io, path::Path};
 
     use nestlet_images::layout::LayoutDir;
 
@@ -126,7 +122,7 @@ mod access {
     pub(super) fn publish(dir: LayoutDir, from: &Path, to: &Path) -> io::Result<()> {
         // Windows moves no directory that is open.
         drop(dir);
-        match fs::rename(from, to) {
+        match nestlet_vmm::sys::rename(from, to) {
             // It replaces no directory with files in it either, but says so in several ways.
             Err(_) if to.exists() => Err(io::ErrorKind::AlreadyExists.into()),
             result => result,
