@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Explore a browser shell from the landing.
+Explore a browser shell from the landing, loaded only when the visitor powers it on.
 
 ## ADDED Requirements
 
