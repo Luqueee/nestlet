@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-agent"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "libc",
  "nestlet-protocol",
@@ -1124,7 +1124,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-codegen"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "minijinja",
  "prost",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-ffi"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "futures-util",
  "libc",
@@ -1148,7 +1148,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-images"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "flate2",
  "rustix",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-node"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "libc",
  "napi",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-protocol"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "prost",
  "tonic",
@@ -1183,7 +1183,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-rig"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "libc",
  "nestlet-runtime",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-runtime"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "flate2",
  "http-body-util",
@@ -1231,7 +1231,7 @@ dependencies = [
 
 [[package]]
 name = "nestlet-vmm"
-version = "0.7.4-dev.1"
+version = "0.7.4"
 dependencies = [
  "libc",
  "rustix",
