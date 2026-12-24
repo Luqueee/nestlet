@@ -534,6 +534,47 @@ async fn until_sweep(f: &Fixture, id: &str) {
     panic!("the sweep never reclaimed the machine");
 }
 
+#[tokio::test]
+async fn a_fork_lives_as_its_own_request_asks_and_not_as_its_source() {
+    let f = fixture_with_lease(&[], 3, Duration::from_millis(50));
+    let source = f
+        .start_with(wire::CreateMachineRequest {
+            request_id: "d1".into(),
+            ownership_mode: wire::OwnershipMode::Detached as i32,
+            ..request()
+        })
+        .await
+        .unwrap()
+        .machine_id;
+    let fork = |id: &str, mode: i32| {
+        f.fork_with(wire::ForkMachineRequest {
+            request_id: id.into(),
+            source: source.clone(),
+            ownership_mode: mode,
+            ..Default::default()
+        })
+    };
+    assert_eq!(
+        fork("f0", 99).await.unwrap_err().code(),
+        Code::InvalidArgument
+    );
+    let kept = fork("f1", wire::OwnershipMode::Detached as i32)
+        .await
+        .unwrap();
+    assert_eq!(kept.ownership_mode, wire::OwnershipMode::Detached as i32);
+    // The other two modes end with their time, which shows the sweep ran.
+    for (id, mode) in [
+        ("f2", wire::OwnershipMode::Unspecified),
+        ("f3", wire::OwnershipMode::Lease),
+    ] {
+        until_sweep(&f, &fork(id, mode as i32).await.unwrap().machine_id).await;
+    }
+    assert_eq!(
+        get(&f, &kept.machine_id).await.state,
+        wire::MachineState::Running as i32
+    );
+}
+
 /// Replaces the configuration the catalog keeps for the image with digest `digest`; the
 /// archive helper's image declares no command.
 fn set_image_config(f: &Fixture, digest: &str, config: serde_json::Value) {

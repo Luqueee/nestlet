@@ -190,6 +190,9 @@ message ForkMachineRequest {
   uint32 start_timeout_ms = 7;
   // Required when the source has directory mounts: whether the child shares them live or gets copies.
   VolumeCheckpointMode volume_mode = 9;
+  // Who keeps the child alive, whatever keeps the source; unspecified is STREAM, as in
+  // CreateMachineRequest.
+  OwnershipMode ownership_mode = 10 [(nestlet.field) = {internal: "set through the generated gRPC client"}];
 }
 // The last state the host reported for a machine.
 enum MachineState {

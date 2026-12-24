@@ -145,7 +145,7 @@ class RestartMachineRequest(_message.Message):
     def __init__(self, machine_id: _Optional[str] = ..., start_timeout_ms: _Optional[int] = ..., request_id: _Optional[str] = ...) -> None: ...
 
 class ForkMachineRequest(_message.Message):
-    __slots__ = ("request_id", "source", "name", "cpus", "memory_mib", "network", "nat", "start_timeout_ms", "volume_mode")
+    __slots__ = ("request_id", "source", "name", "cpus", "memory_mib", "network", "nat", "start_timeout_ms", "volume_mode", "ownership_mode")
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     SOURCE_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
@@ -155,6 +155,7 @@ class ForkMachineRequest(_message.Message):
     NAT_FIELD_NUMBER: _ClassVar[int]
     START_TIMEOUT_MS_FIELD_NUMBER: _ClassVar[int]
     VOLUME_MODE_FIELD_NUMBER: _ClassVar[int]
+    OWNERSHIP_MODE_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     source: str
     name: str
@@ -164,4 +165,5 @@ class ForkMachineRequest(_message.Message):
     nat: _network_pb2.NatNetwork
     start_timeout_ms: int
     volume_mode: _volume_pb2.VolumeCheckpointMode
-    def __init__(self, request_id: _Optional[str] = ..., source: _Optional[str] = ..., name: _Optional[str] = ..., cpus: _Optional[int] = ..., memory_mib: _Optional[int] = ..., network: _Optional[_Union[_network_pb2.BridgeNetwork, _Mapping]] = ..., nat: _Optional[_Union[_network_pb2.NatNetwork, _Mapping]] = ..., start_timeout_ms: _Optional[int] = ..., volume_mode: _Optional[_Union[_volume_pb2.VolumeCheckpointMode, str]] = ...) -> None: ...
+    ownership_mode: _workload_pb2.OwnershipMode
+    def __init__(self, request_id: _Optional[str] = ..., source: _Optional[str] = ..., name: _Optional[str] = ..., cpus: _Optional[int] = ..., memory_mib: _Optional[int] = ..., network: _Optional[_Union[_network_pb2.BridgeNetwork, _Mapping]] = ..., nat: _Optional[_Union[_network_pb2.NatNetwork, _Mapping]] = ..., start_timeout_ms: _Optional[int] = ..., volume_mode: _Optional[_Union[_volume_pb2.VolumeCheckpointMode, str]] = ..., ownership_mode: _Optional[_Union[_workload_pb2.OwnershipMode, str]] = ...) -> None: ...
