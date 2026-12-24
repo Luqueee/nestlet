@@ -12,7 +12,6 @@ use std::time::Duration;
 
 mod diagnostics;
 pub mod macos_bundle;
-#[cfg(unix)]
 mod nestlet_net;
 pub mod orphans;
 pub mod qemu;

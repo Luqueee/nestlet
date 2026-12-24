@@ -1,17 +1,18 @@
 //! User-mode NAT through `nestlet-net` (`helpers/net`), one process per machine.
 //!
-//! It takes the place of `passt` where passt does not run; on Linux only tests ask for it. The
+//! It takes the place of `passt` where passt does not run; Linux uses it only in tests. The
 //! guest has the same address and gateway as with passt, and its resolver is the gateway.
 
 use crate::diagnostics::Diagnostics;
-use crate::sys::{self, OwnedFd, output_pipe};
+use crate::sys::output_pipe;
+#[cfg(unix)]
+use crate::sys::{self, OwnedFd};
 use crate::{ManagedChild, NetworkConfig, ProcessRedirect};
 use std::io::{self, PipeWriter, Read, Write};
 use std::net::Ipv4Addr;
+#[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::path::Path;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,9 +26,9 @@ const READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// How the network card of the machine reaches nestlet-net.
 pub(crate) enum Link {
     /// A Unix socket QEMU connects to.
-    #[cfg(target_os = "linux")]
     QemuSocket(PathBuf),
     /// A connected datagram socket the helper inherits: one Ethernet frame per datagram.
+    #[cfg(unix)]
     Datagram(OwnedFd),
 }
 
@@ -36,7 +37,6 @@ pub(crate) enum Link {
 pub(crate) struct NestletNet {
     pub(crate) child: ManagedChild,
     /// The Unix socket QEMU connects to.
-    #[cfg(target_os = "linux")]
     pub(crate) socket: Option<PathBuf>,
     /// Read until the end: Go ends a program that writes to a closed standard error.
     stderr: Diagnostics,
@@ -68,24 +68,23 @@ impl NestletNet {
             "gateway": GATEWAY,
             "forwards": forwards,
         });
+        #[cfg_attr(windows, allow(unused_mut))]
         let mut command = Command::new(executable);
-        let mut inherit = Vec::new();
-        #[cfg(target_os = "linux")]
-        let mut socket = None;
-        match &link {
-            #[cfg(target_os = "linux")]
+        let (socket, inherit) = match &link {
             Link::QemuSocket(path) => {
                 // A start that failed before QEMU connected leaves it.
                 let _ = std::fs::remove_file(path);
                 config["qemu_socket"] = serde_json::json!(path);
-                socket = Some(path.clone());
+                (Some(path.clone()), Vec::new())
             }
+            #[cfg(unix)]
             Link::Datagram(end) => {
                 config["datagram_fd"] = end.as_raw_fd().into();
-                inherit.push(end.as_raw_fd());
+                let inherit = vec![end.as_raw_fd()];
                 sys::keep_open(&mut command, &inherit);
+                (None, inherit)
             }
-        }
+        };
         let (stdin, host) = io::pipe()?;
         let (mut ready, stdout) = output_pipe()?;
         let (output, stderr) = output_pipe()?;
@@ -103,7 +102,6 @@ impl NestletNet {
         drop(link);
         let mut helper = Self {
             child,
-            #[cfg(target_os = "linux")]
             socket,
             stderr: output,
             stdin: host,

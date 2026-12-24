@@ -462,6 +462,7 @@ pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
 }
 
 /// Known OVMF locations of the distributions: code and variable template of one build.
+#[cfg(target_os = "linux")]
 const FIRMWARE: [(&str, &str); 9] = [
     (
         "/usr/share/edk2/x64/OVMF_CODE.4m.fd",
@@ -501,6 +502,7 @@ const FIRMWARE: [(&str, &str); 9] = [
     ),
 ];
 
+#[cfg(any(target_os = "linux", test))]
 fn pick_firmware(candidates: &[(&str, &str)]) -> io::Result<(PathBuf, PathBuf)> {
     candidates
         .iter()
@@ -518,6 +520,7 @@ fn pick_firmware(candidates: &[(&str, &str)]) -> io::Result<(PathBuf, PathBuf)> 
         })
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn find_firmware() -> io::Result<(PathBuf, PathBuf)> {
     if let Some(engine) = engine() {
         let [code, vars] = ENGINE_FIRMWARE.map(|name| engine.join("firmware").join(name));

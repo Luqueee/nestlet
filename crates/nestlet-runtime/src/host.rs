@@ -123,6 +123,12 @@ pub(crate) fn with_test_network(backend: QemuBackend) -> QemuBackend {
 fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<Arc<dyn Backend>> {
     Ok(match backend {
         BackendConfig::Qemu { qemu, qemu_img } => {
+            // A QEMU the user chose knows where its own files are.
+            #[cfg(windows)]
+            let data_dir = match &qemu {
+                Some(_) => None,
+                None => Some(crate::install::qemu_data()?),
+            };
             let backend = QemuBackend::new(
                 tool("qemu-system-x86_64", qemu)?,
                 tool("qemu-img", qemu_img)?,
@@ -138,6 +144,14 @@ fn resolve_backend(backend: BackendConfig, os: &str, arch: &str) -> io::Result<A
             };
             #[cfg(target_os = "linux")]
             let backend = with_test_network(backend);
+            #[cfg(windows)]
+            let backend = {
+                let backend = backend.with_nestlet_net(tool("nestlet-net", None)?);
+                match data_dir {
+                    Some(dir) => backend.with_data_dir(dir),
+                    None => backend,
+                }
+            };
             Arc::new(backend)
         }
         BackendConfig::Vz { helper, guest } => {
@@ -475,24 +489,25 @@ fn expect(
     }
 }
 
-/// The macOS archive has the program under its own name, as it comes from its build.
-const MKFS_EXT4: &str = if cfg!(target_os = "macos") {
-    "mke2fs"
-} else {
+/// The archives of macOS and Windows have the program under its own name, as it comes from its
+/// build.
+const MKFS_EXT4: &str = if cfg!(target_os = "linux") {
     "mkfs.ext4"
+} else {
+    "mke2fs"
 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const SBIN: &[&str] = &["/usr/sbin", "/sbin"];
 /// Tools that distributions install in sbin: those of `e2fsprogs`, and passt.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const SBIN_TOOLS: &[&str] = &["mkfs.ext4", "debugfs", "passt"];
 /// Where distributions install virtiofsd, outside every `PATH`: Debian and Fedora, then Arch.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 const VIRTIOFSD_DIRS: &[&str] = &["/usr/libexec", "/usr/lib"];
 
 /// The first executable `name` in the `path` directories, then in `extra`.
-#[cfg(any(test, not(target_os = "macos")))]
+#[cfg(any(test, target_os = "linux"))]
 fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -> Option<PathBuf> {
     path.into_iter()
         .flat_map(|paths| env::split_paths(paths).collect::<Vec<_>>())
@@ -503,27 +518,28 @@ fn find_executable(name: &str, path: Option<&std::ffi::OsStr>, extra: &[&str]) -
 
 /// Use `given` when present, else the first executable `name` on `PATH`; `mkfs.ext4`, `debugfs`
 /// and `passt` are then also looked up in `/usr/sbin` and `/sbin`, which a regular user's
-/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`]. macOS takes it from the
-/// archive this program came in, never from `PATH`.
+/// `PATH` (Debian's) omits, and `virtiofsd` in [`VIRTIOFSD_DIRS`]. macOS and Windows take it from
+/// the archive this program came in, never from `PATH`.
 pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
     if let Some(path) = given {
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
     // An engine is complete or refused (`install::check_engine`): nothing is taken from outside it.
     if let Some(engine) = crate::install::engine() {
-        let path = engine.join("bin").join(&file);
+        let path = engine
+            .join("bin")
+            .join(format!("{name}{}", env::consts::EXE_SUFFIX));
         expect(name, &path, is_executable, "an executable file")?;
         return Ok(path);
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(not(target_os = "linux"))]
     {
-        let path = crate::install::beside(&file)?;
+        let path = crate::install::beside(name)?;
         expect(name, &path, is_executable, "an executable file")?;
         Ok(path)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
         let extra = if name == "virtiofsd" {
             VIRTIOFSD_DIRS
@@ -532,7 +548,7 @@ pub(crate) fn tool(name: &str, given: Option<PathBuf>) -> io::Result<PathBuf> {
         } else {
             &[]
         };
-        find_executable(&file, env::var_os("PATH").as_deref(), extra).ok_or_else(|| {
+        find_executable(name, env::var_os("PATH").as_deref(), extra).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
                 format!(

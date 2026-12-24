@@ -424,6 +424,9 @@ impl Runtime for QemuRuntime {
     }
 
     fn limited(&self) -> Option<&'static str> {
+        if cfg!(windows) {
+            return Some("Windows");
+        }
         // Virtualization.framework is the one backend with raw disks.
         (self.backend.disks().overlay_format() == crate::DiskFormat::Raw).then_some("macOS")
     }

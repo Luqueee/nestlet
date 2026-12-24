@@ -2405,6 +2405,7 @@ async fn a_fork_is_refused_when_the_host_cannot_capture_a_running_disk() {
 async fn a_host_of_image_machines_refuses_the_rest_by_name_before_creating_anything() {
     let f = fixture(&["br0"], 4);
     f.probe.limited.store(true, Ordering::SeqCst);
+    f.probe.no_capture.store(true, Ordering::SeqCst);
     let report = MachinesService::negotiate_capabilities(
         &f.service,
         Request::new(wire::NegotiateCapabilitiesRequest {}),
@@ -2463,7 +2464,7 @@ async fn a_host_of_image_machines_refuses_the_rest_by_name_before_creating_anyth
             "images of machines",
         ),
         (f.disk_snapshot("s1", "web", "a").await.err(), "snapshots"),
-        (f.restore("s2", "a", "").await.err(), "snapshots"),
+        (f.restore("s2", "a", "").await.err(), "memory snapshots"),
         (
             f.service
                 .build_image_stream(me(), tokio_stream::empty())
@@ -2481,6 +2482,36 @@ async fn a_host_of_image_machines_refuses_the_rest_by_name_before_creating_anyth
         );
     }
     assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_host_of_image_machines_that_copies_disks_refuses_only_the_memory() {
+    let f = fixture(&[], 4);
+    f.probe.limited.store(true, Ordering::SeqCst);
+    let report = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(report.disk_snapshots && report.live_disk_capture && !report.memory_checkpoint);
+
+    // They get as far as looking for the machine.
+    assert_eq!(code_of(f.fork("f1", "web", "").await), Code::NotFound);
+    assert_eq!(
+        code_of(f.disk_snapshot("s1", "web", "a").await),
+        Code::NotFound
+    );
+    for refused in [
+        f.snapshot("s2", "web", "a").await.err(),
+        f.restore("s3", "a", "").await.err(),
+    ] {
+        assert_eq!(
+            refused.unwrap().message(),
+            "memory snapshots are not available on macOS"
+        );
+    }
 }
 
 #[tokio::test]

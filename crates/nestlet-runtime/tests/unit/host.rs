@@ -13,6 +13,9 @@ impl Assets {
             fs::write(dir.path().join(name), b"x").unwrap();
         }
         fs::create_dir(dir.path().join("cache")).unwrap();
+        // A Windows host takes it from beside its own program, which is this test.
+        #[cfg(windows)]
+        let _ = fs::File::create_new(crate::install::beside("nestlet-net").unwrap());
         for tool in ["qemu", "qemu-img", "mkfs"] {
             let path = dir.path().join(tool);
             fs::write(&path, b"#!/bin/sh\n").unwrap();

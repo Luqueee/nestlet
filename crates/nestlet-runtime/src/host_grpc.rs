@@ -11,9 +11,11 @@ use nestlet_vmm::sys;
 use serde::Deserialize;
 
 use crate::{
-    BackendConfig, BridgeAttachment, Firmware, Host, HostAssets, QemuBackend, SystemDiskStore,
-    VzGuest, host::tool, install,
+    BackendConfig, BridgeAttachment, Host, HostAssets, SystemDiskStore, VzGuest, host::tool,
+    install,
 };
+#[cfg(target_os = "linux")]
+use crate::{Firmware, QemuBackend};
 
 mod faults;
 pub(crate) mod machines;
@@ -361,15 +363,17 @@ impl Config {
         }
         config.backend.validate()?;
         config.validate_machines()?;
-        config.validate_vz()?;
+        config.validate_system()?;
         Ok(config)
     }
 
-    /// Refuse the fields that name what a VZ host does not have.
-    fn validate_vz(&self) -> io::Result<()> {
-        if !matches!(self.backend, Backend::Vz { .. }) {
-            return Ok(());
-        }
+    /// Refuse the fields that name what a host of this system does not have.
+    fn validate_system(&self) -> io::Result<()> {
+        let system = match self.backend {
+            Backend::Vz { .. } => "macOS",
+            Backend::Qemu { .. } if cfg!(windows) => "Windows",
+            Backend::Qemu { .. } => return Ok(()),
+        };
         for (present, field, feature) in [
             (!self.bridges.is_empty(), "bridges", "bridges are"),
             (self.build.is_some(), "build", "image builds are"),
@@ -378,7 +382,7 @@ impl Config {
         ] {
             if present {
                 return Err(invalid(format!(
-                    "invalid host JSON configuration: field `{field}`: {feature} not available on macOS; delete the field"
+                    "invalid host JSON configuration: field `{field}`: {feature} not available on {system}; delete the field"
                 )));
             }
         }
@@ -473,6 +477,7 @@ impl Config {
     }
 
     /// The QEMU that runs machines, with its firmware and its network, and its `qemu-img`.
+    #[cfg(target_os = "linux")]
     fn qemu(
         &self,
         qemu: Option<PathBuf>,
@@ -500,12 +505,7 @@ impl Config {
         let qemu_img = tool("qemu-img", qemu_img)?;
         let backend = QemuBackend::new(tool("qemu-system-x86_64", qemu)?, qemu_img.clone())
             .with_firmware(firmware);
-        #[cfg(not(target_os = "linux"))]
-        if self.passt.is_some() {
-            return Err(invalid("passt serves the network of Linux hosts only"));
-        }
         // A passt the operator names must work; one that is merely absent only turns NAT off.
-        #[cfg(target_os = "linux")]
         let passt = match &self.passt {
             Some(path) if !path.is_absolute() => {
                 return Err(invalid("the passt override must be an absolute path"));
@@ -513,7 +513,6 @@ impl Config {
             Some(path) => Some(tool("passt", Some(path.clone()))?),
             None => tool("passt", None).ok(),
         };
-        #[cfg(target_os = "linux")]
         let backend = match passt {
             Some(passt) if install::is_system() => backend
                 .with_passt(passt)
@@ -521,7 +520,6 @@ impl Config {
             Some(passt) => backend.with_passt(passt),
             None => backend,
         };
-        #[cfg(target_os = "linux")]
         let backend = crate::host::with_test_network(backend);
         Ok((backend, qemu_img))
     }
@@ -537,6 +535,13 @@ impl Config {
                 ..
             } => return Ok(machines::Service::unconfigured()),
             Backend::Vz { .. } => (host.backend().clone(), None),
+            // Without system disks, machines need nothing that preparing an image does not.
+            #[cfg(not(target_os = "linux"))]
+            Backend::Qemu { qemu_img, .. } => (
+                host.backend().clone(),
+                Some(tool("qemu-img", qemu_img.clone())?),
+            ),
+            #[cfg(target_os = "linux")]
             Backend::Qemu { qemu, qemu_img } => {
                 let (backend, qemu_img) = self.qemu(qemu.clone(), qemu_img.clone())?;
                 (Arc::new(backend), Some(qemu_img))

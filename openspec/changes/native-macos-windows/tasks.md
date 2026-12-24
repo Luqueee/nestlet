@@ -1,14 +1,14 @@
 # Tasks
 
-Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tasks marked **[Mac]** need an Apple Silicon Mac, and **[Windows]** a Windows system with a working hypervisor.
+Each group is one pull request. Groups 5 and 6 were to start only after 1.4 and 1.5; on 2026-12-24 the user, who has no Windows computer, asked to go on without 1.4. Tasks marked **[Mac]** need an Apple Silicon Mac, and **[Windows]** a Windows system with a working hypervisor.
 
 ## 1. WHPX test
 
 - [x] 1.1 **[Windows]** Boot the released kernel and initramfs with a packaged QEMU and `-accel whpx` in a Windows virtual machine; it passes when the guest's ready message arrives, and records the QEMU version and the boot time of ten runs.
 - [x] 1.2 **[Windows]** In the same guest, run a command, write to a disk, open a connection through the network device and take a live disk snapshot through QMP; each prints its own result.
 - [x] 1.3 **[Windows]** Try `-cpu host`, Unix sockets for control, QMP and network from a small Rust program, `mke2fs -d` on NTFS, and all of it as a standard user; record each answer.
-- [ ] 1.4 **[Windows]** Measure ten boots and the first write of 128 MiB on a Windows 11 computer that is not a virtual machine, and add them to `design.md`.
-- [ ] 1.5 Write the results in `design.md`, correct the decisions they change, and ask the user to confirm Windows on QEMU or to review the alternative.
+- [ ] 1.4 **[Windows]** Measure ten boots and the first write of 128 MiB on a Windows 11 computer that is not a virtual machine, and add them to `design.md`. Nobody has taken it: the speed of Windows hosts stays unknown.
+- [x] 1.5 Write the results in `design.md`, correct the decisions they change, and ask the user to confirm Windows on QEMU or to review the alternative.
 
 ## 2. Workspace on macOS and Windows
 
@@ -39,7 +39,7 @@ Each group is one pull request. Groups 5 and 6 start only after 1.4 and 1.5. Tas
 
 ## 5. Windows host
 
-- [ ] 5.1 Run QEMU with WHPX and `-cpu host`, with its sockets in the machine's private directory and its processes in a job object; the backend conformance suite passes with real guests. **[Windows]**
+- [ ] 5.1 Run QEMU with WHPX and `-cpu host`, with its sockets in a private directory and its processes in a job object; the backend conformance suite passes with real guests. **[Windows]**
 - [ ] 5.2 Serve the API on a named pipe with the user's access list and connect the CLI to it after checking its owner; tests cover a taken name, a remote client and a pipe of another user.
 - [ ] 5.3 Run the machine service on Windows, with NAT through `nestlet-net`, kept machines, disk snapshots and `fork`; its real guest tests pass, including removing a machine right after it stops. **[Windows]** The launch tests that use a shell script as QEMU run only on Unix, so this task covers them. It also adds `.exe` to the names of the engine programs, checks who can read a password file, and tests that publishing an image survives an antivirus that holds its files open.
 - [ ] 5.4 Declare what Windows lacks and name it in the refusals of volumes, memory snapshots, system disks, `build`, bridges and `nestlet update`; tests check each message and that nothing was created.

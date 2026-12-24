@@ -10,6 +10,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Child;
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use socket2::{Domain, SockAddr, Socket, Type};
@@ -32,12 +33,16 @@ use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, GetFileInformationByHandleEx, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
 };
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, TerminateProcess,
+};
 
 /// What a child is given as a standard stream.
 pub type OwnedFd = OwnedHandle;
@@ -167,6 +172,10 @@ pub fn output_pipe() -> io::Result<(OutputReader, OwnedFd)> {
     Ok((OutputReader(reader), writer.into()))
 }
 
+/// The job of this process, once it started a child. A static is never dropped: closing the handle
+/// would end this process.
+static JOB: OnceLock<OwnedHandle> = OnceLock::new();
+
 /// Put this process in a job object that ends every process in it when its last handle closes.
 /// Children start inside the job, and the only handle is this process's: it closes when the
 /// process ends, however it ends.
@@ -190,10 +199,65 @@ pub(crate) fn end_children_with_host() -> io::Result<()> {
             job.as_raw_handle(),
             GetCurrentProcess(),
         ))?;
-        // Closing it would end this process.
-        std::mem::forget(job);
+        JOB.set(job)
+            .map_err(|_| io::Error::other("this process already has a job object"))
     }
-    Ok(())
+}
+
+/// Every process this one started, and what those started in turn, with its id.
+fn children() -> io::Result<Vec<(u32, OwnedHandle)>> {
+    let Some(job) = JOB.get() else {
+        return Ok(Vec::new());
+    };
+    const IDS: usize =
+        std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+    let mut list = [0_usize; 1024];
+    // SAFETY: the buffer has the size given, and the alignment of the list, whose ids start at
+    // `IDS`; every process handle is checked before it is owned.
+    unsafe {
+        check(QueryInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectBasicProcessIdList,
+            list.as_mut_ptr().cast(),
+            size_of_val(&list) as u32,
+            null_mut(),
+        ))?;
+        let count = (*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>())
+            .NumberOfProcessIdsInList as usize;
+        let mut children = Vec::with_capacity(count);
+        for &id in &list[IDS..IDS + count] {
+            let id = id as u32;
+            if id == std::process::id() {
+                continue;
+            }
+            let process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+            // It ended since.
+            if process.is_null() {
+                continue;
+            }
+            let process = OwnedHandle::from_raw_handle(process);
+            let mut ours = 0;
+            check(IsProcessInJob(
+                process.as_raw_handle(),
+                job.as_raw_handle(),
+                &mut ours,
+            ))?;
+            // Another process may have the id by now.
+            if ours != 0 {
+                children.push((id, process));
+            }
+        }
+        Ok(children)
+    }
+}
+
+/// End every process this one started, and what those started in turn. Returns how many.
+pub fn end_children() -> io::Result<usize> {
+    // SAFETY: the handles are open and may end their processes; one that ended refuses it.
+    Ok(children()?
+        .iter()
+        .filter(|(_, process)| unsafe { TerminateProcess(process.as_raw_handle(), 1) } != 0)
+        .count())
 }
 
 /// Ask `child` to end. Windows has no signal for it: the child is ended.
@@ -583,6 +647,20 @@ mod tests {
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
+
+    /// Ending them all would end the children of the other tests too.
+    #[test]
+    fn a_process_finds_the_ones_it_started_and_not_itself() {
+        let mut ping = Command::new("ping");
+        ping.args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null());
+        let mut child = crate::spawner::spawn(ping).unwrap();
+        let ids = || -> Vec<u32> { children().unwrap().iter().map(|(id, _)| *id).collect() };
+        assert!(ids().contains(&child.id()));
+        assert!(!ids().contains(&std::process::id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 
     /// The owner and the access list of `path`, as text.
     fn access(path: &Path) -> String {

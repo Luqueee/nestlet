@@ -9,10 +9,16 @@ use std::process::Command;
 use super::passt::{self, Passt};
 use super::{Monitor, QemuMachine};
 use crate::diagnostics::Diagnostics;
-#[cfg(target_os = "linux")]
 use crate::nestlet_net::{Link, NestletNet};
 use crate::sys::{RawFd, output_pipe};
 use crate::{Boot, DiskFormat, DiskRole, MachineSpec};
+
+/// The hypervisor QEMU uses. It fails without it: a machine is never emulated.
+const HYPERVISOR: &[&str] = if cfg!(windows) {
+    &["-accel", "whpx"]
+} else {
+    &["-enable-kvm"]
+};
 
 fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     let mut bytes = prefix.as_bytes().to_vec();
@@ -25,6 +31,30 @@ fn path_option(prefix: &str, path: &Path, suffix: &str) -> OsString {
     bytes.extend_from_slice(suffix.as_bytes());
     // SAFETY: the bytes of an `OsStr`, with whole ASCII characters added.
     unsafe { OsString::from_encoded_bytes_unchecked(bytes) }
+}
+
+/// The `-netdev` option that joins the process serving user-mode networking on `socket`.
+fn netdev(socket: &Path) -> OsString {
+    path_option(
+        "stream,id=net0,server=off,addr.type=unix,addr.path=",
+        socket,
+        "",
+    )
+}
+
+/// nestlet-net for the NIC of `network`, on a socket next to `control`.
+fn start_nestlet_net(
+    executable: &Path,
+    network: &crate::NetworkConfig,
+    control: &Path,
+    owner: Option<&std::sync::Arc<crate::ProcessOwner>>,
+) -> io::Result<NestletNet> {
+    NestletNet::start(
+        executable,
+        Link::QemuSocket(control.with_file_name("net.sock")),
+        network,
+        owner,
+    )
 }
 
 /// A monitor lets the host pause a machine to copy its disk: system disks and running images,
@@ -69,7 +99,8 @@ fn command(
         command.arg("-L").arg(data_dir);
     }
     command
-        .args(["-enable-kvm", "-cpu", "host", "-m"])
+        .args(HYPERVISOR)
+        .args(["-cpu", "host", "-m"])
         .arg(spec.resources.memory_mib.to_string())
         .arg("-smp")
         .arg(spec.resources.cpus.to_string())
@@ -271,16 +302,29 @@ fn command(
 #[cfg(not(target_os = "linux"))]
 pub(super) fn launch(
     executable: &Path,
+    nestlet_net: Option<&Path>,
     data_dir: Option<&Path>,
     spec: &MachineSpec<'_>,
     socket: &Path,
 ) -> io::Result<QemuMachine> {
+    // Dropped with the machine, or here if the launch fails.
+    let nestlet_net = spec
+        .network
+        .map(|network| {
+            let executable = nestlet_net
+                .ok_or_else(|| io::Error::other("user-mode networking needs nestlet-net"))?;
+            start_nestlet_net(executable, network, socket, None)
+        })
+        .transpose()?;
     let command = command(
         executable,
         spec,
         socket,
         None,
-        None,
+        nestlet_net
+            .as_ref()
+            .and_then(|helper| helper.socket.as_deref())
+            .map(netdev),
         (data_dir, None),
         (None, &[], None),
     )?;
@@ -298,6 +342,7 @@ pub(super) fn launch(
     )?;
     Ok(QemuMachine {
         child,
+        nestlet_net,
         stderr,
         network,
         qmp: monitored(spec).then(|| Monitor::Path(socket.with_extension("qmp"))),
@@ -391,14 +436,9 @@ pub(super) fn launch(
             .parent()
             .is_some_and(|dir| !crate::fits_socket_address(&passt::files(dir, passt_dir).0));
     // Dropped with the machine, or here if the launch fails: neither program outlives its QEMU.
-    let nestlet_net = match (spec.network, nestlet_net, socket.parent()) {
-        (Some(network), Some(executable), Some(dir)) if network.bridge.is_none() => {
-            Some(NestletNet::start(
-                executable,
-                Link::QemuSocket(dir.join("net.sock")),
-                network,
-                owner,
-            )?)
+    let nestlet_net = match (spec.network, nestlet_net) {
+        (Some(network), Some(executable)) if network.bridge.is_none() => {
+            Some(start_nestlet_net(executable, network, socket, owner)?)
         }
         _ => None,
     };
@@ -435,11 +475,11 @@ pub(super) fn launch(
         .map(AsRawFd::as_raw_fd);
     let user_netdev = match (passt_fd, passt_socket.as_deref()) {
         (Some(fd), _) => Some(passt::netdev_fd(fd)),
-        (None, Some(socket)) => Some(passt::netdev(socket)),
+        (None, Some(socket)) => Some(netdev(socket)),
         (None, None) => nestlet_net
             .as_ref()
             .and_then(|helper| helper.socket.as_deref())
-            .map(passt::netdev),
+            .map(netdev),
     };
     let (qmp_host, mut qmp_child) = if qmp_stream && monitored(spec) {
         let (host, child) = UnixStream::pair()?;
@@ -620,6 +660,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     use crate::{BridgeAttachment, NetworkConfig, tap::Tap};
     use crate::{DirectBoot, MachineResources, Platform};
+
+    #[test]
+    fn the_netdev_escapes_commas_of_the_socket_path() {
+        assert_eq!(
+            netdev(Path::new("/a,b/passt.sock")),
+            "stream,id=net0,server=off,addr.type=unix,addr.path=/a,,b/passt.sock"
+        );
+    }
 
     #[test]
     fn explicit_rom_directory_is_passed_without_changing_default() {

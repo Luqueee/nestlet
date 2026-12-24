@@ -212,6 +212,7 @@ fn refresh_clock(instance: &dyn Instance) -> bool {
 
 impl Inner {
     pub(super) fn checkpoints_available(&self) -> Result<(), Status> {
+        self.offers("memory_checkpoint", "memory snapshots")?;
         (self.runtime.memory_checkpoint() && self.runtime.live_disk_capture())
             .then_some(())
             .ok_or_else(|| {
