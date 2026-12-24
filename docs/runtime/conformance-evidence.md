@@ -132,7 +132,7 @@ Runs by hand and with scripts on one laptop on one day, on the branch that added
 | --- | --- |
 | `run --rm alpine`, exit status, interactive shell with its size and a resize, Ctrl-C | pass; the guest is `aarch64` and no machine is left |
 | `--network`: DNS, HTTP, HTTPS and `apk add`; the router of the local network | pass |
-| 1 GB from the laptop to a machine and back, and four such downloads at once | pass, SHA-256 equal; about 260 MB/s down and 250 MB/s up |
+| 1 GB from the laptop to a machine and back, and four such downloads at once | pass, SHA-256 equal; about 270 MB/s down and 250 MB/s up |
 | `stop`, `start`, `exec` on a kept machine, also across `daemon stop`, `start` and `restart` | pass; the file written before is there |
 | `daemon install` repeated, with an invalid `host.json`, and with a socket path of 107 bytes | pass; the last two exit nonzero with the host's reason |
 | `kill -9` of `nestletd` with two running machines and a stopped one | no process of theirs left after 0.2 s; launchd started the host after 51 s, with only the stopped one |
@@ -141,6 +141,7 @@ Runs by hand and with scripts on one laptop on one day, on the branch that added
 | VZ conformance with `nestlet-net` | 16 passed, 0 failed; 8 of the 16 only report a capability this run lacks. The `legacy` case did not run: no fixture |
 | TypeScript, Go and Python SDK over `NESTLET_SOCKET` or a socket path: start, exec, forward; and without a socket | pass; without one, the error names `nestlet daemon install` |
 | A forwarded port | answers on `127.0.0.1` and is closed on the laptop's other address |
+| The archive built by CI (macOS 15 SDK) installed with `install.sh` over nothing: `run`, `--network`, `stop`, `start`, `daemon restart` and `kill -9` of `nestletd` | pass; the first `run` took 5.5 s with the image download, the second 1.1 s |
 
 `run --rm alpine true` took 1.1 to 1.5 s, and 1.4 to 1.5 s with `--network`. `stop` took 0.1 s and `start` 1 s. An idle host used 2 to 16 MiB of memory; each running machine added about 26 MB for `nestlet-vz-helper` and 180 MB for the virtual machine process.
 
