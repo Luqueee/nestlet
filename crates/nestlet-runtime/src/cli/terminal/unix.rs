@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Read, Write};
 
 use tokio::signal::unix::{Signal, SignalKind, signal};
 
@@ -44,6 +44,20 @@ impl Terminal {
 impl Drop for Terminal {
     fn drop(&mut self) {
         let _ = self.restore();
+    }
+}
+
+/// Standard input: raw mode already makes it give the keys as they are.
+pub(crate) fn input(_raw: bool) -> Box<dyn Read> {
+    Box::new(io::stdin().lock())
+}
+
+/// Standard output or error, which take any bytes.
+pub(crate) fn output(stderr: bool) -> Box<dyn Write> {
+    if stderr {
+        Box::new(io::stderr().lock())
+    } else {
+        Box::new(io::stdout().lock())
     }
 }
 

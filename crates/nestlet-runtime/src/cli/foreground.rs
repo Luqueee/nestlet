@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
@@ -273,7 +273,7 @@ async fn process(
     let (input_tx, mut input_rx) = mpsc::channel(QUEUE);
     if stdin {
         std::thread::spawn(move || {
-            let mut input = io::stdin().lock();
+            let mut input = terminal::input(tty);
             loop {
                 let mut buf = vec![0; 8192];
                 let next = match input.read(&mut buf) {
@@ -377,11 +377,7 @@ fn output(stderr: bool) -> (mpsc::Sender<Vec<u8>>, oneshot::Receiver<io::Result<
     let (done, finished) = oneshot::channel();
     std::thread::spawn(move || {
         let result = (|| {
-            let mut writer: Box<dyn Write> = if stderr {
-                Box::new(io::stderr().lock())
-            } else {
-                Box::new(io::stdout().lock())
-            };
+            let mut writer = terminal::output(stderr);
             while let Some(data) = rx.blocking_recv() {
                 writer.write_all(&data)?;
                 writer.flush()?;
