@@ -312,7 +312,7 @@ impl ImageCatalog {
                 let id = random_hex(16)?;
                 let staged = catalog.staging.unique("host-id");
                 fs::write(&staged, &id)?;
-                fs::rename(staged, catalog.root.join("host-id"))?;
+                sys::rename(staged, catalog.root.join("host-id"))?;
                 id
             }
         };
@@ -389,7 +389,7 @@ impl ImageCatalog {
             .open(&temporary)?;
         file.write_all(&serde_json::to_vec_pretty(tags).map_err(io::Error::other)?)?;
         file.sync_all()?;
-        fs::rename(temporary, path)
+        sys::rename(temporary, path)
     }
 
     fn meta(&self, hex: &str) -> io::Result<Meta> {
@@ -620,7 +620,7 @@ impl ImageCatalog {
             let published = self.layout(&hex);
             // A layout without metadata is left over from a crash after the rename.
             let _ = fs::remove_dir_all(&published);
-            fs::rename(staging, &published)?;
+            sys::rename(staging, &published)?;
             let field = |name: &str| {
                 described.config[name]
                     .as_str()
@@ -684,7 +684,7 @@ impl ImageCatalog {
                 file.write_all(&serde_json::to_vec_pretty(meta).map_err(io::Error::other)?)?;
                 file.sync_all()
             })
-            .and_then(|()| fs::rename(&staged, self.meta_path(hex)));
+            .and_then(|()| sys::rename(&staged, self.meta_path(hex)));
         if written.is_err() {
             let _ = fs::remove_file(&staged);
         }
@@ -894,7 +894,7 @@ impl ImageCatalog {
     /// in its staging area, which the next one sweeps, and never a partial entry in its place.
     fn discard(&self, dir: &Path) -> io::Result<()> {
         let gone = self.staging.unique("discarded");
-        fs::rename(dir, &gone)?;
+        sys::rename(dir, &gone)?;
         fs::remove_dir_all(gone)
     }
 

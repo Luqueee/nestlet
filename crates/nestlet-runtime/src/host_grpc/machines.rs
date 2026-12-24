@@ -110,8 +110,8 @@ pub(super) enum ImageSource<'a> {
 pub(super) trait Runtime: Send + Sync + 'static {
     /// Keep run files and captured views under `dir`, this host's private scratch directory.
     fn use_scratch(&mut self, _dir: &Path) {}
-    /// The system of a host that runs machines from images and nothing else, which its refusals
-    /// of the rest name.
+    /// The system of a host that runs machines from images, copies their disks if it can, and does
+    /// nothing else: its refusals of the rest name it.
     fn limited(&self) -> Option<&'static str> {
         None
     }
@@ -1424,9 +1424,13 @@ impl Inner {
 
     /// Refuse `feature` (a plural) on a host whose system does not have it.
     fn offers(&self, capability: &str, feature: &str) -> Result<(), Status> {
+        let copies = matches!(capability, "disk_snapshots" | "live_disk_capture");
         let Some(system) = self.runtime.limited() else {
             return Ok(());
         };
+        if copies && self.runtime.live_disk_capture() {
+            return Ok(());
+        }
         Err(reason::status(
             Code::FailedPrecondition,
             ErrorReason::UnsupportedCapability,
@@ -3050,7 +3054,7 @@ impl Service {
         caller: Caller,
         request: wire::RestoreSnapshotRequest,
     ) -> Result<Response<wire::RestoreSnapshotResponse>, Status> {
-        let inner = self.offering("memory_checkpoint", "snapshots")?;
+        let inner = self.offering("memory_checkpoint", "memory snapshots")?;
         let boot = inner.enter()?;
         blocking(move || {
             let _boot = boot;

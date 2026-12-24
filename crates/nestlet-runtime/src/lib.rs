@@ -1,12 +1,10 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
-// Windows has no host process yet, which is what uses much of this crate: see `serve_host`. A path
-// is also a word longer there, which takes the errors that hold several past the lint's limit.
-#![cfg_attr(windows, allow(dead_code, clippy::result_large_err))]
+// A path is a word longer on Windows, which takes the errors that hold several past the lint's limit.
+#![cfg_attr(windows, allow(clippy::result_large_err))]
 
 mod build;
 mod captures;
-#[cfg(unix)]
 mod cli;
 mod control;
 mod disk_snapshots;
@@ -17,11 +15,15 @@ mod foreground;
 mod guest_oci;
 mod host;
 mod host_grpc;
+#[cfg(windows)]
+mod hypervisor;
 mod images;
 #[doc(hidden)]
 pub mod install;
 mod kept;
 mod lifecycle;
+#[cfg(windows)]
+mod pipe;
 mod process;
 mod readiness;
 mod registry;
@@ -29,6 +31,8 @@ mod resources;
 mod run;
 #[cfg(target_os = "linux")]
 mod runtime_storage;
+#[cfg(windows)]
+mod session_end;
 #[cfg(target_os = "linux")]
 pub mod shared_volume;
 mod sparse;
@@ -40,16 +44,17 @@ mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
-#[cfg(unix)]
 #[doc(hidden)]
 pub use cli::cli;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use cli::start_at_signin;
 #[cfg(target_os = "linux")]
 pub use embedded::{EmbeddedOptions, EmbeddedRuntime, MessageStream};
 pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
-#[cfg(unix)]
 #[doc(hidden)]
 pub use host_grpc::serve_host;
 #[doc(hidden)]

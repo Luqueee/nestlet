@@ -10,31 +10,41 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, PathBuf, Prefix};
 use std::process::Child;
 use std::ptr::{null, null_mut};
-use std::time::Duration;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use socket2::{Domain, SockAddr, Socket, Type};
-use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, HANDLE, LocalFree};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_BROKEN_PIPE, ERROR_SHARING_VIOLATION, HANDLE, LocalFree,
+};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_FLAG_BACKUP_SEMANTICS, FILE_STANDARD_INFO,
-    FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
-    GetFileInformationByHandleEx,
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, DELETE, FILE_APPEND_DATA, FILE_DELETE_CHILD,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_DATA, FILE_STANDARD_INFO, FILE_WRITE_ATTRIBUTES,
+    FILE_WRITE_DATA, FILE_WRITE_EA, FileStandardInfo, GetDiskFreeSpaceExW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
     SetInformationJobObject,
 };
 use windows_sys::Win32::System::Pipes::PeekNamedPipe;
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_TERMINATE, TerminateProcess,
+};
 
 /// What a child is given as a standard stream.
 pub type OwnedFd = OwnedHandle;
@@ -164,6 +174,10 @@ pub fn output_pipe() -> io::Result<(OutputReader, OwnedFd)> {
     Ok((OutputReader(reader), writer.into()))
 }
 
+/// The job of this process, once it started a child. A static is never dropped: closing the handle
+/// would end this process.
+static JOB: OnceLock<OwnedHandle> = OnceLock::new();
+
 /// Put this process in a job object that ends every process in it when its last handle closes.
 /// Children start inside the job, and the only handle is this process's: it closes when the
 /// process ends, however it ends.
@@ -187,10 +201,65 @@ pub(crate) fn end_children_with_host() -> io::Result<()> {
             job.as_raw_handle(),
             GetCurrentProcess(),
         ))?;
-        // Closing it would end this process.
-        std::mem::forget(job);
+        JOB.set(job)
+            .map_err(|_| io::Error::other("this process already has a job object"))
     }
-    Ok(())
+}
+
+/// Every process this one started, and what those started in turn, with its id.
+fn children() -> io::Result<Vec<(u32, OwnedHandle)>> {
+    let Some(job) = JOB.get() else {
+        return Ok(Vec::new());
+    };
+    const IDS: usize =
+        std::mem::offset_of!(JOBOBJECT_BASIC_PROCESS_ID_LIST, ProcessIdList) / size_of::<usize>();
+    let mut list = [0_usize; 1024];
+    // SAFETY: the buffer has the size given, and the alignment of the list, whose ids start at
+    // `IDS`; every process handle is checked before it is owned.
+    unsafe {
+        check(QueryInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectBasicProcessIdList,
+            list.as_mut_ptr().cast(),
+            size_of_val(&list) as u32,
+            null_mut(),
+        ))?;
+        let count = (*list.as_ptr().cast::<JOBOBJECT_BASIC_PROCESS_ID_LIST>())
+            .NumberOfProcessIdsInList as usize;
+        let mut children = Vec::with_capacity(count);
+        for &id in &list[IDS..IDS + count] {
+            let id = id as u32;
+            if id == std::process::id() {
+                continue;
+            }
+            let process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+            // It ended since.
+            if process.is_null() {
+                continue;
+            }
+            let process = OwnedHandle::from_raw_handle(process);
+            let mut ours = 0;
+            check(IsProcessInJob(
+                process.as_raw_handle(),
+                job.as_raw_handle(),
+                &mut ours,
+            ))?;
+            // Another process may have the id by now.
+            if ours != 0 {
+                children.push((id, process));
+            }
+        }
+        Ok(children)
+    }
+}
+
+/// End every process this one started, and what those started in turn. Returns how many.
+pub fn end_children() -> io::Result<usize> {
+    // SAFETY: the handles are open and may end their processes; one that ended refuses it.
+    Ok(children()?
+        .iter()
+        .filter(|(_, process)| unsafe { TerminateProcess(process.as_raw_handle(), 1) } != 0)
+        .count())
 }
 
 /// Ask `child` to end. Windows has no signal for it: the child is ended.
@@ -251,8 +320,25 @@ impl Drop for Local {
     }
 }
 
+/// `sid` as text.
+///
+/// # Safety
+/// `sid` points to a valid identifier.
+unsafe fn sid_text(sid: PSID) -> io::Result<String> {
+    let mut text = null_mut();
+    // SAFETY: the caller vouches for `sid`, and the text it becomes ends in NUL.
+    unsafe {
+        check(ConvertSidToStringSidW(sid, &mut text))?;
+        let _free = Local(text.cast());
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        OsString::from_wide(std::slice::from_raw_parts(text, length))
+            .into_string()
+            .map_err(|_| io::Error::other("unreadable user identifier"))
+    }
+}
+
 /// The security identifier of the user of this process, such as `S-1-5-21-…`.
-fn user_sid() -> io::Result<String> {
+pub fn user_sid() -> io::Result<String> {
     // SAFETY: each buffer is as long as the length given with it and every result is checked.
     unsafe {
         let mut token: HANDLE = null_mut();
@@ -272,15 +358,135 @@ fn user_sid() -> io::Result<String> {
             size_of::<[u64; 16]>() as u32,
             &mut length,
         ))?;
-        let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
-        let mut text = null_mut();
-        check(ConvertSidToStringSidW(sid, &mut text))?;
-        let _free = Local(text.cast());
-        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
-        OsString::from_wide(std::slice::from_raw_parts(text, length))
-            .into_string()
-            .map_err(|_| io::Error::other("unreadable user identifier"))
+        sid_text((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid)
     }
+}
+
+/// The owner and access list to create something with.
+pub struct Access(Local);
+
+impl Access {
+    /// From the text form of Windows (SDDL).
+    pub fn new(list: &str) -> io::Result<Self> {
+        let text: Vec<u16> = list.encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        // SAFETY: the text ends in NUL and the descriptor is freed once.
+        check(unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            )
+        })?;
+        Ok(Self(Local(descriptor)))
+    }
+
+    /// This user, as the owner, and nobody else.
+    pub fn user_only() -> io::Result<Self> {
+        let sid = user_sid()?;
+        Self::new(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
+    }
+
+    /// What the calls that create something take. It points into `self`, which has to outlive it.
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+/// Whether this user owns the open pipe or event `object`, and so created it.
+pub fn owned_by_user(object: &impl AsRawHandle) -> io::Result<bool> {
+    let (mut owner, mut descriptor) = (null_mut(), null_mut());
+    // SAFETY: the handle is open, and the owner points into the descriptor, which is freed last.
+    let owner = unsafe {
+        let status = GetSecurityInfo(
+            object.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _free = Local(descriptor);
+        sid_text(owner)?
+    };
+    Ok(owner == user_sid()?)
+}
+
+const GENERIC_ALL: u32 = 0x1000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const GENERIC_READ: u32 = 0x8000_0000;
+/// Every right that changes a file or a directory, or who can change it.
+pub const CHANGE: u32 = GENERIC_ALL
+    | GENERIC_WRITE
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_EA
+    | FILE_WRITE_ATTRIBUTES
+    | FILE_DELETE_CHILD;
+/// [`CHANGE`] and reading.
+pub const READ_OR_CHANGE: u32 = CHANGE | GENERIC_READ | FILE_READ_DATA;
+
+/// Whether the access list of `path` gives any of `rights` to somebody besides this user, the
+/// system and administrators. What only its future contents inherit counts too.
+pub fn open_to_others(path: &Path, rights: u32) -> io::Result<bool> {
+    const ALLOWED: u8 = 0;
+    /// An entry with a condition: it has the same fields, and the condition is taken as met.
+    const ALLOWED_CALLBACK: u8 = 9;
+    let path = wide(path)?;
+    let user = user_sid()?;
+    // The system, administrators, and whoever creates or owns the file.
+    let trusted = [&user, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"];
+    let (mut list, mut descriptor) = (null_mut(), null_mut());
+    // SAFETY: the path ends in NUL; the list and its entries point into the descriptor, which is
+    // freed when this block ends.
+    unsafe {
+        let status = GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut list,
+            null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _free = Local(descriptor);
+        // Without a list everybody can do everything.
+        if list.is_null() {
+            return Ok(true);
+        }
+        for at in 0..u32::from((*list).AceCount) {
+            let mut entry = null_mut();
+            check(GetAce(list, at, &mut entry))?;
+            let entry = entry.cast::<ACCESS_ALLOWED_ACE>();
+            if !matches!((*entry).Header.AceType, ALLOWED | ALLOWED_CALLBACK)
+                || (*entry).Mask & rights == 0
+            {
+                continue;
+            }
+            let who = sid_text((&raw mut (*entry).SidStart).cast())?;
+            if !trusted.contains(&who.as_str()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `path` for a Windows call, NUL included. With its prefix it may pass 260 characters.
@@ -310,26 +516,12 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 /// nothing from its parent, and what is created in it gets the same access.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     let sid = user_sid()?;
-    let access = format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-    let access: Vec<u16> = access.encode_utf16().chain([0]).collect();
+    let access = Access::new(&format!(
+        "O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    ))?;
     let path = wide(path)?;
-    let mut descriptor = null_mut();
-    // SAFETY: both strings end in NUL and the descriptor lives until the directory exists.
-    unsafe {
-        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            access.as_ptr(),
-            SDDL_REVISION_1,
-            &mut descriptor,
-            null_mut(),
-        ))?;
-        let descriptor = Local(descriptor);
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: 0,
-        };
-        check(CreateDirectoryW(path.as_ptr(), &attributes))
-    }
+    // SAFETY: the path ends in NUL and the access list lives until the directory exists.
+    check(unsafe { CreateDirectoryW(path.as_ptr(), &access.attributes()) })
 }
 
 /// [`create_private_dir`] for `path` and every parent it lacks; an existing one is left as it is.
@@ -404,6 +596,28 @@ pub fn sync_dir(_: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Rename `from` to `to`, replacing a file. Windows refuses it while any program has the file, or
+/// one inside the directory, open, as an antivirus does with every new file for a moment: wait
+/// for it to finish.
+pub fn rename(from: impl AsRef<Path>, to: impl AsRef<Path>) -> io::Result<()> {
+    let (from, to) = (from.as_ref(), to.as_ref());
+    let started = Instant::now();
+    loop {
+        let Err(error) = fs::rename(from, to) else {
+            return Ok(());
+        };
+        let held = matches!(
+            error.raw_os_error().map(i32::cast_unsigned),
+            Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)
+        );
+        // A directory is never replaced, and Windows says so with the same error.
+        if !held || to.is_dir() || started.elapsed() > Duration::from_secs(10) {
+            return Err(error);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Bytes this user can still write to the volume of `path`, a directory.
 pub fn free_space(path: &Path) -> io::Result<u64> {
     let path = wide(path)?;
@@ -452,14 +666,24 @@ pub fn read_exact_at(file: &File, mut bytes: &mut [u8], mut offset: u64) -> io::
 mod tests {
     use super::*;
     use std::process::Command;
-    use std::time::Instant;
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
-    };
-    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
+    use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
+
+    /// Ending them all would end the children of the other tests too.
+    #[test]
+    fn a_process_finds_the_ones_it_started_and_not_itself() {
+        let mut ping = Command::new("ping");
+        ping.args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null());
+        let mut child = crate::spawner::spawn(ping).unwrap();
+        let ids = || -> Vec<u32> { children().unwrap().iter().map(|(id, _)| *id).collect() };
+        assert!(ids().contains(&child.id()));
+        assert!(!ids().contains(&std::process::id()));
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 
     /// The owner and the access list of `path`, as text.
     fn access(path: &Path) -> String {
@@ -537,6 +761,20 @@ mod tests {
             let mut expected = vec!["BA", "SY", user];
             expected.sort_unstable();
             assert_eq!(who, expected, "{path:?}: {text}");
+            assert!(!open_to_others(path, READ_OR_CHANGE).unwrap(), "{text}");
+        }
+        // Opened by hand: `Users` may read the file, and write to the directory.
+        for (path, right, only_read) in [
+            (&file, "*S-1-5-32-545:R", true),
+            (&dir, "*S-1-5-32-545:(OI)(CI)M", false),
+        ] {
+            let output = Command::new("icacls")
+                .arg(path)
+                .args(["/grant", right])
+                .output();
+            assert!(output.unwrap().status.success());
+            assert!(open_to_others(path, READ_OR_CHANGE).unwrap());
+            assert_eq!(open_to_others(path, CHANGE).unwrap(), !only_read);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -555,6 +793,29 @@ mod tests {
         assert_eq!(&bytes[..2], b"hi");
         drop(writer);
         assert_eq!(reader.read(&mut bytes).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_directory_is_renamed_once_nobody_has_its_files_open() {
+        let root = std::env::temp_dir().join(format!("nestlet-rename-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let (from, to) = (root.join("from"), root.join("to"));
+        fs::create_dir(&from).unwrap();
+        fs::write(from.join("file"), "x").unwrap();
+        let held = File::open(from.join("file")).unwrap();
+        assert!(fs::rename(&from, &to).is_err(), "Windows allows it now");
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        rename(&from, &to).unwrap();
+        holder.join().unwrap();
+        // Another directory in its place is an answer, not a reason to wait.
+        fs::create_dir(&from).unwrap();
+        let started = Instant::now();
+        assert!(rename(&from, &to).is_err());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        fs::remove_dir_all(root).unwrap();
     }
 
     const PID_FILE: &str = "NESTLET_JOB_TEST_PID_FILE";

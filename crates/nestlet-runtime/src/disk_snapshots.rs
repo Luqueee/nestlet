@@ -321,7 +321,7 @@ impl Reservation<'_> {
             _ => {}
         }
         sync_dir(self.files.dir())?;
-        fs::rename(self.files.dir(), self.store.root.join(&self.snapshot.id))?;
+        sys::rename(self.files.dir(), self.store.root.join(&self.snapshot.id))?;
         sync_dir(&self.store.root)?;
         let ready = self.store.db.write(|tx| {
             tx.execute(

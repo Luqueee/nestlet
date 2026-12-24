@@ -160,10 +160,10 @@ fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() 
     resources.cleanup().unwrap();
 }
 
-/// A system without a control channel to inherit refuses the directory instead.
+/// A system without a control channel to inherit has the sockets in a shorter directory.
 #[cfg(windows)]
 #[test]
-fn a_directory_too_deep_for_a_socket_address_is_refused_and_its_files_are_kept() {
+fn a_directory_too_deep_for_a_socket_address_has_its_sockets_elsewhere() {
     let limit = sys::SOCKET_PATH_BYTES;
     let fixture = Fixture::new("exit 1");
     let parent = sys::canonicalize(&fixture.0).unwrap();
@@ -174,33 +174,13 @@ fn a_directory_too_deep_for_a_socket_address_is_refused_and_its_files_are_kept()
         for disk in ["overlay.raw", "workspace.raw"] {
             fs::write(directory.join(disk), b"disk").unwrap();
         }
-        match Resources::adopt(&directory, "raw") {
-            Ok(mut resources) => {
-                assert!(fits, "{length}");
-                assert_eq!(resources.socket_path().as_os_str().len(), length);
-                LocalStream::connect(resources.socket_path()).unwrap();
-                resources.cleanup().unwrap();
-            }
-            Err(error) => {
-                assert!(!fits, "{length}: {error}");
-                assert!(error.to_string().contains("shorter directory"), "{error}");
-                assert!(directory.join("overlay.raw").is_file());
-            }
-        }
+        let mut resources = Resources::adopt(&directory, "raw").unwrap();
+        let socket = resources.socket_path();
+        assert_eq!(socket.starts_with(&directory), fits, "{length}");
+        LocalStream::connect(&socket).unwrap();
+        resources.cleanup().unwrap();
+        assert!(!directory.exists() && !socket.parent().unwrap().exists());
     }
-
-    let root = parent.join("r".repeat(limit - parent.as_os_str().len()));
-    let error = Resources::prepare_with_workspace(
-        &RawDisks,
-        &fixture.0.join("base.qcow2"),
-        None,
-        false,
-        Some(&root),
-        Duration::from_secs(5),
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("shorter directory"), "{error}");
-    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
 }
 
 #[cfg(unix)]

@@ -52,7 +52,7 @@ Before any port, a throwaway Rust program ran the guest files of `v0.7.1-dev.2` 
 - The kernel's console messages took about half of the boot, which fell to 10 s with `quiet`.
 - QEMU's software emulation booted in 5.5 s in the same virtual machine, faster than WHPX.
 
-We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Phase 5 starts after that measurement, and nobody can take it yet: on 2026-12-23 the user said that they have no such computer. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
+We think the cause is that every exit of the guest crosses two hypervisors, but only a computer that is not a virtual machine can show it. Nobody can take that measurement yet: the user has no such computer, and on 2026-12-24 asked for phase 5 without it. If the guest is also slow there, this design comes back for review with Hyper-V's Host Compute Service as the alternative. The macOS phases do not depend on the result.
 
 ### 2. QEMU on Windows, not a new backend
 
@@ -81,7 +81,7 @@ Alternatives: `gvproxy` with a random API token (the port stays open to the gues
 ### 4. How the machine reaches the helper
 
 - macOS: the runtime creates a datagram socket pair and gives one end to `nestlet-vz-helper` and the other to `nestlet-net`. There is no path to protect.
-- Windows: QEMU connects to a Unix socket in the machine's private directory with `-netdev stream`. TCP on loopback is not used, because any user of the computer could connect first.
+- Windows: QEMU connects to a Unix socket in a private directory with `-netdev stream`. TCP on loopback is not used, because any user of the computer could connect first. The path of a socket has at most 107 bytes and a Windows program cannot inherit a connected one, as QEMU does on Linux. So a machine whose own directory is too deep, which every kept machine has, uses `%LOCALAPPDATA%\nestlet\run\<process>\<number>` for its sockets. The host deletes that directory with the machine, and the next host deletes those of a dead one.
 
 ### 5. Platform code behind one small module
 
@@ -141,7 +141,7 @@ The capabilities a host reports already gate most of them. The change only adds 
 
 ## Risks
 
-- **WHPX is too slow on real computers.** The test of decision 1 could not measure it. Phase 5 waits for that measurement.
+- **WHPX is too slow on real computers.** The test of decision 1 could not measure it, and the user accepted to go on without the measurement. Nothing we publish promises a speed on Windows.
 - **No Mac or Windows computer at hand.** GitHub's Apple Silicon runners do not support nested virtualization, so real macOS guests need the user's Mac. Without evidence the documentation does not list the platform as supported.
 - **The network helper lets a guest reach the host.** Four tests attack it with a real guest: the gateway's ports, the host's loopback, forged packets and `0.0.0.0`. They run on all three systems.
 - **A guest that stops reading keeps a core of a Mac busy.** While the datagram socket of the machine is full, the library sends again without a pause. This comes from reading the code: phase 4 tries it with a real guest.

@@ -1,4 +1,4 @@
-use crate::common::finish_network_test;
+use crate::common::{append_program, finish_network_test};
 use crate::harness::{Harness, executable, sha256};
 use nestlet_runtime::{
     ExitStatus, LogMode, NetworkConfig, ProcessOutcome, ProcessRequest, ProxyConfig, TcpForward,
@@ -8,11 +8,17 @@ use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddrV4, TcpListener, TcpStream};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
+
+/// Tells one namespace, a path under `/proc/self`, from another.
+fn namespace(path: &str) -> nestlet_vmm::sys::FileId {
+    let file = fs::File::open(path).expect("run default DNS tests through test-default-dns.sh");
+    nestlet_vmm::sys::file_id(&file).unwrap()
+}
+
 pub(crate) fn workspace_network_offline(harness: &Harness) {
     let fixture = harness.control_fixture();
     let temp = tempfile::tempdir().unwrap();
@@ -271,18 +277,13 @@ pub(crate) fn workspace_network_offline(harness: &Harness) {
 }
 
 pub(crate) fn workspace_default_dns(harness: &Harness) {
-    use std::os::unix::fs::symlink;
+    use crate::test_support::symlink;
 
     for (current, original) in [
         ("/proc/self/ns/net", "/proc/self/fd/9"),
         ("/proc/self/ns/mnt", "/proc/self/fd/8"),
     ] {
-        let current = fs::metadata(current).unwrap();
-        let original = fs::metadata(original).expect("run through test-default-dns.sh");
-        assert_ne!(
-            (current.dev(), current.ino()),
-            (original.dev(), original.ino())
-        );
+        assert_ne!(namespace(current), namespace(original));
     }
     let fixture = harness.control_fixture();
     let mut helper = OwnedChild(
@@ -327,21 +328,7 @@ pub(crate) fn workspace_default_dns(harness: &Harness) {
     );
     let initramfs = temp.path().join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
-    let output = Command::new(executable("bash"))
-        .args([
-            "-c",
-            "set -euo pipefail; printf 'workload\\n' | cpio -o -H newc 2>/dev/null | gzip -n >> \"$1\"",
-            "bash",
-        ])
-        .arg(&initramfs)
-        .current_dir(root.join("rootfs"))
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "append probe: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    append_program(&initramfs, &root.join("rootfs/workload"));
     let metadata = br#"{"version":1,"config":{"config":{"WorkingDir":"/","User":"0:0"}}}"#;
     fs::write(root.join("nestlet-oci-metadata.json"), metadata).unwrap();
     fs::write(
@@ -559,12 +546,9 @@ fn network_test(harness: &Harness, default_dns: bool) {
             ("/proc/self/ns/net", "/proc/self/fd/9"),
             ("/proc/self/ns/mnt", "/proc/self/fd/8"),
         ] {
-            let current = fs::metadata(current).expect("cannot inspect current namespace");
-            let original =
-                fs::metadata(original).expect("run default DNS test through test-default-dns.sh");
             assert_ne!(
-                (current.dev(), current.ino()),
-                (original.dev(), original.ino()),
+                namespace(current),
+                namespace(original),
                 "default DNS test requires private network and mount namespaces"
             );
         }

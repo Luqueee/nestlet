@@ -11,7 +11,6 @@ use std::ffi::OsString;
 use std::io::{self, Read};
 use std::net::Ipv4Addr;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStringExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -23,7 +22,7 @@ use crate::TcpForward;
 use crate::diagnostics::Diagnostics;
 
 /// The guest address the NIC configuration of the guest image expects.
-pub(super) use crate::nestlet_net::{GATEWAY, GUEST};
+use crate::nestlet_net::{GATEWAY, GUEST};
 pub const RESOLVER: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
 const SOCKET: &str = "passt.sock";
 /// passt writes its pid here once its forward ports are bound; the socket exists sooner.
@@ -297,20 +296,9 @@ impl Drop for Passt {
     }
 }
 
-/// The QEMU `-netdev` option that joins passt's socket.
+/// The QEMU `-netdev` option that joins an inherited passt socket.
 pub(super) fn netdev_fd(fd: std::os::fd::RawFd) -> OsString {
     format!("stream,id=net0,server=off,addr.type=fd,addr.str={fd}").into()
-}
-
-pub(super) fn netdev(socket: &Path) -> OsString {
-    let mut bytes = b"stream,id=net0,server=off,addr.type=unix,addr.path=".to_vec();
-    for &byte in std::os::unix::ffi::OsStrExt::as_bytes(socket.as_os_str()) {
-        bytes.push(byte);
-        if byte == b',' {
-            bytes.push(byte);
-        }
-    }
-    OsString::from_vec(bytes)
 }
 
 #[cfg(test)]
@@ -399,14 +387,5 @@ mod tests {
             .join(" ");
         assert!(joined.contains("--map-host-loopback 10.0.2.2"), "{joined}");
         assert!(!joined.contains("--no-map-gw"), "{joined}");
-    }
-
-    #[test]
-    fn the_netdev_escapes_commas_of_the_socket_path() {
-        let option = netdev(Path::new("/a,b/passt.sock"));
-        assert_eq!(
-            option,
-            "stream,id=net0,server=off,addr.type=unix,addr.path=/a,,b/passt.sock"
-        );
     }
 }

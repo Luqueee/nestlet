@@ -721,13 +721,25 @@ async fn https_trusts_only_the_registry_ca_the_policy_names() {
     assert!(other.catalog().list().unwrap().is_empty());
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn a_loose_password_file_is_not_accepted() {
-    use std::os::unix::fs::PermissionsExt;
     let world = World::new();
     let password = world.secret("pw");
-    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o644)).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    // S-1-1-0 is everyone, in any language of Windows.
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("icacls")
+            .arg(&password)
+            .args(["/grant", "*S-1-1-0:R"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let error = Registries::new(&[policy("r.example", move |p| {
         p.username = Some("u".into());
         p.password_file = Some(password);

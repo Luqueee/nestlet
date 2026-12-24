@@ -1,5 +1,5 @@
 //! The CLI is a client of the machines API: its machine-facing modules use the generated wire types
-//! and client and the socket path, not host internals (`architecture-governance`). `setup` and
+//! and client and the socket or pipe, not host internals (`architecture-governance`). `setup` and
 //! `assets` install the local host and are exempt.
 const MACHINE_FACING: [(&str, &str); 5] = [
     ("cli.rs", include_str!("../cli.rs")),
@@ -8,7 +8,7 @@ const MACHINE_FACING: [(&str, &str); 5] = [
     ("cli/foreground.rs", include_str!("foreground.rs")),
     ("cli/terminal.rs", include_str!("terminal.rs")),
 ];
-const ALLOWED: [&str; 2] = ["host_grpc::machines::wire", "install"];
+const ALLOWED: [&str; 3] = ["host_grpc::machines::wire", "install", "pipe"];
 
 /// The `crate::` paths of `source`, each relative to the crate root; a brace group after
 /// `crate::` yields one path per item (one level of nesting is all the CLI needs).

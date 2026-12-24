@@ -12,14 +12,14 @@ use std::time::Duration;
 
 mod diagnostics;
 pub mod macos_bundle;
-#[cfg(unix)]
 mod nestlet_net;
 pub mod orphans;
 pub mod qemu;
 mod spawner;
 #[doc(hidden)]
 pub use spawner::{
-    ManagedChild, ProcessOwner, ProcessRedirect, spawn as spawn_owned, spawn_configured,
+    ManagedChild, ProcessOwner, ProcessRedirect, check_spawner, spawn as spawn_owned,
+    spawn_configured,
 };
 #[cfg(target_os = "linux")]
 #[doc(hidden)]

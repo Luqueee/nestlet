@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -81,10 +80,7 @@ fn bounded_stop(_: &Harness) {
     let mut workspace = Workspace::start(config(&harness, &fixture)).unwrap();
     let directory = workspace.directory().to_owned();
     assert!(workspace.is_running().unwrap());
-    assert_eq!(
-        fs::metadata(&directory).unwrap().permissions().mode() & 0o777,
-        0o700
-    );
+    assert_eq!(crate::test_support::mode(&directory), 0o700);
     assert!(directory.join(harness.overlay_file()).is_file());
     assert!(
         !cleaned(&mut workspace, &directory),

@@ -101,14 +101,16 @@ fn every_field_is_optional_and_machine_fields_are_flat_and_strict() {
     defaults.validate_host().unwrap();
     assert!(!Config::parse(br#"{"nat": false}"#).unwrap().nat);
     assert!(defaults.passt.is_none());
-    let base = serde_json::json!({
+    let mut base = serde_json::json!({
         "socket": "/tmp/host.sock",
         "backend": { "kind": "qemu" },
         "store": absolute("/store"),
-        "firmware": { "code": absolute("/code.fd"), "vars_template": absolute("/vars.fd") },
-        "bridges": ["br0"],
         "max_machines": 4
     });
+    if !cfg!(windows) {
+        base["firmware"] = serde_json::json!({ "code": "/code.fd", "vars_template": "/vars.fd" });
+        base["bridges"] = serde_json::json!(["br0"]);
+    }
     assert!(load(&base).is_ok());
     let edits: [(&str, serde_json::Value); 7] = [
         ("store", "relative".into()),
@@ -246,7 +248,12 @@ fn the_vz_backend_takes_one_helper_and_nothing_else() {
 }
 
 #[test]
-fn a_vz_host_refuses_fields_that_name_what_it_lacks() {
+fn a_host_refuses_fields_that_name_what_its_system_lacks() {
+    let (kind, system) = if cfg!(windows) {
+        ("qemu", "Windows")
+    } else {
+        ("vz", "macOS")
+    };
     for (field, value) in [
         ("bridges", serde_json::json!(["br0"])),
         ("passt", absolute("/passt").into()),
@@ -256,14 +263,15 @@ fn a_vz_host_refuses_fields_that_name_what_it_lacks() {
         ),
         ("build", serde_json::json!({ "disk_id": "builder" })),
     ] {
-        let mut config = serde_json::json!({ "backend": { "kind": "vz" } });
+        let mut config = serde_json::json!({ "backend": { "kind": kind } });
         config[field] = value;
         let error = Config::parse(config.to_string().as_bytes())
             .err()
             .unwrap_or_else(|| panic!("accepted {field}"));
         let text = error.to_string();
         assert!(
-            text.contains(&format!("field `{field}`")) && text.contains("not available on macOS"),
+            text.contains(&format!("field `{field}`"))
+                && text.contains(&format!("not available on {system}")),
             "{text}"
         );
     }
@@ -274,7 +282,6 @@ fn system_config_with_faults(faults: serde_json::Value) -> serde_json::Value {
         "socket": "/tmp/host.sock",
         "backend": { "kind": "qemu" },
         "store": absolute("/store"),
-        "firmware": { "code": absolute("/code"), "vars_template": absolute("/vars") },
         "faults": faults,
     })
 }

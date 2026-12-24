@@ -14,6 +14,9 @@ use nestlet_vmm::macos_bundle::Bundle;
 use nestlet_vmm::sys::{self, LocalListener, LocalStream, PrivateFile};
 use nestlet_vmm::{Backend, DiskStore, ImageError, MacOsInstance};
 
+#[cfg(windows)]
+use crate::flock::{Locked, try_lock};
+
 static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(0);
 
 /// An error preparing an instance, including any failure to remove its resources.
@@ -170,6 +173,66 @@ impl Error for PreparationError {
     }
 }
 
+/// Where a Windows machine has its sockets when their paths in its own directory do not fit an
+/// address, as those of a kept machine never do: a child inherits no socket there.
+#[cfg(windows)]
+#[derive(Debug)]
+struct SocketDirectory(PathBuf);
+
+#[cfg(windows)]
+impl SocketDirectory {
+    fn new() -> io::Result<Self> {
+        static ROOT: std::sync::Mutex<Option<(PathBuf, Locked)>> = std::sync::Mutex::new(None);
+        let mut root = ROOT.lock().unwrap_or_else(|error| error.into_inner());
+        let (root, _) = match &mut *root {
+            Some(root) => root,
+            None => root.insert(Self::root(&crate::install::state_dir()?.join("run"))?),
+        };
+        let id = NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed);
+        let path = root.join(id.to_string());
+        sys::create_private_dir(&path)?;
+        Ok(Self(path))
+    }
+
+    /// The directory of this process in `run`, with the lock that says the process is alive.
+    /// Removes those of the processes that are not.
+    fn root(run: &Path) -> io::Result<(PathBuf, Locked)> {
+        sys::create_private_dir_all(run)?;
+        for entry in fs::read_dir(run)? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "lock")
+                && let Ok(file) = File::open(&path)
+                && let Ok(Some(_dead)) = try_lock(file)
+            {
+                let _ = fs::remove_dir_all(path.with_extension(""));
+                let _ = fs::remove_file(&path);
+            }
+        }
+        let path = run.join(std::process::id().to_string());
+        let lock = Locked::exclusive(
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .private()
+                .open(path.with_extension("lock"))?,
+        )?;
+        // Left by a dead process that had this id.
+        let _ = fs::remove_dir_all(&path);
+        sys::create_private_dir(&path)?;
+        Ok((path, lock))
+    }
+}
+
+#[cfg(windows)]
+impl Drop for SocketDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Resources owned by one instance. This is an unstable workspace-internal API.
 ///
 /// The caller must stop and reap any child using these resources before cleanup
@@ -178,6 +241,9 @@ impl Error for PreparationError {
 pub struct Resources {
     directory: OwnedDirectory,
     listener: Option<LocalListener>,
+    /// Holds the sockets instead of `directory`.
+    #[cfg(windows)]
+    sockets: Option<SocketDirectory>,
     workspace_overlay: Option<PathBuf>,
     /// The workspace disk has no backing image, so it can be published as it is.
     independent: bool,
@@ -379,6 +445,8 @@ impl Resources {
                 storage: None,
             },
             listener: None,
+            #[cfg(windows)]
+            sockets: None,
             workspace_overlay: None,
             independent: false,
             disk_extension,
@@ -591,6 +659,8 @@ impl Resources {
         let mut resources = Self {
             directory,
             listener: None,
+            #[cfg(windows)]
+            sockets: None,
             workspace_overlay: None,
             independent: false,
             disk_extension,
@@ -724,6 +794,16 @@ impl Resources {
         if self.private_control() {
             return Ok(());
         }
+        #[cfg(windows)]
+        if !nestlet_vmm::fits_socket_address(&self.socket_path()) {
+            self.sockets = Some(SocketDirectory::new().map_err(|source| ImageError {
+                stage: "create socket directory",
+                path: self.socket_path(),
+                source,
+                child: None,
+                cleanup: None,
+            })?);
+        }
         let socket = self.socket_path();
         let bound = if nestlet_vmm::fits_socket_address(&socket) {
             LocalListener::bind(&socket)
@@ -789,8 +869,12 @@ impl Resources {
             .path
             .join(format!("overlay.{}", self.disk_extension))
     }
-    /// The instance's Unix control socket path.
+    /// The instance's Unix control socket path. The other sockets of the machine are next to it.
     pub fn socket_path(&self) -> PathBuf {
+        #[cfg(windows)]
+        if let Some(sockets) = &self.sockets {
+            return sockets.0.join("control.sock");
+        }
         self.directory.path.join("control.sock")
     }
     /// The bound control listener, available until cleanup is attempted.
@@ -881,15 +965,21 @@ impl Resources {
         }
         Ok(None)
     }
-    pub(crate) fn retain_directory(&mut self) {
+    /// Close the listener, and remove its directory if it is not the instance's.
+    fn close_sockets(&mut self) {
         self.listener.take();
+        #[cfg(windows)]
+        self.sockets.take();
+    }
+    pub(crate) fn retain_directory(&mut self) {
+        self.close_sockets();
         self.cleaned = true;
     }
     /// Remove owned files after the caller has stopped and reaped its child.
     /// A failed cleanup may be retried; success is idempotent.
     pub fn cleanup(&mut self) -> io::Result<()> {
         if !self.cleaned {
-            self.listener.take();
+            self.close_sockets();
             self.directory.remove()?;
             self.cleaned = true;
         }

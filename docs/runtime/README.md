@@ -128,6 +128,11 @@ sealed bundle directory selects the macOS guest instead: the three `macos_*` cas
 case that needs a Linux fixture, a workspace disk, OCI or the network is reported as skipped with
 that capability. The run prints the bundle digest, the recorded guest build and the agent digest.
 
+On Windows the suite runs with `NESTLET_TEST_BACKEND=qemu` on x86-64 fixtures built on Linux, among
+them a `disk-probe` in the control fixture, `NESTLET_OCI_FIXTURE` and `NESTLET_TEST_NETWORK_HELPER`.
+It needs `sha256sum`, `cp`, `mkfs.ext4.exe` and `debugfs` on `PATH` (Cygwin has them), and an
+`mke2fs.exe` beside the test program.
+
 **Evidence.** Only runs that happened are listed. Hardware runs: MacBook Pro, Apple M5, macOS 27.2.1,
 helper built with Swift 6.4.2 (the run with networking, Swift 6.4.4), aarch64 fixture built on Linux
 x86-64 (hashes in its README). The runs of the whole host are in
@@ -142,6 +147,8 @@ x86-64 (hashes in its README). The runs of the whole host are in
 | The same cases and `forwarding_collision_and_isolation`, with `NESTLET_TEST_NETWORK_HELPER` | `NESTLET_TEST_BACKEND=vz`, 2026-12-24 | pass; the five cases that need the host's loopback and the three macOS guest cases skipped |
 | Fixture boots to readiness under emulation | QEMU TCG `virt`, Linux x86-64 | pass |
 | Other macOS versions, other Macs, isolation | none | not run |
+
+The Windows runs are in [Conformance evidence](conformance-evidence.md#recorded-run-of-the-windows-host-2026-12-24).
 
 What the hardware runs changed (each was a defect found only there): the guest agent hung about
 half of the time after readiness because the virtio console reports a hang-up before the host

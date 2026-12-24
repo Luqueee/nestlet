@@ -73,8 +73,8 @@ A Windows host SHALL keep its state, logs, guest files and optional configuratio
 When a Windows host ends for any reason, including being killed, every QEMU and helper process it started SHALL end without waiting for another host to start.
 
 #### Scenario: Host killed
-- **WHEN** `nestletd.exe` is ended from Task Manager while two machines run
-- **THEN** within 10 seconds no QEMU or helper process of theirs remains, and the host started next lists the kept ones as `stopped`
+- **WHEN** `nestletd.exe` is ended from Task Manager while two machines run and a kept one is stopped
+- **THEN** within 10 seconds no QEMU or helper process of theirs remains, and the host started next lists the stopped one and deletes the two that ran, as on Linux
 
 ### Requirement: Disk snapshots on Windows
 A Windows host SHALL offer disk snapshots of image machines, starting machines from them and `fork`, with the meaning they have on Linux, including removal and what is kept after a restart.

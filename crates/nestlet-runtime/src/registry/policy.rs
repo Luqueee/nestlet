@@ -138,6 +138,12 @@ fn private_file(path: &Path, what: &str) -> io::Result<()> {
             "{what} must not be accessible to group or others"
         )));
     }
+    #[cfg(windows)]
+    if nestlet_vmm::sys::open_to_others(path, nestlet_vmm::sys::READ_OR_CHANGE)? {
+        return Err(invalid(format!(
+            "{what} must not be accessible to other users"
+        )));
+    }
     Ok(())
 }
 

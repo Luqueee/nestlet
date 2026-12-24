@@ -1,20 +1,43 @@
-//! The endpoint of a host: its socket, who may use it, and serving it until a signal ends the host.
+//! The endpoint of a host: its socket or named pipe, who may use it, and serving it until a signal
+//! ends the host.
 
-use std::{
-    fs, io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
-    path::Path,
-    sync::Arc,
-    time::Duration,
-};
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+#[cfg(windows)]
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::{fs, io, path::Path, sync::Arc, time::Duration};
 
 use nestlet_vmm::sys;
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
 use tokio_stream::{Stream, StreamExt, wrappers::UnixListenerStream};
+#[cfg(windows)]
+use windows_sys::Win32::{
+    Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0},
+    System::Threading::{CreateEventW, INFINITE, WaitForSingleObject},
+};
 
-use super::{Config, create_private_dir, invalid, machines};
+#[cfg(unix)]
+use super::create_private_dir;
+use super::{Config, invalid, machines};
 use crate::install;
+#[cfg(windows)]
+use crate::{
+    hypervisor,
+    pipe::Listener,
+    session_end::{self, SessionEnd},
+};
 
+#[cfg(unix)]
+type Listener = UnixListener;
+
+#[cfg(windows)]
+fn bind(pipe: &Path) -> io::Result<Listener> {
+    Listener::bind(pipe)
+}
+
+#[cfg(unix)]
 fn bind(socket: &Path) -> io::Result<UnixListener> {
     if install::is_system() {
         return bind_with(socket, 0o755, 0o666);
@@ -24,6 +47,7 @@ fn bind(socket: &Path) -> io::Result<UnixListener> {
 
 /// Bind `socket` in a directory that already has `dir_mode` and is the host's own, and give the
 /// socket `socket_mode`.
+#[cfg(unix)]
 fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixListener> {
     let dir = socket
         .parent()
@@ -59,14 +83,14 @@ fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixL
     Ok(listener)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 const HOLDERS: &str = "another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)";
 #[cfg(target_os = "macos")]
 const HOLDERS: &str =
     "another host serves it (`nestlet daemon stop` ends the one that starts at login)";
 
 /// No probing connect: it would make systemd start the service for a held socket.
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(unix, not(target_os = "macos")))]
 fn claim(socket: &Path) -> io::Result<UnixListener> {
     UnixListener::bind(socket)
 }
@@ -189,12 +213,14 @@ fn inherited_listener() -> io::Result<Option<UnixListener>> {
 
 /// Who may use the socket: a user host serves only its own user, a system host every user whose
 /// credentials it can read (the caller of each request is that user).
+#[cfg(unix)]
 #[derive(Clone, Copy)]
 enum Admission {
     User(u32),
     Anyone,
 }
 
+#[cfg(unix)]
 impl Admission {
     fn of_this_host() -> Self {
         if install::is_system() {
@@ -207,6 +233,7 @@ impl Admission {
 
 /// Whether a peer may use the socket. A peer whose credentials cannot be read (`None`) is
 /// refused, and in a user host root is not special.
+#[cfg(unix)]
 fn peer_allowed(peer_uid: Option<u32>, admission: Admission) -> bool {
     match (peer_uid, admission) {
         (None, _) => false,
@@ -219,6 +246,7 @@ fn peer_allowed(peer_uid: Option<u32>, admission: Admission) -> bool {
 /// the check behind the directory and socket modes, for a mode relaxed after start or a
 /// descriptor handed to another user's process. In a user host, processes of its user are not
 /// told apart.
+#[cfg(unix)]
 fn admit(
     incoming: impl Stream<Item = io::Result<UnixStream>>,
     admission: Admission,
@@ -251,8 +279,10 @@ pub(crate) const SHUTDOWN_BOUND: Duration = Duration::from_secs(40);
 const FORCE_WAIT: Duration = Duration::from_secs(5);
 
 /// The signals that end the host.
+#[cfg(unix)]
 struct Terminations([tokio::signal::unix::Signal; 3], [&'static str; 3]);
 
+#[cfg(unix)]
 impl Terminations {
     fn new() -> io::Result<Self> {
         use tokio::signal::unix::{SignalKind, signal};
@@ -276,23 +306,136 @@ impl Terminations {
     }
 }
 
+/// What ends the host: the events of its console, the end of the Windows session, and the event
+/// `nestlet daemon stop` sets.
+#[cfg(windows)]
+struct Terminations {
+    ctrl_c: tokio::signal::windows::CtrlC,
+    ctrl_break: tokio::signal::windows::CtrlBreak,
+    close: tokio::signal::windows::CtrlClose,
+    logoff: tokio::signal::windows::CtrlLogoff,
+    shutdown: tokio::signal::windows::CtrlShutdown,
+    stop: tokio::sync::mpsc::Receiver<()>,
+    session: SessionEnd,
+    ending: bool,
+}
+
+#[cfg(windows)]
+impl Terminations {
+    fn new() -> io::Result<Self> {
+        use tokio::signal::windows;
+        Ok(Self {
+            ctrl_c: windows::ctrl_c()?,
+            ctrl_break: windows::ctrl_break()?,
+            close: windows::ctrl_close()?,
+            logoff: windows::ctrl_logoff()?,
+            shutdown: windows::ctrl_shutdown()?,
+            stop: stop_event()?,
+            session: session_end::watch(SHUTDOWN_BOUND + FORCE_WAIT)?,
+            ending: false,
+        })
+    }
+
+    async fn next(&mut self) -> &'static str {
+        loop {
+            let (signal, from_windows) = tokio::select! {
+                _ = self.ctrl_c.recv() => ("Ctrl-C", false),
+                _ = self.ctrl_break.recv() => ("Ctrl-Break", false),
+                Some(()) = self.stop.recv() => ("stop requested", false),
+                _ = self.close.recv() => ("console closed", true),
+                _ = self.logoff.recv() => ("sign-out", true),
+                _ = self.shutdown.recv() => ("system shutdown", true),
+                Some(()) = self.session.ending.recv() => ("Windows session ending", true),
+            };
+            // Windows may tell of one end twice, and a second signal kills what is left.
+            if !(from_windows && self.ending) {
+                self.ending = true;
+                return signal;
+            }
+        }
+    }
+}
+
+/// Create the stop event of this host, which only its user can open, and wait for it on a thread of
+/// its own: the runtime has one thread, which must stay free.
+#[cfg(windows)]
+fn stop_event() -> io::Result<tokio::sync::mpsc::Receiver<()>> {
+    let name = install::stop_event(std::process::id());
+    let access = sys::Access::user_only()?;
+    // SAFETY: the name ends in NUL, and the attributes and `access` outlive the call. The second
+    // call only reads what the first one left.
+    let (event, exists) = unsafe {
+        let event = CreateEventW(&access.attributes(), 0, 0, name.as_ptr());
+        (event, GetLastError() == ERROR_ALREADY_EXISTS)
+    };
+    if event.is_null() || exists {
+        let error = io::Error::last_os_error();
+        return Err(io::Error::new(
+            error.kind(),
+            format!(
+                "cannot create the event that stops this host ({error}): another process holds {}; end it and start the host again",
+                String::from_utf16_lossy(&name[..name.len() - 1])
+            ),
+        ));
+    }
+    // SAFETY: the call returned a handle that nothing else owns.
+    let event = unsafe { OwnedHandle::from_raw_handle(event) };
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    std::thread::Builder::new()
+        .name("nestlet-stop".into())
+        .spawn(move || {
+            // SAFETY: this thread owns the handle it waits on.
+            while unsafe { WaitForSingleObject(event.as_raw_handle(), INFINITE) } == WAIT_OBJECT_0
+                && sender.blocking_send(()).is_ok()
+            {}
+        })?;
+    Ok(receiver)
+}
+
+/// The state directory holds what machines run from: nobody else may change it.
+#[cfg(windows)]
+fn private_state_dir() -> io::Result<()> {
+    let dir = install::state_dir()?;
+    let failed = |what: &str, error: io::Error| {
+        io::Error::new(
+            error.kind(),
+            format!("cannot {what} {}: {error}", dir.display()),
+        )
+    };
+    sys::create_private_dir_all(&dir).map_err(|error| failed("create", error))?;
+    if !sys::open_to_others(&dir, sys::CHANGE)
+        .map_err(|error| failed("check who can change", error))?
+    {
+        return Ok(());
+    }
+    let (dir, user) = (dir.display(), sys::user_sid()?);
+    Err(invalid(format!(
+        "{dir} can be changed by other users. Give it back to yourself, then start the host again: run `icacls \"{dir}\" /reset /t` and then `icacls \"{dir}\" /inheritance:r /grant \"*{user}:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\"`"
+    )))
+}
+
 /// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
 /// `host.json`, else the defaults.
 ///
-/// SIGTERM, SIGINT and SIGHUP end it: no new connection or machine start is accepted, every
-/// machine is destroyed (a start in progress is cut short), and the call returns `Ok` once no
-/// process of a machine is left. A second signal, or [`SHUTDOWN_BOUND`] passing, kills what is
-/// left instead and returns an error.
+/// SIGTERM, SIGINT and SIGHUP end it, and on Windows the events of its console and its stop event:
+/// no new connection or machine start is accepted, every machine is destroyed (a start in progress
+/// is cut short), and the call returns `Ok` once no process of a machine is left. A second signal,
+/// or [`SHUTDOWN_BOUND`] passing, kills what is left instead and returns an error.
 pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::error::Error>> {
-    let signals = Terminations::new()?;
+    let signals = Terminations::new();
     #[cfg(target_os = "linux")]
     let inherited = inherited_listener()?;
     // Only systemd passes a socket.
     #[cfg(not(target_os = "linux"))]
-    let inherited: Option<UnixListener> = None;
-    // Only a host that systemd or launchd started records its cause: one started by hand prints it
-    // to its terminal.
-    #[cfg(not(target_os = "macos"))]
+    let inherited: Option<Listener> = None;
+    // Only a host that systemd, launchd or `nestlet daemon` started records its cause: one started
+    // by hand prints it to its terminal.
+    #[cfg(windows)]
+    let record = install::is_signin()
+        .then(install::default_socket)
+        .and_then(Result::ok)
+        .map(|pipe| install::start_error_file(&pipe));
+    #[cfg(all(unix, not(target_os = "macos")))]
     let record = inherited
         .as_ref()
         .and_then(|listener| listener.local_addr().ok())
@@ -302,7 +445,10 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
         .filter(|name| name == install::LAUNCH_AGENT)
         .and_then(|_| install::default_socket().ok())
         .map(|socket| install::start_error_file(&socket));
-    let result = serve(signals, inherited, config_file, record.as_deref()).await;
+    let result = match signals {
+        Ok(signals) => serve(signals, inherited, config_file, record.as_deref()).await,
+        Err(error) => Err(error.into()),
+    };
     if let (Err(error), Some(path)) = (&result, &record)
         && let Err(write) = install::write_start_error(path, &error.to_string())
     {
@@ -316,15 +462,23 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
 
 async fn serve(
     mut signals: Terminations,
-    inherited: Option<UnixListener>,
+    inherited: Option<Listener>,
     config_file: Option<&Path>,
     record: Option<&Path>,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(windows)]
+    nestlet_vmm::check_spawner()?;
     install::check_engine()?;
+    #[cfg(windows)]
+    {
+        hypervisor::check()?;
+        private_state_dir()?;
+    }
     let config = Config::open(config_file)?;
     config.validate_host()?;
     // Under socket activation systemd owns the socket and its modes; `socket` is ignored. launchd
-    // passes none, and its host ignores `socket` too: `nestlet daemon` knows only the default one.
+    // passes none, and its host ignores `socket` too, as the one Windows starts at sign-in does:
+    // `nestlet daemon` knows only the default one.
     let socket = match inherited {
         Some(_) => None,
         None => {
@@ -334,6 +488,8 @@ async fn serve(
             } else {
                 install::default_socket()?
             };
+            // A pipe is in no directory.
+            #[cfg(unix)]
             if !named {
                 let dir = socket.parent().expect("a default socket has a directory");
                 if install::is_system() {
@@ -368,6 +524,11 @@ async fn serve(
     {
         eprintln!("nestletd: cannot remove {}: {error}", path.display());
     }
+    #[cfg(unix)]
+    let incoming = admit(UnixListenerStream::new(listener), Admission::of_this_host());
+    // Only this user can open the pipe: its access list is the admission.
+    #[cfg(windows)]
+    let incoming = listener.incoming();
     // A connection that goes silent is dropped, which ends its owner streams.
     let (closing, closed) = tokio::sync::watch::channel(false);
     let (interval, timeout) = machines::keepalive(ttl);
@@ -378,12 +539,9 @@ async fn serve(
             machines::wire::machines_service_server::MachinesServiceServer::new(machines.clone())
                 .max_decoding_message_size(MACHINES_MESSAGE_BYTES),
         )
-        .serve_with_incoming_shutdown(
-            admit(UnixListenerStream::new(listener), Admission::of_this_host()),
-            async move {
-                let _ = closed.clone().wait_for(|closing| *closing).await;
-            },
-        );
+        .serve_with_incoming_shutdown(incoming, async move {
+            let _ = closed.clone().wait_for(|closing| *closing).await;
+        });
     let mut server = Box::pin(server);
     let mut timer = tokio::time::interval(machines::sweep(ttl));
     let signal = loop {
@@ -450,6 +608,6 @@ async fn serve(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../../tests/unit/host_grpc_serve.rs"]
 mod tests;

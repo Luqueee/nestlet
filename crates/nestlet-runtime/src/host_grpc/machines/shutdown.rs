@@ -84,10 +84,14 @@ pub(super) fn kill_processes(backend: &dyn Backend) -> io::Result<()> {
     Ok(())
 }
 
-/// There is no host for Windows yet.
+/// End what this host started: in a daemon, all are its machines'.
 #[cfg(windows)]
 pub(super) fn kill_processes(_: &dyn Backend) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
+    let killed = nestlet_vmm::sys::end_children()?;
+    if killed > 0 {
+        eprintln!("nestletd: killed {killed} process(es) of busy machines");
+    }
+    Ok(())
 }
 
 /// Every child of this process: in a daemon, all are its machines'.

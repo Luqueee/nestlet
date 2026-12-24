@@ -1,5 +1,6 @@
-use crate::common::finish_network_test;
+use crate::common::{append_program, finish_network_test};
 use crate::harness::{Harness, executable, sha256};
+use crate::test_support::set_mode;
 use nestlet_images::{InputLimits, MaterializeLimits, OciLimits};
 use nestlet_runtime::{
     ExitStatus, GuestOciPreparation, Host, HostAssets, LogMode, NetworkConfig, ProcessOutcome,
@@ -10,7 +11,6 @@ use std::env;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddrV4, TcpListener, TcpStream};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, mpsc};
@@ -105,14 +105,7 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
     fs::copy(&helper, dir.join("nestlet-oci-prepare")).unwrap();
     let initramfs = dir.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
-    let output = Command::new(executable("bash"))
-        .args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc 2>/dev/null | gzip -n >> \"$1\"", "bash"])
-        .arg(&initramfs).current_dir(dir).output().unwrap();
-    assert!(
-        output.status.success(),
-        "append helper: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    append_program(&initramfs, &dir.join("nestlet-oci-prepare"));
     let raw = dir.join("base.raw");
     fs::File::create(&raw)
         .unwrap()
@@ -626,11 +619,7 @@ pub(crate) fn guest_oci_preparation(harness: &Harness) {
         .expect_err("corrupt layer must not hit the cache");
     assert!(error.cause.contains("digest mismatch"), "{error}");
     assert_eq!(sha256(&cached_base), cached_hash, "cached base changed");
-    fs::set_permissions(
-        cached_base.parent().unwrap(),
-        fs::Permissions::from_mode(0o755),
-    )
-    .unwrap();
+    set_mode(cached_base.parent().unwrap(), 0o755);
 }
 pub(crate) fn consumer_api(harness: &Harness) {
     let fixture = harness.control_fixture();
@@ -655,13 +644,7 @@ pub(crate) fn consumer_api(harness: &Harness) {
     fs::copy(&helper, dir.join("nestlet-oci-prepare")).unwrap();
     let initramfs = dir.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
-    let appended = Command::new(executable("bash"))
-        .args(["-c", "set -euo pipefail; printf 'nestlet-oci-prepare\\n' | cpio -o -H newc 2>/dev/null | gzip -n >> \"$1\"", "bash"])
-        .arg(&initramfs)
-        .current_dir(dir)
-        .output()
-        .unwrap();
-    assert!(appended.status.success(), "append helper");
+    append_program(&initramfs, &dir.join("nestlet-oci-prepare"));
     let raw = dir.join("blank.raw");
     fs::File::create(&raw)
         .unwrap()
@@ -675,7 +658,7 @@ pub(crate) fn consumer_api(harness: &Harness) {
     harness.disk_from_raw(&raw, &blank);
     let cache = dir.join("cache");
     fs::create_dir(&cache).unwrap();
-    fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
+    set_mode(&cache, 0o700);
 
     // The documented short path.
     let assets = HostAssets::new(

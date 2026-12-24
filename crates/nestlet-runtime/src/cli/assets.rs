@@ -9,7 +9,6 @@
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -219,7 +218,8 @@ pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
 
 /// Swap the staged directory in for `target`, restoring the previous one if the swap fails.
 fn replace(stage: PathBuf, target: &Path) -> io::Result<()> {
-    fs::set_permissions(&stage, fs::Permissions::from_mode(0o755))?;
+    #[cfg(unix)]
+    fs::set_permissions(&stage, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     let old = target.with_file_name(format!(".{}.old-{}", install::VERSION, std::process::id()));
     let had_previous = target.exists();
     if had_previous {

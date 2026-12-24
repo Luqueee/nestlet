@@ -11,12 +11,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::time::Duration;
 
-#[cfg(target_os = "linux")]
-use crate::UserNetwork;
 use crate::diagnostics::Diagnostics;
+use crate::nestlet_net::{self, NestletNet};
 use crate::{
     Backend, BootKind, Capabilities, DiskFormat, DiskStore, Firmware, ImageError, Machine,
-    MachineSpec, Platform,
+    MachineSpec, Platform, UserNetwork,
 };
 
 #[derive(Debug)]
@@ -30,7 +29,6 @@ pub struct QemuBackend {
     #[cfg(target_os = "linux")]
     passt_dir: Option<PathBuf>,
     /// `nestlet-net`, used instead of `passt` when set.
-    #[cfg(target_os = "linux")]
     nestlet_net: Option<PathBuf>,
     data_dir: Option<PathBuf>,
     #[cfg(target_os = "linux")]
@@ -52,7 +50,6 @@ impl QemuBackend {
             passt: None,
             #[cfg(target_os = "linux")]
             passt_dir: None,
-            #[cfg(target_os = "linux")]
             nestlet_net: None,
             data_dir: None,
             #[cfg(target_os = "linux")]
@@ -82,8 +79,6 @@ impl QemuBackend {
 
     /// Offer user-mode networking, served by the `nestlet-net` at `executable` instead of passt.
     /// Linux machines use passt; the tests run them with the program of the other systems.
-    #[cfg(target_os = "linux")]
-    #[doc(hidden)]
     pub fn with_nestlet_net(mut self, executable: PathBuf) -> Self {
         self.nestlet_net = Some(executable);
         self
@@ -145,6 +140,18 @@ impl QemuBackend {
 }
 
 impl QemuBackend {
+    /// The resolver of the guests with user-mode networking, if this backend offers it.
+    fn resolver(&self) -> Option<std::net::Ipv4Addr> {
+        if self.nestlet_net.is_some() {
+            return Some(nestlet_net::GATEWAY);
+        }
+        #[cfg(target_os = "linux")]
+        if self.passt.is_some() {
+            return Some(passt::RESOLVER);
+        }
+        None
+    }
+
     #[cfg(target_os = "linux")]
     fn start(
         &self,
@@ -186,18 +193,10 @@ impl Backend for QemuBackend {
                 &[BootKind::Direct]
             },
             console: Some("ttyS0"),
-            #[cfg(target_os = "linux")]
-            user_network: match (&self.nestlet_net, &self.passt) {
-                (Some(_), _) => Some(passt::GATEWAY),
-                (None, Some(_)) => Some(passt::RESOLVER),
-                (None, None) => None,
-            }
-            .map(|dns| UserNetwork {
+            user_network: self.resolver().map(|dns| UserNetwork {
                 dns,
                 host_forwards: true,
             }),
-            #[cfg(not(target_os = "linux"))]
-            user_network: None,
             bridge_network: cfg!(target_os = "linux"),
         }
     }
@@ -227,8 +226,9 @@ impl Backend for QemuBackend {
         true
     }
 
+    /// WHPX does not give the state of a guest to a migration.
     fn memory_checkpoint(&self) -> bool {
-        true
+        cfg!(target_os = "linux")
     }
 
     fn checkpoint_compatibility(&self) -> io::Result<Vec<(String, String)>> {
@@ -309,6 +309,7 @@ impl Backend for QemuBackend {
             let _ = timeout;
             launch::launch(
                 &self.executable,
+                self.nestlet_net.as_deref(),
                 self.data_dir.as_deref(),
                 spec,
                 control_socket,
@@ -458,8 +459,7 @@ struct QemuMachine {
     /// Declared after `child`: it ends with the machine.
     #[cfg(target_os = "linux")]
     passt: Option<passt::Passt>,
-    #[cfg(target_os = "linux")]
-    nestlet_net: Option<crate::nestlet_net::NestletNet>,
+    nestlet_net: Option<NestletNet>,
     stderr: Diagnostics,
     network: Option<Diagnostics>,
     qmp: Option<Monitor>,
@@ -478,8 +478,8 @@ impl Machine for QemuMachine {
         #[cfg(target_os = "linux")]
         {
             self.passt = None;
-            self.nestlet_net = None;
         }
+        self.nestlet_net = None;
         result
     }
     fn diagnostics(&self, exited: bool) -> String {

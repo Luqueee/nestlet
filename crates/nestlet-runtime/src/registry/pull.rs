@@ -280,7 +280,7 @@ impl Session<'_> {
             return Err(failed("a blob does not match its digest"));
         }
         file.sync_all()?;
-        fs::rename(&part, blobs.join(hex))
+        sys::rename(&part, blobs.join(hex))
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::common::finish_network_test;
+use crate::common::{append_program, finish_network_test};
 use crate::harness::{Harness, executable, sha256};
 use nestlet_runtime::{
     ExitStatus, LogMode, ProcessOutcome, ProcessRequest, ProxyConfig, Workspace, WorkspaceConfig,
@@ -66,6 +66,14 @@ pub(crate) fn workspace_exec(harness: &Harness) {
         .unwrap();
     assert!(status.success());
     for operation in [
+        // A Windows host has no modes to copy.
+        "set_inode_field /rootfs mode 040755",
+        "set_inode_field /rootfs/etc mode 040755",
+        "set_inode_field /rootfs/work mode 040755",
+        "set_inode_field /rootfs/other mode 040755",
+        "set_inode_field /rootfs/etc/passwd mode 0100644",
+        "set_inode_field /rootfs/etc/group mode 0100644",
+        "set_inode_field /rootfs/process mode 0100755",
         "set_inode_field /rootfs/suid uid 0",
         "set_inode_field /rootfs/suid mode 0104755",
     ] {
@@ -393,22 +401,7 @@ pub(crate) fn workspace_disk(harness: &Harness) {
     }
     let initramfs = dir.join("initramfs.cpio.gz");
     fs::copy(fixture.join("initramfs.cpio.gz"), &initramfs).unwrap();
-    // Append a separate newc archive: do not extract or modify the supplied fixture.
-    let output = Command::new(executable("bash"))
-        .args([
-            "-c",
-            "set -euo pipefail; printf 'disk-probe\\n' | cpio -o -H newc 2>/dev/null | gzip -n >> \"$1\"",
-            "bash",
-        ])
-        .arg(&initramfs)
-        .current_dir(dir)
-        .output()
-        .expect("append guest probe");
-    assert!(
-        output.status.success(),
-        "append guest probe: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    append_program(&initramfs, &probe);
 
     let root = dir.join("root");
     fs::create_dir(&root).unwrap();
