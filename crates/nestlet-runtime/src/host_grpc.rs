@@ -21,12 +21,9 @@ mod faults;
 pub(crate) mod machines;
 mod paging;
 pub(crate) mod reason;
-#[cfg(unix)]
 mod serve;
 
-#[cfg(unix)]
 pub(crate) use serve::SHUTDOWN_BOUND;
-#[cfg(unix)]
 pub use serve::serve_host;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;

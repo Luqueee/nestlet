@@ -1,4 +1,3 @@
-#[cfg(unix)]
 use std::{env, io, path::PathBuf};
 
 #[cfg(target_os = "linux")]
@@ -8,13 +7,12 @@ mod managed;
 #[path = "../volume_path.rs"]
 mod volume_path;
 
-#[cfg(windows)]
-fn main() {
-    eprintln!("nestletd: there is no version for Windows yet");
-    std::process::exit(1);
-}
+const USAGE: &str = if cfg!(windows) {
+    "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd --version | nestletd --state-version"
+} else {
+    "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd [--engine DIR] --managed --socket <path> | nestletd [--engine DIR] --system | nestletd --version | nestletd --state-version"
+};
 
-#[cfg(unix)]
 fn main() {
     // `Display`, not the `Debug` form a returned error would print: this is what the journal shows.
     if let Err(error) = run() {
@@ -23,9 +21,15 @@ fn main() {
     }
 }
 
-#[cfg(unix)]
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args: Vec<_> = env::args_os().skip(1).collect();
+    // Given by `nestlet daemon start` and `nestlet-signin.exe`, which start a host nobody reads.
+    #[cfg(windows)]
+    if let Some(at) = args.iter().position(|arg| arg == "--signin") {
+        args.remove(at);
+        nestlet_runtime::install::enter_signin_mode();
+    }
+    #[cfg(unix)]
     if args.first().is_some_and(|arg| arg == "--volume-validate") {
         if args.len() != 2 {
             return Err(io::Error::new(
@@ -61,6 +65,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .position(|arg| arg == "--system")
         .map(|at| args.remove(at))
         .is_some();
+    if system && cfg!(windows) {
+        return Err("a system host is not available on Windows: run `nestletd`, or `nestlet daemon install`".into());
+    }
     if system {
         // A system host takes nothing from its caller: no configuration file argument, no
         // managed mode and no environment (it ignores `XDG_*` and `HOME`).
@@ -73,7 +80,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(target_os = "linux")]
         nestlet_runtime::install::enter_system_mode()?;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         return Err("a system host needs Linux".into());
     }
     let mut args = args.into_iter();
@@ -91,14 +98,15 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     if first.as_deref() == Some("--managed".as_ref()) {
         std::process::exit(managed::run(&args.collect::<Vec<_>>()));
     }
+    // Without this, `--managed` would be taken for the name of a configuration file.
+    let unknown = cfg!(windows)
+        && first
+            .as_ref()
+            .is_some_and(|arg| arg.to_string_lossy().starts_with("--"));
     let config = match (first, args.next()) {
-        (config, None) => config.map(PathBuf::from),
+        (config, None) if !unknown => config.map(PathBuf::from),
         _ => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "usage: nestletd [--engine DIR] [CONFIG.json] | nestletd [--engine DIR] --managed --socket <path> | nestletd [--engine DIR] --system | nestletd --version | nestletd --state-version",
-            )
-            .into());
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, USAGE).into());
         }
     };
     let runtime = tokio::runtime::Builder::new_current_thread()

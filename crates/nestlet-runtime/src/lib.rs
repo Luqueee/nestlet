@@ -1,7 +1,7 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
-// Windows has no host process yet, which is what uses much of this crate: see `serve_host`. A path
-// is also a word longer there, which takes the errors that hold several past the lint's limit.
+// Windows lacks some of what Linux and macOS use in this crate. A path is also a word longer there,
+// which takes the errors that hold several past the lint's limit.
 #![cfg_attr(windows, allow(dead_code, clippy::result_large_err))]
 
 mod build;
@@ -16,6 +16,8 @@ mod foreground;
 mod guest_oci;
 mod host;
 mod host_grpc;
+#[cfg(windows)]
+mod hypervisor;
 mod images;
 #[doc(hidden)]
 pub mod install;
@@ -30,6 +32,8 @@ mod resources;
 mod run;
 #[cfg(target_os = "linux")]
 mod runtime_storage;
+#[cfg(windows)]
+mod session_end;
 #[cfg(target_os = "linux")]
 pub mod shared_volume;
 mod sparse;
@@ -49,7 +53,6 @@ pub use guest_oci::{
     GuestOciError, GuestOciPreparation, prepare_cached_guest_oci, prepare_guest_oci,
 };
 pub use host::{BackendConfig, Host, HostAssets, PreparedImage, StartOptions, VzGuest};
-#[cfg(unix)]
 #[doc(hidden)]
 pub use host_grpc::serve_host;
 #[doc(hidden)]

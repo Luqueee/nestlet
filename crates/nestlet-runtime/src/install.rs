@@ -81,6 +81,31 @@ pub(crate) fn is_system() -> bool {
     SYSTEM.load(Ordering::SeqCst)
 }
 
+/// Whether `nestlet daemon start` or `nestlet-signin.exe` started this host: nobody reads its
+/// terminal, so it records why it failed.
+#[cfg(windows)]
+static STARTED_UNSEEN: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+pub fn enter_signin_mode() {
+    STARTED_UNSEEN.store(true, Ordering::SeqCst);
+}
+
+#[cfg(windows)]
+pub(crate) fn is_signin() -> bool {
+    STARTED_UNSEEN.load(Ordering::SeqCst)
+}
+
+/// The NUL-terminated name of the event that ends the host of process `pid`. `Global\`, so that an
+/// ssh session reaches a host of the desktop session; events need no privilege there.
+#[cfg(windows)]
+pub(crate) fn stop_event(pid: u32) -> Vec<u16> {
+    format!(r"Global\nestletd-stop-{pid}")
+        .encode_utf16()
+        .chain([0])
+        .collect()
+}
+
 /// `/var/lib/nestlet/guest/<VERSION>`: where system daemon installation places the guest assets.
 pub fn system_guest_dir() -> PathBuf {
     Path::new(SYSTEM_STATE).join("guest").join(VERSION)
@@ -320,6 +345,11 @@ pub(crate) fn default_socket() -> io::Result<PathBuf> {
 /// The named pipe of the host of this user.
 #[cfg(windows)]
 pub(crate) fn default_socket() -> io::Result<PathBuf> {
+    // The tests give each of their hosts a pipe of its own.
+    #[cfg(debug_assertions)]
+    if let Some(name) = non_empty(env::var_os("NESTLET_TEST_PIPE")) {
+        return Ok(name.into());
+    }
     crate::pipe::default_name()
 }
 
