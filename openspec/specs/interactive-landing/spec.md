@@ -1,10 +1,10 @@
-# Spec Delta
+# interactive-landing Specification
 
 ## Purpose
 
 Let contributors iterate on the Nestlet home page without editing the shared design.
 
-## ADDED Requirements
+## Requirements
 
 ### Requirement: Independent landing preview
 The landing SHALL support local development and production builds from `web/` without a runtime, an SDK build or access to Doop.
@@ -79,5 +79,5 @@ The homepage SHALL present a conceptual local cluster after the agent workspace 
 - **THEN** the cube contains one mini PC above a matching-width switch and two below it, with a perforated lid, two banks of eight ports, four uplinks and three outward-curving cables connecting adjacent ports in one bank to the three nodes
 
 #### Scenario: Choose a lab
-- **WHEN** the visitor selects Kubernetes, Docker Swarm or Microservices using a pointer or keyboard
+- **WHEN** the visitor selects Kubernetes, Apache Kafka or Redis Cluster using a pointer or keyboard
 - **THEN** the experiment, node roles and illustrated traffic reflect the choice, with no animation outside the viewport and an equivalent still diagram for reduced motion or unavailable WebGL
