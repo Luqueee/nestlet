@@ -10,6 +10,10 @@ mod activation;
 mod real_qemu;
 #[path = "conformance/registry.rs"]
 mod registry;
+/// The unit tests use the rest of it.
+#[allow(dead_code, unused_imports)]
+#[path = "unit/test_support.rs"]
+mod test_support;
 
 /// The artifact check: a host built without `fault-injection` refuses a configuration holding
 /// `faults` and exits before it binds its socket.

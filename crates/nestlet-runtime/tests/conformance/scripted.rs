@@ -1,8 +1,10 @@
 use std::fs;
 use std::io::{self, Write};
 use std::net::Ipv4Addr;
-use std::os::unix::net::UnixStream;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
+#[cfg(windows)]
+use std::os::windows::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,6 +16,7 @@ use nestlet_runtime::{
     Backend, BootKind, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec,
     Platform, UserNetwork,
 };
+use nestlet_vmm::sys::LocalStream;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Behavior {
@@ -92,7 +95,7 @@ impl Backend for ScriptedBackend {
             if matches!(behavior, Behavior::ExitBeforeReady) {
                 return;
             }
-            let Ok(mut stream) = UnixStream::connect(socket) else {
+            let Ok(mut stream) = LocalStream::connect(&socket) else {
                 flag.store(true, Ordering::SeqCst);
                 return;
             };

@@ -331,10 +331,15 @@ pub(super) fn launch(
     let (reader, writer) = output_pipe()?;
     let stderr = Diagnostics::start(reader)?;
     let (network, stdout) = serial(spec)?;
+    #[cfg(not(windows))]
+    let stdin = crate::ProcessRedirect::Null;
+    // A pipe nobody writes to: `-serial stdio` reads NUL without end there, on a whole processor.
+    #[cfg(windows)]
+    let stdin = crate::ProcessRedirect::Fd(io::pipe()?.0.into());
     let child = crate::spawner::spawn_configured(
         None,
         command,
-        crate::ProcessRedirect::Null,
+        stdin,
         stdout,
         crate::ProcessRedirect::Fd(writer),
         &[],

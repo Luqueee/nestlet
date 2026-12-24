@@ -4,7 +4,12 @@ use std::net::SocketAddrV4;
 /// of nestlet-net where the harness uses it.
 pub(crate) fn assert_forward_collision(cause: &str, collision: SocketAddrV4) {
     let wording = if std::env::var_os("NESTLET_TEST_NETWORK_HELPER").is_some() {
-        format!("listen tcp {collision}: bind: address already in use")
+        let cause = if cfg!(windows) {
+            "Only one usage of each socket address"
+        } else {
+            "address already in use"
+        };
+        format!("listen tcp {collision}: bind: {cause}")
     } else {
         format!(
             "Listen failed for HOST TCP port {}/{}",

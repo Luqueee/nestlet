@@ -1,6 +1,3 @@
-// The backends it drives have no Windows accelerator yet.
-#![cfg(unix)]
-
 #[path = "conformance/common.rs"]
 mod common;
 #[path = "conformance/guest.rs"]
@@ -21,6 +18,10 @@ mod qemu_specific;
 mod registry;
 #[path = "conformance/scripted.rs"]
 mod scripted;
+/// The unit tests use the rest of it.
+#[allow(dead_code, unused_imports)]
+#[path = "unit/test_support.rs"]
+mod test_support;
 
 use harness::{Capability, Case, Harness, Tier, run_cases};
 use nestlet_runtime::Platform;

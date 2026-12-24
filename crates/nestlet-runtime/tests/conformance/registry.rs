@@ -1,16 +1,17 @@
 use nestlet_runtime::{BackendConfig, VzGuest};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+fn is_program(path: &Path) -> bool {
+    path.is_file() && (cfg!(windows) || crate::test_support::mode(path) & 0o111 != 0)
+}
 
 pub(crate) fn executable(name: &str) -> PathBuf {
     env::split_paths(&env::var_os("PATH").expect("PATH is required for conformance"))
-        .map(|dir| dir.join(name))
-        .find(|path| {
-            fs::metadata(path).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        })
+        .map(|dir| dir.join(format!("{name}{}", env::consts::EXE_SUFFIX)))
+        .find(|path| is_program(path))
         .map(|path| std::path::absolute(path).expect("resolve executable path"))
         .unwrap_or_else(|| panic!("required executable {name} not found on PATH"))
 }
@@ -65,9 +66,7 @@ fn vz() -> BackendConfig {
         "set NESTLET_VZ_HELPER to the absolute path of the signed nestlet-vz-helper executable",
     ));
     assert!(
-        helper.is_absolute()
-            && fs::metadata(&helper)
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0),
+        helper.is_absolute() && is_program(&helper),
         "NESTLET_VZ_HELPER must be an absolute path to an executable file: {}",
         helper.display()
     );
@@ -102,7 +101,8 @@ fn vz() -> BackendConfig {
 }
 
 fn qemu() -> BackendConfig {
-    OpenOptions::new()
+    #[cfg(not(windows))]
+    fs::OpenOptions::new()
         .read(true)
         .write(true)
         .open("/dev/kvm")
@@ -122,7 +122,8 @@ fn qemu() -> BackendConfig {
         "cannot identify conformance host"
     );
     println!(
-        "backend: QEMU/KVM | host: {} {} {} | {}",
+        "backend: QEMU/{} | host: {} {} {} | {}",
+        if cfg!(windows) { "WHPX" } else { "KVM" },
         env::consts::OS,
         env::consts::ARCH,
         String::from_utf8_lossy(&kernel.stdout).trim(),

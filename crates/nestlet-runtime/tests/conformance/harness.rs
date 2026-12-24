@@ -1,7 +1,9 @@
 use nestlet_runtime::{
     Backend, BackendConfig, Capabilities, DiskStore, MacOsWorkspaceConfig, Machine,
-    MachineResources, MachineSpec, Platform, QemuBackend, VzBackend, VzGuest, WorkspaceConfig,
+    MachineResources, MachineSpec, Platform, QemuBackend, WorkspaceConfig,
 };
+#[cfg(unix)]
+use nestlet_runtime::{VzBackend, VzGuest};
 use std::env;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4};
@@ -61,11 +63,13 @@ impl Harness {
                 let system = qemu.clone().expect("resolved QEMU executable");
                 let images = qemu_img.clone().expect("resolved QEMU image utility");
                 let backend = QemuBackend::new(system, images.clone());
-                // passt serves the user-mode network: required, so no network case skips.
-                #[cfg(target_os = "linux")]
                 let backend = match std::env::var_os("NESTLET_TEST_NETWORK_HELPER") {
                     Some(helper) => backend.with_nestlet_net(helper.into()),
+                    // passt serves the user-mode network: required, so no network case skips.
+                    #[cfg(target_os = "linux")]
                     None => backend.with_passt(crate::registry::executable("passt")),
+                    #[cfg(not(target_os = "linux"))]
+                    None => backend,
                 };
                 Self {
                     backend: Arc::new(backend),
@@ -80,6 +84,9 @@ impl Harness {
                 }
             }
             BackendConfig::Vz { helper: None, .. } => panic!("the registry names the helper"),
+            #[cfg(windows)]
+            BackendConfig::Vz { .. } => panic!("the registry refuses it"),
+            #[cfg(unix)]
             BackendConfig::Vz {
                 helper: Some(helper),
                 guest: VzGuest::Linux,
@@ -99,6 +106,7 @@ impl Harness {
                 }),
                 macos_bundle: None,
             },
+            #[cfg(unix)]
             BackendConfig::Vz {
                 helper: Some(helper),
                 guest: VzGuest::MacOs { bundle },
