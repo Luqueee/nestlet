@@ -173,7 +173,6 @@ impl Rig {
             &serde_json::json!({
                 "backend": { "kind": "qemu", "qemu": tool("qemu-system-x86_64.exe"), "qemu_img": tool("qemu-img.exe") },
                 "mkfs_ext4": tool("mke2fs.exe"),
-                "firmware": { "code": tool("qemu-img.exe"), "vars_template": tool("qemu-img.exe") },
                 "nat": false,
             })
             .to_string(),
