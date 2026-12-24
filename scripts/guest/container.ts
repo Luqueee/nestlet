@@ -43,8 +43,10 @@ if (arm) {
   writeFileSync('/etc/apt/sources.list', ['resolute', 'resolute-updates', 'resolute-security'].map((suite) =>
     `deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] https://snapshot.ubuntu.com/ubuntu/20261220T000000Z ${suite} main universe\n`).join(''));
 }
-run(['apt-get', 'update', '-qq'], { quiet: true });
-run(['apt-get', 'install', '-y', '-qq', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', arm ? 'gcc-aarch64-linux-gnu' : 'qemu-utils'], { quiet: true });
+// The dated archive drops connections. Without the error mode, `update` succeeds with an index missing.
+const apt = ['apt-get', '-qq', '-o', 'Acquire::Retries=8', '-o', 'APT::Update::Error-Mode=any'];
+run([...apt, 'update'], { quiet: true });
+run([...apt, 'install', '-y', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', arm ? 'gcc-aarch64-linux-gnu' : 'qemu-utils'], { quiet: true });
 // build.ts mounts a kernel here when it reuses one of the same recipe.
 if (existsSync('/in/kernel')) {
   run(['cp', '/in/kernel/kernel', '/in/kernel/kernel.config', '/out/']);
