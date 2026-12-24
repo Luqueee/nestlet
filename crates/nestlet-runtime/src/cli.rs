@@ -41,6 +41,8 @@ mod provenance;
 mod setup;
 #[cfg(windows)]
 mod signin;
+#[cfg(windows)]
+pub use signin::start_at_signin;
 mod terminal;
 #[cfg(target_os = "linux")]
 mod update;

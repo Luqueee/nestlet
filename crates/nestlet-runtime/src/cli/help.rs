@@ -56,14 +56,16 @@ pub(super) fn main() {
     emit(
         "  daemon      Install and manage the local host\n  update      Update Nestlet and its daemons\n  completion  Generate shell completion\n  help        Show this help",
     );
-    let user = if MAC { "" } else { " --user" };
+    let user = if MAC || WINDOWS { "" } else { " --user" };
+    let host = if WINDOWS { "PIPE" } else { "SOCKET" };
     emit(&format!(
-        "\nUse `nestlet <command> --help` for details.\nGlobal options: --host SOCKET (before the command), --version\n\nExamples:\n  nestlet daemon install{user}\n  nestlet run alpine\n  nestlet daemon status",
+        "\nUse `nestlet <command> --help` for details.\nGlobal options: --host {host} (before the command), --version\n\nExamples:\n  nestlet daemon install{user}\n  nestlet run alpine\n  nestlet daemon status",
     ));
 }
 
-/// launchd starts the only host of a Mac, the user's.
+/// launchd starts the only host of a Mac, the user's, and Windows starts one at sign-in.
 const MAC: bool = cfg!(target_os = "macos");
+const WINDOWS: bool = cfg!(windows);
 
 pub(super) fn command(topic: &str) -> io::Result<()> {
     let body = match topic {
@@ -76,14 +78,23 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
         "daemon status" if MAC => {
             "Usage: nestlet daemon status [--verbose]\n\nShow RUNNING or STOPPED. --verbose includes the socket and the launch agent."
         }
-        "daemon start" if MAC => "Usage: nestlet daemon start\n\nStart the host.",
+        "daemon install" if WINDOWS => {
+            "Usage: nestlet daemon install [--no-units]\n\nRun the host now and whenever you sign in, without administrator rights. Repeat it after an update.\n  --no-units  Only verify the program, its guest files and the hypervisor"
+        }
+        "daemon status" if WINDOWS => {
+            "Usage: nestlet daemon status [--verbose]\n\nShow RUNNING or STOPPED. --verbose includes the pipe and the sign-in entry."
+        }
+        "daemon stop" if WINDOWS => {
+            "Usage: nestlet daemon stop\n\nStop the host until you start it or sign in again. Running machines may be interrupted or destroyed."
+        }
+        "daemon start" if MAC || WINDOWS => "Usage: nestlet daemon start\n\nStart the host.",
         "daemon stop" if MAC => {
             "Usage: nestlet daemon stop\n\nStop the host until you start it or log in again. Running machines may be interrupted or destroyed."
         }
-        "daemon restart" if MAC => {
+        "daemon restart" if MAC || WINDOWS => {
             "Usage: nestlet daemon restart\n\nRestart the host. Running machines may be interrupted or destroyed."
         }
-        "daemon logs" if MAC => {
+        "daemon logs" if MAC || WINDOWS => {
             "Usage: nestlet daemon logs [--follow]\n\nShow what the host wrote. --follow streams new lines."
         }
         "daemon install" => {

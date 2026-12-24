@@ -47,6 +47,9 @@ mod volumes;
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
 #[doc(hidden)]
 pub use cli::cli;
+#[cfg(windows)]
+#[doc(hidden)]
+pub use cli::start_at_signin;
 #[cfg(target_os = "linux")]
 pub use embedded::{EmbeddedOptions, EmbeddedRuntime, MessageStream};
 pub use guest_oci::{
