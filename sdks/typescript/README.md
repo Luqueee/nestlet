@@ -26,6 +26,8 @@ The package is published as `nestlet` by the `sdk-release` workflow, through npm
 
 The embedded runtime requires Linux x86-64, accessible `/dev/kvm`, and user namespaces. The matching engine package contains QEMU, helpers, firmware and guest assets, so it adds tens of MiB to the download. A missing image is pulled from Docker Hub.
 
+On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
+
 ```ts
 import { Machine } from 'nestlet';
 

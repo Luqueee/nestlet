@@ -217,8 +217,10 @@ impl Image {
             builder.finish().unwrap();
         }
         let arch = GuestArch::native().oci_name();
+        // As the images of the distributions do.
+        let variant = if arch == "arm64" { "v8" } else { "" };
         let config = serde_json::json!({
-            "architecture": arch, "os": "linux",
+            "architecture": arch, "os": "linux", "variant": variant,
             "rootfs": {"type": "layers", "diff_ids": [sha(&layer)]}, "config": {},
         })
         .to_string()
@@ -237,7 +239,7 @@ impl Image {
                 {"mediaType": MANIFEST, "digest": format!("sha256:{}", "ab".repeat(32)), "size": 10,
                  "platform": {"architecture": other, "os": "linux"}},
                 {"mediaType": MANIFEST, "digest": sha(&manifest), "size": manifest.len(),
-                 "platform": {"architecture": arch, "os": "linux"}},
+                 "platform": {"architecture": arch, "os": "linux", "variant": variant}},
             ],
         })
         .to_string()

@@ -121,3 +121,28 @@ Every scenario had the same status and the same cause of skip in the three SDKs.
 **How it ran.** Go and TypeScript on the external host: `nestlet-rig run --sdk go,ts` on one node. Python: one `nestlet-rig sandbox -- python -m conformance --host real --id <id>` per scenario, on the guests that run had prepared. Embedded: `make conformance-engine`, `go run ./conformance --host engine` and `node test/conformance/run.ts --host embedded`, with an empty `PATH` and no daemon.
 
 **Skips on the external host.** Two scenarios need a bridge, which was not configured. The two `forwarding` scenarios need `passt`, which is not in the `PATH` that the rig prepares; with `passt` added to it, both passed from Python.
+
+## Recorded run of the macOS host (2026-12-24)
+
+Runs by hand and with scripts on one laptop on one day, on the branch that added the [macOS host](README.md#macos-host). Its programs reported `0.7.3-dev.1`.
+
+**Machine.** MacBook Pro, Apple M5, 24 GB of memory, macOS 27.2.1 (26B131), Swift 6.4.4. The host was the archive's layout installed with `nestlet daemon install` in the session of the laptop's own user.
+
+| What | Result |
+| --- | --- |
+| `run --rm alpine`, exit status, interactive shell with its size and a resize, Ctrl-C | pass; the guest is `aarch64` and no machine is left |
+| `--network`: DNS, HTTP, HTTPS and `apk add`; the router of the local network | pass |
+| 1 GB from the laptop to a machine and back, and four such downloads at once | pass, SHA-256 equal; about 270 MB/s down and 250 MB/s up |
+| `stop`, `start`, `exec` on a kept machine, also across `daemon stop`, `start` and `restart` | pass; the file written before is there |
+| `daemon install` repeated, with an invalid `host.json`, and with a socket path of 107 bytes | pass; the last two exit nonzero with the host's reason |
+| `kill -9` of `nestletd` with two running machines and a stopped one | no process of theirs left after 0.2 s; launchd started the host after 51 s, with only the stopped one |
+| Refusals: volumes, snapshots, `update`, `--linger`, an image for `linux/amd64` only | pass, nothing left behind |
+| From a guest: the host's loopback through the gateway, packets sent from the gateway's address, packets forged for `127.0.0.1` and `0.0.0.0`, and a flood | nothing reached the host; the flood ended only that machine's network |
+| VZ conformance with `nestlet-net` | 16 passed, 0 failed; 8 of the 16 only report a capability this run lacks. The `legacy` case did not run: no fixture |
+| TypeScript, Go and Python SDK over `NESTLET_SOCKET` or a socket path: start, exec, forward; and without a socket | pass; without one, the error names `nestlet daemon install` |
+| A forwarded port | answers on `127.0.0.1` and is closed on the laptop's other address |
+| The archive built by CI (macOS 15 SDK) installed with `install.sh` over nothing: `run`, `--network`, `stop`, `start`, `daemon restart` and `kill -9` of `nestletd` | pass; the first `run` took 5.5 s with the image download, the second 1.1 s |
+
+`run --rm alpine true` took 1.1 to 1.5 s, and 1.4 to 1.5 s with `--network`. `stop` took 0.1 s and `start` 1 s. An idle host used 2 to 16 MiB of memory; each running machine added about 26 MB for `nestlet-vz-helper` and 180 MB for the virtual machine process.
+
+**Not covered.** A clean user account, logging out and restarting the Mac, an archive downloaded from a release, any other Mac or macOS version, and a laptop that sleeps with machines running.

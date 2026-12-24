@@ -116,7 +116,8 @@ pub(in crate::host_grpc) struct QemuRuntime {
     session: PathBuf,
     /// Prepares images and boots them with the controlled kernel.
     host: Arc<Host>,
-    qemu_img: PathBuf,
+    /// Only a QEMU host has it.
+    qemu_img: Option<PathBuf>,
 }
 
 impl QemuRuntime {
@@ -124,7 +125,7 @@ impl QemuRuntime {
         backend: Arc<dyn Backend>,
         disk_root: PathBuf,
         host: Arc<Host>,
-        qemu_img: PathBuf,
+        qemu_img: Option<PathBuf>,
     ) -> Self {
         Self {
             backend,
@@ -151,7 +152,10 @@ impl QemuRuntime {
     }
 
     fn qemu_img(&self, args: &[&str], paths: &[&Path], timeout: Duration) -> io::Result<()> {
-        let mut command = std::process::Command::new(&self.qemu_img);
+        let program = self.qemu_img.as_ref().ok_or_else(|| {
+            io::Error::new(io::ErrorKind::Unsupported, "this host has no qemu-img")
+        })?;
+        let mut command = std::process::Command::new(program);
         command.args(args);
         for path in paths {
             command.arg(self.child_path(path)?);
@@ -213,7 +217,7 @@ struct Origin {
 fn serve(
     directories: &[DirectoryMount],
     backend: &dyn Backend,
-    qemu_img: &Path,
+    qemu_img: Option<&Path>,
     timeout: Duration,
 ) -> Result<(Vec<Share>, Vec<nestlet_vmm::FilesystemAttach>), BootFailure> {
     let refused = |error: io::Error| BootFailure {
@@ -227,7 +231,7 @@ fn serve(
     let owned = backend.process_owner();
     let virtiofsd = if owned.is_some() {
         qemu_img
-            .parent()
+            .and_then(Path::parent)
             .ok_or_else(|| refused(io::Error::other("qemu-img has no engine directory")))?
             .join("virtiofsd")
     } else {
@@ -287,7 +291,7 @@ impl Share {
 fn serve(
     directories: &[DirectoryMount],
     _: &dyn Backend,
-    _: &Path,
+    _: Option<&Path>,
     _: Duration,
 ) -> Result<(Vec<Share>, Vec<nestlet_vmm::FilesystemAttach>), BootFailure> {
     if directories.is_empty() {
@@ -352,7 +356,7 @@ impl QemuRuntime {
         let (shares, filesystems) = serve(
             mounts.directories,
             self.backend.as_ref(),
-            &self.qemu_img,
+            self.qemu_img.as_deref(),
             timeout,
         )?;
         let guest = |workspace, shares| Guest(workspace, self.session.clone(), None, shares);
@@ -419,6 +423,11 @@ impl Runtime for QemuRuntime {
         self.session = dir.to_owned();
     }
 
+    fn limited(&self) -> Option<&'static str> {
+        // Virtualization.framework is the one backend with raw disks.
+        (self.backend.disks().overlay_format() == crate::DiskFormat::Raw).then_some("macOS")
+    }
+
     fn adopt(
         &self,
         kept: &Path,
@@ -474,9 +483,9 @@ impl Runtime for QemuRuntime {
 
     #[cfg(target_os = "linux")]
     fn directories(&self) -> io::Result<()> {
-        if let Some(owner) = self.backend.process_owner() {
+        if let (Some(owner), Some(qemu_img)) = (self.backend.process_owner(), &self.qemu_img) {
             return owner
-                .engine_asset(&self.qemu_img.with_file_name("virtiofsd"))
+                .engine_asset(&qemu_img.with_file_name("virtiofsd"))
                 .map(|_| ());
         }
         crate::host::tool("virtiofsd", None)
@@ -513,8 +522,12 @@ impl Runtime for QemuRuntime {
                 .to_owned(),
             ImageSource::Disk(disk) => disk.to_owned(),
         };
-        let (shares, filesystems) =
-            serve(directories, self.backend.as_ref(), &self.qemu_img, timeout)?;
+        let (shares, filesystems) = serve(
+            directories,
+            self.backend.as_ref(),
+            self.qemu_img.as_deref(),
+            timeout,
+        )?;
         let mut config = crate::WorkspaceConfig {
             resources,
             network,
@@ -530,9 +543,13 @@ impl Runtime for QemuRuntime {
                 .map_err(|error| gone(format!("keep the root disk: {error}")))?;
             config.base_image = root;
             let image = dir.join(KEPT_IMAGE);
-            let kept = link(&disk, &image).and_then(|()| match on_snapshot(&disk)? {
-                Some(base) => link(&base, &dir.join(BASE)),
-                None => Ok(()),
+            let raw = self.backend.disks().overlay_format() == crate::DiskFormat::Raw;
+            let kept = link(&disk, &image).and_then(|()| {
+                // A raw disk is whole: it stands on no snapshot.
+                match if raw { None } else { on_snapshot(&disk)? } {
+                    Some(base) => link(&base, &dir.join(BASE)),
+                    None => Ok(()),
+                }
             });
             kept.map_err(|error| gone(format!("keep the image disk: {error}")))?;
             disk = image;

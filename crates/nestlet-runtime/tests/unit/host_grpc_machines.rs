@@ -158,6 +158,8 @@ struct Probe {
     directories: Mutex<Vec<(&'static str, Vec<DirectoryMount>)>>,
     /// Directory mounts are unavailable on this host.
     no_directories: AtomicBool,
+    /// The host runs machines from images and nothing else.
+    limited: AtomicBool,
     /// Copying a directory fails.
     copy_directory_fails: AtomicBool,
     /// Guest commands run so far, joined by spaces.
@@ -321,6 +323,10 @@ impl Runtime for FakeRuntime {
 
     fn use_scratch(&mut self, dir: &Path) {
         self.1 = dir.to_owned();
+    }
+
+    fn limited(&self) -> Option<&'static str> {
+        self.0.limited.load(Ordering::SeqCst).then_some("macOS")
     }
 
     fn directories(&self) -> io::Result<()> {
@@ -2393,6 +2399,88 @@ async fn a_fork_is_refused_when_the_host_cannot_capture_a_running_disk() {
     );
     f.probe.no_capture.store(false, Ordering::SeqCst);
     f.fork("f1", "web", "").await.unwrap();
+}
+
+#[tokio::test]
+async fn a_host_of_image_machines_refuses_the_rest_by_name_before_creating_anything() {
+    let f = fixture(&["br0"], 4);
+    f.probe.limited.store(true, Ordering::SeqCst);
+    let report = MachinesService::negotiate_capabilities(
+        &f.service,
+        Request::new(wire::NegotiateCapabilitiesRequest {}),
+    )
+    .await
+    .unwrap()
+    .into_inner();
+    assert!(!report.system_disks && !report.volumes && report.images);
+
+    let of_image = |request_id: &str| wire::CreateMachineRequest {
+        request_id: request_id.into(),
+        image: Some(wire::ImageRef::default()),
+        ..Default::default()
+    };
+    let refusals = [
+        (f.start("r1", "web").await.err(), "system disks"),
+        (f.start_from("r2", "ready").await.err(), "snapshots"),
+        (
+            f.start_with(wire::CreateMachineRequest {
+                network: Some(dhcp("br0")),
+                ..of_image("r3")
+            })
+            .await
+            .err(),
+            "bridges",
+        ),
+        (
+            f.start_with(wire::CreateMachineRequest {
+                mounts: vec![wire::Mount::default()],
+                ..of_image("r4")
+            })
+            .await
+            .err(),
+            "shared directories",
+        ),
+        (
+            f.service
+                .op_create_volume(me(), wire::CreateVolumeRequest::default())
+                .await
+                .err(),
+            "shared directories",
+        ),
+        (f.fork("f1", "web", "").await.err(), "forks"),
+        (
+            f.service
+                .op_seal_machine(me(), wire::SealMachineRequest::default())
+                .await
+                .err(),
+            "system disks",
+        ),
+        (
+            f.service
+                .op_publish_machine_image(me(), wire::PublishMachineImageRequest::default())
+                .await
+                .err(),
+            "images of machines",
+        ),
+        (f.disk_snapshot("s1", "web", "a").await.err(), "snapshots"),
+        (f.restore("s2", "a", "").await.err(), "snapshots"),
+        (
+            f.service
+                .build_image_stream(me(), tokio_stream::empty())
+                .await
+                .err(),
+            "image builds",
+        ),
+    ];
+    for (refusal, feature) in refusals {
+        let error = refusal.expect(feature);
+        assert_eq!(error.code(), Code::FailedPrecondition, "{feature}");
+        assert_eq!(
+            error.message(),
+            format!("{feature} are not available on macOS")
+        );
+    }
+    assert_eq!(f.probe.boots.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

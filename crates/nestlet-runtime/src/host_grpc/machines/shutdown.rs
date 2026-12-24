@@ -66,33 +66,38 @@ impl Drop for StreamPermit {
 
 /// SIGKILL what `backend` spawned. An embedded runtime shares its process with an application,
 /// whose own children it must leave alone.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub(super) fn kill_processes(backend: &dyn Backend) -> io::Result<()> {
     if let Some(owner) = backend.process_owner() {
         return owner.kill();
     }
-    let killed = kill_children();
+    let mut killed = 0;
+    for pid in children() {
+        // SAFETY: a plain signal to a child of this process; a reaped pid only yields ESRCH.
+        if unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
+            killed += 1;
+        }
+    }
     if killed > 0 {
         eprintln!("nestletd: killed {killed} process(es) of busy machines");
     }
     Ok(())
 }
 
-/// No other system tells a process its children yet; the machines that end by themselves do.
-#[cfg(not(target_os = "linux"))]
+/// There is no host for Windows yet.
+#[cfg(windows)]
 pub(super) fn kill_processes(_: &dyn Backend) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// SIGKILL every child of this process, and return how many: only for a daemon, whose children
-/// are all its machines'.
+/// Every child of this process: in a daemon, all are its machines'.
 #[cfg(target_os = "linux")]
-fn kill_children() -> usize {
+fn children() -> Vec<i32> {
     let me = std::process::id();
     let Ok(entries) = std::fs::read_dir("/proc") else {
-        return 0;
+        return Vec::new();
     };
-    let mut killed = 0;
+    let mut children = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
             .file_name()
@@ -109,12 +114,26 @@ fn kill_children() -> usize {
             .rsplit_once(')')
             .and_then(|(_, rest)| rest.split_whitespace().nth(1))
             .and_then(|ppid| ppid.parse::<u32>().ok());
-        // SAFETY: a plain signal to a child of this process; a reaped pid only yields ESRCH.
-        if parent == Some(me) && unsafe { libc::kill(pid, libc::SIGKILL) } == 0 {
-            killed += 1;
+        if parent == Some(me) {
+            children.push(pid);
         }
     }
-    killed
+    children
+}
+
+/// Every child of this process: in a daemon, all are its machines'.
+#[cfg(target_os = "macos")]
+fn children() -> Vec<i32> {
+    // SAFETY: reads this process's own id.
+    let me = unsafe { libc::getpid() };
+    // SAFETY: without a buffer the call only answers how many ids one should take.
+    let room = unsafe { libc::proc_listchildpids(me, std::ptr::null_mut(), 0) };
+    let mut children = vec![0_i32; usize::try_from(room).unwrap_or(0)];
+    let bytes = libc::c_int::try_from(size_of_val(children.as_slice())).unwrap_or(0);
+    // SAFETY: the buffer is `children`, and `bytes` is its size.
+    let found = unsafe { libc::proc_listchildpids(me, children.as_mut_ptr().cast(), bytes) };
+    children.truncate(usize::try_from(found).unwrap_or(0));
+    children
 }
 
 impl Inner {
@@ -383,5 +402,20 @@ impl Inner {
             .machines
             .insert(slot.id.clone(), slot);
         Ok(())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn a_process_finds_the_ones_it_started() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let found = super::children();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(found.contains(&(child.id() as i32)), "{found:?}");
     }
 }

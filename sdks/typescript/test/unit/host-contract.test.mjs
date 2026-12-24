@@ -48,6 +48,18 @@ await test('a host without system disks refuses disk operations before any reque
   }
 });
 
+await test('a host without system disks starts machines from its images', async () => {
+  const host = await fakeHost({ negotiate: () => ({ images: true, hostId: 'h1' }) });
+  try {
+    const { machines } = host.client;
+    await machines.builder().image('nginx').start();
+    await assert.rejects(machines.builder().snapshot('s').start(), kind('failed-precondition'));
+    assert.equal(host.requests.start.length, 1);
+  } finally {
+    await host.close();
+  }
+});
+
 await test('every capability the host denies refuses its operations before any request', async () => {
   const host = await fakeHost({
     negotiate: () => ({

@@ -36,10 +36,18 @@ pub fn build_version() -> String {
 pub const KERNEL: &str = "kernel";
 /// Controlled guest initramfs holding the agent and the preparation helper.
 pub const INITRAMFS: &str = "initramfs.cpio.gz";
-/// Read-only qcow2 backing image the guest boots from.
-pub const BOOT_IMAGE: &str = "boot.qcow2";
-/// Standalone qcow2 image holding an empty ext4 filesystem.
-pub const BLANK_DISK: &str = "blank.qcow2";
+/// Read-only image the guest boots from: qcow2, or raw for Virtualization.framework.
+pub const BOOT_IMAGE: &str = if cfg!(target_os = "macos") {
+    "boot.raw"
+} else {
+    "boot.qcow2"
+};
+/// Standalone image of the same format holding an empty ext4 filesystem.
+pub const BLANK_DISK: &str = if cfg!(target_os = "macos") {
+    "blank.raw"
+} else {
+    "blank.qcow2"
+};
 /// The four files of one `guest/<version>/` directory.
 pub const GUEST_FILES: [&str; 4] = [KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK];
 
@@ -103,10 +111,55 @@ pub(crate) fn engine() -> Option<PathBuf> {
     non_empty(env::var_os("NESTLET_ENGINE")).map(PathBuf::from)
 }
 
+/// The label of the launch agent that runs the host of a macOS user.
+#[cfg(target_os = "macos")]
+pub(crate) const LAUNCH_AGENT: &str = "dev.nestlet.nestletd";
+
+/// The programs that the macOS archive has next to `nestlet`.
+#[cfg(target_os = "macos")]
+const ARCHIVE_PROGRAMS: [&str; 4] = ["nestletd", "nestlet-net", "nestlet-vz-helper", "mke2fs"];
+
+/// `name` next to this program, once the links to it are followed: where a macOS host has every
+/// program of its version, and the only place it takes them from.
+#[cfg(target_os = "macos")]
+pub(crate) fn beside(name: &str) -> io::Result<PathBuf> {
+    Ok(sys::canonicalize(&env::current_exe()?)?.with_file_name(name))
+}
+
+/// Refuse a macOS host whose archive is not whole and of this version.
+#[cfg(target_os = "macos")]
+fn check_archive() -> io::Result<()> {
+    if env::consts::ARCH != "aarch64" {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            format!(
+                "nestletd needs a Mac with Apple Silicon, not {}",
+                env::consts::ARCH
+            ),
+        ));
+    }
+    for name in ARCHIVE_PROGRAMS {
+        let program = beside(name)?;
+        if !fs::metadata(&program).is_ok_and(|meta| sys::is_executable(&meta)) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is missing: run the installer again", program.display()),
+            ));
+        }
+    }
+    let guest = guest_assets()?;
+    crate::cli::assets::verify_dir(guest.kernel.parent().expect("an asset has a directory"))
+        .map_err(|error| io::Error::new(error.kind(), format!("{error}: run the installer again")))
+}
+
 /// Refuse an engine that is not a complete directory of this version, before anything runs from it.
+/// On macOS the archive that holds this program is held to the same.
 #[cfg(unix)]
 pub(crate) fn check_engine() -> io::Result<()> {
     let Some(dir) = engine() else {
+        #[cfg(target_os = "macos")]
+        return check_archive();
+        #[cfg(not(target_os = "macos"))]
         return Ok(());
     };
     check_engine_dir(&dir)?;
@@ -199,6 +252,7 @@ fn xdg(_: &str, _: &str) -> io::Result<PathBuf> {
     base(env::var_os("LOCALAPPDATA"), None, "LOCALAPPDATA", "")
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn data_home() -> io::Result<PathBuf> {
     xdg("XDG_DATA_HOME", ".local/share")
 }
@@ -215,13 +269,15 @@ pub(crate) fn state_dir() -> io::Result<PathBuf> {
     Ok(xdg("XDG_STATE_HOME", ".local/state")?.join("nestlet"))
 }
 
-/// `$XDG_RUNTIME_DIR/nestlet/host.sock`.
+/// `$XDG_RUNTIME_DIR/nestlet/host.sock`. macOS has no such directory unless the user sets one: there
+/// the default is `run/host.sock` in the state directory.
 pub(crate) fn default_socket() -> io::Result<PathBuf> {
     if is_system() {
         return Ok(SYSTEM_SOCKET.into());
     }
     match non_empty(env::var_os("XDG_RUNTIME_DIR")).map(PathBuf::from) {
         Some(dir) if dir.is_absolute() => Ok(dir.join("nestlet/host.sock")),
+        _ if cfg!(target_os = "macos") => Ok(state_dir()?.join("run/host.sock")),
         _ => Err(io::Error::new(
             io::ErrorKind::NotFound,
             "cannot locate the host socket: XDG_RUNTIME_DIR is not set; set it, or name the socket (`--host` or NESTLET_HOST for the CLI, `socket` in the host configuration for a host)",
@@ -256,7 +312,7 @@ pub(crate) fn private_passt_dir() -> io::Result<PathBuf> {
 /// Longest cause a host leaves in [`start_error_file`].
 const START_ERROR_MAX: usize = 4096;
 
-/// Where a socket-activated host leaves the error it exited with: it has no terminal, and the
+/// Where a host started by the system leaves the error it exited with: it has no terminal, and the
 /// CLI that activated it only sees the connection close. Next to the socket, in its private dir.
 pub(crate) fn start_error_file(socket: &Path) -> PathBuf {
     socket.with_file_name("host.error")
@@ -300,6 +356,13 @@ fn guest_dirs(data_home: io::Result<PathBuf>, exe: Option<&Path>) -> Vec<PathBuf
     dirs
 }
 
+/// What puts missing guest assets where a host looks for them.
+const INSTALL_ASSETS: &str = if cfg!(target_os = "macos") {
+    "run the installer again"
+} else {
+    "run `nestlet daemon install --user`"
+};
+
 fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
     for dir in dirs {
         if GUEST_FILES.iter().all(|name| dir.join(name).is_file()) {
@@ -315,7 +378,7 @@ fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "guest assets for nestlet {VERSION} are not installed (need {} in one directory); run `nestlet daemon install --user`. searched: {}",
+            "guest assets for nestlet {VERSION} are not installed (need {} in one directory); {INSTALL_ASSETS}. searched: {}",
             GUEST_FILES.join(", "),
             searched.join(", ")
         ),
@@ -331,14 +394,21 @@ pub(crate) fn guest_assets() -> io::Result<GuestAssets> {
         return pick_assets(&[system_guest_dir()]).map_err(|error| {
             io::Error::new(
                 error.kind(),
-                error.to_string().replace(
-                    "run `nestlet daemon install --user`",
-                    "run `nestlet daemon install`",
-                ),
+                error
+                    .to_string()
+                    .replace(INSTALL_ASSETS, "run `nestlet daemon install`"),
             )
         });
     }
-    pick_assets(&guest_dirs(data_home(), env::current_exe().ok().as_deref()))
+    // The archive that holds this program holds its guest too.
+    #[cfg(target_os = "macos")]
+    let dirs = guest_dirs(
+        Err(io::ErrorKind::NotFound.into()),
+        Some(&beside("nestletd")?),
+    );
+    #[cfg(not(target_os = "macos"))]
+    let dirs = guest_dirs(data_home(), env::current_exe().ok().as_deref());
+    pick_assets(&dirs)
 }
 
 /// Known OVMF locations of the distributions: code and variable template of one build.
@@ -499,7 +569,7 @@ mod tests {
             tmp.path().join("prefix/share/nestlet/guest").join(VERSION)
         );
         let error = pick_assets(&dirs).unwrap_err().to_string();
-        assert!(error.contains("nestlet daemon install"), "{error}");
+        assert!(error.contains(INSTALL_ASSETS), "{error}");
         assert!(error.contains(&dirs[0].display().to_string()), "{error}");
         assert!(error.contains(&dirs[1].display().to_string()), "{error}");
 

@@ -85,7 +85,7 @@ fn vz() -> BackendConfig {
     );
     let Some(bundle) = env::var_os("NESTLET_VZ_MACOS_BUNDLE").map(PathBuf::from) else {
         return BackendConfig::Vz {
-            helper,
+            helper: Some(helper),
             guest: VzGuest::Linux,
         };
     };
@@ -96,7 +96,7 @@ fn vz() -> BackendConfig {
     );
     println!("guest: macos | {}", bundle_evidence(&bundle));
     BackendConfig::Vz {
-        helper,
+        helper: Some(helper),
         guest: VzGuest::MacOs { bundle },
     }
 }

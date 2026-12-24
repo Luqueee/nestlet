@@ -9,7 +9,8 @@ export const pages = [
     path: "/docs/installation",
     group: "Get started",
     title: "Installation",
-    description: "Install the Nestlet CLI and host on Linux, then run nestlet daemon install.",
+    description:
+      "Install the Nestlet CLI and host on Linux or an Apple Silicon Mac, then run nestlet daemon install.",
   },
   {
     path: "/docs/first-machine",

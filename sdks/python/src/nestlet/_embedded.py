@@ -35,7 +35,8 @@ class EmbeddedTransport:
         if sys.platform != "linux" or platform.machine() != "x86_64":
             raise EngineError(
                 "the embedded engine needs Linux x86-64; "
-                "use socket_path or NESTLET_SOCKET to connect to a running host"
+                "on macOS run `nestlet daemon install` and pass the socket it prints as "
+                "socket_path or NESTLET_SOCKET"
             )
         if not pin.LIBRARY_SHA256 or not ENGINE.is_dir():
             raise EngineError(

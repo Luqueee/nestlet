@@ -11,24 +11,28 @@ const NETWORK_FAILURE: &[u8] = b"NESTLET_NETWORK_SETUP_FAILED!";
 #[derive(Debug)]
 pub(crate) struct Diagnostics {
     output: Arc<Mutex<Vec<u8>>>,
+    network_failed: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     done: mpsc::Receiver<()>,
 }
 
 impl Diagnostics {
     pub(crate) fn start(stream: OutputReader) -> io::Result<Self> {
-        Self::collect(stream, false)
+        Self::collect(stream, LIMIT)
     }
 
+    /// Only watch a boot console for the guest's report that its network failed.
     pub(crate) fn start_network(stream: OutputReader) -> io::Result<Self> {
-        Self::collect(stream, true)
+        Self::collect(stream, 0)
     }
 
-    fn collect(mut stream: OutputReader, network_only: bool) -> io::Result<Self> {
+    fn collect(mut stream: OutputReader, limit: usize) -> io::Result<Self> {
         let output = Arc::new(Mutex::new(Vec::new()));
+        let network_failed = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, done) = mpsc::channel();
         let worker_output = Arc::clone(&output);
+        let worker_failed = Arc::clone(&network_failed);
         let worker_stop = Arc::clone(&stop);
         thread::Builder::new()
             .name("nestlet-vmm-stderr".into())
@@ -40,25 +44,21 @@ impl Diagnostics {
                     match stream.read(&mut buffer) {
                         Ok(0) => break,
                         Ok(count) => {
-                            let mut output = worker_output.lock().unwrap();
-                            if network_only {
-                                for &byte in &buffer[..count] {
-                                    window[next] = byte;
-                                    next = (next + 1) % window.len();
-                                    if byte == b'!'
-                                        && window[next..]
-                                            .iter()
-                                            .chain(&window[..next])
-                                            .eq(NETWORK_FAILURE.iter())
-                                    {
-                                        output.clear();
-                                        output.extend_from_slice(NETWORK_FAILURE);
-                                    }
+                            for &byte in &buffer[..count] {
+                                window[next] = byte;
+                                next = (next + 1) % window.len();
+                                if byte == b'!'
+                                    && window[next..]
+                                        .iter()
+                                        .chain(&window[..next])
+                                        .eq(NETWORK_FAILURE.iter())
+                                {
+                                    worker_failed.store(true, Ordering::Relaxed);
                                 }
-                            } else {
-                                let keep = count.min(LIMIT - output.len());
-                                output.extend_from_slice(&buffer[..keep]);
                             }
+                            let mut output = worker_output.lock().unwrap();
+                            let keep = count.min(limit - output.len());
+                            output.extend_from_slice(&buffer[..keep]);
                         }
                         Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                             thread::sleep(Duration::from_millis(5))
@@ -68,11 +68,17 @@ impl Diagnostics {
                 }
                 let _ = sender.send(());
             })?;
-        Ok(Self { output, stop, done })
+        Ok(Self {
+            output,
+            network_failed,
+            stop,
+            done,
+        })
     }
 
-    pub(super) fn has_output(&self) -> bool {
-        !self.output.lock().unwrap().is_empty()
+    /// Whether the guest reported on its boot console that it could not set up its network.
+    pub(crate) fn network_failed(&self) -> bool {
+        self.network_failed.load(Ordering::Relaxed)
     }
 
     pub(crate) fn text(&self, exited: bool) -> String {

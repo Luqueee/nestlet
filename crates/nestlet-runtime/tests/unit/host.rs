@@ -156,7 +156,7 @@ fn requests_use_the_documented_defaults() {
 #[cfg(unix)]
 fn vz(helper: PathBuf) -> BackendConfig {
     BackendConfig::Vz {
-        helper,
+        helper: Some(helper),
         guest: VzGuest::Linux,
     }
 }
@@ -164,7 +164,7 @@ fn vz(helper: PathBuf) -> BackendConfig {
 #[cfg(unix)]
 fn vz_macos(helper: PathBuf, bundle: PathBuf) -> BackendConfig {
     BackendConfig::Vz {
-        helper,
+        helper: Some(helper),
         guest: VzGuest::MacOs { bundle },
     }
 }

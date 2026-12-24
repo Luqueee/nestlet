@@ -2,8 +2,9 @@
 //! macOS aarch64 host, run by the signed `nestlet-vz-helper` process (one per machine).
 //!
 //! The helper's interface is flags only (see `argv`). The machine is that child
-//! process: its exit is the machine's exit and killing it stops the VM. Disks are
-//! raw copy-on-write clones made with `clonefile(2)`.
+//! process: its exit is the machine's exit and killing it stops the VM. The helper also
+//! ends when its standard input closes, so a machine never outlives a killed host. Disks
+//! are raw copy-on-write clones made with `clonefile(2)`.
 
 mod argv;
 mod disks;
@@ -11,24 +12,26 @@ mod macos;
 #[cfg(test)]
 mod tests;
 
-use std::io;
+use std::io::{self, PipeWriter};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus};
 use std::time::Duration;
 
 use crate::diagnostics::Diagnostics;
+use crate::nestlet_net::{GATEWAY, Link, NestletNet};
+use crate::sys::{self, LocalStream};
 use crate::{
     Backend, BootKind, Capabilities, DiskFormat, DiskStore, ImageError, Machine, MachineSpec,
-    Platform,
+    ManagedChild, Platform, ProcessRedirect, UserNetwork,
 };
 
 /// Backend that starts one `nestlet-vz-helper` process per machine.
-///
-/// It declares no user network and no host forwards: the helper attaches no
-/// network device.
 #[derive(Debug)]
 pub struct VzBackend {
     helper: PathBuf,
+    /// `nestlet-net`, which serves user-mode networking; without it the backend offers none.
+    nestlet_net: Option<PathBuf>,
     cloner: disks::Cloner,
     guest: Guest,
 }
@@ -48,6 +51,7 @@ impl VzBackend {
     pub fn new(helper: PathBuf) -> Self {
         Self {
             helper,
+            nestlet_net: None,
             cloner: disks::clonefile,
             guest: Guest::Linux,
         }
@@ -60,6 +64,12 @@ impl VzBackend {
             guest: Guest::MacOs { bundle },
             ..Self::new(helper)
         }
+    }
+
+    /// Offer Linux guests user-mode networking, served by the `nestlet-net` at `executable`.
+    pub fn with_nestlet_net(mut self, executable: PathBuf) -> Self {
+        self.nestlet_net = Some(executable);
+        self
     }
 
     /// A backend whose clones are made by `cloner`, so disk behaviour can be tested
@@ -85,7 +95,10 @@ impl Backend for VzBackend {
                 platforms: &[Platform::LINUX_AARCH64],
                 boots: &[BootKind::Direct],
                 console: Some("hvc0"),
-                user_network: None,
+                user_network: self.nestlet_net.as_ref().map(|_| UserNetwork {
+                    dns: GATEWAY,
+                    host_forwards: true,
+                }),
             },
             Guest::MacOs { .. } => Capabilities {
                 bridge_network: false,
@@ -123,8 +136,30 @@ impl Backend for VzBackend {
         &self,
         spec: &MachineSpec<'_>,
         control_socket: &Path,
-        _timeout: std::time::Duration,
+        _timeout: Duration,
     ) -> io::Result<Box<dyn Machine>> {
+        self.start(spec, Control::Socket(control_socket))
+    }
+
+    fn launch_connected(
+        &self,
+        spec: &MachineSpec<'_>,
+        _instance_dir: &Path,
+        control: LocalStream,
+        _timeout: Duration,
+    ) -> io::Result<Box<dyn Machine>> {
+        self.start(spec, Control::Connected(control))
+    }
+}
+
+/// How the helper reaches the host's end of the control channel.
+enum Control<'a> {
+    Socket(&'a Path),
+    Connected(LocalStream),
+}
+
+impl VzBackend {
+    fn start(&self, spec: &MachineSpec<'_>, control: Control<'_>) -> io::Result<Box<dyn Machine>> {
         if !spec.filesystems.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -138,10 +173,50 @@ impl Backend for VzBackend {
                 format!("backend vz does not support {kind} for this guest"),
             ));
         }
-        let machine = launch(&self.helper, spec, control_socket).map_err(|error| {
+        let (network, card) = match spec.network {
+            None => (None, None),
+            Some(network) => {
+                let executable = self.nestlet_net.as_deref().ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "backend vz does not support user networking without nestlet-net",
+                    )
+                })?;
+                let (card, end) = sys::frame_pair()?;
+                let helper = NestletNet::start(executable, Link::Datagram(end), network, None)?;
+                (Some(helper), Some(card))
+            }
+        };
+        let args = argv::helper_args(spec, &control, card.as_ref().map(AsRawFd::as_raw_fd))?;
+        let mut command = Command::new(&self.helper);
+        command.args(args);
+        let mut inherit: Vec<_> = card.iter().map(AsRawFd::as_raw_fd).collect();
+        if let Control::Connected(stream) = &control {
+            inherit.push(stream.as_raw_fd());
+        }
+        sys::keep_open(&mut command, &inherit);
+        let (stdin, host) = io::pipe()?;
+        let (reader, writer) = sys::output_pipe()?;
+        let stderr = Diagnostics::start(reader)?;
+        // `card` and `control` are closed here once the helper has them.
+        let child = crate::spawner::spawn_configured(
+            None,
+            command,
+            ProcessRedirect::Fd(stdin.into()),
+            ProcessRedirect::Null,
+            ProcessRedirect::Fd(writer),
+            &inherit,
+            false,
+        )
+        .map_err(|error| {
             io::Error::new(error.kind(), format!("{}: {error}", self.helper.display()))
         })?;
-        Ok(Box::new(machine))
+        Ok(Box::new(VzMachine {
+            child,
+            network,
+            stderr,
+            _stdin: host,
+        }))
     }
 }
 
@@ -169,23 +244,14 @@ impl DiskStore for VzBackend {
     }
 }
 
-fn launch(helper: &Path, spec: &MachineSpec<'_>, control_socket: &Path) -> io::Result<VzMachine> {
-    let args = argv::helper_args(spec, control_socket)?;
-    let (reader, writer) = crate::sys::output_pipe()?;
-    let stderr = Diagnostics::start(reader)?;
-    let child = Command::new(helper)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(writer))
-        .spawn()?;
-    Ok(VzMachine { child, stderr })
-}
-
 #[derive(Debug)]
 struct VzMachine {
-    child: Child,
+    child: ManagedChild,
+    /// Declared after `child`: it ends with the machine.
+    network: Option<NestletNet>,
     stderr: Diagnostics,
+    /// The helper ends when this closes, also when the host is killed.
+    _stdin: PipeWriter,
 }
 
 impl Machine for VzMachine {
@@ -193,12 +259,14 @@ impl Machine for VzMachine {
         self.child.try_wait()
     }
     fn terminate(&mut self) -> io::Result<()> {
-        self.child.kill()
+        let result = self.child.kill();
+        self.network = None;
+        result
     }
     fn diagnostics(&self, exited: bool) -> String {
         self.stderr.text(exited)
     }
     fn guest_network_failed(&self) -> bool {
-        false
+        self.stderr.network_failed()
     }
 }

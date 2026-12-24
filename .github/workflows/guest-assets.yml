@@ -2,8 +2,9 @@ name: guest-assets
 
 # Builds the guest assets (kernel, initramfs, boot image, blank disk) reproducibly and checks that they are
 # the ones `crates/nestlet-runtime/guest-assets.json` pins, which is what `nestlet setup` verifies after
-# downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts).
-# A tag `v<version>` publishes assets, tarball, checksums and install/install.sh as that release's files;
+# downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts) and the
+# macOS archive, with its own programs and ARM64 guest (scripts/release/macos-archive.ts).
+# A tag `v<version>` publishes assets, archives, checksums and install/install.sh as that release's files;
 # one workflow, so a single job creates the release. Nothing here boots a VM.
 # Procedure: docs/development/README.md ("Guest assets").
 on:
@@ -21,6 +22,8 @@ on:
       - scripts/lib/**
       - scripts/release/**
       - scripts/engine/**
+      - scripts/net/**
+      - helpers/**
       - install/**
       - scripts/ci/tools.ts
       - .github/workflows/guest-assets.yml
@@ -72,7 +75,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dist/guest-kernel
-          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts') }}
+          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
       - run: cd scripts && bun run guest:build
         env:
           NESTLET_GUEST_KERNEL_DIR: dist/guest-kernel
@@ -83,7 +86,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: dist/guest-kernel
-          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts') }}
+          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: guest-assets-${{ steps.version.outputs.version }}
@@ -138,6 +141,159 @@ jobs:
             dist/release/${{ steps.version.outputs.version }}/*.sha256
             dist/release/${{ steps.version.outputs.version }}/install.sh
           if-no-files-found: error
+
+  # The guest of macOS hosts. Its disks are raw files of up to 16 GiB with almost no data, so they leave
+  # the job inside one sparse tar.
+  guest-arm64:
+    runs-on: ubuntu-24.04
+    # Without a cached kernel this takes about 50 minutes.
+    timeout-minutes: 120
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: echo "version=$(jq -r .version crates/nestlet-runtime/guest-assets.json)" >> "$GITHUB_OUTPUT"
+      - name: Rust 1.99.1 with the ARM64 musl target
+        run: rustup toolchain install 1.99.1 --profile minimal --target aarch64-unknown-linux-musl
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc zig zigbuild
+      - name: Reuse the kernel of the same recipe
+        id: kernel
+        if: github.event_name != 'schedule'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel-aarch64
+          key: guest-kernel-aarch64-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
+      - run: cd scripts && bun run guest:build --arch aarch64
+        env:
+          NESTLET_GUEST_KERNEL_DIR: dist/guest-kernel-aarch64
+      - name: The built files are the pinned ones
+        run: cd scripts && bun run guest:check --arch aarch64
+      # After guest:check, so only a kernel with the pinned digest is ever saved.
+      - if: steps.kernel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel-aarch64
+          key: guest-kernel-aarch64-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
+      - run: tar --sparse -czf guest-aarch64.tar.gz -C "dist/guest/${{ steps.version.outputs.version }}/aarch64" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: guest-aarch64-${{ steps.version.outputs.version }}
+          path: guest-aarch64.tar.gz
+          if-no-files-found: error
+
+  macos-programs:
+    if: github.event_name != 'schedule'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Rust 1.99.1
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: helpers/net/go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc
+      - run: cd scripts && bun run release:macos-programs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-programs
+          path: dist/macos/programs
+          if-no-files-found: error
+
+  macos-archive:
+    if: github.event_name != 'schedule'
+    needs: [guest-arm64, macos-programs]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/nestlet-runtime/Cargo.toml | head -n 1)
+          [ "$version" = "${{ needs.guest-arm64.outputs.version }}" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: macos-programs
+          path: dist/macos/programs
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-aarch64-${{ steps.version.outputs.version }}
+      - run: |
+          guest=dist/guest/${{ steps.version.outputs.version }}/aarch64
+          mkdir -p "$guest" && tar -xzf guest-aarch64.tar.gz -C "$guest"
+      - run: cd scripts && bun run release:macos-archive
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ steps.version.outputs.version }}
+          path: dist/macos/${{ steps.version.outputs.version }}
+          if-no-files-found: error
+
+  # What a user does, on a Mac without the build: install.sh with the archive, then the installed programs.
+  # The runners have no nested virtualization, so no guest boots here.
+  macos-install:
+    if: github.event_name != 'schedule'
+    needs: macos-archive
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.macos-archive.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: macos-${{ needs.macos-archive.outputs.version }}
+          path: macos
+      - name: Install into a temporary home
+        run: |
+          (cd macos && shasum -a 256 --check ./*.sha256)
+          mkdir "$RUNNER_TEMP/home"
+          python3 -m http.server 8123 --bind 127.0.0.1 --directory macos &
+          server=$!
+          curl -fsS --retry 10 --retry-connrefused -o /dev/null http://127.0.0.1:8123/
+          env -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u ZDOTDIR HOME="$RUNNER_TEMP/home" NESTLET_VERSION="$VERSION" \
+            NESTLET_DOWNLOAD_BASE=http://127.0.0.1:8123 /bin/sh install/install.sh | tee installed.txt
+          kill "$server"
+          tail -n 1 installed.txt | grep -qx 'run: nestlet daemon install'
+      - name: The installed programs are signed and start
+        run: |
+          for b in nestlet nestletd; do "$RUNNER_TEMP/home/.local/bin/$b" --version | grep -F "$VERSION"; done
+          cd "$RUNNER_TEMP/home/.local/share/nestlet/versions/$VERSION"
+          for b in nestlet nestletd nestlet-net nestlet-vz-helper mke2fs; do codesign --verify --strict --verbose=2 "bin/$b"; done
+          codesign --display --entitlements - --xml bin/nestlet-vz-helper | grep -F com.apple.security.virtualization
+          mkdir "$RUNNER_TEMP/tree" && echo hello > "$RUNNER_TEMP/tree/file"
+          truncate -s 16m "$RUNNER_TEMP/disk"
+          bin/mke2fs -q -F -t ext4 -d "$RUNNER_TEMP/tree" "$RUNNER_TEMP/disk"
+          test -s share/licenses/nestlet/NOTICE && test -s share/licenses/nestlet/SOURCES.txt
+      - name: The 16 GiB disk kept its holes
+        run: |
+          disk=$RUNNER_TEMP/home/.local/share/nestlet/versions/$VERSION/share/nestlet/guest/$VERSION/blank.raw
+          [ "$(stat -f %z "$disk")" = 17179869184 ]
+          [ "$(du -k "$disk" | cut -f 1)" -lt 65536 ]
 
   # The engine: the static host, QEMU, passt, e2fsprogs, OVMF and the guest assets in one archive, so an
   # SDK can start a host on a machine with nothing installed (openspec/specs/sdk-bundled-engine). The
@@ -269,7 +425,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, binaries, engine]
+    needs: [build, binaries, engine, macos-archive, macos-install]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -289,6 +445,10 @@ jobs:
         with:
           name: engine-${{ needs.engine.outputs.version }}
           path: engine
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: macos-${{ needs.macos-archive.outputs.version }}
+          path: macos
       # SLSA build provenance for every published file, signed through Sigstore and stored by GitHub:
       # `gh attestation verify FILE --repo Luqueee/nestlet` proves it came from this workflow at this tag.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -306,6 +466,8 @@ jobs:
             engine/*.so
             engine/MANIFEST.json
             engine/MANIFEST.json.sha256
+            macos/*.tar.gz
+            macos/*.tar
       - name: Attach the files to the release of the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -315,9 +477,11 @@ jobs:
           (cd assets && sha256sum --check SHA256SUMS)
           (cd binaries && sha256sum --check ./*.sha256)
           (cd engine && sha256sum --check ./*.sha256)
+          (cd macos && sha256sum --check ./*.sha256)
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz MANIFEST.json | cmp - engine/MANIFEST.json
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz lib/nestlet.node | cmp - engine/nestlet-addon-*-x86_64-linux.node
           [ "${{ needs.build.outputs.version }}" = "${{ needs.engine.outputs.version }}" ]
+          [ "${{ needs.build.outputs.version }}" = "${{ needs.macos-archive.outputs.version }}" ]
           # A prerelease is never the latest release, so install.sh does not pick a development version.
           prerelease=()
           case "$GITHUB_REF_NAME" in *-dev.*) prerelease=(--prerelease) ;; esac
@@ -327,4 +491,5 @@ jobs:
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
-            ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.so ../engine/*.sha256 ../engine/MANIFEST.json
+            ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.so ../engine/*.sha256 ../engine/MANIFEST.json \
+            ../macos/*.tar.gz ../macos/*.tar ../macos/*.sha256

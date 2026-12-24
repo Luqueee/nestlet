@@ -65,15 +65,35 @@ pub(super) fn main() {
     emit(
         "  daemon      Install and manage the local host\n  update      Update Nestlet and its daemons\n  completion  Generate shell completion\n  help        Show this help",
     );
-    emit(
-        "\nUse `nestlet <command> --help` for details.\nGlobal options: --host SOCKET (before the command), --version\n\nExamples:\n  nestlet daemon install --user\n  nestlet run alpine\n  nestlet daemon status",
-    );
+    let user = if MAC { "" } else { " --user" };
+    emit(&format!(
+        "\nUse `nestlet <command> --help` for details.\nGlobal options: --host SOCKET (before the command), --version\n\nExamples:\n  nestlet daemon install{user}\n  nestlet run alpine\n  nestlet daemon status",
+    ));
 }
+
+/// launchd starts the only host of a Mac, the user's.
+const MAC: bool = cfg!(target_os = "macos");
 
 pub(super) fn command(topic: &str) -> io::Result<()> {
     let body = match topic {
         "daemon" => {
             "Usage: nestlet daemon <install|status|start|stop|restart|logs> [OPTIONS]\n\nUse `nestlet daemon <command> --help` for details."
+        }
+        "daemon install" if MAC => {
+            "Usage: nestlet daemon install [--no-units]\n\nRun the host now and whenever you log in, as a launch agent. Repeat it after an update.\n  --no-units  Only verify the program and its guest files"
+        }
+        "daemon status" if MAC => {
+            "Usage: nestlet daemon status [--verbose]\n\nShow RUNNING or STOPPED. --verbose includes the socket and the launch agent."
+        }
+        "daemon start" if MAC => "Usage: nestlet daemon start\n\nStart the host.",
+        "daemon stop" if MAC => {
+            "Usage: nestlet daemon stop\n\nStop the host until you start it or log in again. Running machines may be interrupted or destroyed."
+        }
+        "daemon restart" if MAC => {
+            "Usage: nestlet daemon restart\n\nRestart the host. Running machines may be interrupted or destroyed."
+        }
+        "daemon logs" if MAC => {
+            "Usage: nestlet daemon logs [--follow]\n\nShow what the host wrote. --follow streams new lines."
         }
         "daemon install" => {
             "Usage: nestlet daemon install [--user] [--assets DIR] [--no-units] [--linger]\n\nInstall the host and guest assets. System scope is the default and requests sudo after verifying the release.\n  --user       Install for the current user without root\n  --assets DIR Use guest assets from DIR instead of downloading\n  --no-units   Do not install systemd units\n  --linger     Keep the user service after logout (requires --user)"

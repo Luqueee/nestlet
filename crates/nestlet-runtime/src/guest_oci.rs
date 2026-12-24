@@ -446,7 +446,11 @@ fn prepare(
     };
     #[cfg(not(target_os = "linux"))]
     let paths = (staging.clone(), disk.clone());
-    command.args(["-q", "-F", "-d"]).arg(&paths.0).arg(&paths.1);
+    command.args(["-q", "-F"]);
+    // Elsewhere the program goes by its own name, `mke2fs`, which makes ext2 unless told.
+    #[cfg(not(target_os = "linux"))]
+    command.args(["-t", "ext4"]);
+    command.arg("-d").arg(&paths.0).arg(&paths.1);
     let mut child = match nestlet_vmm::spawn_configured(
         config.backend.process_owner(),
         command,

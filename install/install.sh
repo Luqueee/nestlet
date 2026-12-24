@@ -2,15 +2,26 @@
 # Installs nestlet and nestletd from a GitHub release.
 #   curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
 # NESTLET_VERSION=0.2.0 picks a release (default: the latest), NESTLET_INSTALL_DIR the target
-# (default ~/.local/bin). NESTLET_DOWNLOAD_BASE replaces the release URL and exists for tests only.
+# (default ~/.local/bin). On macOS that directory gets links: the files of each version are in
+# ~/.local/share/nestlet/versions. NESTLET_DOWNLOAD_BASE replaces the release URL and exists for tests only.
 set -eu
 
 die() { echo "install.sh: $*" >&2; exit 1; }
 
-[ "$(uname -s)" = Linux ] || die "only Linux is supported (found $(uname -s))"
-case "$(uname -m)" in
-  x86_64 | amd64) ;;
-  *) die "only x86-64 is supported (found $(uname -m))" ;;
+case "$(uname -s)" in
+  Linux)
+    case "$(uname -m)" in
+      x86_64 | amd64) target=x86_64-linux-musl ;;
+      *) die "only x86-64 is supported (found $(uname -m))" ;;
+    esac
+    ;;
+  Darwin)
+    # A shell under Rosetta says x86_64 on Apple Silicon too.
+    [ "$(uname -m)" = arm64 ] || [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] \
+      || die "Apple Silicon is required (found an Intel Mac, $(uname -m))"
+    target=aarch64-macos
+    ;;
+  *) die "only Linux x86-64 and macOS on Apple Silicon are supported (found $(uname -s) $(uname -m))" ;;
 esac
 
 repo=https://github.com/Luqueee/nestlet/releases
@@ -57,26 +68,66 @@ if [ -z "$version" ] && [ -z "${NESTLET_DOWNLOAD_BASE:-}" ]; then
 fi
 [ -n "$version" ] || die "NESTLET_VERSION is required with NESTLET_DOWNLOAD_BASE"
 
-name=nestlet-$version-x86_64-linux-musl.tar.gz
+name=nestlet-$version-$target.tar.gz
 echo "downloading nestlet $version"
-fetch "$base/$name" "$tmp/$name" || die "cannot download $base/$name"
+if ! fetch "$base/$name" "$tmp/$name"; then
+  # Releases from before macOS support have no archive for it, which is not a network failure.
+  if [ "$target" = aarch64-macos ] && [ "$(curl -sL -o /dev/null -w '%{http_code}' "$base/$name")" = 404 ]; then
+    die "release $version has no macOS build ($base/$name does not exist); nothing installed"
+  fi
+  die "cannot download $base/$name"
+fi
 fetch "$base/$name.sha256" "$tmp/$name.sha256" || die "cannot download $base/$name.sha256"
 want=$(cut -d ' ' -f 1 "$tmp/$name.sha256")
 [ "$(sha256 "$tmp/$name")" = "$want" ] || die "$name does not match its SHA-256 ($want); nothing installed"
 
-tar -xzf "$tmp/$name" -C "$tmp" bin/nestlet bin/nestletd
+if [ "$target" = aarch64-macos ]; then
+  versions=${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/nestlet/versions
+  mkdir -p "$versions"
+  versions=$(cd "$versions" && pwd -P)
+  # Beside its final place, so that it moves there in one step. `old` is the version it replaces.
+  new=$(mktemp -d "$versions/.new.XXXXXX")
+  old=$new.old
+  trap 'rm -rf "$tmp" "$new"
+    if [ -d "$old" ] && [ ! -d "$versions/$version" ]; then mv "$old" "$versions/$version"; fi
+    rm -rf "$old"' EXIT
+  trap 'exit 1' HUP INT TERM
+  tar -xzf "$tmp/$name" -C "$new"
+  chmod 755 "$new"
+  bin=$new/bin
+else
+  tar -xzf "$tmp/$name" -C "$tmp" bin/nestlet bin/nestletd
+  bin=$tmp/bin
+fi
 
 # Generate every requested script before changing any installed files.
 for shell in bash zsh fish; do
   if command -v "$shell" >/dev/null 2>&1; then
-    "$tmp/bin/nestlet" completion "$shell" > "$tmp/$shell" || die "cannot generate $shell completion; nothing installed"
+    "$bin/nestlet" completion "$shell" > "$tmp/$shell" || die "cannot generate $shell completion; nothing installed"
   fi
 done
 
 mkdir -p "$dir"
-for b in nestlet nestletd; do
-  cp "$tmp/bin/$b" "$dir/$b.new" && chmod 755 "$dir/$b.new" && mv -f "$dir/$b.new" "$dir/$b"
-done
+if [ "$target" = aarch64-macos ]; then
+  linked=$(readlink "$dir/nestletd" || true)
+  if [ -d "$versions/$version" ]; then mv "$versions/$version" "$old"; fi
+  mv "$new" "$versions/$version"
+  for b in nestlet nestletd; do
+    ln -sf "$versions/$version/bin/$b" "$dir/$b.new" && mv -f "$dir/$b.new" "$dir/$b"
+  done
+  # Keep the version that was in use and delete the others. Without a previous version, delete nothing.
+  previous=${linked%/bin/nestletd}
+  if [ "${previous%/*}" = "$versions" ] && [ "$previous" != "$versions/$version" ]; then
+    for v in "$versions"/*; do
+      case "$v" in "$previous" | "$versions/$version") continue ;; esac
+      if [ -f "$v/bin/nestletd" ] && [ ! -L "$v" ]; then rm -rf "$v"; fi
+    done
+  fi
+else
+  for b in nestlet nestletd; do
+    cp "$bin/$b" "$dir/$b.new" && chmod 755 "$dir/$b.new" && mv -f "$dir/$b.new" "$dir/$b"
+  done
+fi
 
 data=${XDG_DATA_HOME:-${HOME:?HOME is not set}/.local/share}/nestlet
 config=${XDG_CONFIG_HOME:-${HOME:?HOME is not set}/.config}
@@ -112,4 +163,8 @@ case ":$PATH:" in
   *":$dir:"*) ;;
   *) echo "warning: $dir is not on PATH; add it, e.g. export PATH=\"$dir:\$PATH\"" >&2 ;;
 esac
-echo "run: nestlet daemon install (or nestlet daemon install --user)"
+if [ "$target" = aarch64-macos ]; then
+  echo "run: nestlet daemon install"
+else
+  echo "run: nestlet daemon install (or nestlet daemon install --user)"
+fi

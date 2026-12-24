@@ -27,8 +27,7 @@ pub(super) struct CacheEntry {
     /// The digest of the image, recorded with the disk so that both can go together.
     image: String,
     key: String,
-    /// File name of the cached disk, from the disk format.
-    disk: String,
+    format: DiskFormat,
 }
 
 pub(super) struct CacheInputs<'a> {
@@ -143,6 +142,15 @@ fn checksum(key: &str, mut disk: &File) -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+/// [`checksum`] of a raw disk: its length and what it holds outside its holes.
+fn sparse_checksum(key: &str, disk: &File) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(key.as_bytes());
+    hash.update(disk.metadata()?.len().to_be_bytes());
+    crate::sparse::hash_blocks(&mut hash, disk)?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 /// Bind the kernel-verified fs-verity digest to the cache key.
 fn bind(key: &str, digest: &[u8]) -> String {
     let mut hash = Sha256::new();
@@ -154,10 +162,12 @@ fn bind(key: &str, digest: &[u8]) -> String {
 /// Seal the disk when the file system can verify it and return its record.
 ///
 /// Sealing needs a writable mode, so call this before making the file read-only.
-fn record(key: &str, disk: &File) -> io::Result<String> {
+fn record(key: &str, disk: &File, format: DiskFormat) -> io::Result<String> {
     if verity::enable(disk)? {
         let digest = verity::measure(disk)?.ok_or_else(|| invalid("sealed disk has no digest"))?;
         Ok(format!("verity-v1:{}", bind(key, &digest)))
+    } else if format == DiskFormat::Raw {
+        Ok(format!("sparse-v1:{}", sparse_checksum(key, disk)?))
     } else {
         Ok(format!("sha256-v1:{}", checksum(key, disk)?))
     }
@@ -173,6 +183,7 @@ fn verify(key: &str, disk: &File, stored: &str) -> io::Result<()> {
             hex == bind(key, &digest)
         }
         Some(("sha256-v1", hex)) => hex == checksum(key, disk)?,
+        Some(("sparse-v1", hex)) => hex == sparse_checksum(key, disk)?,
         _ => return Err(invalid("unknown cache record")),
     };
     if matches {
@@ -285,7 +296,10 @@ impl CacheEntry {
         let base = open_unlinked(output_base)?;
         regular(&base, false)?;
         let mut base_hash = Sha256::new();
-        io::copy(&mut &base, &mut base_hash)?;
+        match format {
+            DiskFormat::Raw => crate::sparse::hash_blocks(&mut base_hash, &base)?,
+            DiskFormat::Qcow2 => io::copy(&mut &base, &mut base_hash).map(|_| ())?,
+        }
         let mut hash = Sha256::new();
         hash.update(format!(
             "nestlet-oci-cache\0key-v3\0{arch}\0modes-v2\0{}\0ext4\0metadata-size-v1\0",
@@ -304,13 +318,18 @@ impl CacheEntry {
             staging: staging.to_owned(),
             image: manifest_digest.to_owned(),
             key: format!("{:x}", hash.finalize()),
-            disk: format!("disk.{}", format.extension()),
+            format,
         })
+    }
+
+    /// File name of the cached disk.
+    fn disk(&self) -> String {
+        format!("disk.{}", self.format.extension())
     }
 
     /// Where the disk goes inside a staging directory.
     pub(super) fn staged_disk(&self, staged: &Path) -> PathBuf {
-        staged.join(&self.disk)
+        staged.join(self.disk())
     }
 
     pub(super) fn stage(&self) -> io::Result<tempfile::TempDir> {
@@ -327,23 +346,23 @@ impl CacheEntry {
             Err(error) => return Err(error),
         };
         access::check_private(&dir)?;
-        let disk = open_file(&dir, &self.disk)?;
+        let disk = open_file(&dir, &self.disk())?;
         regular(&disk, true)?;
         let mut record = open_file(&dir, "checksum")?;
         regular(&record, true)?;
         let mut stored = String::new();
         Read::take(&mut record, 128).read_to_string(&mut stored)?;
         verify(&self.key, &disk, &stored)?;
-        Ok(Some(path.join(&self.disk)))
+        Ok(Some(path.join(self.disk())))
     }
 
     pub(super) fn publish(&self, staged: &Path) -> io::Result<PathBuf> {
         let dir = layout::open(staged)?;
-        let disk = open_file(&dir, &self.disk)?;
+        let disk = open_file(&dir, &self.disk())?;
         regular(&disk, false)?;
-        let digest = record(&self.key, &disk)?;
+        let digest = record(&self.key, &disk, self.format)?;
         // Make the contents durable before the entry becomes visible under its final name.
-        let disk_path = staged.join(&self.disk);
+        let disk_path = self.staged_disk(staged);
         sys::sync_file(&disk_path)?;
         sys::set_read_only(&disk_path)?;
         regular(&disk, true)?;
@@ -366,7 +385,7 @@ impl CacheEntry {
                 // directory sync fails, a crash can only lose the entry (a later
                 // miss), so it must not turn a published entry into an error.
                 let _ = sys::sync_dir(&self.root);
-                Ok(self.root.join(&self.key).join(&self.disk))
+                Ok(self.root.join(&self.key).join(self.disk()))
             }
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => self
                 .lookup()?

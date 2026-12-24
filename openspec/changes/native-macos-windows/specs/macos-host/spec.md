@@ -59,22 +59,22 @@ A machine kept by a macOS host SHALL keep its ID, name and disk when the host st
 - **THEN** the command exits nonzero with the host's own error instead of claiming success
 
 ### Requirement: Locations on macOS
-A macOS host SHALL use the XDG locations of a Linux user host, with the usual `$HOME` fallbacks. Without `XDG_RUNTIME_DIR` its socket SHALL be `run/host.sock` in its state directory, in a directory of mode 0700. A location whose sockets would not fit the system's limit for socket paths SHALL be refused at start, naming the path and the limit.
+A macOS host SHALL use the XDG locations of a Linux user host, with the usual `$HOME` fallbacks. Without `XDG_RUNTIME_DIR` its socket SHALL be `run/host.sock` in its state directory, in a directory of mode 0700. A location where that socket would not fit the system's limit for socket paths SHALL be refused at start, naming the path and the limit, and one where only a machine's own socket would not fit SHALL work.
 
 #### Scenario: Default socket
 - **WHEN** a host and a CLI start on a Mac with no configuration
 - **THEN** both use `~/.local/state/nestlet/run/host.sock` and the CLI finds the host
 
 #### Scenario: Path too long
-- **WHEN** `XDG_STATE_HOME` is so long that a machine's socket would not fit
+- **WHEN** `XDG_STATE_HOME` is so long that the host's socket would not fit
 - **THEN** the host exits at start naming the path and the limit, and no machine fails later for that reason
 
 ### Requirement: Nothing outlives a dead macOS host
 When a macOS host ends for any reason, including being killed, every virtual machine and helper process it started SHALL end without waiting for another host to start.
 
 #### Scenario: Host killed
-- **WHEN** `nestletd` is killed with SIGKILL while two machines run
-- **THEN** within 10 seconds no helper process of theirs remains, and the host started next lists the kept ones as `stopped`
+- **WHEN** `nestletd` is killed with SIGKILL while two machines run and a kept one is stopped
+- **THEN** within 10 seconds no helper process of theirs remains, and the host started next lists the stopped one and deletes the two that ran, as on Linux
 
 ### Requirement: Unavailable features on macOS
 A macOS host SHALL refuse shared directories, snapshots and forks of any kind, system disks, `build` and bridges before creating anything, naming the feature and macOS, and SHALL NOT declare them as capabilities. The CLI SHALL refuse a system host and `nestlet update` the same way; for `update` it SHALL name the installer.

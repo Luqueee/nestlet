@@ -136,7 +136,7 @@ fn instances_own_distinct_overlays_and_listeners() {
     second.cleanup().unwrap();
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() {
     let fixture = Fixture::new("printf overlay > \"$8\"");
@@ -160,8 +160,8 @@ fn a_directory_too_deep_for_a_socket_address_gets_a_connected_control_channel() 
     resources.cleanup().unwrap();
 }
 
-/// The systems without a control channel to inherit refuse the directory instead.
-#[cfg(not(target_os = "linux"))]
+/// A system without a control channel to inherit refuses the directory instead.
+#[cfg(windows)]
 #[test]
 fn a_directory_too_deep_for_a_socket_address_is_refused_and_its_files_are_kept() {
     let limit = sys::SOCKET_PATH_BYTES;

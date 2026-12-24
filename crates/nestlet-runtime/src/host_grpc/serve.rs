@@ -38,21 +38,53 @@ fn bind_with(socket: &Path, dir_mode: u32, socket_mode: u32) -> io::Result<UnixL
             "socket directory must be owned by this user with mode {dir_mode:04o}"
         )));
     }
-    let listener = UnixListener::bind(socket).map_err(|error| {
+    if !nestlet_vmm::fits_socket_address(socket) {
+        return Err(invalid(format!(
+            "the socket path {} has {} bytes and a socket of this system takes {}: use a shorter path",
+            socket.display(),
+            socket.as_os_str().len(),
+            sys::SOCKET_PATH_BYTES - 1
+        )));
+    }
+    let listener = claim(socket).map_err(|error| {
         if error.kind() != io::ErrorKind::AddrInUse {
             return error;
         }
-        // No probing connect: it would make systemd start the service for a held socket.
         io::Error::new(
             error.kind(),
-            format!(
-                "{} is already in use: another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)",
-                socket.display()
-            ),
+            format!("{} is already in use: {HOLDERS}", socket.display()),
         )
     })?;
     fs::set_permissions(socket, fs::Permissions::from_mode(socket_mode))?;
     Ok(listener)
+}
+
+#[cfg(not(target_os = "macos"))]
+const HOLDERS: &str = "another host serves it, systemd holds it (`systemctl --user stop nestletd.socket nestletd.service` to run a foreground host), or a stale socket file is left (remove it)";
+#[cfg(target_os = "macos")]
+const HOLDERS: &str =
+    "another host serves it (`nestlet daemon stop` ends the one that starts at login)";
+
+/// No probing connect: it would make systemd start the service for a held socket.
+#[cfg(not(target_os = "macos"))]
+fn claim(socket: &Path) -> io::Result<UnixListener> {
+    UnixListener::bind(socket)
+}
+
+/// launchd holds no socket, so one where nobody listens is what a killed host left: it is replaced.
+#[cfg(target_os = "macos")]
+fn claim(socket: &Path) -> io::Result<UnixListener> {
+    let taken = match UnixListener::bind(socket) {
+        Err(error) if error.kind() == io::ErrorKind::AddrInUse => error,
+        bound => return bound,
+    };
+    match std::os::unix::net::UnixStream::connect(socket) {
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => {
+            fs::remove_file(socket)?;
+            UnixListener::bind(socket)
+        }
+        _ => Err(taken),
+    }
 }
 
 /// The descriptor systemd passes first (`SD_LISTEN_FDS_START`).
@@ -193,7 +225,12 @@ fn admit(
 ) -> impl Stream<Item = io::Result<UnixStream>> {
     incoming.filter(move |accepted| {
         let Ok(stream) = accepted else { return true };
-        let uid = stream.peer_cred().ok().map(|credentials| credentials.uid());
+        let uid = match stream.peer_cred() {
+            Ok(credentials) => Some(credentials.uid()),
+            // macOS forgets a peer that already hung up, as one that only asks if the host answers.
+            Err(error) if error.kind() == io::ErrorKind::NotConnected => return false,
+            Err(_) => None,
+        };
         let allowed = peer_allowed(uid, admission);
         if !allowed {
             match uid {
@@ -253,11 +290,18 @@ pub async fn serve_host(config_file: Option<&Path>) -> Result<(), Box<dyn std::e
     // Only systemd passes a socket.
     #[cfg(not(target_os = "linux"))]
     let inherited: Option<UnixListener> = None;
-    // Only an activated host records its cause: a host started by hand prints it to its terminal.
+    // Only a host that systemd or launchd started records its cause: one started by hand prints it
+    // to its terminal.
+    #[cfg(not(target_os = "macos"))]
     let record = inherited
         .as_ref()
         .and_then(|listener| listener.local_addr().ok())
         .and_then(|address| address.as_pathname().map(install::start_error_file));
+    #[cfg(target_os = "macos")]
+    let record = std::env::var_os("XPC_SERVICE_NAME")
+        .filter(|name| name == install::LAUNCH_AGENT)
+        .and_then(|_| install::default_socket().ok())
+        .map(|socket| install::start_error_file(&socket));
     let result = serve(signals, inherited, config_file, record.as_deref()).await;
     if let (Err(error), Some(path)) = (&result, &record)
         && let Err(write) = install::write_start_error(path, &error.to_string())
@@ -279,12 +323,18 @@ async fn serve(
     install::check_engine()?;
     let config = Config::open(config_file)?;
     config.validate_host()?;
-    // Under socket activation systemd owns the socket and its modes; `socket` is ignored.
+    // Under socket activation systemd owns the socket and its modes; `socket` is ignored. launchd
+    // passes none, and its host ignores `socket` too: `nestlet daemon` knows only the default one.
     let socket = match inherited {
         Some(_) => None,
         None => {
-            let socket = config.socket()?;
-            if config.socket.is_none() {
+            let named = record.is_none() && config.socket.is_some();
+            let socket = if named {
+                config.socket()?
+            } else {
+                install::default_socket()?
+            };
+            if !named {
                 let dir = socket.parent().expect("a default socket has a directory");
                 if install::is_system() {
                     // Clients check that root owns it; everyone must be able to reach the socket.

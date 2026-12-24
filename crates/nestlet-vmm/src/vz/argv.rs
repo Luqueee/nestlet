@@ -3,17 +3,19 @@
 //! Flags only. Direct Linux boot: `--kernel`, `--initramfs`, `--cmdline`. macOS boot:
 //! `--boot macos`, `--hardware-model`, `--auxiliary-storage`, `--machine-identifier`,
 //! `--vsock-port`. Both: `--cpus`, `--memory-mib`, `--disk <path>[,ro]` repeated in
-//! attachment order, and `--control-socket`.
+//! attachment order, and either `--control-socket <path>` or `--control-fd <number>`, an
+//! inherited connected socket. A Linux machine with a network also has `--network-fd`, an
+//! inherited datagram socket that carries its frames, and `--network-mac`.
 //! A disk path is the argument minus one trailing `,ro`, which marks a read-only
 //! disk.
 
 use std::ffi::OsString;
 use std::io;
+use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
 
-use super::CONTROL_VSOCK_PORT;
-use crate::{Boot, DiskFormat, MachineSpec};
+use super::{CONTROL_VSOCK_PORT, Control};
+use crate::{Boot, DiskFormat, MachineSpec, USER_NETWORK_MAC};
 
 const READ_ONLY: &[u8] = b",ro";
 
@@ -28,7 +30,8 @@ fn flag(args: &mut Vec<OsString>, name: &str, value: impl Into<OsString>) {
 
 pub(super) fn helper_args(
     spec: &MachineSpec<'_>,
-    control_socket: &Path,
+    control: &Control<'_>,
+    network: Option<RawFd>,
 ) -> io::Result<Vec<OsString>> {
     let mut args = Vec::new();
     match &spec.boot {
@@ -88,6 +91,15 @@ pub(super) fn helper_args(
         }
         flag(&mut args, "--disk", OsString::from_vec(value));
     }
-    flag(&mut args, "--control-socket", control_socket.as_os_str());
+    match control {
+        Control::Socket(path) => flag(&mut args, "--control-socket", path.as_os_str()),
+        Control::Connected(stream) => {
+            flag(&mut args, "--control-fd", stream.as_raw_fd().to_string());
+        }
+    }
+    if let Some(fd) = network {
+        flag(&mut args, "--network-fd", fd.to_string());
+        flag(&mut args, "--network-mac", USER_NETWORK_MAC);
+    }
     Ok(args)
 }

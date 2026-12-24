@@ -301,11 +301,12 @@ fn base64(bytes: &[u8]) -> String {
 }
 
 fn select_platform(requested: Option<&str>) -> io::Result<&'static str> {
-    let arch = GuestArch::native().oci_name();
+    let guest = GuestArch::native();
+    let arch = guest.oci_name();
     if let Some(requested) = requested {
-        let mut parts = requested.split('/');
+        let mut parts = requested.splitn(3, '/');
         let ok =
-            parts.next() == Some("linux") && parts.next() == Some(arch) && parts.next().is_none();
+            parts.next() == Some("linux") && parts.next() == Some(arch) && guest.runs(parts.next());
         if !ok {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -378,7 +379,7 @@ pub async fn pull_layout(
                 .find(|m| {
                     m["platform"]["os"] == "linux"
                         && m["platform"]["architecture"] == arch
-                        && m["platform"]["variant"].as_str().is_none_or(str::is_empty)
+                        && GuestArch::native().runs(m["platform"]["variant"].as_str())
                 })
                 .ok_or_else(|| {
                     io::Error::new(

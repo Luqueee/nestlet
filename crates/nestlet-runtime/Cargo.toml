@@ -42,6 +42,10 @@ sigstore-verify = { version = "=0.18.0", default-features = false, features = ["
 sigstore-types = "=0.18.0"
 sigstore-trust-root = { version = "=0.18.0", default-features = false, features = ["aws-lc-rs"] }
 
+# Raw disks are read whole to check them; without this it takes no SHA-256 instructions on ARM64.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+sha2 = { version = "=0.10.9", features = ["asm"] }
+
 [dev-dependencies]
 prost-reflect = "=0.14.7"
 
