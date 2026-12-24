@@ -2,10 +2,11 @@ name: guest-assets
 
 # Builds the guest assets (kernel, initramfs, boot image, blank disk) reproducibly and checks that they are
 # the ones `crates/nestlet-runtime/guest-assets.json` pins, which is what `nestlet setup` verifies after
-# downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts) and the
-# macOS archive, with its own programs and ARM64 guest (scripts/release/macos-archive.ts).
-# A tag `v<version>` publishes assets, archives, checksums and install/install.sh as that release's files;
-# one workflow, so a single job creates the release. Nothing here boots a VM.
+# downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts), the
+# macOS archive, with its own programs and ARM64 guest (scripts/release/macos-archive.ts), and the Windows
+# archive (scripts/release/windows-archive.ts).
+# A tag `v<version>` publishes assets, archives, checksums, install/install.sh and install/install.ps1 as that
+# release's files; one workflow, so a single job creates the release. Nothing here boots a VM.
 # Procedure: docs/development/README.md ("Guest assets").
 on:
   pull_request:
@@ -26,6 +27,7 @@ on:
       - helpers/**
       - install/**
       - scripts/ci/tools.ts
+      - scripts/test/install-windows.test.ts
       - .github/workflows/guest-assets.yml
   push:
     tags: ['v*']
@@ -96,6 +98,7 @@ jobs:
             dist/guest/${{ steps.version.outputs.version }}/boot.qcow2
             dist/guest/${{ steps.version.outputs.version }}/blank.qcow2
             dist/guest/${{ steps.version.outputs.version }}/SHA256SUMS
+            dist/guest/${{ steps.version.outputs.version }}/kernel.config
             dist/guest/${{ steps.version.outputs.version }}/tool-versions.txt
           if-no-files-found: error
 
@@ -295,6 +298,117 @@ jobs:
           [ "$(stat -f %z "$disk")" = 17179869184 ]
           [ "$(du -k "$disk" | cut -f 1)" -lt 65536 ]
 
+  # install.ps1 against a release of stand-in programs: it needs no archive, so it runs on pull requests too.
+  windows-installer:
+    if: github.event_name != 'schedule'
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      # From Windows PowerShell: started by PowerShell 7, its modules would hide those of 5.1.
+      - shell: powershell
+        working-directory: scripts
+        run: bun test test/install-windows.test.ts
+
+  # Its programs include a QEMU built from source, so like the engine below it runs for a tag and by hand.
+  windows-archive:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/nestlet-runtime/Cargo.toml | head -n 1)
+          [ "$version" = "${{ needs.build.outputs.version }}" ]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Rust 1.99.1 with the Windows target
+        run: rustup toolchain install 1.99.1 --profile minimal --target x86_64-pc-windows-gnu
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: helpers/net/go.mod
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - run: cd scripts && bun run setup:ci protoc zig zigbuild
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: guest-assets-${{ steps.version.outputs.version }}
+          path: dist/guest/${{ steps.version.outputs.version }}
+      - run: bun scripts/engine/windows.ts dist/windows/third-party
+      - run: cd scripts && bun run release:windows-archive
+      - run: cp install/install.ps1 "dist/windows/${{ steps.version.outputs.version }}/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-${{ steps.version.outputs.version }}
+          path: dist/windows/${{ steps.version.outputs.version }}
+          if-no-files-found: error
+
+  # What a user does, in the Windows PowerShell 5.1 of Windows: install.ps1 with the archive, then the
+  # installed programs with no other directory on PATH. No machine runs: the runner may lack the hypervisor.
+  windows-install:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: windows-archive
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ needs.windows-archive.outputs.version }}
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: windows-${{ needs.windows-archive.outputs.version }}
+          path: windows
+      - name: Install into a temporary directory and start the programs
+        run: |
+          $server = Start-Process python -ArgumentList '-m http.server 8123 --bind 127.0.0.1 --directory windows' -PassThru
+          curl.exe -fsS --retry 10 --retry-connrefused -o NUL http://127.0.0.1:8123/
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
+          $env:NESTLET_VERSION = $env:VERSION
+          $env:NESTLET_DOWNLOAD_BASE = 'http://127.0.0.1:8123'
+          $env:Path = "$env:SystemRoot\System32"
+          $said = & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 'irm http://127.0.0.1:8123/install.ps1 | iex'
+          $said
+          if ($LASTEXITCODE -ne 0 -or $said[-1] -ne 'run: nestlet daemon install') { throw 'install.ps1 failed' }
+          Stop-Process $server
+          $bin = "$env:LOCALAPPDATA\nestlet\bin"
+          foreach ($program in 'nestlet --version', 'nestletd --version', 'qemu-system-x86_64 --version', 'qemu-img --version', 'mke2fs -V') {
+            $name, $argument = $program -split ' '
+            $said = & "$bin\$name.exe" $argument
+            $said
+            if ($LASTEXITCODE -ne 0) { throw "$name exited $LASTEXITCODE" }
+            if ($name -eq 'nestlet' -and $said -ne "nestlet $env:VERSION") { throw "installed '$said'" }
+          }
+          # The host gives mke2fs the files of an image as hard links, and each must keep its own content.
+          mkdir "$env:RUNNER_TEMP\files", "$env:RUNNER_TEMP\links" | Out-Null
+          foreach ($text in 'first of two files', 'second of two files') {
+            $name = $text.Split(' ')[0]
+            Set-Content "$env:RUNNER_TEMP\files\$name" $text
+            New-Item -ItemType HardLink "$env:RUNNER_TEMP\links\$name" -Target "$env:RUNNER_TEMP\files\$name" | Out-Null
+          }
+          & "$bin\mke2fs.exe" -q -F -t ext4 -d "$env:RUNNER_TEMP\links" "$env:RUNNER_TEMP\disk.raw" 8M
+          if ($LASTEXITCODE -ne 0) { throw "mke2fs exited $LASTEXITCODE" }
+          foreach ($text in 'first of two files', 'second of two files') {
+            if (-not (Select-String -Quiet -SimpleMatch $text "$env:RUNNER_TEMP\disk.raw")) { throw "the disk lost '$text'" }
+          }
+          # It takes its configuration on stdin, so with none it starts and says so.
+          $said = cmd /c "`"$bin\nestlet-net.exe`" <NUL 2>&1"
+          if ($said -notlike '*invalid configuration*') { throw "nestlet-net: $said" }
+          exit 0
+
   # The engine: the static host, QEMU, passt, e2fsprogs, OVMF and the guest assets in one archive, so an
   # SDK can start a host on a machine with nothing installed (openspec/specs/sdk-bundled-engine). The
   # third-party programs are built in a pinned Alpine image from SHA-256 pinned sources.
@@ -425,7 +539,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: [build, binaries, engine, macos-archive, macos-install]
+    needs: [build, binaries, engine, macos-archive, macos-install, windows-installer, windows-archive, windows-install]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -449,6 +563,10 @@ jobs:
         with:
           name: macos-${{ needs.macos-archive.outputs.version }}
           path: macos
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: windows-${{ needs.windows-archive.outputs.version }}
+          path: windows
       # SLSA build provenance for every published file, signed through Sigstore and stored by GitHub:
       # `gh attestation verify FILE --repo Luqueee/nestlet` proves it came from this workflow at this tag.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -468,6 +586,9 @@ jobs:
             engine/MANIFEST.json.sha256
             macos/*.tar.gz
             macos/*.tar
+            windows/*.zip
+            windows/*.tar
+            windows/install.ps1
       - name: Attach the files to the release of the tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -478,18 +599,21 @@ jobs:
           (cd binaries && sha256sum --check ./*.sha256)
           (cd engine && sha256sum --check ./*.sha256)
           (cd macos && sha256sum --check ./*.sha256)
+          (cd windows && sha256sum --check ./*.sha256)
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz MANIFEST.json | cmp - engine/MANIFEST.json
           tar -xOzf engine/nestlet-engine-*-x86_64-linux.tar.gz lib/nestlet.node | cmp - engine/nestlet-addon-*-x86_64-linux.node
           [ "${{ needs.build.outputs.version }}" = "${{ needs.engine.outputs.version }}" ]
           [ "${{ needs.build.outputs.version }}" = "${{ needs.macos-archive.outputs.version }}" ]
-          # A prerelease is never the latest release, so install.sh does not pick a development version.
+          [ "${{ needs.build.outputs.version }}" = "${{ needs.windows-archive.outputs.version }}" ]
+          # A prerelease is never the latest release, so the install scripts do not pick a development version.
           prerelease=()
           case "$GITHUB_REF_NAME" in *-dev.*) prerelease=(--prerelease) ;; esac
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${prerelease[@]}" \
-              --notes "nestlet ${GITHUB_REF_NAME#v}: install with install.sh (see README); guest assets are pinned by guest-assets.json."
+              --notes "nestlet ${GITHUB_REF_NAME#v}: install with install.sh, or install.ps1 on Windows (see README); guest assets are pinned by guest-assets.json."
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
             ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.so ../engine/*.sha256 ../engine/MANIFEST.json \
-            ../macos/*.tar.gz ../macos/*.tar ../macos/*.sha256
+            ../macos/*.tar.gz ../macos/*.tar ../macos/*.sha256 \
+            ../windows/*.zip ../windows/*.tar ../windows/*.sha256 ../windows/install.ps1

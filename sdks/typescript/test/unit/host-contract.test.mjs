@@ -7,12 +7,12 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials, status } from '@grpc/grpc-js';
 import { UnsupportedHostError, createNestletClient } from '../../dist/index.js';
 import { MachineState } from '../../dist/generated/machines_pb.js';
-import { Fail, fakeHost, kind, stored, wire } from '../support/machines-host.mjs';
+import { Fail, fakeHost, kind, socketIn, stored, wire } from '../support/machines-host.mjs';
 import { methods, typeName } from '../support/methods.mjs';
 
 await test('a peer without the machines service rejects machine operations', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-v1-'));
-  const socket = join(directory, 'host.sock');
+  const socket = socketIn(directory);
   const server = new Server();
   await new Promise((resolve, reject) =>
     server.bindAsync(`unix:${socket}`, ServerCredentials.createInsecure(), (error) =>
@@ -217,7 +217,7 @@ await test('a changed request under a reused id is already-exists and never retr
 /** Serves only `NegotiateCapabilities`, under the given service name, answering with `reply`. */
 async function negotiateOnly(/** @type {string} */ service, /** @type {object} */ reply) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-version-'));
-  const socket = join(directory, 'host.sock');
+  const socket = socketIn(directory);
   const server = new Server();
   const { input, output } = methods.negotiate;
   server.addService(

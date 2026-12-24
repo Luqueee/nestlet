@@ -170,4 +170,24 @@ Runs by hand and with scripts in one virtual machine on one day, on the branch t
 
 The unit tests of `nestlet-vmm` and `nestlet-runtime`, and `cli_signin` and `cli_console`, passed there too. They cover what the machine could not show: the Windows feature disabled, permissions opened by hand, a host that does not start, the end of a session, a pipe created by another user and an antivirus that holds new files open. In those tests the hypervisor check, the end of the session and the antivirus are simulated.
 
-**Not covered.** A real computer and its speed, Windows 11, signing in and out, a restart of Windows, a desktop terminal such as Windows Terminal, a real antivirus, release builds and the SDKs.
+### The release archive on a clean account
+
+On the same day and virtual machine (Windows Server 2025 Standard Evaluation), with the Windows archive built by `bun run release:windows-archive` on the branch that added it, not yet with a published release. The account was new, a standard user without administrator permission. `install.ps1` took the archive from a local server. The check of `store` was added after the other tests: the update, `run`, `start` and the permissions ran with it, the rest with the archive before.
+
+| What | Result |
+| --- | --- |
+| `install.ps1`, `daemon install`, `run --rm alpine uname -s` | pass; no step asked for administrator permission |
+| `install.ps1` again while the host runs, then `daemon install` | pass; the kept machine started with its file |
+| `--network`: `apk add`; a package kept by `snapshot` and `run --snapshot` after a restart of the host; `fork` | pass; a change in the copy did not reach the original |
+| Binary output to a file | pass; the exact bytes |
+| Refusals: volumes, a memory snapshot, `update` | pass; the machine kept running |
+| `nestletd` killed with two running machines and a stopped one | no process of theirs left after 0.3 s; the next host had only the stopped one |
+| Windows restarted with a kept machine stopped, and again with it running | pass; the host started at sign-in without a window, and the machine started with its files |
+| From a guest: ports of the gateway, and TCP and UDP packets forged for `127.0.0.1`, for `0.0.0.0`, for the gateway and from the gateway's address | nothing reached a listener on every address of the host; only DNS answers on the gateway. Packets for the host's local network address arrived, as they should |
+| Another user, and the network, opening the pipe | access denied |
+| The state directory, or `store` inside it, opened to other users | the host does not start, and starts after the two commands it gives |
+| TypeScript SDK with Node 24, as an administrator: start, `exec`, files, forward; and without an endpoint | pass; the forward answers on `127.0.0.1` and is closed on the other address |
+
+`run --rm alpine true` took 24 to 26 s under the two hypervisors. An idle host used 17 MB of memory.
+
+**Not covered.** A real computer and its speed, Windows 11, signing out without a restart, a desktop terminal such as Windows Terminal, a real antivirus, and an archive downloaded from a published release.

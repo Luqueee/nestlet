@@ -95,7 +95,7 @@ A Windows host SHALL refuse shared directories, memory snapshots, system disks, 
 - **THEN** the command fails saying that shared directories are not available on Windows, and no volume or machine is left
 
 #### Scenario: Memory snapshot
-- **WHEN** a user runs `nestlet snapshot --memory box`
+- **WHEN** a user runs `nestlet snapshot box s1 --memory`
 - **THEN** it fails saying that memory snapshots are not available on Windows, and the machine keeps running
 
 ### Requirement: TypeScript SDK on Windows

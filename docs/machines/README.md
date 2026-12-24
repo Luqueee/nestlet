@@ -4,7 +4,7 @@ Operator and SDK guide for **machines**: VMs booted from sealed system disks (or
 
 [Runtime reference](../runtime/README.md) · [Conformance evidence](../runtime/conformance-evidence.md) · [API description](../../api/README.md)
 
-**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM only. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Python SDK is on PyPI as `nestlet`; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
+**Status.** Experimental. Tested on Linux x86-64 with QEMU/KVM. The [macOS](../runtime/README.md#macos-host) and [Windows](../runtime/README.md#windows-host) hosts offer less and have each been tested on one machine. The TypeScript SDK is on npm as `nestlet`; the Go SDK is tagged `sdks/go/v<version>`; the Python SDK is on PyPI as `nestlet`; the Rust crates are unpublished. There is no security guarantee for untrusted workloads or untrusted local users. Measurements below were taken on one lab host and are not a service level.
 
 ## Installation
 
@@ -23,7 +23,7 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 
 | Needed | Used for | Where it is checked |
 | --- | --- | --- |
-| Linux x86-64, `/dev/kvm` accessible to the host user | QEMU/KVM guests; an Apple Silicon Mac runs image machines on VZ, with the limits in [macOS host](../runtime/README.md#macos-host) | QEMU, when a machine starts |
+| Linux x86-64, `/dev/kvm` accessible to the host user | QEMU/KVM guests; an Apple Silicon Mac runs image machines on VZ, with the limits in [macOS host](../runtime/README.md#macos-host); Windows x86-64 runs image machines on QEMU with the Windows Hypervisor Platform, with the limits in [Windows host](../runtime/README.md#windows-host) | QEMU, when a machine starts |
 | `qemu-system-x86_64` and `qemu-img` on `PATH`, or `backend.qemu` / `backend.qemu_img` | boot, overlays, disk checks | `host.rs` (`tool`) |
 | `mkfs.ext4` on `PATH`, `/usr/sbin` or `/sbin` | workspace disks and the build VM; `mkfs_ext4` is the workspace override | `build/stage.rs` |
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |

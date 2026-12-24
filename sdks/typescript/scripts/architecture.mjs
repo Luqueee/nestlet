@@ -165,7 +165,7 @@ function checkPublicTypes(root, files, report) {
           path.dirname(file),
           `${specifier.replace(/\.(?:mjs|cjs|js)$/, '')}.d.ts`,
         );
-        if (!grpc && path.relative(outDir, target).startsWith('generated/'))
+        if (!grpc && path.relative(outDir, target).startsWith(`generated${path.sep}`))
           report(`public-type: generated wire type reachable from ${path.relative(root, file)}`);
         visit(target, grpc);
       } else if (!specifier.startsWith('node:') && !(grpc && grpcDependency(specifier))) {

@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { BuildOptions, DockerfileOptions, DockerfilePlan, ImagePlan } from '../../model/build';
 import type { MachineClient } from '../../model/client';
@@ -16,6 +16,9 @@ const invalid = () =>
 /** The Dockerfile's text; the file must be regular and not a link, as for `files.upload`. */
 async function readDockerfile(path: unknown): Promise<string> {
   if (typeof path !== 'string' || !path || path.includes('\0')) throw invalid();
+  // Windows has no O_NOFOLLOW, so a link has to be looked for before the open.
+  if (process.platform === 'win32' && (await lstat(path).catch(() => undefined))?.isSymbolicLink())
+    throw invalid();
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const handle = await open(path, flags).catch(() => {
     throw invalid();

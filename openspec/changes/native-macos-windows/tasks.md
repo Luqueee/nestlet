@@ -48,9 +48,9 @@ Each group is one pull request. Groups 5 and 6 were to start only after 1.4 and 
 
 ## 6. Windows installation and evidence
 
-- [ ] 6.1 Build QEMU, `qemu-img` and the patched `mke2fs` for Windows from the pinned sources in the engine container, with notices and sources; the programs start on a clean Windows without desktop and need no DLL besides those of the archive and of Windows.
-- [ ] 6.2 Build the Windows archive in the release workflow, with provenance, and write `install.ps1`; tests cover a new install, a wrong digest, another architecture and an update while the host runs.
-- [ ] 6.3 Make the TypeScript SDK accept the Windows endpoint and give the message for a missing one; its unit tests and one real machine pass on Windows with Node 24. **[Windows]**
-- [ ] 6.4 **[Windows]** Install a development release on a clean account without administrator permission and run every scenario of `windows-host`, `host-socket-access` on Windows and the four attacks of 3.3, including killing the host and restarting Windows; save the record with the edition, the build, the hardware, the boot time and the memory of an idle host.
-- [ ] 6.5 Update the README, the runtime guide and the installation pages of the site for Windows, with the tested builds and what is missing; the site's checks pass.
-- [ ] 6.6 Run the full Linux checks and the real guest tests once more, and review each specification of this change against the records before archiving it.
+- [x] 6.1 Build QEMU, `qemu-img` and the patched `mke2fs` for Windows from the pinned sources in the engine container, with notices and sources; the programs start on a clean Windows without desktop and need no DLL besides those of the archive and of Windows.
+- [x] 6.2 Build the Windows archive in the release workflow, with provenance, and write `install.ps1`; tests cover a new install, a wrong digest, another architecture and an update while the host runs.
+- [x] 6.3 Make the TypeScript SDK accept the Windows endpoint and give the message for a missing one; its unit tests and one real machine pass on Windows with Node 24. **[Windows]**
+- [ ] 6.4 **[Windows]** Install a development release on a clean account without administrator permission and run every scenario of `windows-host`, `host-socket-access` on Windows and the four attacks of 3.3, including killing the host and restarting Windows; save the record with the edition, the build, the hardware, the boot time and the memory of an idle host. Done with the archive built on the branch, on Windows Server 2025 in a virtual machine, and recorded in `docs/runtime/conformance-evidence.md`; missing: the same from a published development release.
+- [x] 6.5 Update the README, the runtime guide and the installation pages of the site for Windows, with the tested builds and what is missing; the site's checks pass.
+- [ ] 6.6 Run the full Linux checks and the real guest tests once more, and review each specification of this change against the records before archiving it. The Linux checks and the real guest tests passed on this branch; missing: the review of the specifications once 6.4 is complete.

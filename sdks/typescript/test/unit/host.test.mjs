@@ -7,9 +7,10 @@ import { fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { storageOptions } from '../../dist/host/embedded.js';
 import { hostConnector } from '../../dist/host/index.js';
-import { createNestletClient } from '../../dist/index.js';
+import { createNestletClient, HostSetupError } from '../../dist/index.js';
 import { HostRpcError } from '../../dist/rpc/connection.js';
 import { GetMachineRequestSchema, MachineSchema } from '../../dist/generated/machine_pb.js';
+import { socketIn } from '../support/machines-host.mjs';
 
 await test('rejects invalid borrowed socket targets before connecting', async () => {
   const signal = new AbortController().signal;
@@ -18,6 +19,21 @@ await test('rejects invalid borrowed socket targets before connecting', async ()
     /Invalid Nestlet socket path/,
   );
   await assert.rejects(hostConnector({ socketPath: 'relative' })(signal), /Invalid Nestlet socket/);
+});
+
+await test('a system without the embedded runtime says how to use an installed host', async (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platform);
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  for (const value of ['win32', 'darwin']) {
+    Object.defineProperty(process, 'platform', { ...platform, value });
+    await assert.rejects(
+      hostConnector()(new AbortController().signal),
+      (error) =>
+        error instanceof HostSetupError &&
+        /on macOS and Windows .*`nestlet daemon install`.*NESTLET_SOCKET/.test(error.message),
+    );
+  }
 });
 
 await test('embedded storage options are rejected together with an external host', async () => {
@@ -79,7 +95,7 @@ const getMachine = {
 
 await test('borrowed host probe preserves sanitized RPC codes', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-test-'));
-  const socket = join(directory, 'host.sock');
+  const socket = socketIn(directory);
   const server = new Server();
   let code = 5;
   server.addService(

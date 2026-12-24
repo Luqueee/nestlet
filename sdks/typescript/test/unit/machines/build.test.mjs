@@ -74,69 +74,76 @@ async function fixture(dir) {
   return ctx;
 }
 
-await test('the context entries are the local files, directories and links, unfiltered and in byte order', async () => {
-  const host = await buildHost();
-  try {
-    await inDirectory(async (dir) => {
-      const ctx = await fixture(dir);
-      const options = { context: ctx, ignore: ['*.tmp', 'deep/**/cache'] };
-      await host.client.machines.buildImage({ tag: 't:1', dockerfile, ...options });
-      const [build] = host.builds;
-      // Nothing is filtered here: the host applies the patterns. Links are never followed and
-      // pipes are skipped.
-      assert.deepEqual(listing(build?.entries ?? []), [
-        '-644 .dockerignore (56)',
-        '-755 a.sh (10)',
-        'd755 data',
-        '-640 data/b.txt (1)',
-        'd755 deep',
-        'd755 deep/a',
-        'd755 deep/a/b',
-        'd755 deep/a/b/cache',
-        '-644 deep/a/b/cache/x (1)',
-        '-644 deep/a/b/other (1)',
-        '-644 deep/cache (1)',
-        '-644 drop.log (1)',
-        '-644 keep.log (1)',
-        'l777 link -> ../outside.txt',
-        'd755 node_modules',
-        '-644 node_modules/x.js (1)',
-        '-644 only-root.txt (1)',
-        'd755 sub',
-        '-644 sub/only-root.txt (1)',
-        '-644 sub/skip.tmp (1)',
-        `l777 updir -> ${dir}`,
-      ]);
-      const contents = (/** @type {string} */ path) =>
-        build?.entries.find((entry) => entry.path === path)?.data.toString();
-      assert.equal(contents('a.sh'), '#!/bin/sh\n');
-      assert.ok(
-        !build?.entries.some((entry) => entry.data.includes('TOP-SECRET-OUTSIDE')),
-        'a link is never followed',
-      );
-      // The context's own .dockerignore comes first, then the caller's patterns, as lines.
-      assert.deepEqual(build?.header?.ignore, [
-        '*.log',
-        '!keep.log',
-        'node_modules/',
-        '# comment',
-        '',
-        '/only-root.txt',
-        '',
-        '*.tmp',
-        'deep/**/cache',
-      ]);
-      await host.client.machines.buildImage({ tag: 't:2', dockerfile, ...options });
-      assert.deepEqual(
-        listing(host.builds[1]?.entries ?? []),
-        listing(build?.entries ?? []),
-        'equal contexts give equal streams',
-      );
-    });
-  } finally {
-    await host.close();
-  }
-});
+const posixOnly =
+  process.platform === 'win32' && 'POSIX modes and FIFOs; a Windows host refuses build';
+
+await test(
+  'the context entries are the local files, directories and links, unfiltered and in byte order',
+  { skip: posixOnly },
+  async () => {
+    const host = await buildHost();
+    try {
+      await inDirectory(async (dir) => {
+        const ctx = await fixture(dir);
+        const options = { context: ctx, ignore: ['*.tmp', 'deep/**/cache'] };
+        await host.client.machines.buildImage({ tag: 't:1', dockerfile, ...options });
+        const [build] = host.builds;
+        // Nothing is filtered here: the host applies the patterns. Links are never followed and
+        // pipes are skipped.
+        assert.deepEqual(listing(build?.entries ?? []), [
+          '-644 .dockerignore (56)',
+          '-755 a.sh (10)',
+          'd755 data',
+          '-640 data/b.txt (1)',
+          'd755 deep',
+          'd755 deep/a',
+          'd755 deep/a/b',
+          'd755 deep/a/b/cache',
+          '-644 deep/a/b/cache/x (1)',
+          '-644 deep/a/b/other (1)',
+          '-644 deep/cache (1)',
+          '-644 drop.log (1)',
+          '-644 keep.log (1)',
+          'l777 link -> ../outside.txt',
+          'd755 node_modules',
+          '-644 node_modules/x.js (1)',
+          '-644 only-root.txt (1)',
+          'd755 sub',
+          '-644 sub/only-root.txt (1)',
+          '-644 sub/skip.tmp (1)',
+          `l777 updir -> ${dir}`,
+        ]);
+        const contents = (/** @type {string} */ path) =>
+          build?.entries.find((entry) => entry.path === path)?.data.toString();
+        assert.equal(contents('a.sh'), '#!/bin/sh\n');
+        assert.ok(
+          !build?.entries.some((entry) => entry.data.includes('TOP-SECRET-OUTSIDE')),
+          'a link is never followed',
+        );
+        // The context's own .dockerignore comes first, then the caller's patterns, as lines.
+        assert.deepEqual(build?.header?.ignore, [
+          '*.log',
+          '!keep.log',
+          'node_modules/',
+          '# comment',
+          '',
+          '/only-root.txt',
+          '',
+          '*.tmp',
+          'deep/**/cache',
+        ]);
+        await host.client.machines.buildImage({ tag: 't:2', dockerfile, ...options });
+        assert.deepEqual(
+          listing(host.builds[1]?.entries ?? []),
+          listing(build?.entries ?? []),
+          'equal contexts give equal streams',
+        );
+      });
+    } finally {
+      await host.close();
+    }
+  },
+);
 
 await test('without a context, or for a plan without copy, no entry is sent', async () => {
   const host = await buildHost();

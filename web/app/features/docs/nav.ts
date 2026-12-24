@@ -10,7 +10,7 @@ export const pages = [
     group: "Get started",
     title: "Installation",
     description:
-      "Install the Nestlet CLI and host on Linux or an Apple Silicon Mac, then run nestlet daemon install.",
+      "Install the Nestlet CLI and host on Linux, an Apple Silicon Mac or Windows, then run nestlet daemon install.",
   },
   {
     path: "/docs/first-machine",

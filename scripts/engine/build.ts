@@ -5,10 +5,9 @@
 // QEMU, passt and e2fsprogs are built in one container; virtiofsd (Rust) is built in a second
 // container of the same image, so its dependency archives can be published with the sources.
 import { mkdirp } from '../lib/fs';
-import { sha256File } from '../lib/hash';
 import { exec } from '../lib/run';
 import { fail, requireTools } from '../lib/tools';
-import { buildContainer } from './container';
+import { buildContainer, fetchPinned } from './container';
 import { parseVersions } from './pack-lib';
 
 const here = import.meta.dir;
@@ -24,18 +23,8 @@ await mkdirp(`${out}/bin`);
 await mkdirp(`${out}/notice`);
 await mkdirp(sources);
 
-async function fetchPinned(url: string, sha256: string): Promise<void> {
-  const file = `${sources}/${url.slice(url.lastIndexOf('/') + 1)}`;
-  if (!(await Bun.file(file).exists())) {
-    const { status } = await exec(['curl', '-fsSL', '--retry', '3', '-o', file, url]);
-    if (status) fail(`${url} could not be downloaded`);
-  }
-  if ((await sha256File(file)) !== sha256) {
-    fail(`${file} does not match its pinned SHA-256`);
-  }
-}
 for (const key of ['QEMU', 'PASST', 'E2FSPROGS', 'PCRE2', 'VIRTIOFSD', 'LIBSECCOMP', 'LIBCAPNG'])
-  await fetchPinned(v[`${key}_URL`], v[`${key}_SHA256`]);
+  await fetchPinned(sources, v[`${key}_URL`], v[`${key}_SHA256`]);
 
 for (const patch of [
   'qemu-sealed-roms.patch',

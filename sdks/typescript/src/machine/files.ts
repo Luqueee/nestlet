@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { open } from 'node:fs/promises';
+import { lstat, open } from 'node:fs/promises';
 import type { HostCapabilities } from '../facade/capabilities';
 import type { FileWriteResult } from '../facade/files';
 import { toFileWriteResult } from '../facade/files_wire';
@@ -48,6 +48,9 @@ const notRegular = () =>
 async function localFile(path: unknown): Promise<{ handle: FileHandle; size: number }> {
   if (typeof path !== 'string' || !path || path.includes('\0'))
     throw new MachineConfigError('localPath', 'must be a non-empty path without NUL');
+  // Windows has no O_NOFOLLOW, so a link has to be looked for before the open.
+  if (process.platform === 'win32' && (await lstat(path).catch(() => undefined))?.isSymbolicLink())
+    throw notRegular();
   // O_NONBLOCK keeps a FIFO from blocking the open; the stat below refuses it.
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
   const handle = await open(path, flags).catch(() => {

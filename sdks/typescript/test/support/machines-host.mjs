@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Server, ServerCredentials } from '@grpc/grpc-js';
 import { MachineConfigError, MachineError, createNestletClient } from '../../dist/index.js';
@@ -12,6 +12,15 @@ import { methods, typeName } from './methods.mjs';
 import { noRequests } from './requests.mjs';
 
 export { Fail, statusOf };
+
+/**
+ * Where a fake host of `directory` listens; on Windows, Node can listen only on a named pipe.
+ * @param {string} directory
+ */
+export const socketIn = (directory) =>
+  process.platform === 'win32'
+    ? `\\\\.\\pipe\\${basename(directory)}`
+    : join(directory, 'host.sock');
 
 /** @import { DescMessage, DescMethodUnary, MessageInitShape, MessageShape } from '@bufbuild/protobuf' */
 /** @import { StatusObject } from '@grpc/grpc-js' */
@@ -215,7 +224,7 @@ function serve(h, requests, order, extra) {
  */
 export async function fakeHost(handlers = {}, extra = { definitions: {}, implementations: {} }) {
   const directory = await mkdtemp(join(tmpdir(), 'nestlet-machines-'));
-  const socket = join(directory, 'host.sock');
+  const socket = socketIn(directory);
   const requests = noRequests();
   /** @type {Owner[]} */
   const owners = [];

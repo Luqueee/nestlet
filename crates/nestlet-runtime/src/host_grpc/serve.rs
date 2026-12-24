@@ -403,14 +403,29 @@ fn private_state_dir() -> io::Result<()> {
         )
     };
     sys::create_private_dir_all(&dir).map_err(|error| failed("create", error))?;
-    if !sys::open_to_others(&dir, sys::CHANGE)
-        .map_err(|error| failed("check who can change", error))?
-    {
-        return Ok(());
+    // Windows lets a user into a directory whose parent is closed to them, so those inside count.
+    let mut dirs = vec![dir.clone()];
+    for entry in std::fs::read_dir(&dir).map_err(|error| failed("list", error))? {
+        let entry = entry.map_err(|error| failed("list", error))?;
+        if entry.file_type()?.is_dir() {
+            dirs.push(entry.path());
+        }
     }
-    let (dir, user) = (dir.display(), sys::user_sid()?);
+    let mut opened = None;
+    for inside in dirs {
+        if sys::open_to_others(&inside, sys::CHANGE)
+            .map_err(|error| failed("check who can change", error))?
+        {
+            opened = Some(inside);
+            break;
+        }
+    }
+    let Some(opened) = opened else {
+        return Ok(());
+    };
+    let (opened, dir, user) = (opened.display(), dir.display(), sys::user_sid()?);
     Err(invalid(format!(
-        "{dir} can be changed by other users. Give it back to yourself, then start the host again: run `icacls \"{dir}\" /reset /t` and then `icacls \"{dir}\" /inheritance:r /grant \"*{user}:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\"`"
+        "{opened} can be changed by other users. Give it back to yourself, then start the host again: run `icacls \"{dir}\" /reset /t` and then `icacls \"{dir}\" /inheritance:r /grant \"*{user}:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\"`"
     )))
 }
 

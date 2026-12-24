@@ -28,6 +28,8 @@ The embedded runtime requires Linux x86-64, accessible `/dev/kvm`, and user name
 
 On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
 
+On Windows x86-64, install a [Windows host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#windows-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the pipe it prints. It needs an SDK newer than 0.8.2. The embedded runtime does not run on Windows.
+
 ```ts
 import { Machine } from 'nestlet';
 
@@ -36,7 +38,7 @@ const result = await machine.exec(['uname', '-a']);
 console.log(new TextDecoder().decode(result.stdout));
 ```
 
-The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and memory snapshot. Disk snapshots stay on disk until you remove them. To attach to an existing host instead, set `NESTLET_SOCKET` to its absolute Unix socket path. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.
+The SDK starts an in-process runtime on first use and destroys the machine when the scope exits. The runtime closes after its last operation, machine and memory snapshot. Disk snapshots stay on disk until you remove them. To attach to an existing host instead, set `NESTLET_SOCKET` to the absolute path of its Unix socket, or to its pipe on Windows. See [Machines from system disks](#machines-from-system-disks) for network, image and workload operations. The generated gRPC client is available from `nestlet/grpc`.
 
 ## Explicit host client
 
@@ -77,7 +79,7 @@ The version-matched `@nestlet/engine-linux-x64` package contains the native addo
 ## Generated gRPC client
 
 `nestlet/grpc` exports the generated machine messages and service, plus
-`createMachineGrpcClient(socketPath)` for a local Unix socket. This exposes the
+`createMachineGrpcClient(socketPath)` for a local Unix socket or Windows pipe. This exposes the
 protocol directly: callers must manage the `OwnMachine` stream, process streams,
 request IDs, cancellation and cleanup themselves.
 

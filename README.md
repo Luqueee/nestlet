@@ -4,7 +4,7 @@ Nestlet is an experimental Rust runtime for running commands and services in dis
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [macOS host](docs/runtime/README.md#macos-host) for Apple Silicon has run on one Mac (Apple M5, macOS 27.2.1). The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet`; the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v<version>`; the experimental [Python SDK](sdks/python/README.md) is on PyPI as `nestlet`; the guest assets `nestlet daemon install` downloads are in the [release](https://github.com/Luqueee/nestlet/releases) of the same version; the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [macOS host](docs/runtime/README.md#macos-host) for Apple Silicon has run on one Mac (Apple M5, macOS 27.2.1). An experimental [Windows host](docs/runtime/README.md#windows-host) has run on Windows Server 2025 build 26100 in a virtual machine only; Windows 11 and physical computers have not been tested. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet`; the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v<version>`; the experimental [Python SDK](sdks/python/README.md) is on PyPI as `nestlet`; the guest assets `nestlet daemon install` downloads are in the [release](https://github.com/Luqueee/nestlet/releases) of the same version; the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -48,6 +48,8 @@ nestlet run -it alpine /bin/sh
 ```
 
 On an Apple Silicon Mac, with Nestlet 0.7.3 or later, run the same installer and then `nestlet daemon install`, without `--user`. The [macOS host](docs/runtime/README.md#macos-host) section says what it has and what it lacks.
+
+On Windows x86-64, `install.ps1` installs the programs and `nestlet daemon install` sets up the host. No stable release has a Windows build yet, so the [Windows host](docs/runtime/README.md#windows-host) section gives the command for a development version, and says what the host lacks. Update by running the installer again: `nestlet update` is not available on Windows.
 
 `nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. Versions up to 0.7.0 do not have it: run `install.sh` again. `nestlet update --branch NAME` installs a branch without a release, with a GitHub session. See [Updating](docs/runtime/README.md#updating).
 

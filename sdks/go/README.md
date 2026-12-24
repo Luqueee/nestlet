@@ -22,6 +22,8 @@ not accepted for release.
 
 On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and pass the socket it prints to `Dial`. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
 
+The Go SDK is not supported on Windows.
+
 ```go
 package main
 
