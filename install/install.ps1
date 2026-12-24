@@ -54,7 +54,7 @@
         # Windows does not replace a program that runs, so the host ends first; it says what that does to machines.
         $previous = $null
         if (Test-Path "$bin\nestlet.exe") {
-            $previous = (Get-Item $bin).Target | Select-Object -First 1
+            $previous = Split-Path -Leaf (Split-Path ((Get-Item $bin).Target | Select-Object -First 1))
             & "$bin\nestlet.exe" daemon stop
             if ($LASTEXITCODE -ne 0) { throw 'the host that is running did not stop: nothing was installed' }
         }
@@ -81,8 +81,9 @@
         New-Item -ItemType Junction $bin -Target "$target\bin" | Out-Null
 
         # The one before stays: the entry that starts the host at sign-in names it until `nestlet daemon install`.
+        # By name: listed, a directory has its long path even if $versions has a short one (C:\Users\RUNNER~1).
         Get-ChildItem $versions -Force -Directory |
-            Where-Object { $_.FullName -ne $target -and "$($_.FullName)\bin" -ne $previous -and $_.FullName -ne $new } |
+            Where-Object { $_.Name -notin $version, $previous, (Split-Path -Leaf $new) } |
             Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     } finally {
         Remove-Item -Recurse -Force $new -ErrorAction SilentlyContinue

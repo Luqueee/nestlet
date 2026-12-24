@@ -30,7 +30,10 @@ class P { static int Main(string[] a) {
   Console.Error.WriteLine("machines will stop"); File.WriteAllText(stop, ""); return 0; } }`;
 
 describe.skipIf(process.platform !== 'win32')('install.ps1', () => {
-  const dir = process.platform === 'win32' ? mkdtempSync(join(tmpdir(), 'nestlet-install-')) : '';
+  // With its short path (NESTLE~1), which Windows also gives to a user with a long name.
+  const dir = process.platform === 'win32'
+    ? Bun.spawnSync([`${system}\\cmd.exe`, '/c', 'for %I in (.) do @echo %~sI'], { cwd: mkdtempSync(join(tmpdir(), 'nestlet-install-')) }).stdout.toString().trim()
+    : '';
   const files = join(dir, 'release');
   let server: Bun.Server<undefined>;
   let userPath = '';
