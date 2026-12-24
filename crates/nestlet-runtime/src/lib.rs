@@ -1,8 +1,7 @@
 //! Unstable runtime building blocks for use within the Nestlet workspace.
 
-// Windows lacks some of what Linux and macOS use in this crate. A path is also a word longer there,
-// which takes the errors that hold several past the lint's limit.
-#![cfg_attr(windows, allow(dead_code, clippy::result_large_err))]
+// A path is a word longer on Windows, which takes the errors that hold several past the lint's limit.
+#![cfg_attr(windows, allow(clippy::result_large_err))]
 
 mod build;
 mod captures;

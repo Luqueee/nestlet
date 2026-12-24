@@ -22,6 +22,7 @@ use tonic::{Request, Response, Status, transport::Server};
 const WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
+#[cfg_attr(windows, expect(dead_code))]
 enum Dns {
     #[default]
     Accept,
