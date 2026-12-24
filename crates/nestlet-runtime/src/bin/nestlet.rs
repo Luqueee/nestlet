@@ -1,10 +1,3 @@
-#[cfg(windows)]
-fn main() {
-    eprintln!("nestlet: there is no version for Windows yet");
-    std::process::exit(1);
-}
-
-#[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     match nestlet_runtime::cli(std::env::args_os().skip(1)).await {

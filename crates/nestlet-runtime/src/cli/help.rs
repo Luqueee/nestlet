@@ -2,29 +2,20 @@ use std::io;
 
 fn emit(text: &str) {
     use std::io::IsTerminal;
-    let width = if io::stdout().is_terminal() {
-        let mut size = std::mem::MaybeUninit::<libc::winsize>::zeroed();
-        // SAFETY: size points to writable winsize storage.
-        let result =
-            unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, size.as_mut_ptr()) };
-        if result == 0 {
-            // SAFETY: a successful ioctl initializes the structure.
-            usize::from(unsafe { size.assume_init() }.ws_col)
-        } else {
-            0
-        }
-    } else {
-        0
-    };
-    let width = if width > 0 {
-        width
-    } else {
-        std::env::var("COLUMNS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .filter(|v| *v > 0)
-            .unwrap_or(80)
-    };
+    let window = io::stdout()
+        .is_terminal()
+        .then(super::terminal::window)
+        .flatten();
+    let width = window.map_or_else(
+        || {
+            std::env::var("COLUMNS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v| *v > 0)
+                .unwrap_or(80)
+        },
+        |(_, columns)| columns as usize,
+    );
     for line in text.split('\n') {
         if line.chars().count() <= width {
             println!("{line}");

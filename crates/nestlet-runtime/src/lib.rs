@@ -6,7 +6,6 @@
 
 mod build;
 mod captures;
-#[cfg(unix)]
 mod cli;
 mod control;
 mod disk_snapshots;
@@ -22,6 +21,8 @@ mod images;
 pub mod install;
 mod kept;
 mod lifecycle;
+#[cfg(windows)]
+mod pipe;
 mod process;
 mod readiness;
 mod registry;
@@ -40,7 +41,6 @@ mod volume_path;
 mod volumes;
 
 pub use captures::{Checkpoint, FrozenDisk, MemoryImage};
-#[cfg(unix)]
 #[doc(hidden)]
 pub use cli::cli;
 #[cfg(target_os = "linux")]

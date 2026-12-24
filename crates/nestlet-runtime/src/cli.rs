@@ -1,21 +1,27 @@
 use std::{
     env,
     error::Error,
-    fs, io,
-    os::unix::fs::{FileTypeExt, MetadataExt},
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
+#[cfg(unix)]
+use std::{
+    fs,
+    os::unix::fs::{FileTypeExt, MetadataExt},
+};
 
 use hyper_util::rt::TokioIo;
-use tokio::net::UnixStream;
+use nestlet_vmm::sys;
 use tonic::transport::Endpoint;
 
+#[cfg(windows)]
+use crate::pipe;
 use crate::{host_grpc::machines::wire, install};
 
 mod args;
-// A macOS host only checks its guest files: they come in its archive.
-#[cfg_attr(target_os = "macos", allow(dead_code))]
+// Hosts of other systems only check their guest files: they come in the archive.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) mod assets;
 #[cfg(target_os = "linux")]
 mod bootstrap;
@@ -33,6 +39,8 @@ mod launchd;
 mod provenance;
 #[cfg(target_os = "linux")]
 mod setup;
+#[cfg(windows)]
+mod signin;
 mod terminal;
 #[cfg(target_os = "linux")]
 mod update;
@@ -91,15 +99,19 @@ fn host_socket(flag: Option<PathBuf>) -> io::Result<PathBuf> {
             .map(Into::into)
     }) {
         Some(path) => Ok(path),
+        #[cfg(unix)]
         None => match system_socket(Path::new(install::SYSTEM_SOCKET), 0)? {
             Some(path) => Ok(path),
             None => install::default_socket(),
         },
+        #[cfg(windows)]
+        None => install::default_socket(),
     }
 }
 
 /// Whether `socket` and its directory may be trusted as a host of `root`: the system socket is
 /// mode 0666 by design, so only its owner counts; its directory must not be writable by others.
+#[cfg(unix)]
 fn check_system_socket(dir: &fs::Metadata, file: &fs::Metadata, root: u32) -> Result<(), String> {
     if !dir.is_dir() || dir.uid() != root || dir.mode() & 0o022 != 0 {
         return Err("its directory must be owned by root and not writable by others".into());
@@ -112,6 +124,7 @@ fn check_system_socket(dir: &fs::Metadata, file: &fs::Metadata, root: u32) -> Re
 
 /// The system socket when a trusted host answers there; `None` when there is none (or nothing
 /// listens on it). A socket that exists but is not trusted is refused with the reason.
+#[cfg(unix)]
 fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
     let (Some(dir), Ok(file)) = (socket.parent(), fs::symlink_metadata(socket)) else {
         return Ok(None);
@@ -128,10 +141,10 @@ fn system_socket(socket: &Path, root: u32) -> io::Result<Option<PathBuf>> {
         .then(|| socket.to_owned()))
 }
 
-const GET_A_HOST: &str = if cfg!(target_os = "macos") {
-    "run `nestlet daemon install`, or start `nestletd` in a terminal"
-} else {
+const GET_A_HOST: &str = if cfg!(target_os = "linux") {
     "run `nestlet daemon install`, use `nestlet daemon install --user`, or start `nestletd` in a terminal"
+} else {
+    "run `nestlet daemon install`, or start `nestletd` in a terminal"
 };
 
 /// Nothing answers at `socket`: say how to get a host.
@@ -153,7 +166,9 @@ fn valid_argv(argv: &[String]) -> bool {
     argv.first().is_some_and(|s| !s.is_empty()) && argv.iter().all(|s| !s.contains('\0'))
 }
 
-async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
+/// Refuse a socket that somebody else could have put there.
+#[cfg(unix)]
+fn check_socket(socket: &Path) -> io::Result<()> {
     let dir = socket
         .parent()
         .filter(|_| socket.is_absolute() && socket.file_name().is_some())
@@ -174,16 +189,38 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
         return Err(error(format!(
             "host socket {} must be private and owned by this user (directory mode 0700, socket mode 0600)",
             socket.display()
-        ))
-        .into());
+        )));
     }
+    Ok(())
+}
+
+async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
+    #[cfg(unix)]
+    check_socket(socket)?;
+    // The channel hides why a connection failed.
+    #[cfg(windows)]
+    drop(
+        tokio::time::timeout(CONNECT_TIMEOUT, pipe::connect(socket))
+            .await
+            .map_err(|_| error("host connection timed out"))?
+            .map_err(|failure| match failure.kind() {
+                io::ErrorKind::NotFound => no_host(socket),
+                _ => failure,
+            })?,
+    );
     let path = socket.to_owned();
     let channel = tokio::time::timeout(
         CONNECT_TIMEOUT,
         Endpoint::from_static("http://[::]:50051").connect_with_connector(tower::service_fn(
             move |_| {
                 let path = path.clone();
-                async move { UnixStream::connect(path).await.map(TokioIo::new) }
+                async move {
+                    #[cfg(unix)]
+                    let stream = tokio::net::UnixStream::connect(path).await;
+                    #[cfg(windows)]
+                    let stream = pipe::connect(&path).await;
+                    stream.map(TokioIo::new)
+                }
             },
         )),
     )
@@ -197,16 +234,7 @@ async fn connect(socket: &Path) -> Result<client::Client, Box<dyn Error>> {
 /// system's entropy source.
 fn random_uuid() -> io::Result<String> {
     let mut bytes = [0u8; 16];
-    // The libc crate has no getentropy for musl; getrandom(2) reads 16 bytes atomically.
-    // SAFETY: the pointer and length describe `bytes`, which is writable.
-    #[cfg(target_os = "linux")]
-    let failed = unsafe { libc::getrandom(bytes.as_mut_ptr().cast(), bytes.len(), 0) } != 16;
-    // SAFETY: as above.
-    #[cfg(not(target_os = "linux"))]
-    let failed = unsafe { libc::getentropy(bytes.as_mut_ptr().cast(), bytes.len()) } != 0;
-    if failed {
-        return Err(io::Error::last_os_error());
-    }
+    sys::random(&mut bytes)?;
     bytes[6] = bytes[6] & 0x0f | 0x40;
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex = |range: std::ops::Range<usize>| {
@@ -525,15 +553,29 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
             verbose,
             follow,
         } => return Ok(launchd::run(&action, verbose, follow)?),
+        // Nor has a Windows computer.
+        #[cfg(windows)]
+        args::Command::Daemon {
+            action,
+            user: _,
+            verbose,
+            follow,
+        } => return signin::run(&action, verbose, follow).await,
         #[cfg(target_os = "linux")]
         args::Command::Setup(options) => return setup::run(options).await,
         #[cfg(target_os = "macos")]
         args::Command::Setup(options) => return Ok(launchd::setup(&options)?),
+        #[cfg(windows)]
+        args::Command::Setup(options) => return signin::setup(&options).await,
         #[cfg(target_os = "linux")]
         args::Command::Update { channel, yes } => return update::run(channel, yes).await,
         #[cfg(target_os = "macos")]
         args::Command::Update { .. } => {
             return Err(error("`nestlet update` is not available on macOS: run the installer again (curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh)").into());
+        }
+        #[cfg(windows)]
+        args::Command::Update { .. } => {
+            return Err(error("`nestlet update` is not available on Windows: run the installer again (powershell -c \"irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex\")").into());
         }
         _ => host_socket(host)?,
     };
@@ -834,6 +876,7 @@ mod tests {
         assert_eq!(style_when("failed", "31", true), "\x1b[31mfailed\x1b[0m");
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_system_socket_is_used_only_when_root_owns_it() {
         use std::os::unix::{fs::PermissionsExt, net::UnixListener};
@@ -866,8 +909,10 @@ mod tests {
 
     #[test]
     fn terminal_environment_is_limited_to_pty_and_valid_term() {
-        use std::os::unix::ffi::OsStringExt;
-
+        #[cfg(unix)]
+        let not_text = std::os::unix::ffi::OsStringExt::from_vec(vec![0xff]);
+        #[cfg(windows)]
+        let not_text = std::os::windows::ffi::OsStringExt::from_wide(&[0xd800]);
         assert_eq!(
             terminal_env(false, Some("screen".into())),
             Default::default()
@@ -882,7 +927,7 @@ mod tests {
             Some("../bad".into()),
             Some("bad\nterm".into()),
             Some("a".repeat(129).into()),
-            Some(std::ffi::OsString::from_vec(vec![0xff])),
+            Some(not_text),
         ] {
             assert_eq!(terminal_env(true, term)["TERM"], "xterm");
         }

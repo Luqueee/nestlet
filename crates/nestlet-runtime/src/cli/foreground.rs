@@ -2,14 +2,13 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::time::Duration;
 
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::Streaming;
 
 use super::{
     client::Client,
-    terminal::{self, Terminal},
+    terminal::{self, Endings, Resizes, Terminal},
 };
 use crate::host_grpc::machines::wire;
 
@@ -59,13 +58,11 @@ async fn attached<F, Fut>(
     work: F,
 ) -> Result<(Result<u8, Error>, io::Result<()>), Error>
 where
-    F: FnOnce(Option<wire::TerminalSize>, tokio::signal::unix::Signal) -> Fut,
+    F: FnOnce(Option<wire::TerminalSize>, Resizes) -> Fut,
     Fut: Future<Output = Result<u8, Error>>,
 {
-    let mut interrupt = signal(SignalKind::interrupt())?;
-    let mut terminate = signal(SignalKind::terminate())?;
-    let mut hangup = signal(SignalKind::hangup())?;
-    let resize = signal(SignalKind::window_change())?;
+    let mut endings = Endings::new()?;
+    let resizes = Resizes::new()?;
     let size = tty.then(terminal::size);
     let mut terminal = if tty && stdin {
         Some(Terminal::enter()?)
@@ -73,10 +70,8 @@ where
         None
     };
     let result = tokio::select! {
-        result = work(size, resize) => result,
-        _ = interrupt.recv() => Err(error("attachment interrupted")),
-        _ = terminate.recv() => Err(error("attachment terminated")),
-        _ = hangup.recv() => Err(error("attachment terminated")),
+        result = work(size, resizes) => result,
+        why = endings.next() => Err(error(why)),
     };
     let restore = terminal
         .as_mut()
@@ -90,8 +85,8 @@ pub(super) async fn run(mut client: Client, start: Start, tty: bool) -> Result<u
     let mut session = Session::default();
     let (stdin, remove) = (start.stdin, start.remove);
     let (client_ref, session_ref) = (&mut client, &mut session);
-    let (result, restore) = attached(tty, stdin, move |size, mut resize| async move {
-        execute(client_ref, start, size, session_ref, &mut resize).await
+    let (result, restore) = attached(tty, stdin, move |size, mut resizes| async move {
+        execute(client_ref, start, size, session_ref, &mut resizes).await
     })
     .await?;
     if let Some(id) = session.id.take() {
@@ -126,11 +121,11 @@ pub(super) async fn exec(
     tty: bool,
 ) -> Result<u8, Error> {
     let client = &mut client;
-    let (result, restore) = attached(tty, stdin, move |terminal, mut resize| async move {
+    let (result, restore) = attached(tty, stdin, move |terminal, mut resizes| async move {
         process(
             client,
             process_start(machine_id, argv, env, stdin, terminal),
-            &mut resize,
+            &mut resizes,
         )
         .await
     })
@@ -182,7 +177,7 @@ async fn execute(
     start: Start,
     terminal: Option<wire::TerminalSize>,
     session: &mut Session,
-    resize: &mut tokio::signal::unix::Signal,
+    resizes: &mut Resizes,
 ) -> Result<u8, Error> {
     let Start {
         request_id,
@@ -241,7 +236,7 @@ async fn execute(
     process(
         client,
         process_start(id, argv, env, stdin, terminal),
-        resize,
+        resizes,
     )
     .await
 }
@@ -249,7 +244,7 @@ async fn execute(
 async fn process(
     client: &mut Client,
     start: wire::ProcessStart,
-    resize: &mut tokio::signal::unix::Signal,
+    resizes: &mut Resizes,
 ) -> Result<u8, Error> {
     use wire::run_machine_process_request::Message as Input;
     use wire::run_machine_process_response::Message as Event;
@@ -306,7 +301,7 @@ async fn process(
     let mut started = false;
     let exit = loop {
         tokio::select! {
-            _ = resize.recv(), if tty => {
+            () = resizes.next(), if tty => {
                 pending_resize = Some(terminal::size());
             }
             item = input_rx.recv(), if input_open && pending_input.is_none() => {

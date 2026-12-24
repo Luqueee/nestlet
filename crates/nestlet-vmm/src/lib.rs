@@ -19,7 +19,8 @@ pub mod qemu;
 mod spawner;
 #[doc(hidden)]
 pub use spawner::{
-    ManagedChild, ProcessOwner, ProcessRedirect, spawn as spawn_owned, spawn_configured,
+    ManagedChild, ProcessOwner, ProcessRedirect, check_spawner, spawn as spawn_owned,
+    spawn_configured,
 };
 #[cfg(target_os = "linux")]
 #[doc(hidden)]

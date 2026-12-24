@@ -15,18 +15,21 @@ use std::time::Duration;
 use socket2::{Domain, SockAddr, Socket, Type};
 use windows_sys::Win32::Foundation::{ERROR_BROKEN_PIPE, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    GetNamedSecurityInfoW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT, SE_KERNEL_OBJECT,
 };
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
 };
 use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACCESS_ALLOWED_ACE, DACL_SECURITY_INFORMATION, GetAce, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, FILE_FLAG_BACKUP_SEMANTICS, FILE_STANDARD_INFO,
-    FileStandardInfo, GetDiskFreeSpaceExW, GetFileInformationByHandle,
-    GetFileInformationByHandleEx,
+    BY_HANDLE_FILE_INFORMATION, CreateDirectoryW, DELETE, FILE_APPEND_DATA, FILE_DELETE_CHILD,
+    FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_DATA, FILE_STANDARD_INFO, FILE_WRITE_ATTRIBUTES,
+    FILE_WRITE_DATA, FILE_WRITE_EA, FileStandardInfo, GetDiskFreeSpaceExW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -251,8 +254,25 @@ impl Drop for Local {
     }
 }
 
+/// `sid` as text.
+///
+/// # Safety
+/// `sid` points to a valid identifier.
+unsafe fn sid_text(sid: PSID) -> io::Result<String> {
+    let mut text = null_mut();
+    // SAFETY: the caller vouches for `sid`, and the text it becomes ends in NUL.
+    unsafe {
+        check(ConvertSidToStringSidW(sid, &mut text))?;
+        let _free = Local(text.cast());
+        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
+        OsString::from_wide(std::slice::from_raw_parts(text, length))
+            .into_string()
+            .map_err(|_| io::Error::other("unreadable user identifier"))
+    }
+}
+
 /// The security identifier of the user of this process, such as `S-1-5-21-…`.
-fn user_sid() -> io::Result<String> {
+pub fn user_sid() -> io::Result<String> {
     // SAFETY: each buffer is as long as the length given with it and every result is checked.
     unsafe {
         let mut token: HANDLE = null_mut();
@@ -272,15 +292,135 @@ fn user_sid() -> io::Result<String> {
             size_of::<[u64; 16]>() as u32,
             &mut length,
         ))?;
-        let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
-        let mut text = null_mut();
-        check(ConvertSidToStringSidW(sid, &mut text))?;
-        let _free = Local(text.cast());
-        let length = (0..).take_while(|&at| *text.add(at) != 0).count();
-        OsString::from_wide(std::slice::from_raw_parts(text, length))
-            .into_string()
-            .map_err(|_| io::Error::other("unreadable user identifier"))
+        sid_text((*user.as_ptr().cast::<TOKEN_USER>()).User.Sid)
     }
+}
+
+/// The owner and access list to create something with.
+pub struct Access(Local);
+
+impl Access {
+    /// From the text form of Windows (SDDL).
+    pub fn new(list: &str) -> io::Result<Self> {
+        let text: Vec<u16> = list.encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        // SAFETY: the text ends in NUL and the descriptor is freed once.
+        check(unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                text.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            )
+        })?;
+        Ok(Self(Local(descriptor)))
+    }
+
+    /// This user, as the owner, and nobody else.
+    pub fn user_only() -> io::Result<Self> {
+        let sid = user_sid()?;
+        Self::new(&format!("O:{sid}D:P(A;;GA;;;{sid})"))
+    }
+
+    /// What the calls that create something take. It points into `self`, which has to outlive it.
+    pub fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+/// Whether this user owns the open pipe or event `object`, and so created it.
+pub fn owned_by_user(object: &impl AsRawHandle) -> io::Result<bool> {
+    let (mut owner, mut descriptor) = (null_mut(), null_mut());
+    // SAFETY: the handle is open, and the owner points into the descriptor, which is freed last.
+    let owner = unsafe {
+        let status = GetSecurityInfo(
+            object.as_raw_handle(),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _free = Local(descriptor);
+        sid_text(owner)?
+    };
+    Ok(owner == user_sid()?)
+}
+
+const GENERIC_ALL: u32 = 0x1000_0000;
+const GENERIC_WRITE: u32 = 0x4000_0000;
+const GENERIC_READ: u32 = 0x8000_0000;
+/// Every right that changes a file or a directory, or who can change it.
+pub const CHANGE: u32 = GENERIC_ALL
+    | GENERIC_WRITE
+    | DELETE
+    | WRITE_DAC
+    | WRITE_OWNER
+    | FILE_WRITE_DATA
+    | FILE_APPEND_DATA
+    | FILE_WRITE_EA
+    | FILE_WRITE_ATTRIBUTES
+    | FILE_DELETE_CHILD;
+/// [`CHANGE`] and reading.
+pub const READ_OR_CHANGE: u32 = CHANGE | GENERIC_READ | FILE_READ_DATA;
+
+/// Whether the access list of `path` gives any of `rights` to somebody besides this user, the
+/// system and administrators. What only its future contents inherit counts too.
+pub fn open_to_others(path: &Path, rights: u32) -> io::Result<bool> {
+    const ALLOWED: u8 = 0;
+    /// An entry with a condition: it has the same fields, and the condition is taken as met.
+    const ALLOWED_CALLBACK: u8 = 9;
+    let path = wide(path)?;
+    let user = user_sid()?;
+    // The system, administrators, and whoever creates or owns the file.
+    let trusted = [&user, "S-1-5-18", "S-1-5-32-544", "S-1-3-0", "S-1-3-4"];
+    let (mut list, mut descriptor) = (null_mut(), null_mut());
+    // SAFETY: the path ends in NUL; the list and its entries point into the descriptor, which is
+    // freed when this block ends.
+    unsafe {
+        let status = GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut list,
+            null_mut(),
+            &mut descriptor,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _free = Local(descriptor);
+        // Without a list everybody can do everything.
+        if list.is_null() {
+            return Ok(true);
+        }
+        for at in 0..u32::from((*list).AceCount) {
+            let mut entry = null_mut();
+            check(GetAce(list, at, &mut entry))?;
+            let entry = entry.cast::<ACCESS_ALLOWED_ACE>();
+            if !matches!((*entry).Header.AceType, ALLOWED | ALLOWED_CALLBACK)
+                || (*entry).Mask & rights == 0
+            {
+                continue;
+            }
+            let who = sid_text((&raw mut (*entry).SidStart).cast())?;
+            if !trusted.contains(&who.as_str()) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `path` for a Windows call, NUL included. With its prefix it may pass 260 characters.
@@ -310,26 +450,12 @@ fn wide(path: &Path) -> io::Result<Vec<u16>> {
 /// nothing from its parent, and what is created in it gets the same access.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     let sid = user_sid()?;
-    let access = format!("O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
-    let access: Vec<u16> = access.encode_utf16().chain([0]).collect();
+    let access = Access::new(&format!(
+        "O:{sid}D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    ))?;
     let path = wide(path)?;
-    let mut descriptor = null_mut();
-    // SAFETY: both strings end in NUL and the descriptor lives until the directory exists.
-    unsafe {
-        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            access.as_ptr(),
-            SDDL_REVISION_1,
-            &mut descriptor,
-            null_mut(),
-        ))?;
-        let descriptor = Local(descriptor);
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
-            bInheritHandle: 0,
-        };
-        check(CreateDirectoryW(path.as_ptr(), &attributes))
-    }
+    // SAFETY: the path ends in NUL and the access list lives until the directory exists.
+    check(unsafe { CreateDirectoryW(path.as_ptr(), &access.attributes()) })
 }
 
 /// [`create_private_dir`] for `path` and every parent it lacks; an existing one is left as it is.
@@ -453,10 +579,7 @@ mod tests {
     use super::*;
     use std::process::Command;
     use std::time::Instant;
-    use windows_sys::Win32::Security::Authorization::{
-        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
-    };
-    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION};
+    use windows_sys::Win32::Security::Authorization::ConvertSecurityDescriptorToStringSecurityDescriptorW;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
     };
@@ -537,6 +660,20 @@ mod tests {
             let mut expected = vec!["BA", "SY", user];
             expected.sort_unstable();
             assert_eq!(who, expected, "{path:?}: {text}");
+            assert!(!open_to_others(path, READ_OR_CHANGE).unwrap(), "{text}");
+        }
+        // Opened by hand: `Users` may read the file, and write to the directory.
+        for (path, right, only_read) in [
+            (&file, "*S-1-5-32-545:R", true),
+            (&dir, "*S-1-5-32-545:(OI)(CI)M", false),
+        ] {
+            let output = Command::new("icacls")
+                .arg(path)
+                .args(["/grant", right])
+                .output();
+            assert!(output.unwrap().status.success());
+            assert!(open_to_others(path, READ_OR_CHANGE).unwrap());
+            assert_eq!(open_to_others(path, CHANGE).unwrap(), !only_read);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

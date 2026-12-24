@@ -264,6 +264,11 @@ fn sender() -> io::Result<&'static Sender<Job>> {
         .map_err(|error| io::Error::new(error.kind(), error.to_string()))
 }
 
+/// Fail now, and not with the first machine, when children could outlive this process.
+pub fn check_spawner() -> io::Result<()> {
+    sender().map(drop)
+}
+
 #[cfg(target_os = "linux")]
 pub fn spawn_embedded(
     owner: &std::sync::Arc<ProcessOwner>,
