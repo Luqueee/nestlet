@@ -608,9 +608,21 @@ jobs:
           # A prerelease is never the latest release, so the install scripts do not pick a development version.
           prerelease=()
           case "$GITHUB_REF_NAME" in *-dev.*) prerelease=(--prerelease) ;; esac
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${prerelease[@]}" \
-              --notes "nestlet ${GITHUB_REF_NAME#v}: install with install.sh, or install.ps1 on Windows (see README); guest assets are pinned by guest-assets.json."
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            # The changelog: a stable version against the stable one before it, a development version against any.
+            stable=(--exclude-pre-releases)
+            [ "${#prerelease[@]}" -eq 0 ] || stable=()
+            previous=$(gh release list --exclude-drafts "${stable[@]}" --limit 1 --json tagName --jq '.[0].tagName')
+            # What users notice, by the titles of the merged pull requests: feat, fix, perf and breaking changes (`!`).
+            changes=$(gh api --paginate "repos/$GH_REPO/compare/$previous...$GITHUB_REF_NAME" --jq '.commits[].commit.message
+              | split("\n")[0] | select(test("^((feat|fix|perf)(\\([^)]*\\))?!?|[a-z]+(\\([^)]*\\))?!): ")) | "- " + .')
+            {
+              echo "nestlet ${GITHUB_REF_NAME#v}: install with install.sh, or install.ps1 on Windows (see README); guest assets are pinned by guest-assets.json."
+              printf '\n## Changes since %s\n\n%s\n\n' "$previous" "${changes:-No changes that users notice.}"
+              echo "All the commits: https://github.com/$GH_REPO/compare/$previous...$GITHUB_REF_NAME"
+            } > notes.md
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${prerelease[@]}" --notes-file notes.md
+          fi
           cd assets
           gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
