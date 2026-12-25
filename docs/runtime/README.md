@@ -268,7 +268,7 @@ Replace `VERSION` with the selected release. `gh` must be able to verify its att
 
 Nestlet 0.7.3 and later run a host on Apple Silicon Macs, for the current user and without root. Each machine boots an ARM64 Linux guest on Virtualization.framework. You need nothing from Homebrew: the release archive has every program and the guest files.
 
-The host has run on one Mac, a MacBook Pro with an Apple M5 and macOS 27.2.1 ([what ran](conformance-evidence.md#recorded-run-of-the-macos-host-2026-12-24)). The programs are built for macOS 13 and later, but no other version and no other Mac has been tested. The installer refuses an Intel Mac.
+The host has run on one Mac, a MacBook Pro with an Apple M5 and macOS 27.2.1 ([what ran](conformance-evidence.md#recorded-run-of-the-macos-host-2026-12-24)). The programs are built for macOS 13 and later, but no other version and no other Mac has been tested. Logging out and restarting the Mac have not been tested either. The installer refuses an Intel Mac.
 
 ```sh
 curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
