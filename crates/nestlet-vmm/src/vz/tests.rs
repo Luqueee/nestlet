@@ -27,7 +27,8 @@ impl Dir {
         // inheriting a writable descriptor of an executable (ETXTBSY).
         let status = Command::new("/bin/sh")
             .args(["-c", "printf '%s' \"$1\" > \"$2\"", "writer"])
-            .arg(format!("#!/bin/sh\n{body}\n"))
+            // Not `sh`: dash refuses `>&$fd` from descriptor 10 on, which parallel tests reach.
+            .arg(format!("#!/bin/bash\n{body}\n"))
             .arg(&path)
             .status()
             .unwrap();
