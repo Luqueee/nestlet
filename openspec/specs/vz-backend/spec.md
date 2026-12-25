@@ -37,7 +37,7 @@ Each backend SHALL declare its guest platform and, where the guest has one, the 
 - **THEN** the guest platform is macOS aarch64 and no kernel command line is built
 
 ### Requirement: Linux guest machine on Virtualization.framework
-The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with the supplied command line, vCPU count and memory, attach disks as virtio block devices in the order of the machine description, attach an entropy device so the guest's random pool is initialized, and attach no graphics, network, audio or shared-directory device.
+The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with the supplied command line, vCPU count and memory, attach disks as virtio block devices in the order of the machine description, attach an entropy device so the guest's random pool is initialized, and attach no graphics, audio or shared-directory device. It SHALL attach one virtio network device, with the MAC address the runtime names, only when the machine asks for networking.
 
 #### Scenario: Disks and resources
 - **WHEN** a workspace starts with a root disk, a workspace disk and an input disk, 2 vCPUs and 512 MiB
@@ -46,6 +46,10 @@ The VZ backend SHALL boot the supplied Linux kernel and initramfs directly with 
 #### Scenario: Invalid configuration
 - **WHEN** the framework rejects the machine configuration
 - **THEN** the helper exits non-zero with the framework's reason on stderr and start fails with that reason as backend diagnostics
+
+#### Scenario: Machine without networking
+- **WHEN** a machine starts without asking for networking
+- **THEN** its guest has no network device other than its loopback
 
 ### Requirement: Control channel through the named console port
 The VZ backend SHALL connect the guest control channel to the runtime-owned control socket through a virtio console port named `nestlet.control`, passing bytes unchanged in both directions. Readiness bytes and the control protocol SHALL be identical to those used with QEMU. The guest agent SHALL NOT depend on the host side of the port being connected when it opens it. The guest boot console SHALL be captured as diagnostics and SHALL NOT be mixed into the control channel.
@@ -63,7 +67,7 @@ The VZ backend SHALL connect the guest control channel to the runtime-owned cont
 - **THEN** it exits non-zero naming the socket and start fails with cleanup attempted
 
 ### Requirement: Helper process owns the VM
-Each VZ machine SHALL be one helper process. The helper SHALL exit when its VM stops and SHALL stop the VM when it exits for any reason. The runtime SHALL treat helper exit as machine exit and SHALL terminate the VM by terminating the helper. Helper stderr SHALL be reported only as diagnostics labelled `vz`.
+Each VZ machine SHALL be one helper process. The helper SHALL exit when its VM stops or when the runtime that started it is gone, however that runtime ended, and SHALL stop the VM when it exits for any reason. The runtime SHALL treat helper exit as machine exit and SHALL terminate the VM by terminating the helper. Helper stderr SHALL be reported only as diagnostics labelled `vz`.
 
 #### Scenario: Guest powers off
 - **WHEN** the guest stops itself
@@ -72,6 +76,10 @@ Each VZ machine SHALL be one helper process. The helper SHALL exit when its VM s
 #### Scenario: Termination
 - **WHEN** the runtime terminates the machine
 - **THEN** the helper process is gone and no VM it created remains
+
+#### Scenario: Runtime killed
+- **WHEN** the process that started the helper is killed with SIGKILL
+- **THEN** the helper stops its VM and exits by itself
 
 #### Scenario: Missing entitlement
 - **WHEN** the helper lacks the virtualization entitlement
@@ -100,15 +108,19 @@ Disk file names SHALL derive from the backend's disk format. The OCI cache key S
 - **THEN** each gets its own entry with its own format and neither reuses the other's
 
 ### Requirement: Declared capabilities are truthful
-The VZ backend SHALL declare its single guest platform (Linux aarch64 or macOS aarch64), no user-mode network and no host forwarding. A request for networking or host forwards SHALL fail before any instance resource is created, naming the backend and the missing capability.
+The VZ backend SHALL declare its single guest platform (Linux aarch64 or macOS aarch64). It SHALL declare user-mode networking and host forwarding only for a Linux guest and only when the host has its network helper. Any other request for networking or host forwards SHALL fail before any instance resource is created, naming the backend and the missing capability.
 
 #### Scenario: Network requested
-- **WHEN** a workspace requests networking or host forwards on VZ
+- **WHEN** a workspace requests networking or host forwards on VZ for a macOS guest, or without the network helper
 - **THEN** start fails naming `vz` and the missing capability and no instance directory exists afterwards
 
 #### Scenario: Conformance skip
-- **WHEN** the conformance suite runs against VZ
+- **WHEN** the conformance suite runs against VZ without the network helper
 - **THEN** network and forwarding cases are reported as skipped with the missing capability
+
+#### Scenario: Conformance with networking
+- **WHEN** the conformance suite runs against VZ with a Linux guest and the network helper
+- **THEN** the network and forwarding cases run and are not skipped
 
 ### Requirement: Explicit non-support of unproven features
 Documentation and capability declarations SHALL NOT claim for VZ: networking, state save or restore, a minimum macOS version, performance, or any security property, until each is established by a documented run on Apple Silicon. The macOS guest SHALL be claimed only as the `macos-guest` capability bounds it.
