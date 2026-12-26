@@ -166,9 +166,8 @@ ok       socket, NESTLET_SOCKET for the SDKs: /Users/you/.local/state/nestlet/ru
 nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         />
         <p>
-          Machines on a Mac run ARM64 images only. Shared directories, snapshots, forks and{" "}
-          <code>nestlet update</code> are not available: the host refuses them by name. To update,
-          run the installer and <code>nestlet daemon install</code> again. The{" "}
+          Machines on a Mac run ARM64 images only. Shared directories, snapshots and forks are not
+          available: the host refuses them by name. The{" "}
           <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host">
             macOS host reference
           </a>{" "}
@@ -204,14 +203,24 @@ nestlet daemon install`}
           </code>
         </p>
         <p>
-          To update, run the installer with the new version and then{" "}
-          <code>nestlet daemon install</code>. Running machines stop. <code>nestlet update</code>,
-          shared directories, memory snapshots, system disks, <code>build</code> and bridges are not
+          Shared directories, memory snapshots, system disks, <code>build</code> and bridges are not
           available, and neither are the Go and Python SDKs. The{" "}
           <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#windows-host">
             Windows host reference
           </a>{" "}
           lists every difference.
+        </p>
+
+        <h2 id="update-macos-windows">Update on macOS and Windows</h2>
+        <p>
+          If you used the installer, <code>nestlet update</code> installs a newer signed release and
+          updates a host you had set up. It asks before it stops running machines, and leaves a
+          stopped host stopped. <code>--channel stable|dev</code> picks the channel.{" "}
+          <code>--branch</code> is Linux only.
+        </p>
+        <p>
+          Version 0.7.4 and earlier do not have the command on these systems. Run the installer once
+          more, then <code>nestlet daemon install</code>. This stops running machines.
         </p>
 
         <h2>Run a command</h2>

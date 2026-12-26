@@ -35,7 +35,6 @@ mod foreground;
 mod help;
 #[cfg(target_os = "macos")]
 mod launchd;
-#[cfg(target_os = "linux")]
 mod provenance;
 #[cfg(target_os = "linux")]
 mod setup;
@@ -44,7 +43,6 @@ mod signin;
 #[cfg(windows)]
 pub use signin::start_at_signin;
 mod terminal;
-#[cfg(target_os = "linux")]
 mod update;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -569,16 +567,7 @@ pub async fn cli(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<u
         args::Command::Setup(options) => return Ok(launchd::setup(&options)?),
         #[cfg(windows)]
         args::Command::Setup(options) => return signin::setup(&options).await,
-        #[cfg(target_os = "linux")]
         args::Command::Update { channel, yes } => return update::run(channel, yes).await,
-        #[cfg(target_os = "macos")]
-        args::Command::Update { .. } => {
-            return Err(error("`nestlet update` is not available on macOS: run the installer again (curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh)").into());
-        }
-        #[cfg(windows)]
-        args::Command::Update { .. } => {
-            return Err(error("`nestlet update` is not available on Windows: run the installer again (powershell -c \"irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex\")").into());
-        }
         _ => host_socket(host)?,
     };
     // A host that died while starting leaves its cause next to the socket.

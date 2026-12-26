@@ -276,7 +276,7 @@ nestlet daemon install
 nestlet run -it alpine /bin/sh
 ```
 
-`nestlet daemon install` checks the guest files, registers `nestletd` as a launch agent (`~/Library/LaunchAgents/dev.nestlet.nestletd.plist`), starts it and prints its socket. launchd starts it again at each login, and at most a minute after a crash. A repeated `nestlet daemon install` restarts the host, which stops the running machines. To update, run `install.sh` and `nestlet daemon install` again: `nestlet update` is refused on macOS.
+`nestlet daemon install` checks the guest files, registers `nestletd` as a launch agent (`~/Library/LaunchAgents/dev.nestlet.nestletd.plist`), starts it and prints its socket. launchd starts it again at each login, and at most a minute after a crash. A repeated `nestlet daemon install` restarts the host, which stops the running machines. To update, run [`nestlet update`](#updating-on-macos-and-windows).
 
 | Location | Default on macOS |
 | --- | --- |
@@ -331,7 +331,7 @@ the Windows Hypervisor Platform is not enabled: run `Enable-WindowsOptionalFeatu
 | Configuration | `%LOCALAPPDATA%\nestlet\host.json` |
 | Programs and guest files | `%LOCALAPPDATA%\nestlet\versions\<version>\`, with `%LOCALAPPDATA%\nestlet\bin` on your `PATH` |
 
-To update, run the installer again with the new version, then `nestlet daemon install`. The installer stops the running host first, and its machines with it. `nestlet update` is not available on Windows.
+To update, run [`nestlet update`](#updating-on-macos-and-windows).
 
 What differs from a Linux host:
 
@@ -344,13 +344,13 @@ What differs from a Linux host:
 
 ### Updating
 
-`nestlet update` replaces `nestlet`, `nestletd` and the shell completion that `install.sh` wrote, then runs `nestlet daemon install` for each daemon on the machine that is behind. The release must carry the signature of Nestlet's release workflow; otherwise nothing changes. The system daemon needs sudo, and its step downloads and verifies the release again.
+On Linux, `nestlet update` replaces `nestlet`, `nestletd` and the shell completion that `install.sh` wrote, then runs `nestlet daemon install` for each daemon on the machine that is behind. The release must carry the signature of Nestlet's release workflow; otherwise nothing changes. The system daemon needs sudo, and its step downloads and verifies the release again.
 
 A running daemon restarts and its machines stop, so the command asks first. Kept machines can be started again; machines run with `--rm` are lost. A script passes `--yes`. If a daemon cannot be updated, the command exits nonzero and prints what to run; the new CLI works with the old daemon in the meantime. A `nestletd` started by hand has to be restarted by hand.
 
 `nestlet update --channel dev` also offers development versions (`X.Y.Z-dev.N`), and `--channel stable` goes back to the newest stable one. The choice is kept in `$XDG_STATE_HOME/nestlet/channel`, or in `/var/lib/nestlet/channel` for root. Without `--channel` the command never installs a lower version. It also refuses a version whose daemon could not open the current state database.
 
-`nestlet update --branch NAME` installs the newest build of a branch of the Nestlet repository, `main` included, without waiting for a release. Later updates follow that branch until `nestlet update --channel stable` returns to published versions. `nestlet --version` then ends in the commit, as in `0.7.0+1a2b3c4d`. On a machine without Nestlet, run `install.sh` first.
+On Linux only, `nestlet update --branch NAME` installs the newest build of a branch of the Nestlet repository, `main` included, without waiting for a release. Later updates follow that branch until `nestlet update --channel stable` returns to published versions. `nestlet --version` then ends in the commit, as in `0.7.0+1a2b3c4d`. On a machine without Nestlet, run `install.sh` first.
 
 - GitHub gives these builds only to signed-in users: run `gh auth login`, or set `GH_TOKEN`. Installing a branch as the system daemon needs it too.
 - The build must be signed for that branch and commit. Forks have no builds.
@@ -359,6 +359,14 @@ A running daemon restarts and its machines stop, so the command asks first. Kept
 - Two branches can use the same state database version for different contents. When a branch changes the database, the command asks first, even without a daemon. Use a test machine for those.
 
 When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`, and `update` refuses to return to them because they do not say which state database they use: run `install.sh`, then `nestlet daemon install`.
+
+#### Updating on macOS and Windows
+
+`nestlet update` works for an installation made by `install.sh` on macOS or `install.ps1` on Windows. It installs only a release whose signature it verified, keeps the previous version on disk and runs `nestlet daemon install` if the host was set up. `--channel stable|dev` works as on Linux. `--branch` is Linux only: there are no branch builds for macOS or Windows.
+
+The command asks before it stops running machines, and `--yes` accepts. A host that was stopped is stopped again after the update.
+
+Version 0.7.4 and earlier do not have the command on these systems. Run the installer once more, then `nestlet daemon install`; this restarts the host and stops its machines. Versions after 0.7.4 can use `nestlet update`.
 
 When upgrading an older installation, stop and disable `nestlet.socket` and `nestlet.service` explicitly in the affected system or user scope before installing the new units. Doing so can interrupt or destroy running machines. Installation refuses while the old units are active or enabled and does not stop them for you. The socket paths do not change.
 
