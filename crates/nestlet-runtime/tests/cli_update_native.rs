@@ -596,10 +596,11 @@ mod native {
             rig.version(version, version);
         }
         rig.host("0.0.1", true);
-        let output = rig.update(&[]);
+        // `dev`: the crate may be at a development version, which `stable` does not offer.
+        let output = rig.update(&["--channel", "dev"]);
         assert!(!output.status.success());
         assert!(text(&output.stderr).contains("--yes"));
-        success(&rig.update(&["--yes"]));
+        success(&rig.update(&["--channel", "dev", "--yes"]));
         rig.assert_host_at(VERSION);
         rig.assert_directories(&["running", VERSION, "0.0.1"]);
         assert!(text(&rig.update(&[]).stdout).contains("up to date"));
