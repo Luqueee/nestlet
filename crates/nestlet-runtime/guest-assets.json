@@ -1,15 +1,15 @@
 {
-  "version": "0.7.5-dev.2",
+  "version": "0.7.5",
   "base_url": "https://github.com/Luqueee/nestlet/releases/download/v{version}/",
   "files": [
     { "name": "kernel", "size": 13480960, "sha256": "4e852f3ac513e310465fc02252387646e84ac7182dd401dc976e875e4c771bba" },
-    { "name": "initramfs.cpio.gz", "size": 1788559, "sha256": "a7240b3545aaabe9574107bd9098ac0531a8596c608c8cd81c5542b5542e1281" },
+    { "name": "initramfs.cpio.gz", "size": 1787904, "sha256": "4580c576baedccc76257c44a28e1be81a1cac45da2c0ba2cde4cc653d0c9c511" },
     { "name": "boot.qcow2", "size": 196616, "sha256": "a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c" },
     { "name": "blank.qcow2", "size": 8781824, "sha256": "de7d39c97a1b923e37ea3bd355367a606aaecaf5ec5274c8ec307c34dffd1d25" }
   ],
   "aarch64_files": [
     { "name": "kernel", "size": 71059968, "sha256": "803d43b522045c4870fe7c794b794102eeca9321029bfd75896f5fb63497e934" },
-    { "name": "initramfs.cpio.gz", "size": 1708906, "sha256": "a728c3652d890ac02a19f19ab5cc24765512b48026cb84a6f52df21b554f7ae6" },
+    { "name": "initramfs.cpio.gz", "size": 1708891, "sha256": "4b78049f9289ea8eb499819ec91288014a0b946f66b51dfb019511903eddc1c8" },
     { "name": "boot.raw", "size": 16777216, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
     { "name": "blank.raw", "size": 17179869184, "sha256": "53feffdfd14e9035a10ea024ec20baa597aa6b3d0fb87db1c4fc5b19e9a476d6" }
   ]
