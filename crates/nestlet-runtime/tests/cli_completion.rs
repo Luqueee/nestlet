@@ -144,6 +144,22 @@ fn the_host_is_not_asked_elsewhere_and_no_answer_leaves_the_options() {
 }
 
 #[test]
+fn cp_offers_machines_with_a_colon_and_local_files() {
+    let dir = tempfile::tempdir().unwrap();
+    stub(dir.path(), "echo web");
+    let local = dir.path().join("web-report");
+    fs::write(&local, "").unwrap();
+    let local = local.display().to_string();
+    let prefix = format!("{}/web-", dir.path().display());
+    // Bash: the other shells hand files to their own completion functions.
+    let offered = |words: &[&str]| complete("bash", dir.path(), words).unwrap();
+    assert_eq!(offered(&["nestlet", "cp", "we"]), ["web:"]);
+    assert_eq!(offered(&["nestlet", "cp", &prefix]), [local]);
+    assert!(offered(&["nestlet", "cp", "web", ":", "/a"]).is_empty());
+    assert!(offered(&["nestlet", "cp", "--exclude", ""]).is_empty());
+}
+
+#[test]
 fn a_host_that_does_not_answer_gives_nothing_within_a_second() {
     let dir = tempfile::tempdir().unwrap();
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();

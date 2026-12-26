@@ -50,7 +50,7 @@ pub(super) fn main() {
     emit("Run and manage lightweight virtual machines.\n");
     println!("{}", super::style("MACHINES", "1"));
     emit(
-        "  run         Start a machine\n  exec        Run a command in a machine\n  ps, list    List machines and resource usage\n  start       Start a stopped machine\n  stop        Stop a machine\n  rm          Remove a machine\n  snapshot    Save the disk of a machine under a name\n  snapshots   List or remove snapshots\n  fork        Fork a machine\n  volume      Manage shared volumes",
+        "  run         Start a machine\n  exec        Run a command in a machine\n  cp          Copy files with a machine\n  ps, list    List machines and resource usage\n  start       Start a stopped machine\n  stop        Stop a machine\n  rm          Remove a machine\n  snapshot    Save the disk of a machine under a name\n  snapshots   List or remove snapshots\n  fork        Fork a machine\n  volume      Manage shared volumes",
     );
     println!("\n{}", super::style("SYSTEM", "1"));
     emit(
@@ -119,6 +119,9 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
             "Usage: nestlet run [-i|-t|-it] [--rm] [--name NAME] [--network]\n  [--volume NAME:GUEST_PATH[:ro|rw,uid=N,gid=N]]... IMAGE [COMMAND [ARG...]]\n       nestlet run [OPTIONS] --snapshot NAME [COMMAND [ARG...]]\n\n--snapshot starts from a disk snapshot instead of an image.\nA bare `nestlet run` opens an Alpine shell. Without --rm the machine stays running.\nVolumes default to read-write and guest owner 0:0; multiple machines may mount one."
         }
         "exec" => "Usage: nestlet exec [-i|-t|-it] MACHINE COMMAND [ARG...]",
+        "cp" => {
+            "Usage: nestlet cp [--exclude NAME]... SOURCE DEST\n\nCopy a file or a directory between this computer and a running machine. One of SOURCE and DEST is MACHINE:PATH, with an absolute PATH.\nIf DEST is a directory the copy goes inside it, otherwise it takes that name. A SOURCE of . or ending in /. copies the contents of the directory.\n--exclude NAME skips every file or directory of that name.\nThe image of the machine needs sh and tar."
+        }
         "ps" | "list" => {
             "Usage: nestlet ps | list\n\nShow name, status, image, uptime and guest CPU/memory consumption."
         }

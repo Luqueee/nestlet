@@ -14,7 +14,7 @@ use crate::host_grpc::machines::wire;
 
 const QUEUE: usize = 4;
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
-const ATTACH_TIMEOUT: Duration = Duration::from_secs(15);
+pub(super) const ATTACH_TIMEOUT: Duration = Duration::from_secs(15);
 type Error = Box<dyn std::error::Error>;
 
 fn error(message: &'static str) -> Error {
@@ -134,7 +134,7 @@ pub(super) async fn exec(
     result
 }
 
-fn process_start(
+pub(super) fn process_start(
     machine_id: String,
     argv: Vec<String>,
     env: HashMap<String, String>,
@@ -360,7 +360,7 @@ fn start_failure(status: &tonic::Status, network: bool) -> Error {
     }
 }
 
-fn exit_code(exit: wire::ProcessExit) -> Option<u8> {
+pub(super) fn exit_code(exit: wire::ProcessExit) -> Option<u8> {
     match exit.outcome {
         Some(wire::process_exit::Outcome::Code(code)) if (0..=255).contains(&code) => {
             Some(code as u8)

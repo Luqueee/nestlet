@@ -29,6 +29,7 @@ mod bootstrap;
 mod boundary;
 mod client;
 mod completion;
+mod copy;
 #[cfg(target_os = "linux")]
 mod daemon;
 mod foreground;
@@ -695,6 +696,19 @@ async fn serve(command: args::Command, socket: PathBuf) -> Result<u8, Box<dyn Er
             let machine = resolve(&mut client, &machine).await?;
             let env = terminal_env(tty, if tty { env::var_os("TERM") } else { None });
             foreground::exec(client, machine.machine_id, argv, env, stdin, tty).await
+        }
+        args::Command::Copy(transfer) => {
+            let mut client = connect(&socket).await?;
+            let machine = resolve(&mut client, &transfer.machine).await?;
+            if machine.state != wire::MachineState::Running as i32 {
+                return Err(error(format!(
+                    "machine {} is not running",
+                    safe(&transfer.machine)
+                ))
+                .into());
+            }
+            copy::run(client, machine.machine_id, transfer).await?;
+            Ok(0)
         }
         args::Command::Stop(reference) => {
             let mut client = connect(&socket).await?;

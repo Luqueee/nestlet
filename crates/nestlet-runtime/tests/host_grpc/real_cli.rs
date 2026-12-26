@@ -682,3 +682,72 @@ async fn real_qemu_detached_cli() {
     assert_eq!(ps.stdout, b"NAME\tSTATUS\tIMAGE\tUPTIME\tRESOURCES\n");
     assert!(!host.has_instance_files());
 }
+
+#[tokio::test]
+#[ignore = "requires QEMU/KVM, pinned control fixture, rebuilt static guest agent and static BusyBox shell"]
+async fn real_qemu_copy_cli() {
+    let agent = PathBuf::from(env::var_os("NESTLET_FOREGROUND_AGENT").unwrap());
+    let shell = PathBuf::from(env::var_os("NESTLET_CLI_SMOKE_SHELL").unwrap());
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    let host = launch_with(root.path(), Some(&agent), Some(&shell), false);
+    fs::write(&host.gate, b"").unwrap();
+    let socket = root.path().join("host.sock");
+    let observer = timeout(WAIT, channel(socket.clone())).await.unwrap();
+    load_fixtures(&observer, root.path()).await;
+
+    let local = tempfile::tempdir().unwrap();
+    let path = |name: &str| local.path().join(name).to_str().unwrap().to_owned();
+    fs::create_dir_all(path("src/a/node_modules")).unwrap();
+    fs::create_dir_all(path("src/node_modules")).unwrap();
+    fs::write(path("src/a/file"), "data").unwrap();
+    fs::write(path("src/node_modules/x"), "no").unwrap();
+    std::os::unix::fs::symlink("a/file", path("src/link")).unwrap();
+    // The fixture disk is small: the 200 MiB trial needs a catalog image on a real host.
+    let big: Vec<u8> = (0..8u32 << 20).map(|i| (i ^ (i >> 13)) as u8).collect();
+    fs::write(path("big"), &big).unwrap();
+
+    let started = capture(
+        &socket,
+        &["run", "--name", "box", "fixture", "/bin/busybox", "true"],
+        None,
+    )
+    .await;
+    success(&started, 0);
+    let fails = async |args: &[&str], reason: &str| {
+        let output = capture(&socket, args, None).await;
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?}");
+        assert!(error.contains(reason), "{args:?}: {error}");
+    };
+    let ok = async |args: &[&str]| success(&capture(&socket, args, None).await, 0);
+
+    // The fixture image has no `tar` until BusyBox links its applets.
+    fails(&["cp", &path("src"), "box:/app"], "no `tar`").await;
+    ok(&["exec", "box", "/bin/busybox", "--install", "-s", "/bin"]).await;
+
+    // A new name takes the contents; an existing directory takes the source under its name.
+    ok(&["cp", "--exclude", "node_modules", &path("src"), "box:/app"]).await;
+    ok(&["exec", "box", "/bin/sh", "-c", "[ -f /app/a/file ] && [ -L /app/link ] && [ ! -e /app/node_modules ] && [ ! -e /app/a/node_modules ]"]).await;
+    ok(&["cp", "box:/app", &path("out")]).await;
+    assert_eq!(fs::read(path("out/a/file")).unwrap(), b"data");
+    assert_eq!(
+        fs::read_link(path("out/link")).unwrap(),
+        Path::new("a/file")
+    );
+    ok(&["cp", "box:/app", &path("out")]).await;
+    assert_eq!(fs::read(path("out/app/a/file")).unwrap(), b"data");
+
+    ok(&["cp", &path("big"), "box:/var/new/big"]).await;
+    ok(&["cp", "box:/var/new/big", &path("back")]).await;
+    assert!(fs::read(path("back")).unwrap() == big, "large round trip");
+
+    fails(&["cp", "box:/nothing", &path("none")], "/nothing").await;
+    fails(&["cp", &path("nothing"), "box:/app"], "nothing").await;
+    assert!(!Path::new(&path("none")).exists());
+    ok(&["stop", "box"]).await;
+    fails(&["cp", "box:/app", &path("none")], "is not running").await;
+    ok(&["rm", "-f", "box"]).await;
+}

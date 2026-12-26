@@ -1,10 +1,11 @@
 //! The CLI is a client of the machines API: its machine-facing modules use the generated wire types
 //! and client and the socket or pipe, not host internals (`architecture-governance`). `setup` and
 //! `assets` install the local host and are exempt.
-const MACHINE_FACING: [(&str, &str); 5] = [
+const MACHINE_FACING: [(&str, &str); 6] = [
     ("cli.rs", include_str!("../cli.rs")),
     ("cli/args.rs", include_str!("args.rs")),
     ("cli/client.rs", include_str!("client.rs")),
+    ("cli/copy.rs", include_str!("copy.rs")),
     ("cli/foreground.rs", include_str!("foreground.rs")),
     ("cli/terminal.rs", include_str!("terminal.rs")),
 ];

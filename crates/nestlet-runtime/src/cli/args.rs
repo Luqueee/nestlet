@@ -1,4 +1,8 @@
-use std::{ffi::OsString, io, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    io,
+    path::PathBuf,
+};
 
 use super::wire;
 
@@ -30,6 +34,18 @@ pub(super) struct Mount {
     pub read_only: bool,
     pub guest_uid: Option<u32>,
     pub guest_gid: Option<u32>,
+}
+
+/// `cp [--exclude NAME]... SOURCE DEST`, one side being `MACHINE:PATH`.
+#[derive(Debug, PartialEq)]
+pub(super) struct Transfer {
+    pub machine: String,
+    /// The absolute path in the machine.
+    pub guest: String,
+    pub local: PathBuf,
+    /// Whether the local side is the source.
+    pub into_machine: bool,
+    pub exclude: Vec<String>,
 }
 
 /// `--volume-mode` of `snapshot` and `fork`: absent is left to the host, which refuses it when
@@ -116,6 +132,7 @@ pub(super) enum Command {
         stdin: bool,
         tty: bool,
     },
+    Copy(Transfer),
     Stop(String),
     Start(String),
     Rm {
@@ -152,6 +169,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
             "daemon",
             "run",
             "exec",
+            "cp",
             "ps",
             "list",
             "stop",
@@ -201,6 +219,7 @@ pub(super) const COMPLETIONS: &[(&str, &[&str])] = &[
         ],
     ),
     ("exec", &["-i", "-t", "-it", "--help"]),
+    ("cp", &["--exclude", "--help"]),
     ("rm", &["-f", "--help"]),
     ("snapshot", &["--memory", "--volume-mode", "--help"]),
     ("snapshots", &["rm", "--help"]),
@@ -464,6 +483,65 @@ fn parse_checkpoint(
     })
 }
 
+/// `MACHINE:PATH` with an absolute PATH; anything else is a local path. On Windows a drive letter
+/// is one.
+fn remote(arg: &OsStr, windows: bool) -> Option<(&str, &str)> {
+    let (machine, path) = arg.to_str()?.split_once(':')?;
+    let drive = windows && machine.len() == 1 && machine.as_bytes()[0].is_ascii_alphabetic();
+    (!drive
+        && !machine.is_empty()
+        && !machine.contains(['/', '\\'])
+        && path.starts_with('/')
+        && !path.contains('\0'))
+    .then_some((machine, path))
+}
+
+fn parse_copy(mut args: impl Iterator<Item = OsString>) -> io::Result<Command> {
+    let (mut exclude, mut operands, mut separator) = (Vec::new(), Vec::new(), false);
+    while let Some(arg) = args.next() {
+        let text = arg.to_str().unwrap_or_default();
+        if !separator && text == "--" {
+            separator = true;
+        } else if !separator && text.starts_with('-') {
+            let name = if text == "--exclude" {
+                args.next().and_then(|value| value.into_string().ok())
+            } else {
+                text.strip_prefix("--exclude=").map(str::to_owned)
+            }
+            .ok_or_else(invalid)?;
+            if matches!(name.as_str(), "" | "." | "..") || name.contains(std::path::is_separator) {
+                return Err(io::Error::other(
+                    "--exclude takes the name of a file or directory, not a path",
+                ));
+            }
+            exclude.push(name);
+        } else {
+            operands.push(arg);
+        }
+    }
+    let [source, dest]: [OsString; 2] = operands.try_into().map_err(|_| invalid())?;
+    let windows = cfg!(windows);
+    let (side, local, into_machine) = match (remote(&source, windows), remote(&dest, windows)) {
+        (Some(side), None) => (side, &dest, false),
+        (None, Some(side)) => (side, &source, true),
+        _ => {
+            return Err(io::Error::other(
+                "exactly one of SOURCE and DEST must be MACHINE:PATH, with an absolute PATH",
+            ));
+        }
+    };
+    if local.is_empty() {
+        return Err(invalid());
+    }
+    Ok(Command::Copy(Transfer {
+        machine: side.0.to_owned(),
+        guest: side.1.to_owned(),
+        local: local.into(),
+        into_machine,
+        exclude,
+    }))
+}
+
 fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
     let mut args = args;
     let Some(command) = args.next() else {
@@ -601,6 +679,9 @@ fn parse_command(args: impl Iterator<Item = OsString>) -> io::Result<Command> {
         } else {
             Command::Start(machine)
         });
+    }
+    if command == "cp" {
+        return parse_copy(args);
     }
     if command == "volume" {
         return parse_volume(args);
@@ -885,6 +966,63 @@ mod tests {
         ] {
             assert!(parse_str(args).is_err(), "{args:?}");
         }
+    }
+
+    #[test]
+    fn copy_takes_one_machine_side_and_excludes() {
+        let copy = |machine: &str, guest: &str, local: &str, into_machine, exclude: &[&str]| {
+            Command::Copy(Transfer {
+                machine: machine.into(),
+                guest: guest.into(),
+                local: local.into(),
+                into_machine,
+                exclude: exclude.iter().map(|&name| name.to_owned()).collect(),
+            })
+        };
+        assert_eq!(
+            parse_str(&[
+                "cp",
+                "--exclude",
+                "node_modules",
+                "--exclude=.git",
+                ".",
+                "t:/app"
+            ])
+            .unwrap(),
+            copy("t", "/app", ".", true, &["node_modules", ".git"])
+        );
+        assert_eq!(
+            parse_str(&["cp", "web:/app/a:b", "./x:/y"]).unwrap(),
+            copy("web", "/app/a:b", "./x:/y", false, &[])
+        );
+        assert_eq!(
+            parse_str(&["cp", "--", "-file", "web:/"]).unwrap(),
+            copy("web", "/", "-file", true, &[])
+        );
+        assert_eq!(
+            parse_str(&["cp", "--help"]).unwrap(),
+            Command::HelpFor("cp".into())
+        );
+        for args in [
+            &["cp"][..],
+            &["cp", "a"],
+            &["cp", "a", "b"],
+            &["cp", "a:/x", "b:/y"],
+            &["cp", "a:x", "b"],
+            &["cp", "a", "b:/x", "c"],
+            &["cp", "-r", "a", "b:/x"],
+            &["cp", "--exclude", "a/b", "a", "b:/x"],
+            &["cp", "--exclude", "", "a", "b:/x"],
+            &["cp", "a", "b:/x", "--exclude"],
+            &["cp", "", "b:/x"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?}");
+        }
+        assert_eq!(remote(OsStr::new("C:/dir"), true), None);
+        assert_eq!(remote(OsStr::new("c:\\dir"), true), None);
+        assert_eq!(remote(OsStr::new("C:/dir"), false), Some(("C", "/dir")));
+        assert_eq!(remote(OsStr::new("db:/dir"), true), Some(("db", "/dir")));
+        assert_eq!(remote(OsStr::new("..\\a:/x"), true), None);
     }
 
     #[test]
