@@ -43,7 +43,7 @@ export default function Installation() {
               items={[
                 "Windows x86-64. Tested on Windows Server 2025 build 26100 in a virtual machine only; Windows 11 and physical computers are not tested",
                 "The Windows Hypervisor Platform turned on",
-                "A development version: no stable release has a Windows build yet",
+                "Nestlet 0.7.4 or later",
               ]}
             />
             <Note title="No systemd?">
@@ -176,17 +176,15 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
 
         <h2 id="windows">Set up the host on Windows</h2>
         <p>
-          Pick a development version (<code>X.Y.Z-dev.N</code>) on the{" "}
-          <a href="https://github.com/Luqueee/nestlet/releases">releases page</a>. In PowerShell,
-          install it and set up the host:
+          In PowerShell, install Nestlet:
         </p>
         <CodeBlock
           lang="PowerShell"
           label="PowerShell"
-          code={`$env:NESTLET_VERSION = 'X.Y.Z-dev.N'
-irm https://github.com/Luqueee/nestlet/releases/download/vX.Y.Z-dev.N/install.ps1 | iex
-nestlet daemon install`}
+          code={`powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"`}
         />
+        <p>Open a new terminal, so that <code>nestlet</code> is on your PATH, and set up the host:</p>
+        <CodeBlock lang="PowerShell" label="PowerShell" code="nestlet daemon install" />
         <p>
           The installer puts the programs, QEMU and the guest files in{" "}
           <code>%LOCALAPPDATA%\nestlet</code> and adds <code>nestlet</code> to your PATH.{" "}
