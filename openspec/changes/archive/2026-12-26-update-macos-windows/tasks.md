@@ -13,5 +13,5 @@
 
 ## 3. Trial with published versions
 
-- [ ] 3.1 With permission, publish two development versions and update from the first to the second on the Windows VM, with a kept machine, host running and stopped.
-- [ ] 3.2 The same on a Mac, with the permission of its owner and without restarting it.
+- [x] 3.1 With permission, publish two development versions and update from the first to the second on the Windows VM, with a kept machine, host running and stopped.
+- [x] 3.2 The same on a Mac, with the permission of its owner and without restarting it.
