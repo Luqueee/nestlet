@@ -175,15 +175,15 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         </p>
 
         <h2 id="windows">Set up the host on Windows</h2>
-        <p>
-          In PowerShell, install Nestlet:
-        </p>
+        <p>In PowerShell, install Nestlet:</p>
         <CodeBlock
           lang="PowerShell"
           label="PowerShell"
           code={`powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"`}
         />
-        <p>Open a new terminal, so that <code>nestlet</code> is on your PATH, and set up the host:</p>
+        <p>
+          Open a new terminal, so that <code>nestlet</code> is on your PATH, and set up the host:
+        </p>
         <CodeBlock lang="PowerShell" label="PowerShell" code="nestlet daemon install" />
         <p>
           The installer puts the programs, QEMU and the guest files in{" "}
