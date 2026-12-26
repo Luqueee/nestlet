@@ -301,16 +301,7 @@ Nestlet runs a host on Windows x86-64 for the current user. Each machine boots a
 
 The host has been tested on Windows Server 2025 build 26100 in a virtual machine only. Windows 11, physical computers, Windows Terminal and third-party antivirus programs have not been tested. The installer refuses Windows on any other architecture.
 
-No stable release has a Windows build yet. Pick a development version (`X.Y.Z-dev.N`) on the [releases page](https://github.com/Luqueee/nestlet/releases) and run this in PowerShell:
-
-```powershell
-$env:NESTLET_VERSION = 'X.Y.Z-dev.N'
-irm https://github.com/Luqueee/nestlet/releases/download/vX.Y.Z-dev.N/install.ps1 | iex
-nestlet daemon install
-nestlet run -it alpine /bin/sh
-```
-
-Once a stable release has a Windows build, the install command is the one below. Open a new terminal after it, so that `nestlet` is on your `PATH`.
+Install with this command in PowerShell; releases 0.7.4 and later have a Windows build. Open a new terminal after it, so that `nestlet` is on your `PATH`, then run `nestlet daemon install`.
 
 ```powershell
 powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"
