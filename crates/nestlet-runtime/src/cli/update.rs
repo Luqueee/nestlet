@@ -1,18 +1,31 @@
 //! `nestlet update`: replace `nestlet` and `nestletd` with a verified release or branch build and bring the installed
 //! daemons to it. Nothing changes until the release is verified and the user has agreed.
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+#[cfg(target_os = "linux")]
 use std::{
     env,
     error::Error,
+    io::{Read, Seek, SeekFrom},
+    os::unix::fs::PermissionsExt,
+};
+use std::{
     fs, io,
-    io::{IsTerminal, Read, Seek, SeekFrom, Write},
-    os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt},
+    io::{IsTerminal, Write},
     path::{Path, PathBuf},
     process::Command,
 };
 
-use super::{args::Channel, bootstrap, daemon, error, provenance, setup};
+use super::{args::Channel, error};
+#[cfg(target_os = "linux")]
+use super::{bootstrap, daemon, provenance, setup};
 use crate::install;
+
+#[cfg(not(target_os = "linux"))]
+mod installed;
+#[cfg(not(target_os = "linux"))]
+pub(super) use installed::run;
 
 /// `X.Y.Z` with a last field of `u64::MAX`, or `X.Y.Z-dev.N`, which so sorts before it.
 type Version = (u64, u64, u64, u64);
@@ -48,18 +61,18 @@ fn state_version_of(program: &Path) -> Option<i64> {
     ask(program, "--state-version")?.parse().ok()
 }
 
+#[cfg(unix)]
 /// Whether `path` exists and is this user's: under `sudo`, `HOME` may still be the caller's.
 fn mine(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.uid() == rustix::process::geteuid().as_raw())
 }
 
 fn channel_file() -> io::Result<PathBuf> {
-    let dir = if rustix::process::geteuid().is_root() {
-        install::SYSTEM_STATE.into()
-    } else {
-        install::state_dir()?
-    };
-    Ok(dir.join("channel"))
+    #[cfg(unix)]
+    if rustix::process::geteuid().is_root() {
+        return Ok(Path::new(install::SYSTEM_STATE).join("channel"));
+    }
+    Ok(install::state_dir()?.join("channel"))
 }
 
 fn read_channel(file: &Path) -> io::Result<Channel> {
@@ -86,10 +99,9 @@ fn read_channel(file: &Path) -> io::Result<Channel> {
 }
 
 fn write_channel(file: &Path, channel: &Channel) -> io::Result<()> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(file.parent().expect("the channel file has a parent"))?;
+    nestlet_vmm::sys::create_private_dir_all(
+        file.parent().expect("the channel file has a parent"),
+    )?;
     let text = match channel {
         Channel::Stable => "stable\n",
         Channel::Dev => "dev\n",
@@ -98,6 +110,7 @@ fn write_channel(file: &Path, channel: &Channel) -> io::Result<()> {
     fs::write(file, text)
 }
 
+#[cfg(target_os = "linux")]
 /// `bin/<name>` of the archive as an executable file in `dir`, deleted unless it is persisted.
 fn extract(archive: &mut fs::File, name: &str, dir: &Path) -> io::Result<tempfile::TempPath> {
     archive.seek(SeekFrom::Start(0))?;
@@ -120,9 +133,10 @@ fn extract(archive: &mut fs::File, name: &str, dir: &Path) -> io::Result<tempfil
     Err(error(format!("the release has no {member}")))
 }
 
-/// The scripts `install.sh` wrote; the shell startup files only point at them.
-fn refresh_completions(cli: &Path) -> io::Result<()> {
-    let data = install::data_home()?.join("nestlet");
+/// The scripts `install.sh` wrote in `data`, the directory of Nestlet in the user's data; the shell
+/// startup files only point at them.
+#[cfg(unix)]
+fn refresh_completions(cli: &Path, data: &Path) -> io::Result<()> {
     for (shell, path) in [
         ("bash", data.join("completion.bash")),
         ("zsh", data.join("completion.zsh")),
@@ -184,6 +198,48 @@ fn install_daemon(cli: &Path, flags: &[&str]) -> io::Result<()> {
     Err(error(status.to_string()))
 }
 
+/// Says that the installed version, newer than `name` of the channel, stays.
+fn ahead(channel: &Channel, name: &str, own: &str) {
+    println!(
+        "nestlet {own} is ahead of the {channel} ({name}): `nestlet update --channel {}` goes back",
+        if *channel == Channel::Dev {
+            "dev"
+        } else {
+            "stable"
+        }
+    );
+}
+
+/// Whether `state`, the state database of the version `name`, is newer than `current`, that of the
+/// installed one. A version that could not open the database is refused.
+fn newer_state(state: Option<i64>, current: i64, name: &str) -> io::Result<bool> {
+    match state {
+        None => Err(error(format!(
+            "nestlet {name} does not say which state database it uses, so it may be unable to open yours; nothing changed"
+        ))),
+        Some(state) if state < current => Err(error(format!(
+            "nestlet {name} uses version {state} of the state database and yours may already be at version {current}: its daemon would not start. Wait for a version that reads it; nothing changed"
+        ))),
+        Some(state) => Ok(state > current),
+    }
+}
+
+fn announce(
+    own: &str,
+    name: &str,
+    channel: &Channel,
+    choice: &Option<Channel>,
+    saved: &io::Result<Channel>,
+) {
+    println!("Update from nestlet {own} to {name} ({channel}).");
+    if *choice == Some(Channel::Dev) && !matches!(saved, Ok(Channel::Dev)) {
+        println!(
+            "Development versions may change the state database. Going back can then have to wait for a stable version that reads it."
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dyn Error>> {
     if !cfg!(target_arch = "x86_64") {
         return Err(error("nestlet update supports Linux x86-64 only").into());
@@ -228,14 +284,7 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
     // A branch build is not a version of a channel, so it is never ahead of one.
     if choice.is_none() && build.is_none() && install::BRANCH_BUILD.is_none() && target < installed
     {
-        println!(
-            "nestlet {own} is ahead of the {channel} ({name}): `nestlet update --channel {}` goes back",
-            if *channel == Channel::Dev {
-                "dev"
-            } else {
-                "stable"
-            }
-        );
+        ahead(channel, &name, &own);
         (target, name) = (installed, own.clone());
     }
 
@@ -281,28 +330,9 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
         .flatten()
         .filter_map(|program| state_version_of(program))
         .fold(crate::SCHEMA_VERSION, i64::max);
-    let new_state = match state {
-        None => {
-            return Err(error(format!(
-                "nestlet {name} does not say which state database it uses, so it may be unable to open yours; nothing changed"
-            ))
-            .into());
-        }
-        Some(state) if state < current => {
-            return Err(error(format!(
-                "nestlet {name} uses version {state} of the state database and yours may already be at version {current}: its daemon would not start. Wait for a version that reads it; nothing changed"
-            ))
-            .into());
-        }
-        Some(state) => state > current,
-    };
+    let new_state = newer_state(state, current, &name)?;
 
-    println!("Update from nestlet {own} to {name} ({channel}).");
-    if choice == Some(Channel::Dev) && !matches!(saved, Ok(Channel::Dev)) {
-        println!(
-            "Development versions may change the state database. Going back can then have to wait for a stable version that reads it."
-        );
-    }
+    announce(&own, &name, channel, &choice, &saved);
     // Two branches can give the same number to different databases, so this one is always asked.
     let risky = build.is_some() && new_state;
     if risky {
@@ -337,7 +367,9 @@ pub(super) async fn run(choice: Option<Channel>, yes: bool) -> Result<u8, Box<dy
             "ok       nestlet and nestletd {name} installed in {}",
             dir.display()
         );
-        if let Err(failure) = refresh_completions(&cli) {
+        let completions =
+            install::data_home().and_then(|data| refresh_completions(&cli, &data.join("nestlet")));
+        if let Err(failure) = completions {
             failures.push(format!(
                 "the shell completion is still the old one ({failure}): run install.sh again"
             ));

@@ -51,6 +51,12 @@ fn script(shell: &str) -> io::Result<String> {
         } else {
             format!("{context}:*")
         };
+        // Branch builds are for Linux: elsewhere the parser takes `--branch` only to refuse it.
+        let words: Vec<&str> = words
+            .iter()
+            .copied()
+            .filter(|word| cfg!(target_os = "linux") || *word != "--branch")
+            .collect();
         let words = words.join(" ");
         match shell {
             "bash" => cases.push_str(&format!("    {key}) words=\"{words}\";;\n")),

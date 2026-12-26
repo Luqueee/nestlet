@@ -133,6 +133,32 @@ fn agent_file() -> io::Result<PathBuf> {
         .join(format!("{}.plist", install::LAUNCH_AGENT)))
 }
 
+/// The program the agent starts, or none when no host was set up.
+pub(super) fn program() -> io::Result<Option<PathBuf>> {
+    let list = match fs::read_to_string(agent_file()?) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        list => list?,
+    };
+    // An agent without one is still a set up host, which `daemon install` repairs.
+    Ok(Some(listed_program(&list).unwrap_or_default()))
+}
+
+/// The program of a list that [`property_list`] wrote.
+fn listed_program(list: &str) -> Option<PathBuf> {
+    let (_, arguments) = list.split_once("<key>ProgramArguments</key>")?;
+    let (value, _) = arguments
+        .split_once("<string>")?
+        .1
+        .split_once("</string>")?;
+    Some(
+        value
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .into(),
+    )
+}
+
 fn log_file() -> io::Result<PathBuf> {
     Ok(install::state_dir()?.join("nestletd.log"))
 }
@@ -340,4 +366,16 @@ fn logs(follow: bool) -> io::Result<u8> {
         .arg(log_file()?)
         .status()?;
     Ok(u8::from(!status.success()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_program_of_an_agent_is_read_as_it_was_written() {
+        let host = Path::new("/Users/a&b <c>&lt;/nestletd");
+        let list = property_list(host, Path::new("/tmp/log"), &[]).unwrap();
+        assert_eq!(listed_program(&list).unwrap(), host);
+    }
 }

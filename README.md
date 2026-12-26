@@ -49,9 +49,9 @@ nestlet run -it alpine /bin/sh
 
 On an Apple Silicon Mac, with Nestlet 0.7.3 or later, run the same installer and then `nestlet daemon install`, without `--user`. The [macOS host](docs/runtime/README.md#macos-host) section says what it has and what it lacks.
 
-On Windows x86-64, `install.ps1` installs the programs and `nestlet daemon install` sets up the host. No stable release has a Windows build yet, so the [Windows host](docs/runtime/README.md#windows-host) section gives the command for a development version, and says what the host lacks. Update by running the installer again: `nestlet update` is not available on Windows.
+On Windows x86-64, `install.ps1` installs the programs and `nestlet daemon install` sets up the host. No stable release has a Windows build yet, so the [Windows host](docs/runtime/README.md#windows-host) section gives the command for a development version, and says what the host lacks.
 
-`nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. Versions up to 0.7.0 do not have it: run `install.sh` again. `nestlet update --branch NAME` installs a branch without a release, with a GitHub session. See [Updating](docs/runtime/README.md#updating).
+`nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. On Linux, versions up to 0.7.0 do not have it: run `install.sh` again. It also works on macOS and Windows for an installation made by the installer; 0.7.4 and earlier lack it there, so run the installer once more. On Linux only, `nestlet update --branch NAME` installs a branch without a release, with a GitHub session. See [Updating](docs/runtime/README.md#updating).
 
 To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 

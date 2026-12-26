@@ -449,6 +449,11 @@ fn signin_entry() -> io::Result<Option<String>> {
     }
 }
 
+/// The program Windows starts at sign-in, or none when no host was set up.
+pub(super) fn program() -> io::Result<Option<PathBuf>> {
+    Ok(signin_entry()?.map(|command| command.trim_matches('"').into()))
+}
+
 fn set_signin_entry(command: &str) -> io::Result<()> {
     let (key, value) = (run_key(), wide(RUN_VALUE.as_ref()));
     let text = wide(command.as_ref());

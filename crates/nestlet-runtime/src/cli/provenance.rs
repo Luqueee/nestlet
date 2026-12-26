@@ -7,6 +7,7 @@ use std::{
 };
 
 use hyper::Uri;
+#[cfg(target_os = "linux")]
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -19,7 +20,15 @@ use crate::registry;
 const API: &str = "https://api.github.com/repos/Luqueee/nestlet";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
 const REPOSITORY: &str = "https://github.com/Luqueee/nestlet";
+#[cfg(target_os = "linux")]
 const BRANCH_WORKFLOW: &str = "branch-build.yml";
+/// How the name of the release archive of this system ends.
+#[cfg(target_os = "linux")]
+const ARCHIVE: &str = "-x86_64-linux-musl.tar.gz";
+#[cfg(target_os = "macos")]
+const ARCHIVE: &str = "-aarch64-macos.tar.gz";
+#[cfg(windows)]
+const ARCHIVE: &str = "-x86_64-windows.zip";
 const ARCHIVE_LIMIT: usize = 256 * 1024 * 1024;
 const DOCUMENT_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -43,6 +52,7 @@ impl Origin {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn branch(branch: &str, commit: &str) -> Self {
         Self {
             workflow: BRANCH_WORKFLOW,
@@ -59,6 +69,7 @@ impl Origin {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// The GitHub token of the caller: GitHub only lets signed-in users download workflow artifacts.
 fn token(
     variable: impl Fn(&str) -> Option<String>,
@@ -75,6 +86,7 @@ fn token(
         })
 }
 
+#[cfg(target_os = "linux")]
 fn gh_token() -> Option<String> {
     let output = std::process::Command::new("gh")
         .args(["auth", "token", "--hostname", "github.com"])
@@ -132,7 +144,7 @@ impl Release {
 }
 
 fn archive_name(version: &str) -> String {
-    format!("nestlet-{version}-x86_64-linux-musl.tar.gz")
+    format!("nestlet-{version}{ARCHIVE}")
 }
 
 /// A directory with `releases.json` and unsigned archives that stands in for GitHub in tests of a
@@ -278,6 +290,7 @@ fn check_payload(payload: &[u8], name: &str, digest: &str, origin: &Origin) -> i
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 /// A build of `branch-build.yml` that can be downloaded.
 pub(super) struct BranchBuild {
     /// What its programs print for `--version`.
@@ -287,11 +300,13 @@ pub(super) struct BranchBuild {
     artifact: u64,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct Runs {
     workflow_runs: Vec<Run>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct Run {
     id: u64,
@@ -299,11 +314,13 @@ struct Run {
     head_sha: String,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct Artifacts {
     artifacts: Vec<Artifact>,
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Deserialize)]
 struct Artifact {
     id: u64,
@@ -311,6 +328,7 @@ struct Artifact {
     expired: bool,
 }
 
+#[cfg(target_os = "linux")]
 fn encoded(text: &str) -> String {
     use std::fmt::Write;
     let mut result = String::new();
@@ -324,14 +342,14 @@ fn encoded(text: &str) -> String {
     result
 }
 
+#[cfg(target_os = "linux")]
 /// The version an artifact is named after, when it is the archive of that commit.
 fn built_version<'a>(artifact: &'a str, commit: &str) -> Option<&'a str> {
-    let version = artifact
-        .strip_prefix("nestlet-")?
-        .strip_suffix("-x86_64-linux-musl.tar.gz")?;
+    let version = artifact.strip_prefix("nestlet-")?.strip_suffix(ARCHIVE)?;
     (version.split_once('+')?.1 == commit.get(..8)?).then_some(version)
 }
 
+#[cfg(target_os = "linux")]
 /// The newest successful build of `branch`, or the one of `commit`.
 pub(super) async fn branch_build(branch: &str, commit: Option<&str>) -> io::Result<BranchBuild> {
     if let Some(dir) = test_releases() {
@@ -392,6 +410,7 @@ pub(super) async fn branch_build(branch: &str, commit: Option<&str>) -> io::Resu
         })
 }
 
+#[cfg(target_os = "linux")]
 fn authorization() -> io::Result<String> {
     Ok(format!(
         "Bearer {}",
@@ -399,6 +418,7 @@ fn authorization() -> io::Result<String> {
     ))
 }
 
+#[cfg(target_os = "linux")]
 /// Like [`verified_release`], signed for the branch and commit of `build`.
 pub(super) async fn verified_branch(build: &BranchBuild) -> Result<File, Box<dyn Error>> {
     let name = archive_name(&build.version);
@@ -407,10 +427,30 @@ pub(super) async fn verified_branch(build: &BranchBuild) -> Result<File, Box<dyn
     }
     let url = format!("{API}/actions/artifacts/{}/zip", build.artifact);
     let origin = Origin::branch(&build.branch, &build.commit);
-    verified(&url, Some(&authorization()?), &name, &origin).await
+    verified(memory()?, &url, Some(&authorization()?), &name, &origin).await
 }
 
+#[cfg(target_os = "linux")]
 pub(super) async fn verified_release(version: &str) -> Result<File, Box<dyn Error>> {
+    verified_release_into(version, memory()?).await
+}
+
+/// A file in memory that can be sealed once it is written.
+#[cfg(target_os = "linux")]
+fn memory() -> io::Result<File> {
+    let fd = memfd_create(
+        "nestlet-release",
+        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+    )?;
+    Ok(File::from(fd))
+}
+
+/// The verified archive of `version`, rewound: downloaded into `file`, which is empty and open to
+/// read and write. A test release is opened where it is.
+pub(super) async fn verified_release_into(
+    version: &str,
+    file: File,
+) -> Result<File, Box<dyn Error>> {
     if version.is_empty()
         || version.len() > 128
         || !version
@@ -434,21 +474,17 @@ pub(super) async fn verified_release(version: &str) -> Result<File, Box<dyn Erro
         .into());
     }
     let url = format!("{REPOSITORY}/releases/download/{tag}/{name}");
-    verified(&url, None, &name, &Origin::release(version)).await
+    verified(file, &url, None, &name, &Origin::release(version)).await
 }
 
-/// Returns a rewound, sealed memfd; the caller must explicitly arrange descriptor inheritance.
+/// Returns `file` rewound, on Linux sealed; the caller must explicitly arrange its inheritance.
 async fn verified(
+    mut file: File,
     url: &str,
     authorization: Option<&str>,
     name: &str,
     origin: &Origin,
 ) -> Result<File, Box<dyn Error>> {
-    let fd = memfd_create(
-        "nestlet-release",
-        MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
-    )?;
-    let mut file = File::from(fd);
     let mut size = 0usize;
     let mut hash = Sha256::new();
     registry::download(url, authorization, |chunk| {
@@ -464,6 +500,7 @@ async fn verified(
     if size == 0 {
         return Err(invalid("release archive is empty").into());
     }
+    #[cfg(target_os = "linux")]
     fcntl_add_seals(
         &file,
         SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
@@ -523,6 +560,41 @@ async fn verified(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_release_is_offered_only_with_the_archive_of_this_system() {
+        let system = if cfg!(windows) {
+            "x86_64-windows.zip"
+        } else if cfg!(target_os = "macos") {
+            "aarch64-macos.tar.gz"
+        } else {
+            "x86_64-linux-musl.tar.gz"
+        };
+        assert_eq!(archive_name("1.2.3"), format!("nestlet-1.2.3-{system}"));
+        let release = |names: &[&str], state: &str| Release {
+            tag_name: "v1.2.3".into(),
+            draft: false,
+            assets: names
+                .iter()
+                .map(|name| ReleaseAsset {
+                    name: format!("nestlet-1.2.3-{name}"),
+                    state: state.into(),
+                })
+                .collect(),
+        };
+        assert!(release(&[system], "uploaded").offers("1.2.3"));
+        assert!(!release(&[system], "starter").offers("1.2.3"));
+        let others: Vec<&str> = [
+            "x86_64-linux-musl.tar.gz",
+            "aarch64-macos.tar.gz",
+            "x86_64-windows.zip",
+        ]
+        .into_iter()
+        .filter(|name| *name != system)
+        .collect();
+        assert!(!release(&others, "uploaded").offers("1.2.3"));
+    }
+
+    #[cfg(target_os = "linux")]
     #[tokio::test]
     #[ignore = "requires network access to the published release and its attestation"]
     async fn verifies_published_release_without_github_cli() {
@@ -572,6 +644,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn sealed_archive_cannot_be_modified() {
         let fd = memfd_create("nestlet-test", MemfdFlags::ALLOW_SEALING).unwrap();
@@ -663,6 +736,7 @@ mod tests {
         assert!(bundle_url("https://127.0.0.1/a").is_err());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_branch_build_is_signed_for_its_branch_and_commit() {
         let (digest, commit) = ("a".repeat(64), "1a2b3c4d".repeat(5));
@@ -696,6 +770,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_token_comes_from_the_environment_and_then_from_gh() {
         let from = |set: &'static [(&str, &str)], gh: Option<&str>| {
@@ -712,6 +787,7 @@ mod tests {
         assert!(failure.contains("gh auth login") && failure.contains("GH_TOKEN"));
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn only_the_archive_of_the_commit_is_a_build() {
         let commit = "1a2b3c4d".repeat(5);

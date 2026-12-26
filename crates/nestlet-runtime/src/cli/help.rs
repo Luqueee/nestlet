@@ -146,6 +146,9 @@ pub(super) fn command(topic: &str) -> io::Result<()> {
         "fork" => {
             "Usage: nestlet fork MACHINE [--name NAME] [--volume-mode shared|copy]\n\nMounted volumes require shared (live directories) or copy (independent copies)."
         }
+        "update" if MAC || WINDOWS => {
+            "Usage: nestlet update [--channel stable|dev] [--yes]\n\nInstall the newest signed version of the installer's programs and set up the host again. A running host restarts, which stops its machines: the command asks first, and --yes accepts.\n--channel is remembered. dev also offers development versions; stable goes back to the newest stable version."
+        }
         "update" => {
             "Usage: nestlet update [--channel stable|dev | --branch NAME] [--yes]\n\nInstall the newest signed version of nestlet, nestletd and the installed daemons. A running daemon restarts, which stops its machines: the command asks first, and --yes accepts.\n--channel is remembered. dev also offers development versions; stable goes back to the newest stable version.\n--branch installs the newest build of a branch of the Nestlet repository, without a release, and is remembered too. It needs a GitHub session: `gh auth login` or GH_TOKEN."
         }
