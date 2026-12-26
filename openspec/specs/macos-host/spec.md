@@ -77,7 +77,7 @@ When a macOS host ends for any reason, including being killed, every virtual mac
 - **THEN** within 10 seconds no helper process of theirs remains, and the host started next lists the stopped one and deletes the two that ran, as on Linux
 
 ### Requirement: Unavailable features on macOS
-A macOS host SHALL refuse shared directories, snapshots and forks of any kind, system disks, `build` and bridges before creating anything, naming the feature and macOS, and SHALL NOT declare them as capabilities. The CLI SHALL refuse a system host and `nestlet update` the same way; for `update` it SHALL name the installer.
+A macOS host SHALL refuse shared directories, snapshots and forks of any kind, system disks, `build` and bridges before creating anything, naming the feature and macOS, and SHALL NOT declare them as capabilities. The CLI SHALL refuse a system host the same way.
 
 #### Scenario: Shared directory
 - **WHEN** a user runs `nestlet volume create code --path ./code` or `nestlet run --volume code:/code alpine`
@@ -89,7 +89,7 @@ A macOS host SHALL refuse shared directories, snapshots and forks of any kind, s
 
 #### Scenario: Update
 - **WHEN** a user runs `nestlet update`
-- **THEN** it changes nothing, exits nonzero and prints the installer command
+- **THEN** the command is not refused and updates the installation as `cli-update` says
 
 ### Requirement: SDKs reach the macOS host
 The TypeScript, Go and Python SDKs SHALL work with a macOS host when given its socket. Without one, the embedded runtime SHALL keep failing on macOS as an unsupported platform and SHALL name `nestlet daemon install` and the socket option.

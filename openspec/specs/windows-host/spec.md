@@ -88,7 +88,7 @@ A Windows host SHALL offer disk snapshots of image machines, starting machines f
 - **THEN** the original keeps its own file
 
 ### Requirement: Unavailable features on Windows
-A Windows host SHALL refuse shared directories, memory snapshots, system disks, `build` and bridges before creating anything, naming the feature and Windows, and SHALL NOT declare them as capabilities. The CLI SHALL refuse a system host and `nestlet update` the same way; for `update` it SHALL name the installer.
+A Windows host SHALL refuse shared directories, memory snapshots, system disks, `build` and bridges before creating anything, naming the feature and Windows, and SHALL NOT declare them as capabilities. The CLI SHALL refuse a system host the same way.
 
 #### Scenario: Shared directory
 - **WHEN** a user runs `nestlet volume create code --path C:\code` or `nestlet run --volume code:/code alpine`
