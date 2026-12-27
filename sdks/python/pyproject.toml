@@ -1,9 +1,34 @@
 [project]
 name = "nestlet"
 version = "0.9.0"
-description = "Python client for Nestlet machines"
+description = "Start disposable Linux virtual machines from Python: run commands in OCI images, stream output, snapshot and fork. asyncio, typed, experimental."
 readme = "README.md"
 requires-python = ">=3.11"
+keywords = [
+    "virtual-machine",
+    "linux-vm",
+    "microvm",
+    "virtualization",
+    "qemu",
+    "kvm",
+    "oci",
+    "asyncio",
+    "disposable-environments",
+    "integration-testing",
+    "ai-agents",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Testing",
+    "Topic :: System :: Emulators",
+    "Typing :: Typed",
+]
 dependencies = [
     "googleapis-common-protos>=1.72",
     "grpcio>=1.76",
@@ -11,7 +36,9 @@ dependencies = [
 ]
 
 [project.urls]
+Documentation = "https://luqueee.dev/docs/nestlet/python/"
 Repository = "https://github.com/Luqueee/nestlet"
+Issues = "https://github.com/Luqueee/nestlet/issues"
 
 [dependency-groups]
 dev = [

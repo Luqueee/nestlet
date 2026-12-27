@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Nestlet",
+  "description": "Disposable Linux virtual machines from TypeScript, Python, Go or a CLI: start one from an OCI image, run commands, stream output, forward ports, snapshot, fork and destroy. Experimental. Full guides: https://luqueee.dev/docs/nestlet/llms.txt",
+  "folders": ["sdks/typescript", "sdks/python", "sdks/go", "skills/nestlet"],
+  "excludeFolders": ["node_modules", "vendor", "scripts", "test", "tests", "conformance"],
+  "rules": [
+    "The embedded runtime of the SDKs runs only on Linux x86-64 with read and write access to /dev/kvm. Elsewhere, install a Nestlet host and connect the SDK to it.",
+    "Imports: `nestlet` in TypeScript and Python, `github.com/Luqueee/nestlet/sdks/go/src` in Go. The old `@nestlet/client` package is deprecated.",
+    "Destroy every machine: `await using` in TypeScript, `async with` in Python, `machine.Destroy(ctx)` in Go.",
+    "A machine has no network unless you ask for one: `Network.nat()` in TypeScript and Python, `nestlet.NAT()` in Go, `--network` in the CLI.",
+    "A nonzero exit code is a result, not an error. Check the exit code after every exec.",
+    "A disk snapshot or a fork copies files and boots cold. Only a memory snapshot continues running processes, and it needs a machine started from a system disk.",
+    "Nestlet is experimental and gives no security guarantee for untrusted code."
+  ]
+}

@@ -1,10 +1,12 @@
 # nestlet
 
-Python client for Nestlet machines: virtual machines that start from a container image, a system disk or a snapshot. The API is `asyncio` only and typed. This package is experimental.
+Start disposable Linux virtual machines from Python, run commands in them and read the output. A machine starts from a container image, a system disk or a snapshot, with its own kernel. The API is `asyncio` only and typed. This package is experimental.
 
 ```sh
 pip install nestlet
 ```
+
+[Guide](https://luqueee.dev/docs/nestlet/python/) · [API reference](https://luqueee.dev/docs/nestlet/reference/python-api/) · [Platform compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/)
 
 It needs Python 3.11 or later. What pip installs depends on the platform:
 

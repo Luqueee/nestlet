@@ -2,6 +2,7 @@
   "name": "@nestlet/engine-linux-x64",
   "version": "0.0.0",
   "description": "Nestlet embedded runtime for Linux x86-64: native addon, QEMU, firmware and guest assets",
+  "homepage": "https://luqueee.dev/docs/nestlet/compatibility/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/Luqueee/nestlet.git",

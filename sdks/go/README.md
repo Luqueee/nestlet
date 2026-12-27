@@ -1,11 +1,14 @@
 # Go SDK
 
-Go SDK for Nestlet machines, volumes, OCI images, snapshots and image builds. It can run its
-runtime in-process or connect to an explicitly selected host.
+Start disposable Linux virtual machines from Go, run commands in them and read the output. The SDK
+covers machines, volumes, OCI images, snapshots and image builds. It can run its runtime in-process
+or connect to an explicitly selected host. It is experimental.
 
 ```sh
 go get github.com/Luqueee/nestlet/sdks/go/src
 ```
+
+[Guide](https://luqueee.dev/docs/nestlet/go/) · [API reference](https://luqueee.dev/docs/nestlet/reference/go-api/) · [Platform compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/)
 
 The package is `nestlet`. See [`../README.md`](../README.md) for the contract every SDK meets.
 

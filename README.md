@@ -1,6 +1,25 @@
 # Nestlet
 
-Nestlet is an experimental Rust runtime for running commands and services in disposable Linux virtual machines. It starts QEMU, streams process output to the host, and removes the instance’s temporary files when you stop it.
+Nestlet starts disposable Linux virtual machines from TypeScript, Python, Go or your terminal. Name an OCI image, run commands and services in it, read their output, and discard the machine or fork it. The runtime is written in Rust and is experimental.
+
+[Documentation](https://luqueee.dev/docs/nestlet/) · [Install](https://luqueee.dev/docs/nestlet/installation/) · [Compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/) · [For AI agents](https://luqueee.dev/docs/nestlet/ai-agents/) · [Releases](https://github.com/Luqueee/nestlet/releases)
+
+```ts
+import { Machine } from 'nestlet';
+
+await using machine = await Machine.start({ image: 'alpine' });
+const result = await machine.exec(['uname', '-a']);
+console.log(new TextDecoder().decode(result.stdout));
+```
+
+| From | Install | Guide |
+| --- | --- | --- |
+| TypeScript | `npm install nestlet` | [TypeScript SDK](https://luqueee.dev/docs/nestlet/typescript/) |
+| Python | `pip install nestlet` | [Python SDK](https://luqueee.dev/docs/nestlet/python/) |
+| Go | `go get github.com/Luqueee/nestlet/sdks/go/src` | [Go SDK](https://luqueee.dev/docs/nestlet/go/) |
+| Terminal | [install the CLI and a host](#run-a-command) | [Your first machine](https://luqueee.dev/docs/nestlet/first-machine/) |
+
+On Linux x86-64 the SDKs carry the runtime and need only read and write access to `/dev/kvm` and unprivileged user namespaces. On an Apple Silicon Mac, and on Windows with the TypeScript SDK, install a host first and set `NESTLET_SOCKET`; the Go SDK takes the socket in `Dial`.
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
@@ -75,7 +94,7 @@ nestlet list                 # same inventory
 nestlet --host /path/to/host.sock ps   # another host (also NESTLET_HOST)
 ```
 
-The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else the system host at `/run/nestlet/host.sock` when one answers, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks who owns the socket and its directory (root for the system socket, you for the user one). It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet daemon install` and the foreground `nestletd`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Like Docker, the microVM keeps running when the command ends: `run` prints `machine <id> keeps running: nestlet exec -it <id> /bin/sh to enter, nestlet rm -f <id> to remove` on stderr. Pass `--rm` to delete it instead when the command ends. A running microVM does not survive a restart of the host (`systemctl --user restart nestletd.service`, a reboot, a crash): the host deletes every machine it holds when it stops. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
+The CLI reads no configuration file: it connects to `--host`, else `NESTLET_HOST`, else the system host at `/run/nestlet/host.sock` when one answers, else `$XDG_RUNTIME_DIR/nestlet/host.sock`, and checks who owns the socket and its directory (root for the system socket, you for the user one). It never spawns a host (systemd may start one when the CLI connects). When nothing answers it says so and names `nestlet daemon install` and the foreground `nestletd`. Bare `nestlet run` is `nestlet run -it alpine /bin/sh`; for another image or shell, pass them. Like Docker, the microVM keeps running when the command ends: `run` prints `machine <id> keeps running: nestlet exec -it <id> /bin/sh to enter, nestlet rm -f <id> to remove` on stderr. Pass `--rm` to delete it instead when the command ends. Stopping the host (`systemctl --user restart nestletd.service`, a reboot) ends running processes, but keeps the disks of machines that `nestlet run` started without `--rm`: the next host lists them as `stopped` and `nestlet start` boots them again. A host that crashes can lose a running machine. `ps` does not include VMs on private SDK hosts. The CLI supports foreground mode only. PTY runs pass a valid local `TERM` (or `xterm` as a fallback); non-PTY runs do not add `TERM`.
 
 Runs remain offline unless `--network` is provided before the image, for example `nestlet run -it --network debian /bin/sh`. With a compatible host and guest, this enables NAT (served by `passt`, which `nestlet daemon install` checks for) and DNS but no port forwarding. A networked VM reaches the outside, including the host's LAN addresses and the LAN, but not services that listen only on the host's loopback. Use trusted workloads; this is not an egress firewall.
 

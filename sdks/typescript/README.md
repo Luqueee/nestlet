@@ -1,26 +1,14 @@
 # `nestlet`
 
-TypeScript client for Nestlet machines. Importing the package does not start a runtime. This package is experimental.
-
-## Build and pack locally
-
-From this directory, with Node 24, npm, Buf and the repository's pinned `protoc` 36.2 (or `PROTOC` set):
+Start disposable Linux virtual machines from Node.js or TypeScript, run commands in them and read the output. A machine boots from an OCI image such as `alpine` or `python`, with its own kernel. This package is experimental.
 
 ```sh
-npm ci --ignore-scripts
-npm run verify
-npm pack
+npm install nestlet
 ```
 
-`npm run verify` also runs `npm run check:generated`, which rebuilds the generator (`cargo build -p nestlet-codegen`, or the binary named by `NESTLET_CODEGEN`) and fails when `src/facade/` is not what regeneration from `api/` produces; `npm run generate` rewrites it.
+[Guide](https://luqueee.dev/docs/nestlet/typescript/) · [API reference](https://luqueee.dev/docs/nestlet/reference/typescript-api/) · [Platform compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/)
 
-Install the resulting tarball into the consumer. It contains ESM JavaScript and TypeScript declarations; the gRPC bindings are generated from Nestlet's canonical proto during the build. No `protoc`, guest descriptor or Nestlet source checkout is required in the consumer.
-
-## Publishing
-
-The package is published as `nestlet` by the `sdk-release` workflow, through npm trusted publishing, together with the Go SDK's tag: `bun run release:prepare sdk <version>` from `scripts/`, merge, then run the workflow from `main` (see `docs/development/README.md`, "Guest assets", SDK releases). Nobody publishes from a workstation.
-
-`@nestlet/client` was the one-release alias of the rename. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"); its sources were removed from this repository.
+Importing the package does not start a runtime. The examples use `await using`, which Node.js 24 runs without a build step.
 
 ## Start a machine
 
@@ -334,7 +322,7 @@ const machine = await client.machines.builder('app').image('app:1').cpus(2).star
 machine.imageDigest; // 'sha256:<64 hex>'; undefined for a system-disk machine
 ```
 
-- Exactly one of `.system()` and `.image()`: both, or neither, reject `start()` with `MachineConfigError` before any request. `.network()` or `.mount()` with an image rejects the same way (`field === 'network'` / `'mounts'`); the host refuses them too (`kind: 'unsupported-for-image-machines'`). There is no network or volume support for image machines yet.
+- Exactly one of `.system()` and `.image()`: both, or neither, reject `start()` with `MachineConfigError` before any request. An image machine takes `Network.nat()` and mounts, but not a bridge network.
 - An `Image` handle from another host rejects with `field === 'image'` before any request; an image the host does not know fails with `kind: 'not-found'`. Starting needs `negotiate().images`.
 - The machine pins the image's digest until it is destroyed, so removing that image fails with `kind: 'image-in-use'`.
 - `seal` and `snapshot` with `memory: true` of an image machine fail with `kind: 'unsupported-for-image-machines'`. Its disk can be saved, and it can be forked.
@@ -502,6 +490,26 @@ The SDK never falls back from one plan to another, and forks never inherit the s
 - **Previous system-disk stage:** `seal` never changes the disk it came from; it makes a new generation whose `parentId` is the old one. Start from the earlier generation: `Machine.start(disk.parentId)`, or `machines.openDisk(id)` then `builder().system(disk)`.
 - **Snapshot:** `client.machines.removeSnapshot(snapshot)` removes it; machines already started or restored from it keep running. A disk snapshot stays until then; a memory snapshot lives only for the host session.
 - **Package:** pin the previous release (`npm install nestlet@<version> --save-exact`). A host that lacks an operation the client uses rejects it (`UnsupportedHostError` or `failed-precondition`), so roll the host binary back together with the client if you rely on newer operations.
+
+## Build and pack locally
+
+From this directory, with Node 24, npm, Buf and the repository's pinned `protoc` 36.2 (or `PROTOC` set):
+
+```sh
+npm ci --ignore-scripts
+npm run verify
+npm pack
+```
+
+`npm run verify` also runs `npm run check:generated`, which rebuilds the generator (`cargo build -p nestlet-codegen`, or the binary named by `NESTLET_CODEGEN`) and fails when `src/facade/` is not what regeneration from `api/` produces; `npm run generate` rewrites it.
+
+Install the resulting tarball into the consumer. It contains ESM JavaScript and TypeScript declarations; the gRPC bindings are generated from Nestlet's canonical proto during the build. No `protoc`, guest descriptor or Nestlet source checkout is required in the consumer.
+
+## Publishing
+
+The package is published as `nestlet` by the `sdk-release` workflow, through npm trusted publishing, together with the Go SDK's tag: `bun run release:prepare sdk <version>` from `scripts/`, merge, then run the workflow from `main` (see `docs/development/README.md`, "Guest assets", SDK releases). Nobody publishes from a workstation.
+
+`@nestlet/client` was the one-release alias of the rename. It is published up to 0.3.0, every version deprecated ("renamed to nestlet"); its sources were removed from this repository.
 
 ## Source layout
 
