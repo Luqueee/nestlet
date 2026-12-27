@@ -1,6 +1,6 @@
 [project]
 name = "nestlet"
-version = "0.9.0"
+version = "0.9.1"
 description = "Start disposable Linux virtual machines from Python: run commands in OCI images, stream output, snapshot and fork. asyncio, typed, experimental."
 readme = "README.md"
 requires-python = ">=3.11"
