@@ -986,10 +986,10 @@ mod tests {
                 "node_modules",
                 "--exclude=.git",
                 ".",
-                "t:/app"
+                "box:/app"
             ])
             .unwrap(),
-            copy("t", "/app", ".", true, &["node_modules", ".git"])
+            copy("box", "/app", ".", true, &["node_modules", ".git"])
         );
         assert_eq!(
             parse_str(&["cp", "web:/app/a:b", "./x:/y"]).unwrap(),
