@@ -358,7 +358,7 @@ async fn real_qemu_native_cli() {
     // Bare `nestlet run` opens `alpine`: the fixture stands in for it (no registry here).
     load_layout(&observer, root.path(), "oci", "alpine").await;
     two_terminals(&socket).await;
-    let restricted = capture(
+    let shared_view = capture(
         &socket,
         &[
             "run",
@@ -366,12 +366,12 @@ async fn real_qemu_native_cli() {
             "fixture",
             "/bin/sh",
             "-ec",
-            "test -r /proc/self/stat; test ! -e /proc/stat",
+            "test -r /proc/self/stat; test -r /proc/meminfo",
         ],
         None,
     )
     .await;
-    success(&restricted, 0);
+    success(&shared_view, 0);
 
     let term_probe = "printf 'guest-term=<%s>\\n' \"${TERM-unset}\"";
     let mut tty = Terminal::start(

@@ -102,8 +102,10 @@ int main(int argc, char **argv)
         return ferror(stdout) ? 4 : 0;
     }
     if (!strcmp(argv[1], "workspace-linux")) {
-        const char *names[] = {"null", "zero", "random", "urandom"};
-        const unsigned minors[] = {3, 5, 8, 9};
+        const char *names[] = {"null", "zero", "full", "random", "urandom", "tty",
+                               "shm", "pts", "ptmx", "fd", "stdin", "stdout", "stderr"};
+        const unsigned devices[][2] = {{1, 3}, {1, 5}, {1, 7}, {1, 8}, {1, 9}, {5, 0}};
+        const size_t count = sizeof names / sizeof *names;
         DIR *dir = opendir("/dev");
         struct dirent *entry;
         unsigned seen = 0;
@@ -112,22 +114,35 @@ int main(int argc, char **argv)
             if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
                 continue;
             size_t i;
-            for (i = 0; i < 4 && strcmp(entry->d_name, names[i]); i++) {}
-            if (i == 4 || (seen & (1U << i))) return 4;
+            for (i = 0; i < count && strcmp(entry->d_name, names[i]); i++) {}
+            if (i == count || (seen & (1U << i))) return 4;
             char path[32];
             struct stat st;
             snprintf(path, sizeof path, "/dev/%s", names[i]);
-            if (stat(path, &st) || !S_ISCHR(st.st_mode) ||
-                major(st.st_rdev) != 1 || minor(st.st_rdev) != minors[i])
+            if (lstat(path, &st) || (i < 6 ? !S_ISCHR(st.st_mode) : i < 8 ? !S_ISDIR(st.st_mode)
+                                           : !S_ISLNK(st.st_mode)))
                 return 5;
+            if (i < 6 && (major(st.st_rdev) != devices[i][0] || minor(st.st_rdev) != devices[i][1]))
+                return 5;
+            seen |= 1U << i;
+        }
+        if (closedir(dir) || seen != (1U << count) - 1) return 7;
+        for (size_t i = 0; i < 5; i++) {
+            /* tty needs a controlling terminal. */
+            char path[32];
+            snprintf(path, sizeof path, "/dev/%s", names[i]);
             int fd = open(path, i == 0 ? O_WRONLY : O_RDONLY);
             char byte = 1;
             if (fd < 0 || (i == 0 ? write(fd, &byte, 1) != 1 : read(fd, &byte, 1) != 1) ||
-                (i == 1 && byte != 0) || close(fd))
+                ((i == 1 || i == 2) && byte != 0) || close(fd))
                 return 6;
-            seen |= 1U << i;
         }
-        if (closedir(dir) || seen != 15) return 7;
+        int shared = open("/dev/shm/probe", O_WRONLY | O_CREAT | O_EXCL, 0600);
+        int master = open("/dev/ptmx", O_RDWR | O_NOCTTY);
+        int out = open("/dev/stdout", O_WRONLY);
+        if (shared < 0 || close(shared) || unlink("/dev/shm/probe") || master < 0 ||
+            close(master) || out < 0 || close(out))
+            return 15;
         struct statvfs info;
         if (statvfs("/proc", &info) ||
             (info.f_flag & (ST_RDONLY | ST_NOSUID | ST_NODEV | ST_NOEXEC)) !=
@@ -137,17 +152,21 @@ int main(int argc, char **argv)
         char buf[8192];
         if (status < 0 || read(status, buf, sizeof buf) <= 0 || close(status))
             return 9;
-        if (access("/proc/sys", F_OK) == 0 || errno != ENOENT)
+        if (access("/proc/meminfo", R_OK) || open("/proc/sys/kernel/hostname", O_WRONLY) >= 0)
             return 10;
         FILE *mounts = fopen("/proc/self/mountinfo", "r");
-        int restricted = 0;
+        int hidden = 0, rooted = 0;
         if (!mounts) return 11;
-        while (fgets(buf, sizeof buf, mounts))
+        while (fgets(buf, sizeof buf, mounts)) {
+            char point[8];
+            if (sscanf(buf, "%*d %*d %*s %*s %7s", point) == 1 && !strcmp(point, "/"))
+                rooted = 1;
             if (strstr(buf, " /proc ") && strstr(buf, " - proc ") &&
                 (strstr(buf, "hidepid=2") || strstr(buf, "hidepid=invisible")) &&
-                strstr(buf, "subset=pid"))
-                restricted = 1;
-        if (ferror(mounts) || fclose(mounts) || !restricted) return 12;
+                !strstr(buf, "subset=pid"))
+                hidden = 1;
+        }
+        if (ferror(mounts) || fclose(mounts) || !hidden || !rooted) return 12;
         int server = socket(AF_INET, SOCK_STREAM, 0);
         int client = socket(AF_INET, SOCK_STREAM, 0);
         struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};

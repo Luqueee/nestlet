@@ -549,7 +549,8 @@ impl Processes {
                                 }
                                 break;
                             }
-                            environment::mount_workspace(root.as_c_str(), statistics)?;
+                            environment::mount_workspace(root.as_c_str())?;
+                            environment::own_stdio(uid)?;
                             if statistics {
                                 environment::restrict_bounding()?;
                             }

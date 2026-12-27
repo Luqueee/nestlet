@@ -23,7 +23,7 @@ fn directory(parent: libc::c_int, name: &CStr) -> io::Result<OwnedFd> {
 }
 
 // Called after fork: only syscalls and stack-allocated values are permitted here.
-pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
+pub(super) fn mount_workspace(root: &CStr) -> io::Result<()> {
     unsafe {
         if libc::unshare(libc::CLONE_NEWNS) != 0
             || libc::mount(
@@ -31,6 +31,15 @@ pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
                 c"/".as_ptr(),
                 std::ptr::null(),
                 libc::MS_PRIVATE | libc::MS_REC,
+                std::ptr::null(),
+            ) != 0
+            // The image root is a directory of the workspace disk; as its own mount, `df /` and
+            // `/proc/mounts` have an entry for `/`.
+            || libc::mount(
+                root.as_ptr(),
+                root.as_ptr(),
+                std::ptr::null(),
+                libc::MS_BIND | libc::MS_REC,
                 std::ptr::null(),
             ) != 0
         {
@@ -59,14 +68,59 @@ pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
         {
             return Err(io::Error::last_os_error());
         }
-        for (name, minor) in [(c"null", 3), (c"zero", 5), (c"random", 8), (c"urandom", 9)] {
+        for (name, major, minor) in [
+            (c"null", 1, 3),
+            (c"zero", 1, 5),
+            (c"full", 1, 7),
+            (c"random", 1, 8),
+            (c"urandom", 1, 9),
+            (c"tty", 5, 0),
+        ] {
             if libc::mknodat(
                 libc::AT_FDCWD,
                 name.as_ptr(),
                 libc::S_IFCHR | 0o666,
-                libc::makedev(1, minor),
+                libc::makedev(major, minor),
             ) != 0
                 || libc::fchmodat(libc::AT_FDCWD, name.as_ptr(), 0o666, 0) != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        for (target, name) in [
+            (c"pts/ptmx", c"ptmx"),
+            (c"/proc/self/fd", c"fd"),
+            (c"/proc/self/fd/0", c"stdin"),
+            (c"/proc/self/fd/1", c"stdout"),
+            (c"/proc/self/fd/2", c"stderr"),
+        ] {
+            if libc::symlink(target.as_ptr(), name.as_ptr()) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        // Each is its own mount, so the read-only remount of `/dev` below leaves it writable.
+        for (kind, name, flags, options) in [
+            (
+                c"tmpfs",
+                c"shm",
+                libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+                c"mode=1777",
+            ),
+            (
+                c"devpts",
+                c"pts",
+                libc::MS_NOSUID | libc::MS_NOEXEC,
+                c"newinstance,ptmxmode=0666,mode=0620,gid=5",
+            ),
+        ] {
+            if libc::mkdir(name.as_ptr(), 0o755) != 0
+                || libc::mount(
+                    kind.as_ptr(),
+                    name.as_ptr(),
+                    kind.as_ptr(),
+                    flags,
+                    options.as_ptr().cast(),
+                ) != 0
             {
                 return Err(io::Error::last_os_error());
             }
@@ -92,13 +146,7 @@ pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
                 c".".as_ptr(),
                 c"proc".as_ptr(),
                 libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-                if statistics {
-                    c"hidepid=2"
-                } else {
-                    c"hidepid=2,subset=pid"
-                }
-                .as_ptr()
-                .cast(),
+                c"hidepid=2".as_ptr().cast(),
             ) != 0
             || libc::fchdir(root_fd.as_raw_fd()) != 0
         {
@@ -106,6 +154,25 @@ pub(super) fn mount_workspace(root: &CStr, statistics: bool) -> io::Result<()> {
         }
         Ok(())
     }
+}
+
+// Called after fork, before dropping root: `/dev/stdout` and `/dev/fd/N` reopen the file behind a
+// standard stream, which the kernel allows only to its owner. The shared null device stays root's.
+pub(super) fn own_stdio(uid: u32) -> io::Result<()> {
+    for fd in 0..3 {
+        let mut info = std::mem::MaybeUninit::<libc::stat>::uninit();
+        if unsafe { libc::fstat(fd, info.as_mut_ptr()) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let info = unsafe { info.assume_init() };
+        if info.st_mode & libc::S_IFMT == libc::S_IFCHR && info.st_rdev == libc::makedev(1, 3) {
+            continue;
+        }
+        if unsafe { libc::fchown(fd, uid, u32::MAX) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 // File ownership/access, process ownership/signals and binding ports below 1024.

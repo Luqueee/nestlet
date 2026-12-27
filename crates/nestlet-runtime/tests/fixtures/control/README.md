@@ -74,7 +74,7 @@ The fixture script verifies the pinned agent, kernel and disk hashes, refuses an
 | `root/process` | `f26238b3bf145110896e59195cc16f2601650decab0e1038eb16c69049462ad2` |
 | `initramfs.cpio.gz` | `ae7da825289cca9cee75ed889a796bde3e526de9ce25b34d754b8c0622af17f4` |
 
-The `workspace-linux` probe checks loopback, the four device nodes and restricted procfs inside the workspace. The `mountpoint-prepare` and `mountpoint-check` commands run outside it to exercise invalid image entries.
+The `workspace-linux` probe checks loopback, `/dev` and procfs inside the workspace. The `mountpoint-prepare` and `mountpoint-check` commands run outside it to exercise invalid image entries.
 
 This fixture speaks guest control v3. To verify incompatibility, set
 `NESTLET_CONTROL_SMOKE_FIXTURE` to the verified pre-v3 fixture (initramfs
