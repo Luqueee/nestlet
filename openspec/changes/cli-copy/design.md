@@ -17,4 +17,5 @@ The file API moves one regular file of at most 64 MiB (16 MiB by default on down
 
 - Images without `sh` or `tar` (distroless) cannot be used → clear error.
 - A copy is not atomic → nonzero exit; the user repeats it.
+- On a macOS host, standard input of a process moves about 1 MiB/s (`exec -i` too), so a large copy into a machine is slow → a host limit, outside this change.
 - Creating symbolic links on Windows can need developer mode → report the entry and exit nonzero.

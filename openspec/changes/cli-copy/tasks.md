@@ -8,5 +8,5 @@
 ## 2. Verify and document
 
 - [x] 2.1 Real host test on Linux: directory in and out, 200 MiB file, exclude, symbolic link, stopped machine
-- [ ] 2.2 The same trial on the Windows VM and on a Mac
+- [x] 2.2 The same trial on the Windows VM and on a Mac
 - [x] 2.3 Document `nestlet cp` in `docs/runtime/README.md` and the CLI docs page
