@@ -1,18 +1,12 @@
 import type { HostConnection, HostConnector } from '../rpc/connection';
 import type { NestletClient } from '../model/client';
-import { machineClient } from '../machine/index';
+import { machineClient, type Lifecycle } from '../machine/index';
 
 const hostTimeoutMs = 15_000;
 
 export function managedClient(
   connect: HostConnector,
-  lifecycle?: {
-    adopted(): void;
-    released(): Promise<void>;
-    snapshotCreated(id: string): void;
-    snapshotRemoved(id: string): void;
-    run<T>(operation: () => Promise<T>): Promise<T>;
-  },
+  lifecycle?: Lifecycle,
   embedded = false,
 ): NestletClient {
   const closing = new AbortController();
