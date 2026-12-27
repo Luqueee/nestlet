@@ -819,11 +819,14 @@ availability, for example by waiting for a log line and then making a real
 request through a forward. Lost events, observation errors and timeouts leave
 the outcome uncertain; an uncertain cleanup is not proof of termination.
 The agent brings up guest loopback even without an external NIC. Each workspace
-command gets a private mount namespace, a read-only `/dev` containing only
-`null`, `zero`, `random` and `urandom`, and read-only `/proc` with
-`nosuid,nodev,noexec,hidepid=2,subset=pid`. Global entries such as `/proc/sys`
-are absent. This is not a PID namespace: other guest processes may be visible
-to the same user or a privileged command. The controlled guest needs `/sys`
+command gets a private mount namespace with its own `/dev` and `/proc`. `/dev` is read-only and
+holds `null`, `zero`, `full`, `random`, `urandom`, `tty`, the `fd`, `stdin`, `stdout`, `stderr` and
+`ptmx` links, a new `pts` instance, and a `shm` tmpfs of half the machine's memory. It has no block
+device. `/dev/shm` belongs to one command: two `exec` in one machine do not share it. `/proc` is
+read-only with `nosuid,nodev,noexec,hidepid=2` and shows process entries and the guest-wide ones,
+such as `/proc/meminfo` and `/proc/cpuinfo`. None of this is a boundary inside the machine: it is
+not a PID namespace, so other guest processes are visible to the same user or a privileged command,
+and image root can mount more. The boundary is the virtual machine. The controlled guest needs `/sys`
 for temporary staging, procfs with these options, tmpfs, and permission to
 configure loopback, create namespaces and create device nodes.
 Missing mountpoint directories are created on the private overlay; symlinks
@@ -832,13 +835,10 @@ the namespace disappears and are not exported with the disk. Empty mountpoint
 directories may remain. Boot-guest commands do not receive these mounts.
 
 When `foreground_guest_statistics` is enabled, an image machine's command requires a guest agent
-that advertises support for this view. It runs in its own PID
-namespace with a private read-only procfs that includes the microVM's global
-statistics (`/proc/stat`, `/proc/meminfo`), not the host's. The workload
-cannot access the guest agent's processes or remount procfs. This mode is
-intended for trusted images and requires guest PID namespaces and
-`close_range`. It does not change networking or make changes to an image
-persist after exit.
+that advertises support for this view. It runs in its own PID namespace with reduced capabilities,
+so it cannot access the guest agent's processes or remount procfs. This mode is intended for trusted
+images and requires guest PID namespaces and `close_range`. It does not change networking or make
+changes to an image persist after exit. The SDKs' one-shot `exec` does not use it.
 
 For a workspace disk with networking enabled, `enable_control` prepares DNS
 once, before allowing any Nestlet processes: if `/etc/resolv.conf` is absent,

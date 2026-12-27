@@ -109,6 +109,7 @@ Exit code 1 with a line that starts with `nestlet:` means Nestlet itself failed,
 
 - `cp` needs `sh` and `tar` in the image.
 - Always give `run` a command. A bare `nestlet run` opens an Alpine shell, and `run IMAGE` runs the image's own command.
-- `/proc/meminfo`, `/proc/cpuinfo` and `/proc/mounts` are missing inside `exec`, so tools such as `free` fail.
+- Each `exec` has its own `/dev/shm`: two commands in one machine do not share it.
+- Hosts up to 0.7.6 have no `/proc/meminfo`, `/dev/shm`, `/dev/fd` or `/dev/pts` inside `exec`, so `free` and Python `multiprocessing` fail there.
 - The CLI has no option for memory or CPUs. On the test host a machine had 468 MiB of RAM; `nestlet ps` shows the figure.
 - The CLI publishes no ports. Test a server from inside the machine.
