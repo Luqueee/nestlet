@@ -129,6 +129,16 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 
 `LogMode::Inherit` sends the version to the host terminal. The ten-second deadline covers **startup**, not execution. `wait()` blocks until observation ends. For a service, keep the process handle and check application readiness separately.
 
+## Agent skill
+
+[`skills/nestlet`](skills/nestlet/SKILL.md) tells a coding agent with a shell how to test your project in a machine: copy it in, run the install and tests, copy results out and remove the machine. Install it from your project's directory:
+
+```sh
+npx skills add Luqueee/nestlet --skill nestlet
+```
+
+The agent needs a working Nestlet host, version 0.7.6 or later. A machine is not a secure sandbox for untrusted code.
+
 ## Runtime guide
 
 | Goal | Start here |
