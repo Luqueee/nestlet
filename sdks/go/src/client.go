@@ -1,7 +1,16 @@
-// Package nestlet is the Go SDK of the Nestlet host: machines, volumes, images, snapshots and
-// builds over the host's gRPC API. The models are generated from the API
-// description (the `*_gen.go` files); this file and its siblings are the runtime they run on.
+// Package nestlet starts disposable Linux virtual machines from Go and runs commands in them.
+//
+// [Start] boots a machine from an OCI image on an in-process runtime, which needs Linux x86-64,
+// cgo and read and write access to /dev/kvm. [Dial] connects to a host that is already running;
+// an Apple Silicon Mac needs one. A machine has no network unless its builder asks for one. It
+// runs until [Machine.Destroy] or until its client closes.
+//
+// The package is experimental and gives no security guarantee for untrusted code. Guides and the
+// platform matrix are at https://luqueee.dev/docs/nestlet/go/.
 package nestlet
+
+// The models are generated from the API description (the `*_gen.go` files); this file and its
+// siblings are the runtime they run on.
 
 import (
 	"context"

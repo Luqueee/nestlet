@@ -24,9 +24,9 @@ export interface CreateMachineOptions {
   readonly guestTcpPort?: number;
   readonly lease?: boolean;
   /**
-   * The host keeps the machine until it is deleted (`destroy`, `deleteMachine`) or the host stops; closing the
-   * client or abandoning the handle leaves it running, and it does not survive a host restart. Cannot be
-   * combined with `lease`.
+   * The host keeps the machine until it is deleted (`destroy`, `deleteMachine`); closing the client or
+   * abandoning the handle leaves it running. When the host stops, an image machine without volumes or a
+   * bridge keeps its disks and the next host lists it as stopped. Cannot be combined with `lease`.
    */
   readonly detached?: boolean;
 }

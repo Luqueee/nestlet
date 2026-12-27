@@ -10,7 +10,8 @@ import (
 
 // CreateMachine starts a machine from a generated request. Lease-owned and detached machines open no owner stream.
 // A detached machine (OWNERSHIP_MODE_DETACHED) outlives the client: Close does not delete it, only DeleteMachine
-// or the host stopping does. It does not survive a host restart.
+// does. When the host stops, an image machine without volumes or a bridge keeps its disks and the next host lists
+// it as stopped.
 func (c *Client) CreateMachine(ctx context.Context, options *wire.CreateMachineRequest) (*Machine, error) {
 	if options == nil {
 		return nil, &ConfigError{Field: "machine", Problem: "request is required"}

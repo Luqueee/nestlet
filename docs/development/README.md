@@ -147,6 +147,10 @@ Use the versioned C interface in [`nestlet.h`](../../crates/nestlet-ffi/include/
 
 Package the matching native library and engine with the SDK: do not download them on first use or silently switch to a host. Verify the manifest, version, architecture and artifacts before execution; retain the engine's notices and source distribution. Follow the [shared conformance instructions](../../api/conformance/README.md), run both external and embedded modes where applicable, and test cleanup and process death with KVM. Supply `NESTLET_TEST_SYSTEM_DISK` to exercise system-disk import, snapshot and fork.
 
+## Documentation site and discoverability
+
+The user documentation is published at <https://luqueee.dev/docs/nestlet/> from `content/docs/nestlet/` in the [portfolio repository](https://github.com/Luqueee/portfolio). [discoverability.md](discoverability.md) covers the Context7 configuration and how to check whether AI assistants find Nestlet and use it correctly.
+
 ## Versioning
 
 Two version lines, both [SemVer](https://semver.org) and still in 0.x:
