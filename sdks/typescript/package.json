@@ -1,6 +1,6 @@
 {
   "name": "nestlet",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Start disposable Linux virtual machines from Node.js and TypeScript: run commands in OCI images, stream output, snapshot and fork. Experimental.",
   "keywords": [
     "ai-agents",
@@ -84,7 +84,7 @@
     "typescript": "6.0.3"
   },
   "optionalDependencies": {
-    "@nestlet/engine-linux-x64": "0.7.4"
+    "@nestlet/engine-linux-x64": "0.7.7"
   },
   "overrides": {
     "tinfra": {
@@ -96,8 +96,8 @@
     }
   },
   "nestletEmbedded": {
-    "version": "0.7.4",
-    "manifestSha256": "19ac9e3e76444d77f08b577d90ae09e1486a81cf17d570d38b10f96ad8838b45",
-    "addonSha256": "ffe11d146d6560dc765bd721cf218ff54f75fb6aaf777efe9206818a261d6aa7"
+    "version": "0.7.7",
+    "manifestSha256": "4f8ecc54318345df503f2ed516470a73d6041d72e34a97a73d9474ec2558b0d1",
+    "addonSha256": "03364fd6cf2a35d21feab03cbac61f5ca93218aecb2f495b32fe47feb76ff72d"
   }
 }
