@@ -264,6 +264,29 @@ Address: 104.20.23.154
           <code>~/.config/nestlet/host.json</code>, or <code>%LOCALAPPDATA%\nestlet\host.json</code>{" "}
           on Windows.
         </p>
+
+        <h2>Copy files in and out</h2>
+        <p>
+          <code>nestlet cp</code> copies a file or a directory between your computer and a running
+          machine. Write the side in the machine as <code>MACHINE:PATH</code>, with an absolute
+          path. Start a machine, send it the current directory without <code>node_modules</code>,
+          then bring the directory back under a new name:
+        </p>
+        <CodeBlock
+          lang="Shell"
+          label="Terminal"
+          code={`$ nestlet run --name box alpine true
+$ nestlet cp --exclude node_modules . box:/app
+$ nestlet cp box:/app ./app-from-box`}
+        />
+        <p>
+          The first line prints how to enter or remove the machine; the copies print nothing when
+          they succeed. If the destination is a directory, the copy goes inside it under the source
+          name. Otherwise it takes the destination name. A source of <code>.</code> or ending in{" "}
+          <code>/.</code> copies what the directory holds. Symbolic links are copied as links, and
+          existing files are overwritten. The image needs <code>sh</code> and <code>tar</code>.
+          Remove the machine with <code>nestlet rm -f box</code>.
+        </p>
       </Lesson>
     </>
   );
