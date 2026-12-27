@@ -221,6 +221,25 @@ async fn initialize_workspace_dns(session: &GuestSession, resolver: Ipv4Addr) ->
 /// `stream` for tokio, whose Windows side only knows sockets as TCP ones.
 pub(crate) fn into_tokio(stream: LocalStream) -> io::Result<TokioStream> {
     stream.set_nonblocking(true)?;
+    // macOS's 8 KiB send buffer is smaller than one stdin frame and stalls the VZ console.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        let size: libc::c_int = 64 * 1024;
+        // SAFETY: the descriptor is open and the option value has the stated length.
+        let result = unsafe {
+            libc::setsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_SNDBUF,
+                (&raw const size).cast(),
+                size_of_val(&size) as libc::socklen_t,
+            )
+        };
+        if result != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
     #[cfg(unix)]
     return TokioStream::from_std(stream);
     #[cfg(windows)]

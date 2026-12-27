@@ -835,6 +835,9 @@ impl Processes {
                             Err(e) => { stderr = None; failure = Some(format!("stderr: {e}")); }
                         }
                     }
+                    // Read again as soon as the consumer frees a slot, not at the next poll.
+                    // A closed queue returns an error, which disables this branch.
+                    Ok(_) = events.reserve(), if !can_read => {}
                     _ = tokio::time::sleep(POLL) => {}
                 }
                 if failure.is_some() {
