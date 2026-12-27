@@ -1,14 +1,16 @@
 // Real KVM test; run explicitly with NESTLET_OCI_ARCHIVE and the packaged native engine installed.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { constants, createReadStream, existsSync } from 'node:fs';
-import { access, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { Image, Machine, Volume } from '../../dist/entry.js';
 import { createNestletClient, MachineError } from '../../dist/index.js';
 import type { NestletClient } from '../../dist/index.js';
 import { startEmbedded } from './embedded-host.ts';
@@ -150,6 +152,73 @@ await test(
         );
       }
       if (failed) throw primary;
+    }
+  },
+);
+
+const failsWith = (kind: string) => (error: unknown) =>
+  error instanceof MachineError && error.kind === kind;
+
+/**
+ * Whether a file of this name is anywhere in the data directory `startEmbedded` isolates. A managed
+ * volume's path goes through /proc/<pid>/fd, so it is missing after the runtime whatever was kept.
+ */
+async function stored(name: string): Promise<boolean> {
+  const state = process.env.XDG_STATE_HOME;
+  assert.ok(state);
+  return (await readdir(state, { recursive: true })).some((path) => path.endsWith(name));
+}
+
+await test(
+  'default operations keep a volume until it is removed, and an exit releases it',
+  { timeout: 600_000 },
+  async () => {
+    const archive = process.env.NESTLET_OCI_ARCHIVE;
+    assert.ok(archive, 'set NESTLET_OCI_ARCHIVE to the OCI archive');
+    const supplied = await mkdtemp(join(tmpdir(), 'nestlet-supplied-'));
+    const host = await startEmbedded({ oldDaemon: true });
+    let machine: Machine | undefined;
+    try {
+      await Image.load(archive, { tag: 'embedded-test:1' });
+      const volume = await Volume.create('default-volume');
+      assert.equal((await Volume.open('default-volume')).id, volume.id);
+      await assert.rejects(Volume.create('default-volume'), failsWith('already-exists'));
+      assert.equal((await Volume.open(volume)).id, volume.id);
+      machine = await Machine.start(
+        { image: 'embedded-test:1' },
+        { mounts: [{ volume, path: '/data' }] },
+      );
+      const written = randomUUID();
+      await machine.files.write(`/data/${written}`, 'default share');
+      assert.equal(await readFile(join(volume.path, written), 'utf8'), 'default share');
+      await machine.destroy();
+      assert.equal((await Volume.open(volume)).id, volume.id);
+      assert.ok(await stored(written), 'the managed directory is in the data directory');
+      await Volume.remove(volume);
+      assert.equal(await stored(written), false, 'the runtime deletes its directory');
+
+      const left = randomUUID();
+      const program = `
+      import { writeFile } from 'node:fs/promises';
+      import { Volume } from ${JSON.stringify(new URL('../../dist/entry.js', import.meta.url).href)};
+      const managed = await Volume.create('exit-managed');
+      await writeFile(managed.path + '/${left}', 'managed');
+      await Volume.create('exit-supplied', { path: ${JSON.stringify(supplied)} });
+    `;
+      await writeFile(join(supplied, 'value'), 'supplied');
+      // Rejects unless the child exits on its own with status 0.
+      await promisify(execFile)(process.execPath, ['--input-type=module', '--eval', program], {
+        timeout: 120_000,
+      });
+      for (const name of ['exit-managed', 'exit-supplied'])
+        await assert.rejects(Volume.open(name), failsWith('not-found'));
+      assert.equal(await stored(left), false, 'the managed directory survived the exit');
+      assert.equal(await readFile(join(supplied, 'value'), 'utf8'), 'supplied');
+    } finally {
+      await machine?.destroy();
+      await Volume.remove('default-volume').catch(() => undefined);
+      await rm(supplied, { recursive: true, force: true });
+      await host.stop();
     }
   },
 );

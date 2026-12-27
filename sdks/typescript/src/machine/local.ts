@@ -5,6 +5,13 @@ import type { MachineBuilder, MachineClient, NestletClient } from '../model/clie
 let current: Session | undefined;
 let previous = Promise.resolve();
 
+type Connect = Parameters<typeof managedClient>[0];
+
+const embeddedRuntime: Connect = (signal) => {
+  const dataDir = process.env.NESTLET_DATA_DIR;
+  return embedded(signal, dataDir === undefined ? {} : { dataDir });
+};
+
 type Waiter = { resolve(): void; reject(error: unknown): void };
 
 class Session {
@@ -14,14 +21,14 @@ class Session {
   private empty = true;
   private readonly predecessor = previous;
   private readonly snapshots = new Set<string>();
+  private readonly volumes = new Set<string>();
   private waiters: Waiter[] = [];
 
-  constructor() {
+  constructor(connect: Connect) {
     this.client = managedClient(
       async (signal) => {
         await this.predecessor;
-        const dataDir = process.env.NESTLET_DATA_DIR;
-        return embedded(signal, dataDir === undefined ? {} : { dataDir });
+        return connect(signal);
       },
       {
         adopted: () => {
@@ -40,6 +47,12 @@ class Session {
         snapshotRemoved: (id) => {
           this.snapshots.delete(id);
         },
+        volumeCreated: (id) => {
+          this.volumes.add(id);
+        },
+        volumeRemoved: (id) => {
+          this.volumes.delete(id);
+        },
         run: (operation) => this.run(operation),
       },
       true,
@@ -48,7 +61,7 @@ class Session {
       get: (target, key, receiver) => {
         const value: unknown = Reflect.get(target, key, receiver);
         if (typeof value !== 'function') return value;
-        if (key === 'builder') return (name?: string) => builder(name);
+        if (key === 'builder') return (name?: string) => builder(connect, name);
         return (...args: unknown[]) =>
           this.run(() => {
             const result: unknown = Reflect.apply(value, target, args);
@@ -86,7 +99,7 @@ class Session {
     const waiters = this.waiters;
     this.waiters = [];
     try {
-      if (this.empty && this.snapshots.size === 0 && current === this) {
+      if (this.empty && this.snapshots.size === 0 && this.volumes.size === 0 && current === this) {
         current = undefined;
         previous = Promise.all([this.predecessor, this.client.close()]).then(() => undefined);
         await previous;
@@ -99,18 +112,18 @@ class Session {
   }
 }
 
-function session(): Session {
-  return (current ??= new Session());
+function session(connect: Connect): Session {
+  return (current ??= new Session(connect));
 }
 
 /** A lazy builder remains usable if an earlier runtime has already closed. */
 type Step = (plan: MachineBuilder) => MachineBuilder;
-function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
-  const check = (owner = session()) =>
+function builder(connect: Connect, name?: string, steps: readonly Step[] = []): MachineBuilder {
+  const check = (owner = session(connect)) =>
     steps.reduce((plan, step) => step(plan), owner.client.machines.builder(name));
   const next = (step: Step) => {
     step(check());
-    return builder(name, [...steps, step]);
+    return builder(connect, name, [...steps, step]);
   };
   return {
     system: (disk) => next((plan) => plan.system(disk)),
@@ -124,13 +137,13 @@ function builder(name?: string, steps: readonly Step[] = []): MachineBuilder {
     networkTimeoutMs: (timeout) => next((plan) => plan.networkTimeoutMs(timeout)),
     forward: (port) => next((plan) => plan.forward(port)),
     start: () => {
-      const owner = session();
+      const owner = session(connect);
       return owner.run(() => check(owner).start());
     },
   };
 }
 
 /** Lazily uses one private runtime for the application's local machine operations. */
-export function localMachines(): MachineClient {
-  return session().machines;
+export function localMachines(connect: Connect = embeddedRuntime): MachineClient {
+  return session(connect).machines;
 }

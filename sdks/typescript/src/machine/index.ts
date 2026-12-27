@@ -24,11 +24,13 @@ export {
 export type { MachineFailureKind } from './errors';
 export { Network } from './network';
 
-type Lifecycle = {
+export type Lifecycle = {
   adopted(): void;
   released(): Promise<void>;
   snapshotCreated(id: string): void;
   snapshotRemoved(id: string): void;
+  volumeCreated(id: string): void;
+  volumeRemoved(id: string): void;
   run<T>(operation: () => Promise<T>): Promise<T>;
 };
 
@@ -53,6 +55,16 @@ function scopedOperations(
       const snapshot = await base.removeSnapshot(...args);
       lifecycle?.snapshotRemoved(snapshot.id);
       return snapshot;
+    },
+    async createVolume(...args: Parameters<typeof base.createVolume>) {
+      const volume = await base.createVolume(...args);
+      lifecycle?.volumeCreated(volume.id);
+      return volume;
+    },
+    async removeVolume(...args: Parameters<typeof base.removeVolume>) {
+      const volume = await base.removeVolume(...args);
+      lifecycle?.volumeRemoved(volume.id);
+      return volume;
     },
   };
 }
