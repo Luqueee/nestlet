@@ -117,7 +117,7 @@ $ curl -fsSLO "https://github.com/tinfra-dev/nestlet/releases/download/v\${versi
 $ gh attestation verify "$f" --repo Luqueee/nestlet`}
         />
         <p>
-          Releases up to 0.7.9 are signed under the repository's previous owner. For later ones, use{' '}
+          Releases up to 0.7.9 are signed under the repository's previous owner. For later ones, use{" "}
           <code>--repo tinfra-dev/nestlet</code>.
         </p>
         <p>
