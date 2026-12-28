@@ -17,12 +17,12 @@ use sigstore_verify::{IdentityMatcher, VerificationPolicy, Verifier};
 
 use crate::registry;
 
-const API: &str = "https://api.github.com/repos/Luqueee/nestlet";
+const API: &str = "https://api.github.com/repos/tinfra-dev/nestlet";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
-const REPOSITORY: &str = "https://github.com/Luqueee/nestlet";
+const REPOSITORY: &str = "https://github.com/tinfra-dev/nestlet";
 /// The repositories whose signatures are accepted: a signature keeps the owner the repository had
-/// when it was made, and Nestlet is moving to the `tinfra-dev` organization.
-const SIGNERS: [&str; 2] = ["https://github.com/tinfra-dev/nestlet", REPOSITORY];
+/// when it was made, and releases up to 0.7.9 were made before it moved.
+const SIGNERS: [&str; 2] = [REPOSITORY, "https://github.com/Luqueee/nestlet"];
 #[cfg(target_os = "linux")]
 const BRANCH_WORKFLOW: &str = "branch-build.yml";
 /// How the name of the release archive of this system ends.
@@ -689,7 +689,7 @@ mod tests {
                 "buildDefinition": {
                     "buildType": "https://actions.github.io/buildtypes/workflow/v1",
                     "externalParameters": {"workflow": {
-                        "repository": "https://github.com/Luqueee/nestlet",
+                        "repository": "https://github.com/tinfra-dev/nestlet",
                         "path": ".github/workflows/guest-assets.yml",
                         "ref": "refs/tags/v1.2.3"
                     }}
@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_and_the_future_repository_may_sign() {
+    fn only_the_current_and_the_former_repository_may_sign() {
         let signers = Origin::release("1.2.3").signers();
         let identities = signers.each_ref().map(Origin::identity);
         let path = "nestlet/.github/workflows/guest-assets.yml@refs/tags/v1.2.3";

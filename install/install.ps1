@@ -1,12 +1,12 @@
 # Installs nestlet and its host on Windows x86-64 for this user, without administrator permission:
-#   powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"
+#   powershell -c "irm https://github.com/tinfra-dev/nestlet/releases/latest/download/install.ps1 | iex"
 # NESTLET_VERSION=X.Y.Z picks a release instead of the latest one. Each version has its directory in
 # %LOCALAPPDATA%\nestlet\versions, and %LOCALAPPDATA%\nestlet\bin leads to the programs of the current one.
 # It runs in Windows PowerShell 5.1, inside the user's session: it throws and never exits.
 & {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue' # Its progress bar makes a download many times slower.
-    $repo = 'https://github.com/Luqueee/nestlet/releases'
+    $repo = 'https://github.com/tinfra-dev/nestlet/releases'
 
     if ($env:OS -ne 'Windows_NT') { throw 'install.ps1 is for Windows; on Linux and macOS use install.sh' }
     # The system's own architecture: this process may be an emulated one.

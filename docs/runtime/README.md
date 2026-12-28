@@ -201,7 +201,7 @@ The machine service is always on. Removed fields fail the load with the replacem
 
 **Engine.** `nestletd --engine DIR` (or `NESTLET_ENGINE=DIR`; also with `--managed`) runs the host from an engine directory (`bin/`, `firmware/`, `guest/`, see [development](../development/README.md#the-engine)): QEMU, `qemu-img`, passt, `mkfs.ext4`, `debugfs`, the OVMF firmware and the guest assets come from it and from nowhere else, an engine with a file missing is refused at start, and its guest assets must be the ones pinned in the host. A path in `host.json` still wins for a program. `/dev/kvm` access is still needed. The CLI and `nestlet daemon install` do not use an engine. The SDKs carry one for their embedded runtime, which starts no `nestletd`.
 
-**Socket activation and setup.** `nestlet daemon install --user` (no root, rerunnable; a bare `nestlet daemon install` installs the [system host](#system-host)) checks `/dev/kvm` read/write access and finds OVMF and the QEMU tools, installs the guest assets for the CLI's version into `$XDG_DATA_HOME/nestlet/guest/<version>/` and writes `nestletd.socket` and `nestletd.service` to `$XDG_CONFIG_HOME/systemd/user/`, then runs `systemctl --user daemon-reload`, `reset-failed` on whichever unit is failed (a host that failed before setup was finished, e.g. without OVMF, leaves the units rate-limited) and `enable --now nestletd.socket`. It is the only command that downloads assets: each file is fetched over HTTPS from `https://github.com/Luqueee/nestlet/releases/download/v<version>/`, must match the size and SHA-256 in `crates/nestlet-runtime/guest-assets.json` (embedded in the binary at build time) and is staged next to the target and renamed into place only when all four match; a mismatch removes the staging directory and leaves a previous installation untouched. `--assets DIR` installs from a local directory instead (verified like a download when the manifest has real digests, accepted and reported `UNVERIFIED` while it holds placeholders); `--no-units` skips systemd; `--linger` runs `loginctl enable-linger` for the current user so the user service survives logout (without privileges; if polkit refuses, setup reports the error and the manual command, and exits nonzero). While the manifest holds placeholders (before the release pipeline publishes assets) setup without `--assets` fails with `no published guest assets for version X; use --assets DIR`. It exits nonzero while a prerequisite (`/dev/kvm`, OVMF, `qemu-system-x86_64`, `qemu-img`, `mkfs.ext4`) is missing, names each with the usual remedy, and prints a `loginctl enable-linger` hint when lingering is off; it never runs `enable-linger`.
+**Socket activation and setup.** `nestlet daemon install --user` (no root, rerunnable; a bare `nestlet daemon install` installs the [system host](#system-host)) checks `/dev/kvm` read/write access and finds OVMF and the QEMU tools, installs the guest assets for the CLI's version into `$XDG_DATA_HOME/nestlet/guest/<version>/` and writes `nestletd.socket` and `nestletd.service` to `$XDG_CONFIG_HOME/systemd/user/`, then runs `systemctl --user daemon-reload`, `reset-failed` on whichever unit is failed (a host that failed before setup was finished, e.g. without OVMF, leaves the units rate-limited) and `enable --now nestletd.socket`. It is the only command that downloads assets: each file is fetched over HTTPS from `https://github.com/tinfra-dev/nestlet/releases/download/v<version>/`, must match the size and SHA-256 in `crates/nestlet-runtime/guest-assets.json` (embedded in the binary at build time) and is staged next to the target and renamed into place only when all four match; a mismatch removes the staging directory and leaves a previous installation untouched. `--assets DIR` installs from a local directory instead (verified like a download when the manifest has real digests, accepted and reported `UNVERIFIED` while it holds placeholders); `--no-units` skips systemd; `--linger` runs `loginctl enable-linger` for the current user so the user service survives logout (without privileges; if polkit refuses, setup reports the error and the manual command, and exits nonzero). While the manifest holds placeholders (before the release pipeline publishes assets) setup without `--assets` fails with `no published guest assets for version X; use --assets DIR`. It exits nonzero while a prerequisite (`/dev/kvm`, OVMF, `qemu-system-x86_64`, `qemu-img`, `mkfs.ext4`) is missing, names each with the usual remedy, and prints a `loginctl enable-linger` hint when lingering is off; it never runs `enable-linger`.
 
 ```ini
 # nestletd.socket
@@ -251,10 +251,11 @@ sudo sh -c '
   trap '\''rm -rf "$work"'\'' EXIT HUP INT TERM
   cd "$work"
   name="nestlet-$version-x86_64-linux-musl.tar.gz"
-  base="https://github.com/Luqueee/nestlet/releases/download/v$version"
+  base="https://github.com/tinfra-dev/nestlet/releases/download/v$version"
   curl -fsSLO "$base/$name"
   curl -fsSLO "$base/$name.sha256"
   sha256sum -c "$name.sha256"
+  # Releases up to 0.7.9 are signed under the previous owner; use tinfra-dev/nestlet for later ones.
   gh attestation verify "$name" --repo Luqueee/nestlet
   tar -xzf "$name" bin/nestlet bin/nestletd
   install -m 0755 bin/nestlet bin/nestletd /usr/local/bin/
@@ -271,7 +272,7 @@ Nestlet 0.7.3 and later run a host on Apple Silicon Macs, for the current user a
 The host has run on one Mac, a MacBook Pro with an Apple M5 and macOS 27.2.1 ([what ran](conformance-evidence.md#recorded-run-of-the-macos-host-2026-12-24)). The programs are built for macOS 13 and later, but no other version and no other Mac has been tested. Logging out and restarting the Mac have not been tested either. The installer refuses an Intel Mac.
 
 ```sh
-curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/tinfra-dev/nestlet/releases/latest/download/install.sh | sh
 nestlet daemon install
 nestlet run -it alpine /bin/sh
 ```
@@ -304,7 +305,7 @@ The host has been tested on Windows Server 2025 build 26100 in a virtual machine
 Install with this command in PowerShell; releases 0.7.4 and later have a Windows build. Open a new terminal after it, so that `nestlet` is on your `PATH`, then run `nestlet daemon install`.
 
 ```powershell
-powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"
+powershell -c "irm https://github.com/tinfra-dev/nestlet/releases/latest/download/install.ps1 | iex"
 ```
 
 The installer checks the archive against its SHA-256 and installs nothing if it does not match. `nestlet daemon install` checks the program, the guest files and the hypervisor, adds a `nestletd` entry to your `Run` registry key so that the host starts at each sign-in without a window, starts the host and prints its pipe. `nestlet daemon status`, `start`, `stop`, `restart` and `logs` act on it. A repeated `nestlet daemon install` restarts the host, which stops the running machines.

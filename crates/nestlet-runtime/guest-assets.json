@@ -1,6 +1,6 @@
 {
   "version": "0.7.9",
-  "base_url": "https://github.com/Luqueee/nestlet/releases/download/v{version}/",
+  "base_url": "https://github.com/tinfra-dev/nestlet/releases/download/v{version}/",
   "files": [
     { "name": "kernel", "size": 14693376, "sha256": "71fd64c57e846fedecab7f4485208823264dcf45093cc410d0e3aaf2819fa84e" },
     { "name": "initramfs.cpio.gz", "size": 1797136, "sha256": "8dd10123906f89587490b351c19d3ea246388da966ed99559b353cb9a016160c" },

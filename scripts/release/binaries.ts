@@ -71,7 +71,7 @@ await Bun.write(
   `nestlet ${version} for Linux x86-64 (static).\n\n` +
   `  bin/nestlet       the CLI\n  bin/nestletd  the host it talks to\n\n` +
   `Put both on PATH, then run \`nestlet daemon install --user\` to fetch the guest assets.\n` +
-  `https://github.com/Luqueee/nestlet\n`,
+  `https://github.com/tinfra-dev/nestlet\n`,
 );
 await chmod('644', `${workDir}/stage/README`);
 await steps.run('tar', [

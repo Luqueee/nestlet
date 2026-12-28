@@ -57,7 +57,7 @@ if (kind === 'sdk') {
   const library = `nestlet-ffi-${host}-x86_64-linux.so`;
   const digests: Record<string, string> = {};
   for (const file of [engine, library]) {
-    const response = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${file}.sha256`);
+    const response = await fetch(`https://github.com/tinfra-dev/nestlet/releases/download/v${host}/${file}.sha256`);
     if (!response.ok) fail(`the release of host ${host} has no ${file} (${response.status}): release a host with it first`, 2);
     digests[file] = engineDigest(await response.text(), file);
   }
@@ -66,13 +66,13 @@ if (kind === 'sdk') {
   let addonSha256: string;
   try {
     for (const [file, digest] of Object.entries(digests)) {
-      const asset = await fetch(`https://github.com/Luqueee/nestlet/releases/download/v${host}/${file}`);
+      const asset = await fetch(`https://github.com/tinfra-dev/nestlet/releases/download/v${host}/${file}`);
       if (!asset.ok) fail(`cannot download ${file} (${asset.status})`, 2);
       await Bun.write(join(temp, file), asset);
       if (await sha256File(join(temp, file)) !== digest) fail(`${file} does not match the release checksum`, 2);
       await steps.run(`verify the provenance of ${file}`, [
-        'gh', 'attestation', 'verify', join(temp, file), '--repo', 'Luqueee/nestlet',
-        '--signer-workflow', 'Luqueee/nestlet/.github/workflows/guest-assets.yml',
+        'gh', 'attestation', 'verify', join(temp, file), '--repo', 'tinfra-dev/nestlet',
+        '--signer-workflow', 'tinfra-dev/nestlet/.github/workflows/guest-assets.yml',
         '--source-ref', `refs/tags/v${host}`,
       ]);
     }

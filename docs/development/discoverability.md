@@ -9,7 +9,7 @@ How coding agents and search engines get Nestlet's documentation, and how to che
 | [luqueee.dev/docs/nestlet](https://luqueee.dev/docs/nestlet/), its Markdown copies and `llms.txt` files | `content/docs/nestlet/` in the [portfolio repository](https://github.com/Luqueee/portfolio) |
 | npm, PyPI and pkg.go.dev | `sdks/typescript/README.md` and `package.json`, `sdks/python/README.md` and `pyproject.toml`, the package comment in `sdks/go/src/client.go`. They change with the next SDK release |
 | Context7 | [`context7.json`](../../context7.json): the three SDK READMEs, the root README and the agent skill |
-| Agents with a shell | [`skills/nestlet`](../../skills/nestlet/SKILL.md), installed with `npx skills add Luqueee/nestlet --skill nestlet` |
+| Agents with a shell | [`skills/nestlet`](../../skills/nestlet/SKILL.md), installed with `npx skills add tinfra-dev/nestlet --skill nestlet` |
 
 `llms.txt` helps agents that already know the site. Google states that it does not use `llms.txt` or Markdown copies for Search or its AI features ([guide](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)), so the HTML pages carry the search work. The site's `robots.txt` allows every crawler, including the ones [OpenAI](https://developers.openai.com/api/docs/bots), [Anthropic](https://anthropic.com/crawl) and [Perplexity](https://docs.perplexity.ai/docs/resources/perplexity-crawlers) document.
 
@@ -17,7 +17,7 @@ How coding agents and search engines get Nestlet's documentation, and how to che
 
 Nestlet was not in Context7 on 2026-12-27. To add it, once `context7.json` is on `main`:
 
-1. Open <https://context7.com/add-library>, choose GitHub and submit `https://github.com/Luqueee/nestlet`.
+1. Open <https://context7.com/add-library>, choose GitHub and submit `https://github.com/tinfra-dev/nestlet`.
 2. Ask it for "start a machine and run a command" in each language and compare the answer with the SDK README.
 3. Optional: [claim the library](https://context7.com/docs/howto/claiming-libraries) to manage it. The guides of the site are not in this repository, so submit `https://luqueee.dev/docs/nestlet/llms.txt` as a second source if the READMEs are not enough.
 
@@ -77,7 +77,7 @@ Compare rounds by the share of `yes` for each column, and by assistant. When `ap
 These live in the repository settings, so a person has to apply them:
 
 ```sh
-gh repo edit Luqueee/nestlet \
+gh repo edit tinfra-dev/nestlet \
   --description "Disposable Linux virtual machines from TypeScript, Python, Go or your terminal. Experimental." \
   --homepage https://luqueee.dev/docs/nestlet/ \
   --add-topic virtual-machine,linux-vm,microvm,virtualization,qemu,kvm,oci,rust,typescript,python,golang,developer-tools,integration-testing,ai-agents

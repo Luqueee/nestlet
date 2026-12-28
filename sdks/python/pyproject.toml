@@ -37,8 +37,8 @@ dependencies = [
 
 [project.urls]
 Documentation = "https://luqueee.dev/docs/nestlet/python/"
-Repository = "https://github.com/Luqueee/nestlet"
-Issues = "https://github.com/Luqueee/nestlet/issues"
+Repository = "https://github.com/tinfra-dev/nestlet"
+Issues = "https://github.com/tinfra-dev/nestlet/issues"
 
 [dependency-groups]
 dev = [

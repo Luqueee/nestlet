@@ -18,10 +18,10 @@
     "virtualization"
   ],
   "homepage": "https://luqueee.dev/docs/nestlet/typescript/",
-  "bugs": "https://github.com/Luqueee/nestlet/issues",
+  "bugs": "https://github.com/tinfra-dev/nestlet/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Luqueee/nestlet.git",
+    "url": "git+https://github.com/tinfra-dev/nestlet.git",
     "directory": "sdks/typescript"
   },
   "files": [

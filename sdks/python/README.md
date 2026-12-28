@@ -15,7 +15,7 @@ It needs Python 3.11 or later. What pip installs depends on the platform:
 | Linux x86-64, glibc 2.28 or later | The client and the engine: QEMU, firmware and guest files, about 63 MB to download | In this process, or on a host you name |
 | Any other | The client alone | Only on a [host you name](#external-hosts) |
 
-On an Apple Silicon Mac, install a [macOS host](https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
+On an Apple Silicon Mac, install a [macOS host](https://github.com/tinfra-dev/nestlet/blob/main/docs/runtime/README.md#macos-host) with `nestlet daemon install` and set `NESTLET_SOCKET` to the socket it prints. It needs a host 0.7.3 or later and an SDK newer than 0.8.2.
 
 The Python SDK is not supported on Windows.
 

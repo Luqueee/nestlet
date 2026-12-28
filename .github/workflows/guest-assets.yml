@@ -30,7 +30,11 @@ on:
       - scripts/test/install-windows.test.ts
       - .github/workflows/guest-assets.yml
   push:
+    # Path filters do not apply to tags.
     tags: ['v*']
+    branches: [main]
+    # The kernel recipe, which is the cache key: a merge that changes it compiles the kernel for the others.
+    paths: [scripts/guest/build.ts, scripts/guest/container.ts, scripts/guest/kernel.ts]
   # Compiles the kernel from source, which the other runs take from the cache, and refreshes that cache:
   # pull requests and tags can only read the caches of main.
   schedule:
@@ -48,7 +52,36 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # A pull request never compiles the kernel: without one in the cache of main it skips the guest, which
+  # main builds and compares with the pinned digests after the merge.
+  kernel-cache:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      x86_64: ${{ steps.x86_64.outputs.cache-hit }}
+      aarch64: ${{ steps.aarch64.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: x86_64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel
+          key: guest-kernel-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
+          lookup-only: true
+      - id: aarch64
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: dist/guest-kernel-aarch64
+          key: guest-kernel-aarch64-${{ hashFiles('scripts/guest/build.ts', 'scripts/guest/container.ts', 'scripts/guest/kernel.ts') }}
+          lookup-only: true
+      - if: github.event_name == 'pull_request' && !(steps.x86_64.outputs.cache-hit == 'true' && steps.aarch64.outputs.cache-hit == 'true')
+        run: echo "::warning title=Guest not built::main has no cached kernel of this recipe; main builds and checks the guest after the merge."
+
   build:
+    needs: kernel-cache
+    if: github.event_name != 'pull_request' || needs.kernel-cache.outputs.x86_64 == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     outputs:
@@ -148,6 +181,8 @@ jobs:
   # The guest of macOS hosts. Its disks are raw files of up to 16 GiB with almost no data, so they leave
   # the job inside one sparse tar.
   guest-arm64:
+    needs: kernel-cache
+    if: github.event_name != 'pull_request' || needs.kernel-cache.outputs.aarch64 == 'true'
     runs-on: ubuntu-24.04
     # Without a cached kernel this takes about 50 minutes.
     timeout-minutes: 120
@@ -571,7 +606,7 @@ jobs:
           name: windows-${{ needs.windows-archive.outputs.version }}
           path: windows
       # SLSA build provenance for every published file, signed through Sigstore and stored by GitHub:
-      # `gh attestation verify FILE --repo Luqueee/nestlet` proves it came from this workflow at this tag.
+      # `gh attestation verify FILE --repo tinfra-dev/nestlet` proves it came from this workflow at this tag.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
