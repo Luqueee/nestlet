@@ -255,7 +255,8 @@ sudo sh -c '
   curl -fsSLO "$base/$name"
   curl -fsSLO "$base/$name.sha256"
   sha256sum -c "$name.sha256"
-  gh attestation verify "$name" --repo tinfra-dev/nestlet
+  # Releases up to 0.7.9 are signed under the previous owner; use tinfra-dev/nestlet for later ones.
+  gh attestation verify "$name" --repo Luqueee/nestlet
   tar -xzf "$name" bin/nestlet bin/nestletd
   install -m 0755 bin/nestlet bin/nestletd /usr/local/bin/
 '

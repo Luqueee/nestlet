@@ -114,8 +114,12 @@ nestlet completion fish | source`}
           code={`$ read -r version
 $ f="nestlet-\${version}-x86_64-linux-musl.tar.gz"
 $ curl -fsSLO "https://github.com/tinfra-dev/nestlet/releases/download/v\${version}/$f"
-$ gh attestation verify "$f" --repo tinfra-dev/nestlet`}
+$ gh attestation verify "$f" --repo Luqueee/nestlet`}
         />
+        <p>
+          Releases up to 0.7.9 are signed under the repository's previous owner. For later ones, use{' '}
+          <code>--repo tinfra-dev/nestlet</code>.
+        </p>
         <p>
           <code>gh</code> exits with a nonzero status if the archive has no valid provenance from
           that repository.
