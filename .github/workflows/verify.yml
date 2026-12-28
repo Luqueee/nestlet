@@ -57,6 +57,9 @@ jobs:
   # to save the cache its pull requests restore.
   native:
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write # Only to drop the previous build cache.
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -101,6 +104,16 @@ jobs:
           bash build.sh
           codesign --display --entitlements - --xml .build/release/nestlet-vz-helper \
             | grep -F com.apple.security.virtualization
+      # Two generations exceed the 10 GB of the repository, and GitHub then evicts the guest kernels.
+      - name: Drop the previous build cache
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "cargo-$RUNNER_OS-" \
+            --limit 100 --json id,key --jq '.[] | select(.key != env.KEY) | .id' |
+            while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
       - name: Save build cache
         if: github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -315,6 +328,9 @@ jobs:
   full:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write # Only to drop the previous build cache.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -354,3 +370,13 @@ jobs:
           API_BREAKING: skip
       - run: cd scripts && bun test
       - run: cd scripts && bun run check
+      # Two generations exceed the 10 GB of the repository, and GitHub then evicts the guest kernels.
+      - name: Drop the previous build cache
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --ref refs/heads/main --key "cargo-$RUNNER_OS-" \
+            --limit 100 --json id,key --jq '.[] | select(.key != env.KEY) | .id' |
+            while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
