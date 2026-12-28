@@ -22,10 +22,11 @@ _library = cache(load)
 class EmbeddedTransport:
     embedded = True
 
-    def __init__(self, data_dir: str, image_cache_limit: int) -> None:
+    def __init__(self, data_dir: str, image_cache_limit: int, bridges: tuple[str, ...]) -> None:
         """An empty directory and a zero limit select the engine's defaults."""
         self._data_dir = data_dir
         self._image_cache_limit = image_cache_limit
+        self._bridges = bridges
         self._runtime: Runtime | None = None
 
     async def open(self) -> None:
@@ -50,6 +51,7 @@ class EmbeddedTransport:
             pin.MANIFEST_SHA256,
             data_dir=self._data_dir,
             image_cache_limit=self._image_cache_limit,
+            bridges=self._bridges,
         )
 
     def _opened(self) -> Runtime:

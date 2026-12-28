@@ -853,6 +853,14 @@ struct ServiceLimits {
 }
 
 impl Service {
+    #[cfg(target_os = "linux")]
+    pub(super) fn with_bridges(mut self, bridges: Vec<String>) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.bridges = bridges;
+        }
+        self
+    }
+
     /// Offer `default_bridge` (one of the approved bridges) and, with `nat`, user-mode NAT;
     /// `tcp_forward` additionally offers a loopback forward on a NAT machine.
     pub(super) fn with_networks(

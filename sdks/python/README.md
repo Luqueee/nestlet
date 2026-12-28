@@ -77,7 +77,17 @@ asyncio.run(main())
 
 `connect()` opens nothing by itself: the engine starts with the first operation. Use a client on the event loop where you first used it. After `os.fork()` the child cannot use it, so create the client in the process that needs it.
 
-A machine has no network unless you ask for one. `Network.nat()` gives it outgoing connections; `Network.dhcp(bridge)` and `Network.static(address, gateway, bridge=...)` attach it to a bridge of an external host.
+A machine has no network unless you ask for one. `Network.nat()` gives it outgoing connections. For an embedded engine, explicitly allow a precreated bridge and select it for each machine:
+
+```python
+async with nestlet.connect(bridges=["br0"]) as client:
+    async with client.machines.start(
+        image="alpine", network=Network.dhcp("br0")
+    ) as machine:
+        print((await machine.exec("ip addr")).stdout.decode())
+```
+
+Alternatively use `Network.static(address, gateway, bridge="br0")`. The caller needs `CAP_NET_ADMIN` in its network namespace; no daemon is needed. Bridges are denied by default. `bridges` is only for the embedded engine; external hosts manage their own bridge policy.
 
 ## Who owns a machine
 
