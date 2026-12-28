@@ -28,6 +28,21 @@ pub use serve::serve_host;
 
 const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 
+fn validate_bridges(bridges: &[String]) -> io::Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    if bridges
+        .iter()
+        .all(|bridge| BridgeAttachment::is_valid_bridge_name(bridge) && seen.insert(bridge))
+    {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "bridges must be unique interface names",
+        ))
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn embedded_service(
     storage: &Arc<crate::RuntimeStorage>,
@@ -36,7 +51,9 @@ pub(crate) fn embedded_service(
     max_machines: usize,
     grace: Duration,
     image_cache_limit: u64,
+    bridges: Vec<String>,
 ) -> io::Result<(machines::Service, Arc<QemuBackend>)> {
+    validate_bridges(&bridges)?;
     let prefix = Path::new("/verified-engine");
     engine.install_engine(owner, prefix)?;
     let firmware = Firmware {
@@ -89,6 +106,7 @@ pub(crate) fn embedded_service(
         )?
         .with_registries(registries)
         .with_image_eviction(prepared, image_cache_limit)
+        .with_bridges(bridges)
         .with_networks(None, machines::addressing::Nat::Available, true)
         .with_foreground_guest_statistics(true),
         backend,
@@ -431,14 +449,7 @@ impl Config {
         if self.max_machines_per_user == Some(0) {
             return Err(invalid("max_machines_per_user must be at least 1"));
         }
-        let mut seen = std::collections::HashSet::new();
-        if !self
-            .bridges
-            .iter()
-            .all(|bridge| BridgeAttachment::is_valid_bridge_name(bridge) && seen.insert(bridge))
-        {
-            return Err(invalid("bridges must be unique interface names"));
-        }
+        validate_bridges(&self.bridges)?;
         if self
             .default_bridge
             .as_ref()

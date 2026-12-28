@@ -45,6 +45,29 @@ class Selection(unittest.TestCase):
             self.assertIsInstance(select()._transport, ExternalTransport)
             self.assertIsInstance(select(socket_path="/run/b.sock")._transport, ExternalTransport)
 
+    def test_embedded_bridge_allowlist(self) -> None:
+        names = ["br0", "br-test.1_2"]
+        with environment():
+            transport = nestlet.connect(bridges=names)._session._transport
+        assert isinstance(transport, EmbeddedTransport)
+        names.append("later")
+        self.assertEqual(transport._bridges, ("br0", "br-test.1_2"))
+
+        for bridges in ("br0", b"br0", [""], ["a" * 16], ["é"], ["a,b"], ["x", "x"], [1]):
+            with (
+                self.subTest(bridges=bridges),
+                environment(),
+                self.assertRaises(ConfigError) as caught,
+            ):
+                nestlet.connect(bridges=bridges)  # type: ignore[arg-type]
+            self.assertEqual(caught.exception.field, "bridges")
+
+        for explicit in (True, False):
+            variables = {} if explicit else {"NESTLET_SOCKET": "/run/a.sock"}
+            with environment(**variables), self.assertRaises(ConfigError) as caught:
+                nestlet.connect(bridges=["br0"], socket_path="/run/a.sock" if explicit else None)
+            self.assertEqual(caught.exception.field, "bridges")
+
     def test_wrong_selections_name_the_argument(self) -> None:
         socket = {"NESTLET_SOCKET": "/run/a.sock"}
         cases: list[tuple[str, dict[str, str], dict[str, Any]]] = [

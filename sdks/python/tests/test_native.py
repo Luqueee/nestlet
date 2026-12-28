@@ -87,6 +87,27 @@ class Declarations(unittest.TestCase):
         self.assertEqual(modes, [0, 1, 2, 3])
 
 
+class BridgeOpening(unittest.TestCase):
+    def test_old_and_new_entry_points(self) -> None:
+        library = mock.Mock()
+        library.nestlet_runtime_open_dir_v1.return_value = _native.OK
+        library.nestlet_runtime_open_dir_bridges_v1.return_value = _native.OK
+        with mock.patch.object(_native, "_take", return_value=(0, "", b"")):
+            _native.Runtime.open(library, "/engine", "1", "00" * 32)
+            _native.Runtime.open(library, "/engine", "1", "00" * 32, bridges=("br0", "br-1"))
+        old = library.nestlet_runtime_open_dir_v1.call_args.args
+        new = library.nestlet_runtime_open_dir_bridges_v1.call_args.args
+        self.assertEqual(len(old), 9)
+        self.assertEqual(len(new), 10)
+        self.assertEqual(ctypes.string_at(new[7].data, new[7].len), b"br0,br-1")
+
+    def test_old_library_rejects_bridges(self) -> None:
+        library = mock.Mock(spec=["nestlet_runtime_open_dir_v1"])
+        with self.assertRaisesRegex(EngineError, "does not support embedded bridges"):
+            _native.Runtime.open(library, "/engine", "1", "00" * 32, bridges=("br0",))
+        library.nestlet_runtime_open_dir_v1.assert_not_called()
+
+
 class Loading(unittest.TestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()

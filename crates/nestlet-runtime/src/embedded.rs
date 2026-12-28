@@ -42,6 +42,8 @@ pub struct EmbeddedOptions {
     pub data_dir: Option<PathBuf>,
     /// Bytes that images may take before pulled ones are evicted, by default 20 GiB.
     pub image_cache_limit: Option<u64>,
+    /// Existing host bridges this embedded runtime may attach TAPs to. Empty disables bridges.
+    pub bridges: Vec<String>,
 }
 
 /// One isolated in-process machine service and the processes it owns.
@@ -131,6 +133,7 @@ impl EmbeddedRuntime {
             64,
             Duration::from_secs(30),
             options.image_cache_limit.unwrap_or(IMAGE_CACHE_LIMIT),
+            options.bridges.clone(),
         )?;
         let closing = Arc::new(AtomicBool::new(false));
         let expiry_service = service.clone();

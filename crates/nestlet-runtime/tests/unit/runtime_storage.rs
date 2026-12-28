@@ -270,6 +270,7 @@ fn volatile_service_uses_verified_engine_and_in_memory_stores() {
         2,
         Duration::from_secs(30),
         u64::MAX,
+        Vec::new(),
     )
     .unwrap();
     service.shutdown(&AtomicBool::new(false)).unwrap();

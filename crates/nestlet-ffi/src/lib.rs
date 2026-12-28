@@ -453,6 +453,7 @@ unsafe fn options(data_dir: Bytes, image_cache_limit: u64) -> Result<EmbeddedOpt
     Ok(EmbeddedOptions {
         data_dir: (!data_dir.is_empty()).then(|| Path::new(OsStr::from_bytes(data_dir)).into()),
         image_cache_limit: (image_cache_limit != 0).then_some(image_cache_limit),
+        bridges: Vec::new(),
     })
 }
 
@@ -467,6 +468,40 @@ pub unsafe extern "C" fn nestlet_runtime_open_dir_v1(
     engine_limit: u64,
     data_dir: Bytes,
     image_cache_limit: u64,
+    out: *mut *mut nestlet_runtime_v1,
+    status: *mut CallStatus,
+) -> i32 {
+    unsafe {
+        nestlet_runtime_open_dir_bridges_v1(
+            abi_version,
+            path,
+            version,
+            pin,
+            engine_limit,
+            data_dir,
+            image_cache_limit,
+            Bytes {
+                data: ptr::null(),
+                len: 0,
+            },
+            out,
+            status,
+        )
+    }
+}
+
+/// # Safety
+/// Byte slices, the 32-byte pin and non-null output pointers must remain valid for this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nestlet_runtime_open_dir_bridges_v1(
+    abi_version: u32,
+    path: Bytes,
+    version: Bytes,
+    pin: *const u8,
+    engine_limit: u64,
+    data_dir: Bytes,
+    image_cache_limit: u64,
+    bridges: Bytes,
     out: *mut *mut nestlet_runtime_v1,
     status: *mut CallStatus,
 ) -> i32 {
@@ -490,10 +525,17 @@ pub unsafe extern "C" fn nestlet_runtime_open_dir_v1(
             let pin: [u8; 32] = unsafe { std::slice::from_raw_parts(pin, 32) }
                 .try_into()
                 .unwrap();
-            let options = match unsafe { options(data_dir, image_cache_limit) } {
+            let mut options = match unsafe { options(data_dir, image_cache_limit) } {
                 Ok(options) => options,
                 Err(error) => return error,
             };
+            let bridges = match unsafe { text(bridges) } {
+                Ok(bridges) => bridges,
+                Err(error) => return error,
+            };
+            if !bridges.is_empty() {
+                options.bridges = bridges.split(',').map(str::to_owned).collect();
+            }
             let result = make_runtime(|| {
                 EmbeddedRuntime::new(
                     Path::new(OsStr::from_bytes(path)),

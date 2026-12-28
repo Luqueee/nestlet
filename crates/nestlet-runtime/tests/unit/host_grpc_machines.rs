@@ -805,6 +805,7 @@ async fn real_machine(checkpoint: bool) {
         8,
         Duration::from_secs(30),
         u64::MAX,
+        Vec::new(),
     )
     .unwrap();
     let executable = fs::read(std::env::var_os("NESTLET_TEST_SHARE_PROCESS").unwrap()).unwrap();

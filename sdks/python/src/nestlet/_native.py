@@ -76,6 +76,21 @@ FUNCTIONS: dict[str, tuple[Any, tuple[Any, ...]]] = {
             POINTER(Status),
         ),
     ),
+    "nestlet_runtime_open_dir_bridges_v1": (
+        c_int,
+        (
+            c_uint32,
+            Bytes,
+            Bytes,
+            c_char_p,
+            c_uint64,
+            Bytes,
+            c_uint64,
+            Bytes,
+            POINTER(c_void_p),
+            POINTER(Status),
+        ),
+    ),
     "nestlet_runtime_close_v1": (c_int, (c_void_p, POINTER(Status))),
     "nestlet_runtime_free_v1": (None, (c_void_p,)),
     "nestlet_call_start_v1": (c_int, (c_void_p, Bytes, c_int, POINTER(c_void_p))),
@@ -110,6 +125,8 @@ def load(path: str, sha256: str) -> Any:
         try:
             function = getattr(library, name)
         except AttributeError:
+            if name == "nestlet_runtime_open_dir_bridges_v1":
+                continue
             raise EngineError(f"the engine library has no {name}") from None
         function.restype, function.argtypes = result, arguments
     version = library.nestlet_abi_version_v1()
@@ -135,9 +152,17 @@ class Runtime:
         *,
         data_dir: str = "",
         image_cache_limit: int = 0,
+        bridges: tuple[str, ...] = (),
     ) -> Runtime:
         handle, status = c_void_p(), Status()
-        result = library.nestlet_runtime_open_dir_v1(
+        if bridges:
+            try:
+                open_dir = library.nestlet_runtime_open_dir_bridges_v1
+            except AttributeError:
+                raise EngineError("the engine library does not support embedded bridges") from None
+        else:
+            open_dir = library.nestlet_runtime_open_dir_v1
+        args: tuple[Any, ...] = (
             ABI_VERSION,
             Bytes(os.fsencode(engine)),
             Bytes(version.encode()),
@@ -145,9 +170,10 @@ class Runtime:
             ENGINE_LIMIT,
             Bytes(os.fsencode(data_dir)),
             image_cache_limit,
-            byref(handle),
-            byref(status),
         )
+        if bridges:
+            args += (Bytes(",".join(bridges).encode("ascii")),)
+        result = open_dir(*args, byref(handle), byref(status))
         _, message, _ = _take(library, status)
         if result != OK:
             raise EngineError(
