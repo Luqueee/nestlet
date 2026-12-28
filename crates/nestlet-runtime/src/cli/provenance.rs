@@ -20,6 +20,9 @@ use crate::registry;
 const API: &str = "https://api.github.com/repos/Luqueee/nestlet";
 const ISSUER: &str = "https://token.actions.githubusercontent.com";
 const REPOSITORY: &str = "https://github.com/Luqueee/nestlet";
+/// The repositories whose signatures are accepted: a signature keeps the owner the repository had
+/// when it was made, and Nestlet is moving to the `tinfra-dev` organization.
+const SIGNERS: [&str; 2] = ["https://github.com/tinfra-dev/nestlet", REPOSITORY];
 #[cfg(target_os = "linux")]
 const BRANCH_WORKFLOW: &str = "branch-build.yml";
 /// How the name of the release archive of this system ends.
@@ -36,8 +39,11 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// What a signature must name: the workflow, its Git reference and, for a branch, the commit.
+/// What a signature must name: the repository, the workflow, its Git reference and, for a branch,
+/// the commit.
+#[derive(Clone)]
 struct Origin {
+    repository: &'static str,
     workflow: &'static str,
     reference: String,
     commit: Option<String>,
@@ -46,6 +52,7 @@ struct Origin {
 impl Origin {
     fn release(version: &str) -> Self {
         Self {
+            repository: REPOSITORY,
             workflow: "guest-assets.yml",
             reference: format!("refs/tags/v{version}"),
             commit: None,
@@ -55,16 +62,25 @@ impl Origin {
     #[cfg(target_os = "linux")]
     fn branch(branch: &str, commit: &str) -> Self {
         Self {
+            repository: REPOSITORY,
             workflow: BRANCH_WORKFLOW,
             reference: format!("refs/heads/{branch}"),
             commit: Some(commit.to_owned()),
         }
     }
 
+    /// The same origin in every repository that may sign it.
+    fn signers(&self) -> [Self; SIGNERS.len()] {
+        SIGNERS.map(|repository| Self {
+            repository,
+            ..self.clone()
+        })
+    }
+
     fn identity(&self) -> String {
         format!(
-            "{REPOSITORY}/.github/workflows/{}@{}",
-            self.workflow, self.reference
+            "{}/.github/workflows/{}@{}",
+            self.repository, self.workflow, self.reference
         )
     }
 }
@@ -239,7 +255,7 @@ fn check_payload(payload: &[u8], name: &str, digest: &str, origin: &Origin) -> i
         || statement
             .pointer("/predicate/buildDefinition/externalParameters/workflow/repository")
             .and_then(|v| v.as_str())
-            != Some(REPOSITORY)
+            != Some(origin.repository)
         || statement
             .pointer("/predicate/buildDefinition/externalParameters/workflow/path")
             .and_then(|v| v.as_str())
@@ -515,7 +531,7 @@ async fn verified(
     }
     let root = TrustedRoot::from_json(SIGSTORE_PRODUCTION_TRUSTED_ROOT)?;
     let verifier = Verifier::new(&root)?;
-    let policy = policy(origin);
+    let signers = origin.signers();
     let mut failure = String::from("no attestation was returned");
     for attestation in response.attestations {
         let bytes = if let Some(bundle) = attestation.bundle {
@@ -538,19 +554,21 @@ async fn verified(
             failure = "attestation has no bundle".into();
             continue;
         };
-        let result = (|| -> Result<(), Box<dyn Error>> {
-            let bundle = Bundle::from_json(std::str::from_utf8(&bytes)?)?;
-            file.seek(SeekFrom::Start(0))?;
-            verifier.verify_reader(&mut file, &bundle, &policy)?;
-            check_statement(&bundle, name, &digest, origin)?;
-            Ok(())
-        })();
-        match result {
-            Ok(()) => {
+        for origin in &signers {
+            let result = (|| -> Result<(), Box<dyn Error>> {
+                let bundle = Bundle::from_json(std::str::from_utf8(&bytes)?)?;
                 file.seek(SeekFrom::Start(0))?;
-                return Ok(file);
+                verifier.verify_reader(&mut file, &bundle, &policy(origin))?;
+                check_statement(&bundle, name, &digest, origin)?;
+                Ok(())
+            })();
+            match result {
+                Ok(()) => {
+                    file.seek(SeekFrom::Start(0))?;
+                    return Ok(file);
+                }
+                Err(e) => failure = e.to_string(),
             }
-            Err(e) => failure = e.to_string(),
         }
     }
     Err(invalid(format!("release provenance verification failed: {failure}")).into())
@@ -734,6 +752,49 @@ mod tests {
         assert!(bundle_url("http://tmaproduction.blob.core.windows.net/a").is_err());
         assert!(bundle_url("https://tmaproduction.blob.core.windows.net.evil.example/a").is_err());
         assert!(bundle_url("https://127.0.0.1/a").is_err());
+    }
+
+    #[test]
+    fn only_the_current_and_the_future_repository_may_sign() {
+        let signers = Origin::release("1.2.3").signers();
+        let identities = signers.each_ref().map(Origin::identity);
+        let path = "nestlet/.github/workflows/guest-assets.yml@refs/tags/v1.2.3";
+        assert_eq!(
+            identities,
+            ["tinfra-dev", "Luqueee"].map(|owner| format!("https://github.com/{owner}/{path}"))
+        );
+        // The statement must name the same repository as the certificate.
+        let statement = |signer: &Origin| {
+            serde_json::to_vec(&serde_json::json!({
+                "_type": "https://in-toto.io/Statement/v1",
+                "predicateType": "https://slsa.dev/provenance/v1",
+                "predicate": {
+                    "buildDefinition": {
+                        "buildType": "https://actions.github.io/buildtypes/workflow/v1",
+                        "externalParameters": {"workflow": {
+                            "repository": signer.repository,
+                            "path": ".github/workflows/guest-assets.yml",
+                            "ref": "refs/tags/v1.2.3"
+                        }}
+                    },
+                    "runDetails": {"builder": {"id": signer.identity()}}
+                },
+                "subject": [{"name": "a.tar.gz", "digest": {"sha256": "a"}}]
+            }))
+            .unwrap()
+        };
+        let [new, old] = &signers;
+        for (signed, checked, accepted) in [
+            (new, new, true),
+            (old, old, true),
+            (new, old, false),
+            (old, new, false),
+        ] {
+            assert_eq!(
+                check_payload(&statement(signed), "a.tar.gz", "a", checked).is_ok(),
+                accepted
+            );
+        }
     }
 
     #[cfg(target_os = "linux")]
