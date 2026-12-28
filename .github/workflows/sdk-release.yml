@@ -2,7 +2,8 @@ name: sdk-release
 
 # Publishes the SDKs at the version of sdks/typescript/package.json, run by hand from main:
 # `nestlet` to PyPI and to npm through trusted publishing (OIDC: no token is stored, both record
-# provenance), then the tags `sdks/{typescript,go,python}/v<version>` (the Go module is published by its tag).
+# provenance), then the tags `sdks/{typescript,go,python}/v<version>` (the Go module is published by its tag)
+# and a GitHub release with the changelog on the TypeScript tag.
 # PyPI and npm must trust this repository and this file (Trusted publisher, in the settings of each package).
 # Procedure: docs/development/README.md ("Guest assets", SDK releases).
 on:
@@ -28,7 +29,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
-      contents: write # the three tags
+      contents: write # the three tags and the GitHub release
       id-token: write # npm and PyPI trusted publishing
     env:
       VERSION: ${{ inputs.version }}
@@ -191,6 +192,7 @@ jobs:
           else npm publish "$RUNNER_TEMP/nestlet-offline/nestlet-$VERSION.tgz" --dry-run
           fi
       - name: Tag the SDKs
+        id: tag
         if: ${{ !inputs.dry-run }}
         run: |
           for tag in "sdks/typescript/v$VERSION" "sdks/go/v$VERSION" "sdks/python/v$VERSION"; do
@@ -223,11 +225,26 @@ jobs:
             sleep 20
           done
           echo "::warning::proxy.golang.org does not serve $mod yet; check later with: GOPROXY=https://proxy.golang.org go list -m $mod"
+      # One release for the three SDKs, even if a registry check above failed. Never the latest release:
+      # install.sh and install.ps1 follow releases/latest, which must stay a host release.
+      - name: GitHub release of the SDK version
+        id: release
+        if: ${{ !cancelled() && steps.tag.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          tag="sdks/typescript/v$VERSION"
+          previous=$(gh api "repos/$GH_REPO/git/matching-refs/tags/sdks/typescript/v" \
+            --jq '.[].ref | ltrimstr("refs/tags/")' | grep -vFx "$tag" | sort -V | tail -n 1)
+          sh scripts/release/changelog.sh "$previous" "$tag" > "$RUNNER_TEMP/sdk-notes.md"
+          gh release create "$tag" --verify-tag --latest=false --title "Nestlet SDK $VERSION" \
+            --notes-file "$RUNNER_TEMP/sdk-notes.md"
       - name: Name what a failed release already published
         if: ${{ failure() && !inputs.dry-run }}
         env:
           PYPI: ${{ steps.pypi.outcome }}
           NPM: ${{ steps.npm.outcome }}
+          RELEASE: ${{ steps.release.outcome }}
         run: |
           [ "$PYPI" != success ] || echo "::error::nestlet==$VERSION is already on PyPI"
           [ "$NPM" != success ] || echo "::error::nestlet@$VERSION is already on npm"
+          [ "$RELEASE" != failure ] || echo "::error::only the GitHub release of sdks/typescript/v$VERSION is missing: create it by hand with --latest=false"
