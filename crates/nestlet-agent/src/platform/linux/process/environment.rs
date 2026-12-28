@@ -149,6 +149,15 @@ pub(super) fn mount_workspace(root: &CStr) -> io::Result<()> {
                 c"hidepid=2".as_ptr().cast(),
             ) != 0
             || libc::fchdir(root_fd.as_raw_fd()) != 0
+            // Stacked over the namespace's root: whoever joins this mount namespace with `setns`
+            // (`docker exec`, `nsenter`) then lands in the image, not in the boot initramfs.
+            || libc::mount(
+                c".".as_ptr(),
+                c"/".as_ptr(),
+                std::ptr::null(),
+                libc::MS_MOVE,
+                std::ptr::null(),
+            ) != 0
         {
             return Err(io::Error::last_os_error());
         }

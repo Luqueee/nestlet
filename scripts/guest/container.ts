@@ -30,11 +30,35 @@ const arm = required('ARCH') === 'aarch64';
 const cross = arm ? 'aarch64-linux-gnu-' : '';
 const kernel = `/tmp/k/linux-${required('KERNEL_VERSION')}`;
 const config = `${kernel}/.config`;
+const docker = [
+  // Namespaces, seccomp and the cgroup v2 controllers with their BPF device filter.
+  'NAMESPACES UTS_NS IPC_NS PID_NS NET_NS USER_NS KEYS POSIX_MQUEUE SECCOMP SECCOMP_FILTER',
+  'CGROUPS MEMCG BLK_CGROUP BLK_DEV_THROTTLING CGROUP_SCHED FAIR_GROUP_SCHED CFS_BANDWIDTH CGROUP_PIDS',
+  'CGROUP_FREEZER CPUSETS CGROUP_DEVICE CGROUP_CPUACCT CGROUP_BPF BPF_SYSCALL BPF_JIT',
+  // overlay2 storage.
+  'OVERLAY_FS EXT4_FS_POSIX_ACL EXT4_FS_SECURITY',
+  // Bridge and overlay networks.
+  'BRIDGE VETH TUN VXLAN VLAN_8021Q BRIDGE_VLAN_FILTERING BRIDGE_NETFILTER',
+  // iptables (legacy and nft) with NAT, and nftables.
+  'NETFILTER NETFILTER_ADVANCED NF_CONNTRACK NF_NAT',
+  'NF_TABLES NF_TABLES_INET NF_TABLES_NETDEV NFT_CT NFT_MASQ NFT_NAT NFT_REDIR NFT_REJECT NFT_NUMGEN',
+  'NFT_FIB_INET NFT_FIB_IPV4 NFT_FIB_IPV6 NFT_FWD_NETDEV NFT_COMPAT',
+  'IP_NF_IPTABLES IP_NF_FILTER IP_NF_MANGLE IP_NF_RAW IP_NF_NAT IP_NF_TARGET_MASQUERADE IP_NF_TARGET_REDIRECT',
+  'IP6_NF_IPTABLES IP6_NF_FILTER IP6_NF_MANGLE IP6_NF_RAW IP6_NF_NAT IP6_NF_TARGET_MASQUERADE',
+  'NETFILTER_XT_MATCH_ADDRTYPE NETFILTER_XT_MATCH_CONNTRACK NETFILTER_XT_MATCH_IPVS NETFILTER_XT_MARK',
+  'NETFILTER_XT_MATCH_U32 NETFILTER_XT_MATCH_BPF NETFILTER_XT_MATCH_COMMENT NETFILTER_XT_MATCH_MULTIPORT',
+  'NETFILTER_XT_TARGET_REDIRECT NETFILTER_XT_TARGET_MASQUERADE NET_CLS_CGROUP CGROUP_NET_PRIO',
+  // Swarm's service load balancing.
+  'IP_VS IP_VS_NFCT IP_VS_PROTO_TCP IP_VS_PROTO_UDP IP_VS_RR',
+].join(' ');
 const options = [
   'BLK_DEV_INITRD', 'DEVTMPFS', 'SYSFS', 'PCI', 'VIRTIO', 'VIRTIO_PCI',
   'VIRTIO_CONSOLE', 'VIRTIO_BLK', 'FUSE_FS', 'VIRTIO_FS',
   // On in x86_64_defconfig; the arm64 one lacks some or has them as modules.
   ...(arm ? ['PCI_HOST_GENERIC', 'CONNECTOR', 'PROC_EVENTS', 'INET', 'VIRTIO_NET', 'HW_RANDOM_VIRTIO'] : []),
+  // What Docker Engine and its Swarm mode need in an image machine (moby's contrib/check-config.sh), on
+  // x86-64 only. Some are on in x86_64_defconfig; listed so that a kernel update cannot drop them.
+  ...(arm ? [] : docker.split(/\s+/)),
 ];
 
 // The image has no arm64 compiler. It comes from a dated archive, because another one changes the kernel's bytes.
