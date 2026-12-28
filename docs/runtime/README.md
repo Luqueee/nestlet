@@ -352,6 +352,8 @@ On Linux only, `nestlet update --branch NAME` installs the newest build of a bra
 
 When the CLI is in a directory you cannot write, use `sudo` with its full path: `sudo /usr/local/bin/nestlet update`. As root it refuses a CLI that other users can change. Versions up to 0.7.0 have no `update`, and `update` refuses to return to them because they do not say which state database they use: run `install.sh`, then `nestlet daemon install`.
 
+Versions 0.7.8 and earlier only trust releases signed before the repository moved to `tinfra-dev`, so their `nestlet update` refuses 0.7.10 and later. Run the installer once more, then `nestlet daemon install`; this restarts the host and stops its machines. From 0.7.9 on, `nestlet update` works directly.
+
 #### Updating on macOS and Windows
 
 `nestlet update` works for an installation made by `install.sh` on macOS or `install.ps1` on Windows. It installs only a release whose signature it verified, keeps the previous version on disk and runs `nestlet daemon install` if the host was set up. `--channel stable|dev` works as on Linux. `--branch` is Linux only: there are no branch builds for macOS or Windows.
