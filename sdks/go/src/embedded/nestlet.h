@@ -48,6 +48,11 @@ void nestlet_status_free_v1(nestlet_status_v1 status);
 int nestlet_runtime_open_dir_v1(uint32_t abi_version, nestlet_bytes_v1 path, nestlet_bytes_v1 version,
     const uint8_t *pin, uint64_t engine_limit, nestlet_bytes_v1 data_dir, uint64_t image_cache_limit,
     nestlet_runtime_v1 **out, nestlet_status_v1 *status);
+/* Same as open_dir_v1, with a comma-separated UTF-8 allowlist of existing bridges.
+ * An empty list disables bridges. The caller must be allowed to create and attach TAPs. */
+int nestlet_runtime_open_dir_bridges_v1(uint32_t abi_version, nestlet_bytes_v1 path, nestlet_bytes_v1 version,
+    const uint8_t *pin, uint64_t engine_limit, nestlet_bytes_v1 data_dir, uint64_t image_cache_limit,
+    nestlet_bytes_v1 bridges, nestlet_runtime_v1 **out, nestlet_status_v1 *status);
 /* Asset fds are borrowed only during this call; names are manifest-relative UTF-8 paths. */
 int nestlet_runtime_open_fds_v1(uint32_t abi_version, nestlet_bytes_v1 manifest, nestlet_bytes_v1 version,
     const uint8_t *pin, const nestlet_asset_v1 *assets, size_t count,

@@ -1,5 +1,5 @@
 """The engine this package embeds. Written by `release:prepare sdk`; do not edit."""
 
-VERSION = "0.7.7"
-MANIFEST_SHA256 = "4f8ecc54318345df503f2ed516470a73d6041d72e34a97a73d9474ec2558b0d1"
-LIBRARY_SHA256 = "66cc96951d08425437d74e8daf1679b18cd1e6c2ff5b6610e9eb71a32824e76f"
+VERSION = "0.7.9"
+MANIFEST_SHA256 = "813e9ffa9345a99566f1a9c9c70328cac61ceaece59fb5554a5e71c841a98a29"
+LIBRARY_SHA256 = "5dc8296b7dd1a4efc3ff23da6e4c0124bf141217c528a03d62a18b4f081e7aba"
