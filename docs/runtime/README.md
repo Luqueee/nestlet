@@ -834,6 +834,19 @@ and non-directories prevent startup. Mounts hide any underlying entries until
 the namespace disappears and are not exported with the disk. Empty mountpoint
 directories may remain. Boot-guest commands do not receive these mounts.
 
+An x86-64 image machine can run Docker Engine if its image has it; Nestlet does not install or start it.
+In the command that starts `dockerd`, image root first mounts what Docker needs and the default view lacks:
+
+```sh
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t cgroup2 cgroup2 /sys/fs/cgroup
+```
+
+Those mounts belong to that command. Another `exec` that needs them joins it with
+`nsenter -t "$(pidof dockerd)" -m`. Published ports are reachable inside the machine. This was tested on
+Linux x86-64 with Docker 29.10.2; the aarch64 guest kernel lacks these options.
+
 When `foreground_guest_statistics` is enabled, an image machine's command requires a guest agent
 that advertises support for this view. It runs in its own PID namespace with reduced capabilities,
 so it cannot access the guest agent's processes or remount procfs. This mode is intended for trusted

@@ -373,6 +373,23 @@ async fn real_qemu_native_cli() {
     .await;
     success(&shared_view, 0);
 
+    // A process that joins the workspace mount namespace (`docker exec` does) sees the image.
+    let joined = capture(
+        &socket,
+        &[
+            "run",
+            "--rm",
+            "fixture",
+            "/bin/sh",
+            "-ec",
+            "/bin/busybox nsenter -t $$ -m /bin/busybox cat /preserved.txt",
+        ],
+        None,
+    )
+    .await;
+    success(&joined, 0);
+    assert_eq!(joined.stdout, b"preserved lower file\n");
+
     let term_probe = "printf 'guest-term=<%s>\\n' \"${TERM-unset}\"";
     let mut tty = Terminal::start(
         &socket,
