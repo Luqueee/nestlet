@@ -2,7 +2,7 @@
 
 Nestlet starts disposable Linux virtual machines from TypeScript, Python, Go or your terminal. Name an OCI image, run commands and services in it, read their output, and discard the machine or fork it. The runtime is written in Rust and is experimental.
 
-[Documentation](https://luqueee.dev/docs/nestlet/) · [Install](https://luqueee.dev/docs/nestlet/installation/) · [Compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/) · [For AI agents](https://luqueee.dev/docs/nestlet/ai-agents/) · [Releases](https://github.com/Luqueee/nestlet/releases)
+[Documentation](https://luqueee.dev/docs/nestlet/) · [Install](https://luqueee.dev/docs/nestlet/installation/) · [Compatibility](https://luqueee.dev/docs/nestlet/compatibility/) · [Security](https://luqueee.dev/docs/nestlet/security/) · [For AI agents](https://luqueee.dev/docs/nestlet/ai-agents/) · [Releases](https://github.com/tinfra-dev/nestlet/releases)
 
 ```ts
 import { Machine } from 'nestlet';
@@ -23,7 +23,7 @@ On Linux x86-64 the SDKs carry the runtime and need only read and write access t
 
 Use a local OCI image to supply a workload’s filesystem without making that image bootable. Nestlet boots a separate Linux guest with its own agent. Image preparation and VM startup do not run the image's `ENTRYPOINT` or `CMD`; callers choose when to execute a command.
 
-**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [macOS host](docs/runtime/README.md#macos-host) for Apple Silicon has run on one Mac (Apple M5, macOS 27.2.1). An experimental [Windows host](docs/runtime/README.md#windows-host) has run on Windows Server 2025 build 26100 in a virtual machine only; Windows 11 and physical computers have not been tested. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet`; the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v<version>`; the experimental [Python SDK](sdks/python/README.md) is on PyPI as `nestlet`; the guest assets `nestlet daemon install` downloads are in the [release](https://github.com/Luqueee/nestlet/releases) of the same version; the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
+**Status:** Tested locally on Linux x86-64 with QEMU/KVM. An experimental [macOS host](docs/runtime/README.md#macos-host) for Apple Silicon has run on one Mac (Apple M5, macOS 27.2.1). An experimental [Windows host](docs/runtime/README.md#windows-host) has run on Windows Server 2025 build 26100 in a virtual machine only; Windows 11 and physical computers have not been tested. The experimental [TypeScript SDK](sdks/typescript/README.md) is on npm as `nestlet`; the experimental [Go SDK](sdks/go/README.md) is tagged `sdks/go/v<version>`; the experimental [Python SDK](sdks/python/README.md) is on PyPI as `nestlet`; the guest assets `nestlet daemon install` downloads are in the [release](https://github.com/tinfra-dev/nestlet/releases) of the same version; the Rust crates are unpublished. There is no stable SDK or security guarantee for untrusted workloads.
 
 [Try it locally](#try-it-locally) · [Run a command](#run-a-command) · [Runtime reference](docs/runtime/README.md) · [Contributing](#contributing)
 
@@ -61,7 +61,7 @@ A pass means the guest reported ready, QEMU stopped, the instance directory was 
 Install the static Linux x86-64 `nestlet` and `nestletd` from the latest release (into `~/.local/bin`, or `NESTLET_INSTALL_DIR`; `NESTLET_VERSION=0.2.0` picks a release; the download is checked against the release's SHA-256), then:
 
 ```sh
-curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/tinfra-dev/nestlet/releases/latest/download/install.sh | sh
 nestlet daemon install --user         # without root: a host for your user only
 nestlet run -it alpine /bin/sh
 ```
@@ -72,7 +72,7 @@ On Windows x86-64, `install.ps1` installs the programs and `nestlet daemon insta
 
 `nestlet update` later installs the newest version of both programs and of the daemons on the machine. It asks before restarting a running daemon, because that stops its machines. On Linux, versions up to 0.7.0 do not have it: run `install.sh` again. It also works on macOS and Windows for an installation made by the installer; 0.7.4 and earlier lack it there, so run the installer once more. On Linux only, `nestlet update --branch NAME` installs a branch without a release, with a GitHub session. See [Updating](docs/runtime/README.md#updating).
 
-To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo Luqueee/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
+To build them yourself instead, run `cargo build --locked -p nestlet-runtime --bins` and put both on `PATH`. Every release after v0.2.3 carries signed build provenance for its files: `gh attestation verify nestlet-<version>-x86_64-linux-musl.tar.gz --repo tinfra-dev/nestlet`. Host and SDK versions, and which work together: [Versioning](docs/development/README.md#versioning).
 
 `nestlet daemon install` installs one [system host](docs/runtime/README.md#system-host) shared by the machine's users. From an unprivileged CLI it verifies the matching release's signed provenance, then requests sudo; GitHub CLI is not required. Run it only if you trust your installed CLI: a compromised CLI could change the commands it asks sudo to run. The matching signed release must exist; a development build without one cannot use automatic system installation.
  
@@ -153,7 +153,7 @@ fn node_version(workspace: &Workspace) -> io::Result<ProcessOutcome> {
 [`skills/nestlet`](skills/nestlet/SKILL.md) tells a coding agent with a shell how to test your project in a machine: copy it in, run the install and tests, copy results out and remove the machine. Install it from your project's directory:
 
 ```sh
-npx skills add Luqueee/nestlet --skill nestlet
+npx skills add tinfra-dev/nestlet --skill nestlet
 ```
 
 The agent needs a working Nestlet host, version 0.7.6 or later. A machine is not a secure sandbox for untrusted code.

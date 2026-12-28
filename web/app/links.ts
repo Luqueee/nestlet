@@ -1,4 +1,4 @@
-const repository = "https://github.com/Luqueee/nestlet";
+const repository = "https://github.com/tinfra-dev/nestlet";
 
 export const links = {
   repository,

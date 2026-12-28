@@ -31,9 +31,9 @@ const SYSTEM: &str = "macOS";
 const SYSTEM: &str = "Windows";
 #[cfg(target_os = "macos")]
 const INSTALLER: &str =
-    "curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh";
+    "curl -fsSL https://github.com/tinfra-dev/nestlet/releases/latest/download/install.sh | sh";
 #[cfg(windows)]
-const INSTALLER: &str = "powershell -c \"irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex\"";
+const INSTALLER: &str = "powershell -c \"irm https://github.com/tinfra-dev/nestlet/releases/latest/download/install.ps1 | iex\"";
 
 /// An installation of the installer, every path with its links followed except `bin`.
 struct Layout {

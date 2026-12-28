@@ -41,8 +41,8 @@ async function sha256(path: string): Promise<string> {
   return hash.digest('hex');
 }
 if (archive) {
-  run(['gh', 'attestation', 'verify', archive, '--repo', 'Luqueee/nestlet',
-    '--signer-workflow', 'Luqueee/nestlet/.github/workflows/guest-assets.yml', '--source-ref', `refs/tags/v${version}`]);
+  run(['gh', 'attestation', 'verify', archive, '--repo', 'tinfra-dev/nestlet',
+    '--signer-workflow', 'tinfra-dev/nestlet/.github/workflows/guest-assets.yml', '--source-ref', `refs/tags/v${version}`]);
   // The static library must come from the same source as the attested engine, not just the same version string.
   run(['git', 'diff', '--quiet', `refs/tags/v${version}`, '--', 'Cargo.toml', 'Cargo.lock', 'crates']);
   const untracked = Bun.spawnSync(['git', 'ls-files', '--others', '--exclude-standard', '--', 'crates'], { cwd: root, stdout: 'pipe', stderr: 'inherit' });

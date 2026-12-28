@@ -5,7 +5,7 @@ import type { Steps } from '../lib/run';
 export const libraries = ['GLIB', 'ZLIB', 'LIBFFI', 'PROXY_LIBINTL', 'MINGW_W64'];
 
 const file = (url: string) => url.slice(url.lastIndexOf('/') + 1);
-const release = (version: string) => `https://github.com/Luqueee/nestlet/releases/download/v${version}`;
+const release = (version: string) => `https://github.com/tinfra-dev/nestlet/releases/download/v${version}`;
 export const archiveName = (version: string) => `nestlet-${version}-x86_64-windows.zip`;
 export const sourcesName = (version: string) => `nestlet-${version}-x86_64-windows-sources.tar`;
 
@@ -40,13 +40,13 @@ install.ps1 puts this directory in %LOCALAPPDATA%\\nestlet\\versions\\${version}
 Keep its files together. Then run \`nestlet daemon install\`.
 
 Licences and sources of the third-party programs: share/licenses/nestlet/NOTICE and SOURCES.txt.
-https://github.com/Luqueee/nestlet
+https://github.com/tinfra-dev/nestlet
 `;
 
 export function notice(texts: [string, string][]): string {
   const rule = '='.repeat(78);
   return `This archive redistributes the programs below next to nestlet and nestletd (MIT OR Apache-2.0,
-see https://github.com/Luqueee/nestlet). Each is a separate program; its licence applies to it.
+see https://github.com/tinfra-dev/nestlet). Each is a separate program; its licence applies to it.
 SOURCES.txt says where the exact source of each one is.
 
   bin/qemu-system-x86_64.exe,  GPL-2.0 (QEMU); inside: GLib and proxy-libintl (LGPL), PCRE2 (BSD),
@@ -90,6 +90,6 @@ bin/nestlet-net.exe: helpers/net of the repository at the tag v${version}
   NOTICE names the version of Go and of each module, and helpers/net/go.sum has their checksums.
   Every module is at https://proxy.golang.org/<module>/@v/<version>.zip
 
-The scripts are in https://github.com/Luqueee/nestlet at the tag v${version}.
+The scripts are in https://github.com/tinfra-dev/nestlet at the tag v${version}.
 `;
 }

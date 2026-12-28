@@ -72,7 +72,7 @@ export default function Installation() {
         <CodeBlock
           lang="Shell"
           label="Terminal"
-          code="$ curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh"
+          code="$ curl -fsSL https://github.com/tinfra-dev/nestlet/releases/latest/download/install.sh | sh"
         />
         <p>
           If <code>~/.local/bin</code> is not on your PATH, the installer prints a warning with the{" "}
@@ -113,8 +113,8 @@ nestlet completion fish | source`}
           label="Terminal"
           code={`$ read -r version
 $ f="nestlet-\${version}-x86_64-linux-musl.tar.gz"
-$ curl -fsSLO "https://github.com/Luqueee/nestlet/releases/download/v\${version}/$f"
-$ gh attestation verify "$f" --repo Luqueee/nestlet`}
+$ curl -fsSLO "https://github.com/tinfra-dev/nestlet/releases/download/v\${version}/$f"
+$ gh attestation verify "$f" --repo tinfra-dev/nestlet`}
         />
         <p>
           <code>gh</code> exits with a nonzero status if the archive has no valid provenance from
@@ -168,7 +168,7 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         <p>
           Machines on a Mac run ARM64 images only. Shared directories, snapshots and forks are not
           available: the host refuses them by name. The{" "}
-          <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#macos-host">
+          <a href="https://github.com/tinfra-dev/nestlet/blob/main/docs/runtime/README.md#macos-host">
             macOS host reference
           </a>{" "}
           lists every difference.
@@ -179,7 +179,7 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         <CodeBlock
           lang="PowerShell"
           label="PowerShell"
-          code={`powershell -c "irm https://github.com/Luqueee/nestlet/releases/latest/download/install.ps1 | iex"`}
+          code={`powershell -c "irm https://github.com/tinfra-dev/nestlet/releases/latest/download/install.ps1 | iex"`}
         />
         <p>
           Open a new terminal, so that <code>nestlet</code> is on your PATH, and set up the host:
@@ -203,7 +203,7 @@ nestlet daemon install done: \`nestlet run -it alpine /bin/sh\``}
         <p>
           Shared directories, memory snapshots, system disks, <code>build</code> and bridges are not
           available, and neither are the Go and Python SDKs. The{" "}
-          <a href="https://github.com/Luqueee/nestlet/blob/main/docs/runtime/README.md#windows-host">
+          <a href="https://github.com/tinfra-dev/nestlet/blob/main/docs/runtime/README.md#windows-host">
             Windows host reference
           </a>{" "}
           lists every difference.

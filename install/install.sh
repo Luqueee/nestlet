@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs nestlet and nestletd from a GitHub release.
-#   curl -fsSL https://github.com/Luqueee/nestlet/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/tinfra-dev/nestlet/releases/latest/download/install.sh | sh
 # NESTLET_VERSION=0.2.0 picks a release (default: the latest), NESTLET_INSTALL_DIR the target
 # (default ~/.local/bin). On macOS that directory gets links: the files of each version are in
 # ~/.local/share/nestlet/versions. NESTLET_DOWNLOAD_BASE replaces the release URL and exists for tests only.
@@ -24,7 +24,7 @@ case "$(uname -s)" in
   *) die "only Linux x86-64 and macOS on Apple Silicon are supported (found $(uname -s) $(uname -m))" ;;
 esac
 
-repo=https://github.com/Luqueee/nestlet/releases
+repo=https://github.com/tinfra-dev/nestlet/releases
 version=${NESTLET_VERSION:-}
 version=${version#v}
 if [ -n "${NESTLET_DOWNLOAD_BASE:-}" ]; then

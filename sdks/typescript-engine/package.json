@@ -5,7 +5,7 @@
   "homepage": "https://luqueee.dev/docs/nestlet/compatibility/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Luqueee/nestlet.git",
+    "url": "git+https://github.com/tinfra-dev/nestlet.git",
     "directory": "sdks/typescript-engine"
   },
   "license": "SEE LICENSE IN NOTICE",
