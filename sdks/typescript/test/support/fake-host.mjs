@@ -43,7 +43,7 @@ export async function startFakeHost(bin, tool, extra) {
   const dir = await mkdtemp(join(tmpdir(), 'nh-'));
   const guest = join(dir, 'data/nestlet/guest', hostVersion(bin));
   await mkdir(guest, { recursive: true });
-  for (const name of ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2'])
+  for (const name of ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2', 'qboot.rom'])
     await writeFile(join(guest, name), 'x');
   for (const name of ['ovmf-code', 'ovmf-vars']) await writeFile(join(dir, name), 'x');
   await mkdir(join(dir, 'cache'));
@@ -66,7 +66,7 @@ export async function startFakeHost(bin, tool, extra) {
       if (child.pid) {
         try {
           process.kill(-child.pid, 'SIGKILL'); // the stand-in may be a child of the host
-        } catch {}
+        } catch { }
       }
       await rm(dir, { recursive: true, force: true });
     },

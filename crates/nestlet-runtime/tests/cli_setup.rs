@@ -166,7 +166,7 @@ fn setup_installs_assets_and_units_and_is_repeatable() {
     assert!(out.contains("UNVERIFIED"), "{out}\n{err}");
     for name in install::GUEST_FILES {
         let installed = install::guest_dir(&rig.path("data")).join(name);
-        assert_eq!(fs::read_to_string(installed).unwrap(), name);
+        assert_eq!(fs::read_to_string(installed).unwrap(), *name);
     }
     let units = rig.path("config/systemd/user");
     let host = Path::new(env!("CARGO_BIN_EXE_nestletd"))
@@ -560,7 +560,7 @@ fn system_setup_copies_the_host_and_installs_assets_and_units() {
             .path("sys")
             .join(install::system_guest_dir().strip_prefix("/").unwrap())
             .join(name);
-        assert_eq!(fs::read_to_string(installed).unwrap(), name);
+        assert_eq!(fs::read_to_string(installed).unwrap(), *name);
     }
     assert_eq!(rig.systemctl_calls(), SYSTEM_CALLS);
     // Nothing leaks into the user locations or leaves a temporary file beside the binary.

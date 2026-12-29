@@ -4,9 +4,12 @@
 // sources/) and the x86-64 guest of guest:build (default dist/guest/<version>) it writes into --out (default
 // dist/windows/<version>), each with its .sha256:
 //   nestlet-<version>-x86_64-windows.zip: bin/ share/qemu/ share/nestlet/guest/<version>/ share/licenses/nestlet/ README
+// The guest is the published one, so it has qboot.rom too, which a Windows host does not use.
 //   nestlet-<version>-x86_64-windows-sources.tar: the sources that the engine's do not have
 // nestlet, nestletd and nestlet-signin are built here, like binaries.ts builds those of Linux.
 import { parseVersions } from '../engine/pack-lib';
+import { guestFiles } from '../guest/manifest';
+import { qboot, qbootSource } from '../guest/qboot';
 import { ls, mkdirp, rmrf } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
@@ -67,14 +70,13 @@ await steps.run('programs', [
   ...['qemu-system-x86_64', 'qemu-img', 'mke2fs'].map((b) => `${thirdParty}/bin/${b}.exe`), `${stage}/bin`,
 ]);
 await steps.run('QEMU data', ['cp', '-r', `${thirdParty}/share/qemu`, `${stage}/share`]);
-await steps.run('guest', [
-  'cp', ...['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2'].map((f) => `${guest}/${f}`), guestDir,
-]);
+await steps.run('guest', ['cp', ...guestFiles.files.map((f) => `${guest}/${f}`), guestDir]);
 
 const { tarball, licences: kernelTexts } = await kernelSource(steps, work);
+const firmware = await qbootSource(steps, work);
 const texts: [string, string][] = [];
 for (const file of ls(`${thirdParty}/notice`).sort()) texts.push([file, await Bun.file(`${thirdParty}/notice/${file}`).text()]);
-texts.push(['nestlet-net', await Bun.file(`${net}/NOTICE`).text()], ...kernelTexts);
+texts.push(['nestlet-net', await Bun.file(`${net}/NOTICE`).text()], ...kernelTexts, ...firmware.licences);
 const v = parseVersions(await Bun.file(`${root}/scripts/engine/versions.env`).text());
 await Bun.write(`${licences}/NOTICE`, notice(texts));
 await Bun.write(`${licences}/SOURCES.txt`, sourcesText(version, v, await Bun.file(`${thirdParty}/packages.txt`).text(), linux));
@@ -82,9 +84,11 @@ await Bun.write(`${stage}/README`, readme(version));
 await packZip(steps, stage, `${outDir}/${archiveName(version)}`);
 
 const archives = libraries.map((key) => v[`${key}_URL`].slice(v[`${key}_URL`].lastIndexOf('/') + 1));
-await steps.run('sources', ['cp', ...archives.map((f) => `${sources}/${f}`), tarball, `${guest}/kernel.config`, `${work}/sources`]);
+await steps.run('sources', [
+  'cp', ...archives.map((f) => `${sources}/${f}`), tarball, firmware.tarball, `${guest}/kernel.config`, `${work}/sources`,
+]);
 await steps.run('sources tar', [
-  ...plainTar(`${work}/sources`, `${outDir}/${sourcesName(version)}`, [...archives, linux.name, 'kernel.config']),
+  ...plainTar(`${work}/sources`, `${outDir}/${sourcesName(version)}`, [...archives, linux.name, qboot.name, 'kernel.config']),
   '-C', root, 'scripts/engine', 'scripts/guest', 'scripts/lib',
 ]);
 for (const file of [archiveName(version), sourcesName(version)]) {

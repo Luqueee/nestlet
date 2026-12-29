@@ -90,7 +90,7 @@ func startFake(ctx context.Context, bin string, limits map[string]any) (*running
 	if err := os.MkdirAll(guest, 0o755); err != nil {
 		return fail(err)
 	}
-	for _, name := range []string{"kernel", "initramfs.cpio.gz", "boot.qcow2", "blank.qcow2"} {
+	for _, name := range []string{"kernel", "initramfs.cpio.gz", "boot.qcow2", "blank.qcow2", "qboot.rom"} {
 		if err := os.WriteFile(filepath.Join(guest, name), []byte("x"), 0o644); err != nil {
 			return fail(err)
 		}

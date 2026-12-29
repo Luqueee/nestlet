@@ -3,7 +3,8 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { parseVersions } from '../engine/pack-lib';
+import { parseVersions, sourcesText as engineSources } from '../engine/pack-lib';
+import { qboot } from '../guest/qboot';
 import { Steps } from '../lib/run';
 import { notice, packZip, sourcesText } from '../release/windows-lib';
 
@@ -42,6 +43,9 @@ test('the notices name the pinned sources and where the release has them', async
   // The names of the release files: engine/pack.ts makes the first, windows-archive.ts the second.
   for (const part of ['v1.0.0/nestlet-engine-1.0.0-sources.tar', 'v1.0.0/nestlet-1.0.0-x86_64-windows-sources.tar', 'linux-6.1.tar.xz', linux.sha256, 'gcc-1.0', v.ALPINE_IMAGE])
     expect(text).toContain(part);
+  // Both archives ship qboot.rom, which is GPL: each names the source it carries.
+  for (const sources of [text, engineSources('1.0.0', v, '')])
+    for (const part of [qboot.name, qboot.url, qboot.sha256]) expect(sources).toContain(part);
   // Those that engine/windows.ts fetches.
   for (const key of ['QEMU', 'E2FSPROGS', 'PCRE2', 'GLIB', 'ZLIB', 'LIBFFI', 'PROXY_LIBINTL', 'MINGW_W64']) {
     expect(text).toContain(v[`${key}_URL`]);

@@ -145,6 +145,10 @@ fn command(
     }
     match &spec.boot {
         Boot::Direct(boot) => {
+            // A confined QEMU has the firmware in its sealed ROM map, as its default BIOS.
+            if let (Some(firmware), None) = (boot.firmware, confined) {
+                command.arg("-bios").arg(firmware);
+            }
             command
                 .arg("-kernel")
                 .arg(
@@ -683,6 +687,7 @@ mod tests {
             boot: Boot::Direct(DirectBoot {
                 kernel: path,
                 initramfs: path,
+                firmware: None,
                 cmdline: "",
             }),
             disks: &[],
@@ -730,6 +735,7 @@ mod tests {
             boot: Boot::Direct(DirectBoot {
                 kernel: path,
                 initramfs: path,
+                firmware: None,
                 cmdline: "",
             }),
             disks: &[],
@@ -793,6 +799,7 @@ mod tests {
         Boot::Direct(DirectBoot {
             kernel: path,
             initramfs: path,
+            firmware: None,
             cmdline: "",
         })
     }
@@ -809,6 +816,30 @@ mod tests {
             .filter(|pair| pair[0] == flag)
             .map(|pair| pair[1].clone())
             .collect()
+    }
+
+    #[test]
+    fn only_a_direct_boot_with_a_firmware_gets_bios() {
+        let path = Path::new("/x");
+        let direct_with = |firmware| {
+            Boot::Direct(DirectBoot {
+                kernel: path,
+                initramfs: path,
+                firmware,
+                cmdline: "",
+            })
+        };
+        let bios = |boot| pairs(&args_with(boot, &[], false).unwrap(), "-bios");
+        assert_eq!(
+            bios(direct_with(Some(Path::new("/guest/qboot.rom")))),
+            ["/guest/qboot.rom"]
+        );
+        assert!(bios(direct_with(None)).is_empty());
+        let system = Boot::SystemDisk(crate::SystemDiskBoot {
+            code: path,
+            vars: path,
+        });
+        assert!(bios(system).is_empty());
     }
 
     #[test]

@@ -187,8 +187,8 @@ fn prepare_into(
     Ok(path)
 }
 
-/// Lays the guest out as an install under `out_dir/data`: the baseline's kernel, boot image and blank
-/// disk, and its initramfs with the current binaries appended.
+/// Lays the guest out as an install under `out_dir/data`: the baseline's kernel, firmware, boot image
+/// and blank disk, and its initramfs with the current binaries appended.
 fn install_guest(baseline: &Path, binaries: &GuestBinaries, out_dir: &Path) -> Result<(), String> {
     use nestlet_runtime::install;
     let guest = install::guest_dir(&out_dir.join(DATA_DIR));
@@ -200,7 +200,12 @@ fn install_guest(baseline: &Path, binaries: &GuestBinaries, out_dir: &Path) -> R
             .create(&guest)
             .map_err(|e| format!("creating {}: {e}", guest.display()))?;
     }
-    for name in [install::KERNEL, install::BOOT_IMAGE, install::BLANK_DISK] {
+    for name in [
+        install::KERNEL,
+        install::BOOT_IMAGE,
+        install::BLANK_DISK,
+        install::DIRECT_FIRMWARE,
+    ] {
         fs::copy(baseline.join(name), guest.join(name))
             .map_err(|e| format!("copying {}: {e}", baseline.join(name).display()))?;
     }

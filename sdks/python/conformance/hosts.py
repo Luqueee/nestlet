@@ -201,7 +201,7 @@ def start_fake(binary: str, version: str, system: Mapping[str, Any]) -> Awaitabl
     guest = directory / "data/nestlet/guest" / version
     guest.mkdir(parents=True)
     firmware = {"code": directory / "ovmf-code", "vars_template": directory / "ovmf-vars"}
-    assets = ("kernel", "initramfs.cpio.gz", "boot.qcow2", "blank.qcow2")
+    assets = ("kernel", "initramfs.cpio.gz", "boot.qcow2", "blank.qcow2", "qboot.rom")
     for file in (*(guest / name for name in assets), *firmware.values()):
         file.write_text("x")
     (directory / "cache").mkdir()

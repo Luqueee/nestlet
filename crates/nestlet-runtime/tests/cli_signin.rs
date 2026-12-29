@@ -149,7 +149,7 @@ impl Rig {
                     "efi-virtio.rom",
                 ][..],
             ),
-            (&guest, &install::GUEST_FILES[..]),
+            (&guest, install::GUEST_FILES),
         ] {
             fs::create_dir_all(dir).unwrap();
             for name in names {

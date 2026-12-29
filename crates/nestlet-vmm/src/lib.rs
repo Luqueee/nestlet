@@ -344,6 +344,8 @@ pub struct Firmware {
 pub struct DirectBoot<'a> {
     pub kernel: &'a Path,
     pub initramfs: &'a Path,
+    /// Firmware that starts the kernel; the backend's default when `None`. Only QEMU reads it.
+    pub firmware: Option<&'a Path>,
     pub cmdline: &'a str,
 }
 

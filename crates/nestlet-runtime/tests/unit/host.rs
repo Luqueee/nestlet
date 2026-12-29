@@ -68,6 +68,9 @@ fn a_missing_or_wrong_kind_item_is_named() {
         ("blank disk", &|a: &mut HostAssets| {
             a.blank_disk = a.blank_disk.with_file_name("gone")
         }),
+        ("firmware", &|a: &mut HostAssets| {
+            a.firmware = Some(a.kernel.with_file_name("gone"))
+        }),
         ("cache directory", &|a: &mut HostAssets| {
             a.cache_dir = a.kernel.clone()
         }),
@@ -82,7 +85,7 @@ fn a_missing_or_wrong_kind_item_is_named() {
                 a.kernel.clone()
             })
         }),
-    ] as [(&str, &dyn Fn(&mut HostAssets)); 6]
+    ] as [(&str, &dyn Fn(&mut HostAssets)); 7]
     {
         let fixture = Assets::new();
         let mut assets = fixture.assets();
@@ -379,6 +382,7 @@ fn a_macos_host_refuses_oci_preparation_before_creating_anything() {
         mkfs_ext4: fixture.path("mkfs"),
         kernel: fixture.path("kernel"),
         initramfs: fixture.path("initramfs"),
+        firmware: None,
         boot_image: fixture.path("boot.qcow2"),
         blank_disk: fixture.path("blank.qcow2"),
         cache_dir: fixture.path("cache"),

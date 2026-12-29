@@ -48,8 +48,14 @@ pub const BLANK_DISK: &str = if cfg!(target_os = "macos") {
 } else {
     "blank.qcow2"
 };
-/// The four files of one `guest/<version>/` directory.
-pub const GUEST_FILES: [&str; 4] = [KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK];
+/// Firmware of the direct boots of a Linux host. Not part of an aarch64 guest.
+pub const DIRECT_FIRMWARE: &str = "qboot.rom";
+/// The files of one `guest/<version>/` directory.
+pub const GUEST_FILES: &[&str] = if cfg!(target_os = "macos") {
+    &[KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK]
+} else {
+    &[KERNEL, INITRAMFS, BOOT_IMAGE, BLANK_DISK, DIRECT_FIRMWARE]
+};
 
 /// Socket of a system host: a directory of root's with mode 0755, the socket with mode 0666.
 pub const SYSTEM_SOCKET: &str = "/run/nestlet/host.sock";
@@ -274,6 +280,8 @@ pub(crate) struct GuestAssets {
     pub initramfs: PathBuf,
     pub boot_image: PathBuf,
     pub blank_disk: PathBuf,
+    /// Only on Linux; see [`DIRECT_FIRMWARE`].
+    pub firmware: Option<PathBuf>,
 }
 
 fn non_empty(value: Option<OsString>) -> Option<OsString> {
@@ -451,6 +459,7 @@ fn pick_assets(dirs: &[PathBuf]) -> io::Result<GuestAssets> {
                 initramfs: dir.join(INITRAMFS),
                 boot_image: dir.join(BOOT_IMAGE),
                 blank_disk: dir.join(BLANK_DISK),
+                firmware: cfg!(target_os = "linux").then(|| dir.join(DIRECT_FIRMWARE)),
             });
         }
     }
@@ -666,6 +675,10 @@ mod tests {
         let found = pick_assets(&dirs).unwrap();
         assert_eq!(found.kernel, dirs[1].join(KERNEL));
         assert_eq!(found.blank_disk, dirs[1].join(BLANK_DISK));
+        assert_eq!(
+            found.firmware,
+            cfg!(target_os = "linux").then(|| dirs[1].join(DIRECT_FIRMWARE))
+        );
     }
 
     #[test]

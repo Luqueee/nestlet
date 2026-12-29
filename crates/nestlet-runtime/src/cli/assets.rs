@@ -45,7 +45,7 @@ struct Entry {
 pub(super) enum Source<'a> {
     /// Download from the manifest's URL.
     Download,
-    /// Copy from a local directory holding the four files.
+    /// Copy from a local directory holding the guest files.
     Directory(&'a Path),
 }
 
@@ -178,7 +178,7 @@ fn named(entry: &Entry) -> impl Fn(io::Error) -> io::Error + '_ {
     move |error| io::Error::new(error.kind(), format!("{}: {error}", entry.name))
 }
 
-/// The first of the four files that is not in `dir` as the manifest has it.
+/// The first guest file that is not in `dir` as the manifest has it.
 fn mismatch<'a>(dir: &Path, manifest: &'a Manifest) -> Option<&'a str> {
     let is_pinned = |entry: &Entry| -> io::Result<bool> {
         let mut file = File::open(dir.join(&entry.name))?;
@@ -200,7 +200,7 @@ fn mismatch<'a>(dir: &Path, manifest: &'a Manifest) -> Option<&'a str> {
         .map(|entry| entry.name.as_str())
 }
 
-/// Whether the four guest files in `dir` are the ones this binary pins. A binary whose manifest holds
+/// Whether the guest files in `dir` are the ones this binary pins. A binary whose manifest holds
 /// placeholder digests (a build that has no published assets) cannot check and accepts them.
 pub(crate) fn verify_dir(dir: &Path) -> io::Result<()> {
     let manifest = Manifest::embedded()?;
@@ -337,11 +337,12 @@ mod install_tests {
         net::TcpListener,
     };
 
-    const CONTENT: [&str; 4] = [
+    const CONTENT: [&str; 5] = [
         "kernel bytes",
         "initramfs bytes",
         "boot bytes",
         "blank bytes",
+        "firmware bytes",
     ];
 
     fn digest(bytes: &[u8]) -> String {
@@ -351,7 +352,7 @@ mod install_tests {
             .collect()
     }
 
-    fn manifest(base: &str, content: &[&str; 4]) -> Manifest {
+    fn manifest(base: &str, content: &[&str; 5]) -> Manifest {
         let files: Vec<_> = install::GUEST_FILES
             .iter()
             .zip(content)
@@ -368,7 +369,7 @@ mod install_tests {
 
     /// Serves `/<name>` from `content`, counting the requests it answers.
     async fn serve(
-        content: [&'static str; 4],
+        content: [&'static str; 5],
     ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!(
@@ -439,7 +440,7 @@ mod install_tests {
             assert_eq!(fs::read_to_string(target.join(name)).unwrap(), body);
         }
         assert_eq!(listing(target.parent().unwrap()), [install::VERSION]);
-        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 4);
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 5);
         let again = install(
             &manifest,
             &install::guest_dir(data.path()),
@@ -450,7 +451,7 @@ mod install_tests {
         assert_eq!(again, Outcome::Current);
         assert_eq!(
             requests.load(std::sync::atomic::Ordering::SeqCst),
-            4,
+            5,
             "nothing re-downloaded"
         );
     }

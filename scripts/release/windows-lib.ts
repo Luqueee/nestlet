@@ -1,4 +1,5 @@
 // The texts and the zip of the Windows archive, apart from windows-archive.ts so that tests can use them.
+import { qboot } from '../guest/qboot';
 import type { Steps } from '../lib/run';
 
 /** What windows.ts builds against, and where its sources go: QEMU, e2fsprogs and PCRE2 are already in the engine's. */
@@ -34,7 +35,7 @@ export const readme = (version: string) => `nestlet ${version} for Windows on x8
   bin/qemu-img.exe            makes and copies disks
   bin/mke2fs.exe              makes the disk of an image
   share/qemu                  the firmware that QEMU gives a machine
-  share/nestlet/guest         the Linux guest: kernel, initramfs and empty disks
+  share/nestlet/guest         the Linux guest: kernel, initramfs, empty disks and qboot
 
 install.ps1 puts this directory in %LOCALAPPDATA%\\nestlet\\versions\\${version} and its programs on your PATH.
 Keep its files together. Then run \`nestlet daemon install\`.
@@ -55,6 +56,7 @@ SOURCES.txt says where the exact source of each one is.
   bin/mke2fs.exe               GPL-2.0 (e2fsprogs), libraries LGPL-2.0 / BSD / MIT, and the runtime of MinGW-w64
   bin/nestlet-net.exe          Nestlet's program with the Go runtime and Go modules, under their own licences
   share/nestlet/guest/*/kernel GPL-2.0 WITH Linux-syscall-note (Linux)
+  share/nestlet/guest/*/qboot.rom  GPL-2.0 (qboot), parts MIT
 
 The licence texts follow.
 ${texts.map(([title, text]) => `\n${rule}\n${title}\n${rule}\n${text}`).join('')}`;
@@ -74,8 +76,8 @@ bin/mke2fs.exe: e2fsprogs ${v.E2FSPROGS_VERSION}, with e2fsprogs-windows.patch
 In ${release(version)}/nestlet-engine-${version}-sources.tar
 ${['QEMU', 'E2FSPROGS', 'PCRE2'].map(pinned).join('\n')}
 
-What those programs are built with, that patch, scripts/engine/windows.ts, which builds them, and the source of
-the kernel are in ${release(version)}/${sourcesName(version)}
+What those programs are built with, that patch, scripts/engine/windows.ts, which builds them, and the sources of
+the kernel and qboot are in ${release(version)}/${sourcesName(version)}
 ${libraries.map(pinned).join('\n')}
 
 They are built in ${v.ALPINE_IMAGE} with these packages, whose runtime they carry:
@@ -85,6 +87,11 @@ share/nestlet/guest/${version}/kernel: Linux ${linux.version}, without changes, 
   ${file(linux.url)}
     from ${linux.url}
     sha256 ${linux.sha256}
+
+share/nestlet/guest/${version}/qboot.rom: qboot, without changes, built by scripts/guest/
+  ${qboot.name}
+    from ${qboot.url}
+    sha256 ${qboot.sha256}
 
 bin/nestlet-net.exe: helpers/net of the repository at the tag v${version}
   NOTICE names the version of Go and of each module, and helpers/net/go.sum has their checksums.

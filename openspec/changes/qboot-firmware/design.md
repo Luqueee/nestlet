@@ -24,7 +24,7 @@ Our build is one `gcc` command in the image that already builds the kernel. It t
 
 ## Decisions
 
-**qboot is a guest asset.** It belongs to the direct boot, like the kernel and the initramfs, and it already has a place to live: a verified, versioned directory that both kinds of host read. QEMU gets its path in `-bios`.
+**qboot is a guest asset.** It belongs to the direct boot, like the kernel and the initramfs, and it already has a place to live: a verified, versioned directory that both kinds of host read. An installed QEMU gets its path in `-bios`. The QEMU of the SDK engine loads ROMs only from its sealed list and refuses a path, so there the verified file takes the place of `bios-256k.bin` in that list for a direct boot.
 
 Alternative: the `qboot.rom` that comes with QEMU, added to the engine's list of ROMs. An installed host uses the distribution's QEMU, which may not bring the file, so it would need a search and a fallback to SeaBIOS, and two hosts could boot differently.
 
