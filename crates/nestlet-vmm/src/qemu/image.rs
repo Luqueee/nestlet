@@ -212,11 +212,10 @@ fn capture(
     });
     let started = std::time::Instant::now();
     let status = loop {
-        match child.try_wait() {
+        let left = timeout.saturating_sub(started.elapsed());
+        match child.wait_timeout(left.min(Duration::from_millis(10))) {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(10))
-            }
+            Ok(None) if started.elapsed() < timeout => {}
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();

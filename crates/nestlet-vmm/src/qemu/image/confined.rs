@@ -378,16 +378,10 @@ fn capture(
     });
     let started = Instant::now();
     let status = loop {
-        match child.try_wait() {
+        let left = timeout.saturating_sub(started.elapsed());
+        match child.wait_timeout(left.min(Duration::from_millis(10))) {
             Ok(Some(status)) => break status,
-            Ok(None) if started.elapsed() < timeout => {
-                let interval = Duration::from_millis(10);
-                std::thread::sleep(if owner.is_some() {
-                    interval.min(timeout.saturating_sub(started.elapsed()))
-                } else {
-                    interval
-                })
-            }
+            Ok(None) if started.elapsed() < timeout => {}
             Ok(None) => {
                 #[cfg(target_os = "linux")]
                 if owner.is_some() {

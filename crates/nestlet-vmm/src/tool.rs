@@ -5,7 +5,6 @@ use crate::sys::{self, OutputReader, RawFd};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::ImageError;
@@ -113,16 +112,15 @@ fn supervise(
         if diagnostic_error.is_none() {
             diagnostic_error = read_diagnostics(&mut stderr, &mut diagnostic).err();
         }
-        match child.try_wait() {
+        // Short slices keep the stderr pipe drained; the exit ends the wait at once.
+        match child.wait_timeout(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed()))) {
             Ok(Some(status)) => {
                 if diagnostic_error.is_none() && diagnostic.len() < DIAGNOSTIC_LIMIT {
                     diagnostic_error = read_diagnostics(&mut stderr, &mut diagnostic).err();
                 }
                 break status;
             }
-            Ok(None) if started.elapsed() < timeout => {
-                thread::sleep(POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())))
-            }
+            Ok(None) if started.elapsed() < timeout => {}
             Err(error) => {
                 return Err(ImageError {
                     child: Some(child),
@@ -185,40 +183,68 @@ fn terminate(
     source: io::Error,
 ) -> ImageError {
     let kill_error = child.kill().err();
-    let reap_started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => {
-                return ImageError {
-                    cleanup: kill_error,
-                    ..failure("create overlay", overlay, source)
-                };
-            }
-            Ok(None) if reap_started.elapsed() < REAP_TIMEOUT => thread::sleep(POLL_INTERVAL),
-            Ok(None) => {
-                let error = kill_error.unwrap_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::TimedOut,
-                        format!("waiting for {} termination", tool.name()),
-                    )
-                });
-                return ImageError {
-                    child: Some(child),
-                    cleanup: Some(error),
-                    ..failure("create overlay", overlay, source)
-                };
-            }
-            Err(error) => {
-                let error = match kill_error {
-                    Some(kill) => io::Error::other(format!("kill: {kill}; wait: {error}")),
-                    None => error,
-                };
-                return ImageError {
-                    child: Some(child),
-                    cleanup: Some(error),
-                    ..failure("create overlay", overlay, source)
-                };
+    match child.wait_timeout(REAP_TIMEOUT) {
+        Ok(Some(_)) => ImageError {
+            cleanup: kill_error,
+            ..failure("create overlay", overlay, source)
+        },
+        Ok(None) => {
+            let error = kill_error.unwrap_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("waiting for {} termination", tool.name()),
+                )
+            });
+            ImageError {
+                child: Some(child),
+                cleanup: Some(error),
+                ..failure("create overlay", overlay, source)
             }
         }
+        Err(error) => {
+            let error = match kill_error {
+                Some(kill) => io::Error::other(format!("kill: {kill}; wait: {error}")),
+                None => error,
+            };
+            ImageError {
+                child: Some(child),
+                cleanup: Some(error),
+                ..failure("create overlay", overlay, source)
+            }
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tool_that_fills_the_stderr_pipe_still_finishes() {
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", "head -c 204800 /dev/zero | tr '\\0' x >&2; exit 3"]);
+        let error = run(
+            None,
+            Tool::QemuImg,
+            command,
+            Path::new("/bin/sh"),
+            "start tool",
+            PathBuf::from("overlay"),
+            RunOptions {
+                timeout: Duration::from_secs(30),
+                inherit: &[],
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.source.kind(),
+            io::ErrorKind::Other,
+            "{}",
+            error.source
+        );
+        assert_eq!(
+            error.source.to_string(),
+            format!("exit status: 3: {}", "x".repeat(DIAGNOSTIC_LIMIT))
+        );
     }
 }

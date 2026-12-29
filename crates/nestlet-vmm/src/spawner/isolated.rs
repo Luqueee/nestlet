@@ -778,6 +778,18 @@ impl Child {
         }
     }
 
+    pub(super) fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+        if let Some(status) = self.state.try_reap()? {
+            return Ok(Some(status));
+        }
+        // A timeout too large to add to the clock waits without a deadline. `wait_ready`
+        // retries EINTR and reports a passed deadline as `TimedOut`.
+        match self.state.wait_ready(Instant::now().checked_add(timeout)) {
+            Err(error) if error.kind() != io::ErrorKind::TimedOut => Err(error),
+            _ => self.state.try_reap(),
+        }
+    }
+
     pub fn wait_with_output(mut self) -> io::Result<Output> {
         let stdout = self.stdout.take().map(|mut file| {
             thread::spawn(move || {

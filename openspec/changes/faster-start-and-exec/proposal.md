@@ -38,5 +38,5 @@ None.
 - `crates/nestlet-agent/src/platform/linux/process.rs`.
 - `crates/nestlet-runtime/src/lifecycle.rs` and `tests/unit/lifecycle.rs`.
 - `scripts/guest/container.ts`: a new x86-64 guest kernel, and so new guest assets at the next host release. The kernel file goes from 14.0 to 12.7 MiB.
-- `crates/nestlet-vmm/src/spawner.rs`, `spawner/isolated.rs`, `tool.rs` and `qemu/image/confined.rs`.
+- `crates/nestlet-vmm/src/spawner.rs`, `spawner/isolated.rs`, `tool.rs`, `qemu/image.rs` and `qemu/image/confined.rs`.
 - Image machines get everything with the next host and engine release. A system machine gets the faster `exec` only when the agent inside its own disk is updated.

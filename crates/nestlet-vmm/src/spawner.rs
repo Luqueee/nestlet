@@ -15,6 +15,7 @@ pub use isolated::{Command as ProcessCommand, Owner as ProcessOwner};
 use crate::sys::{self, OwnedFd, RawFd};
 use std::io::{self, Read};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
 
 /// The subprocess redirects used by Nestlet's machine tools.
 pub enum ProcessRedirect {
@@ -201,6 +202,29 @@ impl ManagedChild {
         }
     }
 
+    /// The exit status, or `None` when `timeout` passes first.
+    pub(crate) fn wait_timeout(&mut self, timeout: Duration) -> io::Result<Option<ExitStatus>> {
+        match &mut self.inner {
+            ChildKind::Host(child) => {
+                let started = Instant::now();
+                let mut pause = Duration::from_millis(1);
+                loop {
+                    if let Some(status) = child.try_wait()? {
+                        return Ok(Some(status));
+                    }
+                    let left = timeout.saturating_sub(started.elapsed());
+                    if left.is_zero() {
+                        return Ok(None);
+                    }
+                    thread::sleep(pause.min(left));
+                    pause = (pause * 2).min(Duration::from_millis(10));
+                }
+            }
+            #[cfg(target_os = "linux")]
+            ChildKind::Embedded(child) => child.wait_timeout(timeout),
+        }
+    }
+
     pub fn take_stdout(&mut self) -> Option<Box<dyn Read + Send>> {
         match &mut self.inner {
             ChildKind::Host(child) => child.stdout.take().map(|stream| Box::new(stream) as _),
@@ -332,7 +356,7 @@ mod tests {
     }
 
     fn sleeper() -> Command {
-        let mut command = Command::new("sleep");
+        let mut command = Command::new("/bin/sleep");
         command.arg("300");
         command
     }
@@ -347,6 +371,32 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         false
+    }
+
+    #[test]
+    fn wait_timeout_returns_on_exit_or_when_the_time_passes() {
+        let owner = std::sync::Arc::new(ProcessOwner::new(std::sync::Arc::new(())).unwrap());
+        let embedded =
+            |command: Command| spawn_embedded(&owner, ProcessCommand::from_std(&command)).unwrap();
+        let start: [&dyn Fn(Command) -> ManagedChild; 2] =
+            [&|command| spawn(command).unwrap(), &embedded];
+        for start in start {
+            let mut running = start(sleeper());
+            let short = running.wait_timeout(Duration::from_millis(20)).unwrap();
+            let zero = running.wait_timeout(Duration::ZERO).unwrap();
+            running.kill().unwrap();
+            running.wait().unwrap();
+            assert_eq!((short, zero), (None, None));
+
+            let mut command = Command::new("/bin/sleep");
+            command.arg("0.1");
+            let mut ending = start(command);
+            let started = Instant::now();
+            let status = ending.wait_timeout(Duration::from_secs(60)).unwrap();
+            assert!(started.elapsed() < Duration::from_secs(30));
+            assert!(status.expect("the child ended").success());
+            assert_eq!(ending.wait_timeout(Duration::ZERO).unwrap(), status);
+        }
     }
 
     #[test]

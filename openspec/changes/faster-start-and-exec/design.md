@@ -27,7 +27,7 @@ A throwaway host with that kernel and `quiet` was then timed end to end, from th
 | With a NAT network (n=8) | 963 ms | 257 ms | 219 ms |
 | With a published port (n=8) | 945 ms | 254 ms | 222 ms |
 
-**qemu-img.** An image start runs `qemu-img` ten times, for about 48 ms of work under tracing. `tool.rs` and `confined.rs` check for the exit every 10 ms.
+**qemu-img.** With the engine of the SDKs, an image start runs `qemu-img` ten times, for about 48 ms of work under tracing. With a host service, a start from a cached image runs it twice. `tool.rs` and `confined.rs` check for the exit every 10 ms.
 
 ## Goals / Non-Goals
 
