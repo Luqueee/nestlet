@@ -204,7 +204,8 @@ jobs:
         # Outside the checkout, so `go list` resolves through a proxy or the tag and not a local module.
         working-directory: ${{ runner.temp }}
         run: |
-          mod="github.com/$GH_REPO/sdks/go@v$VERSION"
+          # The module path keeps the previous owner's name, so it is not $GH_REPO.
+          mod="$(awk '$1 == "module" {print $2}' "$GITHUB_WORKSPACE/sdks/go/go.mod")@v$VERSION"
           pypi="https://pypi.org/pypi/nestlet/$VERSION/json"
           # What this run owns: npm, PyPI, and the tag it just pushed (GOPROXY=direct reads it from git).
           for _ in $(seq 1 30); do
