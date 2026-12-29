@@ -29,14 +29,14 @@ rustup run 1.99.1 cargo build --locked --release -p nestlet-runtime --bins
 | `debugfs` on `PATH` | builds and commit only | `build/stage.rs` |
 | `passt` on `PATH`, `/usr/sbin` or `/sbin` (optional) | user-mode NAT (`Network.nat()`, `nestlet run --network`): one passt per NAT machine, started by the host; without it NAT is refused with `install the passt package`. `passt` is the override | `nestlet-vmm/src/qemu/passt.rs` |
 | OVMF firmware: a code file and a variables template | UEFI boot of system disks; the template is copied per machine | searched in the distribution paths; `firmware` overrides |
-| The guest assets: `kernel`, `initramfs.cpio.gz`, `boot.qcow2`, `blank.qcow2` in `guest/<version>/` | the host's control guest | `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `<binary dir>/../share/nestlet/guest/<version>/` |
+| The guest assets: `kernel`, `initramfs.cpio.gz`, `boot.qcow2`, `blank.qcow2` and, on Linux and Windows, `qboot.rom` in `guest/<version>/` | the host's control guest | `$XDG_DATA_HOME/nestlet/guest/<version>/`, then `<binary dir>/../share/nestlet/guest/<version>/` |
 | A writable state directory | system disks, volumes, images, snapshots, build cache and the image cache | `$XDG_STATE_HOME/nestlet/` (`store`, `cache_dir` override) |
 | For bridge networking: an existing Linux bridge, `/dev/net/tun` and `CAP_NET_ADMIN` for the host process | per-machine TAP devices | `nestlet-vmm/src/tap.rs` |
 
 Prerequisites this repository cannot provide (supply them yourself; the tests never download them):
 
 - **A sealed system disk.** `tests/fixtures/system-disk/build.sh` seals a Debian 13 `genericcloud` image with the guest agent; it needs a static x86-64 `nestlet-agent` and the image you download ([recipe](../../crates/nestlet-runtime/tests/fixtures/system-disk/README.md)). **There is no CLI or RPC to import the first disk into the store.** The fixture README calls `SystemDiskStore::import_base(id, role, file)` from "a scratch test"; `grep` finds no other caller outside tests. Until a supported import path exists, an operator needs a Rust scratch program or a copied test to publish a base disk.
-- **Guest assets** (kernel, initramfs, boot image, blank disk) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet daemon install` installs them, or `nestlet daemon install --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
+- **Guest assets** (kernel, initramfs, boot image, blank disk, qboot firmware) matching the host build, installed as `guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2,qboot.rom}` under `$XDG_DATA_HOME/nestlet/` (or `share/nestlet/` next to the binary; `nestlet daemon install` installs them, or `nestlet daemon install --assets DIR` from a local directory): the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md) recipe, or your own with a v3 control agent. A mismatched agent cannot enable control with this host ([runtime reference](../runtime/README.md#host-grpc-wire-contract)).
 - **A bridge** (`br0`) with a DHCP service or a free static range. The host never creates a bridge, assigns addresses or touches an uplink (`tap.rs`). Exclude static addresses from the DHCP pool; local checks cannot prove LAN uniqueness (`design.md`).
 - **Registry access** (network, accounts, CA files) for pulls. A host with no `registries` setting pulls from Docker Hub anonymously; a `registries` list replaces that default and `[]` turns pulling off (see the tradeoff below the configuration table).
 - **BuildKit disk** for builds: a generation sealed with `build-builder.sh`, which pins BuildKit and runc binaries you provide.
@@ -255,7 +255,7 @@ Migration from a `host.json` of an earlier release (`assets`, `system`):
 
 | Old | New |
 | --- | --- |
-| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2}` (`nestlet daemon install` does it) |
+| `assets.kernel`, `initramfs`, `boot_image`, `blank_disk` | delete; lay the files out as `$XDG_DATA_HOME/nestlet/guest/<version>/{kernel,initramfs.cpio.gz,boot.qcow2,blank.qcow2,qboot.rom}` (`nestlet daemon install` does it) |
 | `assets.cache_dir`, `assets.mkfs_ext4` | top-level `cache_dir`, `mkfs_ext4` |
 | `system: { ... }` | the same keys at the top level: `store`, `firmware`, `bridges`, `default_bridge`, `nat`, `max_machines`, `max_archive_bytes`, `registries`, `build`, `faults` |
 | `backend` | optional; default QEMU |

@@ -5,7 +5,7 @@ import { sha256File, sparseSha256File } from '../lib/hash';
 export const manifestPath = `${root}/crates/nestlet-runtime/guest-assets.json`;
 // Same names and order as nestlet-runtime expects: `files` is the x86-64 guest, `aarch64_files` the one of a macOS host.
 export const guestFiles = {
-  files: ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2'],
+  files: ['kernel', 'initramfs.cpio.gz', 'boot.qcow2', 'blank.qcow2', 'qboot.rom'],
   aarch64_files: ['kernel', 'initramfs.cpio.gz', 'boot.raw', 'blank.raw'],
 };
 export type GuestKey = keyof typeof guestFiles;
@@ -42,7 +42,7 @@ export const readManifest = async () => parseManifest(await Bun.file(manifestPat
 
 export const assetDigest = (path: string) => (path.endsWith('.raw') ? sparseSha256File(path) : sha256File(path));
 
-// Size and digest of the four files of `dir`, in manifest order.
+// Size and digest of the guest files of `dir`, in manifest order.
 export async function measure(dir: string, key: GuestKey): Promise<Asset[]> {
   return Promise.all(
     guestFiles[key].map(async (name) => ({

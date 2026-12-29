@@ -298,6 +298,7 @@ impl Fixture {
             resources: crate::MachineResources::default(),
             kernel: self.0.join("kernel"),
             initramfs: self.0.join("initramfs"),
+            firmware: None,
             base_image: self.0.join("base"),
             network: None,
             proxy: None,
@@ -833,7 +834,7 @@ fn system_disk_boots_through_firmware_without_a_kernel() {
     let mut workspace = Workspace::start_system(config).unwrap();
     let directory = workspace.directory();
     let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
-    for kernel_flag in ["-kernel", "-initrd", "-append"] {
+    for kernel_flag in ["-kernel", "-initrd", "-append", "-bios"] {
         assert!(!argv.lines().any(|line| line == kernel_flag), "{argv}");
     }
     assert!(argv.contains("-machine\nq35\n"));
@@ -898,6 +899,8 @@ fn system_disk_start_is_rejected_before_any_resource() {
 fn direct_boot_is_unchanged_when_firmware_is_declared() {
     let fixture = Fixture::new("ready");
     let mut config = fixture.config();
+    // The firmware of a direct boot is its own setting, not the backend's UEFI one.
+    config.firmware = Some("/qboot.rom".into());
     config.backend = std::sync::Arc::new(
         crate::QemuBackend::new(fixture.0.join("qemu"), fixture.0.join("img")).with_firmware(
             crate::Firmware {
@@ -909,6 +912,7 @@ fn direct_boot_is_unchanged_when_firmware_is_declared() {
     let mut workspace = Workspace::start(config).unwrap();
     let argv = fs::read_to_string(fixture.0.join("args")).unwrap();
     assert!(argv.contains("-kernel\n") && !argv.contains("pflash") && !argv.contains("q35"));
+    assert!(argv.contains("-bios\n/qboot.rom\n"), "{argv}");
     workspace.stop().unwrap();
 }
 

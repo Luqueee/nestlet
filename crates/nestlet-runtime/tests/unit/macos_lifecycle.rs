@@ -400,6 +400,7 @@ fn a_macos_platform_cannot_use_networks_workspace_disks_or_the_linux_start() {
         resources: MachineResources::default(),
         kernel: "/nonexistent/kernel".into(),
         initramfs: "/nonexistent/initramfs".into(),
+        firmware: None,
         base_image: "/nonexistent/base".into(),
         network: network.then(crate::NetworkConfig::default),
         proxy: None,

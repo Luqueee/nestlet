@@ -225,6 +225,7 @@ fn the_vz_backend_takes_one_helper_and_nothing_else() {
                 initramfs: "/initramfs".into(),
                 boot_image: "/boot".into(),
                 blank_disk: "/blank".into(),
+                firmware: None,
             },
             "/cache".into(),
             backend,

@@ -97,7 +97,7 @@ if (existsSync('/in/kernel')) {
   const make = ['make', '-C', kernel, '-s', ...(arm ? ['ARCH=arm64', `CROSS_COMPILE=${cross}`] : [])];
   run([...make, arm ? 'defconfig' : 'x86_64_defconfig']);
   run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
-    ...removed.flatMap((name) => ['-d', name]),
+  ...removed.flatMap((name) => ['-d', name]),
     '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
     '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
   run([...make, 'olddefconfig']);
@@ -143,6 +143,22 @@ run(['truncate', '-s', `${required('BLANK_MIB')}M`, blank]);
 process.env.E2FSPROGS_FAKE_TIME = required('SOURCE_DATE_EPOCH');
 run(['mke2fs', '-q', '-F', '-t', 'ext4', '-U', uuid, '-E', `hash_seed=${uuid},root_owner=0:0,lazy_itable_init=1,lazy_journal_init=1`, blank]);
 if (!arm) run(['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', blank, '/out/blank.qcow2']);
+
+// qboot, with the flags of its meson.build. x86-64 only.
+if (!arm) {
+  run(['mkdir', '/tmp/qboot']);
+  run(['tar', '-xzf', '/in/qboot.tar.gz', '-C', '/tmp/qboot', '--strip-components=1']);
+  run([
+    'gcc', '-O2', '-w', '-std=gnu11', '-m32', '-march=i386', '-mregparm=3', '-fno-stack-protector',
+    '-fno-delete-null-pointer-checks', '-ffreestanding', '-mstringop-strategy=rep_byte', '-minline-all-stringops',
+    '-fno-pic', '-fcf-protection=none', '-Iinclude', '-nostdlib', '-no-pie', '-Wl,--build-id=none', '-Wl,-Tflat.lds',
+    'code16.c', 'code32seg.c', 'cstart.S', 'entry.S', 'fw_cfg.c', 'hwsetup.c', 'linuxboot.c', 'main.c', 'malloc.c',
+    'mptable.c', 'pci.c', 'printf.c', 'string.c', 'smbios.c', 'tables.c', '-o', '/tmp/qboot.elf',
+  ], { cwd: '/tmp/qboot' });
+  run(['objcopy', '-O', 'binary', '/tmp/qboot.elf', '/out/qboot.rom']);
+  // objcopy gives it the mode of the ELF file, which is executable.
+  run(['chmod', '644', '/out/qboot.rom']);
+}
 
 const versions = [`builder image: ${required('BUILDER')}`];
 for (const command of [[`${cross}gcc`, '--version'], [`${cross}ld`, '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ...(arm ? [] : [['lz4', '--version'], ['qemu-img', '--version']]), ['mke2fs', '-V']]) {

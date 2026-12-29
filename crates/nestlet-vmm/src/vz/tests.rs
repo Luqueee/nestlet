@@ -69,6 +69,7 @@ fn spec<'a>(cmdline: &'a str, disks: &'a [DiskAttach<'a>]) -> MachineSpec<'a> {
         boot: Boot::Direct(DirectBoot {
             kernel: Path::new("/k/Image"),
             initramfs: Path::new("/k/initramfs"),
+            firmware: None,
             cmdline,
         }),
         disks,

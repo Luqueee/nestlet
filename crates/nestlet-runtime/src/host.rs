@@ -54,6 +54,8 @@ pub struct HostAssets {
     pub boot_image: PathBuf,
     /// Trusted standalone image of the same format holding an empty ext4 filesystem.
     pub blank_disk: PathBuf,
+    /// Firmware that starts the kernel; the QEMU default when `None`.
+    pub firmware: Option<PathBuf>,
     /// Existing private directory for the shared image cache. It must not be modified
     /// by others. The host keeps its instance directories in `.run` inside it, so a
     /// disk prepared there is published without crossing file systems whatever
@@ -80,6 +82,7 @@ impl HostAssets {
             initramfs: initramfs.into(),
             boot_image: boot_image.into(),
             blank_disk: blank_disk.into(),
+            firmware: None,
             cache_dir: cache_dir.into(),
             backend,
             mkfs_ext4: None,
@@ -99,6 +102,7 @@ pub struct Host {
     initramfs: PathBuf,
     boot_image: PathBuf,
     blank_disk: PathBuf,
+    firmware: Option<PathBuf>,
     cache_dir: PathBuf,
     /// Where machines that prepare images, or run without a store, keep their files.
     run_root: PathBuf,
@@ -250,6 +254,11 @@ impl Host {
             initramfs: engine_root.join("guest/initramfs.cpio.gz"),
             boot_image: storage.logical_path(&guest.join("boot.qcow2"))?,
             blank_disk: storage.logical_path(&guest.join("blank.qcow2"))?,
+            firmware: Some(
+                engine_root
+                    .join("guest")
+                    .join(crate::install::DIRECT_FIRMWARE),
+            ),
             cache_dir: storage.logical_path(Path::new(Self::PREPARED))?,
             run_root: storage.logical_path(&storage.session().join("run"))?,
             mkfs_ext4: engine_root.join("bin/mkfs.ext4"),
@@ -266,6 +275,7 @@ impl Host {
             initramfs,
             boot_image,
             blank_disk,
+            firmware,
             cache_dir,
             backend,
             mkfs_ext4,
@@ -278,6 +288,9 @@ impl Host {
         ] {
             expect(item, path, |m| m.is_file(), "a regular file")?;
         }
+        if let Some(path) = &firmware {
+            expect("firmware", path, |m| m.is_file(), "a regular file")?;
+        }
         expect("cache directory", &cache_dir, |m| m.is_dir(), "a directory")?;
         let backend = resolve_backend(backend, env::consts::OS, env::consts::ARCH)?;
         Ok(Self {
@@ -288,6 +301,7 @@ impl Host {
             initramfs,
             boot_image,
             blank_disk,
+            firmware,
             run_root: cache_dir.join(".run"),
             cache_dir,
         })
@@ -366,6 +380,7 @@ impl Host {
             resources: MachineResources::default(),
             kernel: self.kernel.clone(),
             initramfs: self.initramfs.clone(),
+            firmware: self.firmware.clone(),
             base_image: self.boot_image.clone(),
             run_root: Some(self.run_root.clone()),
             network: None,

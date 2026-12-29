@@ -67,13 +67,20 @@ impl ConfinedLaunch {
             disks: Vec::new(),
         };
         let mut rom_fds = Vec::new();
-        for name in [
-            "bios-256k.bin",
-            "kvmvapic.bin",
-            "linuxboot_dma.bin",
-            "efi-virtio.rom",
+        // The sealed QEMU takes ROMs from this list alone, each entry standing for the name at its
+        // position, and refuses a `-bios` path: the guest's firmware goes in the default BIOS's place.
+        let bios = rom_dir.join("bios-256k.bin");
+        let bios = match &spec.boot {
+            Boot::Direct(boot) => boot.firmware.unwrap_or(&bios),
+            _ => &bios,
+        };
+        for rom in [
+            bios,
+            &rom_dir.join("kvmvapic.bin"),
+            &rom_dir.join("linuxboot_dma.bin"),
+            &rom_dir.join("efi-virtio.rom"),
         ] {
-            let file = owner.engine_asset(&rom_dir.join(name))?;
+            let file = owner.engine_asset(rom)?;
             let path = prepared.pin(file, target)?;
             rom_fds.push(path.rsplit('/').next().expect("descriptor path").to_owned());
         }

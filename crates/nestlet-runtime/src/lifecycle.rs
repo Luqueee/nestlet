@@ -46,6 +46,8 @@ pub struct WorkspaceConfig {
     pub kernel: PathBuf,
     /// Controlled guest initramfs.
     pub initramfs: PathBuf,
+    /// Firmware that starts the kernel; the backend's default when `None`.
+    pub firmware: Option<PathBuf>,
     /// Read-only qcow2 backing image.
     pub base_image: PathBuf,
     /// Where the instance directory is created; the system temporary directory if `None`.
@@ -244,6 +246,7 @@ enum PlanBoot {
     Direct {
         kernel: PathBuf,
         initramfs: PathBuf,
+        firmware: Option<PathBuf>,
         cmdline: String,
     },
     System,
@@ -396,6 +399,7 @@ impl Workspace {
                 boot: PlanBoot::Direct {
                     kernel: config.kernel.clone(),
                     initramfs: config.initramfs.clone(),
+                    firmware: config.firmware.clone(),
                     cmdline: cmdline.clone(),
                 },
                 volumes: Vec::new(),
@@ -436,6 +440,7 @@ impl Workspace {
             boot: Boot::Direct(DirectBoot {
                 kernel: &config.kernel,
                 initramfs: &config.initramfs,
+                firmware: config.firmware.as_deref(),
                 cmdline: &cmdline,
             }),
             disks: &disks,
@@ -499,6 +504,7 @@ impl Workspace {
                 boot: PlanBoot::Direct {
                     kernel: config.kernel,
                     initramfs: config.initramfs,
+                    firmware: config.firmware,
                     cmdline: boot_cmdline(console),
                 },
                 volumes: Vec::new(),
@@ -1179,10 +1185,12 @@ impl Workspace {
             PlanBoot::Direct {
                 kernel,
                 initramfs,
+                firmware,
                 cmdline,
             } => Boot::Direct(DirectBoot {
                 kernel,
                 initramfs,
+                firmware: firmware.as_deref(),
                 cmdline,
             }),
             PlanBoot::System => Boot::SystemDisk(SystemDiskBoot {

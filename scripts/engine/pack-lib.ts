@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { qboot } from '../guest/qboot';
 import { sha256File } from '../lib/hash';
 
 /** Hash every regular file in the staged engine; links and special files are not portable assets. */
@@ -44,6 +45,7 @@ and SOURCES.txt names the versions and checksums.
                                  and confined-chroot patches are in the sources archive
   mkfs.ext4 (mke2fs), debugfs    GPL-2.0 (e2fsprogs ${'{E2FS}'}), libraries LGPL-2.0 / BSD / MIT
   OVMF firmware                  BSD-2-Clause-Patent and others (edk2, see SOURCES.txt)
+  guest/qboot.rom                GPL-2.0 (qboot), parts MIT
   lib/nestlet.node              Nestlet's native addon and its Rust dependencies (licences below)
   statically linked into QEMU    glib (LGPL-2.1-or-later), PCRE2 (BSD-3-Clause), zlib (zlib),
                                  musl (MIT), util-linux libraries and gettext's libintl (see SOURCES.txt)
@@ -61,6 +63,8 @@ export function sourcesText(version: string, versions: Record<string, string>, e
   for (const key of ['QEMU', 'PASST', 'E2FSPROGS', 'PCRE2', 'VIRTIOFSD', 'LIBSECCOMP', 'LIBCAPNG'])
     lines.push(`${key.toLowerCase()} ${versions[`${key}_VERSION`]}\n  ${versions[`${key}_URL`]}\n  sha256 ${versions[`${key}_SHA256`]}`);
   lines.push(`  its Rust dependencies, pinned by Cargo.lock: virtiofsd-${versions.VIRTIOFSD_VERSION}-crates.tar in the sources`);
+  lines.push('', 'guest/qboot.rom: qboot, without changes, built by scripts/guest/ (in the sources, with scripts/lib/)',
+    `  ${qboot.name}`, `  from ${qboot.url}`, `  sha256 ${qboot.sha256}`);
   lines.push('', 'Relinking virtiofsd with a modified libseccomp or libcap-ng: both are built from the archives above by',
     'scripts/engine/build.ts (nestlet-engine-recipe.tar in the sources), and the exact libseccomp.a and libcap-ng.a',
     'linked are in virtiofsd-relink-libs.tar. Follow that recipe to unpack dependencies and apply the connected-fd',

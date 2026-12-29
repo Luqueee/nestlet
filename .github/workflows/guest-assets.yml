@@ -1,6 +1,6 @@
 name: guest-assets
 
-# Builds the guest assets (kernel, initramfs, boot image, blank disk) reproducibly and checks that they are
+# Builds the guest assets (kernel, initramfs, boot image, blank disk, qboot) reproducibly and checks that they are
 # the ones `crates/nestlet-runtime/guest-assets.json` pins, which is what `nestlet setup` verifies after
 # downloading. Also builds the static `nestlet` and `nestletd` tarball (scripts/release/binaries.ts), the
 # macOS archive, with its own programs and ARM64 guest (scripts/release/macos-archive.ts), and the Windows
@@ -130,6 +130,7 @@ jobs:
             dist/guest/${{ steps.version.outputs.version }}/initramfs.cpio.gz
             dist/guest/${{ steps.version.outputs.version }}/boot.qcow2
             dist/guest/${{ steps.version.outputs.version }}/blank.qcow2
+            dist/guest/${{ steps.version.outputs.version }}/qboot.rom
             dist/guest/${{ steps.version.outputs.version }}/SHA256SUMS
             dist/guest/${{ steps.version.outputs.version }}/kernel.config
             dist/guest/${{ steps.version.outputs.version }}/tool-versions.txt
@@ -614,6 +615,7 @@ jobs:
             assets/initramfs.cpio.gz
             assets/boot.qcow2
             assets/blank.qcow2
+            assets/qboot.rom
             binaries/*.tar.gz
             binaries/install.sh
             engine/*.tar.gz
@@ -661,7 +663,7 @@ jobs:
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" "${prerelease[@]}" --notes-file notes.md
           fi
           cd assets
-          gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 SHA256SUMS \
+          gh release upload "$GITHUB_REF_NAME" kernel initramfs.cpio.gz boot.qcow2 blank.qcow2 qboot.rom SHA256SUMS \
             ../binaries/*.tar.gz ../binaries/*.sha256 ../binaries/install.sh \
             ../engine/*.tar.gz ../engine/*.tar ../engine/*.node ../engine/*.so ../engine/*.sha256 ../engine/MANIFEST.json \
             ../macos/*.tar.gz ../macos/*.tar ../macos/*.sha256 \

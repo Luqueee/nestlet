@@ -32,6 +32,7 @@ const REQUIRED: &[&str] = &[
     "guest/initramfs.cpio.gz",
     "guest/boot.qcow2",
     "guest/blank.qcow2",
+    "guest/qboot.rom",
     "guest/SHA256SUMS",
 ];
 
@@ -391,6 +392,12 @@ mod tests {
         );
         assert_eq!(&read, b"bin/qemu-img");
         assert!(VerifiedEngine::open(dir.path(), "test", pin, 1 << 20).is_err());
+        fs::write(dir.path().join("bin/qemu-img"), b"bin/qemu-img").unwrap();
+        // The guest's firmware is pinned like its kernel.
+        fs::write(dir.path().join("guest/qboot.rom"), b"changed").unwrap();
+        let changed = VerifiedEngine::open(dir.path(), "test", pin, 1 << 20).unwrap_err();
+        assert!(changed.to_string().contains("guest/qboot.rom"), "{changed}");
+        fs::write(dir.path().join("guest/qboot.rom"), b"guest/qboot.rom").unwrap();
         assert!(VerifiedEngine::open(dir.path(), "wrong", pin, 1 << 20).is_err());
         assert!(VerifiedEngine::open(dir.path(), "test", [0; 32], 1 << 20).is_err());
 

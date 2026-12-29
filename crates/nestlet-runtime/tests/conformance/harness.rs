@@ -144,6 +144,7 @@ impl Harness {
             resources: MachineResources::default(),
             kernel: self.kernel(fixture),
             initramfs: fixture.join("initramfs.cpio.gz"),
+            firmware: None,
             base_image: self.base_image(fixture),
             network: None,
             proxy: None,

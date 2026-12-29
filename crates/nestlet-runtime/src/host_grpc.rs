@@ -697,6 +697,7 @@ fn host_assets(
         initramfs: guest.initramfs,
         boot_image: guest.boot_image,
         blank_disk: guest.blank_disk,
+        firmware: guest.firmware,
         cache_dir,
         backend,
         mkfs_ext4,

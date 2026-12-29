@@ -1,4 +1,4 @@
-// `bun run guest:pin [--arch aarch64] [DIR]` writes the sizes and digests of DIR's four files into guest-assets.json;
+// `bun run guest:pin [--arch aarch64] [DIR]` writes the sizes and digests of DIR's guest files into guest-assets.json;
 // `bun run guest:check [--arch aarch64] [DIR]` fails when they differ from it. DIR defaults to where guest:build
 // leaves that architecture: dist/guest/<manifest version>, with /aarch64 for that one. Only those files are looked at.
 import { root } from '../lib/root';

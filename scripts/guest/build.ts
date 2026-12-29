@@ -1,12 +1,12 @@
 // Reproducible guest assets: `bun run guest:build [--arch aarch64] [--out DIR] [--work DIR]`.
-// Writes kernel, initramfs.cpio.gz, boot.qcow2, blank.qcow2 and SHA256SUMS into DIR
+// Writes kernel, initramfs.cpio.gz, boot.qcow2, blank.qcow2, qboot.rom and SHA256SUMS into DIR
 // (default dist/guest/<manifest version>); --work is scratch space (default dist/guest/.work).
 // With --arch aarch64, the guest of a macOS host: an uncompressed arm64 kernel and raw sparse disks,
 // in dist/guest/<manifest version>/aarch64. Without it, x86-64.
 //
 // Inputs, all pinned: Rust 1.99.1 (rust-toolchain.toml) with Cargo.lock, zig 0.14.1 and cargo-zigbuild
-// (setup:ci), the linux tarball of kernel.ts by SHA-256, and the builder image by digest (the arm64 compiler, which
-// it lacks, by the date of an Ubuntu archive snapshot). The guest binaries are
+// (setup:ci), the linux tarball of kernel.ts and the qboot tarball of qboot.ts by SHA-256, and the builder image by
+// digest (the arm64 compiler, which it lacks, by the date of an Ubuntu archive snapshot). The guest binaries are
 // static musl (the rig's recipe, crates/nestlet-rig/src/guest_build.rs); the initramfs holds what the
 // control fixture's does (init, process, agent) plus nestlet-oci-prepare, as the rig lays it out.
 //
@@ -19,6 +19,7 @@ import { Steps } from '../lib/run';
 import { fail, pins, requireTools } from '../lib/tools';
 import { kernel, kernelVersion } from './kernel';
 import { assetDigest, guestFiles, manifestPath } from './manifest';
+import { qbootTarball } from './qboot';
 
 // The image the control and readiness fixtures pin; compiler, linker, gzip and mke2fs come from it.
 const builder =
@@ -69,6 +70,8 @@ if (!reuseKernel && (!(await Bun.file(tarball).exists()) || (await sha256File(ta
   if ((await sha256File(tarball)) !== kernel.sha256) fail(`${tarball}: SHA-256 differs from the pinned one`);
 }
 
+const qbootSourcePath = arm ? undefined : await qbootTarball(steps);
+
 // 2. The guest binaries: the rig's musl build with every build path remapped, so the bytes do not
 // depend on where the checkout, the scratch directory or the cargo home are.
 const cargoHome = Bun.env.CARGO_HOME ?? `${Bun.env.HOME}/.cargo`;
@@ -96,11 +99,12 @@ await Bun.write(`${workDir}/root/agent`, Bun.file(`${bin}/nestlet-agent`));
 await Bun.write(`${workDir}/root/nestlet-oci-prepare`, Bun.file(`${bin}/nestlet-oci-prepare`));
 for (const name of ['init', 'process', 'agent', 'nestlet-oci-prepare']) await chmod('755', `${workDir}/root/${name}`);
 
-// 3. Kernel, initramfs archive and disks, in the pinned image (network only for its apt tools).
-await steps.run('kernel, initramfs and disks (builder image)', [
+// 3. Kernel, initramfs archive, disks and firmware, in the pinned image (network only for its apt tools).
+await steps.run('kernel, initramfs, disks and firmware (builder image)', [
   'docker', 'run', '--rm', '--pull=missing',
   '-v', reuseKernel ? `${kernelDir}:/in/kernel:ro` : `${tarball}:/in/linux.tar.xz:ro`,
   '-v', `${workDir}/root:/in/root:ro`,
+  ...(qbootSourcePath ? ['-v', `${qbootSourcePath}:/in/qboot.tar.gz:ro`] : []),
   '-v', `${import.meta.dir}/container.ts:/container.ts:ro`,
   '-v', `${workDir}/out:/out`,
   '-e', `ARCH=${arch}`, '-e', `KERNEL_VERSION=${kernelVersion}`, '-e', `BUILDER=${builder}`, '-e', `BLANK_MIB=${blankMiB}`,
