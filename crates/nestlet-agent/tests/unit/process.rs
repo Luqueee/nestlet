@@ -398,6 +398,64 @@ async fn inherited_pipe_reports_incomplete_output_with_bounded_drain() {
     std::fs::remove_dir(dir).unwrap();
 }
 
+/// The standard output and exit of a process, which must arrive within five seconds.
+async fn outcome(processes: Processes, start: v3::StartRequest) -> (Vec<u8>, v3::exited::Outcome) {
+    let processes = Arc::new(processes);
+    let mut events = processes.start(start).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let mut stdout = Vec::new();
+        loop {
+            match events.recv().await.unwrap().unwrap().event.unwrap() {
+                Event::Started(_) => {}
+                Event::Stdout(bytes) => stdout.extend(bytes),
+                Event::Exited(exit) => break (stdout, exit.outcome.unwrap()),
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the result waited for the periodic check")
+}
+
+/// Longer than `outcome` waits, so only an exit notification can deliver the result in time.
+fn long_tick() -> Processes {
+    Processes {
+        tick: Some(Duration::from_secs(60)),
+        ..Default::default()
+    }
+}
+
+const CLOSES_OUTPUT_THEN_EXITS: &str = "printf out; exec >&- 2>&-; sleep 0.2; exit 7";
+
+#[tokio::test]
+async fn an_exit_at_once_does_not_wait_for_the_tick() {
+    let mut start = request(&["/bin/true"], "/");
+    // No pipes, so no end of output wakes the loop.
+    start.ignore_output = true;
+    let (_, exit) = outcome(long_tick(), start).await;
+    assert_eq!(exit, v3::exited::Outcome::Code(0));
+}
+
+#[tokio::test]
+async fn an_exit_after_the_output_closed_does_not_wait_for_the_tick() {
+    let start = request(&["/bin/sh", "-c", CLOSES_OUTPUT_THEN_EXITS], "/");
+    let (stdout, exit) = outcome(long_tick(), start).await;
+    assert_eq!(stdout, b"out");
+    assert_eq!(exit, v3::exited::Outcome::Code(7));
+}
+
+#[tokio::test]
+async fn without_a_pidfd_the_tick_reports_the_exit() {
+    let processes = Processes {
+        without_pidfd: true,
+        ..Default::default()
+    };
+    let start = request(&["/bin/sh", "-c", CLOSES_OUTPUT_THEN_EXITS], "/");
+    let (stdout, exit) = outcome(processes, start).await;
+    assert_eq!(stdout, b"out");
+    assert_eq!(exit, v3::exited::Outcome::Code(7));
+}
+
 fn request(argv: &[&str], cwd: &str) -> v3::StartRequest {
     v3::StartRequest {
         argv: argv.iter().map(|arg| (*arg).into()).collect(),

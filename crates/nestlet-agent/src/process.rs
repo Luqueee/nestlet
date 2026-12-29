@@ -26,6 +26,12 @@ pub(crate) struct Processes {
     pub(crate) streams: Arc<Semaphore>,
     #[cfg(all(test, target_os = "linux"))]
     pub(crate) spawn_gate: Mutex<Option<(oneshot::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    /// Replaces the interval of the periodic check.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) tick: Option<std::time::Duration>,
+    /// Behaves like a kernel without pidfds.
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) without_pidfd: bool,
 }
 
 impl Default for Processes {
@@ -36,6 +42,10 @@ impl Default for Processes {
             streams: Arc::new(Semaphore::new(MAX_PROCESSES)),
             #[cfg(all(test, target_os = "linux"))]
             spawn_gate: Mutex::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            tick: None,
+            #[cfg(all(test, target_os = "linux"))]
+            without_pidfd: false,
         }
     }
 }

@@ -51,6 +51,20 @@ const docker = [
   // Swarm's service load balancing.
   'IP_VS IP_VS_NFCT IP_VS_PROTO_TCP IP_VS_PROTO_UDP IP_VS_RR',
 ].join(' ');
+// Off on x86-64 only: drivers of hardware that no machine has, whose probes slow the boot, debugging
+// aids, and the compression that LZ4 replaces.
+const unused = [
+  'ATA SCSI ISO9660_FS MD_AUTODETECT',
+  'USB_SUPPORT PCCARD I2C HID_SUPPORT INPUT_KEYBOARD INPUT_MOUSE INPUT_JOYSTICK INPUT_TABLET',
+  'INPUT_TOUCHSCREEN INPUT_MISC SERIO',
+  'SOUND DRM AGP',
+  'WLAN WIRELESS ETHERNET NETCONSOLE',
+  'HIBERNATION SUSPEND ACPI_AC ACPI_BATTERY ACPI_FAN ACPI_THERMAL ACPI_DOCK IOMMU_SUPPORT',
+  'X86_PLATFORM_DEVICES MACINTOSH_DRIVERS NEW_LEDS WATCHDOG HWMON SERIAL_NONSTANDARD',
+  'DEBUG_WX BLK_DEV_IO_TRACE DEBUG_BOOT_PARAMS PROVIDE_OHCI1394_DMA_INIT EARLY_PRINTK_DBGP',
+  'KERNEL_GZIP',
+].join(' ');
+const removed = arm ? [] : unused.split(' ');
 const options = [
   'BLK_DEV_INITRD', 'DEVTMPFS', 'SYSFS', 'PCI', 'VIRTIO', 'VIRTIO_PCI',
   'VIRTIO_CONSOLE', 'VIRTIO_BLK', 'FUSE_FS', 'VIRTIO_FS',
@@ -59,6 +73,9 @@ const options = [
   // What Docker Engine and its Swarm mode need in an image machine (moby's contrib/check-config.sh), on
   // x86-64 only. Some are on in x86_64_defconfig; listed so that a kernel update cannot drop them.
   ...(arm ? [] : docker.split(/\s+/)),
+  // Programs in a guest can use these, but they would follow ETHERNET and DRM off. Without DRM,
+  // KCMP can only be set with EXPERT, which changes no other feature.
+  ...(arm ? [] : ['PTP_1588_CLOCK', 'PTP_1588_CLOCK_KVM', 'EXPERT', 'KCMP', 'KERNEL_LZ4']),
 ];
 
 // The image has no arm64 compiler. It comes from a dated archive, because another one changes the kernel's bytes.
@@ -70,7 +87,7 @@ if (arm) {
 // The dated archive drops connections. Without the error mode, `update` succeeds with an index missing.
 const apt = ['apt-get', '-qq', '-o', 'Acquire::Retries=8', '-o', 'APT::Update::Error-Mode=any'];
 run([...apt, 'update'], { quiet: true });
-run([...apt, 'install', '-y', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', arm ? 'gcc-aarch64-linux-gnu' : 'qemu-utils'], { quiet: true });
+run([...apt, 'install', '-y', '--no-install-recommends', 'flex', 'bison', 'bc', 'libelf-dev', 'cpio', ...(arm ? ['gcc-aarch64-linux-gnu'] : ['qemu-utils', 'lz4'])], { quiet: true });
 // build.ts mounts a kernel here when it reuses one of the same recipe.
 if (existsSync('/in/kernel')) {
   run(['cp', '/in/kernel/kernel', '/in/kernel/kernel.config', '/out/']);
@@ -80,10 +97,13 @@ if (existsSync('/in/kernel')) {
   const make = ['make', '-C', kernel, '-s', ...(arm ? ['ARCH=arm64', `CROSS_COMPILE=${cross}`] : [])];
   run([...make, arm ? 'defconfig' : 'x86_64_defconfig']);
   run([`${kernel}/scripts/config`, '--file', config, ...options.flatMap((name) => ['-e', name]),
+    ...removed.flatMap((name) => ['-d', name]),
     '-d', 'MODULES', '-d', 'DEBUG_INFO', '-d', 'SYSTEM_TRUSTED_KEYS',
     '--set-str', 'SYSTEM_TRUSTED_KEYS', '', '--set-str', 'SYSTEM_REVOCATION_KEYS', '']);
   run([...make, 'olddefconfig']);
   for (const name of options) run(['grep', '-qx', `CONFIG_${name}=y`, config]);
+  // `grep` prints the option that is still on.
+  for (const name of removed) run(['sh', '-c', `! grep '^CONFIG_${name}=' ${config}`]);
   run([...make, `-j${run(['nproc'], { capture: true })}`, arm ? 'Image' : 'bzImage']);
   run(['cp', `${kernel}/arch/${arm ? 'arm64/boot/Image' : 'x86/boot/bzImage'}`, '/out/kernel']);
   run(['cp', config, '/out/kernel.config']);
@@ -125,7 +145,7 @@ run(['mke2fs', '-q', '-F', '-t', 'ext4', '-U', uuid, '-E', `hash_seed=${uuid},ro
 if (!arm) run(['qemu-img', 'convert', '-f', 'raw', '-O', 'qcow2', '-o', 'compat=1.1,lazy_refcounts=off', blank, '/out/blank.qcow2']);
 
 const versions = [`builder image: ${required('BUILDER')}`];
-for (const command of [[`${cross}gcc`, '--version'], [`${cross}ld`, '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ...(arm ? [] : [['qemu-img', '--version']]), ['mke2fs', '-V']]) {
+for (const command of [[`${cross}gcc`, '--version'], [`${cross}ld`, '--version'], ['make', '--version'], ['cpio', '--version'], ['gzip', '--version'], ...(arm ? [] : [['lz4', '--version'], ['qemu-img', '--version']]), ['mke2fs', '-V']]) {
   versions.push(run(command, { capture: true }).split('\n')[0]!);
 }
 writeFileSync('/out/tool-versions.txt', `${versions.join('\n')}\n`);
