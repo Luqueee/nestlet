@@ -571,8 +571,10 @@ limit in record buffers and values. The memory kept for entry paths and link
 targets across all layers is bounded by `path_bytes` (default 256 MiB,
 counting a fixed 128 bytes per entry); exceeding it fails with a limit error
 and publishes nothing. File times are not kept, so PAX `mtime`, `atime` and `ctime`
-are ignored. Other PAX attributes, including size,
-ownership and xattrs, global PAX, mixed GNU/PAX metadata, sparse records,
+are ignored. File capabilities of regular files (`SCHILY.xattr.security.capability`,
+revision 2 or 3) are kept unchanged, the revision 3 root id included, or preparation
+fails. Other PAX attributes, including size,
+ownership and other xattrs, global PAX, mixed GNU/PAX metadata, sparse records,
 absolute member names or hardlink sources, special files outside `dev`, other tar extensions,
 setuid directories and sticky bits on non-directories are rejected. Device nodes and
 FIFOs under `dev` are skipped: the guest mounts its own `/dev`. A descriptor's embedded
@@ -810,6 +812,9 @@ both, with proxy names compared case-insensitively.
 
 Both preparation and execution mount the workspace disk with `nosuid,nodev`;
 these flags are not properties of an exported disk mounted elsewhere.
+`nosuid` also disables file capabilities: a program on this disk keeps the attribute
+but does not get the capability when it runs. Containers that a container engine
+starts inside the machine are not affected.
 The controlled agent mounts the workspace ext4 disk from `/dev/vdb` and
 executes in its `/rootfs`. This requires guest Linux with `openat2`, the
 proc connector (`CONFIG_CONNECTOR` and `CONFIG_PROC_EVENTS`), appropriate

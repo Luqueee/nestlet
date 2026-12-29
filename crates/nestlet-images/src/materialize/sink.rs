@@ -1,5 +1,5 @@
 use super::{OciError, io_error, malformed};
-use rustix::fs::{self, AtFlags, Dir, FileType, Gid, Mode, OFlags, ResolveFlags, Uid};
+use rustix::fs::{self, AtFlags, Dir, FileType, Gid, Mode, OFlags, ResolveFlags, Uid, XattrFlags};
 use std::{
     collections::{BTreeMap, VecDeque},
     ffi::{OsStr, OsString},
@@ -8,11 +8,38 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+/// A `security.capability` value, the kernel's `vfs_cap_data`: revision 2, or
+/// revision 3 with the uid of the user namespace root it applies to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Capability {
+    bytes: [u8; 24],
+    len: usize,
+}
+impl Capability {
+    pub fn parse(value: &[u8]) -> Option<Self> {
+        let magic = u32::from_le_bytes(value.get(..4)?.try_into().ok()?);
+        // Bit 0 is the effective flag, the only one the kernel accepts.
+        let len = match magic & !1 {
+            0x0200_0000 => 20,
+            0x0300_0000 => 24,
+            _ => return None,
+        };
+        // -1 is no uid: the kernel refuses such a root id.
+        if value.len() != len || (len == 24 && value[20..] == [0xff; 4]) {
+            return None;
+        }
+        let mut bytes = [0; 24];
+        bytes[..len].copy_from_slice(value);
+        Some(Self { bytes, len })
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Attributes {
     pub mode: u32,
     pub uid: u32,
     pub gid: u32,
+    pub capability: Option<Capability>,
 }
 pub(super) enum Action {
     Dir(PathBuf, Attributes),
@@ -369,6 +396,11 @@ impl Sink {
                     if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile {
                         return Err(malformed("hard link", "target is not a regular file"));
                     }
+                    // A link entry may leave out the file capability of its target.
+                    let capability = a
+                        .capability
+                        .or_else(|| self.attrs.get(&target).and_then(|(t, _)| t.capability));
+                    let a = Attributes { capability, ..a };
                     if self.attrs.get(&target) != Some(&(a, false)) {
                         return Err(malformed("hard link", "target attributes disagree"));
                     }
@@ -447,6 +479,16 @@ impl Sink {
                     .map_err(|e| io_error("preserve ownership", e))?;
                 fs::fchmod(&fd, Mode::from_bits_truncate(a.mode))
                     .map_err(|e| io_error("preserve mode", e))?;
+                // After the ownership change, which removes it.
+                if let Some(capability) = &a.capability {
+                    fs::fsetxattr(
+                        &fd,
+                        "security.capability",
+                        &capability.bytes[..capability.len],
+                        XattrFlags::empty(),
+                    )
+                    .map_err(|e| io_error(&format!("set file capability of {}", p.display()), e))?;
+                }
                 if FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
                     verify_directory(&fd, *a)?;
                 }

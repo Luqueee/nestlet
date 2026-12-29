@@ -80,16 +80,21 @@ fn meter<R: Read>(
     )
 }
 mod sink;
-use sink::{Action, Attributes, Sink};
+use sink::{Action, Attributes, Capability, Sink};
 
-type PaxPaths = (Option<Vec<u8>>, Option<Vec<u8>>);
+/// What a local PAX header says about the entry after it.
+#[derive(Default)]
+struct Pax {
+    path: Option<Vec<u8>>,
+    link: Option<Vec<u8>>,
+    capability: Option<Capability>,
+}
 
-fn pax_paths(data: &[u8]) -> Result<PaxPaths, OciError> {
+fn pax_records(data: &[u8]) -> Result<Pax, OciError> {
     if data.is_empty() {
         return Err(malformed("PAX", "empty record"));
     }
-    let mut name = None;
-    let mut link = None;
+    let mut pax = Pax::default();
     let mut remaining = data;
     while !remaining.is_empty() {
         let space = remaining
@@ -113,31 +118,38 @@ fn pax_paths(data: &[u8]) -> Result<PaxPaths, OciError> {
             .position(|&b| b == b'=')
             .ok_or_else(|| malformed("PAX", "missing equals"))?;
         let value = &record[equals + 1..];
-        if value.is_empty() || value.contains(&0) || std::str::from_utf8(value).is_err() {
-            return Err(malformed("PAX", "invalid path value"));
-        }
-        let slot = match &record[..equals] {
-            b"path" => &mut name,
-            b"linkpath" => &mut link,
-            // Times are not preserved, whatever header carries them.
-            b"mtime" | b"atime" | b"ctime" => {
-                remaining = &remaining[length..];
-                continue;
+        let duplicate = match &record[..equals] {
+            key @ (b"path" | b"linkpath") => {
+                if value.is_empty() || value.contains(&0) || std::str::from_utf8(value).is_err() {
+                    return Err(malformed("PAX", "invalid path value"));
+                }
+                let slot = if key == b"path" {
+                    &mut pax.path
+                } else {
+                    &mut pax.link
+                };
+                slot.replace(value.to_vec()).is_some()
             }
-            _ => {
+            b"SCHILY.xattr.security.capability" => {
+                let capability = Capability::parse(value)
+                    .ok_or_else(|| malformed("PAX", "invalid file capability"))?;
+                pax.capability.replace(capability).is_some()
+            }
+            // Times are not preserved, whatever header carries them.
+            b"mtime" | b"atime" | b"ctime" => false,
+            key => {
                 return Err(OciError::Unsupported {
                     context: "PAX attribute".into(),
-                    detail: String::from_utf8_lossy(&record[..equals]).into_owned(),
+                    detail: String::from_utf8_lossy(key).into_owned(),
                 });
             }
         };
-        if slot.is_some() {
+        if duplicate {
             return Err(malformed("PAX", "duplicate attribute"));
         }
-        *slot = Some(value.to_vec());
         remaining = &remaining[length..];
     }
-    Ok((name, link))
+    Ok(pax)
 }
 
 fn path(bytes: &[u8]) -> Result<PathBuf, OciError> {
@@ -161,10 +173,14 @@ fn path(bytes: &[u8]) -> Result<PathBuf, OciError> {
 /// invalid trailing bytes and truncated frames are rejected. GNU long-name and
 /// long-link records and local PAX `path`/`linkpath` are supported, bounded by
 /// `MaterializeLimits::tar_metadata_bytes`. File times, PAX ones included, are
-/// ignored. Other PAX attributes (including
-/// size, ownership and xattrs), global PAX, mixed GNU/PAX metadata, sparse
-/// records, special files outside `dev` (there they are skipped: the guest mounts
-/// its own), setuid directories and sticky non-directories are rejected.
+/// ignored. File capabilities (`SCHILY.xattr.security.capability`, `vfs_cap_data`
+/// revision 2 or 3) are set on regular files after ownership and mode, or the call
+/// fails; a hard link to such a file may repeat the same value. A revision 3
+/// namespace root id is kept as it is, so the kernel grants the capability only in
+/// that user namespace. Other PAX attributes (including size, ownership and other
+/// xattrs), global PAX, mixed GNU/PAX metadata, sparse records, special files
+/// outside `dev` (there they are skipped: the guest mounts its own), setuid
+/// directories and sticky non-directories are rejected.
 /// Directory sticky and setgid bits are preserved and checked after ownership
 /// and mode changes. Set-id bits on regular files and hardlinks are stripped
 /// before comparing hardlink modes; symlink modes must remain 0777. The destination
@@ -270,6 +286,7 @@ pub fn materialize_oci_layout(
             let mut actions = Vec::new();
             let mut long_name: Option<Vec<u8>> = None;
             let mut long_link: Option<Vec<u8>> = None;
+            let mut capability: Option<Capability> = None;
             let mut pax_pending = false;
             let mut records = archive
                 .entries()
@@ -315,7 +332,11 @@ pub fn materialize_oci_layout(
                     entry
                         .read_exact(&mut data)
                         .map_err(|e| stream_error("PAX data", e, &input_state, &decoded_state))?;
-                    (long_name, long_link) = pax_paths(&data)?;
+                    Pax {
+                        path: long_name,
+                        link: long_link,
+                        capability,
+                    } = pax_records(&data)?;
                     pax_pending = true;
                     continue;
                 }
@@ -366,6 +387,13 @@ pub fn materialize_oci_layout(
                 pax_pending = false;
                 if long_link.is_some() && !kind.is_symlink() && !kind.is_hard_link() {
                     return Err(malformed("tar extension", "long link on non-link entry"));
+                }
+                let capability = capability.take();
+                if capability.is_some() && !kind.is_file() && !kind.is_hard_link() {
+                    return Err(malformed(
+                        "PAX",
+                        "file capability on an entry that is no file",
+                    ));
                 }
                 let p = match long_name.take() {
                     Some(name) => path(&name)?,
@@ -421,14 +449,19 @@ pub fn materialize_oci_layout(
                 if uid == u32::MAX || gid == u32::MAX {
                     return Err(malformed("tar ownership", "invalid uid or gid"));
                 }
-                let a = Attributes { mode, uid, gid };
+                let a = Attributes {
+                    mode,
+                    uid,
+                    gid,
+                    capability,
+                };
                 if p.as_os_str().is_empty() {
                     actions.push(Action::Dir(p, a));
                     continue;
                 }
                 let name = p.file_name().unwrap().as_encoded_bytes();
                 if let Some(target) = name.strip_prefix(b".wh.") {
-                    if !kind.is_file() || size != 0 {
+                    if !kind.is_file() || size != 0 || capability.is_some() {
                         return Err(malformed("whiteout", "must be an empty regular file"));
                     }
                     if target == b".wh..opq" {
