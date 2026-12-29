@@ -119,6 +119,12 @@ pub struct SystemWorkspaceConfig {
     pub shutdown_timeout: Duration,
 }
 
+/// The command line of a Linux direct boot. `quiet` keeps informational kernel messages off the
+/// boot console, which is slow to write; errors and panics still reach it.
+fn boot_cmdline(console: &str) -> String {
+    format!("console={console} quiet panic=-1")
+}
+
 /// Validate `network` against `capabilities` and return the resolver to initialize in the
 /// guest, if any. Shared by every boot kind that can attach a NIC.
 fn check_network(
@@ -332,7 +338,7 @@ impl Workspace {
                 config.backend.name()
             ))
         })?;
-        let cmdline = format!("console={console} panic=-1");
+        let cmdline = boot_cmdline(console);
         config.resources.validate().map_err(|error| {
             invalid(format!(
                 "invalid machine resources for backend {}: {error}",
@@ -493,7 +499,7 @@ impl Workspace {
                 boot: PlanBoot::Direct {
                     kernel: config.kernel,
                     initramfs: config.initramfs,
-                    cmdline: format!("console={console} panic=-1"),
+                    cmdline: boot_cmdline(console),
                 },
                 volumes: Vec::new(),
                 network: config.network,

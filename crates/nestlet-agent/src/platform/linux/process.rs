@@ -324,6 +324,17 @@ fn group_has_other_members(leader: u32) -> bool {
     false
 }
 
+/// A descriptor that becomes readable when `pid` exits, so that the loop does not wait for its next
+/// tick. `None` on a kernel without pidfds (before 5.3).
+fn exit_notice(pid: u32) -> Option<AsyncFd<OwnedFd>> {
+    // The kernel creates every pidfd close-on-exec.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return None;
+    }
+    unsafe { AsyncFd::register(OwnedFd::from_raw_fd(fd as i32)) }.ok()
+}
+
 // The leader remains unreaped until after the final signal, reserving its group ID.
 #[cfg(not(test))]
 fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
@@ -786,6 +797,15 @@ impl Processes {
             });
             let mut stdout = stdout;
             let mut stderr = stderr;
+            // The child is unreaped, so an exit that already happened makes it readable at once.
+            let mut exit_notice = exit_notice(pid);
+            let tick = POLL;
+            #[cfg(test)]
+            let tick = processes.tick.unwrap_or(tick);
+            #[cfg(test)]
+            if processes.without_pidfd {
+                exit_notice = None;
+            }
             let mut exited = false;
             let mut draining = None;
             let mut killing = None;
@@ -839,7 +859,12 @@ impl Processes {
                     // Read again as soon as the consumer frees a slot, not at the next poll.
                     // A closed queue returns an error, which disables this branch.
                     Ok(_) = events.reserve(), if !can_read => {}
-                    _ = tokio::time::sleep(POLL) => {}
+                    // Once only: a traced child is readable before `waitid` reports it, and waking
+                    // again would spin. The tick covers the rest.
+                    _ = async { exit_notice.as_ref().unwrap().readable().await.map(drop) }, if !exited && exit_notice.is_some() => {
+                        exit_notice = None;
+                    }
+                    _ = tokio::time::sleep(tick) => {}
                 }
                 if failure.is_some() {
                     stdout = None;

@@ -238,7 +238,7 @@ fn alternate_backend_launch_and_early_exit_are_failures() {
         assert!(error.cleanup.is_none() && error.pending.is_none() && error.preparation.is_none());
         assert_eq!(
             backend.launch_cmdline.lock().unwrap().as_deref(),
-            Some("console=hvc0 panic=-1")
+            Some("console=hvc0 quiet panic=-1")
         );
         assert!(
             !backend
@@ -633,7 +633,7 @@ fn qemu_launch_preserves_guest_devices_and_boot_order() {
             "-initrd",
             initramfs.to_str().unwrap(),
             "-append",
-            "console=ttyS0 panic=-1",
+            "console=ttyS0 quiet panic=-1",
         ]);
         // The host pauses a machine that has a workspace disk to copy it for a commit.
         let monitor = format!(

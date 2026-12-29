@@ -72,7 +72,7 @@ Building the kernel in CI takes long, so one build carries every change that pro
 - Power and platform: `HIBERNATION SUSPEND ACPI_AC ACPI_BATTERY ACPI_FAN ACPI_THERMAL ACPI_DOCK IOMMU_SUPPORT X86_PLATFORM_DEVICES MACINTOSH_DRIVERS NEW_LEDS WATCHDOG HWMON SERIAL_NONSTANDARD`
 - Debugging: `DEBUG_WX BLK_DEV_IO_TRACE DEBUG_BOOT_PARAMS PROVIDE_OHCI1394_DMA_INIT EARLY_PRINTK_DBGP`
 
-It replaces `KERNEL_GZIP` with `KERNEL_LZ4`, which needs the `lz4` package in the build container. `PTP_1588_CLOCK`, `PTP_1588_CLOCK_KVM` and `KCMP` join the required options: the first otherwise follows `ETHERNET` and the last follows `DRM`, although programs in a guest can use both.
+It replaces `KERNEL_GZIP` with `KERNEL_LZ4`, which needs the `lz4` package in the build container. `PTP_1588_CLOCK`, `PTP_1588_CLOCK_KVM` and `KCMP` join the required options: the first otherwise follows `ETHERNET` and the last follows `DRM`, although programs in a guest can use both. Without `DRM`, `KCMP` can only be set with `EXPERT`, which joins them too; in the configuration it changes no other feature.
 
 The build fails if a required option is missing, as today, and also if one of the options above is still on. In the local build every option that Docker needs was still on, and moby's `check-config.sh` gave the same output as for today's kernel. Address space randomisation, read-only kernel memory, the stack protector and the CPU mitigations stay on.
 
