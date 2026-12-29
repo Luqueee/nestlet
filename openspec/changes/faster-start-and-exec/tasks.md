@@ -8,9 +8,11 @@
 ## 2. Faster boot
 
 - [ ] 2.1 Add `quiet` in both places of `crates/nestlet-runtime/src/lifecycle.rs` that build the command line, and update the assertions in `tests/unit/lifecycle.rs`. Verify with `cargo test -p nestlet-runtime`
-- [ ] 2.2 Disable `ATA_PIIX` for x86-64 in `scripts/guest/container.ts` and fail the build if the final configuration has it. Verify with `bun run guest:build` and by checking that the guest's `dmesg` names no `ata_piix`
-- [ ] 2.3 With the new assets, time 20 starts of a cached image before and after, interleaved, without and with a network. Record the medians in the pull request; the goal is 300 ms less without a network. Verify also that a kernel panic and a failed guest network still reach the host as they do today
-- [ ] 2.4 Check that `docs/runtime/README.md` and `docs/development/README.md` do not promise a full boot log or the former kernel configuration, and correct them if they do. Verify with the documentation check in `README.md`
+- [ ] 2.2 Apply the kernel options of `design.md` to the x86-64 recipe in `scripts/guest/container.ts`, install `lz4` in the build container, and fail the build when a removed option is on or a required one is off. Verify with one local `bun run guest:build`, and that a wrong option stops it
+- [ ] 2.3 Before pinning the new kernel, verify on it with real machines: Docker Engine in an image machine pulls and runs a container, a shared directory, a disk snapshot and a start from it, a published port, power-off, and `dmesg` without errors. Verify also that a kernel panic and a failed guest network still reach the host as they do today
+- [ ] 2.4 Time 20 starts of a cached image before and after, interleaved, without and with a network. Record the medians in the pull request; the goal is 380 ms less without a network
+- [ ] 2.5 Pin the kernel with `bun run guest:pin` as the last commit of the group, so that CI builds it once. Verify with `bun run guest:check`
+- [ ] 2.6 In `docs/runtime/README.md`, say which hardware support the guest kernel leaves out, and correct any promise of a full boot log or the former kernel configuration there and in `docs/development/README.md`. Verify with the checks in `README.md`
 
 ## 3. Prompt `qemu-img`
 

@@ -6,24 +6,18 @@ See `proposal.md` for the motivation.
 
 **Exec.** The loop in `platform/linux/process.rs` wakes on output, input, a stop request or a 20 ms sleep, and then checks for the exit with `waitid`. A process closes its output just before it becomes waitable, so the end of the output wakes the loop slightly too early. The check finds nothing and the loop sleeps 20 ms. That matches the two groups measured: about 1 ms and about 22 ms.
 
-**Boot.** Median times of the QEMU command that Nestlet runs, without Nestlet (n=15; the phases do not add up exactly because each is a median):
+**Boot.** The QEMU command that Nestlet runs was started without Nestlet, 30 times per kernel, interleaved, until the guest agent was ready. All kernels were built locally with the recipe of `scripts/guest/container.ts`:
 
-| Phase | Median |
-| --- | --- |
-| QEMU start and SeaBIOS | 63 ms |
-| Load and decompress the kernel | 119 ms |
-| Kernel initialisation | 486 ms |
-| Init and agent until ready | 1 ms |
+| Kernel | Boot console | Median | p95 |
+| --- | --- | --- | --- |
+| Today's recipe | as today | 636 ms | 767 ms |
+| Today's recipe | `quiet` | 445 ms | 569 ms |
+| Without `ATA_PIIX` | `quiet` | 300 ms | 381 ms |
+| Trimmed, gzip | `quiet` | 236 ms | 339 ms |
+| Trimmed, zstd | `quiet` | 204 ms | 335 ms |
+| **Trimmed, LZ4** | `quiet` | **185 ms** | 287 ms |
 
-Two causes explain most of the kernel phase:
-
-| Kernel command line | Median saving against the interleaved baseline (n=17) |
-| --- | --- |
-| `quiet` | 241 ms |
-| `initcall_blacklist=piix_init` | 154 ms |
-| Both | 384 ms (699 to 315 ms) |
-
-The machine has no serial port unless it has a network, yet the kernel is told to print to `ttyS0`. Slow writes to the missing port are the likely reason `quiet` helps; that was not traced. The QEMU `pc` machine always has an IDE controller, and the kernel waits while its driver probes empty ports.
+The machine has no serial port unless it has a network, yet the kernel is told to print to `ttyS0`. Slow writes to the missing port are the likely reason `quiet` helps; that was not traced. The QEMU `pc` machine always has an IDE controller, and the kernel waits while its driver probes empty ports. With a real serial port and a network device, `quiet` and the new kernel took 207 ms against 733 ms today (n=8).
 
 **qemu-img.** An image start runs `qemu-img` ten times, for about 48 ms of work under tracing. `tool.rs` and `confined.rs` check for the exit every 10 ms.
 
@@ -32,13 +26,14 @@ The machine has no serial port unless it has a network, yet the kernel is told t
 **Goals:**
 
 - Median `exec(['true'])` in a running image machine under 5 ms.
-- Median time from the start call to ready for a cached image at least 300 ms lower than before, on the same computer.
+- Median time from the start call to ready for a cached image at least 380 ms lower than before, on the same computer.
 
 **Non-Goals:**
 
 - Reflinks for disk imports and snapshots, faster RAM snapshots, merging disk layers, and concurrency limits.
 - Another machine type. `q35` was 259 to 293 ms slower, and the packaged QEMU has no `microvm`.
-- Another kernel compression. It might recover part of 90 ms, but was not measured.
+- Another firmware. qboot saved about 45 ms more in a short test. It needs no kernel build, so it can follow on its own.
+- The arm64 kernel of macOS hosts, which was not measured.
 - Fewer `qemu-img` runs. They verify that no disk refers to a file outside its root.
 - The macOS guest agent, which has its own 20 ms check, and polling elsewhere.
 
@@ -58,11 +53,26 @@ Alternatives: a shorter interval costs idle wakeups in every machine and still a
 
 Alternative: dropping `console=` or using `8250.nr_uarts=0` saved about the same, but removes the console that reports a panic.
 
-### Remove the IDE driver from the guest kernel
+### Trim the guest kernel once
 
-Disable `ATA_PIIX` for x86-64 in `scripts/guest/container.ts`, and fail the build if the final configuration still has it. Every Nestlet disk is virtio.
+Building the kernel in CI takes long, so one build carries every change that proved worth it. For x86-64, `scripts/guest/container.ts` switches these options off:
 
-The measurement used the command line option instead. That option names a kernel function and is silently ignored if the function is renamed, while the build check cannot go stale. If the rebuilt kernel does not show the same saving, find out which driver claims the controller before anything else.
+- Storage: `ATA SCSI ISO9660_FS MD_AUTODETECT`
+- Buses and input: `USB_SUPPORT PCCARD I2C HID_SUPPORT INPUT_KEYBOARD INPUT_MOUSE INPUT_JOYSTICK INPUT_TABLET INPUT_TOUCHSCREEN INPUT_MISC SERIO`
+- Sound and graphics: `SOUND DRM AGP`
+- Physical network: `WLAN WIRELESS ETHERNET NETCONSOLE`
+- Power and platform: `HIBERNATION SUSPEND ACPI_AC ACPI_BATTERY ACPI_FAN ACPI_THERMAL ACPI_DOCK IOMMU_SUPPORT X86_PLATFORM_DEVICES MACINTOSH_DRIVERS NEW_LEDS WATCHDOG HWMON SERIAL_NONSTANDARD`
+- Debugging: `DEBUG_WX BLK_DEV_IO_TRACE DEBUG_BOOT_PARAMS PROVIDE_OHCI1394_DMA_INIT EARLY_PRINTK_DBGP`
+
+It replaces `KERNEL_GZIP` with `KERNEL_LZ4`, which needs the `lz4` package in the build container. `PTP_1588_CLOCK` and `PTP_1588_CLOCK_KVM` join the required options, because the first one otherwise follows `ETHERNET`.
+
+The build fails if a required option is missing, as today, and also if one of the options above is still on. In the local build every option that Docker needs was still on, and moby's `check-config.sh` gave the same output as for today's kernel. Address space randomisation, read-only kernel memory, the stack protector and the CPU mitigations stay on.
+
+Alternatives:
+
+- Only `initcall_blacklist=piix_init` on the command line needs no kernel build and took 297 ms. It names a kernel function and is silently ignored if the function is renamed.
+- zstd makes the file 4.3 MiB smaller, but boots about 19 ms slower.
+- An uncompressed PVH kernel was only 8 ms faster, and needs a ROM that the engine does not ship.
 
 ### Wait for the exit in `ManagedChild`
 
@@ -71,7 +81,8 @@ Add one method that returns the exit status or, at a deadline, nothing. Embedded
 ## Risks / Trade-offs
 
 - [A start failure has less kernel output to explain it] → errors and panics stay. A test boots a guest whose init is missing and expects the panic in the diagnostics where they exist today.
-- [The IDE driver was used by something] → no code path attaches an IDE disk. The real-VM suite covers image, workspace and prepared disks.
+- [A guest needs a removed driver] → machines only have virtio devices, so what is lost is ISO mounts, iSCSI and automatic MD assembly. The release notes and the runtime documentation say so.
+- [Docker, virtiofs or snapshots break with the new kernel] → none of them ran on it yet. Task 2.3 runs them before the kernel digest is pinned.
 - [Savings differ elsewhere] → all numbers come from one busy computer. macOS, Windows and machines with a network were not measured, so release notes state the computer and no general figure.
 - [The new kernel changes the guest assets] → the usual host release procedure pins them.
 
