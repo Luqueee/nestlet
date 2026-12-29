@@ -1,0 +1,27 @@
+# Tasks
+
+## 1. Prompt exec
+
+- [ ] 1.1 In `crates/nestlet-agent/src/platform/linux/process.rs`, wake the loop with a pidfd of the child, and keep the 20 ms tick for deadlines and as the fallback. Add unit tests with a long tick: a command that exits at once, one that closes its output and exits later with a non-zero status, and one without a pidfd. Verify that the first two fail before the change and that `cargo test -p nestlet-agent` passes after it
+- [ ] 1.2 With a real image machine, run `exec(['true'])` 40 times before and after. Record the medians in the pull request; the goal is under 5 ms. Verify also `exec -it`, a stopped long command, and 1 MiB of output
+
+## 2. Faster boot
+
+- [ ] 2.1 Add `quiet` in both places of `crates/nestlet-runtime/src/lifecycle.rs` that build the command line, and update the assertions in `tests/unit/lifecycle.rs`. Verify with `cargo test -p nestlet-runtime`
+- [ ] 2.2 Disable `ATA_PIIX` for x86-64 in `scripts/guest/container.ts` and fail the build if the final configuration has it. Verify with `bun run guest:build` and by checking that the guest's `dmesg` names no `ata_piix`
+- [ ] 2.3 With the new assets, time 20 starts of a cached image before and after, interleaved, without and with a network. Record the medians in the pull request; the goal is 300 ms less without a network. Verify also that a kernel panic and a failed guest network still reach the host as they do today
+- [ ] 2.4 Check that `docs/runtime/README.md` and `docs/development/README.md` do not promise a full boot log or the former kernel configuration, and correct them if they do. Verify with the documentation check in `README.md`
+
+## 3. Prompt `qemu-img`
+
+- [ ] 3.1 Add the bounded wait to `ManagedChild` and use it in `tool.rs` and `qemu/image/confined.rs`, keeping the timeout, kill and cleanup outcomes. Verify with the existing timeout and cleanup tests, plus one tool that writes more stderr than a pipe holds, through `cargo test -p nestlet-vmm`
+- [ ] 3.2 Time the start call until the QEMU process exists, 20 samples before and after, and record the medians in the pull request
+
+## 4. Integration
+
+- [ ] 4.1 Run the checks in `README.md` and `cd scripts && bun run test:vm` on Linux with KVM, and `npm run test:embedded` in `sdks/typescript`. Record what ran in the pull request, because CI does not boot these machines
+
+## Workflow follow-up
+
+- Measure a start on macOS and Windows after the host release, before stating any figure for them.
+- Archive the change and sync `guest-processes` and `workspace-lifecycle`.
