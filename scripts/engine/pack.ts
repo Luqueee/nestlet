@@ -9,7 +9,7 @@
 // `gzip -n`, so the same inputs give the same bytes; the third-party programs themselves are built
 // from SHA-256 pinned sources in an image pinned by digest (scripts/engine/versions.env).
 import { readdir } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { chmod, mkdirp, rmrf } from '../lib/fs';
 import { sha256File } from '../lib/hash';
 import { root } from '../lib/root';
@@ -143,7 +143,7 @@ await steps.run('gzip -n', ['gzip', '-n', '-9', `${workDir}/${name.slice(0, -3)}
 const archives = [...new Bun.Glob('*').scanSync({ cwd: sources })].sort();
 await steps.run('sources tar', [
   ...tar(sources, `${outDir}/${sourcesName}`, archives),
-  '-C', dirname(firmware.tarball), qboot.name,
+  '-C', dirname(resolve(firmware.tarball)), qboot.name,
   // scripts/guest and scripts/lib build qboot.rom, which is GPL.
   '-C', root, 'Cargo.lock', 'scripts/guest', 'scripts/lib',
 ]);

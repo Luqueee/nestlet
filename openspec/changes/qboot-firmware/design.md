@@ -28,13 +28,13 @@ Our build is one `gcc` command in the image that already builds the kernel. It t
 
 Alternative: the `qboot.rom` that comes with QEMU, added to the engine's list of ROMs. An installed host uses the distribution's QEMU, which may not bring the file, so it would need a search and a fallback to SeaBIOS, and two hosts could boot differently.
 
-**No fallback.** The host already refuses to start with a missing or changed guest asset. A machine that cannot boot with qboot is a bug to fix, not a case to hide.
+**No fallback.** A host already refuses to start without a guest asset. An engine also refuses a changed one; an installed host has their digests checked by `nestlet daemon install`, not at each start, and qboot follows the same rule. A machine that cannot boot with qboot is a bug to fix, not a case to hide.
 
 **Built from source.** `guest:build` downloads the source of the pinned commit, checks its SHA-256 and compiles it with the pinned image, so the file can be reproduced like the kernel. The publication carries the source and the licence where it carries those of the kernel.
 
 ## Risks / Trade-offs
 
-- [qboot is a small project with few changes] The commit is the one QEMU ships. It runs before the guest kernel, inside the machine, so a fault in it does not give access to the host.
+- [qboot is a small project with few changes] The commit is the one QEMU ships. It runs inside the machine, before the guest kernel, where SeaBIOS ran.
 - [Memory snapshots depend on the firmware] The host refuses them for image machines, and system disk machines keep OVMF. A host also deletes them when it starts, so none passes from one version to another.
 - [An old processor or another QEMU version behaves differently] The trial used one computer and QEMU 11.1.4. The tasks add the QEMU that Debian 13 packages.
 - [The kernel is built again in CI] Once, on `main`, because the cache key covers the recipe. `guest:check` fails if the kernel changes.

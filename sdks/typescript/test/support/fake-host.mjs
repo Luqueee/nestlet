@@ -66,7 +66,7 @@ export async function startFakeHost(bin, tool, extra) {
       if (child.pid) {
         try {
           process.kill(-child.pid, 'SIGKILL'); // the stand-in may be a child of the host
-        } catch { }
+        } catch {}
       }
       await rm(dir, { recursive: true, force: true });
     },
