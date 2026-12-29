@@ -19,6 +19,14 @@ See `proposal.md` for the motivation.
 
 The machine has no serial port unless it has a network, yet the kernel is told to print to `ttyS0`. Slow writes to the missing port are the likely reason `quiet` helps; that was not traced. The QEMU `pc` machine always has an IDE controller, and the kernel waits while its driver probes empty ports. With a real serial port and a network device, `quiet` and the new kernel took 207 ms against 733 ms today (n=8).
 
+A throwaway host with that kernel and `quiet` was then timed end to end, from the start call to ready, on a cached image:
+
+| Machine | Today | New kernel and `quiet` | Also qboot |
+| --- | --- | --- | --- |
+| Without a network (n=20) | 687 ms | 241 ms | 190 ms |
+| With a NAT network (n=8) | 963 ms | 257 ms | 219 ms |
+| With a published port (n=8) | 945 ms | 254 ms | 222 ms |
+
 **qemu-img.** An image start runs `qemu-img` ten times, for about 48 ms of work under tracing. `tool.rs` and `confined.rs` check for the exit every 10 ms.
 
 ## Goals / Non-Goals
@@ -32,7 +40,7 @@ The machine has no serial port unless it has a network, yet the kernel is told t
 
 - Reflinks for disk imports and snapshots, faster RAM snapshots, merging disk layers, and concurrency limits.
 - Another machine type. `q35` was 259 to 293 ms slower, and the packaged QEMU has no `microvm`.
-- Another firmware. qboot saved about 45 ms more in a short test. It needs no kernel build, so it can follow on its own.
+- Another firmware. qboot saved about 50 ms more and broke nothing in the trial. It needs no kernel build, but it must be added to every pinned ROM list, to the sealed ROMs of the embedded engine and to the licence notices, and distribution packages of QEMU may lack it. It can follow on its own.
 - The arm64 kernel of macOS hosts, which was not measured.
 - Fewer `qemu-img` runs. They verify that no disk refers to a file outside its root.
 - The macOS guest agent, which has its own 20 ms check, and polling elsewhere.
@@ -64,7 +72,7 @@ Building the kernel in CI takes long, so one build carries every change that pro
 - Power and platform: `HIBERNATION SUSPEND ACPI_AC ACPI_BATTERY ACPI_FAN ACPI_THERMAL ACPI_DOCK IOMMU_SUPPORT X86_PLATFORM_DEVICES MACINTOSH_DRIVERS NEW_LEDS WATCHDOG HWMON SERIAL_NONSTANDARD`
 - Debugging: `DEBUG_WX BLK_DEV_IO_TRACE DEBUG_BOOT_PARAMS PROVIDE_OHCI1394_DMA_INIT EARLY_PRINTK_DBGP`
 
-It replaces `KERNEL_GZIP` with `KERNEL_LZ4`, which needs the `lz4` package in the build container. `PTP_1588_CLOCK` and `PTP_1588_CLOCK_KVM` join the required options, because the first one otherwise follows `ETHERNET`.
+It replaces `KERNEL_GZIP` with `KERNEL_LZ4`, which needs the `lz4` package in the build container. `PTP_1588_CLOCK`, `PTP_1588_CLOCK_KVM` and `KCMP` join the required options: the first otherwise follows `ETHERNET` and the last follows `DRM`, although programs in a guest can use both.
 
 The build fails if a required option is missing, as today, and also if one of the options above is still on. In the local build every option that Docker needs was still on, and moby's `check-config.sh` gave the same output as for today's kernel. Address space randomisation, read-only kernel memory, the stack protector and the CPU mitigations stay on.
 
@@ -82,7 +90,7 @@ Add one method that returns the exit status or, at a deadline, nothing. Embedded
 
 - [A start failure has less kernel output to explain it] → errors and panics stay. A test boots a guest whose init is missing and expects the panic in the diagnostics where they exist today.
 - [A guest needs a removed driver] → machines only have virtio devices, so what is lost is ISO mounts, iSCSI and automatic MD assembly. The release notes and the runtime documentation say so.
-- [Docker, virtiofs or snapshots break with the new kernel] → none of them ran on it yet. Task 2.3 runs them before the kernel digest is pinned.
+- [Docker, virtiofs or snapshots break with the new kernel] → all three worked in the trial, which used the new kernel together with qboot on an installed-style host. The embedded engine and machines with a system disk were not tried. Task 2.3 repeats the checks with the final kernel before its digest is pinned.
 - [Savings differ elsewhere] → all numbers come from one busy computer. macOS, Windows and machines with a network were not measured, so release notes state the computer and no general figure.
 - [The new kernel changes the guest assets] → the usual host release procedure pins them.
 
