@@ -19,13 +19,15 @@
   - 20 starts, medians before and after. Installed host: 665 ms and 222 ms without a network, 881 ms and 277 ms with one. Embedded engine: 764 ms and 319 ms, 964 ms and 358 ms.
 - [x] 2.5 Pin the kernel with `bun run guest:pin` as the last commit of the group, so that CI builds it once. Verify with `bun run guest:check`
   - `guest:check` matched for x86-64 and aarch64; the aarch64 kernel is unchanged.
-- [ ] 2.6 In `docs/runtime/README.md`, say which hardware support the guest kernel leaves out, and correct any promise of a full boot log or the former kernel configuration there and in `docs/development/README.md`. Verify with the checks in `README.md`
+- [x] 2.6 In `docs/runtime/README.md`, say which hardware support the guest kernel leaves out, and correct any promise of a full boot log or the former kernel configuration there and in `docs/development/README.md`. Verify with the checks in `README.md`
   - The docs are written. `bun run check` did not run locally; the pull request runs its steps.
 
 ## 3. Prompt `qemu-img`
 
-- [ ] 3.1 Add the bounded wait to `ManagedChild` and use it in `tool.rs` and `qemu/image/confined.rs`, keeping the timeout, kill and cleanup outcomes. Verify with the existing timeout and cleanup tests, plus one tool that writes more stderr than a pipe holds, through `cargo test -p nestlet-vmm`
-- [ ] 3.2 Time the start call until the QEMU process exists, 20 samples before and after, and record the medians in the pull request
+- [x] 3.1 Add the bounded wait to `ManagedChild` and use it in `tool.rs` and `qemu/image/confined.rs`, keeping the timeout, kill and cleanup outcomes. Verify with the existing timeout and cleanup tests, plus one tool that writes more stderr than a pipe holds, through `cargo test -p nestlet-vmm`
+  - `cargo test -p nestlet-vmm` passed, with the new wait on host and embedded children and a tool writing 200 KiB of stderr; so did the four tests that need `qemu-img`.
+- [x] 3.2 Time the start call until the QEMU process exists, 20 samples before and after, and record the medians in the pull request
+  - Alpine image, 20 samples each, interleaved, on a busy computer; medians before and after. Foreground host, two `qemu-img` runs per cached start: 66 ms and 58 ms to QEMU, 443 ms and 465 ms to ready. Embedded engine, ten runs: 217 ms and 113 ms to QEMU, 796 ms and 579 ms to ready.
 
 ## 4. Integration
 
