@@ -629,15 +629,170 @@ fn gnu_long_names_links_whiteouts_and_budgets() {
     }
 }
 
-fn pax_record(key: &str, value: &str) -> Vec<u8> {
-    let body = format!(" {key}={value}\n");
+fn pax_record(key: &str, value: impl AsRef<[u8]>) -> Vec<u8> {
+    let body = [format!(" {key}=").as_bytes(), value.as_ref(), b"\n"].concat();
     let mut length = body.len() + 1;
     loop {
         let next = body.len() + length.to_string().len();
         if next == length {
-            return format!("{length}{body}").into_bytes();
+            return [length.to_string().into_bytes(), body].concat();
         }
         length = next;
+    }
+}
+
+const CAPABILITY: &str = "SCHILY.xattr.security.capability";
+
+/// `vfs_cap_data` granting CAP_SETUID, effective; revision 3 takes a root id.
+fn capability(revision: u32, root_id: Option<u32>) -> Vec<u8> {
+    let mut value: Vec<u8> = [(revision << 24) | 1, 1 << 7, 0, 0, 0]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    value.extend(root_id.into_iter().flat_map(u32::to_le_bytes));
+    value
+}
+
+/// The capability of `path`, which the kernel reports as revision 2 inside the
+/// user namespace whose root set it.
+fn stored_capability(path: &Path) -> Option<Vec<u8>> {
+    let mut value = [0; 64];
+    match rustix::fs::getxattr(path, "security.capability", &mut value) {
+        Ok(length) => Some(value[..length].to_vec()),
+        Err(rustix::io::Errno::NODATA) => None,
+        Err(error) => panic!("{}: {error}", path.display()),
+    }
+}
+
+#[test]
+fn file_capabilities_are_kept() {
+    use std::os::unix::fs::MetadataExt;
+    let pax = tar::EntryType::XHeader;
+    let file = tar::EntryType::Regular;
+    let hard = tar::EntryType::Link;
+    let value = capability(2, None);
+    let record = pax_record(CAPABILITY, &value);
+    let link = |target: &str| pax_record("linkpath", target);
+    let repeated = [link("a"), record.clone()].concat();
+    let lower = gnu_layer(&[
+        (pax, "pax", &record),
+        (file, "a", b"a"),
+        (pax, "pax", &repeated),
+        (hard, "repeats", b""),
+        (pax, "pax", &link("a")),
+        (hard, "omits", b""),
+        (pax, "pax", &pax_record(CAPABILITY, capability(3, Some(0)))),
+        (file, "rooted", b"rooted"),
+        (pax, "pax", &record),
+        (file, "replaced", b"old"),
+        (pax, "pax", &record),
+        (file, "removed", b"removed"),
+        (pax, "pax", &link("removed")),
+        (hard, "survives", b""),
+    ]);
+    let upper = gnu_layer(&[(file, "replaced", b"new"), (file, ".wh.removed", b"")]);
+    let f = materialization_fixture(vec![lower, upper], false);
+    let output = f.path.join("output");
+
+    // Setting the attribute takes CAP_SETFCAP, which the root of a user namespace has.
+    if fs::metadata("/proc/self").unwrap().uid() != 0 {
+        let error = materialize(&f, &output, MaterializeLimits::default()).unwrap_err();
+        assert!(
+            error.to_string().contains("set file capability of "),
+            "{error}"
+        );
+        assert_no_staging(&f, &output);
+        let child = std::process::Command::new("unshare")
+            .args(["--user", "--map-root-user"])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "file_capabilities_are_kept"])
+            .output()
+            .expect("run unshare");
+        let report = String::from_utf8_lossy(&child.stdout);
+        assert!(
+            child.status.success() && report.contains("1 passed"),
+            "in a user namespace, which must be allowed: {report}{}",
+            String::from_utf8_lossy(&child.stderr)
+        );
+        return;
+    }
+    materialize(&f, &output, MaterializeLimits::default()).unwrap();
+    for name in ["a", "repeats", "omits", "rooted", "survives"] {
+        assert_eq!(
+            stored_capability(&output.join(name)),
+            Some(value.clone()),
+            "{name}"
+        );
+    }
+    assert_eq!(fs::read(output.join("replaced")).unwrap(), b"new");
+    assert_eq!(stored_capability(&output.join("replaced")), None);
+}
+
+#[test]
+fn rejects_malformed_capabilities_and_other_attributes() {
+    let pax = tar::EntryType::XHeader;
+    let file = tar::EntryType::Regular;
+    let value = capability(2, None);
+    let record = pax_record(CAPABILITY, &value);
+    let duplicate = [record.clone(), record.clone()].concat();
+    let mut flagged = value.clone();
+    flagged[0] = 2;
+    let malformed = [
+        pax_record(CAPABILITY, b"x"),
+        pax_record(CAPABILITY, &value[..19]),
+        pax_record(CAPABILITY, capability(1, None)),
+        pax_record(CAPABILITY, capability(2, Some(0))),
+        pax_record(CAPABILITY, capability(3, None)),
+        pax_record(CAPABILITY, capability(3, Some(u32::MAX))),
+        pax_record(CAPABILITY, flagged),
+        duplicate,
+    ];
+    let linked = [pax_record("linkpath", "file"), record.clone()].concat();
+    let mut layers: Vec<Vec<u8>> = malformed
+        .iter()
+        .map(|record| gnu_layer(&[(pax, "pax", record), (file, "file", b"")]))
+        .collect();
+    layers.extend(
+        [
+            (tar::EntryType::Directory, "dir"),
+            (tar::EntryType::Symlink, "link"),
+            (tar::EntryType::Char, "dev/null"),
+            (file, ".wh.file"),
+        ]
+        .map(|(kind, name)| gnu_layer(&[(pax, "pax", &record), (kind, name, b"")])),
+    );
+    // A link cannot give its target a capability.
+    layers.push(gnu_layer(&[
+        (file, "file", b""),
+        (pax, "pax", &linked),
+        (tar::EntryType::Link, "hard", b""),
+    ]));
+    for layer in layers {
+        let f = materialization_fixture(vec![layer], false);
+        let output = f.path.join("output");
+        assert!(matches!(
+            materialize(&f, &output, MaterializeLimits::default()),
+            Err(OciError::Malformed { .. })
+        ));
+        assert_no_staging(&f, &output);
+    }
+    // Binary values that are not paths are reported as the attribute they belong to.
+    for key in [
+        "SCHILY.xattr.user.origin",
+        "LIBARCHIVE.xattr.security.capability",
+    ] {
+        let record = pax_record(key, b"\0\xff");
+        let f = materialization_fixture(
+            vec![gnu_layer(&[(pax, "pax", &record), (file, "file", b"")])],
+            false,
+        );
+        let output = f.path.join("output");
+        let error = materialize(&f, &output, MaterializeLimits::default()).unwrap_err();
+        assert!(
+            matches!(&error, OciError::Unsupported { detail, .. } if detail == key),
+            "{error}"
+        );
+        assert_no_staging(&f, &output);
     }
 }
 
@@ -783,7 +938,6 @@ fn rejects_unsafe_or_inconsistent_pax_metadata() {
         (pax_record("size", "1"), file),
         (pax_record("uid", "1"), file),
         (pax_record("gid", "1"), file),
-        (pax_record("SCHILY.xattr.security.capability", "x"), file),
         (pax_record("GNU.sparse.map", "0,1"), file),
     ];
     for (record, kind) in bad {
