@@ -20,7 +20,7 @@
 - [x] 2.5 Pin the kernel with `bun run guest:pin` as the last commit of the group, so that CI builds it once. Verify with `bun run guest:check`
   - `guest:check` matched for x86-64 and aarch64; the aarch64 kernel is unchanged.
 - [ ] 2.6 In `docs/runtime/README.md`, say which hardware support the guest kernel leaves out, and correct any promise of a full boot log or the former kernel configuration there and in `docs/development/README.md`. Verify with the checks in `README.md`
-  - The docs are written. `bun run check` did not run: it needs tools this computer does not have.
+  - The docs are written. `bun run check` did not run locally; the pull request runs its steps.
 
 ## 3. Prompt `qemu-img`
 
