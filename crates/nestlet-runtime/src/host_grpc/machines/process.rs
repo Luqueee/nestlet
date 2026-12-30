@@ -32,6 +32,8 @@ const STOP_WAIT: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(5)
 };
+/// The agent's fixed text for a command that exited while another process kept its output open.
+const OUTPUT_HELD_OPEN: &str = "output incomplete: inherited pipe remained open";
 const MAX_ARGS: usize = 1024;
 const MAX_STRING: usize = 16384;
 const MAX_REQUEST: usize = 65536;
@@ -786,8 +788,13 @@ async fn relay(
                         };
                     }
                     // The guest's text may hold process output; it is not passed on.
-                    Some(Ok(guest::ProcessEvent { event: Some(Event::OutputFailure(_)) })) => {
-                        break (Some(Err(reason::unavailable("the process's output was lost"))), Ended::Unconfirmed);
+                    Some(Ok(guest::ProcessEvent { event: Some(Event::OutputFailure(text)) })) => {
+                        let message = if text == OUTPUT_HELD_OPEN {
+                            "the command exited, but a process it left running keeps its output open; redirect the output of that process"
+                        } else {
+                            "the process's output was lost"
+                        };
+                        break (Some(Err(reason::unavailable(message))), Ended::Unconfirmed);
                     }
                     Some(Ok(_)) => break (Some(Err(reason::unavailable("the guest sent an unexpected event"))), Ended::Unconfirmed),
                     Some(Err(_)) | None => {

@@ -737,7 +737,7 @@ fn the_console_is_restored_after_an_error_of_the_host() {
     let guest = host.guest();
     guest.started();
     guest.output.send(Err(Status::unavailable("gone"))).unwrap();
-    cli.console.wait_for("nestlet: attachment lost");
+    cli.console.wait_for("nestlet: attachment lost: gone");
     cli.ended(1);
 }
 

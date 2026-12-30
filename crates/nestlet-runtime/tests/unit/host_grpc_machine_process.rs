@@ -616,6 +616,21 @@ async fn the_guests_own_text_is_not_passed_on() {
 }
 
 #[tokio::test]
+async fn output_held_open_by_another_process_is_explained() {
+    let (_f, _id, _feed, mut out, guest) = running().await;
+    says(
+        &guest,
+        guest::process_event::Event::OutputFailure(
+            "output incomplete: inherited pipe remained open".into(),
+        ),
+    )
+    .await;
+    let error = next(&mut out).await.unwrap().unwrap_err();
+    assert_eq!(error.code(), Code::Unavailable);
+    assert!(error.message().contains("keeps its output open"), "{error}");
+}
+
+#[tokio::test]
 async fn the_guests_refusals_keep_their_code_but_not_their_text() {
     let f = fixture(&[], 1);
     let id = f.start("r1", "").await.unwrap().machine_id;
