@@ -1,6 +1,7 @@
 use super::*;
 use crate::test_support::stream_pair;
 use std::fs;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -107,7 +108,8 @@ fn stop_retries_after_replaced_directory_is_restored() {
     assert!(!directory.exists());
 }
 
-struct TestControl;
+/// Records the `argv` of every process it is asked to start.
+struct TestControl(Arc<Mutex<Vec<Vec<String>>>>);
 
 #[tonic::async_trait]
 impl nestlet_protocol::v3::control_server::Control for TestControl {
@@ -171,8 +173,9 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
 
     async fn start(
         &self,
-        _: tonic::Request<nestlet_protocol::v3::StartRequest>,
+        request: tonic::Request<nestlet_protocol::v3::StartRequest>,
     ) -> Result<tonic::Response<Self::StartStream>, tonic::Status> {
+        self.0.lock().unwrap().push(request.into_inner().argv);
         Err(tonic::Status::unimplemented("processes"))
     }
 
@@ -201,11 +204,19 @@ impl nestlet_protocol::v3::control_server::Control for TestControl {
     }
 }
 
-fn transition_in_caller_context() {
+/// A workspace with no VM whose control channel reaches `control`. Send on the channel and
+/// join the thread to stop the fake guest.
+fn workspace_with_fake_guest(
+    resources: Resources,
+    control: TestControl,
+) -> (
+    Workspace,
+    tokio::sync::oneshot::Sender<()>,
+    thread::JoinHandle<()>,
+) {
     use tokio::io::AsyncReadExt;
     use tokio_stream::StreamExt;
 
-    let resources = resources();
     let directory = resources.directory().to_owned();
     let (host, guest) = stream_pair();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -223,7 +234,7 @@ fn transition_in_caller_context() {
                 tokio_stream::once(Ok::<_, io::Error>(guest)).chain(tokio_stream::pending());
             let server = tonic::transport::Server::builder()
                 .add_service(nestlet_protocol::v3::control_server::ControlServer::new(
-                    TestControl,
+                    control,
                 ))
                 .serve_with_incoming(incoming);
             tokio::select! {
@@ -232,7 +243,7 @@ fn transition_in_caller_context() {
             }
         });
     });
-    let mut workspace = Workspace {
+    let workspace = Workspace {
         machine: None,
         machine_stopped: false,
         control: Some(host),
@@ -250,6 +261,12 @@ fn transition_in_caller_context() {
         initialize_dns: None,
         plan: None,
     };
+    (workspace, stop, server)
+}
+
+fn transition_in_caller_context() {
+    let (mut workspace, stop, server) =
+        workspace_with_fake_guest(resources(), TestControl(Default::default()));
     workspace.enable_control(Duration::from_secs(2)).unwrap();
     let error = workspace
         .enable_control(Duration::from_secs(2))
@@ -262,6 +279,43 @@ fn transition_in_caller_context() {
         .unwrap_err();
     assert_eq!(error.to_string(), "control transition already attempted");
     workspace.stop().unwrap();
+}
+
+/// What `shutdown_graceful` asks the guest of a machine with these resources to run.
+fn power_off_requests(resources: Resources) -> Vec<Vec<String>> {
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let (mut workspace, stop, server) =
+        workspace_with_fake_guest(resources, TestControl(started.clone()));
+    workspace.enable_control(Duration::from_secs(2)).unwrap();
+    // There is no VM to power off: only the request matters.
+    assert!(workspace.shutdown_graceful(Duration::from_secs(2)).is_err());
+    stop.send(()).unwrap();
+    server.join().unwrap();
+    workspace.stop().unwrap();
+    started.lock().unwrap().clone()
+}
+
+#[test]
+fn a_machine_that_cannot_restart_powers_off_through_the_agent() {
+    assert_eq!(power_off_requests(resources()), [["/agent", "poweroff"]]);
+}
+
+// `/bin/true` stands in for qemu-img, and as the disk and firmware files.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_system_disk_powers_off_through_its_init() {
+    let file = std::path::Path::new("/bin/true");
+    let backend =
+        crate::QemuBackend::new(file.into(), file.into()).with_firmware(crate::Firmware {
+            code: file.into(),
+            vars_template: file.into(),
+        });
+    let resources =
+        Resources::prepare_system(&backend, file, None, Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        power_off_requests(resources),
+        [["/bin/systemctl", "poweroff"]]
+    );
 }
 
 #[test]
