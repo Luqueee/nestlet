@@ -665,6 +665,17 @@ async fn processes_close_open_and_count() {
     drop(procs.register().unwrap());
 }
 
+#[test]
+fn processes_attached_to_one_machine_are_limited() {
+    let procs = Arc::new(Procs::default());
+    let mut held: Vec<_> = (0..process::MAX_ATTACHED)
+        .map(|_| procs.register().unwrap())
+        .collect();
+    assert_eq!(code_of(procs.register()), Code::ResourceExhausted);
+    held.pop();
+    held.push(procs.register().unwrap());
+}
+
 fn state_of(f: &Fixture, id: &str) -> i32 {
     f.service
         .inner()

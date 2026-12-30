@@ -250,7 +250,11 @@ pub(crate) async fn connect(stream: LocalStream, expected: Platform) -> io::Resu
     let mut stream = into_tokio(stream)?;
     stream.write_all(TRANSITION).await?;
     let stream = Arc::new(Mutex::new(Some(stream)));
-    let endpoint = Endpoint::from_static("http://[::]:50051");
+    // Output nobody reads yet counts against this window of the one connection that every
+    // RPC of the machine shares, so it must never run out: each stream's own window of 2 MiB
+    // bounds what is held.
+    let endpoint =
+        Endpoint::from_static("http://[::]:50051").initial_connection_window_size(u32::MAX >> 1);
     let channel = endpoint
         .connect_with_connector(tower::service_fn(move |_| {
             let stream = stream.lock().expect("connector mutex poisoned").take();
