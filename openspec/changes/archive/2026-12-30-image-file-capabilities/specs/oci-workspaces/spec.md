@@ -17,7 +17,7 @@ The system SHALL apply verified layers in manifest order, including OCI whiteout
 
 #### Scenario: File capability
 - **WHEN** a layer records `SCHILY.xattr.security.capability` for a regular file, and hard links name that file with the same value or without one
-- **THEN** every name of the file carries that value after its ownership and mode are set, including a revision 3 root id
+- **THEN** every name of the file carries that value after its ownership and mode are set, including a revision 3 root id; the kernel reads a value whose root id is the root of the reading user namespace as revision 2
 
 #### Scenario: Replaced file with a capability
 - **WHEN** a later layer puts a file without a capability at the path of one that has it, or whiteouts it

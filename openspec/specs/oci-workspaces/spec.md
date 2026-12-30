@@ -33,7 +33,7 @@ The system SHALL verify the selected manifest, configuration and layer descripto
 - **THEN** the config blob is read and verified, and the embedded copy has no effect
 
 ### Requirement: Ordered image layer materialization
-The system SHALL apply verified layers in manifest order, including OCI whiteout and opaque-directory semantics, to form the image filesystem. It SHALL ignore the file times that layers carry, and SHALL skip device nodes and FIFOs under `dev`, where the guest provides its own.
+The system SHALL apply verified layers in manifest order, including OCI whiteout and opaque-directory semantics, to form the image filesystem. It SHALL ignore the file times that layers carry, and SHALL skip device nodes and FIFOs under `dev`, where the guest provides its own. It SHALL keep the file capability of a regular file (revision 2 or 3) unchanged, and SHALL refuse every other extended attribute, naming it.
 
 #### Scenario: Whiteout removes lower-layer content
 - **WHEN** a later layer whiteouts a file present in an earlier layer
@@ -46,6 +46,26 @@ The system SHALL apply verified layers in manifest order, including OCI whiteout
 #### Scenario: Device node elsewhere
 - **WHEN** a layer has a device node or a FIFO outside `dev`
 - **THEN** preparation fails without publishing a result
+
+#### Scenario: File capability
+- **WHEN** a layer records `SCHILY.xattr.security.capability` for a regular file, and hard links name that file with the same value or without one
+- **THEN** every name of the file carries that value after its ownership and mode are set, including a revision 3 root id; the kernel reads a value whose root id is the root of the reading user namespace as revision 2
+
+#### Scenario: Replaced file with a capability
+- **WHEN** a later layer puts a file without a capability at the path of one that has it, or whiteouts it
+- **THEN** the lower capability is not carried over, while another hard link to the lower file keeps it
+
+#### Scenario: Malformed capability
+- **WHEN** a layer records a capability of another revision or length, twice for one entry, for an entry that is no file, or on a hard link whose target does not have it
+- **THEN** preparation fails as malformed without publishing a result
+
+#### Scenario: Other attribute
+- **WHEN** a layer records any other extended attribute, whatever bytes its value has
+- **THEN** preparation fails without publishing a result, and the error names the attribute
+
+#### Scenario: Capability cannot be set
+- **WHEN** the materializing process or the file system cannot set the capability
+- **THEN** preparation fails with an error that names the file, instead of publishing it without the capability
 
 ### Requirement: Bounded untrusted image processing
 Processing untrusted layouts SHALL reject unsafe paths, links or unsupported filesystem entries that could escape or affect paths outside the designated staging area, and SHALL apply documented resource limits to compressed and expanded content, individual files and entry counts. It SHALL report limit and validation failures and not publish partial results. These controls do not establish an approved security boundary.
@@ -70,7 +90,7 @@ The materializer SHALL preserve directory sticky and setgid bits and reject setu
 - **THEN** their resulting modes are `0755` without changing ordinary permissions or ownership
 
 ### Requirement: Minimal guest Linux environment
-The agent SHALL enable guest loopback independently of external networking. Workspace processes SHALL have private mounts for a minimal `/dev` and a read-only, nosuid, nodev, noexec procfs with hidepid=2 that shows process and guest-wide entries. `/dev` SHALL hold no block device. The agent SHALL reject unsafe mountpoints and setup failures before execution.
+The agent SHALL enable guest loopback independently of external networking. Workspace processes SHALL have private mounts for a minimal `/dev` and a read-only, nosuid, nodev, noexec procfs with hidepid=2 that shows process and guest-wide entries. `/dev` SHALL hold no block device. The image SHALL be the root of that mount namespace. The agent SHALL reject unsafe mountpoints and setup failures before execution.
 
 #### Scenario: Offline services
 - **WHEN** a process starts without external networking
@@ -95,6 +115,10 @@ The agent SHALL enable guest loopback independently of external networking. Work
 #### Scenario: Invalid mountpoint
 - **WHEN** an image provides a symlink or non-directory at `/dev` or `/proc`
 - **THEN** setup fails without following the entry or starting the workload
+
+#### Scenario: Joining the mount namespace
+- **WHEN** a privileged process joins the mount namespace of a workspace process, as `docker exec` and `nsenter` do
+- **THEN** it sees the image's files, not those of the boot guest
 
 ### Requirement: Isolated foreground guest statistics
 An explicit trusted-host opt-in MAY run the foreground command within a separate PID namespace with reduced capabilities. It SHALL preserve the required mount protections, hide the guest control agent, and prevent remounting or writing to procfs.
@@ -235,3 +259,18 @@ Reports SHALL identify actual host and fixture scope and SHALL NOT claim securit
 #### Scenario: Reporting a real-guest result
 - **WHEN** verification results are reported
 - **THEN** the report identifies the actual host and fixture scope without claiming security approval, platform support, registry support or a stable public API from those tests
+
+### Requirement: Container engines in x86-64 image machines
+The x86-64 guest kernel SHALL provide what Docker Engine needs for overlay2 storage, bridge and overlay networks, published ports and cgroup v2 limits, without loadable modules. The guest asset build SHALL fail when one of these kernel options is not enabled. Nestlet SHALL NOT install, start or configure a container engine.
+
+#### Scenario: Published port
+- **WHEN** image root mounts `/sys`, cgroup v2 and a writable `/proc`, starts `dockerd` and runs a container with a port published on `127.0.0.1`
+- **THEN** a process in the machine reaches the container through that port
+
+#### Scenario: Resource limits
+- **WHEN** a container runs with memory, CPU and PID limits
+- **THEN** its cgroup carries them, and exceeding the memory limit ends the container
+
+#### Scenario: Missing kernel option
+- **WHEN** the kernel configuration drops one of the required options
+- **THEN** the guest asset build fails
