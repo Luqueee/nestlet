@@ -383,7 +383,10 @@ async fn inherited_pipe_reports_incomplete_output_with_bounded_drain() {
         .event
         .unwrap()
     {
-        Event::OutputFailure(message) => assert!(message.contains("incomplete"), "{message}"),
+        // The host recognizes this text.
+        Event::OutputFailure(message) => {
+            assert_eq!(message, "output incomplete: inherited pipe remained open");
+        }
         other => panic!("unexpected {other:?}"),
     }
     assert!(started.elapsed() >= DRAIN);

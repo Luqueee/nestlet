@@ -324,7 +324,7 @@ async fn process(
                 permit.map_err(|_| error("cannot write standard error"))?.send(pending_output.take().unwrap().1);
             }
             event = stream.message(), if pending_output.is_none() => {
-                match event.map_err(|_| error("attachment lost"))? {
+                match event.map_err(|status| io::Error::other(format!("attachment lost: {}", status.message())))? {
                     Some(wire::RunMachineProcessResponse { message: Some(Event::Started(true)) }) if !started => started = true,
                     Some(wire::RunMachineProcessResponse { message: Some(Event::Stdout(data)) }) if started => pending_output = Some((false, data)),
                     Some(wire::RunMachineProcessResponse { message: Some(Event::Stderr(data)) }) if started => pending_output = Some((true, data)),
