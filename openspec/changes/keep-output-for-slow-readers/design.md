@@ -20,6 +20,6 @@ All processes of a machine share one connection between the host and the agent. 
 
 ## Risks
 
-- A client that never reads and never disconnects keeps the process entry, one of 32, after the command exits. The same client already keeps it while the command runs.
+- A client that never reads and never disconnects keeps the process entry, one of 32, after the command exits, for as long as it stays connected. The same client already keeps it while the command runs.
 - A command that enlarges its pipes with `F_SETPIPE_SZ` can leave more than 128 KiB. The rest can then be lost as before, with the same error.
 - Both pipes share the 128 KiB. A background process that writes to one of them can use up part of it while output of the command waits in the other. Counting each pipe on its own would leave no limit when the other pipe stays open and silent.
