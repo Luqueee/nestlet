@@ -102,6 +102,102 @@ async fn guest_stream_ended(process: &GuestProcess) {
         .expect("the host ended the guest's stream");
 }
 
+/// An SDK keeps one connection to the host for all it does.
+#[cfg(unix)]
+#[tokio::test]
+async fn unread_input_does_not_stop_other_calls_on_the_same_connection() {
+    use tonic::{client::Grpc, codec::ProstCodec, codegen::http::uri::PathAndQuery};
+    use wire::machines_service_server::MachinesServiceServer;
+    let f = fixture(&[], 1);
+    let id = f.start("r1", "").await.unwrap().machine_id;
+    let (client_io, host_io) = tokio::net::UnixStream::pair().unwrap();
+    let service = f.service.clone();
+    tokio::spawn(async move {
+        let incoming =
+            tokio_stream::once(Ok::<_, std::io::Error>(host_io)).chain(tokio_stream::pending());
+        super::super::super::serve::server()
+            .add_service(MachinesServiceServer::new(service))
+            .serve_with_incoming(incoming)
+            .await
+            .unwrap();
+    });
+    let mut client_io = Some(client_io);
+    let channel = tonic::transport::Endpoint::from_static("http://[::]:50051")
+        .connect_with_connector(tower::service_fn(move |_| {
+            let stream = client_io.take().expect("one connection");
+            async move { Ok::<_, std::io::Error>(hyper_util::rt::TokioIo::new(stream)) }
+        }))
+        .await
+        .unwrap();
+    // The host's build generates no client.
+    let mut client = Grpc::new(channel.clone());
+    // Processes that never read their input, each with a client that keeps writing it.
+    let (written, mut writes) = tokio::sync::watch::channel(0);
+    let mut unread = Vec::new();
+    for number in 1..=3 {
+        let (feed, receiver) = mpsc::channel(1);
+        feed.send(wire::RunMachineProcessRequest {
+            message: Some(Up::Start(start(&id))),
+        })
+        .await
+        .unwrap();
+        let mut runner = Grpc::new(channel.clone());
+        runner.ready().await.unwrap();
+        let opened = tokio::spawn(async move {
+            runner
+                .streaming::<_, _, wire::RunMachineProcessResponse, _>(
+                    Request::new(ReceiverStream::new(receiver)),
+                    PathAndQuery::from_static(
+                        "/nestlet.machines.v1.MachinesService/RunMachineProcess",
+                    ),
+                    ProstCodec::default(),
+                )
+                .await
+        });
+        tokio::time::timeout(WAIT, async {
+            while f.probe.guest_processes.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a process never started");
+        let process = taken(&f);
+        says(
+            &process,
+            guest::process_event::Event::Started(guest::Started { id: number }),
+        )
+        .await;
+        let output = opened.await.unwrap().unwrap();
+        let written = written.clone();
+        tokio::spawn(async move {
+            let chunk = wire::RunMachineProcessRequest {
+                message: Some(Up::Stdin(vec![0; 64 * 1024])),
+            };
+            while feed.send(chunk.clone()).await.is_ok() {
+                written.send_modify(|bytes| *bytes += 64 * 1024);
+            }
+        });
+        unread.push((process, output));
+        // Until the writer is blocked: nothing more was taken for a while.
+        while tokio::time::timeout(Duration::from_millis(250), writes.changed())
+            .await
+            .is_ok()
+        {}
+    }
+    assert!(*writes.borrow() < 3 * 4 * 1024 * 1024, "backpressure");
+
+    client.ready().await.unwrap();
+    let get = client.unary::<_, wire::Machine, _>(
+        Request::new(machine_ref::<wire::GetMachineRequest>(&id)),
+        PathAndQuery::from_static("/nestlet.machines.v1.MachinesService/GetMachine"),
+        ProstCodec::default(),
+    );
+    tokio::time::timeout(WAIT, get)
+        .await
+        .expect("another call on the connection was never answered")
+        .unwrap();
+}
+
 /// A running machine with one process the guest has started.
 async fn running() -> (Fixture, String, Feed, Out, GuestProcess) {
     let f = fixture(&[], 1);

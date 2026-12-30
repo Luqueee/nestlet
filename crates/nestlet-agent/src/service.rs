@@ -473,7 +473,7 @@ mod resumable {
     use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
     use tokio::sync::oneshot;
     use tokio_stream::StreamExt;
-    use tonic::transport::{Server, server::Connected};
+    use tonic::transport::server::Connected;
 
     use super::{ControlServer, ControlService, READY, TRANSITION};
     use crate::platform::linux::Port;
@@ -573,7 +573,7 @@ mod resumable {
             };
             let incoming =
                 tokio_stream::once(Ok::<_, io::Error>(session)).chain(tokio_stream::pending());
-            Server::builder()
+            super::server()
                 .add_service(ControlServer::new(service.clone()))
                 .serve_with_incoming_shutdown(incoming, async {
                     let _ = wait.await;
@@ -591,6 +591,18 @@ mod resumable {
     }
 }
 
+/// The server of one control session.
+///
+/// Input a process has not read yet counts against the window of the one connection that
+/// every RPC shares, so that window must never run out. What the guest holds is bounded by
+/// each stream's own window, small because a machine may have little memory: 32 processes
+/// that do not read hold 8 MiB.
+fn server() -> tonic::transport::Server {
+    tonic::transport::Server::builder()
+        .initial_connection_window_size(u32::MAX >> 1)
+        .initial_stream_window_size(256 * 1024)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     resumable::run(current::open_port().await?, ControlService::default()).await
@@ -601,7 +613,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     use std::io;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_stream::StreamExt;
-    use tonic::transport::Server;
     let mut port = current::open_port().await?;
     port.write_all(READY).await?;
     let mut transition = [0; TRANSITION.len()];
@@ -612,7 +623,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let incoming = tokio_stream::once(Ok::<_, io::Error>(port)).chain(tokio_stream::pending());
-    Server::builder()
+    server()
         .add_service(ControlServer::new(ControlService::default()))
         .serve_with_incoming(incoming)
         .await?;
@@ -623,6 +634,111 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
     use nestlet_protocol::v3::{Env, ProcessRoot};
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn unread_process_input_does_not_stop_other_operations_and_stays_bounded() {
+        use nestlet_protocol::v3::{
+            RunInput, RunStart, control_client::ControlClient, process_event::Event, run_input,
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        use std::time::Duration;
+        use tokio_stream::{StreamExt, wrappers::ReceiverStream};
+
+        const UNREAD: usize = 32;
+        const WAIT: Duration = Duration::from_secs(5);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (connection, _) = listener.accept().await.unwrap();
+            let incoming = tokio_stream::once(Ok::<_, std::io::Error>(connection))
+                .chain(tokio_stream::pending());
+            server()
+                .add_service(ControlServer::new(ControlService::default()))
+                .serve_with_incoming(incoming)
+                .await
+                .unwrap();
+        });
+        let channel = tonic::transport::Endpoint::from_shared(format!("http://{address}"))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap();
+        let mut client = ControlClient::new(channel);
+        // Signals are stubbed in unit tests: the processes end when this file is removed.
+        struct Running(std::path::PathBuf);
+        impl Drop for Running {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let running = Running(
+            std::env::temp_dir().join(format!("nestlet-unread-input-{}", std::process::id())),
+        );
+        std::fs::write(&running.0, "").unwrap();
+        let input = |input| RunInput { input: Some(input) };
+        let start = || {
+            let wait = format!("while [ -e '{}' ]; do sleep 0.1; done", running.0.display());
+            input(run_input::Input::Start(RunStart {
+                process: Some(StartRequest {
+                    root: ProcessRoot::Guest as i32,
+                    argv: vec!["/bin/sh".into(), "-c".into(), wait],
+                    cwd: Some("/".into()),
+                    ..Default::default()
+                }),
+                stdin: true,
+                ..Default::default()
+            }))
+        };
+        // Processes that never read their input, each with a client that keeps writing it.
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let mut unread = Vec::new();
+        for _ in 0..UNREAD - 1 {
+            let (writer, receiver) = tokio::sync::mpsc::channel(1);
+            writer.send(start()).await.unwrap();
+            let mut events = tokio::time::timeout(WAIT, client.run(ReceiverStream::new(receiver)))
+                .await
+                .expect("a process never started")
+                .unwrap()
+                .into_inner();
+            let started = events.message().await.unwrap().unwrap().event;
+            assert!(matches!(started, Some(Event::Started(_))));
+            let accepted = accepted.clone();
+            tokio::spawn(async move {
+                let frame = input(run_input::Input::Stdin(vec![0; 8192]));
+                while writer.send(frame.clone()).await.is_ok() {
+                    accepted.fetch_add(8192, Ordering::SeqCst);
+                }
+            });
+            unread.push(events);
+        }
+        // Until every writer is blocked: nothing more was taken for a while.
+        let mut written = 0;
+        loop {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let now = accepted.load(Ordering::SeqCst);
+            if now == written {
+                break;
+            }
+            written = now;
+        }
+        // Backpressure: an unread writer is stopped by its own stream's window.
+        assert!(written < UNREAD * 4 * 1024 * 1024, "{written}");
+        // Both calls send data of their own to the server.
+        let (writer, receiver) = tokio::sync::mpsc::channel(1);
+        writer.send(start()).await.unwrap();
+        tokio::time::timeout(WAIT, client.run(ReceiverStream::new(receiver)))
+            .await
+            .expect("a new process never started")
+            .unwrap();
+        let stopped = tokio::time::timeout(WAIT, client.stop(StopRequest { id: u64::MAX }))
+            .await
+            .expect("a stop was never answered");
+        assert_eq!(stopped.unwrap_err().code(), tonic::Code::NotFound);
+    }
 
     #[test]
     fn roots_are_explicit_and_guest_options_are_rejected() {

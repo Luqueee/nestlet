@@ -429,6 +429,13 @@ fn private_state_dir() -> io::Result<()> {
     )))
 }
 
+/// The host's gRPC server, before its services. An SDK keeps one connection for all its calls, so
+/// the connection has the largest window HTTP/2 allows: input a process does not read fills its own
+/// stream's window of 1 MiB and nothing else.
+pub(super) fn server() -> tonic::transport::Server {
+    tonic::transport::Server::builder().initial_connection_window_size(u32::MAX >> 1)
+}
+
 /// Serve the host: the configuration at `config_file`, else `NESTLET_CONFIG`, else the user's
 /// `host.json`, else the defaults.
 ///
@@ -547,7 +554,7 @@ async fn serve(
     // A connection that goes silent is dropped, which ends its owner streams.
     let (closing, closed) = tokio::sync::watch::channel(false);
     let (interval, timeout) = machines::keepalive(ttl);
-    let server = tonic::transport::Server::builder()
+    let server = server()
         .http2_keepalive_interval(Some(interval))
         .http2_keepalive_timeout(Some(timeout))
         .add_service(
