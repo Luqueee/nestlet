@@ -38,7 +38,7 @@ A process started in streaming mode SHALL forward its stdout and stderr to the c
 #### Scenario: Output immediately after start
 - **WHEN** a service writes to stdout or stderr immediately after starting with callbacks configured
 - **THEN** the matching callback receives the output from the beginning of that stream
- 
+
 ### Requirement: Binary output and bounded streaming
 The system SHALL preserve stdout and stderr bytes in order within each stream while observation remains active. It SHALL apply bounded buffering and explicit backpressure or report an output failure; it SHALL NOT silently drop or corrupt output. A slow or abandoned output consumer SHALL NOT cause unbounded host or guest memory use. Separate stdout and stderr streams SHALL NOT imply a total ordering between them.
 
@@ -102,3 +102,18 @@ A terminal execution SHALL use a guest PTY, connect input and output to it, appl
 #### Scenario: End of attachment
 - **WHEN** the guest exits or attachment fails
 - **THEN** the CLI restores the caller's terminal mode and returns only a confirmed guest exit status or an explicit failure
+
+### Requirement: Prompt process completion
+On a Linux guest whose kernel can notify the agent of a process exit, the system SHALL report the result of a process when it has exited and its output has ended, without waiting for a periodic check. Without that notification the result SHALL still be reported within the interval of the periodic check. Neither path SHALL report the result before the output observed for that process.
+
+#### Scenario: Command that ends at once
+- **WHEN** the guest kernel notifies process exits and a caller runs a command that exits immediately in a ready machine
+- **THEN** its result does not wait for the agent's next periodic check
+
+#### Scenario: Exit after the output closed
+- **WHEN** the guest kernel notifies process exits and a process closes its output and exits later
+- **THEN** the result is reported at the exit, with the exit status of that process
+
+#### Scenario: Kernel without exit notification
+- **WHEN** the guest kernel cannot notify the agent of a process exit
+- **THEN** the command still completes with its exit status and complete output

@@ -28,6 +28,7 @@ const fixture = async (dir: string, initramfs: string) => {
   await Bun.write(`${dir}/bzImage`, 'kernel');
   await Bun.write(`${dir}/base.qcow2`, 'disk');
   await Bun.write(`${dir}/initramfs.cpio.gz`, initramfs);
+  await Bun.write(`${dir}/qboot.rom`, 'firmware');
   await $`sha256sum bzImage initramfs.cpio.gz base.qcow2 > SHA256SUMS`.cwd(dir);
 };
 const busybox = async (applets: string) => {
@@ -268,6 +269,10 @@ test('agent pin', () =>
     'NESTLET_FOREGROUND_AGENT does not match its pinned',
     { NESTLET_REAL_VM_PIN_AGENT: '0' },
     { cargoTests: true },
+  ));
+test('missing guest firmware', () =>
+  withMoved(`${fx}/control/qboot.rom`, `${tmp}/qboot.bak`, () =>
+    fails('qboot.rom is not a regular file'),
   ));
 test('missing qemu-img', () =>
   withMoved(`${bin}/qemu-img`, `${tmp}/qemu-img.bak`, () => fails('missing tool: qemu-img')));

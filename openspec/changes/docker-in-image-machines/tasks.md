@@ -9,6 +9,6 @@
 
 - [x] 2.1 On a Linux host, with Docker 29.10.2: overlay2, a port published on `127.0.0.1`, a user network with name resolution, `docker exec`, memory, CPU and PID limits, `docker swarm init` with a replicated service, in the machine and in a `docker:dind` container
 - [x] 2.2 On a Linux host: `nsenter -m` into a machine process reads a file of the image, and `/dev` stays read-only
-- [ ] 2.3 Run the real-guest CLI test
+- [x] 2.3 Run the real-guest CLI test
 - [ ] 2.4 On a Mac: a command starts and `nsenter -m` reads a file of the image
 - [x] 2.5 Update `docs/runtime/README.md`
