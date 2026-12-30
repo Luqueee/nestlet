@@ -6,4 +6,4 @@
 
 ## 2. Evidence
 
-- [ ] 2.1 Real machine on Linux x86-64
+- [x] 2.1 Real machine on Linux x86-64 with the 0.7.15 guest images: 60 runs of `exit 3`, `head -c 5; exit 3` and `exec <&-; sleep .1; echo end; exit 3` with 20 MB of input, all with exit code 3 and their whole output

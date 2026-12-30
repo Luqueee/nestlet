@@ -475,11 +475,10 @@ async fn a_process_that_closes_its_input_keeps_running_and_its_exit() {
     use tonic::codec::{Codec, EncodeBody, ProstCodec};
     let mut codec = ProstCodec::<v3::RunInput, v3::RunInput>::default();
     // More than the pipe holds, and it never ends.
-    let endless = tokio_stream::iter(std::iter::repeat_with(|| {
-        Ok(v3::RunInput {
-            input: Some(v3::run_input::Input::Stdin(vec![0; FRAME])),
-        })
+    let endless = tokio_stream::iter(std::iter::repeat_with(|| v3::RunInput {
+        input: Some(v3::run_input::Input::Stdin(vec![0; FRAME])),
     }));
+    let endless = tokio_stream::StreamExt::map(endless, Ok);
     let body = EncodeBody::new_client(codec.encoder(), endless, None, None);
     let input = tonic::Streaming::new_request(codec.decoder(), body, None, None);
     let argv = ["/bin/sh", "-c", "exec <&-; sleep 0.3; echo end; exit 7"];
