@@ -12,5 +12,5 @@ A Linux guest that the host boots directly from a kernel SHALL be started so tha
 - **THEN** its boot console has no informational kernel messages and `dmesg` in the guest shows them
 
 #### Scenario: Guest network setup fails
-- **WHEN** the guest's init cannot configure the requested network
+- **WHEN** the init of Nestlet's guest assets cannot configure the requested network
 - **THEN** the host still receives that failure through the boot console

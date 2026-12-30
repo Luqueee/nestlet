@@ -109,7 +109,7 @@ On macOS and Windows a host SHALL run the programs of its own installation for e
 - **THEN** the host uses the QEMU that came with it
 
 ### Requirement: Direct boots on Linux use the firmware of the guest assets
-On a Linux host, the QEMU backend SHALL start a direct Linux boot with the `qboot.rom` of the guest assets, checked in the same way and at the same moments as the guest kernel. It SHALL NOT fall back to another firmware.
+On a Linux host, `nestletd` and the engine of the SDKs SHALL start a direct Linux boot with the `qboot.rom` of the guest assets, checked in the same way and at the same moments as the guest kernel. They SHALL NOT fall back to another firmware.
 
 #### Scenario: Image machine
 - **WHEN** a Linux host starts an image machine, with an installed QEMU or with the engine of the SDKs
