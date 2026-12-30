@@ -33,7 +33,7 @@ const STOP_WAIT: Duration = if cfg!(test) {
     Duration::from_secs(5)
 };
 /// The agent's fixed text for a command that exited while its output stayed open: another process
-/// holds it, or the client reads too slowly.
+/// holds it or, with an agent up to 0.7.13, the client read too slowly.
 const OUTPUT_NOT_ENDED: &str = "output incomplete: inherited pipe remained open";
 const MAX_ARGS: usize = 1024;
 const MAX_STRING: usize = 16384;

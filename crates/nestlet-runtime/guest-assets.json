@@ -3,14 +3,14 @@
   "base_url": "https://github.com/tinfra-dev/nestlet/releases/download/v{version}/",
   "files": [
     { "name": "kernel", "size": 13296640, "sha256": "464ac3fae4d010fdbe131d43e2e6a065528f2f6ce9c1c1307b4737379d265ee9" },
-    { "name": "initramfs.cpio.gz", "size": 1802781, "sha256": "9f236f6917210a2a303bf00ee6c70e631bb4bc9aaf489ed9ea452ea144bd731e" },
+    { "name": "initramfs.cpio.gz", "size": 1802042, "sha256": "4637d947985e04ff36a345526963379b50bbce462f3f8bd3040e9d759fd866ad" },
     { "name": "boot.qcow2", "size": 196616, "sha256": "a868962514df6e6678042c72d4eebca7b842a2e4edd1df7e00bdf626a6fac15c" },
     { "name": "blank.qcow2", "size": 8781824, "sha256": "de7d39c97a1b923e37ea3bd355367a606aaecaf5ec5274c8ec307c34dffd1d25" },
     { "name": "qboot.rom", "size": 65536, "sha256": "9217f3632ac4d92f155b0a1190d103e1eedc29640af8dfcfd2a94ab9926ff51d" }
   ],
   "aarch64_files": [
     { "name": "kernel", "size": 71059968, "sha256": "803d43b522045c4870fe7c794b794102eeca9321029bfd75896f5fb63497e934" },
-    { "name": "initramfs.cpio.gz", "size": 1725056, "sha256": "423f62f66caa3c8ddad58f030cf9ebc53fe90b0cee6be7a73fcde0f782ce084e" },
+    { "name": "initramfs.cpio.gz", "size": 1723506, "sha256": "231b55ee10a324477b1d94d4f3a1a35f0643e5802a86a1ccadc1272fa237cead" },
     { "name": "boot.raw", "size": 16777216, "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
     { "name": "blank.raw", "size": 17179869184, "sha256": "53feffdfd14e9035a10ea024ec20baa597aa6b3d0fb87db1c4fc5b19e9a476d6" }
   ]

@@ -24,6 +24,8 @@ const FRAME: usize = 8192;
 const POLL: Duration = Duration::from_millis(20);
 const GRACE: Duration = Duration::from_secs(1);
 const DRAIN: Duration = Duration::from_secs(1);
+/// The most output a command can leave unread when it exits: its two pipes, 64 KiB each.
+const LEFTOVER: usize = 128 * 1024;
 
 struct Foreground {
     stdin: bool,
@@ -808,6 +810,7 @@ impl Processes {
             }
             let mut exited = false;
             let mut draining = None;
+            let mut read_after_exit = 0;
             let mut killing = None;
             let mut confirmation_deadline = None;
             let mut stopping = false;
@@ -845,14 +848,20 @@ impl Processes {
                     result = async { read_pipe(stdout.as_ref().unwrap()).await }, if stdout.is_some() && can_read => {
                         match result {
                             Ok(bytes) if bytes.is_empty() => stdout = None,
-                            Ok(bytes) => if events.try_send(Ok(event(Event::Stdout(bytes)))).is_err() { failure = Some("stdout consumer is too slow or disconnected".into()); },
+                            Ok(bytes) => {
+                                if exited { read_after_exit += bytes.len(); }
+                                if events.try_send(Ok(event(Event::Stdout(bytes)))).is_err() { failure = Some("stdout consumer is too slow or disconnected".into()); }
+                            }
                             Err(e) => { stdout = None; failure = Some(format!("stdout: {e}")); }
                         }
                     }
                     result = async { read_pipe(stderr.as_ref().unwrap()).await }, if stderr.is_some() && can_read => {
                         match result {
                             Ok(bytes) if bytes.is_empty() => stderr = None,
-                            Ok(bytes) => if events.try_send(Ok(event(Event::Stderr(bytes)))).is_err() { failure = Some("stderr consumer is too slow or disconnected".into()); },
+                            Ok(bytes) => {
+                                if exited { read_after_exit += bytes.len(); }
+                                if events.try_send(Ok(event(Event::Stderr(bytes)))).is_err() { failure = Some("stderr consumer is too slow or disconnected".into()); }
+                            }
                             Err(e) => { stderr = None; failure = Some(format!("stderr: {e}")); }
                         }
                     }
@@ -890,6 +899,11 @@ impl Processes {
                             break;
                         }
                     }
+                }
+                // A client that is not reading must not cost the command its own output. Past what
+                // the command could leave, only other processes write, and the deadline stands.
+                if exited && !can_read && !stopping && read_after_exit <= LEFTOVER {
+                    draining = Some(tokio::time::Instant::now() + DRAIN);
                 }
                 if exited && killing.is_some() && !group_has_other_members(pid) {
                     killing = None;

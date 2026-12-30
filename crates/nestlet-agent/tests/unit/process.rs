@@ -459,6 +459,56 @@ async fn without_a_pidfd_the_tick_reports_the_exit() {
     assert_eq!(exit, v3::exited::Outcome::Code(7));
 }
 
+/// A command run as `exec` does, whose client closes its input at once.
+async fn exec(argv: &[&str]) -> ProcessStream {
+    use tonic::codec::{Codec, ProstCodec};
+    let decoder = ProstCodec::<v3::RunInput, v3::RunInput>::default().decoder();
+    let input = tonic::Streaming::new_empty(decoder, tonic::body::empty_body());
+    Arc::new(Processes::default())
+        .run_guest(request(argv, "/"), None, false, None, input)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_slow_client_gets_the_whole_output_and_the_exit() {
+    // About 1 KiB more than the 15 free slots of the event queue hold. The rest fits even in the
+    // small pipes of a busy system, so the command exits while its client is not reading.
+    let mut events = exec(&["/bin/sh", "-c", "head -c 124000 /dev/zero; exit 7"]).await;
+    tokio::time::sleep(DRAIN * 2).await;
+    let mut output = 0;
+    let exit = loop {
+        match events.recv().await.unwrap().unwrap().event.unwrap() {
+            Event::Started(_) => {}
+            Event::Stdout(bytes) => output += bytes.len(),
+            Event::Exited(exit) => break exit.outcome.unwrap(),
+            other => panic!("unexpected {other:?} after {output} bytes"),
+        }
+    };
+    assert_eq!(output, 124_000);
+    assert_eq!(exit, v3::exited::Outcome::Code(7));
+}
+
+#[tokio::test]
+async fn a_slow_client_does_not_keep_an_endless_background_writer_attached() {
+    let mut events = exec(&["/bin/sh", "-c", "yes & exit 0"]).await;
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match events.recv().await.unwrap().unwrap().event.unwrap() {
+                Event::Started(_) => {}
+                Event::Stdout(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Event::OutputFailure(message) => {
+                    assert!(message.contains("incomplete"), "{message}");
+                    break;
+                }
+                other => panic!("unexpected {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("completion was not bounded");
+}
+
 fn request(argv: &[&str], cwd: &str) -> v3::StartRequest {
     v3::StartRequest {
         argv: argv.iter().map(|arg| (*arg).into()).collect(),
