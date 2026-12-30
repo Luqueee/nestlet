@@ -471,6 +471,35 @@ async fn exec(argv: &[&str]) -> ProcessStream {
 }
 
 #[tokio::test]
+async fn a_process_that_closes_its_input_keeps_running_and_its_exit() {
+    use tonic::codec::{Codec, EncodeBody, ProstCodec};
+    let mut codec = ProstCodec::<v3::RunInput, v3::RunInput>::default();
+    // More than the pipe holds, and it never ends.
+    let endless = tokio_stream::iter(std::iter::repeat_with(|| v3::RunInput {
+        input: Some(v3::run_input::Input::Stdin(vec![0; FRAME])),
+    }));
+    let endless = tokio_stream::StreamExt::map(endless, Ok);
+    let body = EncodeBody::new_client(codec.encoder(), endless, None, None);
+    let input = tonic::Streaming::new_request(codec.decoder(), body, None, None);
+    let argv = ["/bin/sh", "-c", "exec <&-; sleep 0.3; echo end; exit 7"];
+    let mut events = Arc::new(Processes::default())
+        .run_guest(request(&argv, "/"), None, true, None, input)
+        .await
+        .unwrap();
+    let mut output = Vec::new();
+    let exit = loop {
+        match events.recv().await.unwrap().unwrap().event.unwrap() {
+            Event::Started(_) => {}
+            Event::Stdout(bytes) => output.extend(bytes),
+            Event::Exited(exit) => break exit.outcome.unwrap(),
+            other => panic!("unexpected {other:?}"),
+        }
+    };
+    assert_eq!(output, b"end\n");
+    assert_eq!(exit, v3::exited::Outcome::Code(7));
+}
+
+#[tokio::test]
 async fn a_slow_client_gets_the_whole_output_and_the_exit() {
     // About 1 KiB more than the 15 free slots of the event queue hold. The rest fits even in the
     // small pipes of a busy system, so the command exits while its client is not reading.

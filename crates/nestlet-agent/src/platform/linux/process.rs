@@ -156,15 +156,22 @@ async fn foreground_input(
     stdin: bool,
 ) -> Result<(), &'static str> {
     use nestlet_protocol::v3::run_input::Input;
+    let mut unwanted = false;
     while let Some(message) = input.message().await.map_err(|_| "input stream failed")? {
         match message.input {
             Some(Input::Stdin(bytes)) if stdin && bytes.len() <= FRAME => {
-                if let Some(fd) = &writer {
-                    write_pipe(fd, &bytes)
-                        .await
-                        .map_err(|_| "stdin write failed")?;
-                } else {
+                let Some(fd) = &writer else {
                     return Err("stdin is closed");
+                };
+                if unwanted {
+                    continue;
+                }
+                match write_pipe(fd, &bytes).await {
+                    Ok(()) => {}
+                    // The process closed its input or ended, which is not a failure: what the
+                    // client still sends is discarded.
+                    Err(e) if !terminal && e.kind() == io::ErrorKind::BrokenPipe => unwanted = true,
+                    Err(_) => return Err("stdin write failed"),
                 }
             }
             Some(Input::Eof(true)) => {

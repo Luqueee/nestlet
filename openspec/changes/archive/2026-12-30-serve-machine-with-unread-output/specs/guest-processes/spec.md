@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Unread output affects only its process
-A client that does not read the output of its process SHALL NOT delay another operation on the same machine, including starting a process, copying a file and stopping or destroying the machine. The unread process SHALL still be backpressured. The host SHALL limit the processes attached to one machine to a documented number above the number the guest runs at once, and SHALL refuse the next one with an explicit resource outcome.
+A client that does not read the output of its process SHALL NOT delay an operation of another client connection on the same machine, including starting a process, copying a file and stopping or destroying the machine. The unread process SHALL still be backpressured. The host SHALL limit the processes attached to one machine to a documented number above the number the guest runs at once, and SHALL refuse the next one with an explicit resource outcome.
 
 #### Scenario: Clients that pause
 - **WHEN** as many clients as the guest can run processes have stopped reading their output, short of one
