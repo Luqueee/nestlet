@@ -384,7 +384,7 @@ The service runs `nestletd --system`. A system host must run as root, ignores `X
 
 For the real host smoke, use the [control fixture](../../crates/nestlet-runtime/tests/fixtures/control/README.md), rebuild the static preparation helper as in the [OCI preparation smoke](#guest-oci-preparation) and build a matching static `nestlet-agent` using the control fixture build instructions.
 
-The native CLI smoke needs `NESTLET_CONTROL_SMOKE_FIXTURE`, `NESTLET_OCI_HELPER`, `NESTLET_FOREGROUND_AGENT` (the static agent) and `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh`, `nslookup` and `wget` applets. The fixture makes them available through `/bin/sh` and `/bin/busybox` in the local OCI image. With those variables set, run:
+The native CLI smoke needs `NESTLET_CONTROL_SMOKE_FIXTURE` (with the `qboot.rom` of the guest assets copied into it), `NESTLET_OCI_HELPER`, `NESTLET_FOREGROUND_AGENT` (the static agent) and `NESTLET_CLI_SMOKE_SHELL`, an absolute path to a trusted static BusyBox binary with the `sh`, `nslookup` and `wget` applets. The fixture makes them available through `/bin/sh` and `/bin/busybox` in the local OCI image. With those variables set, run:
 
 ```sh
 cargo test --locked -p nestlet-runtime --test host_grpc \

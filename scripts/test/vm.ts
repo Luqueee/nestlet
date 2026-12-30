@@ -60,7 +60,7 @@ let status = 0;
 let revisionForSummary = '';
 const summary: string[] = [];
 class Exit {
-  constructor(readonly code: number) {}
+  constructor(readonly code: number) { }
 }
 const exit = (code: number): never => {
   throw new Exit(code);
@@ -164,6 +164,9 @@ async function verify(): Promise<void> {
   }
   await fixture('NESTLET_QEMU_SMOKE_FIXTURE');
   await fixture('NESTLET_CONTROL_SMOKE_FIXTURE');
+  const firmware = `${env.NESTLET_CONTROL_SMOKE_FIXTURE}/qboot.rom`;
+  if (!(await isRegular(firmware)))
+    fail(`NESTLET_CONTROL_SMOKE_FIXTURE: ${firmware} is not a regular file`);
   await fixture('NESTLET_NETWORK_FIXTURE');
   await fixture('NESTLET_LEGACY_CONTROL_FIXTURE', pinLegacy);
   await program('NESTLET_NETWORK_HELPER');
