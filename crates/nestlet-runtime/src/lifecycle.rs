@@ -1264,7 +1264,6 @@ impl Workspace {
     }
 
     /// Ask the guest's init to power off and wait for the VM process to exit on its own.
-    /// Ask the guest's init to power off and wait for the VM process to exit on its own.
     ///
     /// Requires enabled control. Nothing is killed: if the guest has not powered off within
     /// `timeout` this fails with `TimedOut` and the machine keeps running, so a disk is
@@ -1281,9 +1280,16 @@ impl Workspace {
             control,
             crate::process::ProcessRequest {
                 // A system disk runs its own init; the controlled guest has only the agent.
-                argv: match self.plan.as_ref().map(|plan| &plan.boot) {
-                    Some(PlanBoot::Direct { .. }) => vec!["/agent".into(), "poweroff".into()],
-                    _ => vec!["/bin/systemctl".into(), "poweroff".into()],
+                // `plan` cannot tell them apart: a machine that cannot restart has none.
+                argv: if self
+                    .resources
+                    .as_ref()
+                    .and_then(Resources::firmware_vars)
+                    .is_some()
+                {
+                    vec!["/bin/systemctl".into(), "poweroff".into()]
+                } else {
+                    vec!["/agent".into(), "poweroff".into()]
                 },
                 cwd: "/".into(),
                 env: Vec::new(),
