@@ -38,6 +38,9 @@ struct Stub {
     runs: AtomicUsize,
     /// The mounts the guest was asked for; a path of `/denied` is refused as an escape.
     mounts: std::sync::Mutex<Vec<v3::MountFilesystemRequest>>,
+    /// Makes every `Run` write output until its stream blocks, and counts the bytes written.
+    flood: bool,
+    flooded: Arc<AtomicUsize>,
 }
 
 impl Default for Stub {
@@ -60,6 +63,8 @@ impl Default for Stub {
             configured: AtomicUsize::new(0),
             runs: AtomicUsize::new(0),
             mounts: Default::default(),
+            flood: false,
+            flooded: Default::default(),
         }
     }
 }
@@ -148,7 +153,18 @@ impl Control for Stub {
         _: Request<tonic::Streaming<v3::RunInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
         self.runs.fetch_add(1, Ordering::SeqCst);
-        let (_, events) = tokio::sync::mpsc::channel(1);
+        let (output, events) = tokio::sync::mpsc::channel(1);
+        if self.flood {
+            let flooded = self.flooded.clone();
+            tokio::spawn(async move {
+                let frame = v3::ProcessEvent {
+                    event: Some(v3::process_event::Event::Stdout(vec![0; 8192])),
+                };
+                while output.send(Ok(frame.clone())).await.is_ok() {
+                    flooded.fetch_add(8192, Ordering::SeqCst);
+                }
+            });
+        }
         Ok(Response::new(ReceiverStream::new(events)))
     }
 
@@ -388,6 +404,68 @@ fn a_filesystem_mount_reaches_the_agent_with_its_root_tag_and_access_and_its_ref
         }
         control.stop(WAIT).unwrap();
     }
+}
+
+#[test]
+fn unread_process_output_does_not_stop_other_operations_and_stays_bounded() {
+    // Every process the guest runs at once, plus as many that ended with output still unread.
+    const UNREAD: usize = 64;
+    let mut stub = Stub {
+        flood: true,
+        ..Stub::default()
+    };
+    stub.negotiation
+        .as_mut()
+        .unwrap()
+        .capabilities
+        .push(Capability::FilesystemMount as i32);
+    let (host, server) = TestServer::launch(stub);
+    let mut control = super::GuestControl::spawn(host, Platform::LINUX_X86_64, None).unwrap();
+    control.wait_ready(WAIT).unwrap();
+    let session = control.connection.clone().unwrap();
+    let open = || {
+        let (input, receiver) = tokio::sync::mpsc::channel(1);
+        let output = session
+            .runtime
+            .block_on(crate::foreground::run(&session, receiver, false, false))
+            .unwrap();
+        (input, output)
+    };
+    // Waits until every writer is blocked: nothing more was written for a while.
+    let settled = || {
+        let mut before = 0;
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            let now = server.stub.flooded.load(Ordering::SeqCst);
+            if now == before {
+                return now;
+            }
+            before = now;
+        }
+    };
+    let unread: Vec<_> = (0..UNREAD).map(|_| open()).collect();
+    let written = settled();
+    // Backpressure: an unread process is stopped by its own window of 2 MiB.
+    assert!(written < UNREAD * 3 * 1024 * 1024, "{written}");
+
+    let (_input, mut output) = open();
+    session.runtime.block_on(async {
+        tokio::time::timeout(WAIT, output.message())
+            .await
+            .expect("a new process's output never arrived")
+            .unwrap()
+            .expect("output");
+        let mount = v3::MountFilesystemRequest::default();
+        tokio::time::timeout(
+            WAIT,
+            v3::control_client::ControlClient::new(session.channel.clone()).mount_filesystem(mount),
+        )
+        .await
+        .expect("a control answer never arrived")
+        .unwrap();
+    });
+    drop(unread);
+    control.stop(WAIT).unwrap();
 }
 
 #[test]

@@ -19,6 +19,9 @@ const QUEUE: usize = 4;
 const STDIN_FRAME: usize = 8192;
 /// One stdin message; it is split into frames.
 const MAX_STDIN: usize = 1024 * 1024;
+/// Processes attached to one machine at once: the guest runs 32, and as many may have ended
+/// with output their client has not read. This host holds up to 2 MiB of each.
+pub(super) const MAX_ATTACHED: usize = 64;
 /// How long a stopping machine waits for its processes to end and be confirmed ended.
 pub(super) const JOIN: Duration = if cfg!(test) {
     Duration::from_secs(2)
@@ -219,6 +222,11 @@ impl Procs {
         let mut count = self.count.lock().unwrap();
         if *self.stop.borrow() {
             return Err(reason::aborted("the machine is stopping"));
+        }
+        if count.live >= MAX_ATTACHED {
+            return Err(reason::resource_exhausted(
+                "too many processes are attached to the machine; read or end one",
+            ));
         }
         count.live += 1;
         Ok(Live {
