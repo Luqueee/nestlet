@@ -761,6 +761,14 @@ async fn real_qemu_copy_cli() {
     ok(&["cp", "box:/var/new/big", &path("back")]).await;
     assert!(fs::read(path("back")).unwrap() == big, "large round trip");
 
+    // A command that ends with input left keeps its exit code; the order of the two ends varies.
+    for script in ["exit 3", "exec <&-; sleep 0.1; exit 3"] {
+        for _ in 0..20 {
+            let args = ["exec", "-i", "box", "/bin/sh", "-c", script];
+            success(&capture(&socket, &args, Some(&big)).await, 3);
+        }
+    }
+
     fails(&["cp", "box:/nothing", &path("none")], "/nothing").await;
     fails(&["cp", &path("nothing"), "box:/app"], "nothing").await;
     assert!(!Path::new(&path("none")).exists());

@@ -315,7 +315,11 @@ async fn process(
             _ = &mut stderr_done => return Err(error("cannot write standard error")),
             permit = request.reserve(), if pending_resize.is_some() || pending_input.is_some() => {
                 let input = if let Some(size) = pending_resize.take() { Input::Resize(size) } else { pending_input.take().unwrap() };
-                permit.map_err(|_| error("attachment input closed"))?.send(wire::RunMachineProcessRequest { message: Some(input) });
+                match permit {
+                    Ok(permit) => permit.send(wire::RunMachineProcessRequest { message: Some(input) }),
+                    // The process is over: its exit status says how it went.
+                    Err(_) => (input_open, pending_input) = (false, None),
+                }
             }
             permit = stdout.reserve(), if pending_output.as_ref().is_some_and(|(err, _)| !err) => {
                 permit.map_err(|_| error("cannot write standard output"))?.send(pending_output.take().unwrap().1);
