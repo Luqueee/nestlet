@@ -472,9 +472,9 @@ async fn exec(argv: &[&str]) -> ProcessStream {
 
 #[tokio::test]
 async fn a_slow_client_gets_the_whole_output_and_the_exit() {
-    // More than the event queue holds, and little enough for the rest to fit in the pipe: the
-    // command exits while its client is not reading.
-    let mut events = exec(&["/bin/sh", "-c", "head -c 160000 /dev/zero; exit 7"]).await;
+    // About 1 KiB more than the 15 free slots of the event queue hold. The rest fits even in the
+    // small pipes of a busy system, so the command exits while its client is not reading.
+    let mut events = exec(&["/bin/sh", "-c", "head -c 124000 /dev/zero; exit 7"]).await;
     tokio::time::sleep(DRAIN * 2).await;
     let mut output = 0;
     let exit = loop {
@@ -485,7 +485,7 @@ async fn a_slow_client_gets_the_whole_output_and_the_exit() {
             other => panic!("unexpected {other:?} after {output} bytes"),
         }
     };
-    assert_eq!(output, 160_000);
+    assert_eq!(output, 124_000);
     assert_eq!(exit, v3::exited::Outcome::Code(7));
 }
 

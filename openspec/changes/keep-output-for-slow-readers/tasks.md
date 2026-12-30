@@ -3,7 +3,7 @@
 ## 1. Agent
 
 - [x] 1.1 In `crates/nestlet-agent/src/platform/linux/process.rs`, move the deadline while the event queue is full, up to 128 KiB read after the exit. Add unit tests for a client that pauses and for an endless background writer. Verify that the first fails without the change, that the second fails without the limit, and that `cargo test -p nestlet-agent` passes
-  - Without the change the first test got 122,880 of 160,000 bytes and an output failure. Without the limit the second did not finish in 15 s. With the change the 55 agent tests passed.
+  - Without the change the first test got 122,880 of 124,000 bytes and an output failure. Without the limit the second did not finish in 15 s. With the change the 55 agent tests passed.
 - [x] 1.2 Rebuild and pin the x86-64 and aarch64 guest assets
   - Only `initramfs.cpio.gz` changed in both; `bun run guest:check` passed for both.
 
