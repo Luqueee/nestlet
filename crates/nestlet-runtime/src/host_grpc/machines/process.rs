@@ -790,7 +790,7 @@ async fn relay(
                     // The guest's text may hold process output; it is not passed on.
                     Some(Ok(guest::ProcessEvent { event: Some(Event::OutputFailure(text)) })) => {
                         let message = if text == OUTPUT_HELD_OPEN {
-                            "the command exited, but a process it left running keeps its output open; redirect the output of that process"
+                            "the command exited, but a process it left running keeps its output open, so the output may be incomplete; redirect the output of that process"
                         } else {
                             "the process's output was lost"
                         };

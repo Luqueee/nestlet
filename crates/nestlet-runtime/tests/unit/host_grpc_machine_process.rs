@@ -627,7 +627,12 @@ async fn output_held_open_by_another_process_is_explained() {
     .await;
     let error = next(&mut out).await.unwrap().unwrap_err();
     assert_eq!(error.code(), Code::Unavailable);
-    assert!(error.message().contains("keeps its output open"), "{error}");
+    assert!(
+        error
+            .message()
+            .contains("keeps its output open, so the output may be incomplete"),
+        "{error}"
+    );
 }
 
 #[tokio::test]
