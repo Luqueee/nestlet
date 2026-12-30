@@ -616,7 +616,7 @@ async fn the_guests_own_text_is_not_passed_on() {
 }
 
 #[tokio::test]
-async fn output_held_open_by_another_process_is_explained() {
+async fn output_that_does_not_end_is_explained() {
     let (_f, _id, _feed, mut out, guest) = running().await;
     says(
         &guest,
@@ -630,7 +630,7 @@ async fn output_held_open_by_another_process_is_explained() {
     assert!(
         error
             .message()
-            .contains("keeps its output open, so the output may be incomplete"),
+            .contains("its output did not end within a second and may be incomplete"),
         "{error}"
     );
 }
