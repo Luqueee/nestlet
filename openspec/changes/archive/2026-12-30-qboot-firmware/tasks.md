@@ -17,6 +17,7 @@
 
 ## 3. Integration
 
-- [ ] 3.1 Run the checks in `README.md`, `bun run test:vm` on Linux with KVM and `npm run test:embedded`. Include Docker, and a start with the QEMU that Debian 13 packages
+- [x] 3.1 Run the checks in `README.md`, `bun run test:vm` on Linux with KVM and `npm run test:embedded`. Include Docker, and a start with the QEMU that Debian 13 packages
+  - The checks passed in the `verify` run of `main` at `0634ae7`. `test:vm` passed its five cases with the guest files of 0.7.13, once as the suite boots them and once with `qboot.rom` added to every direct boot; two outdated test inputs were corrected first. `test:embedded` with the published 0.7.12 engine: 3 passed, 1 skipped (it needs a system disk). Docker ran a container in a `docker:dind` machine with the 0.7.12 engine. The published 0.7.13 host, in a Debian 13 container with its QEMU 10.0.13, started `alpine` with `qboot.rom`, with and without a network.
 - [x] 3.2 Measure 20 interleaved starts per side, before and after, with a host service and with the engine of the SDKs, and record the medians in the pull request
   - alpine, 1 vCPU, 512 MiB, no network, against the published 0.7.11, which also lacks the faster `qemu-img` wait. Host service: 229 ms before and 182 ms after. Engine of the SDK: 318 ms and 186 ms.

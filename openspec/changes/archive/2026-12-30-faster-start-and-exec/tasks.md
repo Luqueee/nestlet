@@ -31,7 +31,8 @@
 
 ## 4. Integration
 
-- [ ] 4.1 Run the checks in `README.md` and `cd scripts && bun run test:vm` on Linux with KVM, and `npm run test:embedded` in `sdks/typescript`. Record what ran in the pull request, because CI does not boot these machines
+- [x] 4.1 Run the checks in `README.md` and `cd scripts && bun run test:vm` on Linux with KVM, and `npm run test:embedded` in `sdks/typescript`. Record what ran in the pull request, because CI does not boot these machines
+  - The checks passed in the `verify` run of `main` at `0634ae7`. `test:vm` passed its five cases with the kernel and agent of 0.7.13, after two outdated test inputs were corrected. `test:embedded` with the published 0.7.12 engine: 3 passed, 1 skipped (it needs a system disk).
 
 ## Workflow follow-up
 
