@@ -156,7 +156,7 @@ A process that does not read its standard input SHALL NOT delay another operatio
 - **THEN** its other calls on that connection are answered
 
 ### Requirement: Input that a process does not take
-On a Linux guest, a foreground process without a terminal that closes its standard input, or that ends before it reads all of it, SHALL NOT be terminated or reported as failed for that reason. The input it does not take SHALL be discarded, and the client SHALL receive its output and its exit status.
+On a Linux guest whose agent is newer than 0.7.14, a foreground process without a terminal that closes its standard input, or that ends before it reads all of it, SHALL NOT be terminated or reported as failed for that reason. The input it does not take SHALL be discarded, and the client SHALL receive its output and its exit status.
 
 #### Scenario: Process ends with input left
 - **WHEN** a command ends while its client is still sending input

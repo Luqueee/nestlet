@@ -216,7 +216,11 @@ pub(super) async fn capture(socket: &Path, args: &[&str], input: Option<&[u8]>) 
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
             let mut child = command.spawn().unwrap();
             if let Some(input) = input {
-                child.stdin.take().unwrap().write_all(&input).unwrap();
+                match child.stdin.take().unwrap().write_all(&input) {
+                    // The CLI may end before it reads all of its input.
+                    Err(why) if why.kind() == io::ErrorKind::BrokenPipe => {}
+                    written => written.unwrap(),
+                }
             }
             child.wait_with_output().unwrap()
         }),
